@@ -4,7 +4,11 @@ import type {
   TaskEntry,
 } from "@/core/attention/entries";
 import type { ScheduledTask } from "@/core/scheduled-tasks/types";
-import type { SynthTask, SynthTaskDetail } from "@/core/synth-tasks/api";
+import type {
+  SynthTask,
+  SynthTaskDetail,
+  TaskTime,
+} from "@/core/synth-tasks/api";
 
 import { inputRequest } from "./attention";
 
@@ -47,6 +51,22 @@ export function taskEntry(overrides: Partial<TaskEntry> = {}): TaskEntry {
   };
 }
 
+export function taskTime(overrides: Partial<TaskTime> = {}): TaskTime {
+  return {
+    id: "time-1",
+    key: "e".repeat(32),
+    at: "2026-12-14T08:20:00Z",
+    state: "result",
+    detail: null,
+    limit_seconds: null,
+    skipped: null,
+    pressed_by: null,
+    work_id: "c".repeat(32),
+    result: null,
+    ...overrides,
+  };
+}
+
 export function synthTask(overrides: Partial<SynthTask> = {}): SynthTask {
   return {
     id: "count",
@@ -71,6 +91,7 @@ export function synthTask(overrides: Partial<SynthTask> = {}): SynthTask {
     new_result: false,
     key: "e".repeat(32),
     work_id: "c".repeat(32),
+    acts: ["change", "withdraw", "pause", "run"],
     ...overrides,
   };
 }
@@ -117,6 +138,9 @@ export function synthTaskDetail(
     responsibility: null,
     review_required: null,
     own_name: false,
+    given_by: "toni",
+    given_at: "2026-12-01T08:00:00Z",
+    piece: null,
     ...overrides,
   };
 }

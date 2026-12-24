@@ -311,16 +311,36 @@ async def test_one_time_is_found_by_its_id_however_old_it_is(company, read, ask)
     assert (await ask("GET", f"{TASKS}/task-0/earlier?time=")).status_code == 422
 
 
+async def test_a_piece_names_its_task_and_its_time_once_that_is_an_earlier_one(company, works, read, ask):
+    await company.give()
+    await company.poll()
+    path = f"/api/agent-instances/{company.instance.id}/work"
+    first = (await read(f"{TASKS}/weekly"))["work_id"]
+    assert (await read(f"{path}/{first}", by=BOB))["task"] == {"id": "weekly", "time": None}
+    await works[0].report(**RESULT)
+    await works[0].end()
+    await company.poll()
+    await company.come_due()
+    await company.poll()
+    (older,) = (await read(f"{TASKS}/weekly/earlier"))["times"]
+    assert (await read(f"{path}/{first}", by=BOB))["task"] == {"id": "weekly", "time": older["id"]}
+    assert (await read(f"{TASKS}/weekly"))["work_id"] != first
+    alone = (await ask("POST", path, operation_id=operation(), objective="Count the shelves", success_criteria="Each once")).json()
+    assert "task" not in await read(f"{path}/{alone['id']}")
+
+
 async def test_ten_skips_are_one_earlier_time(company, works, read):
     await company.give()
     await company.poll()
     await works[0].report(**QUESTION)
     await works[0].end()
     await company.poll()
+    asked_at = (await read(f"{TASKS}/weekly"))["last"]["at"]
     for _ in range(3):
         await company.come_due()
         await company.poll()
     (skip,) = (await read(f"{TASKS}/weekly/earlier"))["times"]
+    assert skip["skipped"]["held_at"] == asked_at, "the day of the question"
     assert (skip["state"], skip["skipped"]["reason"], skip["skipped"]["count"], skip["work_id"]) == ("skipped", "question", 3, None)
     assert skip["skipped"]["first_at"] < skip["skipped"]["last_at"] == skip["at"]
 

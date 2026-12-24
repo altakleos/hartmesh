@@ -326,6 +326,8 @@ class AgentWork:
                 record["brief_changed_at"] = _date(parent.brief_changed_at) if parent.brief_changed_at else None
             if web_detail and attempt is not None and attempt.status in {"starting", "running"}:
                 record["attempt"]["started_at"] = _date(attempt.created_at)
+            if web_detail and (task := await timed_tasks.made_by(session, work_id)):
+                record["task"] = task
         state = await self.agents.execution_probe(parent.id) if self.agents.execution_probe is not None else None
         return self._execution_projection(record, state)
 

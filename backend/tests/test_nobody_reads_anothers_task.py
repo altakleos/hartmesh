@@ -222,6 +222,11 @@ async def _schedule(case, given):
         session.add(ScheduledTaskRunRow(id=time_id, task_id=task_id, occurrence_seq=1, thread_id=given.values["thread_id"], run_id=given.values["run_id"], scheduled_for=now, trigger="scheduled", status="success", finished_at=now))
         await session.flush()
         session.add(ScheduledTaskPieceRow(occurrence_id=time_id, task_id=task_id, work_id=work_id, repeats=True, due_at=now, outcome="result", ended_at=now, detail={"note": say("detail")}))
+        # The times after it were skipped, because its result waits.
+        skipped_id, missed = operation(), {"skipped": 2, "first_at": now, "last_at": now, "limit_seconds": 60}
+        session.add(ScheduledTaskRunRow(id=skipped_id, task_id=task_id, occurrence_seq=2, thread_id=operation(), scheduled_for=now, trigger="scheduled", status="skipped", finished_at=now))
+        await session.flush()
+        session.add(ScheduledTaskPieceRow(occurrence_id=skipped_id, task_id=task_id, repeats=True, due_at=now, outcome="review", held_by=work_id, held_on=given.values["request_id"], detail={"note": say("skipped")}, **missed))
     given.values["task_id"] = task_id
     given.switch = (ScheduledTaskDetailsRow, ScheduledTaskDetailsRow.task_id == task_id)
 
@@ -318,6 +323,7 @@ SAYS = {
     "/api/attention": TIMED,
     "/api/tasks/scheduled": TIMED,
     "/api/synth-tasks/{task_id}": TIMED,
+    "/api/synth-tasks/{task_id}/earlier": TIMED,
     "/api/human-input": TIMED,
     "/api/human-input/{request_id}": ANY,
     "/api/human-input/{request_id}/history": ANY,
@@ -359,7 +365,7 @@ SILENT = {
     *("/api/shared-conversations" + rest for rest in ["", *"/draft /mine /{publication_id} /{publication_id}/members/{member_id}".split()]),
     *("/api/assistants/{assistant_id}" + rest for rest in ("", "/graph", "/schemas")),
     *"/api/account/export /api/account/export/parts/{number} /api/console/stats /api/console/usage /api/files /api/files/{path:path}".split(),
-    *"/api/runs/{run_id}/feedback /api/scheduler /api/spaces /api/suggestions/config /api/synth-tasks/{task_id}/earlier /api/thread-activity".split(),
+    *"/api/runs/{run_id}/feedback /api/scheduler /api/spaces /api/suggestions/config /api/thread-activity".split(),
 }
 # These routers know nothing of a synth's tasks; a route of theirs that names one makes this red.
 ELSEWHERE = set(
@@ -510,6 +516,15 @@ async def _is_told_nothing(case, given, person):
 async def test_whoever_has_the_task_finds_the_words_wherever_they_are(case):
     for given in case.given:
         assert await _found(case, given, given.holder) == _all_of(given)
+
+
+@pytest.mark.asyncio
+async def test_whoever_has_a_task_at_set_times_finds_what_its_times_and_its_assignment_say_of_each_other(case):
+    given = case.given[2]
+    (skipped, *_before) = (await case.ask(ALICE, "GET", "/api/synth-tasks/{task_id}/earlier", given)).json()["times"]
+    assert (skipped["skipped"]["work_id"], skipped["limit_seconds"]) == (given.values["work_id"], 60)
+    assert skipped["skipped"]["held_at"] is not None
+    assert (await case.ask(ALICE, "GET", WORK, given)).json()["task"] == {"id": given.values["task_id"], "time": None}
 
 
 @pytest.mark.asyncio

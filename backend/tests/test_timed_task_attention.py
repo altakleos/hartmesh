@@ -306,6 +306,8 @@ async def test_what_a_time_came_to_waits_or_does_not(company, works, read, waits
     assert await waits() == COMES_TO[so_far]
     entries = (await read(ATTENTION + "?view=all"))["entries"]
     assert [(entry["kind"], entry["state"]) for entry in entries if entry["kind"] != "request"] == [entry for entry in COMES_TO[so_far] if entry[0] != "request"]
+    # The page names the limit that ended it, which may be another one by now.
+    assert (await read(f"{TASKS}/weekly"))["last"]["limit_seconds"] == (LIMIT if so_far is _takes_too_long else None)
 
 
 async def test_a_time_that_could_not_start_waits_until_it_is_opened(company, read, waits, opened):

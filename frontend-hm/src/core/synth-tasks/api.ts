@@ -37,6 +37,8 @@ export interface SynthTask extends Pick<
   key: string | null;
   /** Its newest piece of work that was started. */
   work_id: string | null;
+  /** Empty for everybody but its owner. */
+  acts: (TaskAct | "change")[];
 }
 /** One of a person's tasks at set times, whoever does it. */
 export type AnyTask = ScheduledTask | SynthTask;
@@ -54,12 +56,36 @@ export interface SynthTaskDetail extends SynthTask {
   /** Null is as the synth's brief says. */
   review_required: boolean | null;
   own_name: boolean;
+  given_by: string | null;
+  given_at: string;
+  /** The newest piece of work, whole. */
+  piece: WorkRecord | null;
 }
+/** What its owner can do with it as a whole; the server says which of them now. */
+export type TaskAct = "run" | "pause" | "resume" | "withdraw";
 export interface TaskTime {
   id: string;
   key: string;
   at: string;
   state: string;
+  /** Why it could not start, as the server refused it. */
+  detail: { code: string; file?: string; [more: string]: unknown } | null;
+  /** The longest it was allowed to take, where that ended it. */
+  limit_seconds: number | null;
+  skipped: {
+    reason: string;
+    count: number;
+    first_at: string;
+    last_at: string;
+    work_id: string | null;
+    /** The day of the work that was still waiting; sent with the times before. */
+    held_at?: string;
+  } | null;
+  /** Who started it, where that was not the schedule. */
+  pressed_by: string | null;
+  /** What was worked on; none where nothing began. */
+  work_id: string | null;
+  result: string | null;
 }
 
 /** What was made or changed with a filled in form. */
@@ -173,20 +199,44 @@ export function getSynthTask(task: string, signal?: AbortSignal) {
   return request<SynthTaskDetail>(base(task), { signal });
 }
 
+/** Twenty of the times before the newest work, or with `time` that one alone. */
+export function listEarlier(
+  task: string,
+  only: { cursor?: string; time?: string },
+  signal?: AbortSignal,
+) {
+  return request<{ times: TaskTime[]; next_cursor: string | null }>(
+    `${base(task)}/earlier?${new URLSearchParams(only)}`,
+    { signal },
+  );
+}
+
 /** A time that made no piece of work, with its task. */
 export async function getTime(
   taskId: string,
   time: string,
   signal?: AbortSignal,
 ) {
-  const only = new URLSearchParams({ time });
   const [task, { times }] = await Promise.all([
     request<SynthTask>(base(taskId), { signal }),
-    request<{ times: TaskTime[] }>(`${base(taskId)}/earlier?${only}`, {
-      signal,
-    }),
+    listEarlier(taskId, { time }, signal),
   ]);
   return times[0] ? { task, time: times[0] } : null;
+}
+
+/** Sent again with the same `operation`, it does nothing a second time. */
+export function actOnTask(
+  task: string,
+  act: TaskAct,
+  operation: string,
+  signal?: AbortSignal,
+) {
+  return write(
+    `${base(task)}/${act}`,
+    "POST",
+    { operation_id: operation },
+    signal,
+  );
 }
 
 export function markOpened(task: string, key: string) {

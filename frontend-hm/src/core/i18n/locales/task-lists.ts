@@ -33,6 +33,17 @@ const taskListsEnglish = {
   synthPaused: (name: string) => `${name} is paused`,
   waitsReview: (owner: string) => `Waiting for ${owner} to review`,
   withdrawn: (day: string) => `Withdrawn ${day}`,
+  /** In a synth's settings, about the scheduled tasks it has. */
+  worksWhen: (name: string) =>
+    `${name} works when someone sends a message or gives it a task, and at the times of its scheduled tasks.`,
+  withPause: (count: number) =>
+    count === 1
+      ? "Its scheduled task does not run either."
+      : `Its ${count} scheduled tasks do not run either.`,
+  withHandOver: (count: number, firstName: string) =>
+    count === 1
+      ? `Its scheduled task is off until ${firstName} resumes it.`
+      : `Its ${count} scheduled tasks are off until ${firstName} resumes them.`,
 };
 export type TaskListTexts = typeof taskListsEnglish;
 
@@ -67,6 +78,16 @@ const taskListsChinese: TaskListTexts = {
   synthPaused: (name) => `${name} 已暂停`,
   waitsReview: (owner) => `等待 ${owner} 审核`,
   withdrawn: (day) => `${day}撤回`,
+  worksWhen: (name) =>
+    `有人发送消息或交给 ${name} 任务时，它会工作；它也会按定时任务设定的时间工作。`,
+  withPause: (count) =>
+    count === 1
+      ? "它的定时任务也不会执行。"
+      : `它的 ${count} 个定时任务也不会执行。`,
+  withHandOver: (count, firstName) =>
+    count === 1
+      ? `它的定时任务将关闭，直到 ${firstName} 恢复。`
+      : `它的 ${count} 个定时任务将关闭，直到 ${firstName} 恢复。`,
 };
 
 export function taskListsTranslations(locale: Locale): TaskListTexts {

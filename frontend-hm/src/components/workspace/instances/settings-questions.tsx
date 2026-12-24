@@ -11,6 +11,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { WhatItMeans } from "@/components/workspace/tasks/what-it-means";
 import { TelegramInstanceNote } from "@/components/workspace/telegram/instance-controls";
 import * as api from "@/core/agent-instances/api";
 import { synthRefusal } from "@/core/agent-instances/refusals";
@@ -237,6 +238,7 @@ export function PauseConfirmation({
           <DialogDescription>
             {words.pauseImpact(instance.name)}
           </DialogDescription>
+          <WhatItMeans synth={instance.id} />
           <p>{words.pauseHelp}</p>
           {instance.working && <p>{copy.settings.runningNow(instance.name)}</p>}
           {unknown && <p role="alert">{copy.unconfirmed}</p>}

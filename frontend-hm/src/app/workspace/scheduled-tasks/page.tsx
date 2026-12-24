@@ -10,7 +10,6 @@ import {
   PlusIcon,
   Trash2Icon,
   TriangleAlertIcon,
-  type LucideIcon,
 } from "lucide-react";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
@@ -19,6 +18,7 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  type ComponentProps,
   type ReactNode,
 } from "react";
 import { toast } from "sonner";
@@ -34,6 +34,7 @@ import {
 } from "@/components/ui/dialog";
 import { SidebarTrigger } from "@/components/ui/sidebar";
 import {
+  newestAnswer,
   ScheduledTaskDetails,
   TaskOverviewActions,
 } from "@/components/workspace/scheduled-task-details";
@@ -45,9 +46,13 @@ import {
 import { useScheduledTaskListHeading } from "@/components/workspace/scheduled-task-notices";
 import { Refusal } from "@/components/workspace/scheduled-task-refusal";
 import { EditSynthTask } from "@/components/workspace/tasks/edit-synth-task";
+import { MenuAction } from "@/components/workspace/tasks/menu-action";
+import { SynthTaskPage } from "@/components/workspace/tasks/synth-task-page";
 import { TaskForm } from "@/components/workspace/tasks/task-form";
+import { TASK_FOOT } from "@/components/workspace/tasks/task-menu";
 import { useKept } from "@/components/workspace/tasks/use-kept";
 import { WorkspaceContainer } from "@/components/workspace/workspace-container";
+import { synthURL } from "@/core/agent-instances/addresses";
 import { GatewayApiError } from "@/core/api/errors";
 import { useAuth } from "@/core/auth/AuthProvider";
 import { useBranding, useDocumentTitle, useFeatures } from "@/core/features";
@@ -60,6 +65,7 @@ import { useI18n } from "@/core/i18n/hooks";
 import { scheduledTaskOverviewTranslations } from "@/core/i18n/locales/scheduled-task-overview";
 import { taskFormTranslations } from "@/core/i18n/locales/task-form";
 import { taskListsTranslations } from "@/core/i18n/locales/task-lists";
+import { taskPageTranslations } from "@/core/i18n/locales/task-page";
 import {
   useAcknowledgeScheduledTaskNotice,
   useDeleteScheduledTask,
@@ -78,10 +84,11 @@ import type {
   ScheduledTask,
   SchedulerState,
 } from "@/core/scheduled-tasks/types";
-import { isSynthTask, type Given } from "@/core/synth-tasks/api";
+import { isSynthTask, type AnyTask, type Given } from "@/core/synth-tasks/api";
 import { copyOf } from "@/core/synth-tasks/form";
 import { addressOf } from "@/core/synth-tasks/given";
 import { taskURL } from "@/core/tasks/state";
+import { leaveFor } from "@/core/tasks/way-back";
 import { useThreadMetadata } from "@/core/threads/hooks";
 import { titleOfThread } from "@/core/threads/utils";
 import { cn } from "@/lib/utils";
@@ -93,7 +100,12 @@ type Selection = {
   conversation?: string | null;
   form?: "new" | "edit";
   notice?: string;
+  /** The synth on whose page the task was chosen. */
+  from?: string;
+  /** One of its earlier times. */
+  time?: string;
 };
+type TaskFormStart = NonNullable<ComponentProps<typeof TaskForm>["start"]>;
 type Action = "run" | "pause" | "resume" | "delete";
 type PageResult = {
   taskId: string;
@@ -103,9 +115,18 @@ type PageResult = {
   manualAt?: string;
 };
 
-function scheduleAddress({ task, conversation, form, notice }: Selection) {
+function scheduleAddress({
+  task,
+  conversation,
+  form,
+  notice,
+  from,
+  time,
+}: Selection) {
   const params = new URLSearchParams();
   if (task) params.set("task", task);
+  if (from) params.set("from", from);
+  if (time) params.set("time", time);
   if (conversation) params.set("conversation", conversation);
   if (form) params.set(form, "1");
   if (notice) params.set("notice_id", notice);
@@ -186,6 +207,16 @@ export default function ScheduledTasksPage() {
   const notice = params.get("notice_id");
   const newForm = params.get("new") === "1";
   const editForm = params.get("edit") === "1";
+  const from = synthTasks ? (params.get("from") ?? undefined) : undefined;
+  const assignment = params.get("assignment");
+  const view =
+    synthTasks &&
+    !newForm &&
+    !editForm &&
+    (assignment === "history" || assignment === "close")
+      ? assignment
+      : null;
+  const time = synthTasks && !newForm && !editForm ? params.get("time") : null;
   const registerListHeading = useScheduledTaskListHeading();
   const listHeading = useRef<HTMLHeadingElement | null>(null);
   const listHeadingRef = useCallback(
@@ -213,6 +244,8 @@ export default function ScheduledTasksPage() {
   const acknowledged = useRef<string | null>(null);
   const [menu, setMenu] = useState<"more" | "delete" | null>(null);
   const [formSource, setFormSource] = useState<ScheduledTask | null>(null);
+  // What the form for a new task starts with, coming from a synth's one.
+  const [formStart, setFormStart] = useState<TaskFormStart | null>(null);
   const [outcome, setOutcome] = useState<PageResult | null>(null);
   const [refusal, setRefusal] = useState<{
     taskId: string;
@@ -287,7 +320,9 @@ export default function ScheduledTasksPage() {
         ? titleOfThread(filter.data)
         : null;
   useEffect(() => {
-    if (!newForm) setFormSource(null);
+    if (newForm) return;
+    setFormSource(null);
+    setFormStart(null);
   }, [newForm]);
   const pause = usePauseScheduledTask({ showErrorToast: false });
   const resume = useResumeScheduledTask({ showErrorToast: false });
@@ -315,7 +350,12 @@ export default function ScheduledTasksPage() {
       </Button>
     </div>
   );
-  const listFailed = query.isError && !task && !edited && !newForm;
+  // One that is not among the person's own can be a synth's, also somebody else's.
+  const ofSynth =
+    synthTasks && !!taskId && !task && !newForm && (!!from || !!query.data);
+  // Coming from a synth's page there is no list to stand beside.
+  const alone = ofSynth && !!from;
+  const listFailed = query.isError && !task && !edited && !newForm && !ofSynth;
   const showDetail = Boolean(taskId && !newForm && !editForm && !listFailed);
   const problem = refusal?.taskId === taskId ? refusal : null;
 
@@ -426,30 +466,79 @@ export default function ScheduledTasksPage() {
     }
   }
 
-  function openTask(taskToOpen: ScheduledTask, element: HTMLButtonElement) {
+  function openTask(taskToOpen: AnyTask, element: HTMLButtonElement) {
     opener.current = element;
     listPosition.current = listScroll.current?.scrollTop ?? 0;
     setRefusal(null);
     setOutcome(null);
-    nextFocus.current = "heading";
+    // The page of a synth's task takes the focus itself, once it was read.
+    nextFocus.current = isSynthTask(taskToOpen) ? null : "heading";
     acknowledged.current = null;
     move({ task: taskToOpen.id, conversation });
   }
 
   const formBack = useRef<((action?: () => void) => void) | null>(null);
+  function choose(item: AnyTask, element: HTMLButtonElement) {
+    const open = () => openTask(item, element);
+    if (formBack.current) formBack.current(open);
+    else open();
+  }
+  function leaveTime(replace = false) {
+    if (!replace && window.history.state?.scheduledTaskStep)
+      window.history.back();
+    else move({ task: taskId, conversation, from }, true);
+  }
   function back() {
+    if (view && taskId) {
+      const href = taskURL(taskId, from, ofSynth ? time : null);
+      if (window.history.state?.assignmentParent === href)
+        window.history.back();
+      else window.history.replaceState(null, "", href);
+      return;
+    }
+    if (time && ofSynth) {
+      leaveTime();
+      return;
+    }
     if (window.history.state?.scheduledTaskStep) {
       window.history.back();
       return;
     }
+    if (from && taskId && !editForm) {
+      leaveFor(taskId);
+      router.replace(synthURL(from, { tab: "work" }));
+      return;
+    }
     nextFocus.current = editForm ? "heading" : "list";
-    move({ task: editForm ? taskId : null, conversation }, true);
+    move({ task: editForm ? taskId : null, conversation, from }, true);
   }
+  // The browser's own way back to the page of the synth.
+  // The router draws that page before a listener here would hear of it.
+  useLayoutEffect(() => {
+    if (!from || !taskId) return;
+    return () => {
+      if (
+        location.pathname + location.search ===
+        synthURL(from, { tab: "work" })
+      )
+        leaveFor(taskId);
+    };
+  }, [from, taskId]);
 
-  function startForm(form: "new" | "edit", from?: ScheduledTask) {
+  function startForm(
+    form: "new" | "edit",
+    source?: ScheduledTask,
+    start?: TaskFormStart,
+  ) {
     setReviewing(undefined);
-    setFormSource(from ?? null);
-    move({ form, task: form === "edit" ? taskId : null, conversation });
+    setFormSource(source ?? null);
+    setFormStart(start ?? null);
+    move({
+      form,
+      task: form === "edit" ? taskId : null,
+      conversation,
+      from: form === "edit" ? from : undefined,
+    });
   }
 
   function saved(updated: ScheduledTask) {
@@ -572,12 +661,23 @@ export default function ScheduledTasksPage() {
     }
   }
 
+  const backTo =
+    time && ofSynth
+      ? taskPageTranslations(locale).task
+      : view || (editForm && ofSynth)
+        ? (ofSynths?.find(({ id }) => id === taskId)?.name ??
+          taskPageTranslations(locale).theTask)
+        : editForm && task
+          ? task.title
+          : alone
+            ? texts.tasks
+            : t.sidebar.scheduledTasks;
   // At the limit the sentence about it stands in its place.
   const start = (className?: string) =>
     synthTasks && atLimit ? null : (
       <Button
         className={cn(
-          synthTasks && "h-auto min-h-9 shrink whitespace-normal",
+          synthTasks && "h-auto shrink whitespace-normal",
           className,
         )}
         disabled={off === true || atLimit === true}
@@ -697,7 +797,8 @@ export default function ScheduledTasksPage() {
   );
 
   return (
-    <WorkspaceContainer className="h-full min-h-0">
+    // Large text takes the room the second column needs, also on a wide screen.
+    <WorkspaceContainer className="@container/tasks h-full min-h-0">
       <header
         data-theme-part="bar"
         className={cn(
@@ -711,49 +812,64 @@ export default function ScheduledTasksPage() {
             <Button
               variant="ghost"
               onClick={() => (formBack.current ? formBack.current() : back())}
-              className={showDetail ? "min-[1024px]:hidden" : "min-w-0 shrink"}
+              className={cn(
+                "min-w-0 shrink",
+                // The list stands beside it; from a history the page itself leads back.
+                ((showDetail && !alone) || view) &&
+                  "@min-[30rem]/tasks:min-[1024px]:hidden",
+              )}
             >
               <ChevronLeftIcon aria-hidden />
-              <span className="truncate">
-                {editForm && task ? task.title : t.sidebar.scheduledTasks}
-              </span>
+              <span className="truncate">{backTo}</span>
             </Button>
           )}
           <span
             data-theme-heading=""
             className={cn(
               "font-semibold",
-              newForm || editForm
+              newForm || editForm || alone
                 ? "sr-only"
                 : showDetail
-                  ? "sr-only min-[1024px]:not-sr-only"
+                  ? "sr-only @min-[30rem]/tasks:min-[1024px]:not-sr-only"
                   : undefined,
             )}
           >
             {t.sidebar.scheduledTasks}
           </span>
         </div>
-        {!newForm && !editForm && start("hidden min-[1024px]:inline-flex")}
+        {!newForm &&
+          !editForm &&
+          !alone &&
+          start("hidden @min-[30rem]/tasks:min-[1024px]:inline-flex")}
       </header>
-      <div className="grid min-h-0 flex-1 min-[1024px]:grid-cols-[minmax(0,400px)_minmax(0,1fr)]">
+      <div
+        className={cn(
+          "grid min-h-0 flex-1",
+          !alone &&
+            "@min-[30rem]/tasks:min-[1024px]:grid-cols-[minmax(0,400px)_minmax(0,1fr)]",
+        )}
+      >
         <div
           ref={listScroll}
           className={cn(
-            "min-h-0 overflow-y-auto overscroll-contain p-4 min-[1024px]:border-r",
+            "min-h-0 overflow-y-auto overscroll-contain p-4 @min-[30rem]/tasks:min-[1024px]:border-r",
             (showDetail || newForm || (editForm && !listFailed)) &&
-              "hidden min-[1024px]:block",
+              "hidden @min-[30rem]/tasks:min-[1024px]:block",
+            alone && "@min-[30rem]/tasks:min-[1024px]:hidden",
           )}
         >
           <h1
             ref={listHeadingRef}
             tabIndex={-1}
             data-scheduled-tasks-heading
-            className="mb-4 text-xl font-semibold min-[1024px]:mb-6"
+            className="mb-4 text-xl font-semibold @min-[30rem]/tasks:min-[1024px]:mb-6"
           >
             {t.sidebar.scheduledTasks}
           </h1>
           {listed ? (
-            <div className="mb-3 min-[1024px]:hidden">{start("w-full")}</div>
+            <div className="mb-3 @min-[30rem]/tasks:min-[1024px]:hidden">
+              {start("w-full")}
+            </div>
           ) : null}
           {off && (
             <div id="scheduler-status" className="mb-3">
@@ -829,18 +945,10 @@ export default function ScheduledTasksPage() {
             <ScheduledTaskList
               tasks={own ?? []}
               synthTasks={ofSynths}
-              onOpenSynthTask={(item) => {
-                const open = () => router.push(taskURL(item));
-                if (formBack.current) formBack.current(open);
-                else open();
-              }}
+              onOpenSynthTask={choose}
               selected={taskId}
               selectedOverview={overview}
-              onOpen={(item, element) =>
-                formBack.current
-                  ? formBack.current(() => openTask(item, element))
-                  : openTask(item, element)
-              }
+              onOpen={choose}
               quota={quota}
               schedulerRunning={!off}
             />
@@ -866,7 +974,7 @@ export default function ScheduledTasksPage() {
         {!listFailed && (newForm || editForm || suspended) && (
           <div
             hidden={suspended}
-            className="min-[1024px]:bg-background min-h-0 min-w-0 overflow-auto"
+            className="@min-[30rem]/tasks:min-[1024px]:bg-background min-h-0 min-w-0 overflow-auto"
           >
             {editForm &&
               !task &&
@@ -892,11 +1000,11 @@ export default function ScheduledTasksPage() {
                   ? {
                       start: formSource
                         ? copyOf({ kind: "own", task: formSource })
-                        : {
+                        : (formStart ?? {
                             who: null,
                             when: "repeats",
                             conversation: conversation ?? undefined,
-                          },
+                          }),
                     }
                   : {
                       editing: { kind: "own", task: edited },
@@ -950,17 +1058,39 @@ export default function ScheduledTasksPage() {
         {!newForm && !editForm && !listFailed && (
           <div
             className={cn(
-              "min-[1024px]:bg-background min-h-0 min-w-0",
-              !showDetail && "hidden min-[1024px]:block",
+              "@min-[30rem]/tasks:min-[1024px]:bg-background min-h-0 min-w-0",
+              !showDetail && "hidden @min-[30rem]/tasks:min-[1024px]:block",
             )}
           >
-            <div className="h-full">
+            <div className="@container h-full">
               {!taskId ? (
                 !query.isPending && !query.isError && listed ? (
-                  <p className="text-muted-foreground grid h-full place-items-center p-4 text-center">
+                  // Large text beside the list can leave no room for a word.
+                  <p className="text-muted-foreground hidden h-full place-items-center p-4 text-center @min-[8rem]:grid">
                     {copy.choose}
                   </p>
                 ) : null
+              ) : ofSynth ? (
+                <SynthTaskPage
+                  key={taskId}
+                  id={taskId}
+                  from={from}
+                  view={view}
+                  time={time}
+                  openTime={(time) =>
+                    move({ task: taskId, conversation, from, time })
+                  }
+                  leaveTime={leaveTime}
+                  missing={missingTask}
+                  back={back}
+                  edit={() => startForm("edit")}
+                  startNew={(start) => startForm("new", undefined, start)}
+                  schedulerNotice={
+                    off && <SchedulerNotice details state={scheduler.data} />
+                  }
+                  canRun={canRun}
+                  resumeLimit={atLimit ? quotaText : null}
+                />
               ) : query.isPending && !task ? null : !task ||
                 !overview ||
                 (problem?.error instanceof GatewayApiError &&
@@ -969,6 +1099,7 @@ export default function ScheduledTasksPage() {
               ) : (
                 <ScheduledTaskDetails
                   key={task.id}
+                  arranged={synthTasks ? { focusOpen } : undefined}
                   task={task}
                   overview={overview}
                   history={history}
@@ -1034,6 +1165,10 @@ export default function ScheduledTasksPage() {
                     ) : (
                       <TaskOverviewActions
                         overview={overview}
+                        arranged={synthTasks}
+                        shownBelow={
+                          synthTasks ? newestAnswer(history)?.thread_id : null
+                        }
                         runId={
                           currentOutcome?.runThread ??
                           history.find((row) => row.status === "running")
@@ -1070,7 +1205,13 @@ export default function ScheduledTasksPage() {
                     )
                   }
                   footer={
-                    <footer className="bg-background grid shrink-0 grid-cols-2 justify-end gap-2 border-t px-4 py-2 min-[1024px]:flex [&>button]:min-[1024px]:min-w-32">
+                    <footer
+                      className={
+                        synthTasks
+                          ? TASK_FOOT
+                          : "bg-background grid shrink-0 grid-cols-2 justify-end gap-2 border-t px-4 py-2 min-[1024px]:flex [&>button]:min-[1024px]:min-w-32"
+                      }
+                    >
                       <Button
                         variant="outline"
                         disabled={taskState(task) === "running"}
@@ -1110,44 +1251,5 @@ export default function ScheduledTasksPage() {
       </div>
       {moreMenu}
     </WorkspaceContainer>
-  );
-}
-
-function MenuAction({
-  icon: Icon,
-  label,
-  hint,
-  disabled,
-  destructive,
-  onClick,
-}: {
-  icon: LucideIcon;
-  label: string;
-  hint?: string;
-  disabled?: boolean;
-  destructive?: boolean;
-  onClick: () => void;
-}) {
-  return (
-    <Button
-      variant="ghost"
-      aria-disabled={disabled}
-      onClick={disabled ? undefined : onClick}
-      className={cn(
-        "h-auto min-h-11 w-full items-center justify-start gap-3 text-left whitespace-normal",
-        destructive && "text-bad",
-        disabled && "text-muted-foreground cursor-default",
-      )}
-    >
-      <Icon aria-hidden />
-      <span className="flex min-w-0 flex-col gap-0.5">
-        <span>{label}</span>
-        {hint && (
-          <span className="text-muted-foreground text-xs font-normal">
-            {hint}
-          </span>
-        )}
-      </span>
-    </Button>
   );
 }

@@ -94,10 +94,12 @@ export function AssignmentList({
     if (!added && !olderFailed) return;
     pressed.current = null;
     if (button.current) button.current.focus({ preventScroll: true });
-    else if (added)
+    else if (added) {
+      const id = "task" in added ? added.task.id : added.id;
       list.current
-        ?.querySelector<HTMLElement>(`[data-assignment-row="${added.id}"]`)
+        ?.querySelector<HTMLElement>(`[data-assignment-row="${id}"]`)
         ?.focus();
+    }
   });
   const waitingTitle = reader.isOwner
     ? copy.waitingForYou

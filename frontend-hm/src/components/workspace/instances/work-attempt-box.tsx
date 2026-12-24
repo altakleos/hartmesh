@@ -32,13 +32,25 @@ import { useAuth } from "@/core/auth/AuthProvider";
 import { useBranding } from "@/core/features";
 import { useI18n } from "@/core/i18n/hooks";
 import { assignmentPagesTranslations } from "@/core/i18n/locales/assignment-pages";
+import { taskPageTranslations } from "@/core/i18n/locales/task-page";
 import { useSpaceActionSignal } from "@/core/spaces/lifetime";
 import { pathOfThread } from "@/core/threads/utils";
 
 import { ProviderSupportLink } from "./execution-notice";
 import { WorkSources } from "./work-sources";
 
+/** The time of a task that ended without a result, as its page tells it. */
+export interface TimeOfTask {
+  state: "error" | "time_limit" | "no_report" | "paused";
+  /** When it did not finish. */
+  lead: string;
+  /** How long it was allowed to take. */
+  limit?: string;
+  again?: string;
+}
+
 export interface WorkAttemptBoxProps {
+  ofTask?: TimeOfTask | null;
   instance: SynthDetail;
   reader: RefusalReader;
   record: WorkRecord;
@@ -146,6 +158,7 @@ export function WorkContainedNotice({
 }
 
 function AttemptBox({
+  ofTask,
   instance,
   reader,
   record,
@@ -259,6 +272,7 @@ function AttemptBox({
   }
   if (!attempt || !label) return activation ?? null;
   const name = instance.name;
+  const gap = locale === "zh-CN" ? "" : " ";
   const startingOrRunning =
     attempt.status === "starting" || attempt.status === "running";
   const stopping = label === "stopping" || (accepted && startingOrRunning);
@@ -288,6 +302,8 @@ function AttemptBox({
       </Link>
     ) : null;
   let ending: React.ReactNode = null;
+  // Nothing more exact is known than that something went wrong.
+  let unexplained = !canResume;
   if (!attempt.contained && label === "cancelled") {
     if (cause.kind === "cancel") ending = copy.stoppedByWithdraw(actor ?? "…");
     else if (canResume && cause.kind === "stop") {
@@ -348,6 +364,7 @@ function AttemptBox({
         ending = copy.attempt.stepLimit(name, action, manager);
         break;
       default:
+        unexplained = true;
         ending = (
           <>
             <p>{copy.attemptFailed(name, support)}</p>
@@ -361,6 +378,24 @@ function AttemptBox({
         );
     }
   }
+  const time =
+    ["failed", "notStarted", "noResult", "contained"].includes(label) && ofTask
+      ? ofTask
+      : null;
+  const page = taskPageTranslations(locale);
+  const told =
+    time?.state === "time_limit"
+      ? [
+          page.tooLong,
+          [time.limit && page.limit(name, time.limit), page.less]
+            .filter(Boolean)
+            .join(gap),
+        ]
+      : time?.state === "paused"
+        ? page.interrupted(name)
+        : time?.state === "error" && !attempt.contained && unexplained
+          ? page.error(name)
+          : null;
   return (
     <section
       aria-label={copy.execution(name)}
@@ -380,7 +415,10 @@ function AttemptBox({
           className="text-primary absolute top-4 left-4 size-5"
         />
       )}
-      {attempt.contained && attempt.candidate && !record.outcome ? (
+      {time && <p>{[time.lead, told?.[0]].filter(Boolean).join(gap)}</p>}
+      {told ? null : attempt.contained &&
+        attempt.candidate &&
+        !record.outcome ? (
         <p>
           {copy.contained.containerAbsent(name)} {copy.contained.candidate}
         </p>
@@ -402,13 +440,15 @@ function AttemptBox({
       {stopping && <p role="status">{copy.stopPending(name)}</p>}
       {label === "uncertain" && <p>{pages.uncertain(name)}</p>}
       {recovery}
-      {ending && <div>{ending}</div>}
+      {ending && !told && <div>{ending}</div>}
       {uncertainEnding && <p>{pages.notRunning(name)}</p>}
       {label === "noResult" &&
         record.status === "open" &&
-        !record.human_input_request_id && (
-          <p>{copy.endedWithoutReport(name)}</p>
-        )}
+        !record.human_input_request_id &&
+        !told && <p>{copy.endedWithoutReport(name)}</p>}
+      {time && (told?.[1] ?? time.again) && (
+        <p>{[told?.[1], time.again].filter(Boolean).join(gap)}</p>
+      )}
       {filesFirst && files}
       {activation}
       {!filesFirst && files}

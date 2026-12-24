@@ -54,6 +54,7 @@ import {
   SYNTH,
   synthTask,
   taskEntry,
+  taskTime,
 } from "../../../fixtures/synth-tasks";
 import { cleanSynth, renderSynth } from "../../helpers/render-synth";
 
@@ -496,12 +497,14 @@ it.each([
       }),
     ];
     // More came after it than one page holds.
-    server.earlier = Array.from({ length: 101 }, (_, i) => ({
-      id: `time-${101 - i}`,
-      key: `time-${101 - i}`,
-      at: ago(i === 100 ? 1 : 0),
-      state,
-    }));
+    server.earlier = Array.from({ length: 101 }, (_, i) =>
+      taskTime({
+        id: `time-${101 - i}`,
+        key: `time-${101 - i}`,
+        at: ago(i === 100 ? 1 : 0),
+        state,
+      }),
+    );
     start();
     fireEvent.click(await row(/Did not finish/));
     const heading = await screen.findByRole("heading", {

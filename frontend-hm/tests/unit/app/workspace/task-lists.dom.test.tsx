@@ -69,7 +69,7 @@ import type { SynthTask } from "@/core/synth-tasks/api";
 
 import { workRecord } from "../../../fixtures/agent-work";
 import { synthDetail } from "../../../fixtures/synth";
-import { ownTask, synthTask } from "../../../fixtures/synth-tasks";
+import { ownTask, synthTask, taskTime } from "../../../fixtures/synth-tasks";
 import { cleanSynth, renderSynth } from "../../helpers/render-synth";
 import { NOVA, serve, server } from "../../helpers/task-server";
 
@@ -211,10 +211,9 @@ describe("the scheduled tasks of a person", () => {
     expect(screen.queryByText(/Tasks tab|标签页中/)).toBeNull();
   });
 
-  test("a synth's leads to its newest piece of work, or to what it says", async () => {
-    const piece = "c".repeat(32);
+  test("a synth's leads to its own page, whether or not it ran", async () => {
     server.tasks = [
-      task({ name: "Shelves", work_id: piece }),
+      task({ name: "Shelves" }),
       task({ id: "new", name: "Prices", work_id: null }),
     ];
     await page();
@@ -222,13 +221,9 @@ describe("the scheduled tasks of a person", () => {
       fireEvent.click(screen.getByRole("button", { name }));
     await screen.findByRole("button", { name: /^Shelves/ });
     press(/^Shelves/);
-    expect(nav.push).toHaveBeenLastCalledWith(
-      `/workspace/instances?instance=${NOVA}&tab=work&work=${piece}`,
-    );
+    expect(location.search).toBe("?task=count");
     press(/^Prices/);
-    expect(nav.push).toHaveBeenLastCalledWith(
-      "/workspace/scheduled-tasks?task=new&edit=1",
-    );
+    expect(location.search).toBe("?task=new");
   });
 
   test("those of one conversation stay the assistant's", async () => {
@@ -251,7 +246,7 @@ describe("the tasks of a synth", () => {
         ...once,
         status: "completed",
         // Its time came before the other one ended, and it took longer.
-        last: { id: "3", key: "3", at: "2026-12-08T08:00:00Z", state: "done" },
+        last: taskTime({ at: "2026-12-08T08:00:00Z" }),
         ended_at: "2026-12-12T08:00:00Z",
       }),
     ];
@@ -327,7 +322,7 @@ describe("the tasks of a synth", () => {
         schedule_type: "once",
         status: "completed",
         next_run_at: null,
-        last: { id: "x", key: "x", at: day(25 - value), state: "done" },
+        last: taskTime({ at: day(25 - value) }),
         ended_at: day(value),
       }),
     );

@@ -119,8 +119,9 @@ export function TaskListRow({
         mine={reader.isOwner}
         owner={reader.owner}
         selected={current}
-        data-assignment-row={row.id}
-        open={() => (row.task.work_id ? select(row.id) : open(row.task))}
+        // Its work can be another one by the time somebody comes back to it.
+        data-assignment-row={row.task.id}
+        open={() => open(row.task)}
       />
     );
   const asks = row.state === "question" || row.state === "decision";

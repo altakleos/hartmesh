@@ -2,8 +2,15 @@ import type { Mock } from "@rstest/core";
 
 import type { WorkRecord } from "@/core/agent-instances/api";
 import type { SynthView } from "@/core/agent-instances/synths";
-import type { ScheduledTask } from "@/core/scheduled-tasks/types";
-import type { SynthTask, SynthTaskDetail } from "@/core/synth-tasks/api";
+import type {
+  ScheduledTask,
+  ScheduledTaskRun,
+} from "@/core/scheduled-tasks/types";
+import type {
+  SynthTask,
+  SynthTaskDetail,
+  TaskTime,
+} from "@/core/synth-tasks/api";
 
 import { synthView } from "../../fixtures/synth";
 
@@ -34,11 +41,17 @@ export const server = {
   connections: {} as Record<string, unknown[]>,
   policy: undefined as unknown,
   own: [] as ScheduledTask[],
+  /** How often those ran, the last first. */
+  runs: [] as ScheduledTaskRun[],
   timed: null as SynthTaskDetail | null,
+  /** Its times before, the last first. */
+  earlier: [] as TaskTime[],
   tasks: [] as SynthTask[],
   work: null as WorkRecord | null,
   /** More without a time, the newest first. */
   works: [] as WorkRecord[],
+  /** What happened to the work, the last first. */
+  events: [] as unknown[],
   /** How many synths the person has, and how many tasks they may have. */
   mine: 0,
   limit: undefined as number | undefined,
@@ -52,10 +65,13 @@ export function serve(fetch: Mock) {
     connections: {},
     policy: { review_required: true },
     own: [],
+    runs: [],
     timed: null,
+    earlier: [],
     tasks: [],
     work: null,
     works: [],
+    events: [],
     mine: 0,
     limit: undefined,
     answers: [],
@@ -89,6 +105,8 @@ export function serve(fetch: Mock) {
     if (pathname === "/api/agent-instances")
       return json({ instances: server.synths });
     if (pathname === "/api/scheduled-tasks") return json(server.own);
+    if (/^\/api\/scheduled-tasks\/[^/]+\/runs$/.test(pathname))
+      return json(server.runs);
     if (pathname === "/api/tasks/scheduled")
       return json({
         tasks: [
@@ -100,10 +118,33 @@ export function serve(fetch: Mock) {
           ...server.tasks,
         ],
       });
+    if (pathname.endsWith("/history"))
+      return json({ events: server.events, has_more: false });
+    if (pathname.endsWith("/lifecycle")) return json({ operations: [] });
+    if (pathname === "/api/human-input")
+      return json({ requests: [], counts: {}, has_more: false });
+    if (/^\/api\/synth-tasks\/[^/]+\/earlier$/.test(pathname)) {
+      const query = new URL(url, "http://web.example.com").searchParams;
+      const only = query.get("time");
+      if (only)
+        return json({
+          times: server.earlier.filter(({ id }) => id === only),
+          next_cursor: null,
+        });
+      const start = Number(query.get("cursor") ?? 0);
+      const end = start + 20;
+      return json({
+        times: server.earlier.slice(start, end),
+        next_cursor: end < server.earlier.length ? String(end) : null,
+      });
+    }
     if (pathname.startsWith("/api/synth-tasks/"))
       return server.timed ? json(server.timed) : json({ detail: "x" }, 404);
-    if (/\/work\/\w+$/.test(pathname))
-      return server.work ? json(server.work) : json({ detail: "x" }, 404);
+    if (/\/work\/\w+$/.test(pathname)) {
+      const work =
+        server.works.find(({ id }) => pathname.endsWith(id)) ?? server.work;
+      return work ? json(work) : json({ detail: "x" }, 404);
+    }
     if (pathname.endsWith("/work"))
       return json({ work: server.work ? [server.work] : [] });
     if (pathname.endsWith("/tasks")) {
