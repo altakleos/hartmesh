@@ -418,7 +418,8 @@ export function SettingsTab({
 
   return (
     <div ref={root} className="mx-auto w-full max-w-[720px] lg:px-6">
-      <div className="grid min-w-0 items-start gap-7 lg:grid-cols-[260px_minmax(0,1fr)]">
+      {/* 260 px, and a little more with larger text: the longest word stays clear of its arrow. */}
+      <div className="grid min-w-0 items-start gap-7 lg:grid-cols-[calc(240px+1.25rem)_minmax(0,1fr)]">
         <div className={cn("min-w-0 space-y-4", selected && "max-lg:hidden")}>
           {owner && block && (
             <div id={blockId}>
@@ -525,7 +526,7 @@ export function SettingsTab({
           </p>
         </div>
         <div className={cn("min-w-0", !selected && "max-lg:hidden")}>
-          <Section id="brief" title={briefName} current={current}>
+          <Section id="brief" title={copy.briefHeading} current={current}>
             {owner && instance.status === "active" ? (
               <BriefSettings
                 disabled={!actions.canManage || actions.busy || !!block}

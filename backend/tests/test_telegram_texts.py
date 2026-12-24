@@ -214,6 +214,11 @@ def test_every_text_says_synth_for_what_used_to_have_two_kinds(locale):
     assert not [text for text in texts if retired.search(text)]
 
 
+def test_what_a_synth_is_told_to_do_is_called_its_instructions():
+    texts = [*catalog("en").values(), *(text for variants in forms("en").values() for text in variants.values()), *words("en").values()]
+    assert not [text for text in texts if re.search(r"\bbriefs?\b", text, re.IGNORECASE)]
+
+
 def test_telegram_refusal_text_tables_drop_removed_reasons():
     from app.telegram_bots.execution_notices import _ACCESS_REASONS, _START_REASONS
     from app.telegram_bots.file_outcomes import _REFUSED
