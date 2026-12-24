@@ -23,7 +23,7 @@ from collections.abc import Mapping
 from datetime import UTC, datetime
 from typing import Any, NamedTuple
 
-from sqlalchemy import case, delete, exists, select, update
+from sqlalchemy import case, delete, exists, null, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from deerflow.persistence.agent_instances.model import AgentConversationRow, AgentInstanceRow
@@ -47,9 +47,23 @@ class ServiceQuestionClaim(NamedTuple):
     choice_kind: str
 
 
-def _over() -> dict[str, Any]:
+def _over(sent: bool = False) -> dict[str, Any]:
     """What a question becomes that the person's choice ends."""
-    return {"state": case((Row.answered_at.is_not(None), "unknown"), else_="held_back"), "answered_at": datetime.now(UTC), **ENDED}
+    return {"state": "unknown" if sent else case((Row.answered_at.is_not(None), "unknown"), else_="held_back"), "answered_at": datetime.now(UTC), **ENDED}
+
+
+def _over_if(ends: Any, sent: bool = False, **others: Any) -> dict[str, Any]:
+    """Values that end the rows where ``ends`` holds and set ``others`` on the rest.
+
+    One statement for both: a row that changed from one kind to the other between
+    two would be missed by both.
+    """
+    over = _over(sent)
+
+    def value(values: dict[str, Any], name: str) -> Any:
+        return getattr(Row, name) if name not in values else null() if values[name] is None else values[name]
+
+    return {name: case((ends, value(over, name)), else_=value(others, name)) for name in {**over, **others}}
 
 
 def _plain(row: Row | None) -> dict[str, Any] | None:
@@ -77,13 +91,12 @@ async def end_held_back(session: AsyncSession, synth: AgentInstanceRow, requeste
         return
     given = given_tools(entry, offered_tools(entry, "personal", shared_synth=synth.sharing == "shared"), choice)
     conversations = select(AgentConversationRow.thread_id).where(AgentConversationRow.instance_id == synth.id)
-    for state, then in (("open", _over()), ("sending", {"state": "stopping"})):
-        await session.execute(
-            update(Row)
-            .where(Row.thread_id.in_(conversations), Row.requester_id == requester_id, Row.service_id == entry.id, Row.scope == "personal", Row.state == state, Row.remote_tool.not_in(given))
-            .values(**then)
-            .execution_options(synchronize_session=False)
-        )
+    await session.execute(
+        update(Row)
+        .where(Row.thread_id.in_(conversations), Row.requester_id == requester_id, Row.service_id == entry.id, Row.scope == "personal", Row.state.in_(("open", "sending")), Row.remote_tool.not_in(given))
+        .values(**_over_if(Row.state == "open", state="stopping"))
+        .execution_options(synchronize_session=False)
+    )
 
 
 async def _held_back(session: AsyncSession, synth_id: str | None, question: Mapping[str, Any]) -> bool:
@@ -142,11 +155,9 @@ class ServiceQuestionRepository:
 
     async def finish(self, question_id: str, run_id: str, state: str) -> bool:
         """End a claimed question as the service replied; its text and state are erased. What did happen counts, whatever was saved meanwhile."""
-        mine = (Row.id == question_id, Row.claim_run_id == run_id)
+        ended = {**_over(), "state": case((Row.state == "stopping", _over()["state"]), else_=state) if state == "not_done" else state}
         async with self._sf.begin() as session:
-            if state == "not_done" and (await session.execute(update(Row).where(*mine, Row.state == "stopping").values(**_over()))).rowcount:
-                return True
-            result = await session.execute(update(Row).where(*mine, Row.state.in_(CLAIMED)).values(state=state, answered_at=datetime.now(UTC), **ENDED))
+            result = await session.execute(update(Row).where(Row.id == question_id, Row.claim_run_id == run_id, Row.state.in_(CLAIMED)).values(**ended).execution_options(synchronize_session=False))
             return result.rowcount == 1
 
     async def release(self, question_id: str, run_id: str, *, sent: bool) -> str | None:
@@ -157,10 +168,8 @@ class ServiceQuestionRepository:
 
     @staticmethod
     async def _let_go(session: AsyncSession, which: tuple, *, sent: bool) -> None:
-        if sent:
-            await session.execute(update(Row).where(*which, Row.state.in_(CLAIMED)).values(answered_at=datetime.now(UTC)).execution_options(synchronize_session=False))
-        await session.execute(update(Row).where(*which, Row.state == "stopping").values(**_over()).execution_options(synchronize_session=False))
-        await session.execute(update(Row).where(*which, Row.state == "sending").values(state="open", claim_run_id=None, choice=None, choice_label=None, choice_kind=None).execution_options(synchronize_session=False))
+        again = {"state": "open", "claim_run_id": None, "choice": None, "choice_label": None, "choice_kind": None, **({"answered_at": datetime.now(UTC)} if sent else {})}
+        await session.execute(update(Row).where(*which, Row.state.in_(CLAIMED)).values(**_over_if(Row.state == "stopping", sent, **again)).execution_options(synchronize_session=False))
 
     async def reopen_if_stale(self, question_id: str) -> None:
         """A row whose answering run is no longer active is ``open`` again, or over if the person ended it meanwhile.

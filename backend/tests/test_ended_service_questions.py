@@ -268,6 +268,43 @@ async def test_an_answer_that_went_out_before_the_saving_is_shown_as_what_it_was
     assert await desk.state(question) == "answered"
 
 
+@pytest.mark.parametrize("meanwhile", ["the answer's run let go", "the answer's run gave up", "an answer was admitted"])
+async def test_a_question_that_changes_while_the_choice_ends_the_waiting_ones_is_not_missed(desk, monkeypatch, meanwhile):
+    """The other change is forced in after each statement of the choice, as far as the database lets it."""
+    question = await desk.asked()
+    if meanwhile != "an answer was admitted":
+        await desk.answer(question)
+
+    async def change():
+        if meanwhile == "the answer's run let go":
+            await desk.questions.release(question, "run-2", sent=False)
+        elif meanwhile == "the answer's run gave up":
+            await desk.questions.finish(question, "run-2", "not_done")
+        else:
+            await desk.answer(question)
+
+    waiting = []
+    real = store.end_held_back
+
+    async def end(session, *args):
+        execute = session.execute
+
+        async def then_the_other(statement, *values, **options):
+            result = await execute(statement, *values, **options)
+            if getattr(statement, "is_update", False) and not waiting:
+                waiting.append(asyncio.create_task(change()))
+                await asyncio.sleep(0.5)
+            return result
+
+        monkeypatch.setattr(session, "execute", then_the_other)
+        await real(session, *args)
+
+    monkeypatch.setattr("app.connections.personal_grants.end_held_back", end)
+    await desk.choose()
+    await asyncio.gather(*waiting, return_exceptions=True)
+    assert waiting and await desk.shown(question) == "held_back"
+
+
 @pytest.mark.parametrize("how", ["stopped", "restarted"])
 async def test_nobody_knows_what_an_answer_did_whose_run_is_gone(desk, how):
     """The person pressed Stop, or the Gateway went down, after the choice was saved and before the service replied."""
