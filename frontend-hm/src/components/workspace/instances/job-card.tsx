@@ -35,6 +35,7 @@ import {
   ServiceReturn,
   ServiceRows,
   useServiceNeeds,
+  WORDS,
 } from "./job-services";
 import { useSynthStartCopy } from "./use-synth-start-copy";
 
@@ -334,7 +335,7 @@ function Card({
               >
                 <FileText className="size-4" />
               </span>
-              <div className="min-w-0 wrap-anywhere">
+              <div className={WORDS}>
                 <p className="font-medium">{title}</p>
                 <p className="text-muted-foreground" role="status">
                   {state.at === "attached"

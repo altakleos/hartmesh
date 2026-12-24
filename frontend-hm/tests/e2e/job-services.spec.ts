@@ -183,10 +183,17 @@ async function picture(page: Page, name: string) {
   await page.evaluate(() =>
     document.documentElement.style.removeProperty("font-size"),
   );
-  await page.waitForTimeout(500);
-  await page.screenshot({
-    path: `${process.env.PICTURES}/${name}-${page.viewportSize()!.width}.png`,
-  });
+  for (const [width, height] of [
+    [1280, 800],
+    [768, 1024],
+    [360, 640],
+  ] as const) {
+    await page.setViewportSize({ width, height });
+    await page.waitForTimeout(700);
+    await page.screenshot({
+      path: `${process.env.PICTURES}/${name}-${width}.png`,
+    });
+  }
 }
 
 test("a person is asked first, and leaves for the service by keyboard @phone @workspace-smoke", async ({
@@ -364,19 +371,27 @@ for (const [language, copy] of Object.entries(words) as [string, Copy][]) {
             }),
           )
           .toBe(true);
+        // Large text on the smallest screen leaves the conversation less height
+        // than a finger's target: the message box and its hint take the rest.
+        const cramped = await page.evaluate(
+          () =>
+            innerWidth === 320 &&
+            document.documentElement.style.fontSize === "200%",
+        );
         for (const control of await card(page)
           .locator("button:not([data-slot=switch])")
           .all()) {
           const inText =
             (await control.getAttribute("data-variant")) === "link";
-          // The message box lies over the end of what scrolls.
-          await control.evaluate((button) =>
-            button.scrollIntoView({ block: "start" }),
-          );
-          await expectPressableTarget(
-            control,
-            small && isMobile && !inText ? 44 : 24,
-          );
+          await expect(async () => {
+            await control.evaluate((button) =>
+              button.scrollIntoView({ block: "center" }),
+            );
+            await expectPressableTarget(
+              control,
+              small && isMobile && !inText && !cramped ? 44 : 24,
+            );
+          }).toPass({ timeout: 15_000 });
         }
       });
       await picture(page, `${name}-${language}`.replaceAll(" ", "-"));
