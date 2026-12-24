@@ -180,7 +180,9 @@ class ServiceQuestionMiddleware(AgentMiddleware[AgentState]):
         except ServiceAsksFirst as question:
             return await self._asked(request, question, 1)
 
-    async def _asked(self, request: ToolCallRequest, question: ServiceAsksFirst, round_: int, *, lost_at: datetime | None = None) -> ToolMessage:
+    async def _asked(self, request: ToolCallRequest, question: ServiceAsksFirst, round_: int, *, lost_at: datetime | None = None, answered: str | None = None) -> ToolMessage:
+        """``answered`` is the question whose answer brought this one, ``lost_at`` when an answer before that may have arrived."""
+        came_from = {"service_question_outcome": {"request_id": answered}} if answered else {}
         context = _context(request.runtime)
         vendor = question.named_vendor
         person = asker(request.runtime)
@@ -214,7 +216,9 @@ class ServiceQuestionMiddleware(AgentMiddleware[AgentState]):
             answered_at=lost_at,
         )
         if request_id is None:
-            return _message(request, words.HELD_BACK.replace("{vendor}", vendor))
+            return _message(request, _ENDED["unknown" if lost_at else "held_back"].replace("{vendor}", vendor), artifact=came_from or None)
+        if lost_at:
+            came_from["service_question_outcome"]["lost_before"] = True
         card = {
             "version": 1,
             "kind": "human_input_request",
@@ -227,7 +231,7 @@ class ServiceQuestionMiddleware(AgentMiddleware[AgentState]):
             "requester_id": person["user_id"],
             "round": round_,
         }
-        message = _message(request, words.ASKED.replace("{vendor}", vendor), artifact={"human_input": card}, status="success", message_id=f"{CARD_ID_PREFIX}{request_id}")
+        message = _message(request, words.ASKED.replace("{vendor}", vendor), artifact={"human_input": card, **came_from}, status="success", message_id=f"{CARD_ID_PREFIX}{request_id}")
         context.setdefault(_CARDS, set()).add(message.id)
         return message
 
@@ -261,7 +265,7 @@ class ServiceQuestionMiddleware(AgentMiddleware[AgentState]):
                 await repository.finish(row["id"], run_id, "not_done")
                 return _message(request, told(await _cannot_show(question.named_vendor)), artifact=outcome)
             await repository.finish(row["id"], run_id, "answered")
-            return await self._asked(request, question, row["round"] + 1, lost_at=row["answered_at"])
+            return await self._asked(request, question, row["round"] + 1, lost_at=row["answered_at"], answered=row["id"])
         except ServiceQuestionExpired:
             await repository.finish(row["id"], run_id, "expired")
             return _message(request, told(words.EXPIRED.replace("{vendor}", row["vendor"])), artifact=outcome)
@@ -331,10 +335,13 @@ class ServiceQuestionMiddleware(AgentMiddleware[AgentState]):
             if _STATES not in context:
                 repository = _repository()
                 context[_STATES] = await repository.states(str(context.get("thread_id") or "")) if repository is not None else {}
-            # A copied conversation has the messages without the rows. The message with an answer's outcome says itself what was done.
+            # A copied conversation has the messages without the rows. The message with an answer's outcome says itself what was done;
+            # it may be the card of the service's next question, which also says whether an earlier answer was lost.
             attempts = [message.artifact["service_question_attempt"] for message in request.messages if _failed_attempt(message)]
+            outcomes = [(message, message.artifact["service_question_outcome"]) for message in messages if _has(message, "service_question_outcome")]
             lost = {attempt["request_id"]: "unknown" for attempt in attempts if attempt.get("lost", True)}
-            told = {message.artifact["service_question_outcome"]["request_id"]: "answered" for message in messages if _has(message, "service_question_outcome")}
+            lost |= {_is_card(message): "unknown" for message, outcome in outcomes if outcome.get("lost_before")}
+            told = {outcome["request_id"]: "answered" for _message_, outcome in outcomes}
             states = {**lost, **told, **context[_STATES]}
             for index in cards:
                 card = messages[index]
