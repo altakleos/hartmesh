@@ -44,6 +44,14 @@ def test_the_steps_hold_from_a_release_without_sources_to_this_one(directory):
     assert "one_of_a_later_release" in refused
 
 
+@pytest.mark.parametrize("way_back", WAY_BACK_CHOICES)
+def test_an_older_image_that_starts_on_a_changed_schema_fails_the_way_back(directory, way_back):
+    signed.rehearse("candidate", directory, way_back)
+    # This code knows the schema it upgraded to, so in the place of the older image it starts.
+    with pytest.raises(AssertionError, match=f"with the schema {BEFORE}, met .* and started"):
+        signed.rehearse("return", directory, way_back)
+
+
 @pytest.mark.parametrize("damage", ["UPDATE users SET system_role = 'admin' WHERE email = 'casey@example.com'", "UPDATE users SET token_version = token_version + 1 WHERE email = 'ana@example.com'"])
 def test_a_role_or_a_session_that_changes_with_the_upgrade_fails_it(directory, damage):
     with sqlite3.connect(directory / "deerflow.db") as db:

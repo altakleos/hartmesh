@@ -442,7 +442,8 @@ be as saved, and a file must open. An upgrade that turns agents into synths refu
 `way_back=bundle` before it starts. Between two releases with synths, `bundle`
 confirms Gateway shutdown and runs `ai check-rollback` with PostgreSQL and the
 Space mounts still available. It then puts the older bundle on the upgraded
-data. Read `check-rollback.json` and `upgrade-rehearsal.json` in each job's
+data. A changed schema needs `way_back=snapshot`; `bundle` then fails.
+Read `check-rollback.json` and `upgrade-rehearsal.json` in each job's
 artifact: every check is `passed`, `failed`, `not-run` or `not-applicable`, and only
 `passed` counts.
 

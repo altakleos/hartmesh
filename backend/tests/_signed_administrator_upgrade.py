@@ -215,15 +215,22 @@ def look_role(database, name):
         return db.execute("SELECT system_role FROM users WHERE email = ?", (address(name),)).fetchone()[0]
 
 
+def schema(database):
+    with contextlib.closing(sqlite3.connect(database)) as db:
+        return db.execute("SELECT version_num FROM alembic_version").fetchone()[0]
+
+
 def go_back(directory, database, saved_copy, way_back, older, candidate):
-    """The older image on the upgraded database, which it refuses when it does not know its schema, then on the copy."""
+    """The older image on the upgraded database, which it must refuse when the upgrade changed its schema, then on the copy."""
     configure(directory, listed=LISTED)
+    own, upgraded = schema(saved_copy), schema(database)
     try:
         start()
         refusal = None
     except RuntimeError as unknown:
         refusal = str(unknown)
         assert "is not known to this build" in refusal, refusal
+    assert (refusal is not None) == (own != upgraded), f"the older image, with the schema {own}, met {upgraded} and {'refused it' if refusal else 'started'}"
     assert look(database) == candidate, "the older image changed the roles"
     if way_back == "snapshot":
         copy(saved_copy, database)
