@@ -954,10 +954,11 @@ export default function ScheduledTasksPage() {
               !showDetail && "hidden min-[1024px]:block",
             )}
           >
-            <div className="h-full">
+            <div className="@container h-full">
               {!taskId ? (
                 !query.isPending && !query.isError && listed ? (
-                  <p className="text-muted-foreground grid h-full place-items-center p-4 text-center">
+                  // Large text beside the list can leave no room for a word.
+                  <p className="text-muted-foreground hidden h-full place-items-center p-4 text-center @min-[8rem]:grid">
                     {copy.choose}
                   </p>
                 ) : null

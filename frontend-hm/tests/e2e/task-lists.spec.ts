@@ -253,7 +253,7 @@ for (const zh of [false, true])
         })
         .filter({ visible: true });
       const heading = page.locator("header [data-theme-heading]");
-      for (const width of isMobile ? [320, 360] : [1120, 1280]) {
+      for (const width of isMobile ? [320, 360] : [1024, 1120, 1280]) {
         await page.setViewportSize({ width, height: 800 });
         await expect(buttons.first()).toBeVisible();
         await expect.poll(() => wide(page)).toBeLessThanOrEqual(0);
