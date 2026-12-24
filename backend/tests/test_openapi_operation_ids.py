@@ -96,7 +96,7 @@ def test_stream_existing_run_exposes_method_specific_query_parameters(openapi_sp
 def test_the_page_for_people_is_described(openapi_spec: dict) -> None:
     paths = openapi_spec["paths"]
     described = {(method, path) for path, item in paths.items() for method in item}
-    acts = {("post", f"/api/v1/people/{{account_id}}/{act}") for act in ("turn-off", "turn-on", "delete", "let-in", "name", "new-link")}
+    acts = {("post", f"/api/v1/people/{{account_id}}/{act}") for act in ("turn-off", "turn-on", "delete", "let-in", "name", "new-link", "make-administrator", "no-longer-administrator")}
     links = {("post", "/api/v1/auth/links/check"), ("post", "/api/v1/auth/links/choose")}
     returned = {("get", "/api/v1/auth/returned-work"), ("post", "/api/v1/auth/returned-work")}
     assert {("get", "/api/v1/people"), *acts, *links, *returned} <= described

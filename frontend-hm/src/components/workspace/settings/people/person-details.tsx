@@ -24,6 +24,8 @@ import {
   fullName,
   lastDayText,
   momentText,
+  ROLE_ACTS,
+  type RoleAct,
 } from "@/core/people/accounts";
 import type { MadeLink } from "@/core/people/links";
 
@@ -32,6 +34,7 @@ import {
   leaveSettingsThen,
   selectSettingsSection,
 } from "../settings-dialog-store";
+import { WholeName } from "../whole-name";
 
 import { ChangeName } from "./change-name";
 import { TIGHT, usePeopleCopy } from "./copy";
@@ -42,6 +45,7 @@ import {
   useLinkProblem,
 } from "./new-link";
 import { Refusal } from "./refusal";
+import { RoleQuestion, useOnlyOne, useRoleReason, useRoleSource } from "./role";
 
 /** What is known about somebody, one sentence for each fact. */
 function useFacts(person: Account, seats: boolean) {
@@ -51,7 +55,7 @@ function useFacts(person: Account, seats: boolean) {
   const lines: string[] = [];
   const day = (at: string) => dayText(at, locale);
   const link = person.state === "on" ? person.link : null;
-  if (person.state === "cannot_sign_in") lines.push(facts.barred);
+  if (person.state === "cannot_sign_in") lines.push(facts.barred(seats));
   if (link?.last_day) {
     const first = link.kind === "first" || person.not_signed_in_yet;
     const until = lastDayText(link.last_day, locale);
@@ -159,7 +163,7 @@ export function PersonDetails({
   /** A link was made, and is seen on a page of its own. */
   onLink: (link: MadeLink) => void;
 }) {
-  const { copy, t, provider } = usePeopleCopy();
+  const { copy, t } = usePeopleCopy();
   const router = useRouter();
   const facts = useFacts(person, !!accounts.seats);
   const title = useRef<HTMLHeadingElement>(null);
@@ -175,7 +179,9 @@ export function PersonDetails({
     /** What the question says is lost. */
     nothing: boolean;
   } | null>(null);
-  const [changing, setChanging] = useState<"new_link" | "change_name">();
+  const [changing, setChanging] = useState<
+    "new_link" | "change_name" | RoleAct
+  >();
   const [pressed, setPressed] = useState<ActProblem["act"] | null>(null);
   const { busy, problem } = acts;
   const name = firstName(person);
@@ -200,6 +206,10 @@ export function PersonDetails({
     self_only_administrator: copy.self.only,
     last_administrator: copy.refused.lastAdministrator(full),
   }[person.why_not.turn_off ?? ""];
+  const roleSource = useRoleSource(person);
+  const roleReason = useRoleReason(person);
+  const onlyOne = useOnlyOne(person);
+  const roleAct = ROLE_ACTS.find((act) => person.may.includes(act));
   const shared = person.synths?.shared ?? 0;
   const ownerless = person.synths?.need_owner ?? 0;
 
@@ -227,6 +237,16 @@ export function PersonDetails({
     if (!done) return;
     setAsking(null);
     // The button that was pressed has gone with what it did.
+    title.current?.focus({ preventScroll: true });
+  }
+  async function changeRole(act: RoleAct, ownPassword?: string) {
+    const done = await acts.carry(
+      person,
+      act,
+      ownPassword ? { own_password: ownPassword } : undefined,
+    );
+    if (!done) return;
+    setChanging(undefined);
     title.current?.focus({ preventScroll: true });
   }
   const linkProblem = useLinkProblem(person, acts);
@@ -267,6 +287,7 @@ export function PersonDetails({
     busy,
     destructive: true,
     cancelBelow: true,
+    narrow: true,
     returnFocus: askedFrom,
     onClose: () => {
       setAsking(null);
@@ -317,12 +338,11 @@ export function PersonDetails({
                   {person.name ? copy.name.change : copy.name.add}
                 </button>
               )}
-              {person.administrator &&
-                person.administrator.set_by !== "provider" && (
-                  <Badge variant="outline" className="bg-accent text-primary">
-                    {copy.administrator}
-                  </Badge>
-                )}
+              {person.administrator && !roleSource && (
+                <Badge variant="outline" className="bg-accent text-primary">
+                  {copy.administrator}
+                </Badge>
+              )}
             </div>
           )}
         </DialogHeader>
@@ -365,10 +385,15 @@ export function PersonDetails({
           {person.state === "off" && seats && seats.state !== "free" && (
             <p>{copy.facts.stillFull(seats.allowed)}</p>
           )}
-          {person.administrator?.set_by === "provider" && (
-            <p>{copy.facts.byProvider(provider)}</p>
-          )}
-          {!mayTurnOff && reason && <p>{reason}</p>}
+          {roleSource && <p>{roleSource}</p>}
+          {roleReason && <p>{roleReason}</p>}
+          {onlyOne && <p>{onlyOne}</p>}
+          {!mayTurnOff &&
+            reason &&
+            // The line about the role has said it by now.
+            person.why_not.no_longer_administrator !== "last_administrator" && (
+              <p>{reason}</p>
+            )}
           {person.you && (
             <Button
               variant="outline"
@@ -385,16 +410,39 @@ export function PersonDetails({
           )}
         </div>
         <div className="grid gap-3">
-          {person.may.includes("new_link") && (
-            <WaitingButton
-              ref={linkButton}
-              variant="outline"
-              className="justify-self-start"
-              busy={busy}
-              onPress={() => void newLink()}
-            >
-              {busy && pressed === "link" ? t.common.loading : copy.link.button}
-            </WaitingButton>
+          {(person.may.includes("new_link") || roleAct) && (
+            <div className="flex flex-wrap gap-3">
+              {person.may.includes("new_link") && (
+                <WaitingButton
+                  ref={linkButton}
+                  variant="outline"
+                  busy={busy}
+                  onPress={() => void newLink()}
+                >
+                  {busy && pressed === "link"
+                    ? t.common.loading
+                    : copy.link.button}
+                </WaitingButton>
+              )}
+              {roleAct && (
+                // Done, it is another button, which nobody has pressed yet.
+                <Button
+                  key={roleAct}
+                  variant="outline"
+                  className="h-auto max-w-full px-[16px] py-1.5 whitespace-normal"
+                  disabled={busy}
+                  onClick={(event) => {
+                    asker.current = event.currentTarget;
+                    acts.forget();
+                    setChanging(roleAct);
+                  }}
+                >
+                  {roleAct === "make_administrator"
+                    ? copy.role.make
+                    : copy.role.back}
+                </Button>
+              )}
+            </div>
           )}
           {problemHere && <Refusal className="text-sm">{problemHere}</Refusal>}
           {person.may.includes("turn_on") && (
@@ -447,6 +495,7 @@ export function PersonDetails({
                 ? copy.refused.nameIsAddress
                 : copy.refused.name,
             )}
+            refused={problem?.kind === "not_understood"}
             returnFocus={askedFrom}
             onTyped={acts.forget}
             onClose={() => {
@@ -458,6 +507,22 @@ export function PersonDetails({
                 .carry(person, "rename", { name })
                 .then((done) => done && setChanging(undefined))
             }
+          />
+        )}
+        {roleAct && changing === roleAct && (
+          <RoleQuestion
+            person={person}
+            act={roleAct}
+            passwords={begin.password}
+            busy={busy}
+            problem={problem}
+            returnFocus={askedFrom}
+            onTyped={acts.forget}
+            onClose={() => {
+              setChanging(undefined);
+              acts.forget();
+            }}
+            onConfirm={(ownPassword) => void changeRole(roleAct, ownPassword)}
           />
         )}
         {asking?.act === "turn_off" && mayTurnOff && (
@@ -472,9 +537,14 @@ export function PersonDetails({
             {shared > 0 && <p>{copy.off.synths(name, shared)}</p>}
             {person.sign_in === "company" && (
               <p>
-                {begin.company?.name
-                  ? copy.off.closeAt(name, begin.company.name)
-                  : copy.off.closeCompany(name)}
+                {begin.company?.name ? (
+                  <WholeName
+                    name={begin.company.name}
+                    text={(signIn) => copy.off.closeAt(name, signIn)}
+                  />
+                ) : (
+                  copy.off.closeCompany(name)
+                )}
               </p>
             )}
             {problem && (

@@ -9,7 +9,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision = "0088_tasks_of_synths"
-down_revision = "0086_password_links"
+down_revision = "0087_administrator_sources"
 branch_labels = None
 depends_on = None
 

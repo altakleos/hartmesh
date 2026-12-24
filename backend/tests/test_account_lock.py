@@ -23,7 +23,7 @@ from support.account_installation import installation as installation
 
 from app.connections.authority import lock_company_administrator
 from app.gateway.account_data.let_in import let_in_again
-from app.gateway.auth import account_acts, account_rules, account_work, local_accounts, password_links
+from app.gateway.auth import account_acts, account_rules, account_work, administrators, local_accounts, password_links
 from app.gateway.auth.accounts import AccountsCommand, CommandError
 from app.gateway.auth.models import User
 from deerflow.persistence.channel_connections import ChannelConnectionRepository, ChannelCredentialCipher
@@ -175,6 +175,7 @@ LOCKS = (
     ("what is held", r"^(DELETE FROM|INSERT INTO) (identity_holds|account_returned_work)"),
     ("access tokens", r"^UPDATE personal_access_tokens"),
     ("password links", r"^(UPDATE|INSERT INTO) password_links|FROM password_links.* FOR "),
+    ("administrator sources", r"^(INSERT INTO|DELETE FROM) administrator_sources"),
     ("work", r"^UPDATE (subagent_batch|runs|telegram_bot_links)|FROM (subagent_batch\w*|runs|telegram_bot_links).* FOR "),
     ("what is left to do", r"^(DELETE FROM|INSERT INTO|UPDATE) account_work|FROM account_work.* FOR "),
 )
@@ -267,6 +268,16 @@ async def _world(installation):
         async with installation.sf() as session, session.begin():
             await password_links.end(session, str(cy.id), actor=account_acts.OPERATOR)
 
+    dee = await users.create_user(User(email="dee@example.com", oauth_provider="sso", oauth_id=sub + "dee", oauth_issuer=ISSUER, last_sign_in_at=NOW))
+
+    async def change_role(make):
+        async with installation.sf() as session, session.begin():
+            await administrators.change(session, str(dee.id), make=make, actor=account_acts.OPERATOR)
+
+    async def make_and_take_back():
+        await change_role(True)
+        await change_role(False)
+
     async def add_with_link():
         await local_accounts.add_with_link(users, f"added-{next(counter)}@example.com", name=None, today=datetime.now(UTC).date(), added_by=account_acts.OPERATOR, admit=AsyncMock())
 
@@ -297,13 +308,14 @@ async def _world(installation):
             "make a link": make_link,
             "end a link": end_link,
             "add with a link": add_with_link,
+            "make an administrator": make_and_take_back,
             "correct a name": lambda: users.rename(str(cy.id), "Cy", actor=account_acts.OPERATOR, asked=account_acts.Asked(str(uuid4()), str(cy.id)), admit=AsyncMock()),
         },
     )
 
 
 ACCOUNT_PATHS = ("turn off", "look again", "turn on", "limit", "lift", "sign in", "first sign-in", "let in again", "first set-up", "change the account", "change the password", "release the address")
-ACCOUNT_PATHS += ("choose with a link", "make a link", "end a link", "add with a link", "correct a name")
+ACCOUNT_PATHS += ("choose with a link", "make a link", "end a link", "add with a link", "correct a name", "make an administrator")
 
 
 @pytest.mark.asyncio
@@ -354,6 +366,8 @@ CROSSINGS = [
     ("disconnect the chat app", "disconnect the chat app"),
     ("disconnect the chat app", "confirm a code"),
     ("first set-up", "first sign-in"),
+    ("make an administrator", "limit"),
+    ("make an administrator", "sign in"),
     ("let in again", "turn off"),
     ("let in again", "confirm a code"),
     ("let in again", "look for what is left"),
@@ -420,10 +434,10 @@ async def test_a_password_sign_in_does_not_wait_for_the_installation(installatio
 
 WRITES = re.compile(
     r"DisabledIdentityRow\(issuer|RoleLimitRow\(issuer|delete\((DisabledIdentityRow|RoleLimitRow|UserRow)\)|session\.delete\(existing\)"
-    r"|system_role\s*=\s*(role|user\.system_role|self\.)|stamp\[\"system_role\"\]|existing\.role = |released_at = "
+    r"|settle_role\(|existing\.role = |released_at = "
 )
 #: Work in the transaction of whoever calls them; each caller takes the lock.
-BORROWED = {"_lower_to", "_user_to_row", "_row_to_user"}
+BORROWED = {"_lower_to", "settle_role"}
 
 
 def test_every_writer_of_a_role_a_refusal_or_a_limit_takes_the_lock():

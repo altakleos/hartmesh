@@ -380,6 +380,8 @@ ROWS = (
     ("account_work", {"account_id": "ben"}, False),
     ("password_links", {"id": "1", "account_id": "ann", "made_by_id": "ben"}, True),
     ("password_links", {"id": "2", "account_id": "ben", "made_by_id": "ann"}, False),
+    ("administrator_sources", {"account_id": "ann", "source": "here", "by_id": "ben"}, True),
+    ("administrator_sources", {"account_id": "ben", "source": "here", "by_id": "ann"}, False),
 )
 
 
@@ -480,7 +482,7 @@ def test_a_deletion_leaves_nothing_of_the_person_and_everything_of_the_others(da
         ("synth_connection_grants", "held_connection_grants", "service_connections", "identity_holds"),
         ("service_connections", "scheduled_tasks", "telegram_bot_links", "channel_connections", "identity_holds"),
         ("service_connections", "scheduled_tasks", "channel_connections", "account_returned_work"),
-        ("service_connections", "scheduled_tasks", "channel_connections", "identity_holds", "personal_access_tokens", "password_links"),
+        ("service_connections", "scheduled_tasks", "channel_connections", "identity_holds", "personal_access_tokens", "password_links", "administrator_sources"),
         ("account_returned_work", "password_links"),
     ],
 )

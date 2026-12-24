@@ -31,6 +31,7 @@ import {
 import { I18nContext } from "@/core/i18n/context";
 import { enUS } from "@/core/i18n/locales/en-US";
 import { zhCN } from "@/core/i18n/locales/zh-CN";
+import { plain } from "@/core/i18n/unbroken";
 import type { Account, Accounts } from "@/core/people/accounts";
 
 import {
@@ -180,8 +181,10 @@ async function open(name: string) {
   return screen.findByRole("dialog", { name });
 }
 const message = async () =>
-  (await screen.findByText(/This link is only for you|仅供你本人使用/))
-    .textContent;
+  plain(
+    (await screen.findByText(/This link is only for you|仅供你本人使用/))
+      .textContent,
+  );
 const travelled = async (move: () => void) => {
   const landed = new Promise((resolve) =>
     window.addEventListener("popstate", resolve, { once: true }),
@@ -393,9 +396,13 @@ describe("a new link", () => {
     type("Your own password", "wrong one");
     answer = refuses(403, "own_password_wrong");
     fireEvent.click(confirm);
-    expect((await screen.findByRole("alert")).textContent).toBe(
-      "That is not your password.",
-    );
+    await within(question).findByRole("alert");
+    // The row behind the question does not say it, too.
+    expect(
+      screen
+        .getAllByRole("alert", { hidden: true })
+        .map(({ textContent }) => textContent),
+    ).toEqual(["That is not your password."]);
     expect(field("Your own password").getAttribute("aria-invalid")).toBe(
       "true",
     );
@@ -512,9 +519,49 @@ describe("a refusal", () => {
     type("Name", "blake@example.com");
     answer = refuses(422, "not_understood");
     await press("Save");
-    await screen.findByText("A name can't be an email address.");
+    const refusal = await screen.findByText(
+      "A name can't be an email address.",
+    );
     await frames();
     expect(times("A name can't be an email address.")).toBe(1);
+    const hint = screen.getByText("Everybody here can see this name.");
+    expect(field("Name").getAttribute("aria-invalid")).toBe("true");
+    expect(field("Name").getAttribute("aria-describedby")).toBe(
+      `${refusal.id} ${hint.id}`,
+    );
+    expect(document.activeElement).toBe(field("Name"));
+    // Before the hint, so next to the field.
+    expect(
+      refusal.compareDocumentPosition(hint) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    type("Name", "Blake");
+    expect(field("Name").hasAttribute("aria-invalid")).toBe(false);
+  });
+  it("blames no name where it could only not be saved", async () => {
+    show(accounts([reader(), linked()]));
+    const details = await open("Blake Rivers");
+    fireEvent.click(within(details).getByText("Change name"));
+    await screen.findByLabelText("Name");
+    type("Name", "Blake");
+    answer = refuses(503, "busy");
+    await press("Save");
+    await screen.findByText("The name could not be saved. Try again.");
+    expect(field("Name").hasAttribute("aria-invalid")).toBe(false);
+  });
+  it("at a row is said there while Details of somebody else are open", async () => {
+    show(accounts([reader(), linked(), account({ name: "Omar Finch" })]));
+    let refuse: (answer: Response) => void = () => undefined;
+    answer = () => new Promise((resolve) => (refuse = resolve));
+    await press("New link for Blake Rivers");
+    await open("Omar Finch");
+    refuse(Response.json({ detail: { code: "busy" } }, { status: 503 }));
+    await waitFor(() =>
+      expect(
+        screen
+          .getAllByRole("alert", { hidden: true })
+          .map(({ textContent }) => textContent),
+      ).toEqual(["The link could not be made. Try again."]),
+    );
   });
   it("comes into view on the page for somebody new, also where nothing was sent", async () => {
     show(accounts([reader()]), { page: "add" });

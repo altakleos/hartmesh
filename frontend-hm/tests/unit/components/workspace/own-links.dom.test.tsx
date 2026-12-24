@@ -33,6 +33,7 @@ import { UsedLinkNotice } from "@/components/workspace/used-link-notice";
 import { I18nContext } from "@/core/i18n/context";
 import { enUS } from "@/core/i18n/locales/en-US";
 import { zhCN } from "@/core/i18n/locales/zh-CN";
+import { plain, wholeDay } from "@/core/i18n/unbroken";
 
 type Answer = () => Promise<Response>;
 const FEATURES = "/api/features";
@@ -191,7 +192,7 @@ it("lists each link with its maker and what became of it", async () => {
   show(<AccountSettingsPage />);
   expect(
     (await rows()).map((row) =>
-      [...row.children].map((line) => line.textContent),
+      [...row.children].map((line) => plain(line.textContent)),
     ),
   ).toEqual([
     ["Made by Ben Berg, today at 9:40 AM.", "Not used yet."],
@@ -225,10 +226,16 @@ it("lists them in Chinese", async () => {
   );
   show(<AccountSettingsPage />, true);
   expect((await rows()).map((row) => row.textContent)).toEqual([
-    "由 Ben Berg 于 今天 09:40 生成。已于 昨天 15:05 使用。",
-    "由为你所在公司运行 HartMesh 的人员于 12月21日 生成。尚未使用。",
-    "由一位管理员于 12月21日 生成。未使用，已失效。",
+    "由 Ben Berg 于今天 09:40 生成。已于昨天 15:05 使用。",
+    wholeDay("由为你所在公司运行 HartMesh 的人员于 12月21日生成。尚未使用。"),
+    wholeDay("由一位管理员于 12月21日生成。未使用，已失效。"),
   ]);
+  cleanup();
+  answers[MINE] = listed(link("d", { used_at: at(12, 20, 8) }));
+  show(<AccountSettingsPage />, true);
+  expect((await rows())[0]!.textContent).toBe(
+    wholeDay("由 Ben Berg 于 12月21日生成。已于 12月20日使用。"),
+  );
 });
 
 it("says in Chinese what administrators cannot open, and that the list is missing", async () => {
@@ -312,13 +319,12 @@ it("tells it in Chinese", async () => {
   answers[MINE] = listed(...both);
   show(<UsedLinkNotice />, true);
   await screen.findByRole("button", { name: "知道了" });
-  screen.getByText(
-    "有人于 12月21日 16:20 使用 Ben Berg 于 12月21日 生成的链接，为你的账号设置了新密码。",
-  );
-  screen.getByText(
-    "有人于 12月2日 08:05 使用由为你所在公司运行 HartMesh 的人员于 12月1日 生成的链接，为你的账号设置了新密码。",
-  );
-  screen.getByText("如果不是你本人操作，请告知管理员，并获取新链接。");
+  for (const told of [
+    "有人于 12月21日 16:20 使用由 Ben Berg 于 12月21日生成的链接，为你的账号设置了新密码。",
+    "有人于 12月2日 08:05 使用由为你所在公司运行 HartMesh 的人员于 12月1日生成的链接，为你的账号设置了新密码。",
+  ])
+    screen.getByText(wholeDay(told));
+  screen.getByText("如果不是你本人操作，请告知管理员，并请其生成新链接。");
 });
 
 it("keeps telling when nobody answers, and goes when asked again", async () => {
@@ -440,7 +446,7 @@ it.each([
   [
     true,
     "由 Ben Berg 生成。已使用。",
-    "有人使用 Ben Berg 生成的链接，为你的账号设置了新密码。",
+    "有人使用由 Ben Berg 生成的链接，为你的账号设置了新密码。",
   ],
 ])("leaves out a time it cannot read (Chinese: %s)", async (zh, row, news) => {
   const strange = [
@@ -475,7 +481,7 @@ it.each([
   ],
   [
     true,
-    "管理公司账号的人可以重置你的账号并以你的身份登录。这不会在此处显示。",
+    "管理公司账号的人可以重置你的账号并以你的身份登录。此类登录不会在此处显示。",
   ],
 ])(
   "tells company sign-in who else can get in, Chinese %s",

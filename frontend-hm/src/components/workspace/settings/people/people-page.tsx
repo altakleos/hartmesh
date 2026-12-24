@@ -398,7 +398,8 @@ function List({
           ref={said}
           role="status"
           tabIndex={-1}
-          className="scroll-mt-4 font-medium focus:outline-none"
+          // With the title of the page, which stands above it.
+          className="scroll-mt-16 font-medium focus:outline-none"
         >
           {told.act === "let_in"
             ? copy.letIn.done(fullName(told.person))
@@ -432,6 +433,7 @@ function List({
             key={row.id}
             person={row}
             acts={acts}
+            inFront={row === (askedOf ?? person)}
             making={acts.busy && making === row.id}
             newLink={() => void newLink(row)}
             linkRef={(element) => {

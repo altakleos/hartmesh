@@ -51,6 +51,31 @@ test("an administrator adds, turns off and on, and deletes a person through the 
 
   await page.goto(PEOPLE);
   await button(page, `Details: ${name}`).click();
+  await button(page, "Make administrator").click();
+  await page.getByLabel("Your own password").fill(PASSWORD);
+  await pressConfirm(
+    page,
+    page
+      .getByRole("dialog", { name: `Make ${name} an administrator?` })
+      .getByRole("button", { name: "Make administrator" }),
+  );
+  await expect(page.getByText(/^Administrator, made by you, /)).toBeVisible();
+  await start.goto(PEOPLE);
+  await expect(button(start, "Add a person")).toBeVisible();
+  await button(page, "No longer an administrator").click();
+  await page.getByLabel("Your own password").fill(PASSWORD);
+  await pressConfirm(
+    page,
+    page
+      .getByRole("dialog", { name: `${name}: no longer an administrator?` })
+      .getByRole("button", { name: "No longer an administrator" }),
+  );
+  await expect(button(page, "Make administrator")).toBeVisible();
+  await start.goto(PEOPLE);
+  await expect(start.getByRole("dialog")).toBeVisible();
+  await expect(button(start, "Add a person")).toHaveCount(0);
+  expect(await me()).toBe(200);
+
   await button(page, "Turn off account").click();
   await pressConfirm(page, button(page, "Turn off"));
   await expect(page.getByText("Turned off by you")).toBeVisible();

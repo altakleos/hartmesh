@@ -56,6 +56,7 @@ export function PersonRow({
   open,
   buttonRef,
   acts,
+  inFront,
   making,
   newLink,
   linkRef,
@@ -64,6 +65,8 @@ export function PersonRow({
   open: () => void;
   buttonRef: Ref<HTMLButtonElement>;
   acts: LinkActs;
+  /** A window about this person is open, and says what went wrong. */
+  inFront: boolean;
   /** Its link is on the way. */
   making: boolean;
   newLink: () => void;
@@ -71,6 +74,7 @@ export function PersonRow({
 }) {
   const { copy, t } = usePeopleCopy();
   const line = useQuietLine(person);
+  const refusal = useLinkProblem(person, acts);
   const name = fullName(person);
   const warns =
     person.work?.state === "unconfirmed" ||
@@ -87,7 +91,7 @@ export function PersonRow({
         )
       }
       state={warns ? <span className="text-warn">{line}</span> : line}
-      refusal={useLinkProblem(person, acts)}
+      refusal={!inFront && refusal}
       linkSubject={name}
       links={[
         ...(person.link && person.may.includes("new_link")

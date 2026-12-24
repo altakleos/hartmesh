@@ -3140,7 +3140,10 @@ export function createEnUS(product: string): Translations {
         version: "Version",
         versionAndSupport: "Version and support",
         advanced: "For advanced use",
-        seats: (n: number, m: number) => `${n} of ${m} seats in use`,
+        seats: (n: number, m: number) =>
+          n > m
+            ? `${n} accounts, ${m} seat${m === 1 ? "" : "s"}`
+            : `${n} of ${m} seats in use`,
         notSwitchedOn: (provider) =>
           `This page is not switched on for your company. Ask ${provider ?? "your provider"}.`,
         notAvailable:

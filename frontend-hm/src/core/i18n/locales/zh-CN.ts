@@ -18,6 +18,9 @@ export function createZhCN(product: string): Translations {
       : kind === "person" && name
         ? ` ${name} `
         : "一位管理员";
+  /** A space belongs at a figure, and none after a day, which ends in 日. */
+  const moment = (when: string) =>
+    `于${/^\d/.test(when) ? " " : ""}${when}${when.endsWith("日") ? "" : " "}`;
   const storageWait = (provider: string | null) =>
     provider
       ? `在 ${provider} 修复前，对话可以继续，但无法使用文件。`
@@ -2879,7 +2882,8 @@ export function createZhCN(product: string): Translations {
         version: "版本",
         versionAndSupport: "版本与支持",
         advanced: "适合进阶使用",
-        seats: (n: number, m: number) => `已使用 ${n} 个席位，共 ${m} 个`,
+        seats: (n: number, m: number) =>
+          n > m ? `${n} 个账号，${m} 个席位` : `已使用 ${n} 个席位，共 ${m} 个`,
         notSwitchedOn: (provider) =>
           `此页面未对你的公司开启。请联系${provider ? ` ${provider}` : "你的服务提供方"}。`,
         notAvailable: "你无法使用此页面。请联系管理员。",
@@ -3289,11 +3293,11 @@ export function createZhCN(product: string): Translations {
       ],
       failed: ["登录未完成。", "请重试。"],
       accessOff: [
-        `你使用 ${product} 的权限已被关闭。`,
+        `你使用 ${product} 的权限已被停用。`,
         "如需恢复，请联系你所在公司的管理员。",
       ],
       newLink: [
-        "已为你生成新链接，因此你已被退出登录。",
+        "已为你生成新链接，因此你的登录已失效。",
         "请使用新链接设置密码。",
       ],
       noAccess: [
@@ -3330,28 +3334,28 @@ export function createZhCN(product: string): Translations {
       cannot:
         "管理员使用自己的账号时，无法打开你的私有 Synth，也无法打开你未共享的对话和文件。",
       company:
-        "管理公司账号的人可以重置你的账号并以你的身份登录。这不会在此处显示。",
+        "管理公司账号的人可以重置你的账号并以你的身份登录。此类登录不会在此处显示。",
       about:
         "管理员可以为你生成新链接，例如在你忘记密码时。使用该链接的人会以你的身份登录。最近 90 天内为你生成的链接会列在这里。",
       none: "最近 90 天内没有为你生成过链接。",
       notLoaded: "无法加载这些链接。",
       madeBy: (by, when) =>
-        `由${linkMaker(by)}${when ? `于 ${when} ` : ""}生成。`,
-      usedAt: (when) => (when ? `已于 ${when} 使用。` : "已使用。"),
+        `由${linkMaker(by)}${when ? moment(when) : ""}生成。`,
+      usedAt: (when) => (when ? `已${moment(when)}使用。` : "已使用。"),
       notUsed: "尚未使用。",
       over: "未使用，已失效。",
       today: (time) => `今天 ${time}`,
       yesterday: (time) => `昨天 ${time}`,
       failed: "操作未成功，请重试。",
       used: (at, by, made) =>
-        `有人${at ? `于 ${at.day} ${at.time} ` : ""}使用${by.kind === "provider" ? "由" : ""}${linkMaker(by)}${made ? `于 ${made} ` : ""}生成的链接，为你的账号设置了新密码。`,
-      notYou: "如果不是你本人操作，请告知管理员，并获取新链接。",
+        `有人${at ? `于 ${at.day} ${at.time} ` : ""}使用由${linkMaker(by)}${made ? moment(made) : ""}生成的链接，为你的账号设置了新密码。`,
+      notYou: "如果不是你本人操作，请告知管理员，并请其生成新链接。",
       ok: "知道了",
     },
     passwordLink: {
       setUpTitle: "设置你的账号",
       newPasswordTitle: "设置新密码",
-      signInAs: ["你使用 ", " 登录。"],
+      signInAs: ["你的登录邮箱是 ", "。"],
       choose: "设置密码",
       save: "保存并登录",
       notSaved: "无法保存你的密码，请重试。",
