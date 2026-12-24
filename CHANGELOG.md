@@ -7,52 +7,615 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Operator upgrade
+## [2.2.0+hartmesh.137] - 2026-12-24
 
-- Upgrade the application and move the catalogue to `operator/product/connections/` together. Roll both back together. The previous version reports the new pack as unreadable. Either mismatch makes saved services unavailable.
+**Administrators look after the people of their company themselves.** Settings has a page "People": who can sign in, adding somebody with a link, turning an account off and on, and deleting it for good.
 
-### Service requests
+**Before upgrading, take a copy of the data disk.** This release adds five database migrations, and it can delete accounts for good. To go back, restore that copy together with v2.2.0+hartmesh.136.
 
-- Connected services can request confirmation in chat. Only the person who requested the action can answer. A chat also reports when a service blocks an action or omits results.
-- Reopening a conversation during submission now shows a retry message if confirmation fails. The link to manage approvals announces that it opens another tab.
-- MCP errors retain distinct JSON details alongside text. The diagnostic log records HTTP status on failed connections without printing the response body.
+**Two commands behave differently: read "Operators" before you use them.** `accounts release-seat` now deletes everything that belongs to the account. `accounts disable` stops at the last administrator.
+
+### People
+
+- "Settings, People" shows administrators every account: who is an administrator, who is turned off, who signed in when, and who was deleted lately.
+- **Adding a person** gives you a link to pass on. They set their own password with it. Nobody sees or sends a password any more.
+- **Turning an account off** ends its sign-ins, links, access tokens and running work at once. Everything is kept. Turning it on again brings back the schedules, chat apps and connections that were stopped.
+- **Deleting an account** is final. The page says beforehand what goes and what stays. A chat with others stays until its last person ends it, and shared synths go on.
+- **Letting somebody in again** makes a fresh account with the same sign-in. Nothing of the deleted one comes back except the name.
+- **A new link** helps somebody who can't sign in any more. They are told afterwards that it happened.
+- The last administrator can't be turned off or deleted, not even by two people at the same moment. The first set-up stays closed once there has been an administrator.
+- People see the links made for their own account under "Account". The sign-in page says when an account is turned off, or when a private account isn't let in.
+
+### Chats
+
+- The assistant's reasoning stays closed until you open it. What you open stays open.
+- Reasoning that a model writes inside its answer is left out of the text, titles and notifications.
+
+### Technical screens
+
+- People no longer see token counts, Subagents, Spaces and the row "Custom agents". `HARTMESH_TECHNICAL_SCREENS=on` shows them to administrators again. Custom agents, their pages and bots keep working for everybody at their addresses.
+- Counting, limits and budgets are unchanged. The old page "Integrations" is gone; its address opens Connections.
+
+### Slack
+
+- A Slack app that had just started is no longer stopped for a moment. "Connect" then said that Slack isn't running, and an answer could get lost.
+- With the provider's Slack app the line no longer ends now and then, which made answers late.
+- Saving the company's own bot token again unchanged disconnects nobody.
+- A server that is stopped no longer waits for ever for Slack.
+
+### Fixes
+
+- A scheduled task no longer stays "running" for ever after a failed "Run now". Tasks that are stuck start again by themselves, once.
+- Turning an account off ends its access tokens at that moment.
+- After "stop", a large job can now say that every part has ended.
+- Wrong tries at "Change password" are counted. After too many, the page says to wait.
+- A company sign-in gives a role only for an address the person really has.
+- A memory service that refuses to delete is no longer taken for one that has.
+- Pasted text with characters that can't be stored no longer ends in an error. A NUL is dropped from free text; half a character is refused with a sentence that says so.
+- The Chinese page "Account" addresses its reader the same way throughout.
+
+### Operators
+
+- **`accounts release-seat` deletes for good:** chats, files, memory, connections and everything else that is only that person's. It did not do that before. There is no way back except the copy of the data disk.
+- **`accounts disable`, `limit-role` and `release-seat` refuse** when nobody who can sign in would be left as an administrator. `--allow-no-administrator` does it all the same.
+- **`accounts new-link` is new.** It replaces the password of somebody who is locked out.
+- **`POST /api/v1/auth/users` answers with a link** instead of a one-time password, and wants the date as `today`. Scripts have to be adapted. The command `add_user` still gives a one-time password.
+- **Old chats without a recorded owner** are deleted with an account only where everything in them is proved to be that person's. `accounts list` names those that are kept in doubt.
+- `reset_admin` leaves an account of the company sign-in alone while another administrator can sign in with a password.
+- `execution_stop_confirmed` can become `true` after a cancellation, so repeating the command is worth it.
+- `enable --restore-held` also brings back connections of synths, and says `account_deleted` where nothing can come back.
+- A content store in a folder of its own that you took out of the configuration before this release isn't known to a deletion. A helper's sandbox that was started before this release blocks the deletion of its owner until it ends.
+- Pages that are open during the upgrade ask to be reloaded.
+
+### Schema changes
+
+Five migrations follow `0081_slack_shared_app` and run automatically.
+
+- `0082_account_acts` adds the table of what is done to accounts, notes whether there has ever been an administrator, and adds two columns to `users`.
+- `0083_held_while_off` adds two empty tables for what comes back to somebody who is turned on again. What an earlier release stopped is not known any more.
+- `0084_batch_item_stop` adds columns to `subagent_batch_items` that may be empty.
+- `0085_account_work` adds an empty table of what is left to do for an account, and one column to `account_acts`.
+- `0086_password_links` adds the empty table of links.
+
+A downgrade of the schema is refused once an act, a link or held work is stored. Restore the copy of the data disk instead.
+
+## [2.2.0+hartmesh.136] - 2026-12-23
+
+**Where your provider has its own app for a service, you no longer have to make one.** An administrator switches the service on and people sign in. This applies only where the product pack offers such an app and the installation is set up for it. Without one, signing in works as before.
+
+**Before upgrading, take a copy of the data disk.** This release adds two database migrations. To go back, restore that copy together with v2.2.0+hartmesh.135.
+
+### Services and connections
+
+- With the provider's app there is no client to make and no key to copy.
+- A company with an app of its own keeps it until an administrator presses "Switch" in "Change setup". Nobody is disconnected: each connection goes on with the app it was made with until its person signs in again.
+- It can go back to its own app the same way. "Remove the old app" ends the connections that still use it within about an hour, and they are warned beforehand.
+- Where the pack can tell work accounts from private ones, private accounts cannot connect until an administrator allows them under "Details". Turning it off again asks first. Connected private accounts are then not used, but they are kept and work again when allowed.
+- When the provider's app is stopped, connections go on working, but nobody can sign in anew. When it is ended or no longer offered, connections are kept and read "isn't available right now".
+- When a service cannot be reached at the start of a chat, the assistant is told so. It no longer has reason to ask people to connect again.
+- Cancelling a new sign-in at a connection that works says "Nothing was changed."
+- The welcome of a synth with memory off no longer says that it keeps one. Before and after a change to a connection added by address, the text no longer counts shared synths as if they were all.
+
+### Slack
+
+- Where the provider has a Slack app, an administrator adds it with "Add to Slack": no Slack app to make and no keys to copy.
+- A company with its own Slack app can change to the provider's. The old bot answers until Slack has agreed, and its keys are kept.
+- Under "Details" an administrator can switch back, remove the kept keys or disconnect Slack. Each asks first and says what happens to connected people.
+- The row says when the app was removed in Slack, was ended or is no longer offered, or when messages are late.
+
+### Chats and agents
+
+- The word beside Send is now a quiet settings icon. The word shows once somebody chooses "Quick", "Thorough" or "Reasoning mode". Stored settings and their effect are unchanged.
+- Assignments now get the step limit of scheduled runs (1,000 by default) instead of 100. One that reaches it says so and can be resumed.
+
+### Fixes
+
+- "Stop" frees "Send" at once, also while the page is still joining or reconnecting to an answer.
+- After a sign-in that came to nothing, the notice is shown. It could be missing.
+- Pressing twice by mistake no longer confirms "Switch off", "Remove the keys" or "Disconnect" of an account.
+- Pressing Back early in Connections no longer loses the keyboard focus.
+- A chat app that would not stop after its settings changed is stopped and started again, instead of running on with the old ones.
+
+### From DeerFlow
+
+- Merged from upstream: a request too long for the model is shortened and retried, long lines can be read on, usage totals include interrupted, timed-out and waiting runs, and follow-up suggestions stay with their reply.
+- Also: images from tools reach OpenAI-compatible vision models, and a message queued before the agent asked a question no longer answers it.
+
+### Operators
+
+- **To offer the provider's apps,** all of this is needed: `sign_in_service` in the pack's `pack.json`, `shared` with its test day for each app, `HARTMESH_SIGN_IN_SERVICE_ID`, `HARTMESH_SIGN_IN_SERVICE_SECRET`, `HARTMESH_PROVIDER_KEYS_SECRET` and a public `HARTMESH_PUBLIC_HOST`. While something is missing, `cn status` and `cn pack` say what.
+- For Slack, the pack also lists the app's permissions in `channels/slack.json`, and the Gateway must reach the sign-in service on port 443, including a WebSocket. Slack needs no way in.
+- Earlier releases report the new pack fields as unknown and ignore them.
+- On Kubernetes, upgrade the provisioner before the Gateway. New sandboxes get no service account token.
+- A local sandbox start now gives up after ten minutes, except on managed storage.
+- The Anthropic presets cache prompts and use only the configured API key.
+
+### Schema changes
+
+Two migrations follow `0079_batch_item_backoff` and run automatically.
+
+- `0080_provider_apps` records which app each connection and pending sign-in was made with (existing ones: the company's own) and adds the table `provider_apps`.
+- `0081_slack_shared_app` adds the empty table `channel_app_tokens`.
+
+A downgrade of the schema is refused once a provider's app was used or an administrator chose between apps or decided about one. Restore the copy of the data disk instead.
+
+## [2.2.0+hartmesh.135] - 2026-12-22
+
+**On SQLite, saving could hang for 30 seconds and then fail with "database is locked".** It happened after "Stop", a time limit or a dropped connection cut a write off at a bad moment. This release repairs it. PostgreSQL was not affected.
+
+**Before upgrading, take a snapshot of the data disk.** This release adds a database migration. To go back, restore the snapshot together with v2.2.0+hartmesh.134.
+
+### Services and connections
+
+- Settings opens "Add by address", the services and the company connections as pages with an address of their own. Reload, Back and shared links work.
+- A server added by address that refuses to list its tools is described with the true cause. "Reconnect" is offered when it refused the sign-in.
+
+### Chats and agents
+
+- An instruction sent while the agent works makes it plan again before its next actions are checked or run.
+- If a run then stops at a question, an approval or an assignment card, subtasks still running are stopped, and their results are kept above the question.
+- Words in brackets such as `[topic]` can be sent.
+- A subtask's usage is charged once, to the step that started it.
+- When a model provider is down or limits requests, an item of a subagent batch waits and tries again later, without using up its attempts. After three outages in a row the batch pauses until somebody presses "Resume". If a tool could already have run, the item fails and is not repeated.
+- The first stop action wins. **Changed:** going back to before a reply that was already interrupted is refused. In a shared conversation only the sender can do it.
+- Editing or retrying a message keeps its images, documents and a skill named at its start.
+
+### Files
+
+- Reading a file that is not UTF-8 text fails with a clear message instead of returning damaged text.
+- **Changed:** a write, append or replace stops when the existing file cannot be checked. A new file is created only when the sandbox confirms that the path is missing.
+
+### Screens
+
+- On phones with large text, the way back in a page's header is readable in full, the labels of a synth's tabs no longer lie over each other, and a synth's settings and assignments are no longer wider than the screen.
+
+### Fixes
+
+- The state of a chat that could not be saved on SQLite no longer keeps later ones from being saved.
+- A server with chat apps no longer hangs when it stops.
+- Keys no longer appear in logs, LangSmith or the error texts of tools when a client quotes the request that failed or refuses a key with a line break or a trailing space.
+- Addresses of services appear in tracebacks, error reports of the web server and LangSmith run errors as scheme and host only.
+
+### Operators
+
+- **Before upgrading, check the `base_url` of a memory model of its own if its provider is DeepSeek.** It was ignored until now. From this release on, conversation text and the key go to that address. Remove it to keep the provider's default.
+- **Changed:** with Langfuse on, compaction started by hand and a memory model of its own are traced too, with conversation text.
+- Checks of models and keys are no longer traced.
+- Configured keys of E2B, OpenSandbox and Tenki are trimmed.
+- Before upgrading or going back, stop new subagent batches and let running ones finish, then stop every Gateway that uses the database.
+- `/runs/wait` answers with the result of its own run only. If that cannot be confirmed, it returns the status and the error. A rollback after an interrupt answers 409.
+- `task` and `batch_task` can require headings in a Markdown file with `markdown-headings:[...]`.
+- A long LightRAG result is cut around the words that match, not at its start.
+- A sandbox provider of your own must say clearly that a file is missing, or `write_file` cannot create it. The sandbox guide lists the accepted forms.
+- A MiniMax profile made by an older setup wizard needs the one-line change in the README.
+
+### Schema changes
+
+Migration `0079_batch_item_backoff` follows `0078_channel_switches`. It adds two columns to `subagent_batch_items` since v2.2.0+hartmesh.134: the nullable `not_before` and `provider_retries`, which starts at 0. Existing items begin without a wait. No other tables or columns change, and there is no new setting.
+
+A downgrade of the schema is refused while an item waits for its provider, still has such tries to go, or a batch is paused by outages. Restore the snapshot instead.
+
+## [2.2.0+hartmesh.134] - 2026-12-22
+
+**After the upgrade, owners of synths should look at "Memory" in their synth's settings.** It read "Off" wherever nobody had turned it off, although the synth did remember. It now shows what is true. No synth's memory was changed. Switch it off where you want that.
+
+### Chat apps
+
+- "Set up" and "Change setup" are pages of Settings. They show the guide that the operator's product pack holds for the app, with the field for each key beside its instructions. Without a guide there is a plain form, as before.
+- Keys are checked before anything is saved. Missing, mixed-up or wrong keys are named, and Slack's own refusals are told apart. After a refusal the app goes on with its earlier keys.
+- A person connects an account with one button: it copies the message and opens the chat with the bot. After connecting, the page suggests a first message.
+- The bot says "Working on it..." only when it works. A sender without a connected account is told where to connect. Under the first answer in Slack, one sentence explains how to continue.
+- **Changed:** Slack accounts connect in a direct message only. A connecting message in a channel is refused, and a code that others could read then works for its sender alone.
+- An administrator reads when an app stopped because the service closed its connection.
+- A morning summary comes at its own time unless that time falls in the quiet hours. **Changed:** with quiet hours in the middle of a day, it used to wait until they ended.
+
+### Synths
+
+- The settings of a synth, the text under the message box and the share window say truly whether the synth remembers.
+
+### Services and connections
+
+- The Details of a company connection that no longer works have a "Reconnect" button.
+- The owner of a synth can read again what a connection reaches, who gave it and when, without switching it off.
+- Listed services are described in the language of the page.
+- Before a server added by address is switched off, the question says that no chat and no synth can use it.
+- The number of synths that use a company connection covers shared synths only.
+- "Services" and "Connections" name what to check. "Not set up" says how many connections are kept.
+- "Chosen by" at the web search stays with the person who chose it when somebody else replaces a key.
+
+### Agents
+
+- When a model's reply is cut off, tool calls that it had not finished are no longer run. The visible text stays, and the chat says that the reply was interrupted. Earlier actions still stand: check their results before trying again.
+- An interrupted item of a subagent batch is not repeated by itself. Its owner can retry it under "Subagent batches" after a warning that earlier actions may be repeated.
+- A scheduled task whose reply was interrupted counts as failed.
+
+### Fixes
+
+- Files and commands no longer fail for up to a minute in chats that need a new workspace, which could happen when the regular storage check met a run that was just starting or ending.
+- "Open custom agents" and "Create skill" in Settings, "New chat" in the command palette and removing the open chat go where they say.
+- On phones, long titles in Settings and the names of channels in the list of chats are readable, and a service's set-up opens at the top.
+
+### Operators
+
+- Before upgrading or going back, stop new subagent batches and let running ones finish, then stop every Gateway that uses the database. Release .133 does not ask before retrying an interrupted batch item, and a retry can repeat actions already taken, so check the item's partial results first.
+- A product pack may hold a set-up guide for each chat app, `channels/<id>.json`, beside `channels.json`. The pack check and the start log name what is wrong in it. Older releases ignore these files.
+- `POST /api/channels/{provider}/runtime-config` answers a refusal with a code and the names of the fields, never a value.
+- The upgrade rehearsal follows a saved web-search key through the upgrade and back.
+
+### Schema changes
+
+No database schema changes since v2.2.0+hartmesh.133. This release adds no migration and no setting.
+
+## [2.2.0+hartmesh.133] - 2026-12-22
+
+**Before upgrading, back up the data disk and keep the snapshot.** This release moves saved search keys and adds three database migrations. To roll back, restore the snapshot together with the previous version and its bundle.
+
+### Chat apps
+
+- Administrators can switch each shared chat app off for a while and on again, under Settings → Channels → "Apps for the company". Keys, connected accounts and chats are kept. Messages that arrive while an app is off are not answered, then or later. Existing apps stay on after the upgrade.
+- Telegram has the same switch, for all its bots at once.
+- "Change setup" holds an app's keys. Removing them is a separate act and still disconnects every account.
+- People see which apps their company switched off, and that their account is kept.
+- Each Telegram bot is one row with its state and what to do next. "Change setup" replaces the three dots. The morning summary says when it is really sent if the quiet hours hold it back.
+- Chat apps connect in the background and retry after a service outage, instead of delaying the start.
+
+### What needs attention
+
+- A red dot at the account name says that this person can repair something: a broken connection, a Telegram bot to check and, for administrators, a stopped chat app or the AI models. The account window and Settings name it and lead there.
+- The menu on the left no longer lists the chat apps. They are in Settings, under Channels, where the line names the apps that work for you.
+
+### Services and connections
+
+- The company's services, company connections, connections added by address and a synth's connections are low rows with one switch each. Everything the cards had is behind "Set up", "Change setup" or "Details".
+- Switching a service or an entry off asks first and says how many connections or synths it affects.
+- Connections show which account is connected, where the service tells it. Before a key is disconnected, a reminder says to delete it in the service's own account if nothing else uses it.
+- After signing in to a service for the company, an administrator comes back to the open list. The row for company connections warns when one needs reconnecting.
+- If a change to a connection by address is saved but may not be in effect yet, the page says so and whom to ask.
+- The host of an entry added by address is sent only to the owner of the synth.
+
+### Web search
+
+- Administrators choose the web search in Settings → AI models, add the company's own key and check it. The "Provider keys" screen is gone. If the chosen search fails, the built-in one answers in the same call.
+- At the first start the Gateway moves the search keys that an earlier release saved. Keep `HARTMESH_PROVIDER_KEYS_SECRET` as it is. `cn models` lists the searches, the one chosen and any key that could not move.
+- **Check before upgrading:** with more than one search key in the environment file, the first stays the search. Picture search and page reading move to the built-in tools where that search does not offer them.
 
 ### Models
 
-- AI models now shows active service problems and lets administrators recheck them. The chat composer links administrators to the affected settings. Dismissing a warning leaves conversations unchanged.
-- If the supplier list stalls, administrators can still check the affected model and reach support. Web search credentials have a separate editor.
-- Administrators can turn models on or off, select a default and inspect recent use. The model list marks the default and flags temporary outages. A chat can keep its saved preference while another available model handles the request.
-- Chat remembers the model you choose. Changing a different preference in an older tab leaves your newer model choice intact.
-- When another model handles a reply, the conversation identifies it. Shared copies, downloads and messaging apps keep that explanation. You can retry a failed message without losing a draft.
-- Personal reports group usage by configured model. Live replies omit details about the underlying service.
-- A completed answer keeps its model and usage information, even if the catalogue changes. The operator command `cn models` reports availability and recent administrative changes.
+- Provider entries can name sampling fields to leave out, how thinking levels are sent and when tool call identifiers are kept.
 
-- Adding or replacing a company model key and editing its model selection now return `application/x-ndjson`. Each probe reports its result as soon as it finishes. The final line preserves selection order and includes `code` and `message` if the save failed. Five probes can run concurrently, with a 20-second limit per model and five minutes for the batch. Closing the connection allows the batch to finish and commit. Stopping the Gateway cancels unfinished checks. The API distinguishes exhausted credit (`limit`), inaccessible models (`model`) and temporary throttling (`not_now`). Listing and probing both consult provider-specific errors before classifying by HTTP status. A changed endpoint appears as `address_changed` in `GET /api/company-model-keys`. Discovery and edits to the selection return HTTP 409 for these keys. Existing chat calls retain the saved endpoint.
+### Operators
+
+- The connection catalogue of a product pack has a folder of its own, `connections/`. Deploy a pack in the new layout together with this version, and restore both together on a rollback.
+- `/api/features` gains `attention_services`. `attention` is now the number of services to repair.
+
+### Schema changes
+
+SQLite and PostgreSQL apply these migrations on upgrade from v2.2.0+hartmesh.132. They run automatically.
+
+- 0076_search_keys adds `purpose` to company_model_keys and creates web_search_changes, the history of search choices.
+- 0077_search_health creates web_search_health, so that waits after a failed search survive a restart.
+- 0078_channel_switches creates channel_switches. An app without a row is on.
+
+Each refuses a downgrade once it holds data. Restore the snapshot instead.
+
+## [2.2.0+hartmesh.132] - 2026-12-22
+
+### Services
+
+- Tools of connected services load again. In v2.2.0+hartmesh.131, services that support the 2026-07-28 revision of the Model Context Protocol, among them Gmail, Linear and Notion, refused every tool listing and call, although they showed as connected. No one needs to reconnect.
+- For each HTTP service the Gateway now asks which form of the protocol it supports and uses only that form. Services of the 2026-07-28 revision need fewer requests per call.
+
+### Schema changes
+
+No database schema changes since v2.2.0+hartmesh.131.
+
+## [2.2.0+hartmesh.131] - 2026-12-21
+
+**Before upgrading, back up the data disk and keep the snapshot.** To roll back, restore the snapshot with the previous version. Running the old version against the upgraded database can lose access to saved keys and answers.
+
+### Models and chat
+
+- Administrators can manage company keys, check which models each key can reach, turn models on or off and choose the default in Settings → AI models. The page explains who pays before a change can move usage to a company key.
+- Chat remembers your model choice. If a key hits a limit or stops working, the Gateway can try another key or an eligible alternative model. Replies show which model responded and whether it received the pictures. Administrators can inspect key problems without exposing those details to other readers.
+- The Gateway reads provider definitions from the bundle. With HARTMESH_PROVIDER_KEYS_SECRET set, startup moves eligible saved model keys and models into company storage. Keep the original encryption secret available. Check `cn models` after upgrading for entries that could not move. Search credentials remain separate.
+
+### Services and search
+
+- **Check timeout settings before restarting.** The Gateway rejects invalid `timeout` values for `web_search`, `image_search` and `web_fetch`. Remove InfoQuest’s old `-1` override. Set a number between 1 and 120 seconds inclusive, or omit the field for the default (20 seconds for searches, 60 for fetching pages).
+
+- A connected service can ask for approval in the conversation. Telegram directs you to the conversation to answer.
+- Chat now flags unsuccessful searches. Empty results remain successful. Search clients honor longer configured timeouts. The built-in search logs `busy` if a request expires while waiting for a slot.
+- The fastCRW cloud default is now `https://api.fastcrw.com/firecrawl`. If you supply a base URL, include any path prefix before `/v2/search` or `/v2/scrape`.
+
+### Schema changes
+
+SQLite and PostgreSQL apply these migrations on upgrade from v2.2.0+hartmesh.130. The migration runs automatically.
+
+- 0069_company_key_marks adds unreadable, setting and own_first to company_model_keys, setting to company_model_events and the company_moved_models table to track migration.
+- 0070_model_key_states creates model_key_states and model_key_state_events for temporary restrictions and their history.
+- 0071_model_key_notes creates model_key_notes for key checks.
+- 0072_model_choices creates model_row_switches, model_default_choice and model_choice_events for administrator selections.
+- 0073_service_questions creates service_questions with indexes for conversations, claims and requesters.
+- 0074_answer_history adds runs.model_record and creates run_model_answers with an index for model and time. Downgrade refuses to discard populated answer history.
+- 0075_model_inventory adds reached and reached_at to company_model_keys for the most recent model inventory.
+
+## [2.2.0+hartmesh.130] - 2026-12-19
+
+### Models
+
 - The Compose bundle offers current models in place of ones their companies shut down or renamed. `gpt-4` and `gpt-5-responses` go; `gpt-6.1-terra` (now the first row) and `gpt-6.2-sol` take their place. Also replaced: `gemini-2.5-pro` by `gemini-3.8-flash`, `kimi-k2.5` by `kimi-k3.1-pro`, `doubao-seed-1.8` by `doubao-seed-2.0-lite`, `glm-5.2-cp` by `glm-5.3-cp`, `mimo-v2.5-pro` by `mimo-v2.6-pro`, and `novita-deepseek-v3.2` by `novita-deepseek-v4.1-flash`. `atlascloud-qwen3-thinking` goes with no replacement. Where the bundle supplies the models, write the new names in custom agents and subagents that named an old one, and in roles where authorization is on. Until then, a conversation, a custom agent or a scheduled task that names one is answered by the default, and a subagent set to one uses its conversation's model. A model list or `HARTMESH_MODELS_FILE` keeps its own rows: change any row whose `model` is one of the shut-down models. The new OpenAI rows speak the Responses API, so a service reached through `OPENAI_BASE_URL` must answer `/responses`. See the Compose guide's "Bundled models replaced".
 - Provider descriptions add GPT-6.2 Sol and GPT-6.3 Astra, Claude Fable 5.2, Opus 5.5, Sonnet 5.5 and Haiku 5.5, Gemini 3.8 Flash, MiMo V2.6 Pro, and DeepSeek V4.1 Flash on Novita. Both DeepSeek Flash names see pictures. Novita uses the client that sends a model's earlier reasoning back, and may pass conversations on to the model's own company. In a `format: 2` list a Novita row names `PatchedChatStepFun`, or gives `model_provider: novita` and leaves `use` out: one that names `langchain_openai:ChatOpenAI` refuses to render and the Gateway does not start. Every earlier model stays, and keys saved for them are called as before.
-- Through a `format: 2` model list, `claude-sonnet-5-5` gets the adaptive thinking its provider description gives.
-- For developers: `managed_model_providers.py` is gone. Saved models (`/api/managed-models`) are called from their provider descriptions plus `saved_model_kinds.json`, which holds what earlier releases knew beyond those descriptions, so each sends the same request as before. Nothing operators or users see changes.
-- Company model keys now answer model calls, from the next message and with no restart. When a key's model is already in the model list (the same provider and model, or one the provider description maps to it), the list still shows that model once, with its name and place, and its keys are tried in turn: company keys marked to be used first, oldest first, then the model's own key from the list, then the remaining company keys. A key is tried only when the one before does not answer, and nobody is told which key answered. When none of its keys can answer, another model does (see below). If every one fails, people read the sentence described below. A model that is not in the list is shown after the others as `{provider}:{model}`; one from a key at a typed-in address is shown as `{model}@{digest}`, a short hash of the address, so members are never sent the address. A key at the entry's own provider is paced by the entry's `request_admission`, with a separate budget. With `DEER_FLOW_TENANT_WRITTEN_ENDPOINTS=on`, calls with a key at a typed-in address use only the HTTP clients that refuse private addresses. Removing a key applies to the next message; a run under way finishes with the key it started with. With more than one Gateway process, another process sees a change at its next start.
-- When every model call fails, people read one plain sentence instead of the model company's error: "No AI model can answer right now. Your message is kept here. Ask an administrator." When the model would not take the message itself (HTTP 400, 413, 422), they read "{model} did not accept this message. Change it and send it again.", with the model's name. Runs, subagents and chat apps all report that sentence. What the model company wrote, and the key the call was sent with, reach none of these, nor the run's events. The lead agent, subagents and the embedded client all build the model handler; only in a graph built without it can a model error escape the run, and LangGraph then still stores that error's `repr`, with the company's text, in the checkpoint's pending writes. History an earlier release wrote reads the same way to any session but an administrator's own, and the stored rows are unchanged: a failed call's message in a thread's messages, state, history and run streams gives neither the error's text (`error_detail`) nor the client's class (`error_type`), and DeerFlow's "LLM request failed: …" reads as the sentence that no AI model can answer; a run's `run.error` that is not the model handler's own reads `run_failed`, with `error_type` `run_failure`, which now also covers other errors of a run; and a scheduled run's `error`, or a task's `last_error`, that the host did not write reads as `null`, so the tasks page no longer shows such text. The console's run list and a waited run's `error` follow the same rule as scheduled runs. A waited run's `__error__.message` then reads "Run failed.". A transcript download reads the same way; a person's data export and a conversation shared from now on always do, whoever asked. Search snippets and the messages around a hit do too, and a search for the stored words finds nothing, though the index may still hold them. A run's events page gives a message event's message the same way. A subagent's failure reads to a person as the task's fixed words ("Task failed.", or "Task timed out." and the like), unless it is one of the sentences above: in the task's result, its progress event and run events, and a batch item's `error` and `results.jsonl`; the lead model still reads the error as stored. Three things still show an earlier release's text as it was stored. A conversation shared before this release shows the text it was published with: a snapshot is frozen when it is published and keeps no mark of a failed call. Publishing it again replaces it. Continuing such a conversation copies its answers as published, because an answer that quotes DeerFlow's words for a failed call cannot be told from one DeerFlow wrote; a conversation continued before this release holds its copies the same way, with no mark either. An MCP task's `notification_error` is shown as stored. A key the company quotes masked (with a run of `****`) is removed too. For each failed call of a conversation, the model handler logs one line with its status, its code (cut to 64 characters) and what the company said, with the key removed from both, and no traceback; a call that met silence also gets its error's type and the lines of code it passed through, as a database pool's timeout can look like silence. DeerFlow also logs a line of its own for each model it stops trying, with a traceback of the product's error, which holds nothing the company wrote. Work that calls a model beside a conversation logs only a failed call's status and code, with no traceback, adding the same type and lines of code after silence: the title, the summary, memory, the goal check, follow-up suggestions, polishing a message's wording, drafting a goal from a chat, document summaries and the skill security scan. When the code around a call fails, the log line names the error's type and holds its traceback, with any masked key removed (and, for a conversation's call, the call's own key), unless a model company's error is anywhere inside it; then the line gives its type and that error's status and code, and the lines of code it passed through without any error's text. Run events `llm.error` hold the failure's kind (`did_not_answer`, `limit_reached`, `key_refused`, `no_longer_offered` or `rejected_request`, read with the same company description as the conversation) and `status_code` instead of the error's text.
-- When a provider description says how its company reports a reached limit, a refused key or a retired model, the model's next key answers at once, without the usual retries. HTTP 401 (a refused key) and HTTP 404 (a retired model) move to the next key the same way for every company, unless its description gives its own sign for that case. Any other refusal (HTTP 402, 403, 451 and other 4xx) that a description does not cover ends the message, and no other key is tried. When a key at the model's own provider rejects the message itself (HTTP 400, 413, 422), the message ends with the sentence that names the model: that key calls the same model at the same company. A key at another company that offers the same model follows that company's rules, so its rejection lets the next key in line answer. A rejection by such a key or by another model standing in is told with a model's name only when every place tried before it rejected the message too, and then with the name from the earliest of them; after a place that did not answer, hit a limit or refused its key, people read that no model can answer. That message's kind is then never `rejected_request`: it is the kind of the asked model's own last failure, or `did_not_answer` when the asked model did not fail itself, so a limit the asked model reached still ends the run with `model_refused`. A Gateway started without the secret for company keys still reads these descriptions.
-- When a run's model calls fail, Telegram gives the sentence the web shows for it, that no AI model can answer or that the named model did not accept the message, and keeps its Try again button; an administrator reads the same sentence. It no longer says that the AI service refused the request. Any other failure still reads "Something went wrong and the message was not answered. It is kept." Telegram takes the sentence from the run's `run.error` event, which a run that ends on the model handler's message now records too: the message's kind, with `error_type` `ModelCallFailed` and, for a rejection, the model's name. A model error that escapes the run is marked the same way. A reply queued before the upgrade is sent as it was saved.
-- Run events `llm.error` give the model provider a failed call went to (`provider`), that provider's model id (`model`), the client's own error class (`error_type`) and, for an event an earlier release wrote, the error's text, only to an administrator's own session. Any other session reading `GET /api/threads/{thread_id}/runs/{run_id}/events` gets no `provider`; `model` is the name of the model's row, whichever of its keys made the call, or is left out when no single row calls the model under that id; `error_type` reads `model_failure`; and a content other than one of the five kinds reads `did_not_answer`. The stored events are unchanged.
-- A run stopped because a limit was reached or a key was refused finishes with `model_refused` as its stop reason. That now includes HTTP 402, 451 and other 4xx refusals a description does not cover, which used to end as an ordinary error. A stream that fails after its HTTP 200, and a server error or an HTTP 408, 409, 425 or 429 inside another error, end as before.
-- Each profile's policy version and assembly fingerprint change one time with this release, because the run's model handler is now the product's own class.
-- If the chosen model gives no answer, a different one from the list replies in its place. Each model gets up to eight models and keys that can reply for it, whether or not company keys exist: first the chosen model's remaining keys, next the default model, and after it the other models in list order. A key that misses this cut, yet that some model people can choose uses, still gets a slot: an empty one while fewer than eight are filled, otherwise the rearmost slot of a key that appears twice. The chosen model's own key counts as appearing already. When all eight hold different keys, as with ten models on ten keys, the keys left over are named in the Gateway log. A model list's own `fallbacks` give way to this; such a list still loads, and `render_config.py --check`, `cn models` and `cn models --check` print one note for each entry that has the field. Adding or removing a company key, or moving it to first or backup, rebuilds every line from the following message on. Once a key is found used up or turned away, that run and its subagents stop using it. When a different company's key that `same_as` joins to the chosen model rejects the message, that counts as a different model's rejection, so the next one is asked; a rejection by the chosen model's own provider ends the message. While another model is left, a silent call, or a call whose provider asks for a wait above 10 seconds, gets a single try, and so does every later model at an address after two others there gave no answer; other failures, such as a 503, keep the usual retries. After a silence at an address, each later call there that has another model behind it must start its reply within 30 seconds of its pacing slot, or it is cut off; a chunk holding only the role does not count as a start. The last model, a model at another address and a client that cannot stream keep their own time limit, so a person can wait a full time limit more than once. With nothing else left, a retry waits 30 seconds at most. A model with others behind it is built with no retries in its client; `ClaudeChatModel` and `CodexChatModel` make a single pass through their own retry loop. The run's events record when a different model replied (`llm.stand_in`: both models' names, why, and the id of the reply's message), never naming a key, an address or a model company; a subagent's appears in its parent run's events, with its `task_id`. A failed call through one of a model's keys (the chosen one or a stand-in) after which the call moved on to another of that model's keys is marked `administrators_only` and listed to administrators alone, so a model that answered through its next key shows the person nothing of the first; a failure that ended the call there, or moved it to another model, is a person's to read too, and other `llm.error` events are listed as described above. Because those events are left out after a page is read, a person's page of run events can hold fewer than `limit` while more follow. What a run learns is kept in the Gateway's memory until the run ends, or the embedded client's stream closes; this is designed for one Gateway process per installation. With more than one model in the list, each profile's policy version changes too, and so does its assembly fingerprint, as the handler now declares the line.
-- A custom agent's own temperature and output limit now apply whichever of its model's keys answers, not just the first one tried. Another model that stands in for it still gets neither.
-- A company key the Gateway cannot build a model from (for example, with `DEER_FLOW_TENANT_WRITTEN_ENDPOINTS=on`, an Anthropic key at a typed-in address) is now set aside, and the Gateway log names its provider and id; the model's other keys answer. Before, such a key tried first made the model fail for everyone. A model with no other way to be called keeps its keys, and its calls still fail.
-- `GET /api/models` now gives each model the `model` value from the model list, whichever key is tried first. Before, a relaying provider's key tried first put that provider's own identifier there (the model's name with its company in front) for everyone.
-- **Take a backup of the data disk before upgrading, and keep it.** At its first start with `HARTMESH_PROVIDER_KEYS_SECRET`, the Gateway moves the model keys saved under Provider keys and the saved models (`/api/managed-models`) into the company's keys. Each moved model keeps its name, its place and the request it sends, so a model chosen in a person's or an agent's preferences still resolves; a disabled preset model saved with no key is dropped, and a saved model this release cannot build stays in the file. A model key is written as a company key at each provider its setting's rows name, carrying those rows, and is marked used first where `.env` also has a key for the setting. Search keys stay where they are, and so does a key or saved model whose provider this installation's catalogue no longer describes, or a key whose value another setting's company key already has; such a key can be removed under Provider keys but not replaced. A key the current secret cannot decrypt is kept but not used, and `cn models` names it, as it names any company key the current secret does not open; a later start with the secret it was saved under, current or previous, decrypts it again. While such a key is left, or any Provider key or company key neither secret opens, the saved models stay in their file, so their keys are not sealed under a secret that may be the wrong one: start with the secret the keys were sealed under as `HARTMESH_PROVIDER_KEYS_SECRET_PREVIOUS`. The Provider keys rows and the saved-models file are removed once everything has been written and read back; if the move fails or is stopped, what has not moved keeps working and the following start completes it. Each saved model written is recorded, so a later start that still finds it in the file only takes it out, and a change made since to its key is kept; while such a file stays, the model is served from the company's store alone. Without the secret the Gateway leaves both stores alone: the saved-models file keeps serving its models, and no model key can be added until the secret is set. To return to the earlier release, restore the pre-upgrade backup; keys added after the upgrade are lost, and downgrading migration `0069` is not a way back: it drops the marks the move wrote (`setting`, `unreadable` and `own_first` in `company_model_keys`, `setting` in `company_model_events`) and `company_moved_models`, so whoever downgrades anyway deletes a saved-models file still on disk first, or the next upgrade moves it again over the changes made since. `cn models` says so once a key has moved, and lists each key saved under Provider keys and each saved model not moved, one line each with why, or says that a saved-models file left on disk is no longer served; a custom model saved with no key shows `no key`. A moved key names as its adder the administrator who saved it under Provider keys, and a saved model's key names none; the move itself appears only in the keys' history.
-- After the move, Provider keys still sets, replaces and removes a model provider's key, as one of the company's keys, used first; where `HARTMESH_MODELS_FILE` leaves model keys to the provider, it refuses as before. Replacing or removing that key changes only the models its setting brought: a saved model on the same key, or a model added to it under the company's keys, keeps its value. A value that is already one of the company's keys at that provider joins it: that key keeps who added it, takes the setting and its models, and is used first as a whole until the setting leaves it, when it gets back its own used-first mark. Removing a key also removes one that a Gateway still on the earlier release saved there after the move. The page words a refusal of a key another setting holds, or of a key it cannot change, in its own language, and a setting with keys at two providers shows one history line per change. `PUT /api/managed-models` and `POST /api/managed-models/import` refuse every save, edit and import (`409 saved_models_moved`); models are added to the company's model keys instead. `cn models` says when a row answers through the company's key saved for its setting, and `cn models reach` lists what that key reaches. A moved key holds the rows its own release rendered: a row a later release adds for that setting is served by an `.env` key, or once the key is set again under Provider keys.
-- A company model key saved, changed or removed, a model provider's key under Provider keys included, is laid over the model list in a worker thread before the request returns, which keeps that work off the Gateway's event loop. If `config.yaml` stops loading at that moment, the change is still saved and the request succeeds; the next request that reads the configuration fails as it would have. For developers: `test_no_model_provider_table.py` now looks for a provider's host in every word of a string, also where its dots are written `[.]`, `(.)` or `{.}`, and no longer counts a Python dotted name such as `anthropic.types` as a host.
-- The Gateway can hold a key at its limit or refused, or one model through one key that does not answer or is no longer offered, in a state that outlasts one run and a restart (migration `0070` adds `model_key_states` and its history, `model_key_state_events`; downgrading drops both). While one lasts, nothing in it is called: it takes no place in any model's line, a model's name goes to its first key in no state, and a model whose every key is in a state stays listed and answers each message at once with its state's sentence, with no call sent; titles, summaries and memory wait for a later message. A state applies, and ends, from the next message. A state of a setting's key ends at start when the setting's value changed or was emptied, or without `HARTMESH_PROVIDER_KEYS_SECRET`; replacing or removing a company key ends its states, and removing a key under Provider keys without the secret does too. A state that changes between the whole key and one of its models ends and begins in one database transaction. Each time a state begins, changes or ends, the Gateway's log gets an INFO line such as `Model key state began: DEEPSEEK_API_KEY at deepseek is at_limit.`: the setting (or `a company's key`), the model when the state is one model's, the provider and the kind, with no key, id or digest. `try_again` in a model list sets each state's first and longest wait. `cn models` lists the states with when each began, and exits with status 1, saying why under `failing`, while a setting's key is at its limit or refused or no model can answer.
-- A key or model is now set aside, and brought back, only on the evidence of a probe: a fixed one-line prompt sent once, with a 30-second ceiling that ignores the row's own retries and timeout. When a person's call fails with a provider-recognised quota, revoked-key or withdrawn-model answer, or exhausts its retries without a reply, the run moves straight to its next stand-in while a probe goes out; nothing is recorded unless the probe fails identically. Rejected messages (HTTP 400, 413, 422) and models already set aside for that reason trigger no probe. A refusal that no sign in the provider's entry explains sends at most one probe per key every ten minutes, and a probe that sent nothing (it could not be built, or its sender failed) does not count; if that probe is refused too, `cn models` marks the key `refuses, reason unknown`, giving the HTTP status, provider code and start time (exiting 1 for a setting's key), while the key keeps being used and nothing replaces it. Notes live in `model_key_notes` (migration `0071_model_key_notes`, one row per key, starting empty); downgrading that migration drops the table and every note with it, while states stay. That note clears on the key's next reply to a message (not a title, summary or memory call), a successful "Check again", or a new key value, and writes nothing to the states' history. After the `try_again` wait, the first message to arrive sends a single probe per key, shared by every message behind it: success clears the entry, the same failure doubles the wait (once per wait, however many probes land), and a different failure switches the entry's kind; a used-up or refused key that stays silent counts as the same failure, and a probe that could not be built changes nothing. A probe of a whole key goes through one of its models that is not set aside on its own, so a message may hold for a probe sent through another model of the same key. Messages hold for that probe only when every stand-in is unavailable, and for 90 seconds at most; the model a message holds for is the one it names, else its custom agent's own model, else the default. Scheduled tasks and chat apps then receive the reply, or the fixed sentence, once it returns; Stop releases a message without cancelling the probe. An idle installation sends nothing. Administrators can press "Check again" (`POST /api/model-states/{id}/check`; for a model, every key of its row is tried) and operators can run `cn models check SETTING`, which picks the same key as `cn models reach`; success clears the entry, failure records nothing, and both draw on one budget of five per minute. A `cn` write is picked up when the Gateway admits its next run. Each probe logs its outcome, HTTP status and provider code (key-shaped text stripped, 64 characters at most), with no key and no provider message; probes carry nothing from the run that asked for them. An entry is no longer written against a key replaced or removed after the failing call, compared while the states are locked; replacing a key, including a start that moves a newer value saved under Provider keys into the company's key, clears its entries, and entries for company keys deleted from the store are cleared on start. Run a single Gateway per installation.
-- A field replaced on the loaded configuration (an authorization change, say) now reaches the next run while saved models are served from their file too.
+- A model list can start with `format: 2`. It combines the shared list in the pack (`models/models.yaml`) with a customer file named by `HARTMESH_MODELS_FILE`. A customer row with the same name replaces the shared row, new names follow, and `leave_out` removes shared rows. Files without a format number still replace the whole list as before.
+- A `format: 2` list can also set the default model, a wait before trying again for each kind of failure, and a default for web search. The retry waits and the web search default are stored for later use and change nothing yet.
+- In a `format: 2` list, a row leaves out a model whose environment setting is empty. If the default drops out, the first available row takes its place, and `cn models` says which.
+- In a `format: 2` list, a row fills the fields it does not give from its provider description, but a row that gives any thinking setting takes none of the description's thinking settings. Through such a list, `claude-sonnet-5-5` gets the adaptive thinking its description gives.
+- In a `format: 2` list, a row cannot send to another address or set another client option than its provider description allows, and its key is only the setting its own `api_key` names. A refused row is reported by file, position, field and rule, without the values you wrote, and the Gateway does not start.
+- A `format: 2` customer file without `models` is refused unless the shared list has models. Write `models: []` for no models.
+- `cn models` shows the running model order, the default, which settings are available and the retry waits. `cn models --check FILE` shows a candidate beside it without applying it. `cn models reach SETTING` lists the model names a provider offers with that environment setting, through public addresses only. Restart the Gateway after editing either list.
+- Operators can describe a model provider in the product pack, one file under `models/providers`. A description gives the provider's name, test date, picture, address, key setting and how its failures read. A valid description replaces the bundled one; a malformed one is reported without affecting the others.
+- A model in an operator model file can name up to eight backup models with `fallbacks`. After retries, a temporary service failure, throttling or an empty answer moves the run to the next backup, which stays in use for the rest of that run. Refused keys, refused access, used-up credit and invalid requests do not switch. A backup with a shorter context window can refuse a long conversation. The bundled models list no backups.
+- Administrators can list a provider's models, choose and order them, and replace or remove company model keys through new endpoints at `/api/company-model-keys`, from an interactive administrator session only. There is no screen for them yet. A key's address must be a public HTTPS service that takes OpenAI chat requests. Keys are stored encrypted, and each change records who made it and when. A saved key does not yet change which credential model calls use. New keys are refused where `HARTMESH_MODELS_FILE` is a file without a format number, or where a `format: 2` customer file sets `company_keys: {allowed: false}`. `cn models` lists key labels.
+- The bundled Gemini row now sends the key from `GEMINI_API_KEY` as its own key. Where both `GOOGLE_API_KEY` and `GEMINI_API_KEY` were set, it used to send `GOOGLE_API_KEY`. If both are set, check that `GEMINI_API_KEY` holds the key you want sent.
+
+### Operators
+
+- **Before the first start,** keep any existing `HARTMESH_PROVIDER_KEYS_SECRET` and pass the same value to every upgrade. It now also protects company model keys. Where none exists, run the bundle's `scripts/ensure-model-secret.py` on the host with the path of the installation's environment file, as the Compose guide's "Preparing the company model key store on upgrade" describes. It adds a generated value and leaves an existing one alone. Without a secret, the company key store refuses new keys. Existing models and provider keys work as before.
+
+### Configuration formats
+
+- `HARTMESH_MODELS_FILE` also accepts a `format: 2` file. An unversioned file is read as before.
+- The pack's `models/models.yaml` uses `format: 2`, and `models/providers/*.json` use format 1.
+- A `format: 2` document takes `models`, `default`, `try_again` and `web_search.default`; the customer file also takes `leave_out` and `company_keys` (`allowed`, default true, and `first`, default false).
+- A model entry can carry `fallbacks`, a list of up to eight model names from the same file or, in a `format: 2` list, from the combined list.
+
+### Schema changes
+
+- `0068_company_model_keys` follows `0067_batch_item_retry_generation` and runs when the Gateway starts, with no operator step. It creates three empty tables. `company_model_keys` holds encrypted keys, with the columns `sequence`, `id`, `provider`, `address`, `ciphertext`, `last_four`, `added_by_id`, `added_by`, `added_at`, `models`, `first` and `version`. `company_model_events` records changes, with `sequence`, `key_id`, `action`, `actor_id`, `actor` and `occurred_at`. `company_model_checks` keeps the window for provider checks, with `sequence` and `started`. It fills nothing. Downgrading drops the tables, and refuses once any key or event exists. Back up the database and the wrapping secret before upgrading.
+- No other tables or columns changed since v2.2.0+hartmesh.129.
+
+## [2.2.0+hartmesh.129] - 2026-12-18
+
+### Chats
+
+- More opens immediately from the chat list, even while its controls are loading. If the download fails, the list stays open and you can try again. Refresh tabs left open from the previous version to get this fix.
+
+### Product identity and reports
+
+- Operators can supply the product name, logos for light and dark backgrounds and a browser icon. Check the resolved name before upgrading if you have older branding settings.
+- New business reports can show the product name and print logo in HTML and PDF. Previously saved reports keep their original files.
+
+### Chat apps
+
+- Settings separates your own accounts from company setup. A pending code stays in the same tab across a reload. Confirm before disconnecting an account or turning an app off for everyone.
+
+- Operators can choose which shared apps are available and supply pictures and verification dates. Removing an app from the list stops it while keeping its settings and personal connections.
+- Connect a personal account by sending a code in a direct message. Slack reports a working connection only while its signed-in socket is connected.
+
+### Schema changes
+
+No database schema changes since v2.2.0+hartmesh.128.
+
+## [2.2.0+hartmesh.128] - 2026-12-18
+
+### Assignments and scheduled tasks
+
+- Answers, edits and attachments are easier to recover when a save or refresh fails. Assignment pages distinguish work in progress, decisions and results, and keep earlier results available.
+- Scheduled tasks show their own latest outcome and destination. The editor previews the next run in the selected time zone, including daylight saving changes.
+
+### Chats and files
+
+- Back returns to the same place in Chats and shared conversations. The area below the message box follows the conversation background. Long attachment lists leave room for Send.
+- Links to sections in saved HTML reports stay in the report. Relative resources follow the saved report's location or its own base address. Protected resources can still require sign-in.
+- File searches preserve the open preview. A failed preview shows recovery options. Sharing confirmations clear when the copy is removed or replaced.
+
+### Support and access
+
+- Only administrators receive the provider's name, support address and configured About text. The public identity response returns a null provider. An administrator can use a previously loaded support link during an outage. A fresh page without those details offers generic recovery.
+- Telegram stays visible in Settings if the channel list cannot load. Telegram file notices use the bot owner's current role at delivery.
+
+### Reliability
+
+- A new stream starts at its first event even when the client has an older cursor. Observers can recover saved results after a stream leaves the cache. Memory search can fall back to saved facts if the index is unavailable.
+- Two simultaneous retries of the same failed batch item can restart it only once.
+
+### Schema changes
+
+Migration `0067_batch_item_retry_generation` adds the nullable bigint column `retry_generation` to `subagent_batch_items`. Existing rows start with no generation. No other tables or columns change from v2.2.0+hartmesh.127.
+
+Use a maintenance window. Stop submissions and retries, drain active work and stop every Gateway and SDK writer. Back up the database. Start one upgraded Gateway, verify the migration and check that paused batches remain paused. Upgrade all remaining writers before restoring traffic.
+
+For rollback, drain all writers again. Downgrading removes retry counters and preserves dependencies. If a paused batch has a failed item with an unmet prerequisite, stay on the new version until the owner resumes or cancels the batch. Drain writers again before retrying the downgrade.
+
+## [2.2.0+hartmesh.127] - 2026-12-17
+
+### Appearance
+
+After the upgrade, everyone on an installation whose product pack includes themes starts with the pack’s default theme. Each person can choose another theme in Settings under Appearance. Installations without themes look the same as before.
+
+### Schema changes
+
+No database schema changes since v2.2.0+hartmesh.126.
+
+## [2.2.0+hartmesh.126] - 2026-12-16
+
+### Installation themes
+
+- The Gateway reads optional theme files at startup. Signed-in browser sessions can retrieve the catalogue, individual themes and fonts. A problem in one theme leaves other valid choices available.
+- Operators can check available themes and compare catalogues before an upgrade. The example installation includes four sample themes.
+- The client can style shared components, navigation and page backgrounds from a supplied theme. This release keeps the existing appearance and chooser.
+
+### Schema changes
+
+No database schema changes since v2.2.0+hartmesh.125.
+
+## [2.2.0+hartmesh.125] - 2026-12-16
+
+### Assignments and Attention
+
+- Open an assignment from Attention and return to the same place in the list. On wider screens the list stays beside the assignment.
+- Find unfinished assignments even after newer work has filled the first page. Browse finished assignments in order of completion.
+- Review what a synth needs, answer its questions, and choose whether to resume work. A saved answer can include a file from the synth’s library.
+- Attach files from your device to an answer. Check upload progress and retry a failed transfer without sending the same answer twice.
+- See when the synth adopted a different brief while reviewing whether an assignment still fits. Older changes without a recorded time show no date.
+
+### Schema changes
+
+Migration `0066_brief_changed_at` adds the nullable column `agent_instances.brief_changed_at` on SQLite and PostgreSQL since v2.2.0+hartmesh.124. Existing rows remain null on upgrade. A completed adoption of a different brief records the time in the same transaction. No manual backfill is needed.
+
+## [2.2.0+hartmesh.124] - 2026-12-15
+
+### Files and sharing
+
+- See which files in My files have a shared copy. Replace an older copy, stop sharing or delete the personal file after confirming the version you opened.
+- Find shared conversations separately from company files and see who published each item. Chats shows which conversations have a shared copy.
+- Read shared messages and open their files inside the workspace. Return to the same file row or continue in your own chat.
+- Attach a copy from My files in a chat or synth conversation. Browse a synth’s files and edit library text with a recovery option if the file has changed.
+
+### Scheduled tasks
+
+- Set a schedule in local time and preview upcoming runs. Recover a draft when editing a task.
+- See the task instructions and run time in a scheduled conversation. Find these conversations in Chats and pin the ones you want to keep in recent chats.
 
 ### Workspace
 
-- Appearance supports named palettes and an account preference. The shipped palette retains the current light and dark colours and leaves the chooser hidden.
+- Navigate workspace pages with a single main landmark and named schedule controls.
+- Distinguish labels from values in synth settings. The pause notice clears on resume.
+- Capitalize fallback names at the start of sentences while preserving the spelling of real names.
+
+### Schema changes
+
+No database schema changes since v2.2.0+hartmesh.123.
+
+## [2.2.0+hartmesh.123] - 2026-12-14
+
+### Workspace
+
+- Browse and search conversations from the Chats page, with separate title and message results when message search is enabled.
+- Use browser Back to close a full-window file preview and return to the same place in a conversation.
+- Browse active, paused and finished scheduled tasks. Open task details to see recent runs and their outcomes.
+
+### Telegram
+
+- Use role-appropriate wording in bot messages and show due dates, assignment dates and quiet hours in the reader’s time zone.
+
+### Schema changes
+
+No database schema changes since v2.2.0+hartmesh.122.
+
+## [2.2.0+hartmesh.122] - 2026-12-14
+
+### Workspace
+
+- Browse My files, Company shared, and Synths from the Files page. Open supported files inside the workspace and use Back to return to the same row.
+- Share or remove eligible copies from the file preview. Workspace dialogs close one at a time with browser Back.
+- Eligible people can open the first-synth offer after a finished ordinary chat reply. Dismissing the offer saves a preference that also appears in account exports.
+
+### Storage
+
+- File and conversation listings include shared-copy status. Sharing changed contents replaces the earlier copy from the same publisher and source.
+- Shared-copy attribution stays readable when an account is released. Personal file removal checks the selected revision, and callers can attach a fresh copy of a saved file to a conversation.
+- File operations report a full or unavailable store with the corresponding product message.
+
+### Schema changes
+
+No database schema changes since v2.2.0+hartmesh.121.
+
+## [2.2.0+hartmesh.121] - 2026-12-14
+
+### Workspace
+
+- Synth Settings groups its brief, memory, people, connections, and ownership actions. The settings sheet preserves focus after actions and returns to the synth.
+- Scheduled tasks can be opened directly and used to navigate to other workspace pages when the browser and server use different time zones.
+- Members see product-owned support and storage messages. Administrators can still see the configured service provider details.
+
+### Schema changes
+
+No database schema changes since v2.2.0+hartmesh.120.
+
+## [2.2.0+hartmesh.120] - 2026-12-13
+
+### Workspace
+
+- Browse your synths and those shared with you, with each synth's status and
+  sharing shown on its card.
+- Create a synth on its own page and continue a creation that did not finish.
+- Share a synth or add an eligible colleague from a conversation. Review the
+  people you have selected and retry a failed sharing change without choosing
+  them again.
+- See a synth's availability and start or reopen a conversation from its page.
+  Manage a synth's sharing in its Settings.
+
+### Schema changes
+
+No database schema changes since v2.2.0+hartmesh.119.
+
+## [2.2.0+hartmesh.119] - 2026-12-13
+
+### Workspace
+
+- Explain why a scheduled-task action was refused and keep unsaved edits in the form.
+- Open confirmation sheets on the action that helps the person continue.
+
+### Telegram
+
+- Send a quiet notice to the task owner when a scheduled task does not finish or is paused automatically. The notice tells the owner when the task was due in their time zone and links to the task.
+
+### Schema changes
+
+No database schema changes since v2.2.0+hartmesh.118.
+
+## [2.2.0+hartmesh.118] - 2026-12-13
+
+### Workspace
+
+- Offer Ask again on the newest reply. Earlier replies retain their available
+  copy and branch actions.
+- Explain when a new reply could not be started and return focus to the reply's
+  More button so the person can retry.
+
+### Assignments
+
+- Wait for a queued run to finish before starting the next follow-up.
+
+### Schema changes
+
+No database schema changes since v2.2.0+hartmesh.117.
+
+## [2.2.0+hartmesh.117] - 2026-12-13
+
+### Workspace
+
+- Keep scheduled-task notices visible when opening New chat or a conversation from the workspace.
+- Put the newest reply’s actions below its answer and returned files. Copy the whole reply and show the actions available for it.
+- Keep earlier message actions available on hover and keyboard focus on desktop, and remove hidden buttons from touch conversations.
+
+### Schema changes
+
+No database schema changes since v2.2.0+hartmesh.116.
+
+## [2.2.0+hartmesh.116] - 2026-12-13
+
+### Workspace
+
+- Keep the current message in view when opening a file beside a conversation.
+- Return keyboard focus to the message field after Stop, when the field is ready.
+- Keep setup guide actions reachable on short screens and give provider support links full-size press targets.
+- Keep feedback from a refused pin or submission beside the pressed control without reserving empty space.
+- Keep Send in view in New chat with a long draft and a scheduled-task notice.
+- Move focus to the replacement link after renewing a Telegram chat link. Keep focus on the renewal button if it fails.
+
+### Scheduled tasks
+
+- Keep unread notices visible when opening workspace pages. Fit notices inside the window and let readers scroll the last controls clear.
+- Keep the workspace menu in place while the Scheduled tasks list and detail scroll.
+- Focus the Scheduled tasks heading when a notice opens the list. Keep the notice visible if closing it fails.
+- Keep New chat starter cards and the message box in place when a notice appears or goes.
+
+### Schema changes
+
+No database schema changes since v2.2.0+hartmesh.115.
+
+## [2.2.0+hartmesh.115] - 2026-12-12
 
 ### Connections
 
@@ -62,15 +625,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Stored credentials are used only on their original service hosts. A changed host requires reconnecting or re-entering a client secret. The operator pack report lists the affected connections.
 
-### Web search
+### Workspace
 
-- Failed lookups now appear as failed steps. A longer configured timeout also reaches the search client. The default fastCRW endpoint now uses `https://api.fastcrw.com/firecrawl`. Custom base URLs keep their path before `/v2/search` and `/v2/scrape`.
+- Appearance supports named palettes and an account preference. The shipped palette retains the current light and dark colours and leaves the chooser hidden.
+- Settings groups Account, Appearance, Notifications, About, Telegram, and Memory. Account data downloads open in a sheet. Telegram setup guides people through linking their bot. Native Language and Category menus use the shared control height.
+- Sign-in explains connection problems and returns to the form when the server answers.
+- Keyboard focus follows an opened conversation file at the docked width. Recent chats show the synth and participant on their own line and report when loading fails.
+- Stop before the first reply and see the outcome in the conversation. A failed send retains the sent text and any newer typing. Refused conversation actions report the failure beside the control.
 
-- A web search, image search or page read that fails reads the same whichever company is behind it: the AI answers from what it has, says it could not check the web or read the page, and does not retry this turn. Nothing a search company writes about an account, such as its error text, plan or support details, reaches the AI, a stored message or the log.
-- The built-in search no longer reads as "nothing found" when its sources refuse this installation. When none answered, the AI says it could not check the web and the Gateway logs `web_search (SearXNG) failed: no_answer; sources: …` with each source and its reason. When some did not answer, the empty result says the search was incomplete.
-- Each call ends at its time limit, connection included: 20 seconds for a search, its own retries included, and 60 for a page read. The default page read runs only four reads at once in a process, and its limit counts from when a read has its place, as before; a search ends within its limit however many are asked at once. `timeout` on a `web_search`, `image_search` or `web_fetch` entry changes it, from 1 to 120 seconds. **A `timeout` outside that range, or one that is not a number, stops the Gateway from starting**, with an error that names the tools entry and the rule. That includes InfoQuest's `timeout: -1`, which used to switch its crawl limit off: remove the line, or give it seconds. Jina and InfoQuest, whose `timeout` is also how long they wait for a page, are now asked to wait 2 seconds less, so that their answer arrives within the limit. The Serply and Tencent Cloud WSA fragments drop a `timeout: 30` that was never read.
-- A failure writes one log line, `<tool> (<provider>) failed: <kind> <status or code>`, without the question.
-- Searches outside the bundle are held to the same rule, except one written as a tool class rather than a function, which is left as it is with a warning when the tools are assembled: one that still answers nothing found as an error (Sofya, You.com and others) reads to the AI as unavailable, while DuckDuckGo's web and image search now answer nothing found as an empty result, and DeepSeek's web search has the same 20-second default.
+### Scheduled tasks
+
+- Unread failures and product pauses are shown in one persistent workspace notice. A single notice opens its task. A combined notice marks the notices it represents as seen and opens the list. The menu shows a warning and the unread count.
+- Each person can have 20 enabled or running scheduled tasks by default. Existing tasks keep running if an installation reduces its limit. Configure the limit with `HARTMESH_ACTIVE_SCHEDULED_TASKS_PER_USER` in Compose or `scheduler.max_active_tasks_per_user` in the Gateway configuration. The supported range is 1 to 100.
+
+### Schema changes
+
+- Revision `0064_connection_issued_hosts` adds nullable `issued_hosts` JSON columns to `connection_clients` and `service_connections`. The Gateway records eligible existing credentials against their original service hosts. A new host requires reconnecting or entering the appropriate client secret again.
+- Revision `0065_scheduled_task_web_notices` adds nullable `web_notice` and `unrecorded_scheduled_failure` JSON columns to `scheduled_tasks`. Existing run history stays available and does not create unread notices. The new fields record failures that occur after the upgrade.
+
+### Configuration
+
+- Configuration version 71 adds the active scheduled-task limit. The Compose bundle applies its default when no override is set.
+
+## [2.2.0+hartmesh.114] - 2026-12-10
+
+### Connections
+
+- Operators can load a service catalogue from disk, check a candidate pack against stored connections, and review its revision and problems at startup. Installations without a pack continue to use the packaged catalogue.
+
+### Schema changes
+
+No database schema changes since v2.2.0+hartmesh.113.
 
 ## [2.2.0+hartmesh.113] - 2026-12-09
 
