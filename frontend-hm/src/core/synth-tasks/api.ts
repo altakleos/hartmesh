@@ -25,6 +25,8 @@ export interface SynthTask extends Pick<
   shared: boolean;
   /** False while it is its giver's alone; null where the synth is private. */
   open_to_everyone?: boolean | null;
+  /** Why it is in the reader's hands; null where it is not. */
+  mine?: "giver" | "account-off" | "account-deleted" | null;
   /** It runs again when the owner resumes it: the synth has a new one, or had none. */
   off: { reason: string; at: string; previous_owner: string | null } | null;
   withdrawn: { by: string | null; at: string | null } | null;
@@ -239,6 +241,18 @@ export function actOnTask(
     { operation_id: operation },
     signal,
   );
+}
+
+/** A task at set times, or work without one. */
+export type SwitchOf = { task: string } | { instance: string; work: string };
+
+/** It says how the task is to be, so that sending it twice changes nothing more. */
+export function turnSwitch(of: SwitchOf, open: boolean, signal?: AbortSignal) {
+  const address =
+    "task" in of
+      ? base(of.task)
+      : `${getBackendBaseURL()}/api/agent-instances/${encodeURIComponent(of.instance)}/work/${encodeURIComponent(of.work)}`;
+  return write(`${address}/open-to-everyone`, "PUT", { open }, signal);
 }
 
 export function markOpened(task: string, key: string) {

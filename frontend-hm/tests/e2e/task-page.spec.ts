@@ -174,6 +174,8 @@ async function serve(
       success_criteria: "Every shelf has a number.",
       synth: { id: NOVA, name: "Nova", status, owner_id: owner },
       shared: true,
+      open_to_everyone: !mine,
+      mine: mine ? "giver" : null,
       given_by: owner,
       timezone: zone,
       next_run_at: at(28),
@@ -271,6 +273,13 @@ async function serve(
         : question,
     }),
   );
+  const nova = synthDetail({
+    id: NOVA,
+    name: "Nova",
+    owner_id: owner,
+    status,
+    access: mine ? "owner" : "shared",
+  });
   await page.route("**/api/agent-instances**", (route) => {
     const { pathname: path } = new URL(route.request().url());
     if (path.endsWith("/tasks"))
@@ -278,7 +287,7 @@ async function serve(
         json: { work: [], total: 0, next_cursor: null, tasks: [server.task] },
       });
     if (path.endsWith("/agent-instances"))
-      return route.fulfill({ json: { instances: [] } });
+      return route.fulfill({ json: { instances: [nova] } });
     if (path.endsWith("/notices"))
       return route.fulfill({ json: { new_for_me: 0, ownerless: null } });
     if (path.endsWith("/lifecycle"))
@@ -300,19 +309,14 @@ async function serve(
           has_more: false,
         },
       });
-    if (path.endsWith(NOVA))
-      return route.fulfill({
-        json: synthDetail({
-          id: NOVA,
-          name: "Nova",
-          owner_id: owner,
-          status,
-          access: mine ? "owner" : "shared",
-        }),
-      });
+    if (path.endsWith(NOVA)) return route.fulfill({ json: nova });
     if (path.endsWith(`/work/${PIECE}`))
       return route.fulfill({ json: server.work });
     if (path.endsWith(`/work/${OLDER}`)) return route.fulfill({ json: older });
+    if (path.endsWith("/sharing"))
+      return route.fulfill({
+        json: { owner_id: owner, people: [{ user_id: "casey" }] },
+      });
     if (path.endsWith("/files"))
       return route.fulfill({ json: { entries: [], files: [] } });
     return route.fulfill({ status: 404, json: {} });
@@ -657,6 +661,140 @@ test("@phone it is withdrawn after a question, by the keyboard alone", async ({
   await expect(page.getByText(/All 40 shelves are counted/)).toBeVisible();
 });
 
+test("@phone it is opened to everyone after a question, by the keyboard alone", async ({
+  page,
+}) => {
+  const server = await serve(page, "done");
+  await open(page);
+  const control = page.getByRole("switch", { name: "Open to everyone" });
+  const asks = page.getByRole("dialog", { name: "Open to everyone?" });
+  const line = heading(page).locator("..");
+  await expect(line).toContainText("Nova · Only you · Given by you");
+  for (const leave of [
+    () => page.keyboard.press("Enter"),
+    () => page.keyboard.press("Escape"),
+    () => page.goBack(),
+  ]) {
+    await control.press("Space");
+    await expect(asks.getByRole("button", { name: "Cancel" })).toBeFocused();
+    await expect(asks).toContainText("Today that is Casey Hall.");
+    await leave();
+    await expect(asks).toHaveCount(0);
+    await expect(control).toBeFocused();
+    await expect(control).not.toBeChecked();
+  }
+  expect(server.sent).toEqual([]);
+  await control.press("Space");
+  server.task = { ...server.task, open_to_everyone: true };
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Enter");
+  await expect(control).toBeChecked();
+  await expect(control).toBeFocused();
+  await expect(line).toContainText("Nova · Open to everyone · Given by you");
+  expect(server.sent).toEqual([
+    {
+      path: "/api/synth-tasks/count/open-to-everyone",
+      body: { open: true },
+    },
+  ]);
+});
+
+test("@phone while it is edited the same question is asked, and Back leaves only that", async ({
+  page,
+}) => {
+  const server = await serve(page, "done");
+  await open(page);
+  await page.getByRole("button", { name: "Edit", exact: true }).click();
+  const words = page.getByRole("textbox").first();
+  await words.fill("Count the boxes.");
+  const control = page.getByRole("switch", { name: "Open to everyone" });
+  const asks = page.getByRole("dialog", { name: "Open to everyone?" });
+  await control.click();
+  await expect(asks).toBeVisible();
+  await page.goBack();
+  await expect(asks).toHaveCount(0);
+  await expect(words).toHaveValue("Count the boxes.");
+  await expect(control).toBeFocused();
+  await control.click();
+  await asks.getByRole("button", { name: "Open to everyone" }).click();
+  await expect(control).toBeChecked();
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(heading(page)).toBeVisible();
+  expect(server.sent.map(({ path }) => path)).toEqual([
+    "/api/synth-tasks/count",
+    "/api/synth-tasks/count/open-to-everyone",
+  ]);
+});
+
+for (const zh of [false, true])
+  test(`@phone the question before opening it fits large text, Chinese ${zh}`, async ({
+    page,
+    isMobile,
+  }) => {
+    await serve(page, "done", { zh });
+    await open(page);
+    await page.addStyleTag({ content: "html{font-size:200%!important}" });
+    await page.setViewportSize({ width: isMobile ? 320 : 768, height: 640 });
+    await page.getByRole("switch").click();
+    const asks = page.getByRole("dialog");
+    // It comes last and moves the buttons down.
+    await expect(asks).toContainText("Casey Hall");
+    for (const button of await asks.getByRole("button").all()) {
+      await button.scrollIntoViewIfNeeded();
+      await expect(button).toBeInViewport({ ratio: 1 });
+    }
+    expect(await wide(page)).toBeLessThanOrEqual(0);
+  });
+
+for (const zh of [false, true])
+  test(`@phone leaving after it was only closed can be answered with large text, Chinese ${zh}`, async ({
+    page,
+    isMobile,
+  }) => {
+    const server = await serve(page, "done", { zh });
+    server.task = { ...server.task, open_to_everyone: true };
+    server.answers = [
+      { status: 200, json: {} },
+      { status: 422, json: { detail: "x" } },
+    ];
+    await open(page);
+    await page
+      .getByRole("button", { name: zh ? "编辑" : "Edit", exact: true })
+      .click();
+    await page.getByRole("textbox").first().fill("Count the boxes.");
+    await page.getByRole("switch").click();
+    await page
+      .getByRole("button", { name: zh ? "保存" : "Save", exact: true })
+      .click();
+    await expect(page.locator('form [role="alert"]')).toBeVisible();
+    await page.addStyleTag({ content: "html{font-size:200%!important}" });
+    await page.setViewportSize({ width: isMobile ? 320 : 768, height: 568 });
+    await page
+      .getByRole("button", { name: zh ? "取消" : "Cancel", exact: true })
+      .click();
+    const asks = page.getByRole("dialog");
+    await expect(asks).toContainText(
+      zh ? "这一点已保存" : "This task is no longer open to everyone",
+    );
+    for (const button of await asks.getByRole("button").all()) {
+      await button.scrollIntoViewIfNeeded();
+      // Nothing lies over it, and its words stay inside.
+      expect(
+        await button.evaluate((element) => {
+          const { left, right, top, bottom } = element.getBoundingClientRect();
+          const middle = (left + right) / 2;
+          return (
+            element.scrollWidth <= element.clientWidth &&
+            [top + 4, bottom - 4].every((y) =>
+              element.contains(document.elementFromPoint(middle, y)),
+            )
+          );
+        }),
+      ).toBe(true);
+    }
+    expect(await wide(page)).toBeLessThanOrEqual(0);
+  });
+
 test("@phone a copy opens the form with its words", async ({ page }) => {
   await serve(page, "done");
   await open(page);
@@ -697,6 +835,7 @@ test.describe("where the task is at home", () => {
           ["34", "done", { menu: "more" }],
           ["35", "done", { menu: "withdraw" }],
           ["36", "done", { end: true }],
+          ["open", "done", { menu: "open" }],
         ] as [
           string,
           string,
@@ -706,7 +845,8 @@ test.describe("where the task is at home", () => {
           await serve(page, state, { zh, mine: how.mine });
           await open(page, how.from);
           await page.waitForTimeout(600);
-          if (how.menu)
+          if (how.menu === "open") await page.getByRole("switch").click();
+          else if (how.menu)
             await page
               .getByRole("button", { name: zh ? "更多" : "More", exact: true })
               .click();

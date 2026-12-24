@@ -184,7 +184,7 @@ test("a running task adds a mark to More and a description to its row", () => {
   expect(screen.getByTestId("conversation-activity")).toBeDefined();
   const menu = openMenu();
   const row = menu.getByTestId("background-tasks-trigger");
-  expect(row.textContent).toBe("Background work1 running");
+  expect(row.textContent).toContain("1 task is running");
   fireEvent.click(row);
   expect(screen.getByText("Background panel")).toBeDefined();
 });

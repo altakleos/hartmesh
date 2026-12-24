@@ -125,7 +125,9 @@ test("with work in flight the dialog names the work and Apply when idle applies 
     .getByRole("button", { name: copy.settings.saveBrief, exact: true })
     .click();
   const dialog = page.getByRole("dialog");
-  await expect(dialog.getByText(/the task “Review the guide”/)).toBeVisible();
+  await expect(
+    dialog.getByText(/the assignment “Review the guide”/),
+  ).toBeVisible();
   await dialog
     .getByRole("button", { name: "Apply when Researcher is idle", exact: true })
     .click();

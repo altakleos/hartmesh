@@ -111,11 +111,12 @@ const show = (address: string, content: () => ReactNode) => {
 };
 const page = (query: string) =>
   show(`/workspace/scheduled-tasks${query}`, () => <ScheduledTasksPage />);
-const panel = (query: string) =>
+const panel = (query: string, attention?: { href: string }) =>
   show(`/workspace/instances?instance=${NOVA}&tab=work${query}`, () => {
     const search = new URLSearchParams(location.search);
     return (
       <WorkPanel
+        attention={attention}
         initialWork={search.get("work") ?? undefined}
         view={readAssignmentView(search)}
         instance={nova}
@@ -336,6 +337,60 @@ test("a task without a time is changed in the same form", async () => {
   expect(await screen.findByText(/saved/i)).toBeTruthy();
 });
 
+test.each<[string, Partial<WorkRecord>, RegExp, boolean]>([
+  [
+    "closed",
+    { open_to_everyone: false, mine: "giver" },
+    /^Nova · Only you · Given by/,
+    true,
+  ],
+  [
+    "somebody else's",
+    { open_to_everyone: true, mine: null },
+    /^Nova · Open to everyone · Given by/,
+    false,
+  ],
+  ["of a private synth", { open_to_everyone: null }, /^Nova · Given by/, false],
+  [
+    "made at a set time",
+    {
+      open_to_everyone: true,
+      mine: "giver",
+      task: { id: "count", time: null },
+    },
+    /^Nova · Open to everyone · Given by/,
+    false,
+  ],
+])(
+  "a task without a time says who can open it: %s",
+  async (_name, values, line, turns) => {
+    server.work = work(values);
+    // Elsewhere what was made at a set time is read on the page of its task.
+    await panel(
+      `&work=${WORK}`,
+      values.task && { href: "/workspace/attention" },
+    );
+    expect((await screen.findByText(/Given by/)).textContent).toMatch(line);
+    expect(screen.queryAllByRole("switch")).toHaveLength(turns ? 1 : 0);
+    if (!turns) return;
+    // It is the last thing about the task itself.
+    const card = screen.getByRole("switch").closest("section")!;
+    expect(card.lastElementChild!.contains(screen.getByRole("switch"))).toBe(
+      true,
+    );
+    fireEvent.click(screen.getByRole("switch"));
+    press("Open to everyone");
+    await waitFor(() =>
+      expect(server.sent).toEqual([
+        {
+          path: `/api/agent-instances/${NOVA}/work/${WORK}/open-to-everyone`,
+          body: { open: true },
+        },
+      ]),
+    );
+  },
+);
+
 const FILE = "/mnt/spaces/home/conversations/thread/outputs/a.txt";
 /** What the workspace around a conversation has asked for already. */
 function Workspace({ children }: { children: ReactNode }) {
@@ -361,7 +416,9 @@ const card = () =>
   ));
 async function openCard() {
   await card();
-  fireEvent.click(await screen.findByRole("button", { name: "Add task" }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Add assignment" }),
+  );
   const dialog = await screen.findByRole("dialog");
   await within(dialog).findByTestId("task-form");
   return dialog;
@@ -373,7 +430,7 @@ test("a proposal in a conversation opens the form over it, filled in", async () 
   expect(document.body.textContent).not.toContain("is shared with will see");
   expect(
     screen.getByText(
-      "Files of this conversation named here are copied to the task.",
+      "Files of this conversation named here are copied to the assignment.",
     ),
   ).toBeTruthy();
   expect(document.activeElement).toBe(
@@ -390,7 +447,7 @@ test("a proposal in a conversation opens the form over it, filled in", async () 
     conversation_files: { thread_id: "thread", paths: ["outputs/a.txt"] },
     success_criteria: "Report gaps",
   });
-  expect(screen.queryByRole("button", { name: "Add task" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Add assignment" })).toBeNull();
   expect(screen.getByRole("link").getAttribute("href")).toContain(WORK);
   expect(nav.push).not.toHaveBeenCalled();
 });
@@ -408,5 +465,5 @@ test("the window over a conversation closes without a question when nothing was 
   const dialog = await openCard();
   fireEvent.keyDown(dialog, { key: "Escape" });
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-  expect(screen.getByRole("button", { name: "Add task" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Add assignment" })).toBeTruthy();
 });

@@ -1,8 +1,7 @@
 "use client";
 
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, type RefObject } from "react";
 
-import { Switch } from "@/components/ui/switch";
 import {
   activeConnectionNames,
   useInstanceConnections,
@@ -12,6 +11,7 @@ import { useI18n } from "@/core/i18n/hooks";
 import { taskFormTranslations } from "@/core/i18n/locales/task-form";
 
 import { FieldError } from "./field-error";
+import { SwitchRow } from "./task-open";
 
 export const SELECT =
   "control-target bg-surface border-(--control) aria-invalid:border-destructive w-full min-w-0 rounded-lg border px-3 text-base";
@@ -26,6 +26,7 @@ export function TaskWho({
   open,
   choose,
   turn,
+  control,
 }: {
   who: string | null;
   doer: SynthView | null;
@@ -38,6 +39,7 @@ export function TaskWho({
   choose: (who: string | null) => void;
   /** Without it the box only says how it is. */
   turn?: (open: boolean) => void;
+  control?: RefObject<HTMLButtonElement | null>;
 }) {
   const { t, locale } = useI18n();
   const copy = taskFormTranslations(locale);
@@ -70,6 +72,14 @@ export function TaskWho({
           ? []
           : [(shared ? copy.remembers : copy.remembersAlone)(doer.name)]),
       ];
+  // Heard when it changes, which can be after a question that was asked first.
+  const before = useRef({ who, open });
+  const opened = opens(!!open);
+  useEffect(() => {
+    const was = before.current;
+    before.current = { who, open };
+    if (who && was.who === who && was.open !== open) setHeard(opened);
+  }, [who, open, opened]);
   // Read out as one, and only after somebody else was chosen.
   const settled = (uses: string[]) => {
     if (!chosen.current) return;
@@ -145,42 +155,14 @@ export function TaskWho({
           <FieldError id={`${id}-error`}>{error}</FieldError>
         </>
       )}
-      <div
-        hidden={!said.length}
-        className="flex min-w-0 flex-wrap items-center gap-3 rounded-lg border p-3 text-sm wrap-anywhere"
-      >
-        {/* With large text the switch goes below, so that no word is broken. */}
-        <div className="min-w-0 flex-[1_1_12rem]">
-          {shared && turn && (
-            <label
-              id={`${id}-open`}
-              htmlFor={`${id}-switch`}
-              className="text-base font-semibold"
-            >
-              {copy.open}
-            </label>
-          )}
-          <div id={`${id}-said`} className="text-muted-foreground">
-            {said.map((line) => (
-              <p key={line}>{line}</p>
-            ))}
-          </div>
-        </div>
-        {shared && turn && (
-          // A block of its own: the switch's hidden field lies over it, not beside the box.
-          <div className="relative shrink-0">
-            <Switch
-              id={`${id}-switch`}
-              aria-labelledby={`${id}-open`}
-              aria-describedby={`${id}-said`}
-              checked={!!open}
-              onCheckedChange={(next) => {
-                turn(next);
-                setHeard(opens(next));
-              }}
-            />
-          </div>
-        )}
+      <div hidden={!said.length} className="min-w-0 rounded-lg border p-3">
+        <SwitchRow
+          id={`${id}-said`}
+          lines={said}
+          open={!!open}
+          turn={shared ? turn : undefined}
+          control={control}
+        />
       </div>
       <div
         id={`${id}-uses`}

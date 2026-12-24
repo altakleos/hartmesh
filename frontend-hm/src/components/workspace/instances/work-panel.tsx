@@ -14,6 +14,7 @@ import {
   usePersonNames,
 } from "@/components/workspace/person-name";
 import { TaskForm } from "@/components/workspace/tasks/task-form";
+import { openness, TaskSwitch } from "@/components/workspace/tasks/task-open";
 import { useKept } from "@/components/workspace/tasks/use-kept";
 import {
   synthURL,
@@ -892,6 +893,7 @@ function WorkControls({
                         : undefined
                     }
                     repeats={repeats}
+                    stale={detail.isRefetchError}
                     key={`${selected}:${formVersion}`}
                     recovery={
                       <RecoveryLink
@@ -1414,6 +1416,7 @@ function WorkDetail({
   recovery,
   actionError,
   record: liveRecord,
+  stale,
   row,
   instance,
   lifecyclePending,
@@ -1443,6 +1446,8 @@ function WorkDetail({
   recovery: React.ReactNode;
   actionError: string | null;
   record: api.WorkRecord;
+  /** It could not be read again. */
+  stale: boolean;
   instance: SynthDetail;
   lifecyclePending: boolean;
   unavailable?: AgentBlock | null;
@@ -1480,6 +1485,7 @@ function WorkDetail({
     request: InputRequest | undefined;
   }>();
   const record = held?.record ?? liveRecord;
+  const opens = openness(liveRecord, locale, stale);
   const recent = useQuery({
     queryKey: [...queryKey, "recent-events", record.id, record.revision],
     queryFn: ({ signal }) => api.workHistory(instance.id, record.id, 0, signal),
@@ -1812,7 +1818,7 @@ function WorkDetail({
           ) : (
             instance.name
           )}{" "}
-          ·{" "}
+          · {opens && `${opens} · `}
           {pages.given(
             collaborators.get(record.creator_id) ?? "…",
             day.format(new Date(record.created_at)),
@@ -2108,6 +2114,15 @@ function WorkDetail({
                 </p>
               </div>
             )}
+          {/* What was made at a set time goes with its task, which has the switch. */}
+          {!record.task && (
+            <TaskSwitch
+              target={{ instance: instance.id, work: record.id }}
+              synth={instance}
+              task={liveRecord}
+              stale={stale}
+            />
+          )}
         </section>
       )}
       {record.progress &&

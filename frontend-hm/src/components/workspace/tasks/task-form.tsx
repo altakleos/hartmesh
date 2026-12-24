@@ -56,7 +56,13 @@ import { assignmentPagesTranslations } from "@/core/i18n/locales/assignment-page
 import { scheduledTaskOverviewTranslations } from "@/core/i18n/locales/scheduled-task-overview";
 import { taskFormTranslations } from "@/core/i18n/locales/task-form";
 import { useSpaceActionSignal } from "@/core/spaces/lifetime";
-import { getSynthTask, giveTask, type Given } from "@/core/synth-tasks/api";
+import {
+  getSynthTask,
+  giveTask,
+  turnSwitch,
+  type Given,
+  type SwitchOf,
+} from "@/core/synth-tasks/api";
 import {
   blankTask,
   changeOf,
@@ -85,28 +91,48 @@ import { cn } from "@/lib/utils";
 
 import { FieldError } from "./field-error";
 import { TaskDetailsFields } from "./task-details-fields";
+import { AskToOpen } from "./task-open";
 import { TaskWhen } from "./task-when";
 import { TaskWho } from "./task-who";
 
 const NOBODY = { name: "", access: "owner", owner_id: "" } as const;
 
-async function revisionsOf(
-  basis: Basis,
-  signal: AbortSignal,
-): Promise<Record<string, number>> {
+/** Whose switch the reader may turn, of a task that exists. */
+function switchOf(basis?: Basis): SwitchOf | null {
+  if (!basis || basis.kind === "own") return null;
+  const task = basis.kind === "timed" ? basis.task : basis.record;
+  if (!task.mine || typeof task.open_to_everyone !== "boolean") return null;
+  return basis.kind === "timed"
+    ? { task: task.id }
+    : { instance: basis.record.instance_id, work: task.id };
+}
+
+/** The task as the server has it now. */
+async function readNow(basis: Basis, signal: AbortSignal): Promise<Basis> {
   switch (basis.kind) {
     case "timed":
       return {
-        revision: (await getSynthTask(basis.task.id, signal)).revision,
+        kind: "timed",
+        task: await getSynthTask(basis.task.id, signal),
       };
     case "work": {
       const { instance_id, id } = basis.record;
-      const work = await getWork(instance_id, id, signal);
-      return {
-        expected_revision: work.revision,
-        expected_assignment_revision: work.assignment_revision,
-      };
+      return { kind: "work", record: await getWork(instance_id, id, signal) };
     }
+    default:
+      return basis;
+  }
+}
+
+function revisionsOf(basis: Basis): Record<string, number> {
+  switch (basis.kind) {
+    case "timed":
+      return { revision: basis.task.revision };
+    case "work":
+      return {
+        expected_revision: basis.record.revision,
+        expected_assignment_revision: basis.record.assignment_revision,
+      };
     default:
       return {};
   }
@@ -221,7 +247,7 @@ export function TaskForm({
   const id = useId();
 
   // The task may be read again meanwhile. What was changed is told from here.
-  const [basis] = useState(opened.editing);
+  const [basis, setBasis] = useState(opened.editing);
   const over = !!basis && isOver(basis);
   const [kept] = useState(() => (basis ? undefined : restoredText(draftKey)));
   const [initial] = useState(() =>
@@ -242,11 +268,21 @@ export function TaskForm({
   const [previewing, setPreviewing] = useState(false);
   const [busy, setBusy] = useState(false);
   const [refused, setRefused] = useState<InstanceApiError>();
+  // Told instead of a refusal, where more is known than that it was refused.
+  const [told, setTold] = useState<string>();
   // Its answer was lost. Only this one is sent again, and nothing changes it meanwhile.
   const [lost, setLost] = useState<{
-    request: TaskRequest;
+    /** Null when only the switch of a task was turned. */
+    request: TaskRequest | null;
     operation: string;
+    /** How its switch is to stand, when the reader has it. */
+    open?: boolean;
   }>();
+  const [asking, setAsking] = useState(false);
+  const control = useRef<HTMLButtonElement>(null);
+  const theSwitch = switchOf(basis);
+  // How the switch stands on the server, as far as the form was told.
+  const [stored, setStored] = useState(initial.open);
   const [leave, setLeave] = useState<{
     destination?: string;
     action?: () => void;
@@ -284,8 +320,10 @@ export function TaskForm({
   // Whoever is chosen and not known is never the assistant.
   const unknown = !!draft.who && !doer;
   const found = problems(draft, gone || unknown ? undefined : doer, basis);
-  const answer = refused && whyRefused(refused, t, copy, reader, gone);
-  const why: typeof answer =
+  const answer = told
+    ? { at: "save" as const, text: told }
+    : refused && whyRefused(refused, t, copy, reader, gone);
+  const why: ReturnType<typeof whyRefused> | undefined =
     (missing && answer?.schedule?.code !== "task_not_found") ||
     // Its synth is there, so it is the task that was not found.
     (basis && refused?.status === 404 && answer?.at === "save" && answer.text)
@@ -314,7 +352,11 @@ export function TaskForm({
     storeAssignmentText(draftKey, { objective: words, criteria: done });
     setDraft((current) => ({ ...current, ...part }));
     setDirty(true);
+    forget();
+  }
+  function forget() {
     setRefused(undefined);
+    setTold(undefined);
   }
 
   useLayoutEffect(() => heading.current?.focus({ preventScroll: true }), []);
@@ -359,36 +401,97 @@ export function TaskForm({
     operations.current.set(key, operation);
     return operation;
   }
+  // What is stored already when only the switch behind it was refused.
+  const saved = useRef<{ operation: string; given: Given }>(undefined);
+  /**
+   * It is closed before anything new is in it, and opened only when all is.
+   * Null, with nothing sent, when it was opened or closed elsewhere and the
+   * person did not know.
+   */
+  async function store(job: NonNullable<typeof lost>, signal: AbortSignal) {
+    let now = stored;
+    if (theSwitch) {
+      // Its revision does not tell of the switch, so the switch is looked at.
+      const task = await readNow(basis!, signal);
+      now = switchOf(task) ? draftOf(task).open : stored;
+      if (now !== stored && now !== job.open) {
+        setStored(now);
+        setDraft((current) => ({ ...current, open: now }));
+        setTold(now ? copy.openedMeanwhile : copy.closedMeanwhile);
+        return null;
+      }
+    }
+    if (theSwitch && now && !job.open)
+      await turnSwitch(theSwitch, false, signal);
+    if (theSwitch) setStored(!!now && !!job.open);
+    if (job.request && saved.current?.operation !== job.operation)
+      saved.current = {
+        operation: job.operation,
+        given: await giveTask(job.request, job.operation, signal),
+      };
+    if (theSwitch && !now && job.open)
+      await turnSwitch(theSwitch, true, signal);
+    return job.request ? saved.current!.given : asItWas(basis!);
+  }
+  function readAgain() {
+    for (const key of [
+      "scheduled-tasks",
+      "synth-tasks",
+      "agent-work",
+      "attention",
+    ])
+      void client.invalidateQueries({ queryKey: [key] });
+  }
   const sending = useRef(false);
   async function send(job: NonNullable<typeof lost>) {
     if (sending.current) return;
     sending.current = true;
     const signal = capture();
     setBusy(true);
-    setRefused(undefined);
+    forget();
     try {
-      const given = await giveTask(job.request, job.operation, signal);
+      const given = await store(job, signal);
       if (signal.aborted) return;
+      if (!given) {
+        setLost(undefined);
+        readAgain();
+        return;
+      }
       rememberWhy(given);
-      for (const key of ["scheduled-tasks", "synth-tasks", "agent-work"])
-        void client.invalidateQueries({ queryKey: [key] });
+      readAgain();
       exit(() => onGiven(given));
     } catch (error) {
       if (signal.aborted) return;
+      // One half can be stored though the other was not.
+      if (job.open !== undefined) readAgain();
+      // Then only opening it is left, and leaving loses nothing that was changed.
+      const kept =
+        !!job.open &&
+        !!saved.current &&
+        (!job.request || saved.current.operation === job.operation);
+      if (kept) setDirty(false);
       if (!isRefused(error)) {
         setLost(job);
         return;
       }
       setLost(undefined);
       // Who can do it may have changed, and the sentence says how it is now.
-      if (!["own", "change-own"].includes(job.request.kind))
+      if (!["own", "change-own"].includes(job.request?.kind ?? ""))
         await query.refetch();
-      if (basis && CHANGED.has(error.reason ?? ""))
-        newer.current = await revisionsOf(basis, signal).catch(
-          () => newer.current,
-        );
+      const now =
+        basis && (kept || CHANGED.has(error.reason ?? ""))
+          ? await readNow(basis, signal).catch(() => null)
+          : null;
       if (signal.aborted) return;
-      setRefused(error);
+      if (now && !kept) newer.current = revisionsOf(now);
+      if (now && kept) {
+        // What is changed from here on is a change of what was just saved.
+        newer.current = {};
+        setBasis(now);
+        setTimed(false);
+      }
+      if (kept) setTold(copy.savedNotOpen);
+      else setRefused(error);
     } finally {
       sending.current = false;
       if (!signal.aborted) setBusy(false);
@@ -414,12 +517,15 @@ export function TaskForm({
     const request = basis
       ? changeOf(draft, basis, timed)
       : requestOf(draft, doer, policy);
+    const wanted = theSwitch ? !!draft.open : undefined;
     if (request) {
       Object.assign(request.body, newer.current);
-      void send({ request, operation: operationOf(request) });
-    } else if (basis) exit(() => onGiven(asItWas(basis)));
+      void send({ request, operation: operationOf(request), open: wanted });
+    } else if (theSwitch && draft.open !== stored)
+      void send({ request: null, operation: "", open: wanted });
+    else if (basis) exit(() => onGiven(asItWas(basis)));
   });
-  const shown = lost ?? refused;
+  const shown = lost ?? refused ?? told;
   useLayoutEffect(() => {
     if (!shown || busy) return;
     const field = root.current?.querySelector<HTMLElement>(
@@ -444,7 +550,7 @@ export function TaskForm({
       notice.current?.scrollIntoView?.({ block: "center" });
       return;
     }
-    setRefused(undefined);
+    forget();
     if (found.done || found.conversation || found.files) setOpen(true);
     setAttempt((count) => count + 1);
   }
@@ -637,7 +743,14 @@ export function TaskForm({
           open={basis ? draft.open : !!draft.open}
           // With another synth it would be opened to other people.
           choose={(who) => change({ who, open: false })}
-          turn={basis ? undefined : (open) => change({ open })}
+          // One that others can open already asks nothing when it stays so.
+          turn={
+            basis && !theSwitch
+              ? undefined
+              : (open) =>
+                  basis && open && !stored ? setAsking(true) : change({ open })
+          }
+          control={control}
         />
         {!record && (
           <TaskWhen
@@ -739,6 +852,17 @@ export function TaskForm({
                   : editor.schedule}
         </Button>
       </div>
+      {asking && doer && (
+        <AskToOpen
+          synth={doer}
+          returnFocus={control}
+          close={() => setAsking(false)}
+          confirm={() => {
+            setAsking(false);
+            change({ open: true });
+          }}
+        />
+      )}
       {leave && (
         <Dialog
           open
@@ -761,15 +885,21 @@ export function TaskForm({
                     ? pages.leaveTitle
                     : editor.leaveNew}
               </DialogTitle>
-              <DialogDescription>
-                {basis ? editor.discardEdit : editor.discardNew}
-              </DialogDescription>
             </DialogHeader>
-            <div className="grid grid-cols-2 gap-2">
+            {/* Below the title, which stays while the rest is scrolled. */}
+            <DialogDescription>
+              {basis && initial.open && !stored
+                ? copy.discardClosed
+                : basis
+                  ? editor.discardEdit
+                  : editor.discardNew}
+            </DialogDescription>
+            <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,6.5rem),1fr))] gap-2">
               <Button
                 ref={keep}
                 type="button"
                 variant="outline"
+                className="h-auto whitespace-normal"
                 onClick={() => setLeave(undefined)}
               >
                 {editor.keep}

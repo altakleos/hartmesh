@@ -11,7 +11,7 @@ import {
   MessageCircleQuestionIcon,
   TriangleAlertIcon,
 } from "lucide-react";
-import { useId, useState } from "react";
+import { useState } from "react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -221,7 +221,6 @@ function BackgroundTaskCard({
   onCancel?: (taskId: string) => void;
 }) {
   const { t } = useI18n();
-  const id = useId();
   const [detailsOpen, setDetailsOpen] = useState(false);
   const detailsQuery = useBackgroundTask(threadId, task.task_id, {
     enabled: detailsOpen,
@@ -242,11 +241,7 @@ function BackgroundTaskCard({
     >
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
-          <p
-            id={`${id}-name`}
-            className="truncate text-sm font-medium"
-            title={task.task_name}
-          >
+          <p className="truncate text-sm font-medium" title={task.task_name}>
             {task.task_name}
           </p>
           <div className="text-muted-foreground mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px]">
@@ -305,9 +300,6 @@ function BackgroundTaskCard({
               type="button"
               size="sm"
               variant="outline"
-              id={`${id}-cancel`}
-              // Each card has this button: say what it cancels.
-              aria-labelledby={`${id}-cancel ${id}-name`}
               disabled={cancelling}
               onClick={() => onCancel(task.task_id)}
             >

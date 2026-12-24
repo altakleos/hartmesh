@@ -23,13 +23,19 @@ const taskFormEnglish = {
   fixed: "This can't be changed. To give it to someone else, use Make a copy.",
   changed:
     "This task changed while you were reading it. Save again to keep your changes.",
+  openedMeanwhile:
+    "This task was opened to everyone in the meantime. Save again if they may see your changes, or turn the switch off first.",
+  closedMeanwhile:
+    "This task was closed to others in the meantime. Save again to keep your changes.",
+  savedNotOpen: "Your changes are saved. It isn't open to everyone yet.",
+  discardClosed:
+    "This task is no longer open to everyone; that is saved. What else you changed is not kept.",
   missing:
     "This task can't be saved any more. It was removed, or you can no longer open it. Copy what you want to keep.",
   noDue: "Remove the due date",
   deadline: (day: string) => `Deadline: ${day}.`,
   seenByYou:
     "Only you see this task and its results. It cannot ask you anything.",
-  open: "Open to everyone",
   onlyYouOpen:
     "Only you can open this task. Questions and the result come to you.",
   everyoneOpens: (name: string) =>
@@ -92,12 +98,16 @@ const taskFormChinese: TaskFormTexts = {
     "此任务还使用了你无法打开的文件。请一并移除它们，或保持原来的列表。",
   fixed: "此项无法更改。要交给别人，请使用“创建副本”。",
   changed: "此任务在你阅读期间已更改。再次保存即可保留你的更改。",
+  openedMeanwhile:
+    "此任务在此期间已对所有人开放。如果他们可以看到你的更改，请再次保存；否则请先关闭该开关。",
+  closedMeanwhile: "此任务在此期间已不再对他人开放。再次保存即可保留你的更改。",
+  savedNotOpen: "你的更改已保存，但尚未对所有人开放。",
+  discardClosed: "此任务已不再对所有人开放，这一点已保存。其他更改不会保留。",
   missing:
     "此任务已无法保存。它已被移除，或者你已无法打开它。请复制你想保留的内容。",
   noDue: "移除截止时间",
   deadline: (day) => `截止时间：${day}。`,
   seenByYou: "只有你能看到此任务及其结果。它无法向你提问。",
-  open: "对所有人开放",
   onlyYouOpen: "只有你能打开此任务。问题和结果都会发给你。",
   everyoneOpens: (name) =>
     `所有能使用 ${name} 的人，无论现在还是以后，都能打开此任务并回答它的问题。结果会发给你。`,

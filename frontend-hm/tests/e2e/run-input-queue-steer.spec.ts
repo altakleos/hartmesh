@@ -141,7 +141,7 @@ for (const mode of ["queue", "steer"] as const) {
       await send.click();
       await expect(
         page.getByText(
-          "The message was not confirmed. Check the status and try again; your draft is kept.",
+          "The message was not confirmed. Check the task status and try again; your draft is kept.",
         ),
       ).toBeVisible();
       await expect(textarea).toHaveValue(INPUT_TEXT);
@@ -479,7 +479,7 @@ for (const kind of ["ordinary", "synth"] as const) {
   });
 }
 
-test("Stop cancels a run the chat followed", async ({ page }) => {
+test("Stop current task cancels a run the chat followed", async ({ page }) => {
   let activeRunId: string | null = RUN_A;
   const cancelled: string[] = [];
   const streams = new Map<string, Route>();

@@ -2,6 +2,7 @@ import type { Mock } from "@rstest/core";
 
 import type { WorkRecord } from "@/core/agent-instances/api";
 import type { SynthView } from "@/core/agent-instances/synths";
+import type { Person } from "@/core/people/api";
 import type {
   ScheduledTask,
   ScheduledTaskRun,
@@ -56,6 +57,8 @@ export const server = {
   mine: 0,
   limit: undefined as number | undefined,
   answers: [] as Answer[],
+  /** Whom the synths are shared with. */
+  people: [] as Person[],
   sent: [] as { path: string; body: Record<string, unknown> }[],
 };
 
@@ -75,6 +78,7 @@ export function serve(fetch: Mock) {
     mine: 0,
     limit: undefined,
     answers: [],
+    people: [],
     sent: [],
   });
   fetch.mockImplementation(async (url: string, init?: RequestInit) => {
@@ -88,6 +92,13 @@ export function serve(fetch: Mock) {
       });
       const answer = server.answers.shift();
       if (answer instanceof Error) throw answer;
+      if (!answer && pathname.endsWith("/open-to-everyone")) {
+        const { open } = server.sent.at(-1)!.body as { open: boolean };
+        if (server.timed)
+          server.timed = { ...server.timed, open_to_everyone: open };
+        if (server.work)
+          server.work = { ...server.work, open_to_everyone: open };
+      }
       return answer ?? json({ id: "task-1", instance_id: NOVA }, 201);
     }
     if (pathname === "/api/features")
@@ -173,6 +184,13 @@ export function serve(fetch: Mock) {
       return json({ connections: server.connections[id!] ?? [] });
     if (part === "definition")
       return json({ settings: { work_policy: server.policy } });
+    if (part === "sharing")
+      return json({
+        owner_id: "toni",
+        people: server.people.map(({ id }) => ({ user_id: id })),
+      });
+    if (pathname === "/api/v1/auth/users")
+      return json({ users: server.people });
     throw new Error(`Unexpected ${pathname}`);
   });
   sessionStorage.clear();

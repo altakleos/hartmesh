@@ -131,7 +131,7 @@ test("opens on Conversations with four tabs for everyone with access", async () 
     expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toEqual([
       "Conversations",
       "Files",
-      "Tasks",
+      "Assignments",
       "Settings",
     ]);
     view.unmount();

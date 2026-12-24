@@ -57,6 +57,7 @@ import { taskURL } from "@/core/tasks/state";
 import { SynthTaskBox } from "./task-box";
 import { TaskEarlier } from "./task-earlier";
 import { TaskMenu } from "./task-menu";
+import { openness, TaskSwitch } from "./task-open";
 import { TaskPiece } from "./task-piece";
 import { taskTimeFormat } from "./task-times";
 
@@ -248,6 +249,7 @@ function Page({
   const agents = useAgentInstances();
   const reader = useRefusalReader(synth);
   const giver = usePersonName(task.given_by ?? "", true);
+  const opens = openness(task, locale, !!stale);
   const mine = task.synth.owner_id === user?.id;
   const { when, place } = taskTimeFormat(task, locale, copy);
   // While an earlier time is read, the page waits behind it with what was typed on it.
@@ -491,7 +493,7 @@ function Page({
                     <Link className="underline" href={synthURL(synth.id)}>
                       {synth.name}
                     </Link>
-                    {task.shared && ` · ${page.shared}`}
+                    {opens && ` · ${opens}`}
                     {` · ${pages.given(giver ?? "…", dayText(task.given_at, locale))}`}
                   </p>
                 </div>
@@ -608,6 +610,12 @@ function Page({
                     </p>
                   </div>
                 )}
+                <TaskSwitch
+                  target={{ task: task.id }}
+                  synth={synth}
+                  task={task}
+                  stale={!!stale}
+                />
               </section>
             )}
           </div>

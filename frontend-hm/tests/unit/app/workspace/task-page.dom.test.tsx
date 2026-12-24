@@ -214,7 +214,7 @@ describe("the page of a synth's task", () => {
     expect(follows(first, result)).toBeTruthy();
     expect(follows(result, task)).toBeTruthy();
     expect(heading.parentElement!.textContent).toContain(
-      "Nova · Shared · Given by you, Dec 1",
+      "Nova · Given by you, Dec 1",
     );
     expect(box()).toMatch(/Runs next .+Last time: .+, done\./);
     for (const said of ["Count the shelves", "All of them", "Stock"])
@@ -229,6 +229,126 @@ describe("the page of a synth's task", () => {
     expect(server.sent.map(({ path }) => path)).toEqual([
       "/api/synth-tasks/count/opened",
     ]);
+  });
+
+  test.each<[string, Partial<SynthTaskDetail>, string, boolean]>([
+    ["closed", { open_to_everyone: false, mine: "giver" }, "Only you · ", true],
+    [
+      "open",
+      { open_to_everyone: true, mine: "giver" },
+      "Open to everyone · ",
+      true,
+    ],
+    [
+      "open, of somebody else",
+      { open_to_everyone: true, mine: null },
+      "Open to everyone · ",
+      false,
+    ],
+    // Whoever has it is somebody else, so it is not the reader's alone.
+    [
+      "closed, of somebody else",
+      { open_to_everyone: false, mine: null },
+      "",
+      false,
+    ],
+    [
+      "of a private synth",
+      { open_to_everyone: null, mine: "giver" },
+      "",
+      false,
+    ],
+  ])(
+    "who can open it is under its name: %s",
+    async (_name, task, line, turns) => {
+      given(task);
+      const heading = await open();
+      expect(heading.parentElement!.textContent).toContain(
+        `Nova · ${line}Given by you, Dec 1`,
+      );
+      expect(screen.queryAllByRole("switch")).toHaveLength(turns ? 1 : 0);
+    },
+  );
+
+  test("closing it is sent for the task, and its page says so", async () => {
+    given({ open_to_everyone: true, mine: "giver" });
+    const heading = await open();
+    const card = screen
+      .getByRole("heading", { name: "The task" })
+      .closest("section")!;
+    server.timed = { ...server.timed!, open_to_everyone: false };
+    fireEvent.click(within(card).getByRole("switch"));
+    await waitFor(() =>
+      expect(acted()).toEqual([
+        {
+          path: "/api/synth-tasks/count/open-to-everyone",
+          body: { open: false },
+        },
+      ]),
+    );
+    await waitFor(() =>
+      expect(heading.parentElement!.textContent).toContain("Nova · Only you"),
+    );
+    expect(within(card).getByRole("switch").getAttribute("aria-checked")).toBe(
+      "false",
+    );
+  });
+
+  /** From now on nothing can be read any more, only sent. */
+  function unread() {
+    const answer = nav.fetch.getMockImplementation()!;
+    nav.fetch.mockImplementation(async (url: string, init?: RequestInit) => {
+      if (!init?.method || init.method === "GET") throw new Error("offline");
+      return (await answer(url, init)) as Response;
+    });
+  }
+  const turned = () =>
+    screen.getAllByRole("switch")[0]!.getAttribute("aria-checked");
+
+  test("it is somebody's alone only once the server has stored that", async () => {
+    given({ open_to_everyone: true, mine: "giver" });
+    const heading = await open();
+    let stored!: (answer: Response) => void;
+    server.answers = [new Promise((resolve) => (stored = resolve))];
+    unread();
+    fireEvent.click(screen.getByRole("switch"));
+    await waitFor(() => expect(acted()).toHaveLength(1));
+    expect(heading.parentElement!.textContent).toContain("Open to everyone");
+    expect(turned()).toBe("true");
+    expect(screen.queryByText(/^Only you/)).toBeNull();
+    await act(async () => stored(json({})));
+    await waitFor(() => expect(turned()).toBe("false"));
+  });
+
+  test.each([
+    ["stored", () => json({})],
+    ["with its answer lost", () => new Error("offline")],
+  ])(
+    "opened, %s, and not read again, nothing says that only the giver has it",
+    async (_name, answer) => {
+      given({ open_to_everyone: false, mine: "giver" });
+      const heading = await open();
+      server.answers = [answer()];
+      unread();
+      fireEvent.click(screen.getByRole("switch"));
+      fireEvent.click(screen.getByRole("button", { name: "Open to everyone" }));
+      await waitFor(() => expect(acted()).toHaveLength(1));
+      await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+      expect(turned()).toBe("true");
+      expect(heading.parentElement!.textContent).toContain("Open to everyone");
+      expect(document.body.textContent).not.toContain("Only you");
+    },
+  );
+
+  test("read before and not any more, it is not said to be the giver's alone", async () => {
+    given({ open_to_everyone: false, mine: "giver" });
+    const heading = await open();
+    unread();
+    await news();
+    await waitFor(() =>
+      expect(heading.parentElement!.textContent).not.toContain("Only you"),
+    );
+    expect(screen.queryByText(/^Only you/)).toBeNull();
   });
 
   test("a colleague reads the same without anything to press", async () => {
@@ -471,12 +591,6 @@ describe("the page of a synth's task", () => {
       failure("error"),
       { owner: "casey", piece: unfinished({}) },
       /Nova stopped because of an error\. ?What Nova had done is kept in its files\. It runs again .+\.$/,
-    ],
-    [
-      "for a colleague, who can neither edit nor resume it",
-      failure("no_report"),
-      { owner: "casey", piece: unfinished({ status: "succeeded" }) },
-      /It did not finish [^.]+\. ?Nova stopped without reporting a result or asking a question\. It goes on when Casey Hall resumes it\. ?It runs again [^.]+\.(Open the conversation)?$/,
     ],
     [
       "for a colleague, who cannot give it less",
