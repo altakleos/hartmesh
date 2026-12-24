@@ -74,22 +74,26 @@ async def test_what_is_no_conversation_s_id_is_refused(listed, instances, thread
 
 async def test_after_the_first_conversation_is_deleted_the_next_one_takes_its_place(listed, instances, monkeypatch):
     agents, authority, threads, sf = await conversations(instances)
-    synth = await made(agents)
+    needs = [{"file": "A seed list", "for": "message"}, {"file": "A plan", "for": "library"}]
+    async with browser(agents) as client:
+        synth = SimpleNamespace(id=(await client.post(PATH, json=by_hand(needs=needs))).json()["id"])
     first = await talk(authority, synth.id)
     async with browser(agents) as client:
         where = f"{PATH}/{synth.id}/job/conversation"
         await client.put(where, json={"thread_id": first})
-        assert (await client.put(f"{PATH}/{synth.id}/job/files/0", json={"name": "plan.pdf"})).status_code == 204
+        for number, name in enumerate(["seeds.csv", "plan.pdf"]):
+            assert (await client.put(f"{PATH}/{synth.id}/job/files/{number}", json={"name": name})).status_code == 204
         app = app_for(agents, authority, threads, monkeypatch, actor=ALICE)
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test", cookies={"access_token": "fixture"}) as deleting:
             assert (await deleting.delete(f"/api/threads/{first}")).status_code == 200
         shown = await card(client, synth.id)
-        assert (shown["conversation"], shown["given"]) == (None, {"0": "plan.pdf"})
+        assert (shown["conversation"], shown["given"]) == (None, {"0": "seeds.csv", "1": "plan.pdf"})
         assert (await client.put(where, json={"thread_id": first})).status_code == 404
         second = await talk(authority, synth.id)
         assert (await client.put(where, json={"thread_id": second})).json() == {"conversation": second}
         shown = await card(client, synth.id)
-        assert (shown["conversation"], shown["given"]) == (second, {"0": "plan.pdf"})
+        # The file for the message went with the deleted chat; the library's is still there.
+        assert (shown["conversation"], shown["given"]) == (second, {"1": "plan.pdf"})
 
 
 async def test_a_file_is_noted_and_taken_back(listed, instances):
