@@ -82,6 +82,54 @@ test("what the company's account may be used for is saved with the sign-in, and 
   expect(await saved()).toBe("without");
 });
 
+test("a new sign-in keeps the company's choice, and a stricter one says how many synths lose something", async ({
+  page,
+  request,
+  baseURL,
+}) => {
+  await routeApproval(page, request, baseURL!);
+  const first = await company(page, "sample-mail", "Sample Mail");
+  await first.row
+    .getByRole("button", { name: "Connect for the company: Sample Mail" })
+    .click();
+  await page.getByRole("radio", { name: "Everything" }).check();
+  await page.getByRole("button", { name: "Continue to Sample Mail" }).click();
+  await expect(first.row).toContainText("Everything", { timeout: 30_000 });
+  const account = fixtureURL + "/fixture/company/sample-mail";
+  await request.post(account + "?everything=2&limited=1&refused=true");
+
+  const { list, row, saved } = await company(
+    page,
+    "sample-mail",
+    "Sample Mail",
+  );
+  await row.getByRole("button", { name: /^Reconnect/ }).click();
+  const again = page.getByRole("dialog");
+  await expect(again).toContainText("It stays set to “Everything”.");
+  await expect(again.getByRole("radio")).toHaveCount(0);
+  await again.getByRole("button", { name: "Continue to Sample Mail" }).click();
+  await expect(
+    list.getByRole("status").filter({ hasText: "Sample Mail is connected" }),
+  ).toBeVisible({ timeout: 30_000 });
+  expect(await saved()).toBe("with");
+
+  await row.getByRole("button", { name: "Details: Sample Mail" }).click();
+  await page.getByRole("button", { name: "Change what it may do" }).click();
+  const window = page.getByRole("dialog", {
+    name: "Sample Mail for the company",
+  });
+  const losing = window.getByText(
+    /2 shared synths can do more today and then no longer can\./,
+  );
+  await expect(window.getByRole("radio", { name: "Everything" })).toBeChecked();
+  await expect(losing).toHaveCount(0);
+  await window.getByRole("radio", { name: "Limited" }).check();
+  await expect(losing).toBeVisible();
+  await window.getByRole("button", { name: "Save" }).click();
+  await expect(window).toHaveCount(0);
+  expect(await saved()).toBe("without");
+});
+
 test("what the company's account may be used for is saved with a key", async ({
   page,
   request,

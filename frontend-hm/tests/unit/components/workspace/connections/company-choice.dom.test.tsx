@@ -372,7 +372,12 @@ for (const zh of [false, true]) {
       fireEvent.click(radio(window, LOOK));
       rows = [mail({ choice: "with" })];
       press(window, SAVE);
-      await within(window).findByRole("alert");
+      expect((await within(window).findByRole("alert")).textContent).toBe(
+        say(
+          "This was changed in the meantime. You now see the current choice.",
+          "此设置在此期间已更改。现在显示的是当前选择。",
+        ),
+      );
       expect(radio(window, ORDER).checked).toBe(true);
       expect(writes()).toEqual([]);
     });

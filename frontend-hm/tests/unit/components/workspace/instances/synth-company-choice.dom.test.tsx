@@ -334,6 +334,27 @@ for (const locale of ["en-US", "zh-CN"] as const) {
       expect((await within(window).findByRole("alert")).textContent).toBe(text);
     });
 
+    it("says once what the company stopped allowing while it was being saved", async () => {
+      rows = [shop({ ...GIVEN, choice: "without" })];
+      await show();
+      const window = await change();
+      fireEvent.click(radio(window, ORDER));
+      sent.mockImplementation(async (_, init) => {
+        if (!init?.method) return reply(200, { connections: rows });
+        rows = [
+          shop({ ...GIVEN, choice: "without", company_choice: "without" }),
+        ];
+        return reply(409, { detail: "private", reason: "company-choice" });
+      });
+      press(window, SAVE);
+      await within(window).findByRole("button", { name: say("Done", "完成") });
+      const text = limits[1]![1]!;
+      expect(within(window).getAllByText(text)).toHaveLength(1);
+      expect(within(window).getByRole("alert").textContent).toBe(text);
+      expect(radio(window, ORDER).disabled).toBe(true);
+      expect(radio(window, LOOK).checked).toBe(true);
+    });
+
     it("says on the row why it was not switched on with that choice", async () => {
       refuse = reply(409, { detail: "private", reason: "company-choice" });
       await show();

@@ -168,7 +168,7 @@ test("a choice made elsewhere meanwhile is shown, and not written over", async (
   rows = [grant({ choice: "with" })];
   press(window, "Save");
   expect((await within(window).findByRole("alert")).textContent).toBe(
-    "This connection changed while you were editing. Open it again to see its current settings.",
+    "This was changed in the meantime. You now see the current choice.",
   );
   expect(writes()).toEqual([]);
   expect(also!.checked).toBe(true);

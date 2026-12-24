@@ -33,6 +33,8 @@ export const connectionsEn = {
       change: "Change what it may do",
       title: "{service} for {name}",
       counts: "It counts from your next message on.",
+      changed:
+        "This was changed in the meantime. You now see the current choice.",
       refused: {
         "not-switched-on":
           "{service} is switched off for {name}. Switch it on first.",

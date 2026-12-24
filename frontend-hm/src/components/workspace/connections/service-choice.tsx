@@ -39,6 +39,7 @@ export function ServiceChoiceFields({
   words,
   value,
   limit,
+  refusal,
   onChange,
 }: {
   service: string;
@@ -47,6 +48,8 @@ export function ServiceChoiceFields({
   value: ServiceChoice;
   /** Why "with" is shown and cannot be chosen. */
   limit?: string;
+  /** Given when that reason has just refused a choice, and so is news. */
+  refusal?: RefObject<HTMLParagraphElement | null>;
   onChange: (value: ServiceChoice) => void;
 }) {
   const { t, language } = useConnectionCopy();
@@ -96,7 +99,13 @@ export function ServiceChoiceFields({
                 id={`${id}-${choice}-text`}
                 className="text-muted-foreground block text-[0.8125rem] leading-5"
               >
-                {closed ?? say(words[choice].text)}
+                {closed && refusal ? (
+                  <span ref={refusal} role="alert">
+                    {closed}
+                  </span>
+                ) : (
+                  (closed ?? say(words[choice].text))
+                )}
               </span>
             </span>
           </label>
@@ -138,12 +147,14 @@ export function ChangeServiceChoice({
   returnFocus: RefObject<HTMLElement | null>;
   onClose: () => void;
 }) {
-  const { t } = useConnectionCopy();
+  const { t, copy } = useConnectionCopy();
   const form = useId();
   // Until somebody picks one, the window shows what holds, also when that changes.
   const [picked, setPicked] = useState<ServiceChoice | null>(null);
   const value = limit ? "without" : (picked ?? holds ?? "without");
   const [error, setError] = useState<string | null>(null);
+  // The choice itself says it then, and once is enough.
+  const limitRefused = !!limit && error === limit;
   const [retry, setRetry] = useState(false);
   const [busy, setBusy] = useState(false);
   const live = useRef<AbortController | null>(null);
@@ -173,7 +184,7 @@ export function ChangeServiceChoice({
         if (picked === now) onClose();
         else {
           setPicked(null);
-          setError(t.settings.tools.connection.changed);
+          setError(copy.synth.choice.changed);
         }
         return;
       }
@@ -239,6 +250,7 @@ export function ChangeServiceChoice({
             words={words}
             value={value}
             limit={limit}
+            refusal={limitRefused ? outcome : undefined}
             onChange={(choice) => {
               if (live.current) return;
               setPicked(choice);
@@ -251,7 +263,7 @@ export function ChangeServiceChoice({
               {counts(value)}
             </p>
           )}
-          {error && (
+          {error && !limitRefused && (
             <p ref={outcome} role="alert" className="text-bad text-sm">
               {error}
             </p>

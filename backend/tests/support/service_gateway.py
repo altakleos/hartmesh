@@ -160,10 +160,11 @@ def main():
 
     import pytest
     import uvicorn
-    from sqlalchemy import create_engine
+    from sqlalchemy import create_engine, select, text
     from sqlalchemy.orm import sessionmaker
 
     from app.connections.cipher import connections_cipher
+    from deerflow.agent_instances.connections import catalogue_binding
     from deerflow.persistence.service_connections.model import ConnectionClientRow, ConnectionServiceRow, ProviderAppRow, ServiceConnectionRow, ServiceSignInRow
     from deerflow.persistence.service_questions.model import ServiceQuestionRow
     from support.service_suggestion_chat import saved_suggestion_chats
@@ -207,6 +208,26 @@ def main():
                         for kept in (service.catalog._valid, service.catalog._offered, service._valid, service._offered):
                             kept[entry.id] = now
                     return {"open": open}
+
+                @env.app.post("/fixture/company/{identifier}")
+                async def company_account(identifier: str, everything: int = 0, limited: int = 0, refused: bool = False):
+                    """Switch the company's account on for shared synths, by what their owners allow, or have the service refuse it."""
+                    choices = ["with"] * everything + ["without"] * limited
+                    names = [f"synth-{number}" for number in range(len(choices))]
+                    with sessions.begin() as db:
+                        account = db.scalars(select(ServiceConnectionRow).where(ServiceConnectionRow.service_id == identifier, ServiceConnectionRow.scope == "company")).one()
+                        if refused:
+                            account.state, account.state_reason = "needs-reconnect", "token-refused"
+                        # Only what the count reads.
+                        db.execute(text("CREATE TABLE IF NOT EXISTS agent_instances (id TEXT PRIMARY KEY, status TEXT NOT NULL, sharing TEXT NOT NULL)"))
+                        db.execute(text("DELETE FROM agent_instances"))
+                        for name in names:
+                            db.execute(text("INSERT INTO agent_instances VALUES (:name, 'active', 'shared')"), {"name": name})
+                        binding = catalogue_binding(account.id)
+                    grant = {"given_by": "admin", "given_at": "2026-01-01T00:00:00Z"}
+                    agents = {name: {binding: {**grant, "choice": choice}} for name, choice in zip(names, choices, strict=True)}
+                    patches.setattr(service, "read_extensions", lambda: {"agentConnections": {"agents": agents}})
+                    return {"synths": len(names)}
 
                 @env.app.get("/fixture/profiles")
                 async def browser_profiles():

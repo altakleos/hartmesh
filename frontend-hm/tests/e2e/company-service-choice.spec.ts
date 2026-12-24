@@ -18,6 +18,9 @@ const words = {
     details: "Details: Sample Mail",
     connect: "Connect for the company: Sample CRM",
     change: "Change what it may do",
+    reconnect: /^Reconnect/,
+    stays: "It stays set to “May also order”.",
+    next: "Continue to Sample Docs",
     title: "Sample Mail for the company",
     synthTitle: "Sample Mail for Researcher",
     limited: "Look only",
@@ -34,6 +37,9 @@ const words = {
     details: "详情：Sample Mail",
     connect: "为公司连接：Sample CRM",
     change: "更改它可以做什么",
+    reconnect: /^重新连接/,
+    stays: "它仍然设置为“也可以下单”。",
+    next: "前往 Sample Docs",
     title: "公司的 Sample Mail",
     synthTitle: "Researcher 使用的 Sample Mail",
     limited: "只看",
@@ -103,6 +109,14 @@ for (const [language, copy] of Object.entries(words)) {
           choices: choiceWords,
         }),
         adminService("sample-crm", 0, { choices: choiceWords }),
+        adminService("sample-docs", 1, {
+          company: connection({
+            state: "needs-reconnect",
+            state_reason: "token-refused",
+            choice: "with",
+          }),
+          choices: choiceWords,
+        }),
       ],
       { zh: language === "zh" },
     );
@@ -147,6 +161,17 @@ for (const [language, copy] of Object.entries(words)) {
     );
     await page.keyboard.press("Escape");
     await expect(page.getByRole("radio")).toHaveCount(0);
+
+    // A new sign-in keeps the choice, and says so in place of asking again.
+    await list.getByRole("button", { name: copy.reconnect }).press("Enter");
+    const again = page.getByRole("dialog").last();
+    await expect(again).toContainText(copy.stays);
+    await expect(again.getByRole("radio")).toHaveCount(0);
+    await atEverySize(page, (small) =>
+      holds(page, again, [copy.cancel, copy.next], small && isMobile),
+    );
+    await page.keyboard.press("Escape");
+    await expect(page.getByText(copy.stays)).toHaveCount(0);
 
     await button(copy.details).press("Enter");
     const change = button(copy.change);
