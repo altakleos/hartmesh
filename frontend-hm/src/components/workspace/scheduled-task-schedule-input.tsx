@@ -27,6 +27,7 @@ import {
   zonePlace,
 } from "@/core/scheduled-tasks/task-overview";
 import type { ScheduledTask } from "@/core/scheduled-tasks/types";
+import { allowedPreset } from "@/core/synth-tasks/form";
 
 import { TaskPicker } from "./scheduled-task-picker";
 export type ScheduleValue = Pick<
@@ -119,7 +120,23 @@ export function ScheduledTaskScheduleInput({
   onDirty,
   onPreviewPending,
   scheduleTypeLocked = false,
+  timing,
+  dailyAtMost = false,
+  box,
 }: {
+  /** Chosen outside, so that this asks for the times only. */
+  timing?: "once" | "repeats";
+  dailyAtMost?: boolean;
+  /** Says in the caller's words when it runs. */
+  box?: (run: {
+    once: boolean;
+    schedule: string;
+    zone: string;
+    /** When it runs once, or first. */
+    first?: string;
+    /** What the server said of a custom schedule. */
+    next?: string;
+  }) => React.ReactNode;
   initial: ScheduleValue;
   onChange: (value: ScheduleValue) => void;
   submitted?: boolean;
@@ -148,19 +165,21 @@ export function ScheduledTaskScheduleInput({
       return false;
     }
   }, [zone, locale]);
-  const [once, setOnce] = useState(initial.schedule_type === "once");
+  const [chosenOnce, setOnce] = useState(initial.schedule_type === "once");
+  const once = timing ? timing === "once" : chosenOnce;
   const initialCron =
     typeof initial.schedule_spec.cron === "string"
       ? initial.schedule_spec.cron
       : "";
   const [parsed] = useState(() => parseCron(initialCron));
-  const [preset, setPreset] = useState<CronPreset | "interval">(
+  const [chosenPreset, setPreset] = useState<CronPreset | "interval">(
     initial.schedule_type === "interval"
       ? "interval"
       : initial.schedule_type === "once"
         ? "daily"
         : parsed.preset,
   );
+  const preset = allowedPreset(chosenPreset, dailyAtMost);
   const [days, setDays] = useState<Weekday[] | undefined>(
     parsed.parts.weekdays,
   );
@@ -253,6 +272,12 @@ export function ScheduledTaskScheduleInput({
     expression
       ? nextOccurrence(preset, parts, zone)
       : null;
+  const next =
+    preset === "custom" && !once && preview
+      ? preview.times
+        ? copy.next(preview.times.map(when).join("; "))
+        : copy.noPreview
+      : undefined;
   const dateError =
     once &&
     submitted &&
@@ -278,7 +303,8 @@ export function ScheduledTaskScheduleInput({
     : "";
   const missingDays = submitted && !days?.length;
   const selectClass =
-    "control-target bg-background border-control w-full min-w-0 rounded-lg border px-3 text-base";
+    "control-target bg-background border-control w-full min-w-0 rounded-lg border px-3 text-base" +
+    (timing ? " bg-surface! border-(--control) font-normal" : "");
   const showClock = once || ["daily", "weekly", "monthly"].includes(preset);
   const weekday = (index: number, style: "long" | "short") =>
     new Intl.DateTimeFormat(locale, { weekday: style, timeZone: "UTC" }).format(
@@ -288,7 +314,12 @@ export function ScheduledTaskScheduleInput({
     setPreset(next);
     if (next === "weekly" && !days)
       setDays([WEEKDAYS[(new Date().getDay() + 6) % 7]!]);
-    if (next === "custom" && parsed.preset !== "custom") setRaw("");
+    if (
+      next === "custom" &&
+      parsed.preset !== "custom" &&
+      (!timing || raw === initialCron)
+    )
+      setRaw("");
   }
   const daySuffix = (n: number) =>
     locale === "zh-CN"
@@ -307,7 +338,7 @@ export function ScheduledTaskScheduleInput({
         if (event.currentTarget.contains(event.target)) onDirty?.();
       }}
     >
-      {!scheduleTypeLocked && (
+      {!scheduleTypeLocked && !timing && (
         <fieldset className="min-w-0">
           <legend className="mb-2 font-semibold">{copy.when}</legend>
           <div className="bg-muted grid grid-cols-2 rounded-lg p-1">
@@ -340,11 +371,13 @@ export function ScheduledTaskScheduleInput({
             onChange={(e) => changePreset(e.target.value as CronPreset)}
           >
             {interval && <option value="interval">{name}</option>}
-            {presets.map((p) => (
-              <option key={p} value={p}>
-                {copy[p]}
-              </option>
-            ))}
+            {presets
+              .filter((p) => allowedPreset(p, dailyAtMost) === p)
+              .map((p) => (
+                <option key={p} value={p}>
+                  {copy[p]}
+                </option>
+              ))}
           </select>
         </label>
       )}
@@ -477,7 +510,11 @@ export function ScheduledTaskScheduleInput({
                   if (once) {
                     original.current = "";
                     setOnceTime(e.target.value);
-                  } else setClock(e.target.value);
+                  } else {
+                    setClock(e.target.value);
+                    // Every day was put in for what a synth cannot do. Now it is chosen.
+                    setPreset(preset);
+                  }
                 }}
               />
               {timeError && (
@@ -526,7 +563,9 @@ export function ScheduledTaskScheduleInput({
         <Button
           type="button"
           variant="link"
-          className="px-0"
+          className={
+            timing ? "h-auto shrink px-0 text-left whitespace-normal" : "px-0"
+          }
           aria-invalid={!!zone && !validZone}
           ref={zoneButton}
           onClick={() => setOpen(true)}
@@ -558,22 +597,25 @@ export function ScheduledTaskScheduleInput({
       >
         {validZone &&
           (once ? instant : expression || interval) &&
-          !cronError && (
+          !cronError &&
+          (box ? (
+            box({
+              once,
+              schedule: name.replace(/^./, (c) => c.toLowerCase()),
+              zone: zoneLabel,
+              first: once ? when(instant) : first ? when(first) : undefined,
+              next,
+            })
+          ) : (
             <>
               {copy.runs(
                 name.replace(/^./, (c) => c.toLowerCase()),
                 zoneLabel,
               )}
               {first && " " + copy.first(when(first))}
-              {preset === "custom" &&
-                !once &&
-                preview &&
-                " " +
-                  (preview.times
-                    ? copy.next(preview.times.map(when).join("; "))
-                    : copy.noPreview)}
+              {next && " " + next}
             </>
-          )}
+          ))}
       </div>
     </section>
   );

@@ -12,7 +12,7 @@ import {
   TriangleAlertIcon,
   type LucideIcon,
 } from "lucide-react";
-import { useSearchParams } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import {
   useCallback,
   useEffect,
@@ -44,11 +44,16 @@ import {
 } from "@/components/workspace/scheduled-task-list";
 import { useScheduledTaskListHeading } from "@/components/workspace/scheduled-task-notices";
 import { Refusal } from "@/components/workspace/scheduled-task-refusal";
+import { TaskForm } from "@/components/workspace/tasks/task-form";
 import { WorkspaceContainer } from "@/components/workspace/workspace-container";
+import { synthURL } from "@/core/agent-instances/addresses";
 import { GatewayApiError } from "@/core/api/errors";
 import { useAuth } from "@/core/auth/AuthProvider";
 import { useBranding, useDocumentTitle, useFeatures } from "@/core/features";
-import { selectScheduledTaskLimit } from "@/core/features/api";
+import {
+  selectScheduledTaskLimit,
+  selectSynthTasks,
+} from "@/core/features/api";
 import { useI18n } from "@/core/i18n/hooks";
 import { scheduledTaskOverviewTranslations } from "@/core/i18n/locales/scheduled-task-overview";
 import {
@@ -69,6 +74,7 @@ import type {
   ScheduledTask,
   SchedulerState,
 } from "@/core/scheduled-tasks/types";
+import type { Given } from "@/core/synth-tasks/api";
 import { useThreadMetadata } from "@/core/threads/hooks";
 import { titleOfThread } from "@/core/threads/utils";
 import { cn } from "@/lib/utils";
@@ -159,6 +165,8 @@ function SchedulerNotice({
 
 export default function ScheduledTasksPage() {
   const { t, locale } = useI18n();
+  const router = useRouter();
+  const synthTasks = useFeatures(selectSynthTasks).data === true;
   const { user } = useAuth();
   const administrator = user?.system_role === "admin";
   const { providerName } = useBranding();
@@ -433,6 +441,20 @@ export default function ScheduledTasksPage() {
     });
     nextFocus.current = "heading";
     move({ task: updated.id, conversation }, true);
+  }
+
+  function given(made: Given) {
+    if (made.kind === "own") saved(made.task);
+    else
+      router.replace(
+        synthURL(
+          made.kind === "start" ? made.work.instance_id : made.task.instance_id,
+          {
+            tab: "work",
+            work: made.kind === "start" ? made.work.id : undefined,
+          },
+        ),
+      );
   }
 
   function afterMenuClose(next: () => void) {
@@ -807,32 +829,47 @@ export default function ScheduledTasksPage() {
               ) : (
                 missingTask
               ))}
-            {(newForm || task) && (
-              <div className="mx-auto h-full max-w-2xl">
-                <ScheduledTaskForm
-                  key={
-                    editForm || suspended ? taskId : (formSource?.id ?? "new")
-                  }
-                  editing={editForm || suspended ? (task ?? null) : null}
-                  source={newForm ? formSource : null}
-                  cancel={back}
-                  suspended={suspended}
-                  backRef={formBack}
-                  administrator={administrator}
-                  provider={provider}
-                  conversationTitle={
-                    target?.thread_id ? conversationTitle : filterTitle
-                  }
-                  showAll={() => move({}, true)}
-                  showCurrent={() => {
-                    setReviewing(taskId ?? undefined);
-                    void query.refetch();
-                    move({ task: taskId, conversation });
-                  }}
-                  conversation={conversation}
-                  onSaved={saved}
-                />
-              </div>
+            {newForm && !formSource && synthTasks ? (
+              <TaskForm
+                scheduled
+                start={{
+                  who: null,
+                  when: "repeats",
+                  conversation: conversation ?? undefined,
+                }}
+                conversationTitle={filterTitle}
+                cancel={back}
+                backRef={formBack}
+                onGiven={given}
+              />
+            ) : (
+              (newForm || task) && (
+                <div className="mx-auto h-full max-w-2xl">
+                  <ScheduledTaskForm
+                    key={
+                      editForm || suspended ? taskId : (formSource?.id ?? "new")
+                    }
+                    editing={editForm || suspended ? (task ?? null) : null}
+                    source={newForm ? formSource : null}
+                    cancel={back}
+                    suspended={suspended}
+                    backRef={formBack}
+                    administrator={administrator}
+                    provider={provider}
+                    conversationTitle={
+                      target?.thread_id ? conversationTitle : filterTitle
+                    }
+                    showAll={() => move({}, true)}
+                    showCurrent={() => {
+                      setReviewing(taskId ?? undefined);
+                      void query.refetch();
+                      move({ task: taskId, conversation });
+                    }}
+                    conversation={conversation}
+                    onSaved={saved}
+                  />
+                </div>
+              )
             )}
           </div>
         )}

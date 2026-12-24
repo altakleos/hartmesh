@@ -1,0 +1,265 @@
+import { expect, test, type Page } from "@playwright/test";
+
+import type { SynthView } from "../../src/core/agent-instances/synths";
+import { synthView } from "../fixtures/synth";
+
+import { mockLangGraphAPI } from "./utils/mock-api";
+
+const NOVA = "a".repeat(32);
+const VEGA = "b".repeat(32);
+const RIGEL = "c".repeat(32);
+// Pictures for looking at, only when somebody asks for them.
+const PICTURES = process.env.TASK_FORM_PICTURES;
+
+async function open(page: Page, { zh = false, ready = true } = {}) {
+  mockLangGraphAPI(page);
+  await page.clock.setFixedTime(new Date("2026-12-24T16:00:00Z"));
+  const synths: SynthView[] = [
+    synthView({ id: NOVA, name: "Nova", owner_id: "default" }),
+    synthView({
+      id: VEGA,
+      name: "Vega",
+      owner_id: "casey",
+      access: "shared",
+    }),
+    synthView({
+      id: RIGEL,
+      name: "Rigel",
+      owner_id: "default",
+      sharing: "private",
+    }),
+  ];
+  const sent: { path: string; body: Record<string, unknown> }[] = [];
+  await page.route("**/api/features", (route) =>
+    route.fulfill({
+      json: {
+        agents_api: { enabled: true },
+        agent_instances: {
+          enabled: true,
+          execution: "ready",
+          reason: null,
+          synths: { allowed: 8, in_use: 2, per_user: 3, mine: 2 },
+        },
+        storage_spaces: { enabled: true },
+        scheduler: { enabled: true, max_active_tasks_per_user: 20 },
+        synth_tasks: ready,
+      },
+    }),
+  );
+  await page.route("**/api/v1/auth/users**", (route) =>
+    route.fulfill({
+      json: {
+        users: [
+          {
+            id: "casey",
+            name: "Casey Hall",
+            email: "casey@example.com",
+            active: true,
+          },
+        ],
+      },
+    }),
+  );
+  await page.route("**/api/agent-instances**", (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path.endsWith("/connections")) {
+      const names = path.includes(RIGEL) ? [] : ["QuickBooks", "Gmail"];
+      return route.fulfill({
+        json: {
+          connections: names.map((name) => ({
+            id: name,
+            name,
+            given: true,
+            reason: null,
+          })),
+        },
+      });
+    }
+    if (path.endsWith("/definition"))
+      return route.fulfill({
+        json: { settings: { work_policy: { review_required: true } } },
+      });
+    if (path.endsWith("/agent-instances"))
+      return route.fulfill({ json: { instances: synths } });
+    if (path.endsWith("/notices"))
+      return route.fulfill({ json: { new_for_me: 0, ownerless: null } });
+    return route.fulfill({ status: 404, json: {} });
+  });
+  await page.route("**/api/synth-tasks", (route) => {
+    sent.push({
+      path: new URL(route.request().url()).pathname,
+      body: route.request().postDataJSON() as Record<string, unknown>,
+    });
+    return route.fulfill({
+      status: 201,
+      json: { id: "task-1", instance_id: NOVA },
+    });
+  });
+  if (zh)
+    await page.addInitScript(() => {
+      document.cookie = "locale=zh-CN; path=/; SameSite=Lax";
+    });
+  await page.goto("/workspace/scheduled-tasks?new=1");
+  const form = page.getByTestId("task-form");
+  if (ready) {
+    await expect(form.getByRole("option", { name: "Nova" })).toBeAttached();
+    await expect(form.getByTestId("schedule-preview")).toBeVisible();
+  }
+  return { form, sent };
+}
+
+/** No part sticks out at the side, and both buttons are in reach. */
+async function fits(page: Page) {
+  const form = page.getByTestId("task-form");
+  expect(
+    await form.evaluate((root) => {
+      const edge = root.getBoundingClientRect();
+      return [...root.querySelectorAll<HTMLElement>("*")]
+        .filter((part) => {
+          const box = part.getBoundingClientRect();
+          return (
+            box.width > 1 &&
+            (box.right > edge.right + 1 || box.left < edge.left - 1)
+          );
+        })
+        .map((part) => part.outerHTML.slice(0, 120));
+    }),
+  ).toEqual([]);
+  expect(
+    await page.evaluate(
+      () =>
+        document.documentElement.scrollWidth -
+        document.documentElement.clientWidth,
+    ),
+  ).toBeLessThanOrEqual(0);
+  for (const button of await form
+    .locator(":scope > div:last-of-type button")
+    .all())
+    await expect(button).toBeInViewport({ ratio: 1 });
+}
+
+test("@phone the released form stays while tasks of synths are off", async ({
+  page,
+}) => {
+  await open(page, { ready: false });
+  await expect(page.getByLabel(/^What should/)).toBeVisible();
+  await expect(page.getByTestId("task-form")).toHaveCount(0);
+});
+
+test("@phone the keyboard fills in the form and sends it once", async ({
+  page,
+}) => {
+  const { form, sent } = await open(page);
+  await expect(form.getByRole("heading").first()).toBeFocused();
+  await page.keyboard.press("Tab");
+  await page.keyboard.type("Count the shelves and say what is missing.");
+  const who = form.getByRole("combobox").first();
+  await who.focus();
+  await who.selectOption({ label: "Nova" });
+  await form.getByRole("radio", { name: "Repeats" }).focus();
+  await page.keyboard.press("ArrowLeft");
+  await expect(form.getByRole("radio", { name: "Once" })).toBeChecked();
+  await page.keyboard.press("ArrowRight");
+  await expect(form.getByRole("radio", { name: "Repeats" })).toBeChecked();
+  const save = form.getByRole("button", { name: "Schedule", exact: true });
+  await save.focus();
+  await page.keyboard.press("Enter");
+  await expect.poll(() => sent.length).toBe(1);
+  expect(sent[0]!.body).toMatchObject({
+    instance_id: NOVA,
+    objective: "Count the shelves and say what is missing.",
+  });
+});
+
+test("@phone a missing field comes into view above the buttons", async ({
+  page,
+}) => {
+  const { form } = await open(page);
+  await form.getByLabel(/^What should/).fill("Count the shelves.");
+  const monday = form.getByRole("button", { name: "Monday" });
+  await monday.click();
+  await form.getByRole("heading").first().scrollIntoViewIfNeeded();
+  await form.getByRole("button", { name: "Schedule", exact: true }).click();
+  await expect(monday).toBeFocused();
+  const field = (await monday.boundingBox())!;
+  const bar = (await form
+    .getByRole("button", { name: "Cancel" })
+    .locator("..")
+    .boundingBox())!;
+  expect(field.y + field.height).toBeLessThanOrEqual(bar.y);
+});
+
+for (const zh of [false, true])
+  for (const [width, large] of [
+    [320, false],
+    [360, true],
+    [560, false],
+    [1120, false],
+  ] as const)
+    test(`@phone every state fits at ${width} px, large text ${large}, Chinese ${zh}`, async ({
+      page,
+      isMobile,
+    }) => {
+      test.skip(isMobile !== width < 500, "The other kind of screen");
+      await page.setViewportSize({ width, height: width < 768 ? 640 : 800 });
+      const { form } = await open(page, { zh });
+      if (large)
+        await page.addStyleTag({ content: "html{font-size:200%!important}" });
+      const who = form.getByRole("combobox").first();
+      await form
+        .getByRole("button", { name: zh ? "详细设置" : "Details" })
+        .click();
+      await fits(page);
+      for (const synth of ["Nova", "Vega", "Rigel"]) {
+        await who.selectOption({ label: synth });
+        await fits(page);
+      }
+    });
+
+for (const zh of [false, true])
+  test(`@phone pictures of the form, Chinese ${zh}`, async ({
+    page,
+    isMobile,
+  }) => {
+    test.skip(!PICTURES, "Nobody asked for pictures");
+    await page.setViewportSize(
+      isMobile ? { width: 360, height: 721 } : { width: 1120, height: 781 },
+    );
+    const { form } = await open(page, { zh });
+    const shoot = (name: string) =>
+      page.screenshot({
+        path: `${PICTURES}/${name}-${zh ? "zh" : "en"}-${isMobile ? "phone" : "desk"}.png`,
+      });
+    const words = form.getByRole("textbox").first();
+    const who = form.getByRole("combobox").first();
+    const when = (index: number) =>
+      form.getByRole("radio").nth(index).check({ force: true });
+    const details = form.locator("button[aria-expanded]:not([aria-haspopup])");
+    await shoot("01");
+    await details.click();
+    await form.locator("fieldset fieldset").last().scrollIntoViewIfNeeded();
+    await shoot("06");
+    await who.selectOption({ label: "Nova" });
+    await words.fill(
+      "Count the shelves in the store room. Say what is missing, and what has to be ordered this week.",
+    );
+    await words.scrollIntoViewIfNeeded();
+    await shoot("02");
+    await form.getByRole("button", { name: /Add a file|添加/ }).focus();
+    await shoot("03");
+    await details.click();
+    await when(1);
+    await form.locator("input[type=date]").fill("2026-12-25");
+    await form.getByTestId("schedule-preview").scrollIntoViewIfNeeded();
+    await shoot("05");
+    await when(0);
+    await words.scrollIntoViewIfNeeded();
+    await shoot("04");
+    await who.selectOption({ label: "Vega" });
+    await shoot("07");
+    await who.selectOption({ label: "Rigel" });
+    await shoot("08");
+    await words.fill("");
+    await form.locator("button[type=submit]").click();
+    await shoot("10");
+  });
