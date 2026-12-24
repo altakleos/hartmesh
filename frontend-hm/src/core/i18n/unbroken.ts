@@ -8,10 +8,6 @@ export const wholeDay = (text: string) =>
     .replace(/([a-z]) (\d)/g, `$1${SPACE}$2`)
     .replace(/(\d+)月(\d+)日/g, ["$1", "月", "$2", "日"].join(JOINER));
 
-/** A name on one line, unless it is so long that it can fill one by itself. */
-export const wholeName = (name: string) =>
-  name.length > 24 ? name : name.replaceAll(" ", SPACE);
-
 /** The same text for whoever gets it outside of the page. */
 export const plain = (text: string) =>
   text.replaceAll(SPACE, " ").replaceAll(JOINER, "");

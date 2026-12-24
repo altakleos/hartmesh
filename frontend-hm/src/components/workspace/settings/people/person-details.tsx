@@ -15,7 +15,6 @@ import {
   ActionDialog,
   WaitingButton,
 } from "@/components/workspace/connections/parts";
-import { wholeName } from "@/core/i18n/unbroken";
 import type { ActProblem, useAccounts } from "@/core/people/account-hooks";
 import {
   type Account,
@@ -33,6 +32,7 @@ import {
   leaveSettingsThen,
   selectSettingsSection,
 } from "../settings-dialog-store";
+import { WholeName } from "../whole-name";
 
 import { ChangeName } from "./change-name";
 import { TIGHT, usePeopleCopy } from "./copy";
@@ -475,9 +475,14 @@ export function PersonDetails({
             {shared > 0 && <p>{copy.off.synths(name, shared)}</p>}
             {person.sign_in === "company" && (
               <p>
-                {begin.company?.name
-                  ? copy.off.closeAt(name, wholeName(begin.company.name))
-                  : copy.off.closeCompany(name)}
+                {begin.company?.name ? (
+                  <WholeName
+                    name={begin.company.name}
+                    text={(signIn) => copy.off.closeAt(name, signIn)}
+                  />
+                ) : (
+                  copy.off.closeCompany(name)
+                )}
               </p>
             )}
             {problem && (

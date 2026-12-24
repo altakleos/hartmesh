@@ -1,6 +1,6 @@
 import { describe, expect, it } from "@rstest/core";
 
-import { plain, wholeDay, wholeName } from "@/core/i18n/unbroken";
+import { plain, wholeDay } from "@/core/i18n/unbroken";
 
 describe("what stays on one line", () => {
   it.each([
@@ -11,10 +11,5 @@ describe("what stays on one line", () => {
   ])("a day: %s", (day, held) => {
     expect(wholeDay(day)).toBe(held);
     expect(plain(held)).toBe(day);
-  });
-  it("a name, unless it can fill a line by itself", () => {
-    expect(wholeName("Example ID")).toBe("Example\u00a0ID");
-    const long = "The Example Company Single Sign-On";
-    expect(wholeName(long)).toBe(long);
   });
 });

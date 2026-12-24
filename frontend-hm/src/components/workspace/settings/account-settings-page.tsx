@@ -13,11 +13,11 @@ import {
 import { useAuth } from "@/core/auth/AuthProvider";
 import { loadSignInProviders } from "@/core/auth/sign-in-providers";
 import { useI18n } from "@/core/i18n/hooks";
-import { wholeName } from "@/core/i18n/unbroken";
 import { isStaticWebsiteOnly } from "@/core/static-mode";
 
 import { ChangePasswordDialog } from "./change-password-dialog";
 import { LinksForMe } from "./links-for-me";
+import { WholeName } from "./whole-name";
 
 export function AccountSettingsPage() {
   const { user, logout } = useAuth();
@@ -65,11 +65,15 @@ export function AccountSettingsPage() {
       </div>
       <div className="space-y-2 text-sm [overflow-wrap:anywhere]">
         <p>
-          {providerId
-            ? provider
-              ? copy.companySignInNamed(wholeName(provider))
-              : copy.companySignIn
-            : copy.passwordSignIn}
+          {providerId ? (
+            provider ? (
+              <WholeName name={provider} text={copy.companySignInNamed} />
+            ) : (
+              copy.companySignIn
+            )
+          ) : (
+            copy.passwordSignIn
+          )}
         </p>
         {user.system_role === "admin" && <p>{copy.administrator}</p>}
       </div>

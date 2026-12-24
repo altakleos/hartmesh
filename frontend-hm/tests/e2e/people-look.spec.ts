@@ -183,7 +183,10 @@ test("@workspace-smoke stands at its top after somebody was let in", async ({
 /** Whether every part of it that reads so stands on one line. */
 const onOneLine = (text: Locator, words: RegExp) =>
   text.evaluate((element, pattern) => {
-    const node = element.firstChild as Text;
+    const texts = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+    let node = texts.nextNode() as Text;
+    while (!new RegExp(pattern).test(node.data))
+      node = texts.nextNode() as Text;
     const found = new RegExp(pattern).exec(node.data)!;
     const range = document.createRange();
     range.setStart(node, found.index);
@@ -258,3 +261,75 @@ for (const { zh, off, date, name } of [
     );
     await everywhere(page.locator("form p").last(), name);
   });
+
+/** How far the letters reach beyond the room of their paragraph. */
+const beyond = (text: Locator) =>
+  text.evaluate((element) => {
+    const { paddingRight } = getComputedStyle(element);
+    const end =
+      element.getBoundingClientRect().right - parseFloat(paddingRight);
+    const texts = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+    let most = -Infinity;
+    while (texts.nextNode()) {
+      const node = texts.currentNode as Text;
+      // A space at the end of a line may hang over it.
+      for (const { index, 0: word } of node.data.matchAll(/\S+/g)) {
+        const range = document.createRange();
+        range.setStart(node, index);
+        range.setEnd(node, index + word.length);
+        for (const { right } of range.getClientRects())
+          most = Math.max(most, right - end);
+      }
+    }
+    return most;
+  });
+
+for (const name of [
+  "Example Workspace Online",
+  "Example Workspace",
+  "Exampleworkspaceandcompanysignin",
+])
+  for (const zh of [false, true])
+    test(`@workspace-smoke holds the name of the sign-in in large text: ${name}, Chinese ${zh}`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width: 360, height: 640 });
+      await people(
+        page,
+        accounts([reader(), account({ sign_in: "company" })], {
+          begin: { password: false, company: { name } },
+        }),
+        { zh },
+      );
+      await openPeople(page);
+      await page.evaluate(() =>
+        document.documentElement.style.setProperty(
+          "font-size",
+          "200%",
+          "important",
+        ),
+      );
+      await button(
+        page,
+        zh ? "详情：Blake Rivers" : "Details: Blake Rivers",
+      ).click();
+      await settled(page.getByRole("dialog").first());
+      await button(page, zh ? "停用账号" : "Turn off account").click();
+      const question = page.getByRole("dialog").last();
+      const close = question.locator("p").filter({ hasText: name });
+      await expect(close).toBeVisible();
+      await settled(question);
+      await drawn(page);
+      expect(await beyond(close)).toBeLessThanOrEqual(1);
+      await page.keyboard.press("Escape");
+      await expect(close).toHaveCount(0);
+      await page.keyboard.press("Escape");
+      await button(
+        page,
+        zh ? "发给新同事的消息" : "Message for a new person",
+      ).click();
+      const message = page.locator("p").filter({ hasText: name });
+      await expect(message).toBeVisible();
+      await drawn(page);
+      expect(await beyond(message)).toBeLessThanOrEqual(1);
+    });

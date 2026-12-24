@@ -879,7 +879,8 @@ describe("turning off and on", () => {
     show(accounts([account({ sign_in: "company" })], { begin }));
     await open("Blake Rivers");
     fireEvent.click(button("Turn off account"));
-    expect(await screen.findByText(sentence)).toBeTruthy();
+    const said = await screen.findByText(/^If Blake has left/);
+    expect(said.textContent).toBe(sentence);
   });
 
   it("shows Details as they are then, with the focus on the name, and reads the list again", async () => {
@@ -1741,8 +1742,8 @@ describe("the message for a new person", () => {
     touch(true);
     page();
     expect(await block()).toBe(MESSAGE);
-    // Only on the page: what is sent holds plain spaces.
-    expect(document.body.textContent).toContain("Example\u00a0ID");
+    // No mark stands alone at the start of a line.
+    expect(screen.getByText(/^Example ID/).textContent).toBe("Example ID”.");
     expect(
       screen.getAllByRole("button").map(({ textContent }) => textContent),
     ).toEqual(["Send…", "Copy message", "Done"]);
