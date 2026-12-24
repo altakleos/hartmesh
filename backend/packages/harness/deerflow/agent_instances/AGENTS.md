@@ -37,6 +37,8 @@ Everybody with access sees title and text, in Telegram. A change to another owne
 a released seat call `leave_owner`; turning an account off and on does not. Every
 deletion of a synth calls `forget`. A shared copy of a private synth takes the needs
 without a time, skills and work policy; store, log and answer nothing that says it is one.
+What the owner saves on the first conversation's card goes through the
+`/{instance_id}/job/...` routes, under `require_owner`; closed, they answer 404.
 
 Company grants and registry bindings share the locked extensions-config write.
 Edits, disablement and owner changes preserve the grant. Recreation requires a

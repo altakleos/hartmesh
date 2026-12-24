@@ -198,7 +198,12 @@ async def synth_jobs_export_document(user_id: str) -> list[dict[str, Any]] | Non
     )
     async with sessions() as session:
         rows = (await session.execute(query)).all()
-    return [{"synth_id": job.instance_id, "synth_name": name, "title": job.title, "text": job.text, "needs": job.needs, "first": job.first} for name, job in rows] or None
+    documents = []
+    for name, job in rows:
+        hidden = job.hidden_at.isoformat() if job.hidden_at else None
+        made_for = {"synth_id": job.instance_id, "synth_name": name, "title": job.title, "text": job.text, "needs": job.needs, "first": job.first}
+        documents.append({**made_for, "first_conversation": job.first_thread_id, "files_given": job.given, "card_hidden_at": hidden})
+    return documents or None
 
 
 async def telegram_export_document(user_id: str) -> dict[str, Any] | None:
@@ -706,7 +711,7 @@ def _readme(manifest: dict[str, Any], *, own_files: int, own_bytes: int, has: di
     if has.get("questions"):
         lines.append("- `service-questions.json`: the questions connected services asked you in conversations, and your answers.")
     if has.get("synth_jobs"):
-        lines.append("- `synth-jobs.json`: what each of your synths was made for, what that needs, and the first message to it.")
+        lines.append("- `synth-jobs.json`: what each of your synths was made for, what that needs, the first message to it and what you have given it.")
     lines += ["", "This is a readable export, not an automatic restore format. Work changed during preparation may reflect different moments; skipped files are listed below."]
     lines += ["", "## Conversations", ""]
     if not manifest["conversations"]:
