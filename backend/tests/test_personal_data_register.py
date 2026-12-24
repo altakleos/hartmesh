@@ -724,11 +724,21 @@ def home(tmp_path_factory):
         patched.delenv("AUTH_JWT_SECRET", raising=False)
         patched.setenv("OPENAI_API_BASE", "http://127.0.0.1:9")
         from app.gateway.auth import config as auth_config
+        from deerflow.agents.memory import manager as memory
         from deerflow.config import app_config, paths
         from deerflow.config.credentials_key import reset_credentials_cipher
         from deerflow.persistence import engine
 
-        for module, name in ((auth_config, "_auth_config"), (app_config, "_app_config"), (app_config, "_app_config_path"), (app_config, "_app_config_mtime"), (paths, "_paths_singleton"), (engine, "_engine"), (engine, "_session_factory")):
+        for module, name in (
+            (auth_config, "_auth_config"),
+            (app_config, "_app_config"),
+            (app_config, "_app_config_path"),
+            (app_config, "_app_config_mtime"),
+            (paths, "_paths_singleton"),
+            (engine, "_engine"),
+            (engine, "_session_factory"),
+            (memory, "_memory_manager"),
+        ):
             patched.setattr(module, name, None, raising=False)
         app_config.get_app_config().database.sqlite_dir = str(home / "db")
         reset_credentials_cipher()
