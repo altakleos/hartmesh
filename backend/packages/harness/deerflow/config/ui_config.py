@@ -14,7 +14,7 @@ channels are the exception: they take the product name when they start. A config
 fixes product identity for the Gateway process; its replacement requires restart.
 """
 
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator, model_validator
 
@@ -107,6 +107,9 @@ DEFAULT_STARTERS = (
 )
 
 
+RoleSkills = Annotated[list[str], Field(max_length=16)]
+
+
 class RoleConfig(BaseModel):
     """A deployment-owned brief copied when an agent is created."""
 
@@ -116,7 +119,7 @@ class RoleConfig(BaseModel):
     name: str = Field(min_length=1, max_length=60)
     description: str = Field(min_length=1, max_length=200)
     soul: str = Field(min_length=1, max_length=16000)
-    skills: list[str] = Field(default_factory=list, max_length=16)
+    skills: RoleSkills = Field(default_factory=list)
     work_policy: WorkPolicy | None = None
 
     @field_validator("name", "description", "soul")

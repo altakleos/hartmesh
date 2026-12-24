@@ -659,6 +659,7 @@ export default function ChatPage() {
                     kind={people.kind}
                     requesterId={people.requesterId}
                     refreshPeople={() => void people.refresh()}
+                    refreshSynth={() => void resident.refresh()}
                     reader={withdrawn ? undefined : reader}
                     refreshFiles={() => void resident.refresh()}
                     batchNoticeContainer={batchNoticeContainer}
@@ -754,6 +755,7 @@ export default function ChatPage() {
                                 firstSynthOffer={
                                   lead.visible && (
                                     <FirstSynthOffer
+                                      start={feature.start}
                                       create={() => {
                                         if (lead.rememberAnswer())
                                           router.push("/workspace/synths/new");

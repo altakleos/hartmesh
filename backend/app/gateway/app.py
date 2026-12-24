@@ -55,6 +55,7 @@ from app.gateway.routers import (
     mcp_tasks,
     memory,
     models,
+    own_words,
     password_links,
     people,
     personal_mcp,
@@ -1762,6 +1763,7 @@ This gateway provides runtime endpoints for agent runs plus custom endpoints for
     # Agents API is mounted at /api/agents
     app.include_router(agents.router)
     app.include_router(agent_instances.router)
+    app.include_router(own_words.router)
     app.include_router(agent_home.router)
     app.include_router(synth_files.router)
     app.include_router(agent_work.router)

@@ -1,3 +1,4 @@
+import { ADDED_SENTENCE } from "@/core/agent-instances/added-sentence";
 import { DEFAULT_PRODUCT_NAME } from "@/core/product";
 
 import { chatModelsZh } from "./chat-models-zh";
@@ -624,6 +625,12 @@ export function createZhCN(product: string): Translations {
         `${name} 的记忆已关闭：它既不会学习新内容，也不会使用已记住的内容。它的下一位所有者可以开启。`,
       avatar: { label: "Synth" },
       sharing: { private: "私有", shared: "共享" },
+      begin: {
+        introduction:
+          "Synth 是负责某一类工作的 AI 同事。它有自己的名字和职责说明，并且会记住内容。",
+        inList:
+          "Synth 是负责某一类工作的 AI 同事。它有自己的名字、职责说明、记忆和文件。",
+      },
       firstOffer: {
         question: "你经常需要做这类事吗？",
         description:
@@ -760,8 +767,7 @@ export function createZhCN(product: string): Translations {
           },
           permanent: "之后无法更改此选择。",
         },
-        briefSuggestion:
-          "别人告诉你的关于他们自己或某位同事的事情，不要告诉其他人，除非对方显然希望你转告。",
+        briefSuggestion: ADDED_SENTENCE["zh-CN"],
         briefSuggestionHelp:
           "第一句是建议内容：你可以保留、修改或删除。Synth 会遵循职责说明中关于哪些内容不外传的要求。这是一条指令，并不能强制做到。",
         filesNote: "新 Synth 不会获得你的任何文件。请附加它需要的文件。",
@@ -774,6 +780,7 @@ export function createZhCN(product: string): Translations {
           `${name} 已创建，但未能打开第一个对话。请点击“新对话”重试。`,
       },
       page: {
+        makeCopy: "创建共享副本",
         youOwn: "你是此 Synth 的所有者",
         pausedTitle: (name) => `${name} 已暂停。`,
         pausedOwnerHelp: "在你恢复它之前，任何人都无法与它对话或启动它的任务。",
@@ -2534,6 +2541,7 @@ export function createZhCN(product: string): Translations {
       peopleControl: (n) => `此对话中的人员：${n} 人`,
       peopleCount: (n) => `${n} 人`,
       openSynth: (name) => `打开 ${name} 的页面`,
+      shareSynth: (name) => `共享 ${name}`,
       synthFiles: "此对话的文件",
       leave: "从我的列表中移除…",
       you: "（你）",

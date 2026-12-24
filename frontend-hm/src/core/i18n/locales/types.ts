@@ -543,6 +543,8 @@ export interface Translations {
     memoryOffOwnerless: (name: string) => string;
     avatar: { label: string };
     sharing: { private: string; shared: string };
+    /** What a synth is, where creating one begins with what it should do. */
+    begin: { introduction: string; inList: string };
     firstOffer: {
       question: string;
       description: string;
@@ -671,6 +673,7 @@ export interface Translations {
       noConversation: (name: string) => string;
     };
     page: {
+      makeCopy: string;
       youOwn: string;
       pausedTitle: (name: string) => string;
       pausedOwnerHelp: string;
@@ -2119,6 +2122,7 @@ export interface Translations {
     peopleControl: (n: number) => string;
     peopleCount: (n: number) => string;
     openSynth: (name: string) => string;
+    shareSynth: (name: string) => string;
     synthFiles: string;
     leave: string;
     you: string;

@@ -60,7 +60,7 @@ _NOTE_HIDDEN = "the note is not shown"
 _GENERIC_LIMIT = "a general sentence is shown"
 _LEGACY = {"services", "clients", "pictures"}
 _INDEX = "connections/connections.json"
-_TOP_LEVEL = {"pack.json", "connections", "identity", "channels", "models"}
+_TOP_LEVEL = {"pack.json", "connections", "identity", "channels", "models", "starters"}
 _PATH = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,63}(?:\.[A-Za-z_][A-Za-z0-9_]{0,63}){0,7}")
 _REASON = re.compile(r"[A-Z0-9_]{1,64}")
 _COUNT_VALUES = frozenset({"n", "vendor"})
@@ -781,7 +781,7 @@ class _PackReader:
         for path in paths:
             if path.name in _LEGACY:
                 continue
-            if path.name.startswith(".") or path.name in _TOP_LEVEL or (path.name == "themes" and path.is_dir()):
+            if path.name.startswith(".") or path.name in _TOP_LEVEL or (path.name == "themes" and path.is_dir()) or (path.name == "roles" and synth_start.SYNTH_START_READY):
                 continue
             if _ID_PATTERN.fullmatch(path.name) and not path.is_symlink() and path.is_dir():
                 self.problem(path.name, "", "not a folder this release reads")

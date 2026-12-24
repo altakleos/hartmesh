@@ -1,5 +1,7 @@
 Decide new tables and columns in `app/gateway/account_data/register.py`.
 
+`0090_agent_instance_jobs`: a row blocks downgrade.
+
 `0087_administrator_sources`: a `here` row blocks downgrade; the others are derived again.
 
 `0086_password_links` (not resets), `0083_held_while_off`: a row blocks downgrade.

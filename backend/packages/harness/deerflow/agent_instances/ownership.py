@@ -19,7 +19,7 @@ from datetime import UTC, datetime
 from sqlalchemy import and_, delete, func, or_, select
 from sqlalchemy.orm import aliased
 
-from deerflow.agent_instances import agent_access
+from deerflow.agent_instances import agent_access, jobs
 from deerflow.agent_instances.contract import PRIVATE, SHARED, AgentConflict, AgentDenied, IsOwner, PersonUnavailable, SynthOwnerLimit, SynthPrivate
 from deerflow.agent_instances.directory import InstanceDirectory
 from deerflow.config import agents_api_config
@@ -152,6 +152,8 @@ def _without_owner(row, reason, now) -> None:
 
 async def set_owner(session, row, owner_id, *, how, by, seen, now) -> None:
     """Make a person the owner of a locked synth. The owner holds no sharing row."""
+    if owner_id != (row.owner_id or row.previous_owner_id):
+        await jobs.leave_owner(session, [row.id])
     row.owner_id = owner_id
     row.previous_owner_id = row.ownerless_since = row.ownerless_reason = None
     row.owner_since, row.owner_set_by, row.owner_set_how, row.owner_seen_at = now, by, how, seen
@@ -333,6 +335,7 @@ async def seat_released(session, rows, user_id, *, now: datetime) -> int:
         _without_owner(row, SEAT_RELEASED, now)
     for row in waiting:
         row.ownerless_reason, row.updated_at = SEAT_RELEASED, now
+    await jobs.leave_owner(session, [row.id for row in (*owned, *waiting)])
     return len(owned) + len(waiting)
 
 
@@ -345,7 +348,8 @@ async def remove_sharing(session, user_id) -> int:
 
 
 async def forget(session, instance_ids) -> None:
-    """Remove a deleted synth's memories, library entries and personal connection grants, also those waiting for an account."""
+    """Remove a deleted synth's memories, library entries, kept job and personal connection grants, also those waiting for an account."""
+    await jobs.forget(session, instance_ids)
     await session.execute(delete(SynthConnectionGrantRow).where(SynthConnectionGrantRow.agent_instance_id.in_(instance_ids)))
     for model in (AgentMemoryRow, SynthLibraryEntryRow, HeldConnectionGrantRow):
         await session.execute(delete(model).where(model.instance_id.in_(instance_ids)))

@@ -270,6 +270,22 @@ class Ownerless(Refusal):
         super().__init__(f"{name} has no owner right now, so this cannot be changed. An administrator can assign an owner.")
 
 
+class JobChanged(Refusal):
+    """The list has another job under this id than the one the person read, or none."""
+
+    reason = "job-changed"
+
+    def __init__(self):
+        super().__init__("This job has changed. Read it again before you create the synth.")
+
+
+class NotPrivate(Refusal):
+    reason = "not-private"
+
+    def __init__(self, name: str):
+        super().__init__(f"{name} is shared already. Only a private synth can be copied.")
+
+
 class SynthPrivate(Refusal):
     """Raised after the owner check, so that only the owner learns a synth is private."""
 

@@ -279,6 +279,16 @@ test("explains that there is nothing yet, in both lists", async () => {
   await screen.findByText(copy.list.mineEmpty);
   await screen.findByText(copy.list.sharedEmpty);
 });
+test("explains a synth by its work where creating one begins with a job", async () => {
+  mine = [];
+  counts = { ...counts, mine: 0 };
+  state.feature = { ...state.feature, start: true };
+  show();
+  await screen.findByText(
+    "A synth is an AI colleague for one kind of work. It has a name, its own instructions, a memory and its own files.",
+  );
+  expect(screen.queryByText(copy.list.description)).toBeNull();
+});
 test("a list that cannot be read says so and reads again", async () => {
   rs.mocked(synths.listSynths).mockRejectedValue(new Error("private"));
   show();
