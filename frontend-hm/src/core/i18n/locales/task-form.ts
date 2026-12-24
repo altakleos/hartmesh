@@ -21,8 +21,8 @@ const taskFormEnglish = {
   seenPrivate: "Only you see this task and its results. Questions come to you.",
   seenShared: (name: string) =>
     `Everyone ${name} is shared with, now or later, sees this task, its questions and its results. Questions come to you.`,
-  seenOther: (name: string, owner: string) =>
-    `Everyone ${name} is shared with, now or later, sees this task, its questions and its results. Questions go to ${owner}, who reviews the result.`,
+  seenOther: (name: string, owner: string, reviewed: boolean) =>
+    `Everyone ${name} is shared with, now or later, sees this task, its questions and its results. Questions go to ${owner}${reviewed ? ", who reviews the result" : ""}.`,
   productUses: (product: string) =>
     `${product} can use what your chats use: your files, the web and your company's connections.`,
   synthUses: (name: string, connections: string[]) =>
@@ -73,8 +73,8 @@ const taskFormChinese: TaskFormTexts = {
   seenPrivate: "只有你能看到此任务及其结果。它会向你提问。",
   seenShared: (name) =>
     `${name} 现在或以后共享给的每个人都能看到此任务、它的问题和结果。它会向你提问。`,
-  seenOther: (name, owner) =>
-    `${name} 现在或以后共享给的每个人都能看到此任务、它的问题和结果。它会向 ${owner} 提问，结果由 ${owner} 审核。`,
+  seenOther: (name, owner, reviewed) =>
+    `${name} 现在或以后共享给的每个人都能看到此任务、它的问题和结果。它会向 ${owner} 提问${reviewed ? `，结果由 ${owner} 审核` : ""}。`,
   productUses: (product) =>
     `${product} 可以使用你的对话能使用的资源：你的文件、网络和公司的连接。`,
   synthUses: (name, connections) =>

@@ -269,6 +269,31 @@ test("the lines say who sees it and what can be used", async () => {
   );
 });
 
+test("a brief that says nothing about it asks for a review", async () => {
+  server.policy = undefined;
+  await open({ who: VEGA, when: "now" });
+  expect(
+    await screen.findByText(/Casey Hall, who reviews the result\.$/),
+  ).toBeTruthy();
+});
+
+test.each([
+  ["en-US", /Questions go to Casey Hall\.$/, /reviews/],
+  ["zh-CN", /它会向 Casey Hall 提问。$/, /审核/],
+] as const)(
+  "no owner is said to review what the brief leaves unreviewed, in %s",
+  async (locale, ending, review) => {
+    server.policy = { review_required: false };
+    await open(undefined, locale);
+    type(screen.getAllByRole("combobox")[0]!, VEGA);
+    const heard = () =>
+      screen.getAllByRole("status").find((node) => node.matches(".sr-only"))!
+        .textContent;
+    await waitFor(() => expect(heard()).toMatch(ending));
+    expect(screen.queryByText(review)).toBeNull();
+  },
+);
+
 test("choosing somebody else and going back loses nothing", async () => {
   await open();
   type(words(), "Count the shelves.");

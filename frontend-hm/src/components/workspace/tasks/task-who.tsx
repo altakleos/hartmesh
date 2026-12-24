@@ -21,12 +21,15 @@ export function TaskWho({
   who,
   doer,
   synths,
+  reviewed,
   error,
   choose,
 }: {
   who: string | null;
   doer: SynthView | null;
   synths: SynthView[];
+  /** Undefined until the synth's brief was read. */
+  reviewed: boolean | undefined;
   error?: string;
   choose: (who: string | null) => void;
 }) {
@@ -101,7 +104,12 @@ export function TaskWho({
         className="text-muted-foreground grid gap-1.5 text-sm wrap-anywhere"
       >
         {doer ? (
-          <SynthLines key={doer.id} synth={doer} settled={settled} />
+          <SynthLines
+            key={doer.id}
+            synth={doer}
+            reviewed={reviewed}
+            settled={settled}
+          />
         ) : (
           <Lines
             lines={[copy.seenByYou, copy.productUses(t.pages.appName)]}
@@ -118,9 +126,11 @@ export function TaskWho({
 
 function SynthLines({
   synth,
+  reviewed,
   settled,
 }: {
   synth: SynthView;
+  reviewed: boolean | undefined;
   settled: (lines: string) => void;
 }) {
   const { locale } = useI18n();
@@ -133,14 +143,16 @@ function SynthLines({
   ].sort((a, b) => a.localeCompare(b, locale));
   return (
     <Lines
-      ready={!query.isPending && (mine || owner !== null)}
+      ready={
+        !query.isPending && (mine || (owner !== null && reviewed !== undefined))
+      }
       settled={settled}
       lines={[
         mine
           ? synth.sharing === "shared"
             ? copy.seenShared(synth.name)
             : copy.seenPrivate
-          : copy.seenOther(synth.name, owner ?? "…"),
+          : copy.seenOther(synth.name, owner ?? "…", !!reviewed),
         ...(names.length ? [copy.synthUses(synth.name, names)] : []),
       ]}
     />

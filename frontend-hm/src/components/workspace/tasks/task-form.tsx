@@ -413,6 +413,12 @@ export function TaskForm({
           who={draft.who}
           doer={doer}
           synths={synths}
+          // Without the brief nothing is promised.
+          reviewed={
+            definition.isPending
+              ? undefined
+              : definition.isSuccess && reviewed(draft, doer, policy)
+          }
           error={whoError}
           choose={(who) => change({ who })}
         />
