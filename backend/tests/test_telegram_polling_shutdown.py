@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import gc
 import json
 import threading
 from contextlib import asynccontextmanager
@@ -153,7 +154,7 @@ async def _channel(monkeypatch, *, mode="normal", shutdown_gate=None):
             assert not thread.is_alive(), "test must not leave a Telegram worker"
             await asyncio.to_thread(_cleanup_failed_assertion, loop, application)
         server.close()
-        await server.wait_closed()
+        # The server waits for its connections: one that a failed test left open would hold it up for good.
         for connection in api.connections:
             connection["writer"].close()
         pending = list(api.handlers)
@@ -161,6 +162,7 @@ async def _channel(monkeypatch, *, mode="normal", shutdown_gate=None):
             task.cancel()
         if pending:
             await asyncio.gather(*pending, return_exceptions=True)
+        await server.wait_closed()
 
 
 async def _assert_closed(api, application, thread, loop):
@@ -201,6 +203,143 @@ async def test_real_ptb_can_restart_after_complete_stop(monkeypatch):
             await _until(lambda: application.running and application.updater.running)
             await channel.stop()
             await _assert_closed(api, application, thread, loop)
+
+
+@pytest.mark.asyncio
+async def test_a_stop_in_the_moment_a_connection_stands_leaves_none_open(monkeypatch):
+    """The stop comes a fixed number of loop turns after deleteWebhook, so that one of them meets getUpdates connecting."""
+    from telegram.request import HTTPXRequest
+
+    answered = HTTPXRequest.do_request
+    turns = 0
+    cleanups = []
+
+    async def do_request(self, url, *args, **kwargs):
+        result = await answered(self, url, *args, **kwargs)
+        if url.lower().endswith("deletewebhook"):
+            loop = asyncio.get_running_loop()
+
+            async def stop_after():
+                for _ in range(turns):
+                    await asyncio.sleep(0)
+                channel._request_telegram_cleanup(loop)
+
+            cleanups.append(loop.create_task(stop_after()))
+        return result
+
+    monkeypatch.setattr(HTTPXRequest, "do_request", do_request)
+    async with _channel(monkeypatch) as (channel, api, start):
+        # What nobody closes is closed when it is collected, which would hide it here.
+        gc.disable()
+        try:
+            for turns in range(8):
+                application, thread, loop = await start()
+                await _until(lambda: channel._shutdown_resources_future is not None)
+                await channel.stop()
+                await _assert_closed(api, application, thread, loop)
+        finally:
+            gc.enable()
+
+
+@pytest.mark.asyncio
+async def test_a_stop_just_before_the_loop_runs_on_still_ends_it(monkeypatch):
+    """The polling thread has seen that it goes on polling, and its loop doesn't run yet."""
+    create = asyncio.new_event_loop
+    there, go_on = threading.Event(), threading.Event()
+
+    def new_event_loop():
+        loop = create()
+        run_forever = loop.run_forever
+        runs = []
+
+        def held():
+            # The first run is the startup's.
+            runs.append(1)
+            if len(runs) == 2:
+                there.set()
+                assert go_on.wait(10)
+            run_forever()
+
+        loop.run_forever = held
+        return loop
+
+    async with _channel(monkeypatch) as (channel, api, start):
+        monkeypatch.setattr(asyncio, "new_event_loop", new_event_loop)
+        application, thread, loop = await start()
+        try:
+            await _until(there.is_set)
+            stop = asyncio.create_task(channel.stop())
+            # By its first wait it has decided what to do with the loop.
+            await asyncio.sleep(0)
+        finally:
+            go_on.set()
+        await stop
+        await _assert_closed(api, application, thread, loop)
+
+
+@pytest.mark.asyncio
+async def test_work_is_refused_from_the_cleanup_on(monkeypatch):
+    """The loop still runs then, but nobody would cancel the work or close what it opens."""
+    gate = {"started": threading.Event(), "release": threading.Event(), "calls": 0}
+    ran = []
+
+    async def work(name):
+        ran.append(name)
+
+    async with _channel(monkeypatch, shutdown_gate=gate) as (channel, api, start):
+        application, thread, loop = await start()
+        await _until(lambda: application.running and application.updater.running)
+        await channel._run_on_telegram_loop(work("before"))
+        stop = asyncio.create_task(channel.stop())
+        try:
+            await _until(gate["started"].is_set)
+            assert loop.is_running()
+            with pytest.raises(RuntimeError, match="shutting down"):
+                await channel._run_on_telegram_loop(work("during"))
+        finally:
+            gate["release"].set()
+            await stop
+        await _assert_closed(api, application, thread, loop)
+        # The next start takes work again.
+        application, thread, loop = await start()
+        await _until(lambda: application.running and application.updater.running)
+        await channel._run_on_telegram_loop(work("after"))
+        assert ran == ["before", "after"]
+
+
+@pytest.mark.asyncio
+async def test_work_that_outlasts_its_cancellation_gets_an_answer(monkeypatch):
+    from app.channels import telegram as telegram_module
+
+    monkeypatch.setattr(telegram_module, "TELEGRAM_BRIDGE_DRAIN_TIMEOUT_SECONDS", 0.05)
+    begun = threading.Event()
+    stubborn = []
+
+    async def work():
+        stubborn.append(asyncio.current_task())
+        begun.set()
+        while not released.is_set():
+            try:
+                await asyncio.sleep(60)
+            except asyncio.CancelledError:
+                pass
+
+    released = threading.Event()
+    async with _channel(monkeypatch) as (channel, api, start):
+        application, thread, loop = await start()
+        await _until(lambda: application.running and application.updater.running)
+        waiting = asyncio.create_task(channel._run_on_telegram_loop(work()))
+        await _until(begun.is_set)
+        await channel.stop()
+        try:
+            with pytest.raises(RuntimeError, match="ended before the work was done"):
+                await asyncio.wait_for(waiting, 5)
+            assert not thread.is_alive() and loop.is_closed() and not channel._tg_handed
+        finally:
+            released.set()
+            # Its loop is gone: let the coroutine end instead of being collected unfinished.
+            with pytest.raises(StopIteration):
+                stubborn[0].get_coro().throw(asyncio.CancelledError())
 
 
 @pytest.mark.asyncio
