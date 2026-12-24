@@ -321,7 +321,7 @@ test("large text beside the menu leaves room for one of list and task, and Back 
   await open(page, TAB);
   const row = page.locator(`[data-assignment-row="${"8".repeat(32)}"]`);
   const heading = page.getByRole("heading", { name: "Read the new lease" });
-  const back = page.getByRole("link", { name: "Assignments" });
+  const back = page.getByRole("link", { name: "Tasks" });
   await row.click();
   // With text of the usual size both stand side by side.
   await expect(heading).toBeFocused();
@@ -522,7 +522,7 @@ for (const zh of [false, true])
   });
 
 for (const zh of [false, true])
-  test(`@phone while tasks of synths are closed the pages ask for nothing new and say what they said, Chinese ${zh}`, async ({
+  test(`@phone while tasks of synths are closed the pages ask for nothing new, Chinese ${zh}`, async ({
     page,
   }) => {
     const asked: string[] = [];
@@ -546,14 +546,14 @@ for (const zh of [false, true])
     ).toBeVisible();
     await expect(page.getByText(/^(Nova|HartMesh) · /)).toHaveCount(0);
     await page.goto(TAB);
-    const tab = page.getByRole("tab", { name: zh ? "任务" : "Assignments" });
+    const tab = page.getByRole("tab", { name: zh ? "任务" : "Tasks" });
     await expect(tab).toBeVisible();
     await expect(
       page.getByRole("button", { name: /^Read the new lease/ }),
     ).toBeVisible();
     await expect(
       page.getByRole("button", {
-        name: zh ? "新建任务" : "New assignment",
+        name: zh ? "新建任务" : "New task",
         exact: true,
       }),
     ).toBeVisible();

@@ -215,7 +215,7 @@ test("a running assignment is named and the explicit stop-and-apply preserves th
   await screen.findByRole("dialog");
   expect(
     screen.getByText(
-      /Saving the brief restarts Researcher's workspace.*the assignment “Check the totals”/,
+      /Saving the brief restarts Researcher's workspace.*the task “Check the totals”/,
     ),
   ).toBeDefined();
   expect(document.body.textContent).not.toContain("Colleague");

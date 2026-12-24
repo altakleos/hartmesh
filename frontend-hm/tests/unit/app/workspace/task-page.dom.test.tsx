@@ -684,6 +684,12 @@ describe("the page of a synth's task", () => {
       /Nova stopped because of an error\. ?What Nova had done is kept in its files\. It runs again .+\.$/,
     ],
     [
+      "for a colleague, who can neither edit nor resume it",
+      failure("no_report"),
+      { owner: "casey", piece: unfinished({ status: "succeeded" }) },
+      /It did not finish [^.]+\. ?Nova stopped without reporting a result or asking a question\. It goes on when Casey Hall resumes it\. ?It runs again [^.]+\.(Open the conversation)?$/,
+    ],
+    [
       "for a colleague, who cannot give it less",
       failure("time_limit", { limit_seconds: 900 }),
       { owner: "casey", piece: unfinished({}) },

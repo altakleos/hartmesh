@@ -230,7 +230,7 @@ test("a human reply starts no run; Attention keeps the exact assignment for expl
   ).toHaveCount(0);
   await expect(
     page.getByRole("link", {
-      name: "The assignment’s conversation Every step, read only",
+      name: "The task’s conversation Every step, read only",
       exact: true,
     }),
   ).toHaveAttribute("href", "/workspace/chats/work-chat");

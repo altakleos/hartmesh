@@ -486,7 +486,7 @@ test("the owner resumes the synth and gets focus in the message box @phone", asy
     .filter({ hasText: "Stock checker is paused." });
   const message = page.getByRole("textbox", { name: "Message", exact: true });
   await expect(pause).toContainText(
-    "Nobody can talk to it or start its assignments until you resume it.",
+    "Nobody can talk to it or start its tasks until you resume it.",
   );
   await expect(message).toBeDisabled();
   await expect(message).toHaveAccessibleDescription(/Stock checker is paused/);

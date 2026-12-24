@@ -216,6 +216,23 @@ test("work ending without a result explains where to answer only on an open assi
     screen.queryByText(/Researcher stopped without reporting a result/),
   ).toBeNull();
 });
+test.each([
+  ["en-US", /Press Resume to go on\.$/, /edit the task/],
+  ["zh-CN", /点击“恢复执行”继续。$/, /编辑/],
+] as const)(
+  "somebody who may only resume is not told to edit, in %s",
+  async (locale, ending, edit) => {
+    const props = options();
+    props.record.attempt!.status = "succeeded";
+    props.reader = { name: "Researcher", isOwner: false, owner: "Casey Hall" };
+    props.manager = false;
+    await act(async () => {
+      show(props, locale);
+    });
+    expect(screen.getByText(ending)).toBeTruthy();
+    expect(screen.queryByText(edit)).toBeNull();
+  },
+);
 test("unknown stop outcomes offer only a manual exact retry", async () => {
   rs.mocked(api.commandWork).mockRejectedValueOnce(new TypeError("PRIVATE"));
   show();
@@ -417,7 +434,7 @@ test("a cancelled assignment names the earliest stop in the current history brac
     expect(stopped.textContent).toContain(
       when.toLocaleDateString("en-US", { month: "short", day: "numeric" }),
     );
-  expect(screen.queryByText(/withdrew the assignment/)).toBeNull();
+  expect(screen.queryByText(/withdrew the task/)).toBeNull();
 });
 test("a retired conflict read cannot issue a follow-up Stop or update its old view", async () => {
   let resolve!: (value: api.WorkRecord) => void;
@@ -445,7 +462,7 @@ test("a retired conflict read cannot issue a follow-up Stop or update its old vi
 test.each([
   [
     "en-US",
-    "Researcher's workspace closed during this assignment. Check the files before continuing.",
+    "Researcher's workspace closed during this task. Check the files before continuing.",
   ],
   ["zh-CN", "这项任务期间，Researcher 的工作区已关闭。请先检查文件，再继续。"],
 ] as const)(
@@ -462,7 +479,7 @@ test.each([
 );
 const STEP_LIMIT = {
   "en-US": [
-    "Researcher stopped before it finished: it used up the steps one piece of work may take. What it did so far is in its files. Press Resume to go on, or edit the assignment to ask for less.",
+    "Researcher stopped before it finished: it used up the steps one piece of work may take. What it did so far is in its files. Press Resume to go on, or edit the task to ask for less.",
     "Researcher stopped before it finished: it used up the steps one piece of work may take. What it did so far is in its files. Press Resume to go on.",
   ],
   "zh-CN": [

@@ -455,7 +455,13 @@ function AttemptBox({
       {label === "noResult" &&
         record.status === "open" &&
         !record.human_input_request_id &&
-        !lines && <p>{copy.endedWithoutReport(name)}</p>}
+        !lines && (
+          <p>
+            {holder.isOwner || canResume
+              ? copy.endedWithoutReport(name, manager || holder.isOwner)
+              : copy.endedWithoutReportReader(name, holder.owner)}
+          </p>
+        )}
       {time && (lines?.[1] ?? time.again) && (
         <p>{[lines?.[1], time.again].filter(Boolean).join(gap)}</p>
       )}
