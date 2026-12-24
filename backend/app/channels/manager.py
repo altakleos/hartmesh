@@ -53,10 +53,11 @@ from app.channels.message_bus import (
 )
 from app.channels.model_sentences import model_error, run_notice, withdrawals
 from app.channels.outcomes import CreationRefusal, CreationRefusedMessage, capture_creation_refusal
-from app.channels.reply_locale import ReplyLocaleResolver
+from app.channels.reply_locale import ReplyLocaleResolver, supported_locale
 from app.channels.run_policy import CHANNEL_RUN_POLICY, ChannelRunPolicy
 from app.channels.store import ChannelStore
 from app.gateway.csrf_middleware import CSRF_COOKIE_NAME, CSRF_HEADER_NAME, generate_csrf_token
+from app.gateway.cut_waits import GATEWAY_STOPPING
 
 # Import built-in channel run-policy registrars eagerly so direct
 # ChannelManager construction sees the same policy map as gateway bootstrap.
@@ -155,6 +156,11 @@ _ADMITTED_RUN_CONFLICT_DETAILS = ("Idempotency-Key already used", "is not active
 
 _ADMITTED_TEMPLATE = "This message is already being processed. Its answer will appear in this conversation in {product}."
 ALREADY_ADMITTED_MESSAGE = _ADMITTED_TEMPLATE.format(product=DEFAULT_PRODUCT_NAME)
+# The Gateway stopped while this message's run was going on.
+_RESTARTING_TEMPLATES = {
+    "en-US": "{product} is restarting, and your request was interrupted. Check what was already done before you send it again.",
+    "zh-CN": "{product} 正在重启，你的请求已中断。再次发送前，请先查看哪些内容已经完成。",
+}
 _LIVE_RUN_STATUSES = frozenset({"pending", "running"})
 
 
@@ -177,7 +183,7 @@ _RUN_ADMISSION: ContextVar[_RunAdmission | None] = ContextVar("deerflow_channel_
 # Transport failures that can only happen after the Gateway read the request:
 # the run was admitted and continues (``on_disconnect: continue``), so a
 # provider redelivery must stay a duplicate. Connection failures and HTTP
-# status errors mean the Gateway never admitted it.
+# status errors mean the Gateway never admitted it, but for ``_is_cut_by_stop``.
 _RUN_REQUEST_REACHED_GATEWAY_ERRORS = (httpx.ReadTimeout, httpx.ReadError, httpx.RemoteProtocolError)
 
 # ``/goal from-chat`` makes the Gateway run a synthesis LLM call before it
@@ -639,6 +645,18 @@ def _is_thread_busy_error(exc: BaseException | None) -> bool:
 def _is_admitted_run_conflict(exc: BaseException | None) -> bool:
     """True for a 409 about this message's own keyed run (see ``_ADMITTED_RUN_CONFLICT_DETAILS``)."""
     return isinstance(exc, ConflictError) and any(detail in str(exc) for detail in _ADMITTED_RUN_CONFLICT_DETAILS)
+
+
+def _is_cut_by_stop(exc: BaseException) -> bool:
+    """True for the ``/wait`` answer of a Gateway that stops after it admitted the run, read by its code."""
+    if not isinstance(exc, httpx.HTTPStatusError) or exc.response.status_code != 503:
+        return False
+    try:
+        body = exc.response.json()
+    except (ValueError, httpx.ResponseNotRead):
+        return False
+    detail = body.get("detail") if isinstance(body, dict) else None
+    return isinstance(detail, dict) and detail.get("code") == GATEWAY_STOPPING
 
 
 # The Gateway names a run that stopped at its step limit after LangGraph's
@@ -2985,7 +3003,8 @@ class ChannelManager:
         run request leaves it, when the Gateway provably rejected the request
         (an HTTP status error, a connection that never opened), or after a
         terminal ``error`` frame ended the run. ``/wait`` confirms admission
-        only with its final response, so a cancellation or a post-request
+        only with its final response or, when the Gateway stops, with a 503
+        that says so (``_is_cut_by_stop``), so a cancellation or a post-request
         transport failure while it is in flight counts as admitted rather than
         risking a duplicate run.
         """
@@ -3921,6 +3940,12 @@ class ChannelManager:
                 logger.info("[Manager] run already admitted for this message: thread_id=%s (%s)", thread_id, exc)
                 await self._send_error(msg, await self._admitted_reply(msg))
                 return
+            if _is_cut_by_stop(exc):
+                # The run exists, whatever becomes of it: keep the key.
+                _note_run_confirmed()
+                logger.warning("[Manager] the Gateway stops while a run is waited for: thread_id=%s, run_id=%s", thread_id, receipt.get("run_id"))
+                await self._send_error(msg, await self._restarting_reply(msg))
+                return
             if (refusal_text := await self._refusal_reply(msg, exc)) is not None:
                 logger.warning("[Manager] run start refused (%s): thread_id=%s", _start_refusal_code(exc), thread_id)
                 await self._send_error_then_release_dedupe(msg, refusal_text)
@@ -4238,6 +4263,12 @@ class ChannelManager:
         if locale == "zh-CN":
             return f"这条消息正在处理中。回复将显示在 {channel_product()} 的此对话中。"
         return _ADMITTED_TEMPLATE.format(product=channel_product())
+
+    async def _restarting_reply(self, msg):
+        from app.channels.brand import channel_product
+
+        locale = await self._reply_locale.locale_for(_effective_owner_user_id(msg))
+        return _RESTARTING_TEMPLATES[supported_locale(locale)].format(product=channel_product())
 
     async def _handle_command(self, msg: InboundMessage) -> None:
         if _capture_execution(msg) is not None:

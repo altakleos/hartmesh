@@ -76,6 +76,7 @@ from app.gateway.conversation_reader import (
 from app.gateway.conversation_reader import (
     scan_visible_thread_messages as _scan_visible_thread_messages,
 )
+from app.gateway.cut_waits import waits_for
 from app.gateway.deps import get_current_user, get_feedback_repo, get_run_event_store, get_run_manager, get_run_store, get_stream_bridge, is_admin_user
 from app.gateway.hidden_context import administrator_session, hide_context
 from app.gateway.internal_auth import INTERNAL_SYSTEM_ROLE, get_trusted_internal_owner_user_id
@@ -1638,6 +1639,7 @@ async def wait_run(
         idempotency_key=_scope_http_run_idempotency_key(request, thread_id, idempotency_key, channel_execution=body.channel_execution is not None),
     )
     record = started.record
+    waits_for(request, thread_id, record.run_id)
     response.headers["Content-Location"] = f"/api/threads/{thread_id}/runs/{record.run_id}"
 
     # Reused/hydrated records have no local task. Wait on the bridge when this

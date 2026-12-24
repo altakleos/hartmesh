@@ -12,6 +12,7 @@ from fastapi.responses import StreamingResponse
 
 from app.gateway.agent_conversations import admit_run, offers_synths, require_conversation
 from app.gateway.authz import require_permission
+from app.gateway.cut_waits import waits_for
 from app.gateway.deps import get_feedback_repo, get_run_event_store, get_run_manager, get_run_store, get_stream_bridge
 from app.gateway.hidden_context import hide_context
 from app.gateway.pagination import trim_run_message_page
@@ -73,6 +74,7 @@ async def stateless_wait(body: RunCreateRequest, request: Request) -> dict:
     run_mgr = get_run_manager(request)
     started = await start_run_reporting_reuse(body, thread_id, request)
     record = started.record
+    waits_for(request, thread_id, record.run_id)
 
     completed = True
     if record.task is not None:
