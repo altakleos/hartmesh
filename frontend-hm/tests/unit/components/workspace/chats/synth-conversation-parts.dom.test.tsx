@@ -203,6 +203,21 @@ test("a step that was held back names the choice to its owner, and to nobody els
       { ...row, choices: null },
       "Your Sample Mail was not used for one step: it was set to “Limited” for Nova.",
     ],
+    [
+      "reader",
+      {
+        ...row,
+        name: "Sample Mail",
+        choices: {
+          without: {
+            name: { en: "{service} drafts in {product}", zh: "草稿" },
+            text,
+          },
+          with: other,
+        },
+      },
+      "Your Sample Mail was not used for one step: it was set to “Sample Mail drafts in HartMesh” for Nova.",
+    ],
     // The person's list cannot be read.
     [
       "reader",

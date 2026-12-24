@@ -1,7 +1,7 @@
 "use client";
 
 import { useQueryClient } from "@tanstack/react-query";
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -68,7 +68,7 @@ export function ServiceChoiceFields({
             </span>
             <span
               id={`${id}-${choice}-text`}
-              className="text-muted-foreground block text-[13px] leading-5"
+              className="text-muted-foreground block text-[0.8125rem] leading-5"
             >
               {say(words[choice].text)}
             </span>
@@ -100,12 +100,19 @@ export function ChangeServiceChoice({
   const client = useQueryClient();
   const copy = t.connections.synth.choice;
   const form = useId();
-  const [value, setValue] = useState<ServiceChoice>(row.choice ?? "without");
+  // Until somebody picks one, the window shows what holds, also when that changes.
+  const [picked, setPicked] = useState<ServiceChoice | null>(null);
+  const holds = row.choice ?? "without";
+  const value = picked ?? holds;
   const [error, setError] = useState<string | null>(null);
   const [retry, setRetry] = useState(false);
   const [busy, setBusy] = useState(false);
   const live = useRef<AbortController | null>(null);
   useEffect(() => () => live.current?.abort(), []);
+  const outcome = useRef<HTMLParagraphElement>(null);
+  useLayoutEffect(() => {
+    if (error) outcome.current?.scrollIntoView?.({ block: "nearest" });
+  }, [error]);
 
   async function save() {
     if (live.current) return;
@@ -116,7 +123,27 @@ export function ChangeServiceChoice({
     setError(null);
     const reread = () =>
       client.invalidateQueries({ queryKey: listKey, exact: true });
+    /** The row as it was just read, or null where the list could not be read. */
+    const now = () => {
+      const list = client.getQueryState<PersonalGrantList>(listKey);
+      return list?.status === "success"
+        ? { row: list.data?.connections.find(isThis) }
+        : null;
+    };
+    const isThis = (item: PersonalGrant) => item.service_id === row.service_id;
     try {
+      // Another window may have changed it since this one was drawn.
+      await reread();
+      if (owner.signal.aborted) return;
+      const found = now()?.row;
+      if (found?.granted && found.choice && found.choice !== holds) {
+        if (picked === found.choice) onClose();
+        else {
+          setPicked(null);
+          setError(t.settings.tools.connection.changed);
+        }
+        return;
+      }
       await choosePersonalGrant(
         instance.id,
         row.service_id,
@@ -132,16 +159,13 @@ export function ChangeServiceChoice({
       const failure = cause instanceof InstanceApiError ? cause : undefined;
       if (!failure) {
         // The answer was lost on its way: the list says what became of it.
-        const list = client.getQueryState<PersonalGrantList>(listKey);
-        if (list?.status !== "success") {
+        const read = now();
+        if (!read) {
           setRetry(true);
           setError(t.agentInstances.unconfirmed);
           return;
         }
-        const now = list.data?.connections.find(
-          ({ service_id }) => service_id === row.service_id,
-        );
-        if (now?.granted && now.choice === value) {
+        if (read.row?.granted && read.row.choice === value) {
           onClose();
           return;
         }
@@ -175,6 +199,8 @@ export function ChangeServiceChoice({
         returnFocus={returnFocus}
         aria-describedby={undefined}
         showCloseButton={false}
+        // All but the buttons scrolls: nothing that comes into view lies under them.
+        className="grid-rows-[minmax(0,1fr)_auto] overflow-hidden! [scrollbar-gutter:auto]!"
         onOpenAutoFocus={(event) => {
           event.preventDefault();
           (event.currentTarget as HTMLElement)
@@ -182,33 +208,33 @@ export function ChangeServiceChoice({
             ?.focus({ preventScroll: true });
         }}
       >
-        <DialogTitle className="[overflow-wrap:anywhere]">
-          {fmt(copy.title, { name: instance.name })}
-        </DialogTitle>
         <form
-          className="min-h-0 space-y-3 overflow-y-auto"
+          className="min-h-0 space-y-3 overflow-y-auto overscroll-contain"
           id={form}
           onSubmit={(event) => {
             event.preventDefault();
             void save();
           }}
         >
+          <DialogTitle className="[overflow-wrap:anywhere]">
+            {fmt(copy.title, { name: instance.name })}
+          </DialogTitle>
           <ServiceChoiceFields
             service={row.name}
             words={words}
             value={value}
             onChange={(choice) => {
               if (live.current) return;
-              setValue(choice);
+              setPicked(choice);
               setRetry(false);
               setError(null);
             }}
           />
-          <p className="text-muted-foreground text-[13px] leading-5">
+          <p className="text-muted-foreground text-[0.8125rem] leading-5">
             {copy.counts}
           </p>
           {error && (
-            <p role="alert" className="text-bad text-sm">
+            <p ref={outcome} role="alert" className="text-bad text-sm">
               {error}
             </p>
           )}

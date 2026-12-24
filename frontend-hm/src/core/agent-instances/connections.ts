@@ -7,7 +7,7 @@ import type {
   ServiceMark,
 } from "@/core/connections/types";
 
-import { instanceBaseURL, request } from "./api";
+import { instanceBaseURL, request, write } from "./api";
 import { hasCeiling } from "./presentation";
 
 export type ConnectionReason =
@@ -179,11 +179,13 @@ export function choosePersonalGrant(
   choice: ServiceChoice,
   signal: AbortSignal,
 ) {
-  return request<void>(
+  return write<void>(
     instanceBaseURL(instance) +
       "/my-connections/" +
       encodeURIComponent(service) +
       "/choice",
-    { method: "PUT", body: JSON.stringify({ choice }), signal },
+    "PUT",
+    { choice },
+    signal,
   );
 }
