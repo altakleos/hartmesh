@@ -313,6 +313,7 @@ EVERY_PERSONAL = {
     "conversation in a project": ("POST", "/api/threads", {"project_id": "{project}"}),
     "branch": ("POST", "/api/threads/" + THREAD + "/branches", {"message_id": "one", "message_ids": ["one"], "title": "Branch"}),
     "conversation change": ("PATCH", "/api/threads/" + THREAD, {"title": "One", "metadata": {"note": "One"}}),
+    "conversation state": ("POST", "/api/threads/" + THREAD + "/state", {"values": {"title": "One"}, "as_node": "note"}),
     "search": ("POST", "/api/threads/search", {"query": "One"}),
     "goal": ("PUT", "/api/threads/" + THREAD + "/goal", {"objective": "Done"}),
     "preview": ("POST", "/api/scheduled-tasks/preview-cron", {"cron": "0 9 * * 1", "timezone": "UTC", "start_at": "2099-01-01T00:00:00Z"}),

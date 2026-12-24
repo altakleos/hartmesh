@@ -14,6 +14,7 @@ from deerflow.runtime.events.store.base import RunEventStore
 from deerflow.runtime.runs.output import OutputEvidenceError, OutputUnavailableReason, TextOutputReceipt, canonical_text_digest, content_block_role, validate_receipt
 from deerflow.utils.file_io import await_drained
 from deerflow.utils.messages import strip_injected_user_message_id_suffix
+from deerflow.utils.storable_text import without_nul
 
 from .capture_io import CaptureIOClosed, CaptureIOUnsupported, run_capture_io
 
@@ -61,8 +62,9 @@ class OutputSourceAudit:
 
 
 def _text(content):
+    # A NUL shows nowhere, and a chat app's rows cannot hold one.
     if type(content) is str:
-        return content or None
+        return without_nul(content) or None
     if not isinstance(content, (list, tuple)):
         raise OutputEvidenceError()
     parts = []
@@ -80,7 +82,7 @@ def _text(content):
                 unsupported = True
         else:
             raise OutputEvidenceError()
-    return None if unsupported else "".join(parts) or None
+    return None if unsupported else without_nul("".join(parts)) or None
 
 
 def inspect_output_message(message: object) -> OutputMessageEvidence:

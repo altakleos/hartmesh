@@ -66,6 +66,10 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 ORPHAN_RECOVERY_STOP_REASON = "orphan_recovered"
+UNCONFIRMED_END_ERROR = "The run stopped, but how it ended could not be saved."
+STOPPED_END_ERROR = "The run was stopped."
+# The last one repeats for as long as the store refuses.
+UNCONFIRMED_END_RETRY_SECONDS = (5.0, 30.0)
 GATEWAY_STOP_REASON = "gateway_stopped"
 STARTUP_ORPHAN_RECOVERY_ERROR = "Gateway restarted before this run reached a durable final state."
 LEASE_ORPHAN_RECOVERY_ERROR = "Run lease expired — owning worker is unreachable."
@@ -522,6 +526,12 @@ class RunManager:
         self._heartbeat_task: asyncio.Task | None = None
         self._heartbeat_stop: asyncio.Event | None = None
         self._orphan_recovery_task: asyncio.Task[None] | None = None
+        # Fenced runs whose rows this worker still has to end, and whether each was
+        # being stopped. Kept apart from ``_runs``: an outage may outlast a record.
+        self._unended: dict[str, tuple[RunRecord, bool]] = {}
+        self._shutting_down = asyncio.Event()
+        # Ends the periodic pass has sent without an answer: the row may hold them.
+        self._unanswered_claims: dict[str, tuple[RunStatus, str | None, str | None]] = {}
         self._terminal_attempts: dict[str, set[asyncio.Future[bool]]] = {}
         self._lease_checks: dict[str, asyncio.Task[None]] = {}
         self._lease_operations: dict[str, asyncio.Task] = {}
@@ -3859,6 +3869,46 @@ class RunManager:
         async with self._maintenance_control():
             return await self._reconcile_orphaned_inflight_runs(error=error, before=before, stop_reason=stop_reason)
 
+    def _end_of_a_stopped_run(self, record: RunRecord, action: str) -> tuple[RunStatus, str | None, None]:
+        """A Stop reads as one, also where its worker could not say so in time.
+
+        Only that worker could have vouched for captured output, or have said that
+        the conversation was set back, so there it stays an error.
+        """
+        if action == "rollback" or self._captures_output(record):
+            return RunStatus.error, STOPPED_END_ERROR, None
+        return RunStatus.interrupted, None, None
+
+    async def _after_takeover(self, record: RunRecord, status: RunStatus, error: str | None, stop_reason: str | None) -> None:
+        """Complete the evidence of a run whose end this worker has just claimed."""
+        record.status = status
+        record.terminal_status_persisted = True
+        record.error = error
+        record.stop_reason = stop_reason
+        record.updated_at = _now_iso()
+        if record.operation_kind != ThreadOperationKind.run:
+            return
+        # The atomic takeover must win before writing a zero-delivery
+        # receipt; otherwise a stale scan could race a heartbeat renewal and
+        # permanently overwrite a live run's later detailed receipt. The
+        # receipt remains best-effort, matching normal terminal delivery
+        # when its event store is unavailable.
+        await self._ensure_delivery_receipt(record)
+        publisher = self._recovery_terminal_publisher
+        if publisher is not None:
+            target = publisher.authorize_takeover(
+                claimed=True,
+                thread_id=record.thread_id,
+                run_id=record.run_id,
+                user_id=record.user_id,
+                operation_kind=record.operation_kind.value,
+                run_incarnation=record.run_incarnation,
+                retention_revision=record.evidence_retention_revision,
+                **({"status": status.value} if status != RunStatus.error else {}),
+            )
+            if target is not None:
+                await publisher.publish(target)
+
     async def _reconcile_orphaned_inflight_runs(
         self,
         *,
@@ -3914,7 +3964,6 @@ class RunManager:
             return []
 
         recovered: list[RunRecord] = []
-        now = _now_iso()
         for row in rows:
             try:
                 record = self._record_from_store(row)
@@ -3930,17 +3979,25 @@ class RunManager:
                     # Still owned by a local task — skip
                     continue
 
-            try:
-                claimed = await self._call_store_with_retry(
-                    "claim_for_takeover",
-                    record.run_id,
-                    lambda: self._store.claim_for_takeover(
-                        record.run_id,
+            end = (RunStatus.error, error, stop_reason)
+            if self.heartbeat_enabled and row.get("cancel_action") is not None and row.get("owner_worker_id") == self._worker_id:
+                end = self._end_of_a_stopped_run(record, row["cancel_action"])
+
+            async def claim(run_id=record.run_id, end=end):
+                try:
+                    return await self._store.claim_for_takeover(
+                        run_id,
                         grace_seconds=grace_seconds,
-                        error=error,
-                        stop_reason=stop_reason,
-                    ),
-                )
+                        error=end[1],
+                        stop_reason=end[2],
+                        **({"status": end[0].value} if end[0] != RunStatus.error else {}),
+                    )
+                except Exception:
+                    self._unanswered_claims[run_id] = end
+                    raise
+
+            try:
+                claimed = await self._call_store_with_retry("claim_for_takeover", record.run_id, claim)
             except CaptureIOClosed:
                 raise
             except Exception:
@@ -3952,32 +4009,26 @@ class RunManager:
                     record.run_id,
                 )
                 continue
-            record.status = RunStatus.error
-            record.terminal_status_persisted = True
-            record.error = error
-            record.stop_reason = stop_reason
-            record.updated_at = now
+            self._unanswered_claims.pop(record.run_id, None)
+            await self._after_takeover(record, *end)
             if record.operation_kind == ThreadOperationKind.run:
-                # The atomic takeover above must win before writing a zero-delivery
-                # receipt; otherwise a stale scan could race a heartbeat renewal and
-                # permanently overwrite a live run's later detailed receipt. The
-                # receipt remains best-effort, matching normal terminal delivery
-                # when its event store is unavailable.
-                await self._ensure_delivery_receipt(record)
-                publisher = self._recovery_terminal_publisher
-                if publisher is not None:
-                    target = publisher.authorize_takeover(
-                        claimed=claimed,
-                        thread_id=record.thread_id,
-                        run_id=record.run_id,
-                        user_id=record.user_id,
-                        operation_kind=record.operation_kind.value,
-                        run_incarnation=record.run_incarnation,
-                        retention_revision=record.evidence_retention_revision,
-                    )
-                    if target is not None:
-                        await publisher.publish(target)
                 recovered.append(record)
+
+        for run_id, end in list(self._unanswered_claims.items()):
+            try:
+                row = await self._store.get(run_id, user_id=None)
+                record = self._record_from_store(row) if row is not None else None
+            except CaptureIOClosed:
+                raise
+            except Exception:
+                continue  # The next pass asks again.
+            if record is not None and record.status in (RunStatus.pending, RunStatus.running):
+                continue
+            self._unanswered_claims.pop(run_id, None)
+            if record is not None and (record.status, record.error, record.stop_reason) == end:
+                await self._after_takeover(record, *end)
+                if record.operation_kind == ThreadOperationKind.run:
+                    recovered.append(record)
 
         if recovered:
             logger.warning("Recovered %d orphaned inflight run(s) as error", len(recovered))
@@ -4250,6 +4301,13 @@ class RunManager:
             record.terminal_commit_pending = False
             return False
         self._clear_lease_deadline(record.run_id)
+        if not self.heartbeat_enabled and self._store is not None and not self._shutting_down.is_set():
+            # Without leases, and so without the periodic pass, no other worker
+            # ends this row. Which write failed makes no difference to that.
+            # A failed start sets the event too, but only a rollback ends as an error.
+            stopping = record.abort_event.is_set() and (record.status != RunStatus.error or record.abort_action == "rollback")
+            self._unended[record.run_id] = (record, stopping)
+            self._start_recovery_task(self._end_unended_runs, "deerflow-unconfirmed-run-recovery")
         record.ownership_lost = True
         record.terminal_confirmed = False
         record.terminal_write_unconfirmed = terminal_write_unconfirmed
@@ -4638,6 +4696,10 @@ class RunManager:
                 "Periodic reconciliation recovered %d orphaned run(s) as error",
                 len(recovered),
             )
+        await self._tell_of_recovered(recovered)
+
+    async def _tell_of_recovered(self, recovered: list[RunRecord]) -> None:
+        if recovered:
             if self._on_orphans_recovered is not None:
                 try:
                     owner = current_capture_io_owner()
@@ -4654,8 +4716,71 @@ class RunManager:
                         exc_info=True,
                     )
 
+    async def _end_unended_runs(self) -> None:
+        """End what this worker ran but whose end the store did not take.
+
+        Its conversation would stay busy until the Gateway starts again. The
+        write is a short one of our own words, so it also passes where what the
+        run said was refused.
+        """
+        delays = iter(UNCONFIRMED_END_RETRY_SECONDS)
+        delay = next(delays)
+        while self._unended:
+            try:
+                await asyncio.wait_for(self._shutting_down.wait(), timeout=delay)
+                return  # The next start of the Gateway ends them.
+            except TimeoutError:
+                delay = next(delays, delay)
+            async with self._maintenance_control():
+                for run_id, (local, stopping) in list(self._unended.items()):
+                    if local.finalizing or local.task is not None and not local.task.done():
+                        continue  # A worker that still cleans up finishes its own part first.
+                    try:
+                        recovered = await self._end_unended_run(local, stopping)
+                    except CaptureIOClosed:
+                        raise
+                    except Exception as exc:
+                        logger.info("Run %s could not be ended yet (%s)", run_id, type(exc).__name__)
+                        continue
+                    self._unended.pop(run_id, None)
+                    local.terminal_write_unconfirmed = False
+                    if recovered is not None:
+                        local.status, local.error, local.stop_reason = recovered.status, recovered.error, recovered.stop_reason
+                        logger.warning("Ended run %s, whose own end could not be saved", run_id)
+                        await self._tell_of_recovered([recovered])
+
+    async def _end_unended_run(self, local: RunRecord, stopping: bool) -> RunRecord | None:
+        """The run as it was ended here, or None if it had ended by itself, is gone or is another worker's."""
+        row = await self._store.get(local.run_id, user_id=None)
+        if row is None or row.get("owner_worker_id") != local.owner_worker_id:
+            return None
+        status, error, stop_reason = RunStatus.error, UNCONFIRMED_END_ERROR, ORPHAN_RECOVERY_STOP_REASON
+        if stopping or row.get("cancel_action") is not None:
+            status, error, stop_reason = self._end_of_a_stopped_run(local, row.get("cancel_action") or local.abort_action)
+        if row["status"] in ("pending", "running"):
+            claimed = await self._store.claim_for_takeover(
+                local.run_id,
+                grace_seconds=0,
+                error=error,
+                stop_reason=stop_reason,
+                # Its owner may have changed since the row was read.
+                **({"target": local.cancel_target()} if getattr(self._store, "supports_cancel_details", False) is True else {}),
+                **({"status": status.value} if status != RunStatus.error else {}),
+            )
+            if not claimed:
+                raise RuntimeError("the claim did not match")
+        elif (row["status"], row.get("error")) != (status.value, error):
+            return None
+        # Otherwise an earlier try did end it, and only its answer was lost.
+        record = self._record_from_store(row)
+        await self._after_takeover(record, status, error, stop_reason)
+        return record
+
     def _schedule_orphan_reconciliation(self) -> None:
         """Start one supervised recovery pass unless one is already running."""
+        self._start_recovery_task(self._reconcile_orphans_periodic, "deerflow-periodic-orphan-recovery")
+
+    def _start_recovery_task(self, work: Callable[[], Awaitable[None]], name: str) -> None:
         if self._capture_admissions_sealed and self.supports_output_receipts:
             return
         task = self._orphan_recovery_task
@@ -4665,8 +4790,8 @@ class RunManager:
         # This manager-owned background pass gets its own provisional lifetime;
         # it must not inherit one arbitrary worker's producer retirement.
         with capture_io_scope(None):
-            task = asyncio.create_task(self._reconcile_orphans_periodic())
-        task.set_name("deerflow-periodic-orphan-recovery")
+            task = asyncio.create_task(work())
+        task.set_name(name)
         self._orphan_recovery_task = task
         task.add_done_callback(self._orphan_reconciliation_done)
 
@@ -4840,6 +4965,7 @@ class RunManager:
         after ``timeout`` are logged and may still race teardown.
         """
         loop = asyncio.get_running_loop()
+        self._shutting_down.set()
 
         async with self._lock:
             inflight = [record for record in self._runs.values() if record.task is not None and not record.task.done()]

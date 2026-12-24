@@ -25,6 +25,7 @@ from deerflow.models.call_failures import log_failed_call
 from deerflow.utils.assembly_io import run_assembly
 from deerflow.utils.llm_text import strip_think_blocks
 from deerflow.utils.messages import ORIGINAL_USER_CONTENT_KEY, get_original_user_content_text, is_failure_notice
+from deerflow.utils.storable_text import without_nul
 
 if TYPE_CHECKING:
     from deerflow.config.app_config import AppConfig
@@ -276,7 +277,7 @@ class TitleMiddleware(AgentMiddleware[TitleMiddlewareState]):
         title = title_content.strip().strip('"').strip("'")
         # Same one-line rule as the local fallback: a model can answer with a
         # line break inside the title, which would break a one-row title display.
-        title = " ".join(title.split())
+        title = " ".join(without_nul(title).split())
         return title[: config.max_chars] if len(title) > config.max_chars else title
 
     def _fallback_title(self, user_msg: str) -> str:
@@ -284,7 +285,7 @@ class TitleMiddleware(AgentMiddleware[TitleMiddlewareState]):
         # spaces before measuring: a multi-line first message would otherwise
         # carry its line breaks into the title, and leading whitespace could
         # use up the whole budget and leave only the ellipsis.
-        user_msg = " ".join(user_msg.split())
+        user_msg = " ".join(without_nul(user_msg).split())
         if not user_msg:
             return "New Conversation"
 

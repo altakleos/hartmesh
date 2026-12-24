@@ -39,6 +39,7 @@ from deerflow.runtime.runs.store.base import (
 from deerflow.runtime.user_context import AUTO, _AutoSentinel, resolve_user_id
 from deerflow.scheduler.runtime import ScheduledLaunchClaim
 from deerflow.utils.file_io import await_drained
+from deerflow.utils.storable_text import without_nul
 from deerflow.utils.time import coerce_iso
 
 
@@ -114,11 +115,12 @@ class RunRepository(RunStore):
                         RunRow.owner_worker_id == delivery.worker_id,
                         RunRow.lease_expires_at.is_(None) | self._live_lease_predicate(session),
                     )
-                    .values(kwargs_json={**(child.kwargs_json or {}), "input": delivery.message_input})
+                    .values(kwargs_json={**(child.kwargs_json or {}), "input": self._safe_json(delivery.message_input)})
                     .execution_options(synchronize_session=False)
                 )
                 if changed.rowcount != 1:
                     raise InputConflict("Attachment run ownership changed")
+            state = self._safe_json(state)
             row.run_inputs_json = state
             await session.commit()
             return copy.deepcopy(state)
@@ -213,30 +215,36 @@ class RunRepository(RunStore):
 
     @staticmethod
     def _safe_json(obj: Any) -> Any:
-        """Ensure obj is JSON-serializable. Falls back to model_dump() or str()."""
+        """Ensure obj is JSON-serializable. Falls back to model_dump() or str().
+
+        A NUL is left out: PostgreSQL keeps one in JSON, but then refuses every
+        query that reads a field of it, the one that ends the run included.
+        """
         if obj is None:
             return None
-        if isinstance(obj, (str, int, float, bool)):
+        if isinstance(obj, str):
+            return without_nul(obj)
+        if isinstance(obj, (int, float, bool)):
             return obj
         if isinstance(obj, dict):
-            return {k: RunRepository._safe_json(v) for k, v in obj.items()}
+            return {without_nul(k) if isinstance(k, str) else k: RunRepository._safe_json(v) for k, v in obj.items()}
         if isinstance(obj, (list, tuple)):
             return [RunRepository._safe_json(v) for v in obj]
         if hasattr(obj, "model_dump"):
             try:
-                return obj.model_dump()
+                return RunRepository._safe_json(obj.model_dump())
             except Exception:
                 pass
         if hasattr(obj, "dict"):
             try:
-                return obj.dict()
+                return RunRepository._safe_json(obj.dict())
             except Exception:
                 pass
         try:
             json.dumps(obj)
             return obj
         except (TypeError, ValueError):
-            return str(obj)
+            return without_nul(str(obj))
 
     @staticmethod
     def _row_to_dict(row: RunRow) -> dict[str, Any]:
@@ -373,7 +381,7 @@ class RunRepository(RunStore):
                     or_(RunRow.lease_expires_at.is_(None), RunRow.lease_expires_at > datetime.now(UTC)),
                     RunRow.evidence_seal_state == "pending",
                 )
-                .values(evidence_seal_state="partial", evidence_seal_error=error[:512], evidence_revision=uuid4().hex, change_seq=change_seq)
+                .values(evidence_seal_state="partial", evidence_seal_error=without_nul(error)[:512], evidence_revision=uuid4().hex, change_seq=change_seq)
             )
             await session.commit()
             return result.rowcount != 0
@@ -1439,10 +1447,11 @@ class RunRepository(RunStore):
         error: str,
         stop_reason: str | None = None,
         target: CancelTarget | None = None,
+        status: str = "error",
     ) -> bool:
         # Scope includes the actual SQL operation, commit response and session
         # exit. Cancellation cannot detach a cursor/commit from its owner.
-        return await await_drained(self._claim_for_takeover_owned(run_id, grace_seconds=grace_seconds, error=error, stop_reason=stop_reason, target=target))
+        return await await_drained(self._claim_for_takeover_owned(run_id, grace_seconds=grace_seconds, error=error, stop_reason=stop_reason, target=target, status=status))
 
     @staticmethod
     def _failed_capture_kwargs(row: RunRow, *, inventory_reason: str) -> dict[str, Any] | None:
@@ -1472,9 +1481,9 @@ class RunRepository(RunStore):
         except Exception:
             raise OutputEvidenceError() from None
 
-    async def _claim_for_takeover_owned(self, run_id, *, grace_seconds, error, stop_reason, target):
+    async def _claim_for_takeover_owned(self, run_id, *, grace_seconds, error, stop_reason, target, status):
         values: dict[str, Any] = {
-            "status": "error",
+            "status": status,
             "producer_state": "revoked",
             "producer_epoch": uuid4().hex,
             "error": error,
