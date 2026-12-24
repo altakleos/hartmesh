@@ -6,6 +6,12 @@ therefore wait until it has ended before they let the cancellation through. That
 hides the Stop from the one part that has made nothing yet, the wait for a free
 place. This signal is what that part listens to. Everything after a place is taken
 ignores it and is finished or undone as before.
+
+Only a cancellation of the caller sets it, and only admission may read it, before
+it takes the place. A new layer that waits an acquisition out has to pass it on. It
+does not shorten every wait: the E2B provider still waits for its own capacity, 30
+seconds by default, and a second run of a synth still waits for the lock that the
+first one holds on their workspace.
 """
 
 from __future__ import annotations
