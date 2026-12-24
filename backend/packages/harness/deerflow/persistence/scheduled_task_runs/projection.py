@@ -122,14 +122,15 @@ def after_nothing_started(task: ScheduledTaskRow, *, now: datetime) -> tuple[str
     """The status and next date after a scheduled time that never started, and why no date computes.
 
     A synth's task got its next date when the time entered the queue, and its
-    owner can withdraw it meanwhile: both stay. A one-time task has failed,
-    unless its owner gave it a new date, which is still to come.
+    owner can withdraw it meanwhile, or the synth go to another one who finds it
+    off: all of this stays. A one-time task has failed, unless its owner gave it
+    a new date, which is still to come.
     """
     from deerflow.persistence.scheduled_tasks.model import SYNTH_CONTEXT_MODE
 
     if task.context_mode == SYNTH_CONTEXT_MODE:
         status = task.status
-        if task.schedule_type == "once" and status != "cancelled":
+        if task.schedule_type == "once" and status not in {"cancelled", "paused"}:
             if task.next_run_at is None:
                 status = "failed"
             elif status == "completed":

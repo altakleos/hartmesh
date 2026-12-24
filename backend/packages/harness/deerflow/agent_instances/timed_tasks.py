@@ -225,42 +225,54 @@ def _naming(user_id: str):
     return or_(*(ScheduledTaskRow.id.in_(found) for found in (beside, pressed, acts)))
 
 
-async def end_what_waits(session, task_ids, *, now, error: str) -> set[str]:
-    """End the times of these locked tasks that wait or are being started. What already works is left alone.
+async def _not_begun(session, task_ids) -> set[str]:
+    """Those of these locked tasks that have an assignment made for an open time and no run of it yet.
 
-    Returns the tasks that had an assignment made for such a time: nobody works on it any more.
+    Not one that had a result before and is only run again by hand: that is as finished as it was.
     """
+    time, piece, attempt, earlier = ScheduledTaskRunRow, ScheduledTaskPieceRow, AgentWorkAttemptRow, aliased(ScheduledTaskPieceRow)
+    runs = exists().where(attempt.work_id == piece.work_id, attempt.activation_id == piece.activation_id, attempt.run_id.is_not(None))
+    again = and_(time.trigger == "manual", exists().where(earlier.task_id == time.task_id, earlier.outcome == "result"))
+    made = select(time.task_id).join(piece, piece.occurrence_id == time.id).where(time.task_id.in_(task_ids), time.status.in_(ACTIVE_RUN_STATUSES), piece.work_id.is_not(None), ~runs, ~again)
+    return set(await session.scalars(made))
+
+
+async def end_what_waits(session, task_ids, *, now, error: str) -> None:
+    """End the times of these locked tasks that wait or are being started. What already works is left alone."""
     from deerflow.agent_instances.work import UNRESOLVED
 
     time, piece, attempt = ScheduledTaskRunRow, ScheduledTaskPieceRow, AgentWorkAttemptRow
     under_way = exists().where(attempt.work_id == piece.work_id, attempt.activation_id == piece.activation_id, or_(attempt.run_id.is_not(None), attempt.status.in_(UNRESOLVED)))
     waiting = select(time, piece).join(piece, piece.occurrence_id == time.id).where(time.task_id.in_(task_ids), time.status.in_(("queued", "launching")), ~under_way).order_by(time.id).with_for_update()
-    taken_back = set()
     for row, beside in (await session.execute(waiting.execution_options(populate_existing=True))).all():
         # The claim of a start in flight ends with the status, and what it made is taken back.
         row.status, row.error, row.finished_at, row.lease_owner, row.lease_expires_at = "interrupted", error, now, None, None
         beside.outcome = "stopped"
-        if beside.work_id is not None:
-            taken_back.add(row.task_id)
-    return taken_back
 
 
 async def pass_on(session, instance_id: str, owner_id: str | None, *, now) -> None:
-    """Give the synth's tasks to its new owner, or to nobody, paused for that person to look at."""
+    """Give the synth's tasks to its new owner, or to nobody, paused for that person to look at.
+
+    What a time of the owner before had not begun by now never begins: what
+    waits ends here, and a start whose run nobody knows of yet ends in
+    ``TimedPieces.read`` if it turns out to be lost.
+    """
     nobody = "synth:" + instance_id
-    locked = await _lock_tasks(session, _of_synths([instance_id]))
-    tasks = [(task, await session.get(ScheduledTaskDetailsRow, task.id, with_for_update=True, populate_existing=True)) for task in locked]
-    taken_back = await end_what_waits(session, [task.id for task, _details in tasks], now=now, error="owner-changed")
-    for task, details in tasks:
+    tasks = await _lock_tasks(session, _of_synths([instance_id]))
+    not_begun = await _not_begun(session, [task.id for task in tasks])
+    for task in tasks:
+        details = await session.get(ScheduledTaskDetailsRow, task.id, with_for_update=True, populate_existing=True)
         details.previous_owner = task.user_id if owner_id is not None and task.user_id != nobody else None
         details.results_from = now
         task.user_id, task.updated_at = owner_id or nobody, now
-        # A task for one time counts as done once its assignment is made, also when that is taken back here.
-        if task.status not in TERMINAL_TASK_STATUSES or (task.status == "completed" and task.id in taken_back):
+        # A task for one time counts as done as soon as its assignment is made.
+        if task.status not in TERMINAL_TASK_STATUSES or (task.status == "completed" and task.id in not_begun):
             task.status, task.lease_owner, task.lease_expires_at = "paused", None, None
             if task.schedule_type != "once":
                 task.next_run_at = None
             details.off_reason, details.off_at = NEW_OWNER if owner_id is not None else NO_OWNER, now
+    await session.flush()
+    await end_what_waits(session, [task.id for task in tasks], now=now, error="owner-changed")
     await session.flush()
 
 

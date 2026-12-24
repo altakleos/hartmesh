@@ -20,7 +20,7 @@ from _storage_spaces_test_support import ALICE, BOB, operation
 from test_agent_instances import instances as instances
 from test_agent_instances import request_app
 from test_agent_work_records import work as work
-from test_synth_worker import WEEKLY, Killed, _no_room
+from test_synth_worker import CUTS, WEEKLY, Killed, _before, _no_room
 from test_synth_worker import company as company
 from test_timed_piece_ends import QUESTION, RESULT, ended
 from test_timed_piece_ends import works as works
@@ -532,17 +532,29 @@ async def test_a_one_time_task_whose_start_the_change_took_back_is_off_and_can_s
     assert (await act("resume", "once", by=BOB)).json()["status"] == "enabled"
 
 
-async def test_a_finished_task_stays_finished_when_the_change_ends_another_go_at_it(company, works, act):
+@pytest.mark.parametrize("moment", ["it waits", "the assignment is made", "the attempt is written"])
+@pytest.mark.parametrize("before", ["a result", "nothing came of it"])
+async def test_a_task_that_had_its_result_stays_finished_when_the_change_ends_another_go_at_it(company, works, act, monkeypatch, before, moment):
     await company.once()
     await company.poll()
-    await works[0].report(**RESULT)
+    if before == "a result":
+        await works[0].report(**RESULT)
     await works[0].end()
     await company.poll()
     assert (await act("run", "once")).status_code == 200
+    if moment != "it waits":
+        with monkeypatch.context() as patched:
+            (_before(lambda: WorkExecution, "reserve") if moment == "the assignment is made" else CUTS[moment])(patched)
+            with pytest.raises(Killed):
+                await company.poll()
     await give_to(company, company.instance, "bob")
-    assert [time.status for time, _piece in await company.history("once")] == ["success", "interrupted"]
+    await company.start_again_after_the_end()
+    await company.poll(2)
+    ended_before, time = [time.status for time, _piece in await company.history("once")]
+    assert (ended_before, time, len(company.launched)) == ("success" if before == "a result" else "failed", "interrupted", 1), "only the first go had a run"
     task, details = await company.task("once"), await company.details.get("once")
-    assert (task.user_id, task.status, details["off_reason"]) == ("bob", "completed", None)
+    finished = before == "a result" or moment == "it waits"
+    assert (task.user_id, task.status, details["off_reason"]) == ("bob", *(("completed", None) if finished else ("paused", "new_owner")))
 
 
 async def test_a_finished_task_is_not_paused(company, act):

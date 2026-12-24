@@ -18,7 +18,7 @@ from test_agent_work_records import work as work
 from test_compose_user_assignment import account_storage as account_storage
 from test_compose_user_assignment import seated_accounts as seated_accounts
 from test_synth_account_commands import world as bare_world  # noqa: F401 (fixture)
-from test_synth_worker import SYNTH_CONTEXT_MODE, WEEKLY, Killed, _no_room
+from test_synth_worker import CUTS, SYNTH_CONTEXT_MODE, WEEKLY, Killed, _no_room
 from test_synth_worker import company as company
 from test_timed_piece_ends import RESULT
 from test_timed_piece_ends import works as works
@@ -199,8 +199,51 @@ async def test_a_start_by_hand_that_was_lost_is_not_made_again_for_the_new_owner
     await company.poll(3)
 
     assert company.launched == []
-    ((time, _piece),) = await company.history()
-    assert (time.status, time.error) == ("failed", "not-owner")
+    ((time, piece),) = await company.history()
+    assert (time.status, time.error, piece.outcome) == ("interrupted", "owner-changed", "stopped")
+
+
+@pytest.mark.parametrize("switched_on", [False, True])
+@pytest.mark.parametrize("schedule", ["weekly", "once"])
+async def test_a_lost_start_of_the_owner_before_never_begins_in_the_new_ones_name(company, monkeypatch, schedule, switched_on):
+    """The attempt is written and no run of it is known when the synth changes hands."""
+    await (company.give() if schedule == "weekly" else company.once())
+    with monkeypatch.context() as patched:
+        CUTS["the attempt is written"](patched)
+        with pytest.raises(Killed):
+            await company.poll()
+    await give_to(company, company.instance, "bob")
+    assert await state(company, schedule) == ("bob", "paused", "new_owner", "alice")
+    if switched_on:
+        later = datetime.now(UTC) + timedelta(days=1)
+        await company.write(ScheduledTaskRow, ScheduledTaskRow.id == schedule, status="enabled", next_run_at=later)
+        await company.write(ScheduledTaskDetailsRow, ScheduledTaskDetailsRow.task_id == schedule, off_reason=None, off_at=None)
+    assert len(await company.start_again_after_the_end()) == 1
+    await company.poll(3)
+
+    assert company.launched == [] and [row.requester_id for row in await company.rows(AgentWorkAttemptRow)] == ["alice"]
+    ((time, piece),) = await company.history(schedule)
+    assert (time.status, time.error, piece.outcome) == ("interrupted", "owner-changed", "stopped")
+    assert (await state(company, schedule))[1] == ("enabled" if switched_on else "paused")
+
+
+@pytest.mark.parametrize("schedule", ["weekly", "once"])
+async def test_a_start_lost_while_it_was_made_leaves_the_task_off(company, monkeypatch, schedule):
+    """Whoever started it for the owner before goes on, and finds that the synth has another one."""
+    await (company.give() if schedule == "weekly" else company.once())
+    whole = services.start_run
+
+    async def lost(*_args, **_kwargs):
+        monkeypatch.setattr(services, "start_run", whole)
+        await give_to(company, company.instance, "bob")
+        await company.settle("failed", contained_reason="run-never-started")
+
+    monkeypatch.setattr(services, "start_run", lost)
+    await company.poll(3)
+
+    assert company.launched == [] and [row.requester_id for row in await company.rows(AgentWorkAttemptRow)] == ["alice"]
+    assert await state(company, schedule) == ("bob", "paused", "new_owner", "alice")
+    assert (await company.history(schedule))[0][0].finished_at is not None
 
 
 async def test_the_change_and_the_time_never_wait_for_each_other(company):

@@ -363,6 +363,10 @@ class TimedPieces:
         time.lease_owner = time.lease_expires_at = None
         given_up = storage_off and attempt is not None and (attempt.run_id is None or attempt.status in UNRESOLVED)
         if (time.status == "launching") if attempt is None else (attempt.contained_reason == "run-never-started" and not given_up):
+            if attempt is not None and attempt.requester_id != task.user_id:
+                # Lost for an owner who gave the synth away since: as what waited then, it ends.
+                piece.outcome, time.status, time.error, time.finished_at = "stopped", "interrupted", "owner-changed", now
+                return None
             # Whoever started it is gone. The next claim goes on from what is there.
             time.status = "queued"
             return None
