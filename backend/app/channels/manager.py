@@ -4220,13 +4220,14 @@ class ChannelManager:
             run = None
             if replay_gap and stream_error is None:
                 # The server dropped events and closed the stream, maybe in the middle of the run.
-                begun = last_values is not None or bool(latest_text)
-                if begun:
-                    run = await self._ended_run(msg, client, thread_id, receipt)
-                if not begun or (run is not None and run.get("status") == "success"):
+                # How the run stands comes first: a text read before the run's end may be an earlier one.
+                run = await self._ended_run(msg, client, thread_id, receipt)
+                succeeded = run is not None and run.get("status") == "success"
+                if succeeded or (last_values is None and not latest_text):
                     turn = await self._admitted_turn(client, msg, thread_id)
                     if turn is not None:
-                        last_values, text_is_newer, ended = turn, False, True
+                        last_values, text_is_newer = turn, False
+                        ended = succeeded or not receipt.get("run_id")
             result = last_values if last_values is not None else {"messages": [{"type": "ai", "content": latest_text}]}
             response_text = _extract_response_text(result, thread_id=thread_id)
             pending_clarification = _has_current_turn_clarification(result)
@@ -4241,14 +4242,16 @@ class ChannelManager:
                 response_text = f"{response_text}\n\n{step_limit_text}" if response_text else step_limit_text
             else:
                 # A repeated message may get the kept stream of a run that was cut off, so text alone proves no answer.
-                if run is None and stream_error is None:
+                if run is None and stream_error is None and not replay_gap:
                     run = await self._ended_run(msg, client, thread_id, receipt)
                 cut_text = await self._cut_by_restart_reply(msg, run)
                 shown = latest_text if latest_text not in response_text and (text_is_newer or not response_text) else response_text
                 # Without the run's stored end, the state it saved has to tell whether the text is its last.
                 unknown = run is None and stream_error is None and bool(receipt.get("run_id"))
                 unfinished = not ended or (unknown and (text_is_newer or not (pending_clarification or _ends_in_answer(result))))
-                if cut_text is None and shown and unfinished:
+                if cut_text is None and replay_gap and run is not None and run.get("status") in _LIVE_RUN_STATUSES:
+                    cut_text = await self._admitted_reply(msg)
+                elif cut_text is None and shown and unfinished:
                     cut_text = await self._broken_off_reply(msg)
                 if cut_text:
                     response_text = f"{shown}\n\n{cut_text}" if shown else cut_text
