@@ -408,6 +408,7 @@ export default function ChatPage() {
       canAttach={mayAttachToSynth && !agentDisabled}
       refresh={() => void resident.refresh()}
       missingIn={missingIn}
+      hidden={focusComposer}
       uploads={cardUploads}
     />
   );
