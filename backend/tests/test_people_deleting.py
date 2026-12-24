@@ -95,7 +95,7 @@ async def test_the_last_administrator_is_not_offered_and_not_deleted(page):
         await _refused(page, browser, lou, "delete", 409, "last_administrator")
         await page.off(lou, allow_no_administrator=True)
         row = await page.person(browser, lou)
-        assert (row["may"], row["delete_loses"]) == (["turn_on", "change_name"], None), "it could be turned on again, and nobody else could"
+        assert ("turn_on" in row["may"], "delete" in row["may"], row["delete_loses"]) == (True, False, None), "it could be turned on again, and nobody else could"
         await _refused(page, browser, lou, "delete", 409, "last_administrator")
 
 
@@ -104,7 +104,7 @@ async def test_who_cannot_sign_in_here_is_deleted_in_one_step(page):
     page.config = _config(passwords=False)
     async with page.browser() as browser:
         await page.session_of(browser, ana)
-        _compare(await page.person(browser, toni), toni, "toni@example.com", state="cannot_sign_in", last_sign_in_at="a time", may=["delete"], delete_loses="everything")
+        _compare(await page.person(browser, toni), toni, "toni@example.com", state="cannot_sign_in", last_sign_in_at="a time", may=["delete"], delete_loses="everything", role="cannot_sign_in")
         assert (await page.act(browser, toni, "delete")).json()["person"] is None
         answer = await page.ask(browser)
         assert ([person["id"] for person in answer["people"]], answer["deleted"]) == ([ana], [])
@@ -174,7 +174,7 @@ async def test_somebody_deleted_is_listed_and_let_in_with_a_new_account(page, ca
     assert done.status_code == 200, done.text
     new = done.json()["person"]
     assert new["id"] != ana and {**done.json()["act"], "at": None} == {"act_id": act_id, "act": "let_in", "done": True, "at": None}
-    said = {"name": "Ana Example", "sign_in": "company", "not_signed_in_yet": True, "group": "waiting", "may": ["turn_off", "delete"], "delete_loses": "nothing"}
+    said = {"name": "Ana Example", "sign_in": "company", "not_signed_in_yet": True, "group": "waiting", "may": ["turn_off", "delete"], "delete_loses": "nothing", "role": "not_signed_in_yet"}
     _compare(new, new["id"], "ana@example.com", came={"how": "let_in", "by": YOU, "at": "a time"}, **said)
     answer = await page.ask(casey, act_id=act_id)
     assert (answer["act"], answer["deleted"], people_list.person_in(answer, new["id"])) == (done.json()["act"], [], new)

@@ -180,9 +180,9 @@ all, and lifting it gives none back. An earlier Gateway writes the role alone: t
 next write brings the sources into line with it.
 `tests/test_administrator_sources.py` finds a second writer.
 `app/gateway/auth/administrators.py` gives and ends the role; the page offers
-what its two `why_not_` rules allow, and the act asks them again. Behind
-`people_page.ADMINISTRATORS_READY`. Sessions go on: requests look up the stored role.
-Behind it `record_sign_in` also reads `admin_emails` each time, under its locks and for
+what its two `why_not_` rules allow, and the act asks them again. Sessions go on:
+requests look up the stored role. `people_page.ADMINISTRATORS_READY` opens all of this.
+`record_sign_in` also reads `admin_emails` each time, under its locks and for
 the address the account then holds; an empty list says nothing. `account_rules.sources_now`
 then answers `start` in place of `provider`, for the page and its acts, and
 stores nothing. A claim (`access_roles`)

@@ -68,10 +68,12 @@ async def test_who_came_once_keeps_the_address_when_the_new_one_is_taken(install
 
 
 @pytest.mark.parametrize("moment", ["noticed in time", "at the last moment"])
-@pytest.mark.parametrize("listed", [[OLD], [NEW], []], ids=["old address listed", "new address listed", "neither listed"])
+@pytest.mark.parametrize("listed", [[OLD], [NEW], []], ids=["old address listed", "new address listed", "nobody listed"])
 @pytest.mark.parametrize("role", ["user", "admin"])
-async def test_the_role_stays_when_somebody_else_has_the_new_address(installation, before_the_write, role, listed, moment):
+async def test_the_address_that_stays_is_looked_up_when_somebody_else_has_the_new_one(installation, before_the_write, role, listed, moment):
     await _created(installation, role)
+    if listed:
+        role = "admin" if listed == [OLD] else "user"
 
     async def casey_takes_it():
         await installation.provider.create_user(NEW, PASSWORD)

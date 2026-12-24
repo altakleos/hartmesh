@@ -465,4 +465,4 @@ async def test_while_it_is_closed_nothing_of_it_is_there(page, casey, monkeypatc
         closed = await _change(casey, toni, what)
         assert (closed.status_code, closed.content) == (404, unknown.content)
     assert await _everything(page) == before
-    assert "ADMINISTRATORS_READY = False\n" in Path(people_page.__file__).read_text(encoding="utf-8")
+    assert "ADMINISTRATORS_READY = True\n" in Path(people_page.__file__).read_text(encoding="utf-8")

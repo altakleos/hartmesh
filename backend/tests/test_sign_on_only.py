@@ -389,6 +389,9 @@ class _Users:
     async def get_user_by_email(self, email: str):
         return next((u for u in self.users if u.email == email), None)
 
+    async def get_user(self, user_id: str):
+        return next((user for user in self.users if str(user.id) == user_id), None)
+
     async def is_identity_disabled(self, issuer: str, subject: str) -> bool:
         return False
 
