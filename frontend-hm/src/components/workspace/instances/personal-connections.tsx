@@ -212,7 +212,15 @@ function Controls({
       {choosing?.choices && (
         <ChangeServiceChoice
           instance={instance}
-          row={choosing}
+          // As the list has it now, while there is still something to choose.
+          row={
+            grants.rows.find(
+              (row) =>
+                row.service_id === choosing.service_id &&
+                row.granted &&
+                row.choices,
+            ) ?? choosing
+          }
           words={choosing.choices}
           listKey={grants.key}
           returnFocus={opener}

@@ -32,6 +32,7 @@ const words = {
     title: "Sample Shop for Researcher",
     cancel: "Cancel",
     save: "Save",
+    refused: "There is nothing to choose for Sample Shop right now.",
   },
   zh: {
     locale: "zh-CN",
@@ -40,6 +41,7 @@ const words = {
     title: "Researcher 使用的 Sample Shop",
     cancel: "取消",
     save: "保存",
+    refused: "Sample Shop 目前没有可选择的设置。",
   },
 };
 
@@ -175,5 +177,32 @@ for (const [language, copy] of Object.entries(words))
         await radio.scrollIntoViewIfNeeded();
         await expect(radio).toBeInViewport();
       }
+    });
+
+    // A refusal is seen when it comes, above the buttons, also with large text.
+    await page.route("**/my-connections/sample-shop/choice", (route) =>
+      route.fulfill({
+        status: 409,
+        json: { detail: "private diagnostic", reason: "no-choice" },
+      }),
+    );
+    const save = window.getByRole("button", { name: copy.save });
+    const refused = window.getByRole("alert");
+    await atEverySize(page, async () => {
+      await window.getByRole("radio").nth(1).check();
+      await expect(refused).toHaveCount(0);
+      await window.getByRole("radio").first().scrollIntoViewIfNeeded();
+      await save.click();
+      await expect(refused).toHaveText(copy.refused);
+      // WebKit scrolls by whole pixels: up to one of the line's spacing is left.
+      await expect(refused).toBeInViewport({ ratio: 0.95 });
+      const [below, above] = await Promise.all([
+        refused.evaluate((part) => part.getBoundingClientRect().bottom),
+        save.evaluate(
+          (part) => part.parentElement!.getBoundingClientRect().top,
+        ),
+      ]);
+      expect(below).toBeLessThanOrEqual(above + 1);
+      await window.getByRole("radio").first().check();
     });
   });

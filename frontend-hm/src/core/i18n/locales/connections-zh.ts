@@ -34,8 +34,8 @@ export const connectionsZh = {
       title: "{name} 使用的 {service}",
       counts: "从你的下一条消息开始生效。",
       refused: {
-        "not-switched-on": "{service} 已对 {name} 关闭。请先开启。",
-        "no-choice": "{service} 目前没有可选择的内容。",
+        "not-switched-on": "{service} 已对 {name} 关闭。请先将其开启。",
+        "no-choice": "{service} 目前没有可选择的设置。",
       },
       limited: "受限",
     },

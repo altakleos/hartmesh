@@ -10,6 +10,7 @@ import { useAuth } from "@/core/auth/AuthProvider";
 import { useConnections } from "@/core/connections/hooks";
 import {
   entryText,
+  fillEntry,
   signInOpen,
   vendorOf,
 } from "@/core/connections/presentation";
@@ -56,6 +57,11 @@ export function ConnectionUse({
     provider: providerLabel ?? undefined,
     vendor: service && vendorOf(service),
     canSignIn: service?.status === "on" && !data?.reason && signInOpen(service),
-    choice: entryText(limiting, locale === "zh-CN" ? "zh" : "en"),
+    choice:
+      limiting &&
+      fillEntry(entryText(limiting, locale === "zh-CN" ? "zh" : "en") ?? "", {
+        service: call.connection,
+        product,
+      }),
   });
 }

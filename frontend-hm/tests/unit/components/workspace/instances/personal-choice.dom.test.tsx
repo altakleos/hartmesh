@@ -1,4 +1,11 @@
-import { afterEach, beforeEach, expect, rs, test } from "@rstest/core";
+import {
+  afterAll,
+  afterEach,
+  beforeEach,
+  expect,
+  rs,
+  test,
+} from "@rstest/core";
 import {
   act,
   fireEvent,
@@ -26,13 +33,8 @@ const features = rs.hoisted(() => ({
 }));
 rs.mock("@/core/features", () => features);
 rs.mock("@/core/features/hooks", () => features);
-rs.mock("@/core/agent-instances/api", () => ({
-  ...rs.requireActual<typeof api>("@/core/agent-instances/api"),
-  request: rs.fn(),
-}));
 
 import { PersonalConnections } from "@/components/workspace/instances/personal-connections";
-import * as api from "@/core/agent-instances/api";
 import type { PersonalGrant } from "@/core/agent-instances/connections";
 
 import { synthView } from "../../../../fixtures/synth";
@@ -62,13 +64,18 @@ const grant = (changes: Partial<PersonalGrant> = {}): PersonalGrant => ({
   ...changes,
 });
 let rows: PersonalGrant[];
-type Write = (path: string, init: RequestInit) => Promise<unknown>;
+/** Answers with a refusal, or with nothing where it was done. */
+type Write = (path: string, init: RequestInit) => Promise<Response | void>;
 let write: Write;
+// What leaves the browser is looked at, not what the page meant to send.
+const sent = rs.spyOn(globalThis, "fetch");
+afterAll(() => sent.mockRestore());
+const answer = (status: number, body?: unknown) =>
+  new Response(body === undefined ? null : JSON.stringify(body), { status });
 const writes = () =>
-  rs
-    .mocked(api.request)
-    .mock.calls.filter(([, init]) => init?.method)
-    .map(([path, init]) => [init!.method, String(path), init!.body]);
+  sent.mock.calls
+    .filter(([, init]) => init?.method)
+    .map(([path, init]) => [init!.method, path, init!.body]);
 beforeEach(() => {
   rows = [grant()];
   write = async (_path, init) => {
@@ -77,14 +84,16 @@ beforeEach(() => {
     };
     rows = [grant({ choice })];
   };
-  rs.mocked(api.request)
-    .mockReset()
-    .mockImplementation(
-      async (path, init) =>
-        (init?.method
-          ? await write(String(path), init)
-          : { connections: rows }) as never,
-    );
+  sent.mockReset().mockImplementation(async (path, init) => {
+    if (!init?.method) return answer(200, { connections: rows });
+    // As the server does: a body that is not called JSON is none.
+    if (
+      init.body &&
+      new Headers(init.headers).get("content-type") !== "application/json"
+    )
+      return answer(422, { detail: [] });
+    return (await write(path as string, init)) ?? answer(204);
+  });
 });
 afterEach(cleanSynth);
 
@@ -149,6 +158,37 @@ test("the window shows both choices in the service's own words, and saves anothe
   expect(document.activeElement).toBe(await link());
 });
 
+test("a choice made elsewhere meanwhile is shown, and not written over", async () => {
+  show();
+  const window = await open();
+  const [without, also] =
+    within(window).getAllByRole<HTMLInputElement>("radio");
+  rows = [grant({ choice: "with" })];
+  press(window, "Save");
+  expect((await within(window).findByRole("alert")).textContent).toBe(
+    "This connection changed while you were editing. Open it again to see its current settings.",
+  );
+  expect(writes()).toEqual([]);
+  expect(also!.checked).toBe(true);
+  // From here on the person knows what holds, and may still change it.
+  fireEvent.click(without!);
+  press(window, "Save");
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(writes().map(([, , body]) => body)).toEqual([
+    JSON.stringify({ choice: "without" }),
+  ]);
+});
+
+test("what somebody picked and holds by now needs no saving", async () => {
+  show();
+  const window = await open();
+  fireEvent.click(within(window).getAllByRole("radio")[1]!);
+  rows = [grant({ choice: "with" })];
+  press(window, "Save");
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(writes()).toEqual([]);
+});
+
 test("cancelling changes nothing", async () => {
   show();
   const window = await open();
@@ -173,7 +213,7 @@ test.each([
   async (reason, text) => {
     write = async () => {
       rows = [grant({ granted: false, choice: null })];
-      throw new api.InstanceApiError(409, "private", reason);
+      return answer(409, { detail: "private", reason });
     };
     show();
     const window = await open();
@@ -214,7 +254,7 @@ test("a change whose answer was lost is looked up", async () => {
 test("nobody says that nothing was changed while that is not known", async () => {
   show();
   const window = await open();
-  rs.mocked(api.request).mockRejectedValue(new TypeError("offline"));
+  sent.mockRejectedValue(new TypeError("offline"));
   fireEvent.click(within(window).getAllByRole("radio")[1]!);
   press(window, "Save");
   const alert = await within(window).findByRole("alert");
@@ -230,9 +270,11 @@ test("a save under way is sent once, and the window waits for it", async () => {
   press(window, "Save");
   fireEvent.keyDown(window, { key: "Escape" });
   expect(screen.getByRole("dialog")).toBe(window);
-  expect(writes()).toHaveLength(1);
+  await waitFor(() => expect(writes()).toHaveLength(1));
+  press(window, "Save");
   await act(async () => done());
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(writes()).toHaveLength(1);
 });
 
 test("what was held back can be switched off after its service lost the choice", async () => {
