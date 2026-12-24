@@ -41,11 +41,9 @@ HTTP and run metadata creation share `goal_thread_lock`. Lock in detached
 ownership. Its 5s budget covers admission and I/O: a failure or timeout fails the
 run before the agent is built. Tests: `test_thread_create_run_metadata_race.py`.
 
-`unowned_chats.may_use` decides who may use a conversation, for `owner_check`, run
-starts and creation alike: never call `check_access` for that. A row without an
-owner, or contents without a row, are refused except to the author
-`account_data.chats.whose` proves; the same proof decides what an account deletion
-takes. `ownerless_chats` is the operator's command. Tests: `test_chats_without_an_owner.py`.
+`unowned_chats.may_use` decides who may use a conversation; never `check_access`.
+Without an owner it is only its author's, proved by `account_data.chats.whose`, as for
+account deletion. Operator: `ownerless_chats`. Tests: `test_chats_without_an_owner.py`.
 
 Capability Center `business`: validate bundled credentials, create MCP connection.
 MCP API allows only its isolated launcher and credential env keys; reject arbitrary

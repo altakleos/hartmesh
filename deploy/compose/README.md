@@ -1388,7 +1388,7 @@ chats() { hm exec -T --user 1000:1000 --workdir /app/backend -e PYTHONPATH=. gat
 | Command | Effect |
 | --- | --- |
 | `chats list` | Changes nothing. `without_owner` has each such chat with its dates, the number of replies, the accounts the records name, and `author` (proved) or `why` (nobody is). `changed_hands` has the chats whose owner is not the person they were begun by, as far as the records tell. Such a chat may have been taken over by its address, or given away on purpose; look at each. |
-| `chats assign <chat> <account>` | Makes the account, named by its id or email address, the owner of a chat without one. Refused for a chat that has an owner, for a synth's conversation, and while a reply is being written. |
+| `chats assign <chat> <account>` | Makes the account, named by its id or email address, the owner of a chat without one. Refused for a chat that has an owner, for a synth's conversation, and for one that is still being answered. |
 
 Before you assign a chat, know what its new owner can read: the whole
 conversation. What stays hidden from them is counted in the answer:
