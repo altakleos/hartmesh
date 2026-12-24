@@ -543,7 +543,7 @@ describe("ServiceQuestionCard", () => {
       const after = next();
       if (after instanceof Error) mock.question.mockRejectedValue(after);
       else mock.question.mockResolvedValue(after as ServiceQuestionView);
-      await act(() => rs.advanceTimersByTimeAsync(10_100));
+      await act(() => rs.advanceTimersByTimeAsync(11_100));
       return button;
     }
 
@@ -570,7 +570,7 @@ describe("ServiceQuestionCard", () => {
       await screen.findByText("Allow this once");
       elsewhere.focus();
       mock.question.mockResolvedValue(over());
-      await act(() => rs.advanceTimersByTimeAsync(10_100));
+      await act(() => rs.advanceTimersByTimeAsync(11_100));
       await screen.findByText(/was not used for one step/);
       expect(document.activeElement).toBe(elsewhere);
       elsewhere.remove();
@@ -644,7 +644,7 @@ describe("ServiceQuestionCard", () => {
             choice: { en: "Limited", zh: "受限" },
           },
         });
-        await act(() => rs.advanceTimersByTimeAsync(10_000));
+        await act(() => rs.advanceTimersByTimeAsync(11_100));
         await screen.findByText(/it was set to “Limited”/);
         expect(screen.queryAllByRole("button")).toHaveLength(0);
       } finally {
@@ -684,10 +684,9 @@ describe("ServiceQuestionCard", () => {
       "asks for each of twenty open cards once a minute: %s",
       async (scope) => {
         await openCards(20, scope);
-        await wait(60_500);
+        await wait(61_000);
         const ids = mock.question.mock.calls.map(([, id]) => id as string);
         expect(new Set(ids).size).toBe(20);
-        // While the cards arrive, the first ones still ask as if they were few.
         expect(asked()).toBeLessThanOrEqual(25);
         mock.question.mockClear();
         await wait(300_000);
@@ -729,6 +728,27 @@ describe("ServiceQuestionCard", () => {
       expect(asked()).toBeLessThanOrEqual(12);
       await wait(1_000);
       expect(asked()).toBe(20);
+    });
+
+    it("does not let cards that arrived together ask together", async () => {
+      await openCards(20, "company");
+      for (let second = 0; second < 180; second += 1) {
+        mock.question.mockClear();
+        await wait(1_000);
+        expect(asked()).toBeLessThanOrEqual(2);
+      }
+    });
+
+    it("leaves a refused card alone, also when the tab comes back", async () => {
+      await openCards(1, "company");
+      mock.question.mockRejectedValue(new InstanceApiError(404, "Not found"));
+      await wait(11_100);
+      expect(asked()).toBe(1);
+      focusManager.setFocused(false);
+      await wait(120_000);
+      focusManager.setFocused(true);
+      await wait(3_000);
+      expect(asked()).toBe(1);
     });
 
     it("does not ask again for a card that is not overdue", async () => {
