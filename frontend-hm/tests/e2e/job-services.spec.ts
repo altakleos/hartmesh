@@ -177,7 +177,7 @@ const cutOff = (part: Locator) =>
       .filter((one) => one.scrollWidth > one.clientWidth + 1)
       .map((one) => one.textContent),
   );
-async function picture(page: Page, name: string) {
+async function picture(page: Page, name: string, again?: Locator) {
   if (!process.env.PICTURES) return;
   mkdirSync(process.env.PICTURES, { recursive: true });
   await page.evaluate(() =>
@@ -190,6 +190,11 @@ async function picture(page: Page, name: string) {
   ] as const) {
     await page.setViewportSize({ width, height });
     await page.waitForTimeout(700);
+    // A window closes where the page changes between a phone and a wider screen.
+    if (again && !(await page.getByRole("dialog").isVisible())) {
+      await again.click();
+      await page.waitForTimeout(700);
+    }
     await page.screenshot({
       path: `${process.env.PICTURES}/${name}-${width}.png`,
     });
@@ -436,6 +441,6 @@ for (const [language, copy] of Object.entries(words) as [string, Copy][]) {
       }
       await expectUncoveredFocus(window);
     });
-    await picture(page, `question-${language}`);
+    await picture(page, `question-${language}`, connect);
   });
 }
