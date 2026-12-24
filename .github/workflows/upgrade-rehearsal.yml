@@ -249,6 +249,29 @@ jobs:
             '{older_image:$older, candidate_image:$candidate, candidate_commit:$commit, way_back:$way_back,
               before:$before[0], upgrade:$upgrade[0], returned:$restored[0]}' > "$EVIDENCE/sqlite-connections.json"
 
+      - name: Rehearse the administrators of a company sign-in on the signed images
+        if: matrix.scenario == 'agents'
+        run: |
+          older=$(awk '$1 == "backend" {print $2}' "$EVIDENCE/older-images.txt")
+          [[ "$older" =~ ^ghcr\.io/altakleos/hartmesh-backend@sha256:[0-9a-f]{64}$ ]]
+          data=$(mktemp -d "$TMPDIR/administrators-sqlite.XXXXXX")
+          support="$GITHUB_WORKSPACE/backend/tests"
+          phase() {
+            docker run --rm --pull never --network none --user "$(id -u):$(id -g)" \
+              --workdir /app/backend -e PYTHONPATH=/app/backend -e HOME=/tmp -e PYTHONDONTWRITEBYTECODE=1 \
+              --mount "type=bind,src=$data,dst=/data" \
+              --mount "type=bind,src=$support/_compose_administrators_fixture.py,dst=/proof/_compose_administrators_fixture.py,readonly" \
+              --mount "type=bind,src=$support/_signed_administrator_upgrade.py,dst=/proof/_signed_administrator_upgrade.py,readonly" \
+              --entrypoint /app/backend/.venv/bin/python "$2" /proof/_signed_administrator_upgrade.py "$1" /data "$REHEARSAL_WAY_BACK"
+          }
+          phase older "$older"
+          phase candidate "$REHEARSAL_BACKEND_IMAGE"
+          phase return "$older"
+          jq -n --arg older "$older" --arg candidate "$REHEARSAL_BACKEND_IMAGE" --arg way_back "$REHEARSAL_WAY_BACK" \
+            --slurpfile before "$data/older.json" --slurpfile upgrade "$data/candidate.json" --slurpfile returned "$data/return.json" \
+            '{older_image:$older, candidate_image:$candidate, way_back:$way_back,
+              before:$before[0], upgrade:$upgrade[0], returned:$returned[0]}' > "$EVIDENCE/administrators.json"
+
       - name: Write the data directory, the model file and the .env contract
         run: |
           sudo install -d -o 1000 -g 1000 -m 0750 /srv/hartmesh/postgres /srv/hartmesh/redis /srv/hartmesh/home /srv/hartmesh/uploads /srv/hartmesh/artifacts

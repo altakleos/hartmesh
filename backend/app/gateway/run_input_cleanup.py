@@ -6,11 +6,12 @@ import logging
 import re
 import stat
 import time
-from contextlib import asynccontextmanager, suppress
+from contextlib import asynccontextmanager
 
 from app.gateway import run_input_files
 from deerflow.uploads.manager import UPLOAD_STAGING_MIN_AGE
 from deerflow.utils.file_io import run_file_io
+from deerflow.utils.task_end import end_tasks
 
 logger = logging.getLogger(__name__)
 
@@ -31,9 +32,7 @@ async def queued_upload_cleanup_lifetime(app, *, interval_seconds=3600):
     try:
         yield
     finally:
-        task.cancel()
-        with suppress(asyncio.CancelledError):
-            await task
+        await end_tasks([task])
 
 
 def _stage_candidates():

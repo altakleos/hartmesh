@@ -3960,7 +3960,7 @@ authorization:
 #         require_verified_email: true     # Reject SSO logins without verified email
 #         # allowed_email_domains:          # Restrict to specific email domains
 #         #   - example.com
-#         admin_emails: []                 # Auto-grant admin role to these emails
+#         admin_emails: []                 # Give or end the admin role at each sign-in; without entries it is left alone
 #
 #         # Security features (enabled by default):
 #         pkce_enabled: true               # PKCE (S256) for authorization code flow

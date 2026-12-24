@@ -357,7 +357,8 @@ export function ActionDialog({
             narrow && "gap-3",
             "[&>button]:h-auto [&>button]:max-w-full [&>button]:whitespace-normal",
             longTitle && "static!",
-            cancelBelow && "flex-col flex-nowrap",
+            // The sides do not grow with large text, or a long word sticks out.
+            cancelBelow && "flex-col flex-nowrap [&>button]:px-[16px]",
           )}
         >
           {onConfirm ? (

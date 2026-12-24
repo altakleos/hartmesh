@@ -81,6 +81,23 @@ export function fromOlderGateway(person: Account): Account {
   return older as Account;
 }
 
+/** The same from a Gateway that has the acts for the role. */
+export const withRoles = (person: Account): Account => ({
+  own_password_for_role: false,
+  ...person,
+});
+
+/** Where somebody's role comes from. Only an act has somebody who did it. */
+export const administrator = (
+  set_by: "here" | "start" | "provider" | "claim",
+  changes: Partial<NonNullable<Account["administrator"]>> = {},
+): NonNullable<Account["administrator"]> => ({
+  set_by,
+  by: set_by === "here" ? { kind: "you", name: null } : null,
+  at: set_by === "here" ? "2026-12-20T10:00:00Z" : null,
+  ...changes,
+});
+
 /** Somebody whose company account is shut out since the deletion. */
 export function deleted(changes: Partial<Deleted> = {}): Deleted {
   return {

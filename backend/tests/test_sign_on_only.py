@@ -307,7 +307,8 @@ def test_reset_admin_refuses_before_it_opens_the_database(monkeypatch: pytest.Mo
     monkeypatch.setattr("deerflow.persistence.engine.init_engine_from_config", _must_not_run)
     assert asyncio.run(reset_admin._run(None)) == 1
     err = capsys.readouterr().err
-    assert "sign-on only" in err and "auth.local.enabled" in err and "admin_emails" in err
+    assert "sign-on only" in err and "auth.local.enabled" in err
+    assert all(way in err for way in ("admin_emails", "claim", "page People", "accounts make-administrator"))
 
 
 def test_auth_disabled_refuses_the_start_whatever_the_environment_says(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -389,6 +390,9 @@ class _Users:
     async def get_user_by_email(self, email: str):
         return next((u for u in self.users if u.email == email), None)
 
+    async def get_user(self, user_id: str):
+        return next((user for user in self.users if str(user.id) == user_id), None)
+
     async def is_identity_disabled(self, issuer: str, subject: str) -> bool:
         return False
 
@@ -396,7 +400,7 @@ class _Users:
         self.updated.append(user)
         return user
 
-    async def record_sign_in(self, user, *, email: str | None = None, role_of_email: bool = False) -> bool:
+    async def record_sign_in(self, user, *, says=None, email: str | None = None, role_of_email: bool = False, listed=None) -> bool:
         if email is not None:
             user.email = email
         self.updated.append(user)

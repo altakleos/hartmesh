@@ -24,6 +24,7 @@ from deerflow.mcp.task_tool_caller import McpTaskToolCaller
 from deerflow.mcp.user_config import load_user_mcp_config, user_mcp_config_path
 from deerflow.mcp.user_tools import _guard, _load
 from deerflow.persistence.user.access import AccountActRow, DisabledIdentityRow, IdentityHoldRow, InstallationFactRow, RoleLimitRow
+from deerflow.persistence.user.administrator_source import AdministratorSourceRow
 from deerflow.persistence.user.model import UserRow
 from deerflow.persistence.user.password_link import PasswordLinkRow
 from deerflow.runtime.user_context import reset_current_user, set_current_user
@@ -33,7 +34,7 @@ from deerflow.runtime.user_context import reset_current_user, set_current_user
 async def accounts(tmp_path, monkeypatch):
     engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path}/users.db")
     async with engine.begin() as connection:
-        for row in (UserRow, PasswordLinkRow, AccountActRow, InstallationFactRow, DisabledIdentityRow, IdentityHoldRow, RoleLimitRow):
+        for row in (UserRow, AdministratorSourceRow, PasswordLinkRow, AccountActRow, InstallationFactRow, DisabledIdentityRow, IdentityHoldRow, RoleLimitRow):
             await connection.run_sync(row.__table__.create)
         await create_synth_tables(connection)
     sessions = async_sessionmaker(engine, expire_on_commit=False)

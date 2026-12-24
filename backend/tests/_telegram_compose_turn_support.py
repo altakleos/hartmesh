@@ -69,6 +69,7 @@ from deerflow.persistence.channel_connections.sql import ChannelConnectionReposi
 from deerflow.persistence.run.model import RunRow
 from deerflow.persistence.telegram_bots.model import TelegramOutboxRow
 from deerflow.persistence.user.access import DisabledIdentityRow, IdentityHoldRow, RoleLimitRow
+from deerflow.persistence.user.administrator_source import AdministratorSourceRow
 from deerflow.persistence.user.model import UserRow
 from deerflow.runtime import MemoryStreamBridge, checkpoint_mode
 from deerflow.runtime.capture_resources import OwnedCheckpointSaver, OwnedStore
@@ -342,7 +343,7 @@ async def _seat_person(app, root, monkeypatch):
     fixture = make_storage_fixture(root, SimpleNamespace(param="sqlite"))
     files, sessions, catalog = await fixture.__anext__()
     async with sessions.kw["bind"].begin() as connection:
-        for model in (UserRow, DisabledIdentityRow, IdentityHoldRow, RoleLimitRow, StorageFeatureLinkRow, AgentDefinitionRevisionRow, AgentInstanceRow, AgentInstanceGrantRow, AgentLifecycleRow):
+        for model in (UserRow, AdministratorSourceRow, DisabledIdentityRow, IdentityHoldRow, RoleLimitRow, StorageFeatureLinkRow, AgentDefinitionRevisionRow, AgentInstanceRow, AgentInstanceGrantRow, AgentLifecycleRow):
             await connection.run_sync(model.__table__.create)
     users = SQLiteUserRepository(sessions)
     monkeypatch.setattr("app.gateway.auth.mode.sign_on_only", lambda: False)

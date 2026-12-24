@@ -12,6 +12,11 @@ export function usePeopleCopy() {
   const { t, locale } = useI18n();
   const { provider, providerName, supportURL } = useStorageCopy("files");
   const copy = locale === "zh-CN" ? peopleZh : peopleEn;
+  // To begin a sentence with. A name stays as it is written.
+  const providerFirst =
+    provider === t.agentInstances.providerFallback
+      ? provider.charAt(0).toUpperCase() + provider.slice(1)
+      : provider;
   const who = (by: Who | null) =>
     by?.kind === "you"
       ? copy.who.you
@@ -20,5 +25,14 @@ export function usePeopleCopy() {
         : by?.kind === "person" && by.name
           ? by.name
           : copy.who.gone;
-  return { t, locale, copy, provider, providerName, supportURL, who };
+  return {
+    t,
+    locale,
+    copy,
+    provider,
+    providerFirst,
+    providerName,
+    supportURL,
+    who,
+  };
 }

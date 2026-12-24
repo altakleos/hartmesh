@@ -20,6 +20,7 @@ from deerflow.config.auth_config import LOCAL_ACCOUNT_ISSUER
 from deerflow.persistence.agent_instances.model import AgentDefinitionRevisionRow, AgentInstanceRow
 from deerflow.persistence.spaces.model import SpaceRow
 from deerflow.persistence.user.access import AccountActRow, DisabledIdentityRow, IdentityHoldRow, InstallationFactRow, RoleLimitRow
+from deerflow.persistence.user.administrator_source import AdministratorSourceRow
 from deerflow.persistence.user.model import UserRow
 from deerflow.persistence.user.password_link import PasswordLinkRow
 from deerflow.spaces.contract import PrincipalRef
@@ -31,7 +32,8 @@ async def synths(tmp_path, monkeypatch):
     monkeypatch.setattr("app.gateway.auth.mode.sign_on_only", lambda: False)
     engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path}/synths.db")
     async with engine.begin() as connection:
-        await connection.run_sync(lambda sync: UserRow.metadata.create_all(sync, tables=[row.__table__ for row in (UserRow, PasswordLinkRow, AccountActRow, InstallationFactRow, DisabledIdentityRow, IdentityHoldRow, RoleLimitRow)]))
+        rows = (UserRow, AdministratorSourceRow, PasswordLinkRow, AccountActRow, InstallationFactRow, DisabledIdentityRow, IdentityHoldRow, RoleLimitRow)
+        await connection.run_sync(lambda sync: UserRow.metadata.create_all(sync, tables=[row.__table__ for row in rows]))
         await create_synth_tables(connection)
     sf = async_sessionmaker(engine, expire_on_commit=False)
     repo = SQLiteUserRepository(sf)

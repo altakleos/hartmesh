@@ -62,7 +62,7 @@ from app.gateway.services import (
     reserve_checkpoint_write,
     strip_server_owned_state_metadata,
 )
-from app.gateway.storable_text import storable_text
+from app.gateway.storable_text import is_unstorable, refuse_nul, storable_text
 from app.gateway.utils import sanitize_log_param
 from deerflow.agent_instances.contract import AgentDenied
 from deerflow.agents.human_input import extract_unanswered_human_input_request
@@ -1280,7 +1280,9 @@ async def _get_or_create_thread_record(
         # A duplicate-key error with no surviving row is a real failure.
         logger.exception("Failed to write thread_meta for %s", sanitize_log_param(thread_id))
         raise HTTPException(status_code=500, detail="Failed to create thread")
-    except Exception:
+    except Exception as exc:
+        if is_unstorable(exc):
+            raise
         # Any non-race failure must surface, not be silently swallowed as a 200.
         logger.exception("Failed to write thread_meta for %s", sanitize_log_param(thread_id))
         raise HTTPException(status_code=500, detail="Failed to create thread")
@@ -1677,7 +1679,7 @@ async def _materialize_branch_rows(
     )
 
 
-@router.post("/search", response_model=list[ThreadResponse])
+@router.post("/search", response_model=list[ThreadResponse], dependencies=[Depends(storable_text("query"))])
 @require_permission("threads", "read")
 async def search_threads(body: ThreadSearchRequest, request: Request) -> list[ThreadResponse]:
     """Search and list threads.
@@ -2289,6 +2291,8 @@ async def _write_thread_state(thread_id: str, body: ThreadStateUpdateRequest, re
     if checkpoint_id is not None or checkpoint_ns:
         if checkpoint_id is not None and not checkpoint_id:
             raise HTTPException(status_code=404, detail="Checkpoint not found")
+        refuse_nul(checkpoint_id)
+        refuse_nul(checkpoint_ns)
         selected_config = {
             "configurable": {
                 "thread_id": thread_id,

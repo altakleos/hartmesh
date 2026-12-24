@@ -38,7 +38,8 @@ async def _run(email: str | None) -> int:
         # on an account would not open anything -- a local password is no
         # way in here. Said before the database is touched.
         print(
-            "Error: this deployment is sign-on only (auth.local.enabled: false). Local passwords are not a way in, so there is no admin password to reset; administrators are the addresses in the identity provider's admin_emails.",
+            "Error: this deployment is sign-on only (auth.local.enabled: false). Local passwords are not a way in, so there is no admin password to reset; "
+            "administrators come from admin_emails or from the company sign-in's claim, and without such a claim also from the page People or from accounts make-administrator.",
             file=sys.stderr,
         )
         return 1
