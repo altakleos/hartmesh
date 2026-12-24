@@ -16,7 +16,7 @@ from app.connections import service_status
 from app.connections.authority import hold_person, lock_company_administrator
 from app.connections.store import ConnectionRefusal, unavailable
 from deerflow.mcp.service_catalog import ServiceEntry
-from deerflow.mcp.service_connections import whom_to_ask
+from deerflow.mcp.service_connections import first_choice, whom_to_ask
 from deerflow.mcp.service_credentials import sign_in_service_refuses
 from deerflow.mcp.service_host_binding import client_hosts, connection_hosts, destination_allowed, hosts_changed
 from deerflow.mcp.service_http import SIGN_IN_ANSWER_BYTES, ServiceTransportError, access_expiry, post_service_json
@@ -386,6 +386,7 @@ def _finish(service, hashed, user, administrator, exchange, outcome, detail, inv
                     private_account=private,
                     scopes_granted=granted.split() if isinstance(granted, str) else list(entry.scopes),
                     access_expires_at=access_expiry(now.timestamp(), seconds),
+                    first_choice=first_choice(entry) if pending.scope == "company" else None,
                     wrap_for_id=wrap,
                 )
                 outcome = "reconnected" if reconnected else "connected"

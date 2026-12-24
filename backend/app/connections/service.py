@@ -23,19 +23,20 @@ from app.connections.cipher import connections_cipher
 from app.connections.sign_in_service import sign_in_service_report
 from app.connections.store import ConnectionRefusal, ConnectionStore, unavailable
 from app.gateway.provider_keys.cipher import WrappingKeyInvalid
+from deerflow.config import synth_start
 from deerflow.config.channel_catalog import SHARED, installed, load_channels
 from deerflow.config.extensions_config import ExtensionsConfig, read_raw_extensions_config
 from deerflow.config.model_provider_catalog import load_providers
 from deerflow.config.search_catalog import load_searches
 from deerflow.config.sign_in_service import SignInServiceSettings, missing_for_chat_app, return_address
 from deerflow.mcp.service_catalog import ServiceEntry, configured_service_catalog
-from deerflow.mcp.service_connections import app_reason, private_reason
+from deerflow.mcp.service_connections import app_reason, choice_problem, private_reason
 from deerflow.mcp.service_host_binding import client_hosts, connection_hosts, hosts_changed
 from deerflow.mcp.service_pack import pack_summary
 from deerflow.mcp.theme_pack import load_themes
 from deerflow.persistence.agents.sql import get_sync_sessionmaker
 from deerflow.persistence.json_compat import dumps_json_safe
-from deerflow.persistence.service_connections.model import ConnectionClientRow, ConnectionServiceRow, ProviderAppRow, ServiceConnectionRow
+from deerflow.persistence.service_connections.model import WITH, WITHOUT, ConnectionClientRow, ConnectionServiceRow, ProviderAppRow, ServiceConnectionRow
 from deerflow.persistence.service_connections.sql import REMOVED_CLIENT_SECONDS, ServiceConnectionRepository
 from deerflow.persistence.user.model import UserPreferenceRow
 from deerflow.utils.time import coerce_iso
@@ -284,6 +285,8 @@ class ConnectionService:
             state = "no-longer-offered"
         elif not switch or not switch.enabled:
             state = "switched-off"
+        elif row.scope == "company" and (problem := choice_problem(row.choice, service)):
+            state, reason = "no-longer-offered", problem
         elif lost := self._app_reason(service, row.client_origin, snap) or private_reason(row, snap.private_accounts.get(service.client_key, {}).get("allowed")):
             # Worked out here and never stored, so that nothing needs a repair when it can be used again.
             state, reason = lost, "client-replaced" if lost == "needs-reconnect" else lost
@@ -348,8 +351,10 @@ class ConnectionService:
     def _connection_view(self, row, snap, administrator):
         is_company = row.scope == "company"
         state, reason = self._state(row, snap)
+        # Everybody may know what the company's account may be used for. One that nobody can read is not shown.
+        chosen = {"choice": row.choice if row.choice in (WITH, WITHOUT) else None} if is_company and synth_start.SYNTH_START_READY else {}
         if is_company and not administrator:
-            return {"state": state} if state not in {"switched-off", "no-longer-offered"} else None
+            return {"state": state, **chosen} if state not in {"switched-off", "no-longer-offered"} else None
         entry = self._entry_of(row)
         service = self._offered.get(row.service_id)
         return {
@@ -364,6 +369,7 @@ class ConnectionService:
             "method": row.method,
             "can_cancel_at_service": bool(entry and entry.revocation_endpoint and not hosts_changed(row.issued_hosts, connection_hosts(entry))),
             "agent_count": self._agent_count(row) if is_company else None,
+            **chosen,
         }
 
     def _view(self, identifier, user_id, administrator, snap):
@@ -397,6 +403,9 @@ class ConnectionService:
             "personal": self._connection_view(personal, snap, administrator) if personal else None,
             "company": self._connection_view(company, snap, administrator) if company else None,
         }
+        if synth_start.SYNTH_START_READY:
+            # Also before anybody is connected: the question comes first.
+            view["choices"] = display.choices.model_dump(by_alias=True) if entry and entry.actions and display.choices else None
         if sign_in_state := self._sign_in_state(entry, snap):
             view["sign_in_state"] = sign_in_state
         if administrator:

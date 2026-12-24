@@ -91,6 +91,7 @@ def _seed(session, identifier, *, service="sample-mail", owner=None, secret=SECR
         connected_at=NOW,
         account_label="Private display name",
         scopes_granted=["read"],
+        choice="with" if owner is None else None,
         state="needs-reconnect" if reason else "connected",
         state_reason=reason,
         state_since=NOW,

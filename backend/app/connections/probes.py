@@ -8,7 +8,7 @@ from sqlalchemy import select
 from app.connections.authority import lock_company_administrator
 from app.connections.store import ConnectionRefusal, unavailable
 from app.gateway.persistent_writes import run_drained_write
-from deerflow.mcp.service_connections import ServiceConnectionUnavailable, probe_connection, probe_service_key
+from deerflow.mcp.service_connections import ServiceConnectionUnavailable, first_choice, probe_connection, probe_service_key
 from deerflow.mcp.service_host_binding import connection_hosts
 from deerflow.persistence.service_connections.model import ConnectionServiceRow, ServiceConnectionRow
 from deerflow.persistence.service_connections.sql import ServiceConnectionRepository
@@ -71,6 +71,7 @@ def _save_key(service, service_id, actor, values):
             account_label=None,
             scopes_granted=[],
             access_expires_at=None,
+            first_choice=first_choice(entry),
             wrap_for_id=lambda row_id: (service.store.cipher.wrap(f"service-connection:{row_id}:key", json.dumps(values, ensure_ascii=False)), None),
         )
     return service.service_view(service_id, actor, True)["company"]

@@ -9,12 +9,12 @@ from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
 from pydantic import AfterValidator, AwareDatetime, Field, model_validator
-from starlette.routing import Match
 
 from app.gateway.agent_discovery import view, views
 from app.gateway.agent_sharing import stop_work_of
 from app.gateway.auth.people import UserIdentifier
 from app.gateway.authz import require_permission
+from app.gateway.once_open import OnceOpen
 from app.gateway.refusals import SynthUnavailable, unavailable_response
 from app.gateway.routers.spaces import StrictRequest, _actor, _http_error
 from deerflow.agent_instances import agent_access
@@ -23,7 +23,6 @@ from deerflow.agent_instances.contract import AgentConflict, AgentDenied, Refusa
 from deerflow.agent_instances.service import AgentInstances
 from deerflow.agent_instances.sharing import change_many, change_person, people_of
 from deerflow.agents.memory.manager import MemoryConflictError, MemoryCorruptionError, _get_host_memory_manager
-from deerflow.config import synth_start
 from deerflow.config.agents_api_config import get_agents_api_config
 from deerflow.spaces.contract import PrincipalRef, SpaceConflict, SpaceDenied
 from deerflow.spaces.filesystem import FilesystemUnavailable
@@ -317,8 +316,9 @@ async def instance_connections(instance_id: str, request: Request):
     return {"connections": rows}
 
 
-async def _change_instance_connection(request, instance_id, connection_id, *, give):
-    from deerflow.agent_instances.connections import change_grant
+async def _change_instance_connection(request, instance_id, connection_id, *, give=True, choose=None):
+    """``choose``: only what the synth may do with a connection that is switched on for it."""
+    from deerflow.agent_instances.connections import change_grant, choose_for_grant
     from deerflow.agent_instances.owner_gate import require_owner
     from deerflow.config.app_config import agent_connections_enabled
 
@@ -327,10 +327,13 @@ async def _change_instance_connection(request, instance_id, connection_id, *, gi
     async with service._sf() as session, session.begin():
         await service._reserve_writer(session)
         await service._human(actor, session=session)
-        await require_owner(session, instance_id, actor.subject_id, directory=service.directory)
+        synth = await require_owner(session, instance_id, actor.subject_id, directory=service.directory)
         if not await run_file_io(agent_connections_enabled):
             raise AgentConflict("Connections for synths are switched off for this installation.", reason="not-available")
-        await await_drained(run_file_io(change_grant, instance_id, connection_id, actor.subject_id, give=give))
+        if choose:
+            await await_drained(run_file_io(choose_for_grant, instance_id, connection_id, choose, synth_name=synth.name))
+        else:
+            await await_drained(run_file_io(change_grant, instance_id, connection_id, actor.subject_id, give=give))
     return Response(status_code=204)
 
 
@@ -380,11 +383,8 @@ class ConnectionChoice(StrictRequest):
     choice: Literal["with", "without"]
 
 
-class _RouteOnceOpen(InstanceRoute):
-    """A route that is as unknown as any other address while ``synth_start`` is closed. The API description leaves it out."""
-
-    def matches(self, scope):
-        return super().matches(scope) if synth_start.SYNTH_START_READY else (Match.NONE, {})
+class _RouteOnceOpen(OnceOpen, InstanceRoute):
+    pass
 
 
 @require_permission("agents", "write")
@@ -396,7 +396,13 @@ async def choose_for_my_connection(instance_id: str, service_id: str, body: Conn
     return Response(status_code=204)
 
 
-router.add_api_route("/{instance_id}/my-connections/{service_id}/choice", choose_for_my_connection, methods=["PUT"], status_code=204, include_in_schema=False, route_class_override=_RouteOnceOpen)
+@require_permission("agents", "write")
+async def choose_for_instance_connection(instance_id: str, connection_id: str, body: ConnectionChoice, request: Request):
+    return await _change_instance_connection(request, instance_id, connection_id, choose=body.choice)
+
+
+for path, choose in (("/{instance_id}/my-connections/{service_id}/choice", choose_for_my_connection), ("/{instance_id}/connections/{connection_id}/choice", choose_for_instance_connection)):
+    router.add_api_route(path, choose, methods=["PUT"], status_code=204, include_in_schema=False, route_class_override=_RouteOnceOpen)
 
 
 @router.get("/{instance_id}/sharing")

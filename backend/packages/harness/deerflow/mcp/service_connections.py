@@ -17,7 +17,7 @@ from pydantic import PrivateAttr
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
-from deerflow.agent_instances.contract import KEPT_REASONS
+from deerflow.agent_instances.contract import CHOICE_PROBLEMS, KEPT_REASONS
 from deerflow.config.auth_config import LOCAL_ACCOUNT_ISSUER
 from deerflow.config.extensions_config import ExtensionsConfig, McpServerConfig
 from deerflow.mcp.headers import apply_header_overrides, illegal_header_value_reason
@@ -153,6 +153,8 @@ class StoredConnectionDefinition(McpServerConfig):
     _generation: int = PrivateAttr(default=-1)
     _shared_synth: bool = PrivateAttr(default=False)
     _synth_id: str | None = PrivateAttr(default=None)
+    # The choice it was built with. For the company's, only this limit gets in and never whose it is, so that synths share a list of tools.
+    _choice: str | None = PrivateAttr(default=WITH)
 
     def bind(self, store):
         with _cache_lock:
@@ -280,6 +282,17 @@ def choice_problem(choice, service):
     return None if service.actions else "choice-without-lists"
 
 
+def strictest(*choices):
+    """What is left where several choices hold at once. One that nobody can read gives nothing."""
+    unreadable = [choice for choice in choices if choice not in (WITH, WITHOUT)]
+    return unreadable[0] if unreadable else WITHOUT if WITHOUT in choices else WITH
+
+
+def first_choice(service):
+    """What a new connection or switch begins with. Where the tools are not sorted everything is given, and stays so when they are sorted later."""
+    return WITHOUT if service.actions else WITH
+
+
 def offered_tools(service, scope, *, shared_synth=False):
     """The provider's own limit for this way to use the service; None is no limit."""
     if scope == "personal" and shared_synth and service.tools.shared_synth is not None:
@@ -333,9 +346,11 @@ def held_back(definition, names):
 
 
 def _build(store, db, row, *, shared_synth=False, choice=WITH):
-    """``choice`` is the one saved with a synth's switch; every other use of a connection has none."""
+    """``choice`` is the one saved with a synth's switch; every other use has none. The company's own always counts too."""
     from deerflow.agent_instances.connections import catalogue_binding_secret
 
+    if row.scope == "company":
+        choice = strictest(row.choice, choice)
     # What is said about the service itself holds for either app.
     service = store.catalog.entry(row.service_id, "own")
     entry = service and store.catalog.with_origin(service, row.client_origin)
@@ -372,6 +387,7 @@ def _build(store, db, row, *, shared_synth=False, choice=WITH):
     )
     definition.bind(store)
     definition._shared_synth = shared_synth
+    definition._choice = choice
     return definition
 
 
@@ -380,8 +396,21 @@ def _name(definition):
     return ("my_" if data["scope"] == "personal" else "") + data["service_id"]
 
 
-def stored_definitions(*, owner_user_id=None, company=True, shared_synth=False):
-    """Return company definitions and/or just this owner's definitions. Call in a worker thread."""
+def _tell_broken_choice(fault, row, whose, reason):
+    from deerflow.mcp.service_credentials import tell_operator
+
+    broken = reason in CHOICE_PROBLEMS
+    tell_operator(fault, broken, f"connections: {row.service_id} gives {whose} nothing ({reason})", f"connections: {row.service_id} works again for {whose} whose choice could not be applied", level=logging.WARNING)
+
+
+def stored_definitions(*, owner_user_id=None, company=True, shared_synth=False, synth_id=None, synth_choices=None):
+    """Return company definitions and/or just this owner's definitions. Call in a worker thread.
+
+    ``synth_choices`` is what the synth's owner chose, by the company
+    connection's binding. ``synth_id`` is only for the log.
+    """
+    from deerflow.agent_instances.connections import catalogue_binding
+
     store = get_connection_store()
     if store is None:
         return {}
@@ -393,14 +422,23 @@ def stored_definitions(*, owner_user_id=None, company=True, shared_synth=False):
     if not predicates:
         return {}
     with store.transaction() as db:
-        rows = db.scalars(select(ServiceConnectionRow).where(or_(*predicates)).order_by(ServiceConnectionRow.service_id))
-        definitions = (_build(store, db, row, shared_synth=shared_synth) for row in rows)
-        return {_name(item): item for item in definitions}
+        result = {}
+        for row in db.scalars(select(ServiceConnectionRow).where(or_(*predicates)).order_by(ServiceConnectionRow.service_id)):
+            chosen = (synth_choices or {}).get(catalogue_binding(row.id), WITH) if row.scope == "company" else WITH
+            definition = _build(store, db, row, shared_synth=shared_synth, choice=chosen)
+            if row.scope == "company":
+                reason = definition.service_connection["unusable"]
+                own = store.catalog.entry(row.service_id, "own")
+                companys = own and choice_problem(row.choice, own)
+                _tell_broken_choice(f"choice {row.id}", row, "the company", reason if companys else None)
+                if synth_id:
+                    _tell_broken_choice(f"choice {synth_id} {row.id}", row, "a synth", None if companys else reason)
+            result[_name(definition)] = definition
+        return result
 
 
 def granted_personal_connections(instance_id, requester_id):
     """The sender's own explicitly granted rows, including ones that are currently unusable."""
-    from deerflow.mcp.service_credentials import tell_operator
     from deerflow.persistence.agent_instances.model import AgentInstanceRow
     from deerflow.persistence.service_connections.model import SynthConnectionGrantRow
 
@@ -418,14 +456,7 @@ def granted_personal_connections(instance_id, requester_id):
         result = {}
         for row, sharing, choice in db.execute(stmt):
             definition = _build(store, db, row, shared_synth=sharing == "shared", choice=choice)
-            reason = definition.service_connection["unusable"]
-            tell_operator(
-                f"choice {instance_id} {row.id}",
-                choice != WITH and reason in ("choice-without-lists", "choice-unreadable"),
-                f"connections: {row.service_id} gives a synth nothing ({reason})",
-                f"connections: {row.service_id} works again for a synth whose choice could not be applied",
-                level=logging.WARNING,
-            )
+            _tell_broken_choice(f"choice {instance_id} {row.id}", row, "a synth", definition.service_connection["unusable"])
             definition._synth_id = instance_id
             result[_name(definition)] = definition
         return result
@@ -449,7 +480,8 @@ def check_synth_grant(db, row, instance_id, requester_id):
     return sharing, grant.choice
 
 
-def _current(row_id, *, shared_synth=False, synth_id=None, requester_id=None):
+def _current(row_id, *, shared_synth=False, synth_id=None, requester_id=None, choice=WITH):
+    """``choice`` limits the company's connection further, as for the synth a definition was built for."""
     store = get_connection_store()
     if store is None:
         raise ServiceConnectionUnavailable("removed")
@@ -457,7 +489,6 @@ def _current(row_id, *, shared_synth=False, synth_id=None, requester_id=None):
         row = db.get(ServiceConnectionRow, row_id)
         if row is None:
             raise ServiceConnectionUnavailable("removed")
-        choice = WITH
         if synth_id is not None:
             sharing, choice = check_synth_grant(db, row, synth_id, requester_id)
             shared_synth = sharing == "shared"
@@ -634,7 +665,9 @@ async def discover_service_connection(name, *, expected_definition, fresh=False)
     try:
         async with asyncio.timeout(DISCOVERY_SECONDS):
             data = expected_definition.service_connection
-            definition = await asyncio.to_thread(_current, data["connection_id"], shared_synth=expected_definition._shared_synth, synth_id=expected_definition._synth_id, requester_id=data["owner_user_id"])
+            definition = await asyncio.to_thread(
+                _current, data["connection_id"], shared_synth=expected_definition._shared_synth, synth_id=expected_definition._synth_id, requester_id=data["owner_user_id"], choice=expected_definition._choice
+            )
             if name != _name(definition) or definition != expected_definition:
                 return CompanyServerTools(reason="changed")
             if not definition.enabled:
@@ -654,7 +687,7 @@ async def discover_service_connection(name, *, expected_definition, fresh=False)
                 return await _list_tools(definition, headers)
 
             tools, names, _ = await authorized_operation(definition, discover, deadline=time.monotonic() + DISCOVERY_SECONDS)
-            latest = await asyncio.to_thread(_current, data["connection_id"], shared_synth=definition._shared_synth, synth_id=definition._synth_id, requester_id=data["owner_user_id"])
+            latest = await asyncio.to_thread(_current, data["connection_id"], shared_synth=definition._shared_synth, synth_id=definition._synth_id, requester_id=data["owner_user_id"], choice=definition._choice)
             if latest != definition:
                 return CompanyServerTools(reason="changed")
             result = CompanyServerTools(tools=tools, definition=definition, names=tuple(names))
@@ -715,7 +748,7 @@ async def probe_connection(row_id, *, verification=False):
             definition = await asyncio.to_thread(_current, row_id)
             unusable = definition.service_connection["unusable"]
             if unusable not in (None, "needs-reconnect"):
-                raise ServiceConnectionUnavailable(unusable)
+                raise ServiceConnectionUnavailable("no-longer-offered" if unusable in CHOICE_PROBLEMS else unusable)
             definition = definition.model_copy(update={"enabled": True})
             forms.forget({"url": definition.url})  # A check asks anew.
 
@@ -744,6 +777,8 @@ async def probe_connection(row_id, *, verification=False):
             problem = reason if reason in ("timeout", "not-mcp") else "unreachable"
     latest = await asyncio.to_thread(_current, row_id)
     current = latest.service_connection["unusable"]
+    if current in CHOICE_PROBLEMS:
+        current = "no-longer-offered"
     if current not in (None, "needs-reconnect", *KEPT_REASONS):
         raise ServiceConnectionUnavailable(current)
     result = dict(state=current or "connected", tool_count=len(names) if names is not None else None, problem=problem)
@@ -767,6 +802,9 @@ def _not_working(store, db, owner_user_id):
         service = store.catalog.entry(row.service_id, "own")
         if data["unusable"] == "app-unavailable":
             yield service.name, row.scope, row.state != "connected", None
+            continue
+        if data["unusable"] in CHOICE_PROBLEMS:
+            yield service.name, row.scope, False, None
             continue
         if data["unusable"] == "private-not-allowed":
             yield service.name, row.scope, False, ServiceConnectionUnavailable("private-not-allowed", guidance=_private(store, db, row, service, owner_user_id))

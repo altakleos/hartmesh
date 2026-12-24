@@ -51,8 +51,10 @@ class Refusal(Exception):
 WORKSPACE_OUTCOME_UNVERIFIED = "workspace-outcome-unverified"
 
 
+# Why a saved choice gives nothing: the service sorts no tools any more, or nobody can read it.
+CHOICE_PROBLEMS = frozenset({"choice-without-lists", "choice-unreadable"})
 # Why nothing uses a connection that is kept as it is. They are worked out when it is read: it needs no repair.
-KEPT_REASONS = frozenset({"app-unavailable", "private-not-allowed", "choice-without-lists", "choice-unreadable"})
+KEPT_REASONS = frozenset({"app-unavailable", "private-not-allowed", *CHOICE_PROBLEMS})
 
 
 class ExecutionUnavailable(Refusal):

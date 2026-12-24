@@ -1,7 +1,7 @@
 Decide new tables and columns in `app/gateway/account_data/register.py`.
 
-`0091_connection_choice`: switches in place get `with`; an empty choice gives nothing.
-Less than `with` blocks downgrade.
+`0091_connection_choice`, `0092_company_choice`: switches and company connections in
+place get `with`; an empty choice gives nothing. Less than `with` blocks downgrade.
 
 `0086_password_links` (not resets), `0083_held_while_off`: a row blocks downgrade.
 
