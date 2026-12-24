@@ -1,0 +1,422 @@
+import { mkdirSync } from "node:fs";
+
+import { expect, test, type Locator, type Page } from "@playwright/test";
+
+import type { NeededService } from "../../src/core/agent-instances/needed-services";
+import {
+  agent,
+  MOCK_THREAD_ID,
+  setupAgents,
+} from "../e2e-real-backend/utils/compose-agents";
+import { choiceWords } from "../fixtures/service-choice";
+
+import { atEverySize, settled, sideways } from "./utils/low-rows";
+import { expectPressableTarget } from "./utils/pressable-target";
+import { expectUncoveredFocus } from "./utils/uncovered-focus";
+
+/** The services a synth's job needs, on the card of its first conversation. */
+
+const SYNTH = agent().id;
+const PATH = `/workspace/chats/${MOCK_THREAD_ID}`;
+const NEED = {
+  service: "sample-shop",
+  with: {
+    en: "It can put the seeds you run short of into your basket.",
+    zh: "它可以把快用完的种子放进你的购物篮。",
+  },
+  without: {
+    en: "Without it, you get the order as a list to copy.",
+    zh: "没有它时，你会得到一份可复制的订单清单。",
+  },
+};
+const words = {
+  en: {
+    locale: "en-US",
+    connect: "Connect: Sample Shop",
+    question: "Connect Sample Shop",
+    next: "Continue to Sample Works",
+    cancel: "Cancel",
+    change: "Change what it may do: Sample Shop",
+    window: "Sample Shop for Gardener",
+    save: "Save",
+  },
+  zh: {
+    locale: "zh-CN",
+    connect: "连接：Sample Shop",
+    question: "连接 Sample Shop",
+    next: "前往 Sample Works",
+    cancel: "取消",
+    change: "更改它可以做什么：Sample Shop",
+    window: "Gardener 使用的 Sample Shop",
+    save: "保存",
+  },
+};
+type Copy = (typeof words)["en"];
+
+const shop = (changes: Partial<NeededService> = {}): NeededService => ({
+  service_id: "sample-shop",
+  name: "Sample Shop",
+  vendor: "Sample Works",
+  picture: null,
+  glyph: "cart",
+  state: "not-connected",
+  reason: null,
+  account_label: null,
+  choice: null,
+  choices: choiceWords,
+  limited: false,
+  limit_note: null,
+  provider_app: true,
+  ...changes,
+});
+const connected = { account_label: "toni@example.com" };
+
+async function arrange(
+  page: Page,
+  baseURL: string,
+  first: NeededService,
+  {
+    copy = words.en,
+    /** Something else is missing, so that the card is there in every state. */
+    more = false,
+    sharing = "private" as "private" | "shared",
+    returned = null as object | null,
+  } = {},
+) {
+  await page
+    .context()
+    .addCookies([{ name: "locale", value: copy.locale, url: baseURL }]);
+  const state = await setupAgents(page, {
+    instance: agent({
+      name: "Gardener",
+      sharing,
+      job: {
+        needs: more
+          ? [
+              { file: { en: "A seed list", zh: "种子清单" }, for: "message" },
+              NEED,
+            ]
+          : [NEED],
+        first: null,
+        conversation: MOCK_THREAD_ID,
+        given: {},
+        hidden: false,
+      },
+    }),
+  });
+  state.feature.synth_start = true;
+  const now = { row: first, refuse: false };
+  const writes: string[] = [];
+  await page.route("**/api/agent-instances/*/needed-services?**", (route) =>
+    route.fulfill({ json: { services: [now.row] } }),
+  );
+  await page.route("**/api/agent-instances/*/my-connections/**", (route) => {
+    const request = route.request();
+    const choice = request.url().endsWith("/choice");
+    writes.push(`${request.method()} ${request.postData() ?? ""}`.trim());
+    if (choice) now.row = { ...now.row, ...(request.postDataJSON() as object) };
+    else {
+      const on = request.method() === "PUT";
+      now.row = {
+        ...now.row,
+        state: on ? "in-use" : "not-in-use",
+        choice: on ? "without" : null,
+      };
+    }
+    return route.fulfill({ status: 204 });
+  });
+  await page.route("**/api/connections/sample-shop/sign-in", (route) => {
+    writes.push(route.request().postData() ?? "");
+    return now.refuse
+      ? route.fulfill({
+          status: 409,
+          json: { detail: "private diagnostic", reason: "sign-in-stopped" },
+        })
+      : route.fulfill({
+          json: { authorize_url: "https://sign-in.example.test/allow" },
+        });
+  });
+  // Nobody leaves this machine: the service's page is a word of the test's own.
+  await page.route("https://sign-in.example.test/**", (route) =>
+    route.fulfill({ contentType: "text/html", body: "<h1>Allow it?</h1>" }),
+  );
+  let told = false;
+  await page.route(/\/api\/connections(?:\?.*)?$/, (route) => {
+    const once = route.request().url().includes("returned=1") && !told;
+    if (once) told = true;
+    return route.fulfill({
+      json: {
+        services: [],
+        catalogue: "ready",
+        categories: [],
+        reason: null,
+        sign_in: true,
+        administrator: true,
+        return_address: null,
+        returned: once ? returned : null,
+      },
+    });
+  });
+  const open = (more = "") => page.goto(PATH + more);
+  return { now, writes, open };
+}
+
+const card = (page: Page) =>
+  page.getByRole("region", {
+    name: /this job needs|这项工作需要/,
+  });
+const wide = (page: Page) =>
+  page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+/** What a part holds that is wider than its place. */
+const cutOff = (part: Locator) =>
+  part.evaluate((element) =>
+    [
+      element,
+      ...element.querySelectorAll("li, form, fieldset, label, p, h2, button"),
+    ]
+      .filter((one) => one.scrollWidth > one.clientWidth + 1)
+      .map((one) => one.textContent),
+  );
+async function picture(page: Page, name: string) {
+  if (!process.env.PICTURES) return;
+  mkdirSync(process.env.PICTURES, { recursive: true });
+  await page.evaluate(() =>
+    document.documentElement.style.removeProperty("font-size"),
+  );
+  await page.waitForTimeout(500);
+  await page.screenshot({
+    path: `${process.env.PICTURES}/${name}-${page.viewportSize()!.width}.png`,
+  });
+}
+
+test("a person is asked first, and leaves for the service by keyboard @phone @workspace-smoke", async ({
+  page,
+  baseURL,
+}) => {
+  const { writes, open } = await arrange(page, baseURL!, shop());
+  await open();
+  const connect = page.getByRole("button", { name: words.en.connect });
+  await connect.press("Enter");
+  const window = page.getByRole("dialog", { name: words.en.question });
+  // Read out from the top, with the choice one step further.
+  await expect(window.getByRole("heading")).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(window).toHaveCount(0);
+  await expect(connect).toBeFocused();
+  expect(writes).toEqual([]);
+
+  await connect.press("Enter");
+  await window.getByRole("radio", { name: "Look only" }).focus();
+  await page.keyboard.press("ArrowDown");
+  await expect(
+    window.getByRole("radio", { name: "May also order" }),
+  ).toBeChecked();
+  await window.getByRole("button", { name: words.en.next }).press("Enter");
+  await expect(page.getByRole("heading", { name: "Allow it?" })).toBeVisible();
+  expect(writes.map((body) => JSON.parse(body) as object)).toEqual([
+    {
+      scope: "personal",
+      return_to: PATH,
+      choice: "with",
+      synth: SYNTH,
+    },
+  ]);
+});
+
+test("a refused sign-in is said in the window, which stays @phone", async ({
+  page,
+  baseURL,
+}) => {
+  const { now, open } = await arrange(page, baseURL!, shop());
+  now.refuse = true;
+  await open();
+  await page.getByRole("button", { name: words.en.connect }).click();
+  const window = page.getByRole("dialog", { name: words.en.question });
+  await window.getByRole("button", { name: words.en.next }).click();
+  await expect(window.getByRole("alert")).toContainText(
+    "Signing in to Sample Shop isn't available right now.",
+  );
+  await expect(window.getByRole("alert")).toBeInViewport();
+});
+
+test("the account is switched on, allowed more and switched off by keyboard @phone @workspace-smoke", async ({
+  page,
+  baseURL,
+}) => {
+  const { writes, open } = await arrange(
+    page,
+    baseURL!,
+    shop({ state: "not-in-use", ...connected }),
+  );
+  await open();
+  const control = page.getByRole("switch", {
+    name: "Let Gardener use your Sample Shop",
+  });
+  await expect(control).not.toBeChecked();
+  await control.press("Space");
+  await expect(control).toBeChecked();
+  await expect(control).toBeFocused();
+  await expect(card(page)).toContainText(
+    "Look only. It can put the seeds you run short of into your basket. It uses toni@example.com, and only when you send it a message.",
+  );
+  const link = page.getByRole("button", { name: words.en.change });
+  await link.press("Enter");
+  const window = page.getByRole("dialog", { name: words.en.window });
+  await expect(window.getByRole("radio", { name: "Look only" })).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await window.getByRole("button", { name: words.en.save }).press("Enter");
+  await expect(window).toHaveCount(0);
+  await expect(link).toBeFocused();
+  await expect(card(page)).toContainText("May also order.");
+  await control.press("Space");
+  await expect(control).not.toBeChecked();
+  await expect(link).toHaveCount(0);
+  expect(writes).toEqual(["PUT", 'PUT {"choice":"with"}', "DELETE"]);
+});
+
+test("what came of the sign-in is told on the card, and not again @phone", async ({
+  page,
+  baseURL,
+}) => {
+  const { open } = await arrange(
+    page,
+    baseURL!,
+    shop({ state: "in-use", choice: "without", ...connected }),
+    {
+      returned: {
+        service_id: "sample-shop",
+        scope: "personal",
+        outcome: "connected",
+        detail: null,
+        synth: { id: SYNTH, name: "Gardener" },
+        switched_on: true,
+      },
+    },
+  );
+  await open("?connection_return=1");
+  // Nothing is missing, and it is there all the same to say so.
+  await expect(
+    page.getByRole("region", { name: "It has what this job needs" }),
+  ).toBeVisible();
+  const line = card(page).getByRole("status");
+  await expect(line).toContainText(
+    "Sample Shop is connected as toni@example.com. Gardener can use it from your next message on.",
+  );
+  await picture(page, "returned");
+  await expect(page).not.toHaveURL(/connection_return/);
+  await page.reload();
+  await expect(page.locator("textarea[name='message']")).toBeVisible();
+  await expect(card(page)).toHaveCount(0);
+});
+
+test("setting up a service leads to the page of the services @phone", async ({
+  page,
+  baseURL,
+}) => {
+  const { open } = await arrange(page, baseURL!, shop({ state: "set-up" }));
+  await open();
+  await page.getByRole("button", { name: "Set up: Sample Shop" }).click();
+  await expect(page).toHaveURL(/settings=connections/);
+  await expect(page).toHaveURL(/connections_page=services/);
+  await expect(page.getByRole("dialog").first()).toBeVisible();
+});
+
+const rows: [string, Partial<NeededService>][] = [
+  ["in use", { state: "in-use", choice: "without", ...connected }],
+  ["off here", { state: "not-in-use", ...connected }],
+  [
+    "to reconnect",
+    { state: "needs-reconnect", reason: "client-replaced", ...connected },
+  ],
+  ["not connected", {}],
+  ["to set up", { state: "set-up" }],
+  ["to ask for", { state: "ask-administrator" }],
+  [
+    "unavailable",
+    { state: "unavailable", reason: "app-unavailable", ...connected },
+  ],
+];
+for (const [language, copy] of Object.entries(words) as [string, Copy][]) {
+  test(`each row holds at every size, ${language} @phone @workspace-smoke`, async ({
+    page,
+    baseURL,
+    isMobile,
+  }) => {
+    test.setTimeout(150_000);
+    const { now, open } = await arrange(page, baseURL!, shop(), {
+      copy,
+      more: true,
+      sharing: "shared",
+    });
+    for (const [name, changes] of rows) {
+      now.row = shop(changes);
+      await open();
+      await expect(card(page)).toBeVisible();
+      await atEverySize(page, async (small) => {
+        expect(await wide(page), name).toBeLessThanOrEqual(0);
+        expect(await cutOff(card(page)), name).toEqual([]);
+        // The bar beside the page may still be moving into its place.
+        await expect
+          .poll(() =>
+            card(page).evaluate((part) => {
+              const { left, right } = part.getBoundingClientRect();
+              return left >= 0 && right <= innerWidth;
+            }),
+          )
+          .toBe(true);
+        for (const control of await card(page)
+          .locator("button:not([data-slot=switch])")
+          .all()) {
+          const inText =
+            (await control.getAttribute("data-variant")) === "link";
+          await expectPressableTarget(
+            control,
+            small && isMobile && !inText ? 44 : 24,
+          );
+        }
+      });
+      await picture(page, `${name}-${language}`.replaceAll(" ", "-"));
+    }
+  });
+
+  test(`the question holds at every size, ${language} @phone @workspace-smoke`, async ({
+    page,
+    baseURL,
+    isMobile,
+  }) => {
+    test.setTimeout(90_000);
+    // Everything that can be said at once.
+    const { open } = await arrange(
+      page,
+      baseURL!,
+      shop({ state: "switched-off", limited: true }),
+      { copy, sharing: "shared" },
+    );
+    await open();
+    const connect = page.getByRole("button", { name: copy.connect });
+    const window = page.getByRole("dialog", { name: copy.question });
+    await expect(connect).toBeVisible();
+    await atEverySize(page, async (small) => {
+      // The conversation is laid out anew between a phone and a wider screen.
+      await expect(async () => {
+        if (!(await window.isVisible())) await connect.click({ timeout: 2000 });
+        await settled(window);
+        await expect(window).toBeVisible();
+      }).toPass();
+      expect(await wide(page)).toBeLessThanOrEqual(0);
+      expect(await sideways(window)).toBeLessThanOrEqual(1);
+      expect(await cutOff(window)).toEqual([]);
+      for (const name of [copy.cancel, copy.next])
+        await expectPressableTarget(
+          window.getByRole("button", { name, exact: true }),
+          small && isMobile ? 44 : 24,
+        );
+      for (const part of await window.locator("form p, form label").all()) {
+        await part.scrollIntoViewIfNeeded();
+        await expect(part).toBeInViewport();
+      }
+      await expectUncoveredFocus(window);
+    });
+    await picture(page, `question-${language}`);
+  });
+}

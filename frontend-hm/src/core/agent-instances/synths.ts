@@ -77,7 +77,8 @@ export interface SynthDetail extends SynthView {
 
 export type SynthNeed =
   | { file: Localized; for: "message" | "library" }
-  | { service: string }
+  /** The two sentences come with a job of the list; a described synth has none. */
+  | { service: string; with?: Localized; without?: Localized }
   | { time: string };
 
 /** Something a new synth may be made for, from this installation's list. */

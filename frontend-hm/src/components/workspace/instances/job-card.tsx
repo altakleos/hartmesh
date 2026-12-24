@@ -29,12 +29,14 @@ import { useI18n } from "@/core/i18n/hooks";
 
 import { AgentTransferRow } from "./agent-file-transfer";
 import { AgentFileRefusal } from "./file-refusal";
+import {
+  CONTROL,
+  ROW,
+  ServiceReturn,
+  ServiceRows,
+  useServiceNeeds,
+} from "./job-services";
 import { useSynthStartCopy } from "./use-synth-start-copy";
-
-/** A row's control stands under its words, and beside them where there is room. */
-const ROW =
-  "grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-2 py-3 sm:grid-cols-[auto_minmax(0,1fr)_auto]";
-const CONTROL = "col-start-2 justify-self-start sm:col-start-3";
 
 /** The names of the files the person has sent in this conversation. */
 function sentFiles(messages: readonly SentMessage[]) {
@@ -164,6 +166,11 @@ function Card({
   const language = locale === "zh-CN" ? "zh" : "en";
   const { attachments } = usePromptInputController();
   const files = job.needs.flatMap((need) => ("file" in need ? [need] : []));
+  // Read also while the card is not there: they decide whether it is.
+  const services = useServiceNeeds(
+    synth,
+    job.needs.flatMap((need) => ("service" in need ? [need] : [])),
+  );
   // Somebody may have removed a noted file under "Files" since: look for it.
   const { user } = useAuth();
   const kept = files.map((need, number) =>
@@ -238,16 +245,21 @@ function Card({
       ? { at: "attached" as const, name }
       : { at: "missing" as const };
   });
-  // A service or a time has no row yet, so nothing says that all is there.
-  // Until a noted file was looked for, nothing is concluded from it.
-  const looking = states.some((state) => state.at === "kept" && !state.known);
+  // A time has no row yet, so nothing says that all is there.
+  // Until a noted file or a service was looked for, nothing is concluded from it.
+  const looking =
+    services.state === "looking" ||
+    states.some((state) => state.at === "kept" && !state.known);
   const done =
     !looking &&
-    files.length === job.needs.length &&
+    services.state !== "missing" &&
+    !job.needs.some((need) => "time" in need) &&
     states.every((state) => state.at !== "missing");
   if (looking && missingIn.current !== threadId) return null;
-  if (!done) missingIn.current = threadId;
-  if (!files.length || (done && missingIn.current !== threadId)) return null;
+  // Somebody back from a sign-in finds the card, also when nothing is missing now.
+  if (!done || services.returned) missingIn.current = threadId;
+  const empty = !files.length && services.state === "none";
+  if (empty || (done && missingIn.current !== threadId)) return null;
 
   return (
     <section
@@ -256,7 +268,7 @@ function Card({
       className="bg-card w-full rounded-[var(--card-radius)] border p-3 text-sm"
     >
       <h3 className="font-bold">{done ? copy.has : copy.needs}</h3>
-      <ul className="divide-y">
+      <ul className="@container divide-y">
         {files.map((need, number) => {
           const state = states[number]!;
           const title = need.file[language];
@@ -318,7 +330,9 @@ function Card({
             </li>
           );
         })}
+        <ServiceRows services={services} />
       </ul>
+      <ServiceReturn services={services} />
       {(failed || uploads.failed) && (
         <p role="alert" className="text-destructive mb-2">
           {copy.failed}

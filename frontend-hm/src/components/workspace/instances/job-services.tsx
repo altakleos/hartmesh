@@ -142,9 +142,14 @@ export function useServiceNeeds(synth: Synth, needs: readonly ServiceNeed[]) {
 }
 type ServiceNeeds = ReturnType<typeof useServiceNeeds>;
 
-const ROW =
-  "grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-2 py-3 sm:grid-cols-[auto_minmax(0,1fr)_auto]";
-const CONTROL = "col-start-2 justify-self-start sm:col-start-3";
+/**
+ * A row's control stands under its words, and beside them where there is room.
+ * Large text on a narrow card gives it the whole width. The list measures.
+ */
+export const ROW =
+  "grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-2 py-3 @[26rem]:grid-cols-[auto_minmax(0,1fr)_auto]";
+export const CONTROL =
+  "col-span-full h-auto max-w-full justify-self-start whitespace-normal @max-[12rem]:px-3 @[12rem]:col-span-1 @[12rem]:col-start-2 @[26rem]:col-start-3";
 
 /** One item of the card's list for each service. */
 export function ServiceRows({ services }: { services: ServiceNeeds }) {
@@ -179,6 +184,12 @@ export function ServiceReturn({ services }: { services: ServiceNeeds }) {
   const { returned, synth } = services;
   const words = useJobServicesCopy().back;
   const { copy, fmt } = useConnectionCopy(returned?.row.name);
+  // The words come into a place that is there already, or nobody hears them.
+  const [heard, setHeard] = useState(false);
+  useEffect(() => {
+    const later = setTimeout(() => setHeard(true), 100);
+    return () => clearTimeout(later);
+  }, []);
   let text = "";
   if (returned) {
     const { from, row } = returned;
@@ -196,7 +207,7 @@ export function ServiceReturn({ services }: { services: ServiceNeeds }) {
   }
   return (
     <div role="status">
-      {returned && (
+      {returned && heard && (
         <StatusBlock
           kind={returned.from.connected ? "kept" : "incomplete"}
           className="mb-2 p-3"
@@ -395,7 +406,7 @@ function ServiceRow({
         focused.current = null;
       }}
     >
-      <span className="self-start">
+      <span className="self-start *:size-8">
         <ServiceTile name={row.name} picture={row.picture} glyph={row.glyph} />
       </span>
       <div className="min-w-0 space-y-1 wrap-anywhere">
