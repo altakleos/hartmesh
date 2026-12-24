@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import inspect
 import logging
 import math
 import re
@@ -185,12 +184,12 @@ class TelegramChannel(Channel):
         # Tasks submitted from the main dispatcher loop back to PTB's loop.
         # Only the Telegram loop mutates this set.
         self._tg_bridge_tasks: set[asyncio.Task[Any]] = set()
-        # What was handed to PTB's loop and has no outcome yet, with its
-        # coroutines. A loop that has ended takes nothing more, and whoever
-        # ends it answers for the rest: nobody else can.
-        self._tg_handed: dict[Future[Any], tuple[Coroutine[Any, Any, Any], ...]] = {}
+        # What was handed to PTB's loop and has no outcome yet. From its cleanup
+        # on, a loop takes nothing more: the cleanup cancels what is there, and
+        # whoever ends the loop answers for what didn't end. Nobody else can.
+        self._tg_handed: set[Future[Any]] = set()
         self._tg_handed_lock = threading.Lock()
-        self._tg_ended_loop: asyncio.AbstractEventLoop | None = None
+        self._tg_closing_loop: asyncio.AbstractEventLoop | None = None
         self._allowed_users = _parse_allowed_users(config.get("allowed_users"))
         # chat_id -> last sent message_id for threaded replies
         self._last_bot_message: dict[str, int] = {}
@@ -334,6 +333,9 @@ class TelegramChannel(Channel):
         """Share one owner-loop cleanup across stop callers and startup failure."""
         with self._shutdown_resources_lock:
             if self._shutdown_resources_future is None:
+                # What was handed over before this starts before the cleanup, which can then cancel it.
+                with self._tg_handed_lock:
+                    self._tg_closing_loop = loop
                 self._shutdown_resources_future = asyncio.run_coroutine_threadsafe(self._shutdown_telegram_resources(), loop)
             return self._shutdown_resources_future
 
@@ -918,11 +920,11 @@ class TelegramChannel(Channel):
         tracked_coroutine = self._track_telegram_bridge_task(coroutine)
         try:
             with self._tg_handed_lock:
-                if self._tg_ended_loop is telegram_loop:
-                    raise RuntimeError("Telegram event loop is not running")
+                if self._tg_closing_loop is telegram_loop:
+                    raise RuntimeError("Telegram event loop is shutting down")
                 future = asyncio.run_coroutine_threadsafe(tracked_coroutine, telegram_loop)
-                self._tg_handed[future] = (tracked_coroutine, coroutine)
-            future.add_done_callback(lambda done: self._tg_handed.pop(done, None))
+                self._tg_handed.add(future)
+            future.add_done_callback(self._tg_handed.discard)
         except BaseException:
             # A concurrent shutdown can close the loop between the running
             # check and scheduling. Close the unscheduled coroutine explicitly.
@@ -935,18 +937,14 @@ class TelegramChannel(Channel):
             future.cancel()
             raise
 
-    def _end_telegram_intake(self, loop: asyncio.AbstractEventLoop) -> None:
-        """Take no more work for ``loop``, and fail what it can no longer finish.
+    def _fail_unfinished_telegram_work(self) -> None:
+        """Answer for the work that outlasted its cancellation.
 
         Runs on the polling thread, after the loop's last run and before its close.
         """
         with self._tg_handed_lock:
-            self._tg_ended_loop = loop
-            left = dict(self._tg_handed)
-        for future, coroutines in left.items():
-            for coroutine in coroutines:
-                if inspect.getcoroutinestate(coroutine) == inspect.CORO_CREATED:
-                    coroutine.close()
+            left = list(self._tg_handed)
+        for future in left:
             # Its caller may cancel it at the same moment.
             with contextlib.suppress(InvalidStateError):
                 future.set_exception(RuntimeError("Telegram event loop ended before the work was done"))
@@ -1164,7 +1162,7 @@ class TelegramChannel(Channel):
                 finally:
                     self._bootstrap_task = None
                     asyncio.set_event_loop(None)
-                    self._end_telegram_intake(loop)
+                    self._fail_unfinished_telegram_work()
                     loop.close()
 
     def _check_user(self, user_id: int) -> bool:
