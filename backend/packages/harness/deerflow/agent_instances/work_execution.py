@@ -101,9 +101,13 @@ class WorkExecution:
         return sources
 
     async def _locked(self, session, execution, work_id, *, extra_sources=()):
-        """Resource → thread → instance → Work; repeat the source snapshot under locks."""
+        """Resource → thread → instance → Work; repeat the source snapshot under locks.
+
+        Its person needs the synth here. Only ``reserve`` asks whether they read
+        the assignment: work that has begun goes on without that.
+        """
         await self.agents._reserve_writer(session)
-        initial = await self.work._row(session, execution.instance.id, work_id, reader=execution.requester)
+        initial = await self.work._row(session, execution.instance.id, work_id, reader=None)
         sources = await self._sources(session, initial)
         # Home belongs to the same ordered resource lock domain as source Spaces.
         # Include it without manufacturing a file locator.
@@ -113,7 +117,7 @@ class WorkExecution:
             await session.execute(select(SpaceRow).where(SpaceRow.id == space_id).with_for_update())
         thread = (await session.execute(select(ThreadMetaRow).where(ThreadMetaRow.thread_id == execution.thread_id).with_for_update())).scalar_one_or_none()
         parent, _ = await self.work._parent(session, execution.requester, execution.instance.id, lock=True)
-        row = await self.work._row(session, parent.id, work_id, reader=execution.requester, lock=True)
+        row = await self.work._row(session, parent.id, work_id, reader=None, lock=True)
         binding = await session.get(AgentConversationRow, execution.thread_id)
         bound = binding is not None and binding.instance_id == parent.id and (binding.kind != "assignment" or binding.work_id == work_id)
         if thread is None or thread.incarnation != execution.thread_incarnation or not bound:
@@ -171,6 +175,8 @@ class WorkExecution:
         async def perform():
             async with self._sf() as session, _activation_transaction(session, on_rollback):
                 parent, row = await self._locked(session, execution, work_id)
+                if not await task_access.may_read(session, row.id, execution.requester.subject_id):
+                    raise AgentDenied("Work is unavailable")
                 attempt = await session.scalar(select(AgentWorkAttemptRow).where(AgentWorkAttemptRow.work_id == row.id, AgentWorkAttemptRow.activation_id == request.operation_id))
                 if attempt is not None:
                     if attempt.requester_id != execution.requester.subject_id or attempt.request != request.model_dump(mode="json"):
@@ -459,7 +465,7 @@ class WorkExecution:
 
     async def _told(self, session, execution, parent, snapshot):
         """The Work as the synth reads it; an empty finish line is not mentioned."""
-        shown = await self.work._project(session, execution.requester, parent, snapshot)
+        shown = await self.work._project(session, execution.requester, parent, snapshot, at_work=snapshot["id"])
         return {key: value for key, value in shown.items() if key != "success_criteria" or value}
 
     async def context(self, execution, scope, *, response_offset=0):
@@ -508,7 +514,7 @@ class WorkExecution:
                 elif request.action == "outcome":
                     if row.status != "open":
                         raise AgentConflict("Resolve the current blocker before reporting completion")
-                    await self.work._admit_sources(session, execution.requester, parent, request.sources)
+                    await self.work._admit_sources(session, execution.requester, parent, request.sources, at_work=row.id)
                     attempt.candidate = {
                         "id": uuid4().hex,
                         "attempt_id": attempt.id,
@@ -518,7 +524,7 @@ class WorkExecution:
                         "sources": [s.model_dump() for s in request.sources],
                     }
                 elif request.action in {"request_input", "revise_input"}:
-                    await self.work._admit_sources(session, execution.requester, parent, request.sources)
+                    await self.work._admit_sources(session, execution.requester, parent, request.sources, at_work=row.id)
                     if request.action == "revise_input":
                         await self._assess(session, parent, row, request, revise=True)
                     await self._request(session, parent, row, request, creator=parent.principal_id)
@@ -737,7 +743,7 @@ class WorkExecution:
                             if sources != list(row.sources) + (row.blocker or {}).get("sources", []) + await HumanInput.decision_sources(session, row) + (attempt.candidate or {}).get("sources", []):
                                 raise AgentConflict("Work sources changed")
                             await self._admit(session, execution, parent, row)
-                            await self.work._admit_sources(session, execution.requester, parent, [WorkSource.model_validate(s) for s in attempt.candidate.get("sources", [])])
+                            await self.work._admit_sources(session, execution.requester, parent, [WorkSource.model_validate(s) for s in attempt.candidate.get("sources", [])], at_work=row.id)
                         except (AgentDenied, AgentConflict) as error:
                             logger.info("agents: Work outcome stays a candidate attempt=%s reason=%s", attempt.id, type(error).__name__)
                             promote = False

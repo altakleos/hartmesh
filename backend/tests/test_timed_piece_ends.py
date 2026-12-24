@@ -5,14 +5,13 @@ as it does in the worker of a run: through ``WorkExecution``.
 """
 
 import asyncio
-from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 import yaml
-from _storage_spaces_test_support import ALICE, operation
+from _storage_spaces_test_support import ALICE, BOB, operation
 from pydantic import ValidationError
 from test_agent_instances import instances as instances
 from test_agent_work_records import command
@@ -28,6 +27,7 @@ from app.telegram_bots.authority import internal_request
 from deerflow.agent_instances import timed_tasks
 from deerflow.agent_instances.contract import ResidentBusy, ResidentFilesFull
 from deerflow.agent_instances.conversations import AgentConversations
+from deerflow.agent_instances.ownership import hand_over
 from deerflow.agent_instances.timed_pieces import TimedPieces
 from deerflow.agent_instances.work_execution import WorkExecution
 from deerflow.agent_instances.work_execution_contract import ActivateWork, ReportWork
@@ -53,8 +53,7 @@ class Work:
         self.company, self.scope, self.thread_id = company, scope, thread_id
 
     async def execution(self):
-        admitted = await AgentConversations(self.company.service.agents).execution(actor=ALICE, thread_id=self.thread_id)
-        return replace(admitted, work=self.scope)
+        return await AgentConversations(self.company.service.agents).execution(actor=ALICE, thread_id=self.thread_id, work=self.scope)
 
     async def now(self):
         return await self.company.service.work.get(actor=ALICE, instance_id=self.company.instance.id, work_id=self.scope.work_id)
@@ -64,7 +63,7 @@ class Work:
         (attempt,) = await self.company.rows(AgentWorkAttemptRow, AgentWorkAttemptRow.id == self.scope.attempt_id)
         run = SimpleNamespace(**vars(run_record(execution, self.scope, status="running")) | {"run_id": attempt.run_id})
         await self.scope.bind(execution, run, execution.thread_incarnation)
-        current = await self.now()
+        current = (await self.scope.context(execution))["work"]
         await self.scope.report(execution, ReportWork(operation_id=operation(), expected_revision=current["revision"], **report))
 
     async def order(self, action, **fields):
@@ -245,6 +244,20 @@ async def test_a_result_that_waits_for_review_is_a_result(company, works):
     assert (await works[0].now())["status"] == "submitted"
     await company.poll()
     assert await ended(company, "once") == ("success", "result")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("opened", [False, True])
+async def test_work_goes_on_when_the_synth_is_handed_over(company, works, opened):
+    """It was started for the owner before, who may still use the synth but reads the task no more if it is closed."""
+    await company.give(details={"open_to_everyone": opened})
+    await company.poll()
+    await hand_over(company.service.agents, actor=ALICE, instance_id=company.instance.id, operation_id=operation(), owner_id="bob")
+    await _result(works[0])
+    await company.poll()
+    assert await ended(company) == ("success", "result")
+    record = await company.service.work.get(actor=BOB, instance_id=company.instance.id, work_id=works[0].scope.work_id)
+    assert (record["status"], record["outcome"]["statement"]) == ("completed", RESULT["statement"])
 
 
 @pytest.mark.asyncio

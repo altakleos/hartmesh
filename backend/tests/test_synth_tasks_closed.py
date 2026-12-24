@@ -35,7 +35,8 @@ ACTS = {"/api/synth-tasks", "/api/synth-tasks/{task_id}", *(f"/api/synth-tasks/{
 ATTENTION = {"/api/attention", "/api/synth-tasks/{task_id}/opened", "OpenedTask"}
 READS = {"/api/synth-tasks/{task_id}/earlier", "/api/tasks/scheduled", "/api/agent-instances/{instance_id}/tasks"}
 STARTS = {"/api/agent-instances/{instance_id}/work/start", "MakeAndStart"}
-ADDED_NAMES = {"synth_tasks", "done_when", "MakeTask", "ChangeTask", "TaskAct", "Times"} | ACTS | READS | ATTENTION | STARTS
+SWITCH = {"/api/agent-instances/{instance_id}/work/{work_id}/open-to-everyone", "/api/synth-tasks/{task_id}/open-to-everyone", "TurnSwitch", "open_to_everyone"}
+ADDED_NAMES = {"synth_tasks", "done_when", "MakeTask", "ChangeTask", "TaskAct", "Times"} | ACTS | READS | ATTENTION | STARTS | SWITCH
 
 
 def _as_recorded(answers, name):

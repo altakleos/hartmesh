@@ -42,6 +42,14 @@ def test_whoever_uses_a_step_is_listed_too():
     assert {helper: more for helper, more in unlisted.items() if more} == {}
 
 
+def test_whoever_calls_what_reads_a_conversation_is_listed_too():
+    # A method's name says too little here: many things are called ``get``. A route may call it once it has opened the conversation.
+    found = functions()
+    helpers = [helper for helper in GROUPS["conversation"] if "." not in helper.rpartition("::")[2]]
+    unlisted = {helper: sorted(where for where in users(found, helper) - KNOWN if not found[where].door) for helper in helpers}
+    assert {helper: more for helper, more in unlisted.items() if more} == {}
+
+
 def test_whoever_reads_for_a_person_asks_the_rule():
     listed, due = set(GROUPS["asks"]), set(GROUPS["due"])
     assert listed - asking(functions(), listed) == set()
@@ -57,6 +65,16 @@ NEW = {
     "a conversation's title": "def title(session, thread_id):\n    return session.get(ThreadMetaRow, thread_id)\n",
     "a task's folder": "async def files(request, work_id):\n    return await open_area(request, areas.ASSIGNMENT, work_id)\n",
     "the synth's people alone": "async def page(session, synth, person):\n    return await agent_access.access(session, synth, person)\n",
+    "a file's own path": "async def file(home, work_id):\n    return await home.read(f'assignments/{work_id}/result.md')\n",
+    "a run by its id": "async def said(request, run_id):\n    return await get_run_store(request).get(run_id, user_id=None)\n",
+    "a run's events by its id": "async def said(app, thread_id):\n    return await app.state.run_event_store.list_messages(thread_id, user_id=None)\n",
+    "a batch by its id": "async def batch(request, batch_id):\n    return await request.app.state.subagent_batch_repo.get(batch_id)\n",
+    "a conversation by its id": "async def title(request, thread_id):\n    return (await get_thread_store(request).get(thread_id, user_id=None))['display_name']\n",
+    "a set time by its id": "async def title(app, task_id):\n    return (await app.state.scheduled_task_repo.get_internal(task_id))['title']\n",
+    "a conversation's state": "async def state(app, thread_id):\n    return await app.state.checkpointer.aget({'configurable': {'thread_id': thread_id}})\n",
+    "a store under another name": "async def said(kept, thread_id, run_id):\n    return await kept.list_messages_by_run(thread_id, run_id)\n",
+    "a store handed to a class": "class Notice:\n    def __init__(self, app):\n        self.runs = app.state.run_store\n",
+    "a route that asks for no conversation": "@require_permission('threads', 'read')\nasync def said(request, run_id):\n    return await get_run_store(request).get(run_id, user_id=None)\n",
 }
 
 
@@ -66,6 +84,12 @@ def test_a_new_function_is_noticed(way):
     (where,) = ways(found)
     assert where not in KNOWN
     assert asking(found, {where}) == set()
+
+
+def test_a_route_that_opens_its_conversation_first_may_use_the_stores_but_no_table():
+    route = "@require_permission('threads', 'read', owner_check=True)\nasync def said(request, thread_id):\n    return "
+    assert ways(read(route + "await get_run_store(request).list_by_thread(thread_id)\n", "app/new.py")) == set()
+    assert ways(read(route + "select(AgentWorkRow)\n", "app/new.py")) == {"app/new.py::said"}
 
 
 def test_a_new_function_that_asks_only_a_helper_of_the_synth_is_no_better():

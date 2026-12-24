@@ -315,6 +315,18 @@ class AgentConversations:
         found = select(AgentConversationRow.thread_id).join(AgentInstanceRow, AgentInstanceRow.id == AgentConversationRow.instance_id).where(AgentConversationRow.thread_id == thread_id, self._read_rule(user_id))
         return await session.scalar(found) is not None
 
+    async def _may_go_on(self, session, thread_id, user_id, work):
+        """Whether a run in this conversation is still its person's.
+
+        The read rule decides that, except for an attempt at the assignment the
+        conversation belongs to: whoever started it needs only the synth, for it
+        goes on when they no longer read the assignment. ``work`` is that attempt.
+        """
+        binding = await session.get(AgentConversationRow, thread_id) if work is not None else None
+        if binding is not None and binding.work_id == work.work_id:
+            return await agent_access.access(session, binding.instance_id, user_id) is not None
+        return await self._reads(session, thread_id, user_id)
+
     async def assignment(self, *, actor, instance_id, work_id):
         """The one conversation of an assignment. Whoever first starts work on it starts it.
 
@@ -391,11 +403,15 @@ class AgentConversations:
                 if attempt == 2:
                     raise AgentConflict("Conversation identity was claimed concurrently") from exc
 
-    async def execution(self, *, actor, thread_id, require_ready=False):
+    async def execution(self, *, actor, thread_id, require_ready=False, work=None):
+        """What a run in this conversation may do for ``actor``. ``work`` is the attempt it runs for, already reserved."""
         instance_id = await self.binding(thread_id)
-        if instance_id is None or not await self.allowed(actor=actor, thread_id=thread_id):
+        if instance_id is None or self.instances is None:
             raise AgentDenied("Agent conversation is unavailable")
         view = await self.instances.get(actor=actor, instance_id=instance_id)
+        async with self._sf() as session:
+            if not await self._may_go_on(session, thread_id, actor.subject_id, work):
+                raise AgentDenied("Agent conversation is unavailable")
         if view.status != "active":
             raise AgentDenied("Agent instance is not active")
         if require_ready and self.instances.execution_probe is not None:
@@ -415,7 +431,7 @@ class AgentConversations:
                 raise AgentDenied("Agent conversation is unavailable")
             # A person who left keeps their row, so what they wrote keeps its name.
             people = await session.scalar(select(func.count()).select_from(AgentConversationParticipantRow).where(AgentConversationParticipantRow.thread_id == thread_id))
-            execution = AgentExecution(view, actor, definition, home.generation, self, thread_id, thread.incarnation, asyncio.get_running_loop(), participants=int(people or 0))
+            execution = AgentExecution(view, actor, definition, home.generation, self, thread_id, thread.incarnation, asyncio.get_running_loop(), work=work, participants=int(people or 0))
         from deerflow.agent_instances.runtime import admit_storage
 
         await admit_storage(self.instances, view, lambda: self.context_admission(execution))
@@ -451,7 +467,9 @@ class AgentConversations:
             if thread is None or thread.incarnation != execution.thread_incarnation or binding is None or binding.instance_id != execution.instance.id:
                 raise AgentDenied("Agent conversation authority changed")
         current = await self.instances.get(actor=execution.requester, instance_id=execution.instance.id)
-        if not await self.allowed(actor=execution.requester, thread_id=execution.thread_id):
+        async with self._sf() as session:
+            goes_on = await self._may_go_on(session, execution.thread_id, execution.requester.subject_id, execution.work)
+        if not goes_on:
             # They have access and the conversation exists, so they are out of it. In an assignment's nobody is.
             raise LeftConversation() if current.status in READABLE and binding.kind != "assignment" else AgentDenied("Agent conversation audience changed")
         if current.status != "active" or current.generation != execution.instance.generation or current.definition_revision != execution.definition.revision:
@@ -491,7 +509,7 @@ class AgentConversations:
         ):
             raise AgentDenied("Agent context authority changed")
         await self.instances._human(execution.requester, session=session)
-        if not await self._reads(session, execution.thread_id, execution.requester.subject_id):
+        if not await self._may_go_on(session, execution.thread_id, execution.requester.subject_id, execution.work):
             held = await agent_access.access(session, identity.id, execution.requester.subject_id)
             raise LeftConversation() if held is not None and binding.kind != "assignment" else AgentDenied("Agent context access changed")
 
@@ -553,7 +571,7 @@ class AgentConversations:
                 parent.status != "active"
                 or parent.generation != execution.instance.generation
                 or parent.definition_revision != execution.definition.revision
-                or not await self._reads(session, execution.thread_id, execution.requester.subject_id)
+                or not await self._may_go_on(session, execution.thread_id, execution.requester.subject_id, execution.work)
             ):
                 raise AgentDenied("Agent execution bookkeeping authority changed")
             if status is not None:

@@ -88,11 +88,17 @@ async def test_after_the_access_is_taken_the_giver_cannot_turn_it(company, given
     assert (await turn(work_id, True)).status_code == 404
 
 
-async def test_only_a_plain_yes_or_no_is_taken(given, turn):
-    work_id = await given()
-    for wrong in ("true", 1, None):
+async def test_only_a_plain_yes_or_no_is_taken(company, given, make, turn, ask):
+    work_id, path = await given(), f"{TASKS}/{(await make()).json()['id']}/open-to-everyone"
+    for wrong in ("true", "true\x00", 1, None):
         assert (await turn(work_id, wrong)).status_code == 422
-    assert (await turn(work_id, True, objective="Other")).status_code == 422
+        assert (await ask("PUT", path, open=wrong)).status_code == 422
+    for more in ({"objective": "Other"}, {"objective": "Oth\x00er"}):
+        assert (await turn(work_id, True, **more)).status_code == 422
+        assert (await ask("PUT", path, open=True, **more)).status_code == 422
+    (row,) = await company.rows(AgentWorkRow, AgentWorkRow.id == work_id)
+    (details,) = await company.rows(ScheduledTaskDetailsRow)
+    assert (row.open_to_everyone, details.open_to_everyone) == (False, False)
 
 
 async def test_a_private_synths_task_has_no_switch(company, given, turn, ask):

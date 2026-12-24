@@ -474,7 +474,6 @@ async def _found(case, given, person):
             found.add(template)
     for method, template in FINDS:
         answer = await case.ask(person, method, template, given)
-        print("COPY", template, answer.status_code, answer.text[:300])
         # The question holds the word itself. No personal files are set up here, so whoever may copy hears that.
         if (answer.status_code == 503) if template == COPY else (answer.status_code == 200 and given.values["thread_id"] in answer.text):
             found.add(template)

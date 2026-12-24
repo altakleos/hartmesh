@@ -561,8 +561,8 @@ async def test_the_table_has_every_route_that_cleans_text(installation):
     cleaning = [route for route in routes(installation.app.routes) if any(hasattr(part.call, "free_fields") for part in route.dependant.dependencies)]
     assert cleaning
     missing = [(route.path, route.methods) for route in cleaning if route.body_field and not any(method in route.methods and route.path_regex.match(path) for method, path in sent)]
-    # Their bodies have no text, or an ID alone.
-    assert sorted(path.rsplit("/", 1)[-1] for path, _methods in missing) == ["leave", "memory", "opened", "pause", "read", "resume", "run", "withdraw"]
+    # Their bodies have no text, or an ID alone. A task's switch takes yes or no: test_task_switch.py sends it a text.
+    assert sorted(path.rsplit("/", 1)[-1] for path, _methods in missing) == ["leave", "memory", "open-to-everyone", "open-to-everyone", "opened", "pause", "read", "resume", "run", "withdraw"]
 
 
 async def test_a_type_written_in_capitals_is_json_too(person):

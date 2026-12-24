@@ -104,17 +104,23 @@ class AgentWork:
         except ValueError:
             return False
 
-    async def _redact(self, session, actor, parent, value):
+    @staticmethod
+    def _is_its_own(parent, space_id, path, work_id):
+        """Whether a file lies in the folder of this assignment, which the synth works on now."""
+        return work_id is not None and space_id == parent.home_id and path.startswith(f"assignments/{work_id}/")
+
+    async def _redact(self, session, actor, parent, value, *, at_work=None):
+        """What ``actor`` may know of stored files. ``at_work`` is the assignment whose run is told: its own files are never hidden from it."""
         if isinstance(value, list):
-            return [await self._redact(session, actor, parent, item) for item in value]
+            return [await self._redact(session, actor, parent, item, at_work=at_work) for item in value]
         if isinstance(value, dict):
             if value.get("kind") == "space_file":
                 if value.get("space_id") != parent.home_id and not work_files.in_company_shared(await work_files.company_shared_space(session), value.get("space_id"), value.get("path", "")):
                     return {"kind": "unavailable", "current_contents": "not_checked"}
-                if not await self._can_read_source(session, actor, value):
+                if not self._is_its_own(parent, value.get("space_id"), value.get("path", ""), at_work) and not await self._can_read_source(session, actor, value):
                     return {"kind": "unavailable", "current_contents": "not_checked"}
                 return {**value, "current_contents": "not_checked"}
-            return {key: await self._redact(session, actor, parent, item) for key, item in value.items()}
+            return {key: await self._redact(session, actor, parent, item, at_work=at_work) for key, item in value.items()}
         return value
 
     async def _validate_snapshot(self, session, snapshot):
@@ -149,9 +155,9 @@ class AgentWork:
         latest = select(other.id).where(other.work_id == AgentWorkRow.id).order_by(other.created_at.desc(), other.id.desc()).limit(1).scalar_subquery()
         return query.add_columns(AgentWorkAttemptRow).outerjoin(AgentWorkAttemptRow, AgentWorkAttemptRow.id == latest)
 
-    async def _project(self, session, actor, parent, snapshot, *, current_attempt=True, execution_state=None, attempt=_UNREAD):
+    async def _project(self, session, actor, parent, snapshot, *, current_attempt=True, execution_state=None, attempt=_UNREAD, at_work=None):
         await self._validate_snapshot(session, snapshot)
-        value = await self._redact(session, actor, parent, snapshot)
+        value = await self._redact(session, actor, parent, snapshot, at_work=at_work)
         if attempt is _UNREAD:
             attempt = None
             if current_attempt:
@@ -191,7 +197,7 @@ class AgentWork:
                 # An attempt made before assignments had their own conversation kept the one it was asked for here.
                 "activation_request": attempt.request if readable or not isinstance(attempt.request, dict) else {key: item for key, item in attempt.request.items() if key != "thread_id"},
                 "requester_id": attempt.requester_id,
-                "candidate": await self._redact(session, actor, parent, attempt.candidate),
+                "candidate": await self._redact(session, actor, parent, attempt.candidate, at_work=at_work),
                 "settled_at": _date(attempt.settled_at) if attempt.settled_at else None,
                 "workspace": "ready" if attempt.status in UNRESOLVED and attempt.workspace_ready_at is not None else "starting" if attempt.status in {"starting", "running"} else None,
                 "contained": {"reason": attempt.contained_reason, "at": _date(attempt.settled_at) if attempt.settled_at else None} if attempt.contained_reason is not None else None,
@@ -416,15 +422,16 @@ class AgentWork:
         for space_id in sorted({source.space_id for source in sources or []}):
             await session.execute(select(SpaceRow).where(SpaceRow.id == space_id).with_for_update())
 
-    async def _admit_sources(self, session, actor, parent, sources, *, held=()):
+    async def _admit_sources(self, session, actor, parent, sources, *, held=(), at_work=None):
         """Sources a person or the synth gives now: the library, an assignment of the synth that ``actor`` reads, or Company shared.
 
         ``held`` are the sources the assignment has already, which an edit keeps untested.
+        ``at_work`` is the assignment whose run gives them: it names its own files whoever reads it.
         """
         kept = {(source.get("space_id"), source.get("path")) for source in held}
         audience = None
         for source in sources or []:
-            if (source.space_id, source.path) in kept:
+            if (source.space_id, source.path) in kept or self._is_its_own(parent, source.space_id, source.path, at_work):
                 continue
             if source.space_id == parent.home_id:
                 if not await self._can_be_given(session, actor, parent, source.path):

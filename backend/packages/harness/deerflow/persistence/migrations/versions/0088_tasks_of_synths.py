@@ -134,7 +134,7 @@ def downgrade() -> None:
     columns = {column["name"] for column in inspector.get_columns(WORK)} if inspector.has_table(WORK) else set()
     # Without a value a shared synth's assignment is closed, but for one made at a set time; of those there is none here.
     if "open_to_everyone" in columns and connection.scalar(sa.select(work.c.id).where(sa.or_(work.c.open_to_everyone.is_(False), sa.and_(work.c.open_to_everyone.is_(None), of_shared))).limit(1)):
-        raise RuntimeError("Cannot downgrade: an assignment is open only to the person who gave it, and the release before would show it to everyone who can use the synth. Restore the copy made before the upgrade.")
+        raise RuntimeError("Cannot downgrade: an assignment is open only to the person who gave it, and the release before would show it to all the synth's people. Restore the copy made before the upgrade.")
     for table in present:
         op.drop_table(table)
     # Rebuilding the table would cascade through what points at it.

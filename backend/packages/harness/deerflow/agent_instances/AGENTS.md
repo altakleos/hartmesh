@@ -11,7 +11,8 @@ person has no access to answer alike. `AgentConversations` (`clause`, `allowed`,
 in it (`agent_conversation_participants`, not left), or whoever reads the assignment
 when its kind is `assignment`. `task_access.py` alone decides who reads a task; ask
 it, never only `agent_access`, and list new readers in `tests/support/task_ways.txt`
-(`test_nobody_reads_anothers_task.py` asks every route). Callers keep their own refusals, locks and transactions.
+(`test_nobody_reads_anothers_task.py` asks every route). A reserved attempt needs
+only the synth: it goes on when its person no longer reads the task. Callers keep their own refusals, locks and transactions.
 A Home is in company custody and holds one grant, the resident's (19). `area` is
 the host acting on it for one person with the rights their access gives
 (`home_rights`); what is stored keeps the person, and a lifecycle fence stays

@@ -3,7 +3,9 @@
 A function is found when it names a table with a task's words, notes, questions,
 answers or results, also under an alias or in plain SQL; when it names the
 folder a task's files lie in; when it looks at which task a conversation belongs
-to; or when it asks who may use a synth, which is how a conversation is reached.
+to; when it asks who may use a synth, which is how a conversation is reached; or
+when it takes up one of the stores that hand out a conversation's runs, events,
+title, batches, set times or state by an id alone.
 """
 
 import ast
@@ -67,6 +69,33 @@ STORES = tuple(
         "runtime/runs/",
     )
 )
+# What the stores are called where somebody takes them up.
+KEEPERS = frozenset(
+    """
+    RunRepository DbRunEventStore SubagentBatchRepository ThreadMetaRepository ScheduledTaskRepository ScheduledTaskRunRepository
+    get_run_store get_run_event_store get_thread_store get_checkpointer get_run_manager
+    RunManager run_manager run_store run_event_store event_store thread_store checkpointer
+    subagent_batch_repo batch_repo scheduled_task_repo scheduled_task_run_repo task_repo task_run_repo
+    """.split()
+)
+KEPT = "a store of conversations"
+_READING = re.compile(r"a?(get|list|read|scan|search|latest|find|fetch|load)(_|$)")
+_CHECKPOINTS = ("packages/harness/deerflow/runtime/checkpoint", "packages/harness/deerflow/runtime/goal.py")
+_CHECKPOINTER = frozenset({".aget_tuple", ".get_tuple", ".alist"})
+# What the stores are put together from, the models, whose ``run_manager`` is another library's,
+# and the terminal's own client, where one person has the machine.
+MACHINERY = (
+    "packages/harness/deerflow/models/",
+    *STORES,
+    *_CHECKPOINTS,
+    "packages/harness/deerflow/agents/factory.py",
+    "packages/harness/deerflow/client.py",
+    "packages/harness/deerflow/config/",
+    "packages/harness/deerflow/runtime/journal.py",
+    "packages/harness/deerflow/runtime/store/",
+    "packages/harness/deerflow/tui/",
+)
+_TASK_FOLDER = re.compile(r"(^|/)assignments(/|$)")
 # Who may read a conversation is decided here for the whole server, a task's included.
 CONVERSATIONS = "packages/harness/deerflow/agent_instances/conversations.py::AgentConversations"
 CONVERSATION = ("allowed", "clause", "inspection", "locked_permission", "open_threads", "open_to", "readable_threads")
@@ -79,6 +108,8 @@ class Found:
     reaches: set = field(default_factory=set)
     calls: set = field(default_factory=set)
     asks: bool = False
+    # A route that turns away whoever may not read the conversation it is called with.
+    door: bool = False
 
 
 def _names_of(tree):
@@ -98,10 +129,18 @@ def _reaches(node, known):
             return {SYNTH}
         return {MODELS[node.attr]} if node.attr in MODELS else {FILES} if node.attr == "ASSIGNMENT" else set()
     if isinstance(node, ast.Constant) and isinstance(node.value, str):
-        if node.value == "assignments":
-            return {FILES}
-        return set(_SQL.findall(node.value)) & TABLES
+        return set(_SQL.findall(node.value)) & TABLES | ({FILES} if _TASK_FOLDER.search(node.value) else set())
     return set()
+
+
+def _keeps(node):
+    name = node.id if isinstance(node, ast.Name) else node.attr if isinstance(node, ast.Attribute) else ""
+    return {KEPT} if name.lstrip("_") in KEEPERS else set()
+
+
+def _is_door(node):
+    asked = [call for call in getattr(node, "decorator_list", []) if isinstance(call, ast.Call) and isinstance(call.func, ast.Name) and call.func.id == "require_permission"]
+    return any(given.arg == "owner_check" and isinstance(given.value, ast.Constant) and given.value.value is True for call in asked for given in call.keywords)
 
 
 class _Reader(ast.NodeVisitor):
@@ -115,6 +154,7 @@ class _Reader(ast.NodeVisitor):
 
     def _inside(self, node):
         self.path.append(node)
+        self._here().door |= _is_door(node)
         for _name, value in ast.iter_fields(node):
             for child in value if isinstance(value, list) else [value]:
                 # A docstring reads nothing.
@@ -131,7 +171,7 @@ class _Reader(ast.NodeVisitor):
 
     def generic_visit(self, node):
         here = self._here()
-        here.reaches |= _reaches(node, self.known)
+        here.reaches |= _reaches(node, self.known) | _keeps(node)
         # A function handed over without being called is used all the same.
         if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name):
             owner = node.value.id
@@ -174,11 +214,23 @@ def functions() -> dict[str, Found]:
     return found
 
 
+@cache
+def reading() -> frozenset[str]:
+    """The stores' own names for reading, where nothing else has a function of that name."""
+    kept, others = set(), set()
+    for where in functions():
+        owner, name = _parts(where)
+        if owner and _READING.match(name):
+            (kept if where.startswith(STORES + _CHECKPOINTS) else others).add(f".{name}")
+    return frozenset(kept - others) | _CHECKPOINTER
+
+
 def ways(found: dict[str, Found]) -> set[str]:
     reached = set()
     for where, function in found.items():
-        reaches = function.reaches - ({"telegram_outbox"} if where.startswith(_OWN_OUTBOX) else set())
-        if reaches and not where.startswith(STORES):
+        reaches = function.reaches - {KEPT} - ({"telegram_outbox"} if where.startswith(_OWN_OUTBOX) else set())
+        by_id = KEPT in function.reaches or not function.calls.isdisjoint(reading())
+        if (reaches and not where.startswith(STORES)) or (by_id and not function.door and not where.startswith(MACHINERY)):
             reached.add(where)
     return reached
 
