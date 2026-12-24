@@ -179,6 +179,38 @@ class TimedPieces:
             return
         raise AgentConflict("The task kept changing while it was read", reason="task-changed")
 
+    async def goes_on(self, claim: ScheduledLaunchClaim, *, owner_id: str) -> TimedStart | None:
+        """The start that resumes the task's newest work, if this is the time of a one-time task and that work waits for "Resume".
+
+        With it the time is used up (``timed_tasks.use_up_date``), so nothing of the time is left once the attempt is written.
+        """
+
+        async def perform() -> TimedStart | None:
+            async with self._sf() as session, session.begin():
+                await self.work.agents._reserve_writer(session)
+                task_id = await session.scalar(select(ScheduledTaskPieceRow.task_id).where(ScheduledTaskPieceRow.occurrence_id == claim.occurrence_id))
+                held = await timed_tasks.holds_back(session, task_id, besides=claim.occurrence_id)
+                task, _time, piece, details = await self._allowed(session, claim, owner_id)
+                if task.schedule_type != "once" or piece.work_id is not None or held is None or held.reason not in timed_tasks.GOES_ON:
+                    return None
+                row = await self.work._row(session, details.instance_id, held.by)
+                request = ActivateWork(operation_id=_start_id(claim.occurrence_id, 0), expected_revision=row.revision, expected_assignment_revision=row.assignment_revision)
+                return TimedStart(details.instance_id, held.by, request)
+
+        return await await_drained(perform())
+
+    def goes_on_admission(self, claim: ScheduledLaunchClaim, *, owner_id: str) -> Callable[[AsyncSession], Awaitable[None]]:
+        """``start_admission`` for ``goes_on``: asked again in the same transaction, it finds the time used up by that itself."""
+        asked: AsyncSession | None = None
+
+        async def admission(session: AsyncSession) -> None:
+            nonlocal asked
+            if session is not asked:
+                await self._allowed(session, claim, owner_id)
+                asked = session
+
+        return admission
+
     async def _look_for(self, sources: list[WorkSource], instance_id: str, owner_id: str) -> None:
         """Refuse the first file that is gone. A file elsewhere is not looked at: ``delegate`` refuses it."""
         agents = self.work.agents

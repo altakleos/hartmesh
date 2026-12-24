@@ -15,7 +15,7 @@ from test_timed_piece_skips import answer, question_of, resume
 from test_timed_task_acts import STRANGER, TASKS, ahead, said, when
 from test_timed_task_acts import act as act
 from test_timed_task_acts import ask as ask
-from test_timed_task_attention import next_time, reports
+from test_timed_task_attention import _new_process, next_time, reports
 from test_timed_task_attention import opened as opened
 from test_timed_task_attention import waits as waits
 from test_timed_task_owners import give_to
@@ -29,6 +29,7 @@ from deerflow.agent_instances.human_input_contract import CreateRequest
 from deerflow.agent_instances.work import AgentWork
 from deerflow.persistence.agent_instances.human_input import HumanInputResponseRow
 from deerflow.persistence.agent_instances.work import AgentWorkRow
+from deerflow.persistence.scheduled_task_details.model import Held
 from deerflow.persistence.scheduled_task_runs.model import ScheduledTaskRunRow
 from deerflow.persistence.scheduled_tasks.model import ScheduledTaskRow
 
@@ -213,7 +214,7 @@ async def test_a_newer_result_that_takes_no_changes_is_to_be_reopened(company, w
     assert (refused["because"], refused["detail"]) == ("done", "A newer result has come since. Reopen that one if it has to change.")
 
 
-@pytest.mark.parametrize("second", ["reported", "asked"])
+@pytest.mark.parametrize("second", ["reported", "failed"])
 async def test_a_piece_about_to_run_comes_before_what_the_newer_one_did(company, works, act, wish, monkeypatch, second):
     await company.once()
     await company.poll()
@@ -221,7 +222,7 @@ async def test_a_piece_about_to_run_comes_before_what_the_newer_one_did(company,
     await company.poll()
     assert (await act("run", "once")).status_code == 200
     await company.poll()
-    await (reports(works[1]) if second == "reported" else _asked(works[1]))
+    await (reports(works[1]) if second == "reported" else _failed(works[1]))
     await company.poll()
     now = datetime.now(UTC)
     await company.write(ScheduledTaskRow, status="enabled", next_run_at=now, schedule_spec={"run_at": now.isoformat()})
@@ -249,6 +250,8 @@ async def _asks_itself(work):
 @pytest.mark.parametrize("moment", ["it waits", "it is being started", "it was made"])
 @pytest.mark.parametrize("way", ["answer", "not known", "decide", "ask"])
 async def test_nothing_is_taken_for_a_piece_nobody_can_resume(company, works, waits, monkeypatch, way, moment):
+    """No time starts while a question is open. Should one have started all the same, an answer is refused, not lost."""
+    monkeypatch.setattr(Held, "ends", lambda self, *, repeats: False)
     await company.once()
     await company.poll()
     if way == "ask":
@@ -353,7 +356,7 @@ async def test_the_next_result_of_a_task_for_one_time_takes_the_changes(company,
 
 
 @pytest.mark.parametrize("first", ["the answer", "the new date"])
-async def test_an_answer_nobody_can_use_any_more_can_still_be_found(company, works, act, read, waits, first):
+async def test_an_answer_and_a_new_date_go_on_together_in_either_order(company, works, act, read, waits, first):
     await company.once()
     await company.poll()
     await _asked(works[0])
@@ -364,18 +367,14 @@ async def test_an_answer_nobody_can_use_any_more_can_still_be_found(company, wor
 
     for step in (lambda: answer(works[0]), new_date) if first == "the answer" else (new_date, lambda: answer(works[0])):
         await step()
-    before = await read("/api/attention?view=answered")
-    past = datetime.now(UTC) - timedelta(minutes=1)
-    await company.write(ScheduledTaskRow, ScheduledTaskRow.id == "once", next_run_at=past, schedule_spec={"run_at": past.isoformat()})
-    await company.poll(2)
-    assert len(works) == 2
-
-    after = await read("/api/attention?view=answered")
-    assert [page["counts"] for page in (before, after)] == [{"pending": 0, "answered": 1}] * 2
-    (entry,) = after["entries"]
-    assert (entry["key"], entry["request"]["state"], entry["request"]["can_answer"]) == (before["entries"][0]["key"], "answered", False)
+    assert (await read("/api/attention?view=answered"))["counts"] == {"pending": 0, "answered": 1}
     assert await waits(by=BOB) == []
     assert (await read("/api/attention?view=answered", by=BOB))["entries"] == []
+    past = datetime.now(UTC) - timedelta(minutes=1)
+    await company.write(ScheduledTaskRow, ScheduledTaskRow.id == "once", next_run_at=past, schedule_spec={"run_at": past.isoformat()})
+    await _new_process(company)
+    await company.poll(2)
+    assert [work.scope.work_id for work in works] == [works[0].scope.work_id] * 2
 
 
 @pytest.mark.parametrize("case", ["a task for one time", "an assignment without a time", "closed"])

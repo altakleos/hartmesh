@@ -79,6 +79,7 @@ export function synthRefusal(
     case "not-between-agents":
     case "not-available":
     case "piece-working":
+    case "piece-waits":
       return copy[reason];
     case "newer-piece": {
       const stands = copy["newer-piece"];

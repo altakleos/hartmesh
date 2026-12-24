@@ -95,7 +95,7 @@ class SynthWorker:
         # One that has its assignment may be under way already: ``start`` finds out.
         return {time["occurrence_id"] for time in waiting if time["instance_id"] in busy and time["work_id"] is None}
 
-    async def start(self, task: dict[str, Any], occurrence: dict[str, Any], *, now: datetime, claim: ScheduledLaunchClaim | None) -> dict[str, Any]:
+    async def start(self, task: dict[str, Any], occurrence: dict[str, Any], *, now: datetime, claim: ScheduledLaunchClaim | None) -> dict[str, Any] | None:
         if claim is None:
             raise RuntimeError("a synth's time starts only under a numbered claim")
         pieces = self._pieces()
@@ -108,9 +108,18 @@ class SynthWorker:
                 raise
             return run
 
-    async def _start(self, pieces: TimedPieces, claim: ScheduledLaunchClaim, *, owner_id: str) -> dict[str, Any]:
+    async def _start(self, pieces: TimedPieces, claim: ScheduledLaunchClaim, *, owner_id: str) -> dict[str, Any] | None:
         try:
             await require(owner_id, "agents:write", "runs:create")
+            resumes = await pieces.goes_on(claim, owner_id=owner_id)
+            if resumes is not None:
+                try:
+                    await activate_work(self._request(owner_id), instance_id=resumes.instance_id, work_id=resumes.work_id, body=resumes.request, admission=pieces.goes_on_admission(claim, owner_id=owner_id))
+                except AgentConflict as exc:
+                    if exc.reason in {"work-changed", "work-closed"}:
+                        raise Wait("held") from exc  # by a person, just now: it is looked at again
+                    raise
+                return None
             await pieces.make(claim, owner_id=owner_id)
             return await self._activate(pieces, claim, owner_id=owner_id)
         except AuthorityUnavailable:
@@ -130,9 +139,13 @@ class SynthWorker:
                 raise Wait(reason) from exc
             raise CannotStart(reason or str(exc), {"code": reason} if reason else None) from exc
 
-    async def _activate(self, pieces: TimedPieces, claim: ScheduledLaunchClaim, *, owner_id: str) -> dict[str, Any]:
+    def _request(self, owner_id: str):
         request = internal_request(self._app, owner_id)
         request.state.run_origin = make_origin("schedule")
+        return request
+
+    async def _activate(self, pieces: TimedPieces, claim: ScheduledLaunchClaim, *, owner_id: str) -> dict[str, Any]:
+        request = self._request(owner_id)
         for _ in range(MAX_STARTS + 1):
             start = await pieces.next_start(claim, owner_id=owner_id)
             if start.run_id is not None:

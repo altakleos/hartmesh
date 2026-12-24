@@ -12,6 +12,15 @@ const colleague = { name: "Nova", isOwner: false, owner: "Ana" };
 const ownerless = { name: "Nova", isOwner: false, owner: null };
 
 describe("refusal sentences name only what their reader can do", () => {
+  it("says what a task still waits for when it is to run now", () => {
+    expect(
+      [enUS, zhCN].map((t) => synthRefusal(t, "piece-waits", owner)),
+    ).toEqual([
+      "This task still waits for an answer or for “Resume”. Go on with that first.",
+      "此任务仍在等待回答或“恢复执行”。请先处理。",
+    ]);
+  });
+
   it("has three forms for full files", () => {
     expect(synthRefusal(enUS, "files-full", owner)).toContain(
       "delete files on Nova's Files tab",

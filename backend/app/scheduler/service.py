@@ -752,6 +752,8 @@ class ScheduledTaskService:
                 if held is not None:
                     return self._held_result(held)
             result = await worker.start(task, queued, now=now, claim=claim)
+            if result is None:
+                return {"outcome": "launched", "task_run_id": None, "run_id": None, "thread_id": execution_thread_id, "error": None}
             launch_succeeded = True
             launched_run_id = result["run_id"]
             launched_thread_id = result["thread_id"]

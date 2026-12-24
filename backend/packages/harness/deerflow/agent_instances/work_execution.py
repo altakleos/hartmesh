@@ -190,6 +190,7 @@ class WorkExecution:
                 unresolved = await session.scalar(select(AgentWorkAttemptRow.status).where(AgentWorkAttemptRow.work_id == row.id, AgentWorkAttemptRow.status.in_(UNRESOLVED)))
                 if unresolved is not None:
                     raise AgentConflict("Reconcile the prior attempt before activating", reason="attempt-running" if unresolved in {"starting", "running"} else "attempt-unsettled")
+                await timed_tasks.use_up_date(session, row.id)
                 attempt_id = uuid4().hex
                 # Exact replay and current authority precede this pure host
                 # predicate. Capacity/physical work belongs outside SQL; bind

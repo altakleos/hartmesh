@@ -47,7 +47,7 @@ class Worker(Protocol):
 
     It is asked in the transaction that admits a time and again in one before
     its start, and returns the ``Held`` that keeps it from starting, or None.
-    A repeating task's time is then skipped, a one-time task's ends as failed.
+    A repeating task's time is then skipped, and so is a one-time task's for an open question; else that ends as failed.
     """
 
     kinds: frozenset[str]
@@ -62,8 +62,10 @@ class Worker(Protocol):
         the batch goes to another.
         """
 
-    async def start(self, task: dict[str, Any], occurrence: dict[str, Any], *, now: datetime, claim: ScheduledLaunchClaim | None) -> dict[str, Any]:
+    async def start(self, task: dict[str, Any], occurrence: dict[str, Any], *, now: datetime, claim: ScheduledLaunchClaim | None) -> dict[str, Any] | None:
         """Start one claimed time and return its ``run_id`` and ``thread_id``.
+
+        None: earlier work went on in its place and the time is gone, so nothing is recorded.
 
         ``Wait`` puts the time back into the queue; any other error fails it.
         The same time can come again, so a start must be repeatable.

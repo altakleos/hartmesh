@@ -122,8 +122,11 @@ class Held:
     on: str | None = None
 
     def ends(self, *, repeats: bool) -> bool:
-        """After a task's only time nothing would follow, so just a pause of the synth keeps that from starting."""
-        return repeats or self.reason in {"synth_paused", "provider_paused"}
+        """After a task's only time nothing would follow, so only a pause of the synth or an open question keeps that from starting.
+
+        With the answer there, or changes asked for, it goes on with that very work instead (``timed_tasks.GOES_ON``).
+        """
+        return repeats or self.reason in {"synth_paused", "provider_paused", "question"}
 
 
 @dataclass(frozen=True, kw_only=True)

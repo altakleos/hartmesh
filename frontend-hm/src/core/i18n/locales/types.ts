@@ -961,6 +961,7 @@ export interface Translations {
         made: string;
       };
       "piece-working": string;
+      "piece-waits": string;
       "not-in-folder": (file: string) => string;
       "files-full": {
         owner: (name: string) => string;

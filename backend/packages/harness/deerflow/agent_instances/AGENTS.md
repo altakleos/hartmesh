@@ -412,7 +412,8 @@ and the account archive never ask the switch. Acts are
 `timed_acts.TimedTasks`: rights before the kept answer, which names no person; limit lock,
 Spaces, synth, task, times, Work, in that order. Only the owner goes on with a task's Work,
 and only with its newest (`timed_tasks.require_newest`); of a repeating task `changes_requested`
-is also allowed on a result nobody reviews. `timed_task_views` reads their state
+is also allowed on a result nobody reviews. The date of a one-time task resumes work that waits
+for Resume, and Resume uses up that date (`use_up_date`, in `reserve`). `timed_task_views` reads their state
 from the newest Work, as `holds_back` does, in a fixed number of queries. `attention.Attention`
 merges questions with results and failed times, which wait until the owner opens their `key`.
 `task_name` alone names a task from its words. `POST …/work/start` (`make_and_start`) derives its

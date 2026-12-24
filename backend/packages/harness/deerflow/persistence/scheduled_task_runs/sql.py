@@ -23,6 +23,7 @@ from deerflow.persistence.scheduled_task_runs.projection import (
     account_launch,
     after_nothing_started,
     can_project,
+    date_used_up,
     is_trial,
     keeps_pause,
     once_run_still_scheduled,
@@ -481,12 +482,15 @@ class ScheduledTaskRunRepository:
 
     @staticmethod
     def _nothing_starts(task: ScheduledTaskRow, row: ScheduledTaskRunRow, piece: ScheduledTaskPieceRow, held: Held, *, due_at: datetime, now: datetime) -> None:
-        """Skip a time, or end it when it is the only one of its task."""
+        """Skip a time, or end it when it is the only one of its task and the synth is paused."""
         row.error, row.finished_at, row.lease_owner, row.lease_expires_at = held.reason, now, None, None
-        if task.schedule_type != "once":
+        if task.schedule_type != "once" or held.reason == "question":
             row.status, piece.outcome = "skipped", held.reason
             piece.held_by, piece.held_on = held.by, held.on
             piece.skipped, piece.first_at, piece.last_at = (piece.skipped or 0) + 1, piece.first_at or due_at, due_at
+            if date_used_up(task) and task.status == "enabled":
+                # Its work goes on waiting for the answer, as before it had this date.
+                task.status = "completed"
             return
         row.status, piece.outcome, piece.ended_at = "failed", "synth_paused", now
         if not is_trial(task, row):

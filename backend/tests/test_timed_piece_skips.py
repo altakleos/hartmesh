@@ -266,16 +266,16 @@ async def test_a_task_for_one_time_is_not_skipped_but_ends(company, monkeypatch,
 
 
 @pytest.mark.asyncio
-async def test_a_task_for_one_time_does_not_wait_for_its_earlier_piece(company, works):
-    """Nothing would follow it, so only a pause of the synth keeps it back."""
+async def test_a_task_for_one_time_does_not_wait_for_work_that_did_not_finish(company, works):
+    """Nothing would follow it, so only a pause or a question keeps it back. ``test_timed_task_dates`` has the rest."""
     await company.once()
     await company.poll()
-    await _asks(company, works)
+    await works[0].end("error")
     await company.poll()
     now = datetime.now(UTC)
     await company.write(ScheduledTaskRow, status="enabled", next_run_at=now, schedule_spec={"run_at": now.isoformat()})
     await company.poll()
-    assert [time.status for time, _ in await company.history("once")] == ["success", "running"]
+    assert [time.status for time, _ in await company.history("once")] == ["failed", "running"]
 
 
 # ── Two moments ───────────────────────────────────────────────────────────

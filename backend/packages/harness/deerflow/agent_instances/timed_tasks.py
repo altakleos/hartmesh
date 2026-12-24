@@ -21,6 +21,9 @@ from deerflow.persistence.scheduled_tasks.model import ACTIVE_RUN_STATUSES, TERM
 
 SYNTH_TASKS_READY = False
 
+# States in which work waits for "Resume", which the date of a one-time task does as well.
+GOES_ON = frozenset({"answered", "changes"})
+
 
 def made_for_a_time():
     return select(ScheduledTaskPieceRow.occurrence_id).where(ScheduledTaskPieceRow.work_id == AgentWorkRow.id).correlate(AgentWorkRow).exists()
@@ -95,12 +98,12 @@ async def require_newest(session, work_id: str, *, starts: str | None = None, ch
     if status == "cancelled":
         raise task_withdrawn()
     # A repeating task skips the time if this piece waits for a person by
-    # then. A task for one time never does, so its next piece comes for certain.
-    time = ScheduledTaskRunRow
+    # then. A task for one time goes on with what waits for "Resume", and else makes its next piece.
+    time, last = ScheduledTaskRunRow, await last_made(session, task_id)
     coming = select(time.id).join(piece, piece.occurrence_id == time.id).join(ScheduledTaskRow, ScheduledTaskRow.id == time.task_id)
     if await session.scalar(coming.where(time.task_id == task_id, ScheduledTaskRow.schedule_type == "once", piece.work_id.is_(None), time.status.in_(("queued", "launching"))).limit(1)):
-        raise Refusal("The task is about to run again. Wait for the new result.", reason="piece-working")
-    last = await last_made(session, task_id)
+        if last not in await _goes_on(session, [last]):
+            raise Refusal("The task is about to run again. Wait for the new result.", reason="piece-working")
     if last != work_id:
         because, told = await _stands(session, last) if changes else ("made", "The task has run again since, so nobody works on this earlier one any more.")
         raise Refusal(told, reason="newer-piece", because=because)
@@ -139,10 +142,43 @@ async def gone_on(session, work_ids) -> set[str]:
         return set()
     piece, time, task = ScheduledTaskPieceRow, ScheduledTaskRunRow, ScheduledTaskRow
     later, its_time = aliased(piece), aliased(time)
-    comes = and_(task.schedule_type == "once", its_time.status.in_(("queued", "launching")))
-    newer = exists().where(later.task_id == piece.task_id, its_time.id == later.occurrence_id, its_time.occurrence_seq > time.occurrence_seq, or_(later.work_id.is_not(None), comes))
-    query = select(piece.work_id).join(time, time.id == piece.occurrence_id).join(task, task.id == piece.task_id)
-    return set(await session.scalars(query.where(piece.work_id.in_(work_ids), or_(task.status == "cancelled", newer))))
+    newer = exists().where(later.task_id == piece.task_id, its_time.id == later.occurrence_id, its_time.occurrence_seq > time.occurrence_seq)
+    over = or_(task.status == "cancelled", newer.where(later.work_id.is_not(None)))
+    comes = and_(task.schedule_type == "once", newer.where(its_time.status.in_(("queued", "launching"))))
+    query = select(piece.work_id, over).join(time, time.id == piece.occurrence_id).join(task, task.id == piece.task_id)
+    found = (await session.execute(query.where(piece.work_id.in_(work_ids), or_(over, comes)))).tuples().all()
+    return {work_id for work_id, _over in found} - await _goes_on(session, [work_id for work_id, is_over in found if not is_over])
+
+
+async def _goes_on(session, work_ids) -> set[str]:
+    """Those of these assignments that wait for "Resume": the time of a one-time task resumes such a one, if it is its newest."""
+    from deerflow.agent_instances.timed_task_views import _pieces
+
+    return {work_id for work_id, piece in (await _pieces(session, work_ids)).items() if piece.attempt is not None and piece.state(None) in GOES_ON}
+
+
+async def use_up_date(session, work_id: str) -> None:
+    """Work that waits for "Resume" is resumed, by its owner or by the date of its one-time task: then the date is done.
+
+    Call it in the transaction that writes the start, before that is written.
+    A time that has come already leaves nothing behind, for no other work
+    comes of it; whoever is starting it finds that its claim is gone.
+    """
+    if not SYNTH_TASKS_READY or work_id not in await _goes_on(session, [work_id]):
+        return
+    time, piece = ScheduledTaskRunRow, ScheduledTaskPieceRow
+    task_id = select(piece.task_id).where(piece.work_id == work_id).scalar_subquery()
+    task = await session.scalar(select(ScheduledTaskRow).where(ScheduledTaskRow.id == task_id).with_for_update().execution_options(populate_existing=True))
+    if task is None or task.schedule_type != "once":
+        return
+    coming = select(time, piece).join(piece, piece.occurrence_id == time.id).where(time.task_id == task.id, time.status.in_(("queued", "launching")), piece.work_id.is_(None))
+    for row, beside in (await session.execute(coming.with_for_update().execution_options(populate_existing=True))).all():
+        await session.delete(beside)
+        await session.flush()
+        await session.delete(row)
+    # Without its lease a poll that has just taken the task lets go of it.
+    task.next_run_at = task.lease_owner = task.lease_expires_at = None
+    task.status, task.updated_at = "completed", datetime.now(UTC)
 
 
 def task_withdrawn() -> Refusal:
