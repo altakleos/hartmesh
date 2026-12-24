@@ -186,13 +186,17 @@ export function PersonDetails({
   const name = firstName(person);
   const full = fullName(person);
   const { seats, begin } = accounts;
-  const mayTurnOff = person.may.includes("turn_off");
+  // Whoever never came is deleted at once: turned off, they would keep the seat.
+  const mayTurnOff =
+    person.may.includes("turn_off") &&
+    !(person.not_signed_in_yet && person.may.includes("delete"));
   const nothing = losesNothing(person);
   // Answered by somebody else, or about to delete more than it says. It is not
   // asked again by itself.
   if (
     asking &&
-    (!person.may.includes(asking.act) || asking.nothing !== nothing)
+    (!(asking.act === "delete" ? person.may.includes("delete") : mayTurnOff) ||
+      asking.nothing !== nothing)
   )
     setAsking(null);
   if (changing && !person.may.includes(changing)) setChanging(undefined);
@@ -441,17 +445,14 @@ export function PersonDetails({
           {problemHere && <Refusal className="text-sm">{problemHere}</Refusal>}
           {person.may.includes("turn_on") && (
             <WaitingButton
+              variant="outline"
               busy={busy && pressed === "turn_on"}
               onPress={() => void carry("turn_on")}
             >
               {busy && pressed === "turn_on" ? t.common.loading : copy.on}
             </WaitingButton>
           )}
-          <Button
-            variant={person.may.includes("turn_on") ? "outline" : "default"}
-            disabled={busy}
-            onClick={close}
-          >
+          <Button disabled={busy} onClick={close}>
             {copy.done}
           </Button>
           {mayTurnOff && (

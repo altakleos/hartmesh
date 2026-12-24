@@ -1036,16 +1036,15 @@ export function createZhCN(product: string): Translations {
           `此处最多允许 ${allowed} 个 Synth，已使用 ${inUse} 个。`,
         over: (inUse, allowed) =>
           `公司现有 ${inUse} 个 Synth，允许 ${allowed} 个。在少于 ${allowed} 个之前，无法新建 Synth。`,
-        providerOnly:
-          "只有你的服务提供方可以停用某人的账号或释放其席位。有人离开时，请告知你的服务提供方。",
+        providerOnly: "有人离开时，请在“设置 > 人员”中停用其账号。",
         perPerson: "每人拥有的 Synth",
         person: "人员",
         owned: "拥有的 Synth 数量",
         perPersonNote:
           "这些数量包括私有 Synth，只有其所有者能看到它们。共享 Synth 的名称列在下方。",
         accountOff: "（账号已停用）",
-        accountOffNote:
-          "账号已停用者的私有 Synth 会在其账号恢复后一并恢复，或在你的服务提供方释放其席位时被删除。你的服务提供方也可以删除这些 Synth，这样无需释放席位即可空出名额。",
+        accountOffNote: (provider) =>
+          `账号已停用者的私有 Synth 会在账号重新启用后恢复；如果删除账号，它们也会一并删除。${provider ? `${provider} ` : "你的服务提供方"}也可以只删除这些 Synth，这样会空出 Synth 名额，但席位仍被占用。`,
         ownerless: "无所有者的 Synth",
         ownerlessNote:
           "这些 Synth 的所有者已离开。它们仍可供共享对象使用，但在有所有者之前无法更改任何设置。未与任何人共享的 Synth 在此之前无人可用。",
@@ -1053,7 +1052,7 @@ export function createZhCN(product: string): Translations {
         previous: (person) => `原所有者：${person}`,
         since: (date) => `自 ${date} 起无所有者`,
         reasonOff: "账号已停用",
-        reasonLeft: "席位已释放",
+        reasonLeft: "账号已删除",
         none: "每个 Synth 都有所有者。",
         assign: "指定所有者",
         assignTitle: (count) => `为 ${count} 个 Synth 指定所有者`,

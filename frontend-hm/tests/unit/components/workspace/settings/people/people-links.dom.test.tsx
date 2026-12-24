@@ -193,11 +193,18 @@ const travelled = async (move: () => void) => {
 };
 const back = () => travelled(() => window.history.back());
 
+/** As the server says it of somebody who was added and never signed in. */
+const NEVER_CAME: Partial<Account> = {
+  not_signed_in_yet: true,
+  may: ["turn_off", "delete", "new_link", "change_name"],
+  delete_loses: "nothing",
+};
+
 describe("where somebody has a link", () => {
   it.each<[string, Account, string, string[], string[]]>([
     [
       "the first, that works",
-      linked({ kind: "first" }, { not_signed_in_yet: true }),
+      linked({ kind: "first" }, NEVER_CAME),
       "Not signed in yet",
       ["Not signed in yet. The link works until December 29."],
       ["New link made", "Not signed in yet.Not"],
@@ -206,7 +213,7 @@ describe("where somebody has a link", () => {
       "the first, expired",
       linked(
         { kind: "first", state: "over", last_day: "2026-12-19" },
-        { not_signed_in_yet: true },
+        NEVER_CAME,
       ),
       "Link has expired",
       ["Not signed in yet. The link ran out on December 19."],
@@ -255,7 +262,25 @@ describe("where somebody has a link", () => {
       within(details)
         .getAllByRole("button")
         .map((control) => control.textContent),
-    ).toEqual(["Change name", "New link", "Done", "Turn off account", "Close"]);
+    ).toEqual([
+      "Change name",
+      "New link",
+      "Done",
+      // Turning off would keep the seat of an address that was mistyped.
+      person.not_signed_in_yet ? "Delete account" : "Turn off account",
+      "Close",
+    ]);
+  });
+  it("says in Chinese what the button does, beside a link that is not used", async () => {
+    show(accounts([reader(), linked()]), { zh: true });
+    expect((await row("Blake Rivers")).textContent).toContain(
+      "新链接尚未使用生成新链接详情",
+    );
+    await press("详情：Blake Rivers");
+    const details = await screen.findByRole("dialog", { name: "Blake Rivers" });
+    expect(
+      within(details).getByRole("button", { name: "生成新链接" }),
+    ).toBeTruthy();
   });
   it("says of an account that is off only that", async () => {
     show(

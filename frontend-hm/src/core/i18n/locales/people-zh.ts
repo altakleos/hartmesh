@@ -13,9 +13,9 @@ export const peopleZh: PeopleCopy = {
   people: (n) => `${n} 人`,
   company: "同事首次使用公司账号登录时会自动获得账号，之后会显示在这里。",
   full: (m, provider) =>
-    `${all(m)}${m === 1 ? "已被使用" : "均已使用"}。请联系 ${provider} 增加席位，或删除已离职人员的账号。`,
+    `${all(m)}${m === 1 ? "已被使用" : "均已使用"}。请联系 ${provider} 增加席位，或自行删除已离职人员的账号。`,
   fullCompany: (m, provider) =>
-    `${all(m)}${m === 1 ? "已被使用" : "均已使用"}，新同事无法登录。请联系 ${provider} 增加席位，或删除已离职人员的账号。`,
+    `${all(m)}${m === 1 ? "已被使用" : "均已使用"}，新同事无法登录。请联系 ${provider} 增加席位，或自行删除已离职人员的账号。`,
   overOne: (n) =>
     `${n} 个账号，1 个席位。每个账号占用一个席位，超过席位数的账号可以继续对话，但无法使用文件。`,
   find: "查找人员",
@@ -91,7 +91,7 @@ export const peopleZh: PeopleCopy = {
     signedOut: (name) =>
       `${name} 会被退出登录，且无法再登录。为 ${name} 运行的工作会停止。`,
     kept: (seats) =>
-      `所有内容都会保留${staysTaken(seats)}。你可以随时重新启用。`,
+      `所有内容都会保留${staysTaken(seats)}。你可以随时重新启用。${seats ? "如需释放席位，请之后再删除该账号。" : ""}`,
     synths: (name, n) =>
       `${name} 拥有 ${n} 个共享 Synth，之后需要为它们指定新的所有者。`,
     closeAt: (name, signIn) =>
@@ -120,7 +120,7 @@ export const peopleZh: PeopleCopy = {
     confirm: "保存",
   },
   link: {
-    button: "新链接",
+    button: "生成新链接",
     spoken: (full) => `为 ${full} 生成新链接`,
     title: (full) => `为 ${full} 生成新链接？`,
     explains: (name) =>

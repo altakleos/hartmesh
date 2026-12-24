@@ -106,7 +106,7 @@ export const peopleEn = {
     signedOut: (name: string) =>
       `${name} is signed out and can't sign in. Work running for ${name} stops.`,
     kept: (seats: boolean) =>
-      `Everything is kept${staysTaken(seats)}. You can turn it on again at any time.`,
+      `Everything is kept${staysTaken(seats)}. You can turn it on again at any time.${seats ? " To free the seat, delete the account afterwards." : ""}`,
     synths: (name: string, n: number) =>
       n === 1
         ? `${name} owns 1 shared synth. It needs a new owner afterwards.`

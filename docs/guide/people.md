@@ -117,7 +117,8 @@ that was sent, stays done.
 - the choice which synths may use the person's own connections.
 
 **What is kept.** Files, chats, memory, private synths and connections. Nobody
-can use them meanwhile, and the seat stays taken.
+can use them meanwhile, and the seat stays taken. To free the seat, delete the
+account afterwards.
 
 **Shared synths.** They have no owner from now on and keep working for the
 people they are shared with. The page says how many need a new one; **Choose**
@@ -154,7 +155,8 @@ somebody still needs first.
 
 An account has to be turned off before it can be deleted. Two kinds can be
 deleted at once: one that nobody ever signed in to, as long as it has no chat or
-file, and one that can't sign in here any more. HartMesh is only sure that nobody
+file, and one that can't sign in here any more. For these the page offers only
+**Delete account**, not **Turn off account**. HartMesh is only sure that nobody
 ever signed in for accounts made since this page exists; turn an older one off
 first.
 
