@@ -68,6 +68,10 @@ ROUTES = {
     "my-connections": ("GET", AGENT + "/my-connections", {}),
     "give-my-connection": ("PUT", AGENT + "/my-connections/sample-mail", {}),
     "remove-my-connection": ("DELETE", AGENT + "/my-connections/sample-mail", {}),
+    "keep-first-conversation": ("PUT", AGENT + "/job/conversation", {"json": {"thread_id": "other"}}),
+    "note-given-file": ("PUT", AGENT + "/job/files/0", {"json": {"name": "note.txt"}}),
+    "forget-given-file": ("DELETE", AGENT + "/job/files/0", {}),
+    "hide-card": ("PUT", AGENT + "/job/hidden", {}),
     "people": ("GET", AGENT + "/sharing", {}),
     "lifecycle": ("GET", AGENT + "/lifecycle", {}),
     "memory": ("GET", AGENT + "/memory", {}),
@@ -219,7 +223,10 @@ async def _tables(sf):
 async def surface(instances, tmp_path, monkeypatch):
     """One agent, one deleted agent and one conversation; only the caller's rows vary."""
     from app.gateway.routers import agent_instances as routes
+    from deerflow.config import synth_start
 
+    # The routes of the first conversation's card are unknown addresses while this is closed.
+    monkeypatch.setattr(synth_start, "SYNTH_START_READY", True)
     # A conversation's file receipt is named with the deployment's signing key.
     monkeypatch.setattr("app.gateway.auth.config._auth_config", AuthConfig(jwt_secret="s" * 48))
     agents, authority, threads, sf, memory = await setup_memory(instances)
@@ -441,6 +448,7 @@ def _recorded_routes():
             .replace(OPERATION, "{operation_id}")
             .replace("/notices", "/{connection_id}")
             .replace("/sample-mail", "/{service_id}")
+            .replace("/job/files/0", "/job/files/{number}")
             .replace("/facts/missing", "/facts/{fact_id}")
             .replace("/sharing/carol", "/sharing/{user_id}"),
         )
