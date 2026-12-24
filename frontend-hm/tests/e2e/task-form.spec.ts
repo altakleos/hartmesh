@@ -343,8 +343,16 @@ for (const zh of [false, true])
         await fits(page);
       }
       await who.selectOption(VEGA);
-      await form.getByRole("switch").click();
+      const control = form.getByRole("switch");
+      await control.click();
       await fits(page);
+      const text = (await form
+        .getByText(zh ? "对所有人开放" : "Open to everyone", { exact: true })
+        .locator("..")
+        .boundingBox())!;
+      const button = (await control.boundingBox())!;
+      // Beside it large words would be broken.
+      expect(button.y >= text.y + text.height).toBe(large);
     });
 
 const EDIT = "/workspace/scheduled-tasks?task=shelves&edit=1";

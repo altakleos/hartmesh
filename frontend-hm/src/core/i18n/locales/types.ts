@@ -419,6 +419,7 @@ export interface Translations {
         reader: (name: string, owner: string) => string;
         readerOwnerless: (name: string) => string;
         otherConversation: string;
+        otherTask: string;
         pending: (name: string) => string;
         save: (path: string) => string;
         folder: (path: string) => string;

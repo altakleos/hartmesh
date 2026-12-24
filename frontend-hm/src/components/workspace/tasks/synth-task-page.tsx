@@ -74,7 +74,8 @@ interface Props {
   missing: ReactNode;
   back: () => void;
   edit: () => void;
-  startNew: (start: TaskDraft | StartWords) => void;
+  /** With the synth itself: the form may not be able to read who there is. */
+  startNew: (start: TaskDraft | StartWords, synth: SynthDetail) => void;
   /** Why nothing is started at a set time now. */
   schedulerNotice: ReactNode;
   canRun: boolean;
@@ -538,7 +539,7 @@ function Page({
                       withdrawn: !!task.withdrawn,
                       edit,
                       suggest: (words) =>
-                        startNew({ who: synth.id, when: "now", words }),
+                        startNew({ who: synth.id, when: "now", words }, synth),
                     },
                   }}
                   instance={synth}
@@ -620,7 +621,7 @@ function Page({
           resumeLimit={resumeLimit}
           act={acts.act}
           edit={edit}
-          copy={() => startNew(copyOf({ kind: "timed", task }))}
+          copy={() => startNew(copyOf({ kind: "timed", task }), synth)}
         />
       )}
     </div>

@@ -440,6 +440,8 @@ export function createEnUS(product: string): Translations {
             `${name}'s files are waiting for a change to be settled. If this does not clear, ask an administrator to assign an owner to ${name}.`,
           otherConversation:
             "A file change in a conversation you are not in did not finish. You can accept the files as they are.",
+          otherTask:
+            "A file change in somebody else's task did not finish. You can accept the files as they are.",
           pending: (name) =>
             `A change to ${name}'s files is still pending. New work that needs these files may have to wait.`,
           save: (path) => `Unfinished: saving ${path}`,

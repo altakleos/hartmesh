@@ -657,6 +657,34 @@ describe("what its owner does with it", () => {
     expect(location.search).toBe("?new=1");
   });
 
+  test.each([
+    ["goes on", () => new Promise<Response>(() => undefined)],
+    ["fails", () => Promise.resolve(json({ detail: "x" }, 500))],
+  ])(
+    "a copy stays with its synth while reading the list of them %s",
+    async (_how, list) => {
+      const answer = nav.fetch.getMockImplementation()!;
+      nav.fetch.mockImplementation((url: string, init?: RequestInit) =>
+        new URL(url, "http://web.example.com").pathname ===
+        "/api/agent-instances"
+          ? list()
+          : (answer(url, init) as Promise<Response>),
+      );
+      given();
+      await open();
+      await more(/^Make a copy/);
+      const who =
+        await screen.findByLabelText<HTMLSelectElement>("Who does it?");
+      expect(who.selectedOptions[0]!.textContent).toBe("Nova · Shared");
+      press("Schedule");
+      await waitFor(() =>
+        expect(acted()).toMatchObject([
+          { path: "/api/synth-tasks", body: { instance_id: NOVA } },
+        ]),
+      );
+    },
+  );
+
   test("offers only what can be done now", async () => {
     given(
       { acts: ["change", "withdraw", "pause"] },

@@ -417,6 +417,8 @@ export function createZhCN(product: string): Translations {
             `${name} 的文件仍有一项变更待确认。如果一直没有进展，请联系管理员为 ${name} 指定所有者。`,
           otherConversation:
             "你未参与的某个对话中有一项文件更改未完成。你可以按现状接受这些文件。",
+          otherTask:
+            "其他人的某个任务中有一项文件更改未完成。你可以按现状接受这些文件。",
           pending: (name) =>
             `${name} 的文件仍有一项变更待确认。需要用到这些文件的新工作可能要稍候。`,
           save: (path) => `尚未完成：保存 ${path}`,

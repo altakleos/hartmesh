@@ -281,7 +281,9 @@ export function TaskForm({
   const as = useRefusalReader(doer ?? NOBODY);
   const reader = doer ? as : null;
   const when = whenOf(draft, doer);
-  const found = problems(draft, gone ? undefined : doer, basis);
+  // Whoever is chosen and not known is never the assistant.
+  const unknown = !!draft.who && !doer;
+  const found = problems(draft, gone || unknown ? undefined : doer, basis);
   const answer = refused && whyRefused(refused, t, copy, reader, gone);
   const why: typeof answer =
     (missing && answer?.schedule?.code !== "task_not_found") ||
@@ -481,13 +483,17 @@ export function TaskForm({
   const whoError =
     why?.at === "who"
       ? why.text
-      : (attempt > 0 || missing) && reader && found.who
-        ? found.who === "gone"
-          ? copy.gone(reader.name)
-          : found.who === "ownerless"
-            ? t.synths.refusals.ownerless(reader.name)
-            : pausedRefusal(t, reader)
-        : undefined;
+      : unknown && attempt > 0
+        ? query.isPending && query.fetchStatus !== "idle"
+          ? t.common.loading
+          : t.agentInstances.notFound
+        : (attempt > 0 || missing) && reader && found.who
+          ? found.who === "gone"
+            ? copy.gone(reader.name)
+            : found.who === "ownerless"
+              ? t.synths.refusals.ownerless(reader.name)
+              : pausedRefusal(t, reader)
+          : undefined;
   const filesError =
     why?.at === "files"
       ? why.text
@@ -628,7 +634,7 @@ export function TaskForm({
           synths={synths}
           fixed={!!basis}
           error={whoError}
-          open={!!draft.open}
+          open={basis ? draft.open : !!draft.open}
           // With another synth it would be opened to other people.
           choose={(who) => change({ who, open: false })}
           turn={basis ? undefined : (open) => change({ open })}

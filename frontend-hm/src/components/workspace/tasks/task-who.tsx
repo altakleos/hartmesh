@@ -33,8 +33,8 @@ export function TaskWho({
   /** The task exists, and who does it stays. */
   fixed: boolean;
   error?: string;
-  /** Whether the task is for more people than its giver. */
-  open: boolean;
+  /** Whether the task is for more people than its giver; undefined where nobody said. */
+  open: boolean | undefined;
   choose: (who: string | null) => void;
   /** Without it the box only says how it is. */
   turn?: (open: boolean) => void;
@@ -56,13 +56,19 @@ export function TaskWho({
     [copy.shared, listed.filter((synth) => !isOwner(synth))],
   ] as const;
   const shared = doer?.sharing === "shared";
+  /** Somebody is chosen of whom only the address is known. */
+  const unknown = !!who && !doer;
   const opens = (all: boolean) =>
     all && doer ? copy.everyoneOpens(doer.name) : copy.onlyYouOpen;
   const said = !doer
-    ? [copy.seenByYou]
+    ? unknown
+      ? []
+      : [copy.seenByYou]
     : [
-        opens(shared && open),
-        (shared ? copy.remembers : copy.remembersAlone)(doer.name),
+        ...(shared && open === undefined ? [] : [opens(shared && !!open)]),
+        ...(doer.memory_enabled === false
+          ? []
+          : [(shared ? copy.remembers : copy.remembersAlone)(doer.name)]),
       ];
   // Read out as one, and only after somebody else was chosen.
   const settled = (uses: string[]) => {
@@ -84,6 +90,11 @@ export function TaskWho({
           <p className="text-muted-foreground text-sm">{copy.fixed}</p>
         </div>
       )}
+      {!listed.length && error && (
+        <div tabIndex={-1} data-invalid className="outline-none">
+          <FieldError id={`${id}-error`}>{error}</FieldError>
+        </div>
+      )}
       {listed.length > 0 && !fixed && (
         <>
           <label className="font-semibold" htmlFor={`${id}-who`}>
@@ -101,6 +112,12 @@ export function TaskWho({
               choose(event.target.value || null);
             }}
           >
+            {unknown && (
+              // Without it the browser would show the first one as chosen.
+              <option value={who} disabled hidden>
+                …
+              </option>
+            )}
             <option value="">{t.pages.appName}</option>
             {groups.map(
               ([label, entries]) =>
@@ -128,8 +145,12 @@ export function TaskWho({
           <FieldError id={`${id}-error`}>{error}</FieldError>
         </>
       )}
-      <div className="flex min-w-0 items-center gap-3 rounded-lg border p-3 text-sm wrap-anywhere">
-        <div className="min-w-0 flex-1">
+      <div
+        hidden={!said.length}
+        className="flex min-w-0 flex-wrap items-center gap-3 rounded-lg border p-3 text-sm wrap-anywhere"
+      >
+        {/* With large text the switch goes below, so that no word is broken. */}
+        <div className="min-w-0 flex-[1_1_12rem]">
           {shared && turn && (
             <label
               id={`${id}-open`}
@@ -152,7 +173,7 @@ export function TaskWho({
               id={`${id}-switch`}
               aria-labelledby={`${id}-open`}
               aria-describedby={`${id}-said`}
-              checked={open}
+              checked={!!open}
               onCheckedChange={(next) => {
                 turn(next);
                 setHeard(opens(next));
@@ -163,12 +184,17 @@ export function TaskWho({
       </div>
       <div
         id={`${id}-uses`}
-        className="text-muted-foreground text-sm wrap-anywhere"
+        className="text-muted-foreground text-sm wrap-anywhere empty:hidden"
       >
         {doer ? (
           <SynthUses key={doer.id} synth={doer} settled={settled} />
         ) : (
-          <Uses lines={[copy.productUses(t.pages.appName)]} settled={settled} />
+          !unknown && (
+            <Uses
+              lines={[copy.productUses(t.pages.appName)]}
+              settled={settled}
+            />
+          )
         )}
       </div>
       <p role="status" className="sr-only">

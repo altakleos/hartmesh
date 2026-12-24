@@ -126,6 +126,20 @@ test("who does it stands there and is not a choice", async () => {
   expect(screen.queryByRole("combobox", { name: "Who does it?" })).toBeNull();
 });
 
+test.each([
+  [undefined, null],
+  [false, /^Only you can open this task/],
+  [true, /^Everyone who can use Nova/],
+])(
+  "a task whose switch is %s says who can open it only when that is known",
+  async (open_to_everyone, line) => {
+    await edit({ kind: "timed", task: synthTaskDetail({ open_to_everyone }) });
+    expect(screen.getByText(/^Nova remembers what it learns/)).toBeTruthy();
+    if (line) expect(screen.getByText(line)).toBeTruthy();
+    else expect(screen.queryByText(/can open this task/)).toBeNull();
+  },
+);
+
 test("without a synth nothing is said about who", async () => {
   server.synths = [];
   await edit({ kind: "own", task: ownTask() });

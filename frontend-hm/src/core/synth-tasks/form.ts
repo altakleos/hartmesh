@@ -82,7 +82,7 @@ export function draftOf(basis: Basis): TaskDraft {
           review: record.review_required,
         },
       },
-      open: !!record.open_to_everyone,
+      open: record.open_to_everyone ?? undefined,
       due: record.due_at ?? undefined,
     };
   }
@@ -107,7 +107,7 @@ export function draftOf(basis: Basis): TaskDraft {
           review: basis.task.review_required ?? undefined,
         },
       },
-      open: !!basis.task.open_to_everyone,
+      open: basis.task.open_to_everyone ?? undefined,
       name: basis.task.own_name ? basis.task.name : undefined,
     };
   return {

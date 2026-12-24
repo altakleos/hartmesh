@@ -69,7 +69,7 @@ async function open(
       ),
   );
   if (server.synths.length)
-    await screen.findByRole("option", { name: /^Nova · / });
+    await screen.findAllByRole("option", { name: / · / });
   return { given, cancel };
 }
 const words = () => screen.getByLabelText<HTMLTextAreaElement>(/^What should/);
@@ -236,6 +236,41 @@ test("a colleague opens their task to everyone, and it is sent so", async () => 
   await waitFor(() => expect(given).toHaveBeenCalled());
   expect(once().body).toMatchObject({ open_to_everyone: true });
 });
+
+test("a synth that nobody knows here never turns into the assistant", async () => {
+  server.synths = [rigel];
+  const start = { who: NOVA, when: "repeats", words: "Count." } as const;
+  await act(
+    async () =>
+      void renderSynth(
+        <TaskForm
+          start={start}
+          cancel={rs.fn()}
+          backRef={createRef()}
+          onGiven={rs.fn()}
+        />,
+      ),
+  );
+  press("Schedule");
+  expect(
+    await screen.findByText("This synth is not available to you."),
+  ).toBeTruthy();
+  expect(screen.queryByText(/^Only you see this task/)).toBeNull();
+  expect(server.sent).toEqual([]);
+  // Somebody else can still do it.
+  type(who(), RIGEL);
+  expect(screen.queryByText(/not available to you/)).toBeNull();
+});
+
+test.each([nova, rigel])(
+  "of $name, whose memory is off, the box says nothing about remembering",
+  async (synth) => {
+    server.synths = [{ ...synth, memory_enabled: false }, vega];
+    await open({ who: synth.id, when: "now" });
+    expect(screen.getByText(/^Only you can open this task/)).toBeTruthy();
+    expect(screen.queryByText(/remembers/)).toBeNull();
+  },
+);
 
 test("another synth means other people, so the switch is off again", async () => {
   await open({ who: NOVA, when: "now" });
