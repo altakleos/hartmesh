@@ -114,11 +114,24 @@ export function ServiceQuestionCard({
       queryKey: ["service-question"],
       type: "active",
       predicate: (query) =>
+        !unavailable(query.state.error) &&
         canEnd(query.state.data as ServiceQuestionView | undefined),
     });
   // The page's open cards share one question every ten seconds, but no card
   // waits longer than a minute.
-  const pause = () => Math.min(10_000 * openCards().length, 60_000);
+  const pause = (cards = openCards()) =>
+    Math.min(10_000 * cards.length, 60_000);
+  const isThis = (query: { queryKey: readonly unknown[] }) =>
+    query.queryKey.at(-1) === card.request_id;
+  // Each card has its own moment in that time, so that cards which arrived
+  // together don't ask together. The page's clock differs from other people's.
+  const untilItsTurn = () => {
+    const cards = openCards();
+    const round = pause(cards);
+    const turn = (cards.findIndex(isThis) * round) / cards.length;
+    const wait = round - ((performance.now() + round - turn) % round);
+    return wait < 1000 ? wait + round : wait;
+  };
   const question = useQuery({
     queryKey: [
       "service-question",
@@ -137,7 +150,7 @@ export function ServiceQuestionCard({
       if (unavailable(query.state.error)) return false;
       const state = query.state.data?.state;
       if (state === "sending" || state === "waiting") return 2000;
-      return canEnd(query.state.data) && pause();
+      return canEnd(query.state.data) && untilItsTurn();
     },
   });
   const [pressed, setPressed] = useState<string | null>(null);
@@ -168,8 +181,7 @@ export function ServiceQuestionCard({
     const cards = openCards();
     const place = cards.findIndex(
       (query) =>
-        query.queryKey.at(-1) === card.request_id &&
-        Date.now() - query.state.dataUpdatedAt >= pause(),
+        isThis(query) && Date.now() - query.state.dataUpdatedAt >= pause(cards),
     );
     if (place >= 0) later((place * 2000) / cards.length);
   });
