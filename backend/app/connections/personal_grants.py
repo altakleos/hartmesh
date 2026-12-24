@@ -35,7 +35,8 @@ async def _accessible(agents, session, actor, instance_id, *, locked=False):
     await agents._human(actor, session=session)
     if not await agents.directory.account_on(actor.subject_id, session):
         raise AgentDenied()
-    if not await agent_access.access(session, instance_id, actor.subject_id, lock=locked):
+    # PostgreSQL takes no NUL in a value, and no synth has one in its id.
+    if "\x00" in instance_id or not await agent_access.access(session, instance_id, actor.subject_id, lock=locked):
         raise AgentDenied()
     return await session.get(AgentInstanceRow, instance_id)
 
