@@ -99,14 +99,15 @@ export function ServiceQuestionCard({
   const row = services?.find(
     (service) => service.service_id === card.service_id,
   );
-  // A choice saved elsewhere ends an open question. The company's has one only
-  // where this installation asks for choices.
-  const companyChooses = !!services?.some(
+  // A choice saved elsewhere ends an open question, where this installation
+  // asks for choices.
+  const peopleChoose = !!services?.some(
     (service) => service.choices !== undefined,
   );
   const canEnd = (view?: ServiceQuestionView) =>
+    peopleChoose &&
     view?.state === "open" &&
-    (view.scope === "personal" || (view.scope === "company" && companyChooses));
+    (view.scope === "personal" || view.scope === "company");
   const client = useQueryClient();
   const openCards = () =>
     client.getQueryCache().findAll({
