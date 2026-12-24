@@ -1369,6 +1369,15 @@ the result is still the newest; the checks before it only spare typing.
 That the synth is paused goes out as a status notice, because every other
 message of its bot waits until it is resumed.
 
+The answer that the changes were asked for carries "Resume". Its press is a
+`task_changes` act too, with a `resume` body: `task_resumes.py` calls
+`activate_work` under the act's ID, so a repeat after a restart finds the same
+attempt. It does not use the `activate` acts, whose origin must be a card with the
+whole assignment. With no room (`busy`, `work-limit`) the chat is told once and the
+start is tried again for `queue.max_wait_seconds`; nothing starts later than that.
+A refusal that passes by itself offers the button again. A start that went through
+says nothing here: the `status.starting` message of its Work event does.
+
 ## Assignment inventory and view primitives
 
 `AttentionReader.open_list` scans the complete owner-visible Work inventory
