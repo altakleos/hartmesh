@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import gc
 import json
 import threading
 from contextlib import asynccontextmanager
@@ -153,7 +154,7 @@ async def _channel(monkeypatch, *, mode="normal", shutdown_gate=None):
             assert not thread.is_alive(), "test must not leave a Telegram worker"
             await asyncio.to_thread(_cleanup_failed_assertion, loop, application)
         server.close()
-        await server.wait_closed()
+        # The server waits for its connections: one that a failed test left open would hold it up for good.
         for connection in api.connections:
             connection["writer"].close()
         pending = list(api.handlers)
@@ -161,6 +162,7 @@ async def _channel(monkeypatch, *, mode="normal", shutdown_gate=None):
             task.cancel()
         if pending:
             await asyncio.gather(*pending, return_exceptions=True)
+        await server.wait_closed()
 
 
 async def _assert_closed(api, application, thread, loop):
@@ -201,6 +203,132 @@ async def test_real_ptb_can_restart_after_complete_stop(monkeypatch):
             await _until(lambda: application.running and application.updater.running)
             await channel.stop()
             await _assert_closed(api, application, thread, loop)
+
+
+@pytest.mark.asyncio
+async def test_a_stop_in_the_moment_a_connection_stands_leaves_none_open(monkeypatch):
+    """The stop comes a fixed number of loop turns after deleteWebhook, so that one of them meets getUpdates connecting."""
+    from telegram.request import HTTPXRequest
+
+    answered = HTTPXRequest.do_request
+    turns = 0
+    cleanups = []
+
+    async def do_request(self, url, *args, **kwargs):
+        result = await answered(self, url, *args, **kwargs)
+        if url.lower().endswith("deletewebhook"):
+            loop = asyncio.get_running_loop()
+
+            async def stop_after():
+                for _ in range(turns):
+                    await asyncio.sleep(0)
+                channel._request_telegram_cleanup(loop)
+
+            cleanups.append(loop.create_task(stop_after()))
+        return result
+
+    monkeypatch.setattr(HTTPXRequest, "do_request", do_request)
+    async with _channel(monkeypatch) as (channel, api, start):
+        # What nobody closes is closed when it is collected, which would hide it here.
+        gc.disable()
+        try:
+            for turns in range(8):
+                application, thread, loop = await start()
+                await _until(lambda: channel._shutdown_resources_future is not None)
+                await channel.stop()
+                await _assert_closed(api, application, thread, loop)
+        finally:
+            gc.enable()
+
+
+@pytest.mark.asyncio
+async def test_a_stop_just_before_the_loop_runs_on_still_ends_it(monkeypatch):
+    """The polling thread has seen that it goes on polling, and its loop doesn't run yet."""
+    create = asyncio.new_event_loop
+    there, go_on = threading.Event(), threading.Event()
+
+    def new_event_loop():
+        loop = create()
+        run_forever = loop.run_forever
+        runs = []
+
+        def held():
+            # The first run is the startup's.
+            runs.append(1)
+            if len(runs) == 2:
+                there.set()
+                assert go_on.wait(10)
+            run_forever()
+
+        loop.run_forever = held
+        return loop
+
+    async with _channel(monkeypatch) as (channel, api, start):
+        monkeypatch.setattr(asyncio, "new_event_loop", new_event_loop)
+        application, thread, loop = await start()
+        try:
+            await _until(there.is_set)
+            stop = asyncio.create_task(channel.stop())
+            # By its first wait it has decided what to do with the loop.
+            await asyncio.sleep(0)
+        finally:
+            go_on.set()
+        await stop
+        await _assert_closed(api, application, thread, loop)
+
+
+@pytest.mark.asyncio
+async def test_work_handed_over_as_the_loop_ends_gets_an_answer(monkeypatch):
+    """The loop runs when the work asks, and has had its last turn when it is handed over."""
+    channel = TelegramChannel(MessageBus(), {"bot_token": "12345:offline-test-token"})
+    channel._application = SimpleNamespace(updater=SimpleNamespace(running=False), running=False, shutdown=AsyncMock(), bot=SimpleNamespace(shutdown=AsyncMock()))
+    monkeypatch.setattr(channel, "_bootstrap_telegram", AsyncMock())
+    last_turn, handed = threading.Event(), threading.Event()
+    hand_over, set_loop = asyncio.run_coroutine_threadsafe, asyncio.set_event_loop
+
+    def set_event_loop(loop):
+        set_loop(loop)
+        if loop is None:
+            last_turn.set()
+
+    def run_coroutine_threadsafe(coroutine, loop):
+        if threading.current_thread() is thread:
+            return hand_over(coroutine, loop)
+        close = loop.close
+
+        def close_after():
+            assert handed.wait(10)
+            close()
+
+        loop.close = close_after
+        loop.call_soon_threadsafe(loop.stop)
+        assert last_turn.wait(10)
+        try:
+            return hand_over(coroutine, loop)
+        finally:
+            handed.set()
+
+    monkeypatch.setattr(asyncio, "set_event_loop", set_event_loop)
+    monkeypatch.setattr(asyncio, "run_coroutine_threadsafe", run_coroutine_threadsafe)
+    ran = []
+
+    async def work():
+        ran.append(True)
+
+    channel._running = True
+    thread = threading.Thread(target=channel._run_polling)
+    thread.start()
+    try:
+        await _until(lambda: channel._tg_loop is not None and channel._tg_loop.is_running() and channel._bootstrap_task.done())
+        with pytest.raises(RuntimeError, match="ended before the work was done"):
+            await asyncio.wait_for(channel._run_on_telegram_loop(work()), 5)
+        with pytest.raises(RuntimeError, match="not running"):
+            await asyncio.wait_for(channel._run_on_telegram_loop(work()), 5)
+        assert not ran and not channel._tg_handed
+    finally:
+        handed.set()
+        await asyncio.to_thread(thread.join, 5)
+    assert not thread.is_alive() and channel._tg_loop.is_closed()
 
 
 @pytest.mark.asyncio
