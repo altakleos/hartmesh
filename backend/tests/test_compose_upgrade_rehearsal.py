@@ -767,6 +767,16 @@ def read_with_token(bundle, token, thread):
     return httpx.get(f"{bundle.url}/api/threads/{thread}", headers={"Authorization": f"Bearer {token}"}, trust_env=False, timeout=60).status_code
 
 
+def conversations_of(account):
+    return f"SELECT count(*) FROM threads_meta WHERE user_id = {literal(account['id'])}"
+
+
+def ran_once(person, task_id):
+    """The schedule after its one run, waiting for its next date; None until then."""
+    task = person.request("GET", f"/api/scheduled-tasks/{task_id}").json()
+    return task if task["status"] == "enabled" and task["run_count"] == 1 else None
+
+
 def seed_accounts(r, phase):
     """An account turned off, one whose seat was released, an access token and a schedule left "running", as the older release leaves them."""
     bundle, member = r.older, r.person("member")
@@ -781,6 +791,11 @@ def seed_accounts(r, phase):
         assert code == 0 and document["verdict"] == "disabled", document
     code, document = bundle.accounts("release-seat", account_id=left["departed"]["id"])
     assert code == 0 and document["released"] == left["departed"]["id"], document
+    # A release that remembers what an account leaves to do deletes the conversations itself; an earlier one keeps them.
+    deletes = bundle.psql("SELECT count(*) FROM information_schema.tables WHERE table_name = 'account_work'") != "0"
+    left["departed"]["conversations_kept"] = "0" if deletes else "1"
+    if deletes:
+        eventually(lambda: bundle.psql(conversations_of(left["departed"])) == "0", timeout=180, interval=3)
     # The released person's Space is emptied by a later pass, which the saved pending operations must not catch.
     eventually(lambda: not pending_operations(bundle), timeout=300, interval=5)
 
@@ -795,8 +810,14 @@ def seed_accounts(r, phase):
         f"WITH stuck AS (UPDATE scheduled_tasks SET status = 'running', next_run_at = now() - interval '1 hour', lease_owner = NULL, lease_expires_at = NULL WHERE id = {literal(stuck)} RETURNING id) SELECT count(*) FROM stuck"
     )
     assert changed == "1", changed
-    r.saved["accounts"] = {**left, "token": token, "token_thread": thread, "stuck": stuck}
-    phase["accounts"] = {**left, "stuck": stuck}
+    # A release that finds such a schedule by itself runs it here, and must be through before it is stopped.
+    try:
+        eventually(lambda: ran_once(member, stuck), timeout=90, interval=3)
+        ran_on = "older"
+    except AssertionError:
+        ran_on = "candidate"
+    r.saved["accounts"] = {**left, "token": token, "token_thread": thread, "stuck": stuck, "stuck_runs_on": ran_on}
+    phase["accounts"] = {**left, "stuck": stuck, "stuck_runs_on": ran_on}
 
 
 SEEDS = {"agents": seed_old_agents, "synths": seed_synths, "no-agents": seed_no_agents}
@@ -1077,9 +1098,9 @@ def check_accounts(r):
 
     code, document = bundle.accounts("enable", account_id=departed["id"])
     assert code == 1 and document["error"] == "released", document
-    kept = f"SELECT count(*) FROM threads_meta WHERE user_id = {literal(departed['id'])}"
+    kept = conversations_of(departed)
     before = bundle.psql(kept)
-    assert before == "1", f"the older release kept {before} conversations of the released account, not the one planted"
+    assert before == departed["conversations_kept"], f"the older release kept {before} conversations of the released account, not {departed['conversations_kept']}"
     # Repeated for an account an earlier release let go, the command deletes what was kept then.
     code, document = bundle.accounts("release-seat", account_id=departed["id"])
     assert code == 0 and document["released"] == departed["id"], document
@@ -1128,13 +1149,10 @@ def check_administrators_made_here(r):
 
 
 def check_stuck_schedule(r):
-    """Running without a lease, it was never due again on the older release; the candidate runs it and sets its next date."""
-
-    def ran():
-        task = r.person("member").request("GET", f"/api/scheduled-tasks/{r.saved['accounts']['stuck']}").json()
-        return task if task["status"] == "enabled" and task["run_count"] == 1 else None
-
-    return {"last_run_id": eventually(ran, timeout=300, interval=5)["last_run_id"]}
+    """Running without a lease, it runs once and gets its next date: on the candidate, unless the older release found it itself."""
+    saved = r.saved["accounts"]
+    task = eventually(lambda: ran_once(r.person("member"), saved["stuck"]), timeout=300, interval=5)
+    return {"last_run_id": task["last_run_id"], "ran_on": saved["stuck_runs_on"]}
 
 
 def finish_waiting_moves(r):

@@ -512,6 +512,7 @@ PINS = (
     ("start-without-storage-init", "backend/packages/harness/deerflow/spaces/backings.py", "LEGACY_SLOT_KINDS"),
     ("migration-line", "backend/packages/harness/deerflow/persistence/migrations/versions/0059_synths.py", "agents: upgrade to synths applied"),
     ("renderer-old-keys-warning", "deploy/compose/gateway/render_config.py", "no longer read and"),
+    ("accounts-through-upgrade", "backend/packages/harness/deerflow/persistence/migrations/versions/0085_account_work.py", '"account_work"'),
 )
 
 
@@ -808,6 +809,14 @@ def test_only_a_run_waits_for_agent_execution_and_an_installation_without_agents
     assert "if r.data != 'no-agents':" in source_of("agents_ready")
     assert "agents_ready(r)" in source_of("new_runs") and "agents_ready(r)" in source_of(PHASE_TESTS[3])
     assert "await_execution_ready" not in source_of("sign_in_again")
+
+
+def test_what_the_older_release_finishes_itself_is_waited_for_and_not_expected_again():
+    planted, checked = source_of("seed_accounts"), source_of("check_accounts")
+    assert "table_name = 'account_work'" in planted and "conversations_of(left['departed'])" in planted
+    assert planted.index("'release-seat'") < planted.index("['conversations_kept'] =") < planted.index("pending_operations(bundle)")
+    assert "before == departed['conversations_kept']" in checked
+    assert planted.index("status = 'running'") < planted.index("ran_once(member, stuck)") and "ran_once(" in source_of("check_stuck_schedule")
 
 
 def test_a_resize_that_fails_still_brings_the_stack_back():
