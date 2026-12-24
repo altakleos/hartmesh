@@ -29,6 +29,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Awaitable, Callable, Mapping
+from datetime import datetime
 from typing import Any, override
 from uuid import uuid4
 
@@ -163,7 +164,7 @@ class ServiceQuestionMiddleware(AgentMiddleware[AgentState]):
         except ServiceAsksFirst as question:
             return await self._asked(request, question, 1)
 
-    async def _asked(self, request: ToolCallRequest, question: ServiceAsksFirst, round_: int) -> ToolMessage:
+    async def _asked(self, request: ToolCallRequest, question: ServiceAsksFirst, round_: int, *, lost_at: datetime | None = None) -> ToolMessage:
         context = _context(request.runtime)
         vendor = question.named_vendor
         person = asker(request.runtime)
@@ -193,6 +194,7 @@ class ServiceQuestionMiddleware(AgentMiddleware[AgentState]):
             request_state=question.request_state,
             form=question.form.to_json(),
             round=round_,
+            answered_at=lost_at,
         )
         card = {
             "version": 1,
@@ -211,6 +213,8 @@ class ServiceQuestionMiddleware(AgentMiddleware[AgentState]):
         return message
 
     async def _replay(self, request: ToolCallRequest, handler, row: dict) -> ToolMessage:
+        from deerflow.persistence.service_questions.sql import APPROVALS
+
         context = _context(request.runtime)
         repository = _repository()
         run_id = str(context.get("run_id") or "")
@@ -219,9 +223,9 @@ class ServiceQuestionMiddleware(AgentMiddleware[AgentState]):
         token = replaying.set(replay)
         outcome = {"service_question_outcome": {"request_id": row["id"]}}
 
-        def not_taken(text: str) -> ToolMessage:
-            # An earlier answer may have arrived; that this one was not taken does not undo it.
-            return _message(request, words.UNKNOWN.replace("{vendor}", row["vendor"]) if row["answered_at"] else text, artifact=outcome)
+        def told(text: str) -> str:
+            """``text`` says that nothing was done. An earlier answer that may have arrived makes that untrue."""
+            return words.UNKNOWN.replace("{vendor}", row["vendor"]) if row["answered_at"] else text
 
         try:
             if request.tool is None:
@@ -232,31 +236,32 @@ class ServiceQuestionMiddleware(AgentMiddleware[AgentState]):
             result = await handler(request)
         except words.ConnectionChangedError:
             await repository.finish(row["id"], run_id, "not_done")
-            return not_taken("The connection changed. Nothing was sent. Do not try again.")
+            return _message(request, told("The connection changed. Nothing was sent. Do not try again."), artifact=outcome)
         except ServiceAsksFirst as question:
             if question.form is None or question.request_state is None or row["round"] >= MAX_ROUNDS:
                 await repository.finish(row["id"], run_id, "not_done")
-                return not_taken(await _cannot_show(question.named_vendor))
+                return _message(request, told(await _cannot_show(question.named_vendor)), artifact=outcome)
             await repository.finish(row["id"], run_id, "answered")
-            return await self._asked(request, question, row["round"] + 1)
+            return await self._asked(request, question, row["round"] + 1, lost_at=row["answered_at"])
         except ServiceQuestionExpired:
             await repository.finish(row["id"], run_id, "expired")
-            return not_taken(words.EXPIRED.replace("{vendor}", row["vendor"]))
-        except ServiceBlocked:
+            return _message(request, told(words.EXPIRED.replace("{vendor}", row["vendor"])), artifact=outcome)
+        except ServiceBlocked as block:
             await repository.finish(row["id"], run_id, "not_done")
-            raise
+            raise ServiceBlocked(told(block.guidance), block.tool_artifact["service_notice"]) from None
         except Exception as exc:  # noqa: BLE001 - nothing reached the person; the question stays open
             logger.warning("service question: the answer could not be sent (%s)", type(exc).__name__)
             await repository.release(row["id"], run_id, sent=bool(replay.sent))
             context[_REPLAY]["failed"] = True
-            return _message(request, "The answer was not sent.", artifact={"service_question_attempt": {"request_id": row["id"]}})
+            lost = bool(replay.sent) and row["choice_kind"] != "decline"
+            return _message(request, "The answer was not sent.", artifact={"service_question_attempt": {"request_id": row["id"], "lost": lost}})
         finally:
             replaying.reset(token)
         await repository.finish(row["id"], run_id, "answered")
-        if row["choice_kind"] == "decline":
-            context[_DECLINED] = True
-            result = append_notice_for_model(result, _message(request, words.DECLINED)) if isinstance(result, ToolMessage) else result
+        notice = "" if row["choice_kind"] in APPROVALS else told(words.DECLINED if row["choice_kind"] == "decline" else "")
+        context[_DECLINED] = row["choice_kind"] == "decline"
         if isinstance(result, ToolMessage):
+            result = append_notice_for_model(result, _message(request, notice)) if notice else result
             result.artifact = {**(result.artifact if isinstance(result.artifact, Mapping) else {}), **outcome}
         return result
 
@@ -299,9 +304,12 @@ class ServiceQuestionMiddleware(AgentMiddleware[AgentState]):
             if _STATES not in context:
                 repository = _repository()
                 context[_STATES] = await repository.states(str(context.get("thread_id") or "")) if repository is not None else {}
+            # A copied conversation has the messages without the rows.
+            attempts = [message.artifact["service_question_attempt"] for message in request.messages if _failed_attempt(message)]
+            lost = {attempt["request_id"]: "unknown" for attempt in attempts if attempt.get("lost", True)}
             for index in cards:
                 card = messages[index]
-                notice = _NOTICES.get(context[_STATES].get(_is_card(card), "not_answered"))
+                notice = _NOTICES.get({**lost, **context[_STATES]}.get(_is_card(card), "not_answered"))
                 if notice:
                     vendor = card.artifact["human_input"].get("vendor") or ""
                     messages[index] = append_notice_for_model(card, _message_for(card, notice.replace("{vendor}", vendor)))

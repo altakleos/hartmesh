@@ -134,7 +134,7 @@ export function ServiceQuestionCard({
 
   const view = question.data;
 
-  // The answering run ended and the question is open again: nothing was sent.
+  // The answering run ended without a result, and the question is open again.
   useEffect(() => {
     if (view?.state === "sending") {
       // A reload can land here without a local button press.
@@ -254,13 +254,15 @@ export function ServiceQuestionCard({
     </Button>
   );
 
+  const noResult = t.synths.connections.callRefused.other(
+    service,
+    t.pages.appName,
+  );
   let body;
   if (closed) {
     body = (
       <p className="text-sm" aria-live="polite">
-        {view.state === "unknown"
-          ? t.synths.connections.callRefused.other(service, t.pages.appName)
-          : outcomeLine(view, copy, fmt)}
+        {view.state === "unknown" ? noResult : outcomeLine(view, copy, fmt)}
       </p>
     );
   } else {
@@ -293,9 +295,9 @@ export function ServiceQuestionCard({
             {fmt(company, { vendor, service })}
           </p>
         ) : null}
-        {failed ? (
+        {failed || view.answer_lost ? (
           <p className="text-destructive text-sm" role="alert">
-            {copy.actionFailed}
+            {view.answer_lost ? noResult : copy.actionFailed}
           </p>
         ) : null}
         <div className="flex flex-wrap gap-2">{front.map(choiceButton)}</div>
