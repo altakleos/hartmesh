@@ -1060,13 +1060,15 @@ def check_accounts(r):
     assert answer["person"]["state"] == "on", answer
     person = sign_in(bundle, PERSON_EMAILS["leaver"], PERSON_PASSWORD)
     person.request("GET", f"/api/langgraph/threads/{leaver['thread']}/state")
-    assert person.request("GET", f"/api/scheduled-tasks/{leaver['schedule']}").json()["status"] == "enabled", "the schedule the older release paused did not come back"
+    # Turning on answers before the server has given back what was held.
+    eventually(lambda: person.request("GET", f"/api/scheduled-tasks/{leaver['schedule']}").json()["status"] == "enabled", timeout=180, interval=3)
     person.client.close()
 
     code, document = bundle.accounts("enable", account_id=departed["id"])
     assert code == 1 and document["error"] == "released", document
     kept = f"SELECT count(*) FROM threads_meta WHERE user_id = {literal(departed['id'])}"
     before = bundle.psql(kept)
+    assert before == "1", f"the older release kept {before} conversations of the released account, not the one planted"
     # Repeated for an account an earlier release let go, the command deletes what was kept then.
     code, document = bundle.accounts("release-seat", account_id=departed["id"])
     assert code == 0 and document["released"] == departed["id"], document
