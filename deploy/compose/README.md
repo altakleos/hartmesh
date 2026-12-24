@@ -298,7 +298,9 @@ is a duplicate to fix at the provider, not here.
 
 Where no role mapping is configured, the administrators' list is read from
 the address the sign-in settles on, so a changed address can promote or
-demote in the same sign-in. That is why the domain rule above is not
+demote in the same sign-in. Where the stored address is left alone, the role
+is too, also when another account takes the new address during the sign-in.
+That is why the domain rule above is not
 optional: without it, acquiring an address on the administrators' list would
 be a promotion the domain list exists to prevent.
 
