@@ -7,6 +7,7 @@ from sqlalchemy import JSON, BigInteger, DateTime, ForeignKey, Index, Integer, S
 from sqlalchemy.orm import Mapped, mapped_column
 
 from deerflow.persistence.base import Base
+from deerflow.persistence.run.model import SpokenText
 
 
 class SubagentBatchRow(Base):
@@ -70,11 +71,11 @@ class SubagentBatchItemRow(Base):
     stopped_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     stop_others_due_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     model_name: Mapped[str | None] = mapped_column(String(128), nullable=True)
-    result: Mapped[str | None] = mapped_column(Text, nullable=True)
+    result: Mapped[str | None] = mapped_column(SpokenText, nullable=True)
     result_artifact: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
-    result_preview: Mapped[str | None] = mapped_column(Text, nullable=True)
+    result_preview: Mapped[str | None] = mapped_column(SpokenText, nullable=True)
     result_truncated: Mapped[bool] = mapped_column(default=False)
-    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    error: Mapped[str | None] = mapped_column(SpokenText, nullable=True)
     stop_reason: Mapped[str | None] = mapped_column(String(64), nullable=True)
     token_usage: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

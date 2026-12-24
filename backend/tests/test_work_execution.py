@@ -1137,3 +1137,65 @@ async def test_a_read_during_settlement_shows_a_row_and_its_attempt_from_one_mom
     assert fired and (during["status"], during["attempt"]["status"]) != ("open", "succeeded"), "The row and its attempt come from one moment, and settling moves them together"
     settled = await seen()
     assert (settled["status"], settled["attempt"]["status"]) == ("submitted", "succeeded")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("last", ["outcome", "request_input"])
+async def test_a_nul_in_what_a_synth_says_cannot_hold_up_its_work(execution, monkeypatch, last):
+    """What it reports and what it answers, through its own tool and the run of its attempt."""
+    import json
+    from unittest.mock import AsyncMock, patch
+
+    from langchain_core.messages import AIMessage
+
+    from deerflow.agent_instances.conversations import AGENT_EXECUTION_CONTEXT_KEY
+    from deerflow.agent_instances.human_input import HumanInput
+    from deerflow.agent_instances.runtime import InstanceSandboxProvider
+    from deerflow.agent_instances.work_tools import read_work_context, report_work
+    from deerflow.community.aio_sandbox.aio_sandbox import AioSandbox
+    from deerflow.config.app_config import AppConfig
+    from deerflow.persistence.run.model import RunChangeClockRow
+    from deerflow.persistence.run.sql import RunRepository
+    from deerflow.runtime.runs.manager import RunManager
+    from deerflow.runtime.runs.worker import RunContext, run_agent
+
+    service, admitted, row, sf = execution
+    async with sf.kw["bind"].begin() as connection:
+        await connection.run_sync(RunChangeClockRow.__table__.create, checkfirst=True)
+    scope = await service.reserve(execution=admitted, work_id=row["id"], request=activation(admitted, row))
+    active = replace(admitted, work=scope)
+    manager = RunManager(store=RunRepository(sf))
+    run = await manager.create_or_reject(active.thread_id, "lead_agent", user_id="alice", idempotency_key="agent-work:" + scope.attempt_id, metadata={"agent_work_id": row["id"], "agent_work_attempt_id": scope.attempt_id})
+    with patch("deerflow.community.aio_sandbox.aio_sandbox.AioSandboxClient"):
+        sandbox = AioSandbox(id="qualification", base_url="http://localhost:8080")
+    provider = InstanceSandboxProvider(active, sandbox, app_config=AppConfig(sandbox={"use": "deerflow.sandbox.local.local_sandbox_provider:LocalSandboxProvider"}), skill_revision="synthetic-test")
+    monkeypatch.setattr("deerflow.agent_instances.runtime.prepare_environment", AsyncMock(return_value=provider))
+    runtime = SimpleNamespace(context={AGENT_EXECUTION_CONTEXT_KEY: active})
+
+    class Synth:
+        async def astream(self, *args, **kwargs):
+            question = {"purpose": "decision", "reason": "two\x00ways", "expected_response": "a\x00choice", "choices": ["lef\x00t", "righ\x00t"]}
+            for said in (
+                {"action": "progress", "statement": "half\x00way", "next_action": "the\x00rest"},
+                {"action": "suggest", "statement": "check\x00links"},
+                {"action": last, "statement": "all\x00done", **(question if last == "request_input" else {})},
+            ):
+                revision = json.loads(await read_work_context.coroutine(runtime))["work"]["revision"]
+                await report_work.coroutine(ReportWork(operation_id=operation(), expected_revision=revision, **said), runtime)
+            yield {"messages": [AIMessage("It is\x00 done.")]}
+
+    bridge = SimpleNamespace(publish=AsyncMock(), publish_end=AsyncMock(), cleanup=AsyncMock())
+    context = RunContext(checkpointer=None, event_store=None, agent_execution=active)
+    await run_agent(bridge, manager, run, ctx=context, agent_factory=lambda **_: Synth(), graph_input={}, config={}, thread_incarnation=active.thread_incarnation)
+
+    assert run.status == "success", run.error
+    shown = await service.work.get(actor=BOB, instance_id=active.instance.id, work_id=row["id"])
+    assert (shown["progress"], shown["attempt"]["status"]) == ("halfway", "succeeded")
+    if last == "outcome":
+        assert (shown["status"], shown["outcome"]["statement"]) == ("submitted", "alldone")
+    else:
+        asked = await HumanInput(service.work).get(actor=BOB, request_id=shown["human_input_request_id"])
+        assert (shown["status"], asked["question"], asked["reason"], asked["choices"]) == ("blocked", "alldone", "twoways", ["left", "right"])
+    history = await service.work.history(actor=ALICE, instance_id=active.instance.id, work_id=row["id"])
+    assert "checklinks" in json.dumps(history) and "\\u0000" not in json.dumps(history)
+    await manager.create_or_reject(active.thread_id, "lead_agent", user_id="alice")

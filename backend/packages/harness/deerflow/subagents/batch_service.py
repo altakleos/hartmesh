@@ -40,6 +40,7 @@ from deerflow.subagents.provider_failures import ProviderFailure
 from deerflow.subagents.status_contract import batch_stop_reason, effective_stop_reason, interrupted_batch_report
 from deerflow.utils.assembly_io import run_assembly
 from deerflow.utils.file_io import await_drained
+from deerflow.utils.storable_text import error_text, without_nul
 
 logger = logging.getLogger(__name__)
 
@@ -1015,7 +1016,7 @@ class SubagentBatchService:
                 if first_interrupted_write:
                     # The guard can publish a partial reply before the stream
                     # closes and the executor publishes its terminal state.
-                    pending_error = "The model stream was interrupted." if cancellation is not None else str(exc)[:4_000]
+                    pending_error = "The model stream was interrupted." if cancellation is not None else error_text(exc)[:4_000]
                     settlement = self._result_settlement(result, lease, effective_model, pending_error=pending_error)
                 elif provider and settlement is None:
                     settlement = self._result_settlement(result, lease, effective_model)
@@ -1031,7 +1032,7 @@ class SubagentBatchService:
                         result=None,
                         result_preview=None,
                         result_truncated=False,
-                        error=str(exc)[:4_000],
+                        error=error_text(exc)[:4_000],
                         stop_reason=None,
                         token_usage=usage,
                         model_name=effective_model if usage else None,
@@ -1065,6 +1066,7 @@ class SubagentBatchService:
     def _result_settlement(self, result, lease, effective_model, acceptance_verdict=None, *, pending_error=None):
         status = result.status
         raw_result = (result.result if status is SubagentStatus.COMPLETED else interrupted_batch_report(result, supervised=True)) or ""
+        raw_result = without_nul(raw_result)
         truncated = len(raw_result) > self._config.max_result_chars
         stored_result = raw_result[: self._config.max_result_chars] if raw_result else None
         preview = raw_result[: self._config.result_preview_max_chars] if raw_result else None

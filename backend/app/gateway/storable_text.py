@@ -8,6 +8,8 @@ import logging
 import re
 
 from fastapi import HTTPException, Request
+from fastapi.exception_handlers import request_validation_exception_handler
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from sqlalchemy.exc import DataError, DBAPIError
 from starlette.types import ASGIApp, Receive, Scope, Send
@@ -35,9 +37,24 @@ def _refused() -> JSONResponse:
     return JSONResponse({"detail": _REFUSED}, 422, _NOT_KEPT)
 
 
-def refuse_nul(sent) -> None:
-    """For an ID that somebody else than SQLAlchemy looks up, so that ``unstorable_handler`` never sees it refused."""
-    if isinstance(sent, str) and "\x00" in sent:
+def holds_unstorable(sent) -> bool:
+    """Whether this value, or any name or text within it, holds a NUL or half a surrogate. Changes nothing."""
+    rest = [sent]
+    while rest:
+        value = rest.pop()
+        if isinstance(value, str):
+            if "\x00" in value or _HALF_A_SURROGATE.search(value):
+                return True
+        elif isinstance(value, dict):
+            rest += [*value, *value.values()]
+        elif isinstance(value, list | tuple):
+            rest += value
+    return False
+
+
+def refuse_unstorable(sent) -> None:
+    """For what names something and is looked up without SQLAlchemy, so that ``unstorable_handler`` never sees it refused."""
+    if holds_unstorable(sent):
         raise HTTPException(422, _REFUSED, _NOT_KEPT)
 
 
@@ -123,6 +140,14 @@ def is_unstorable(exc: Exception) -> bool:
     # A synchronous connection refuses a NUL itself, before it sends anything.
     values = exc.params.values() if isinstance(exc.params, dict) else exc.params or ()
     return isinstance(exc, DataError) and any(isinstance(value, str) and "\x00" in value for value in values)
+
+
+async def invalid_handler(request: Request, exc: RequestValidationError) -> JSONResponse:
+    """FastAPI's own answer. It repeats what was sent, which cannot be done with half a surrogate."""
+    try:
+        return await request_validation_exception_handler(request, exc)
+    except UnicodeEncodeError:
+        return _refused()
 
 
 async def unstorable_handler(request: Request, exc: DBAPIError) -> JSONResponse:

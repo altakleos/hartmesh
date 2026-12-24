@@ -131,6 +131,7 @@ from deerflow.trace_context import DEERFLOW_TRACE_METADATA_KEY, ensure_trace_id,
 from deerflow.tracing import inject_langfuse_metadata
 from deerflow.utils.assembly_io import run_assembly
 from deerflow.utils.messages import is_unfinished_tool_reply, message_to_text
+from deerflow.utils.storable_text import error_text
 from deerflow.workspace_changes import capture_output_snapshot, capture_workspace_snapshot, get_changed_output_paths, record_workspace_changes
 from deerflow.workspace_changes.handoff import bind_output_snapshot
 from deerflow.workspace_changes.types import WorkspaceSnapshot
@@ -2896,7 +2897,7 @@ async def _run_agent(
         except Exception:
             logger.warning("Failed to stop commands after run failure", exc_info=True)
         checkpoint_resume_rejected = isinstance(exc, CheckpointResumeRejected)
-        error_msg = f"{exc}"
+        error_msg = error_text(exc)
         # A failed model call's text can quote the call's key: the record,
         # the stream and the log get its sentence and its status instead.
         model_failure = _escaped_model_failure(journal, exc, ctx.app_config, record.model_name)

@@ -5,10 +5,26 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from uuid import uuid4
 
-from sqlalchemy import JSON, BigInteger, Boolean, DateTime, Index, Integer, String, Text, UniqueConstraint, false, func, text
+from sqlalchemy import JSON, BigInteger, Boolean, DateTime, Index, Integer, String, Text, TypeDecorator, UniqueConstraint, false, func, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from deerflow.persistence.base import Base
+from deerflow.utils.storable_text import without_nul
+
+
+class SpokenText(TypeDecorator):
+    """What a person, a model or an error said, without what a database cannot hold.
+
+    These columns are written together with the end of a run or of a batch item.
+    One character in them must not keep it from ending: a conversation would stay
+    busy, and an item would run, and be paid for, again.
+    """
+
+    impl = Text
+    cache_ok = True
+
+    def process_bind_param(self, value, dialect):
+        return value if value is None else without_nul(value).encode("utf-8", "replace").decode("utf-8")
 
 
 class RunRow(Base):
@@ -32,15 +48,15 @@ class RunRow(Base):
     # Independent of ordinary Run snapshots so late progress writes cannot
     # overwrite inputs accepted by another Gateway.
     run_inputs_json: Mapped[dict | None] = mapped_column(JSON, nullable=True)
-    error: Mapped[str | None] = mapped_column(Text)
+    error: Mapped[str | None] = mapped_column(SpokenText)
     stop_reason: Mapped[str | None] = mapped_column(String(50))
     # Final evaluator outcome, written atomically with terminal run status.
     goal_verdict: Mapped[dict | None] = mapped_column(JSON, nullable=True)
 
     # Convenience fields (for listing pages without querying RunEventStore)
     message_count: Mapped[int] = mapped_column(default=0)
-    first_human_message: Mapped[str | None] = mapped_column(Text)
-    last_ai_message: Mapped[str | None] = mapped_column(Text)
+    first_human_message: Mapped[str | None] = mapped_column(SpokenText)
+    last_ai_message: Mapped[str | None] = mapped_column(SpokenText)
 
     # Token usage (accumulated in-memory by RunJournal, written on run completion)
     total_input_tokens: Mapped[int] = mapped_column(default=0)
