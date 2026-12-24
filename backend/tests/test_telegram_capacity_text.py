@@ -18,6 +18,14 @@ def test_capacity_copy_uses_global_counts_without_inventing_visible_occupants(ma
     assert phrase in text and "Reviewer" not in text
 
 
+@pytest.mark.parametrize(("locale", "words"), [("en", "Another task is running, and only one can run at a time here."), ("zh-CN", "另一项任务正在执行，这里一次只能执行一个。")])
+def test_where_one_runs_at_a_time_it_says_so_in_the_words_of_the_browser(locale, words):
+    from app.telegram_bots.work_capacity_text import Capacity, waiting_html
+
+    source = Capacity.parse({"max": 1, "in_use": 1, "running": []})
+    assert words in waiting_html(source, objective="Review this guide", locale=locale, people={}, time=lambda value: "09:11")
+
+
 def test_room_available_does_not_claim_another_assignment_is_running():
     from app.telegram_bots.work_capacity_text import Capacity, waiting_html
 

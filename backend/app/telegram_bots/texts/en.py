@@ -32,7 +32,7 @@ TEXTS: dict[str, str] = {
     "busy.work_limit_which_no_time": '{other} is working on "{objective}", started by {person}.',
     "busy.work_limit_which_no_person": '{other} is working on "{objective}", started at {time}.',
     "busy.work_limit_which_basic": '{other} is working on "{objective}".',
-    "busy.work_limit": '"{objective}" is saved. Another assignment is running, and only one can run at a time here. A message arrives in this chat when this one can start.',
+    "busy.work_limit": '"{objective}" is saved. Another task is running, and only one can run at a time here. A message arrives in this chat when this one can start.',
     "busy.work_limit_many": '"{objective}" is saved. {n} assignments are running, the most that can run at once here. A message arrives in this chat when this one can start.',
     "busy.work_limit_which": '{other} is working on "{objective}", started at {time} by {person}.',
     "busy.place_free": 'Can start now: "{objective}"\nA place is free.',

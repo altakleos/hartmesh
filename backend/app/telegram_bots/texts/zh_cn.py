@@ -32,7 +32,7 @@ TEXTS: dict[str, str] = {
     "busy.work_limit_which_no_time": "{other}正在处理“{objective}”，由{person}开始。",
     "busy.work_limit_which_no_person": "{other}正在处理“{objective}”，开始于{time}。",
     "busy.work_limit_which_basic": "{other}正在处理“{objective}”。",
-    "busy.work_limit": "“{objective}”已保存。目前有另一个任务正在进行，这里一次只能处理一个任务。有空位时，这个聊天会收到消息。",
+    "busy.work_limit": "“{objective}”已保存。另一项任务正在执行，这里一次只能执行一个。有空位时，这个聊天会收到消息。",
     "busy.work_limit_many": "“{objective}”已保存。目前同时进行的{n}个任务已达到上限。有空位时，这个聊天会收到消息。",
     "busy.work_limit_which": "{other}正在处理“{objective}”，由{person}于{time}开始。",
     "busy.place_free": "现在可以开始：“{objective}”\n有空位了。",
