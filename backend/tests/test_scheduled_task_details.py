@@ -346,6 +346,10 @@ NOTICE = "a" * 32
 #: doors to one task or time it already has, which every kind goes through.
 TASK_METHODS = {
     "create": None,
+    # They find a task by the request that made it. That of a synth's is kept
+    # under the synth, and the page's own names none.
+    "create_once": None,
+    "made_before": None,
     "set_finalization_observer": None,
     "set_web_notice_observer": None,
     "get_internal": None,
