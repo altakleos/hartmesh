@@ -641,7 +641,8 @@ export function createEnUS(product: string): Translations {
         `${name}'s memory cannot be shown right now.`,
     },
     synths: {
-      privateNotice: (name) => `Only you can use ${name}.`,
+      privateNotice: (name) =>
+        `Only you can use ${name}. It can never be shared.`,
       memoryNotice: (name, owner) =>
         `${name} remembers what it learns in every conversation and assignment, and may use it with anyone it is shared with, now or later. ${owner} can see and change what it remembers.`,
       memoryNoticeForOwner: (name) =>

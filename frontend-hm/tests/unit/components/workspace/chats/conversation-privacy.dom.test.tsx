@@ -237,7 +237,7 @@ test("asks nobody with memory switched off, for a private synth, or in the recor
   await says(copy.privacyMemoryOff("Nova"));
   off.unmount();
   const own = renderSynth(line({ sharing: "private" }));
-  await says("Only you can use Nova.");
+  await says("Only you can use Nova. It can never be shared.");
   own.unmount();
   renderSynth(
     <ConversationPrivacy

@@ -602,7 +602,7 @@ export function createZhCN(product: string): Translations {
       memoryUnavailable: (name) => `目前无法显示 ${name} 的记忆。`,
     },
     synths: {
-      privateNotice: (name) => `只有你能使用 ${name}。`,
+      privateNotice: (name) => `只有你能使用 ${name}，它永远无法共享。`,
       memoryNotice: (name, owner) =>
         `${name} 会记住它在每个对话和任务中了解到的内容，并可能在与任何共享对象（无论现在还是以后）交谈时用到这些内容。${owner} 可以查看和修改这些记忆。`,
       memoryNoticeForOwner: (name) =>

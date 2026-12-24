@@ -63,7 +63,7 @@ for (const width of [360, 768, 1280]) {
           await page.goto(`/workspace/chats/${MOCK_THREAD_ID}`);
           const privacy = page.getByText(
             sharing === "private"
-              ? `Only you can use ${name}.`
+              ? `Only you can use ${name}. It can never be shared.`
               : `${COLLEAGUE.name} can't open this conversation, but ${name} may tell ${COLLEAGUE.name.split(" ")[0]} things you say here.`,
             { exact: true },
           );

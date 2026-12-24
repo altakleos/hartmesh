@@ -952,7 +952,7 @@ describe("instance setup privacy", () => {
       await screen.findByText(
         library
           ? /Only you and Mira can read this conversation.*library can be opened by everyone Mira is shared with\./
-          : "Only you can use Mira.",
+          : "Only you can use Mira. It can never be shared.",
       );
       expect(document.body.textContent.includes("library")).toBe(library);
     },
