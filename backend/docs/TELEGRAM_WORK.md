@@ -1375,7 +1375,9 @@ The answer that the changes were asked for carries "Resume". Its press is a
 attempt. It does not use the `activate` acts, whose origin must be a card with the
 whole assignment. With no room (`busy`, `work-limit`) the chat is told once and the
 start is tried again for `queue.max_wait_seconds`; nothing starts later than that.
-A refusal that passes by itself offers the button again. A start that went through
+"Cancel" under that message ends the wait; a start already under way is stopped by
+`cancel_requested_at` unless it was admitted before, so the chat says it may have
+completed. Each try first tells what room would not change, such as a lost right. A refusal that passes by itself offers the button again. A start that went through
 says nothing here: the `status.starting` message of its Work event does.
 
 ## Assignment inventory and view primitives

@@ -124,7 +124,7 @@ async def test_what_stands_in_the_way_is_said_and_nothing_starts(chat, why):
         "newer": "The task has run again since and is being worked on. Wait for the new result.",
         "changed": "This result has changed since. Open it to see how it stands now.",
         "paused": f"{name} is paused. {name}'s owner can resume it on the web.",
-        "owner": "Permission to start this assignment is missing. Ask an administrator.",
+        "owner": f"Only {name}'s owner can do that.",
     }[why]
     if why == "newer":
         await chat.newer(status="running")
@@ -173,13 +173,18 @@ async def test_the_button_is_left_out_for_an_account_that_may_not_start_work(wor
 async def test_a_start_waits_two_minutes_for_room(chat, reason, room):
     chat.e.full = reason
     await chat.press(await chat.button("work_start"))
-    assert await chat.texts() == [WAITS]
+    (call,) = await chat.deliver()
+    assert call.parameters["text"] == WAITS and shown(call) == ["Cancel"]
+    told = (await chat.button("cancel_wait")).message_id
     if room:
         chat.e.full = None
     chat.e.clock.advance(20 if room else 130)
     await chat.services.task_changes.tick()
+    # There is nothing left to cancel.
+    assert await chat.button("cancel_wait") is None
     if room:
         assert await chat.texts() == [] and chat.e.launches == [chat.work_id]
+        assert [edit.parameters["message_id"] for edit in chat.e.channel.bot.request.calls if edit.endpoint == "editMessageReplyMarkup"][-1] == told
         return
     (call,) = await chat.deliver()
     assert call.parameters["text"] == GAVE_UP and shown(call) == ["Resume", "Open in HartMesh"]
@@ -192,6 +197,153 @@ async def test_a_start_waits_two_minutes_for_room(chat, reason, room):
     assert chat.e.launches == [chat.work_id]
 
 
+@pytest.mark.asyncio
+async def test_a_wait_can_be_cancelled(chat):
+    chat.e.full = "busy"
+    await chat.press(await chat.button("work_start"))
+    assert await chat.texts() == [WAITS]
+    cancel = await chat.button("cancel_wait")
+    await chat.press(cancel)
+    (call,) = await chat.deliver()
+    assert (call.endpoint, call.parameters["message_id"], call.parameters["text"], shown(call)) == ("editMessageText", cancel.message_id, "Not started.", ["Open in HartMesh"])
+    chat.e.full = None
+    chat.e.clock.advance(20)
+    await chat.services.task_changes.tick()
+    await chat.press(cancel)
+    assert chat.e.launches == [] and await attempts(chat) == ["succeeded"] and await acts(chat) == ["done", "refused"]
+
+
+CANCELLED_LATE = "Further starts were cancelled, but the earlier start may have completed. Open the assignment to check."
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("begun", ["before it is admitted", "already admitted", "before a restart"])
+async def test_a_cancel_beside_a_start_that_has_begun_says_so(chat, monkeypatch, begun):
+    from app.gateway import work_execution
+
+    chat.e.full = "busy"
+    await chat.press(await chat.button("work_start"))
+    await chat.deliver()
+    cancel, whole = await chat.button("cancel_wait"), work_execution.activate_work
+
+    async def start(*args, **kwargs):
+        if begun != "before it is admitted":
+            await whole(*args, **kwargs)
+        if begun == "before a restart":
+            raise RuntimeError("connection lost")
+        await chat.press(cancel)
+        if begun == "before it is admitted":
+            await whole(*args, **kwargs)
+
+    chat.e.full = None
+    chat.e.clock.advance(20)
+    with monkeypatch.context() as patch:
+        patch.setattr(work_execution, "activate_work", start)
+        await chat.services.task_changes.tick()
+    if begun == "before a restart":
+        chat.services.task_changes = TaskChanges(chat.services)
+        await chat.press(cancel)
+    assert await chat.texts() == [CANCELLED_LATE]
+    chat.e.clock.advance(20)
+    await chat.services.task_changes.tick()
+    assert len(chat.e.launches) == (0 if begun == "before it is admitted" else 1)
+    assert await chat.texts() == []
+
+
+@pytest.mark.asyncio
+async def test_a_wait_that_is_over_before_it_was_told_is_not_told(chat):
+    chat.e.full = "busy"
+    await chat.press(await chat.button("work_start"))
+    chat.e.full = None
+    chat.e.clock.advance(20)
+    await chat.services.task_changes.tick()
+    assert await chat.texts() == [] and chat.e.launches == [chat.work_id]
+
+
+@pytest.mark.asyncio
+async def test_a_press_answered_while_it_was_looked_at_again_is_not_started_after_all(chat, monkeypatch):
+    """Two looks at the same press: the second is answered while the first still reads it."""
+    import asyncio
+
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    chat.e.full = "busy"
+    await chat.press(await chat.button("work_start"))
+    await chat.deliver()
+    act_id = (await chat.button("cancel_wait")).payload["act_id"]
+    whole, read, go = AsyncSession.get, asyncio.Event(), asyncio.Event()
+
+    async def slowly(self, entity, ident, **kwargs):
+        found = await whole(self, entity, ident, **kwargs)
+        if entity is TelegramActRow and not kwargs and not read.is_set():
+            read.set()
+            await go.wait()
+        return found
+
+    monkeypatch.setattr(AsyncSession, "get", slowly)
+    owner = chat.services.task_changes
+    first = asyncio.create_task(owner._send(chat.e.channel, act_id))
+    await read.wait()
+    chat.e.full = "run-limit"
+    await owner._send(chat.e.channel, act_id)
+    chat.e.full = None
+    go.set()
+    await first
+    assert chat.e.launches == [chat.work_id] and await chat.texts() == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("room", [True, False])
+@pytest.mark.parametrize("status", ["running", "stopping"])
+async def test_a_start_from_the_page_during_the_wait_is_told(chat, room, status):
+    chat.e.full = "busy"
+    await chat.press(await chat.button("work_start"))
+    await chat.deliver()
+    async with chat.e.db.sessions.begin() as writer:
+        work = await writer.get(AgentWorkRow, chat.work_id)
+        old = await writer.scalar(select(AgentWorkAttemptRow).where(AgentWorkAttemptRow.work_id == chat.work_id))
+        work.revision += 1
+        writer.add(AgentWorkAttemptRow(**{**{column.key: getattr(old, column.key) for column in AgentWorkAttemptRow.__mapper__.column_attrs}, "id": "e" * 32, "activation_id": "d" * 32, "run_id": "from-the-page", "status": status}))
+    if room:
+        chat.e.full = None
+    chat.e.clock.advance(20)
+    await chat.services.task_changes.tick()
+    (call,) = await chat.deliver()
+    name = chat.e.instance.name
+    if status == "running":
+        assert (call.parameters["text"], shown(call)) == (f"{name} is already working on this.", ["Open in HartMesh"])
+    else:
+        assert call.parameters["text"].startswith(f"{name}'s last work on this is still being closed.") and shown(call) == ["Resume", "Open in HartMesh"]
+    assert chat.e.launches == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("seconds", [20, 130])
+@pytest.mark.parametrize("lost", ["permission", "owner"])
+async def test_a_right_lost_during_the_wait_is_told_at_once_without_the_button(chat, monkeypatch, seconds, lost):
+    from app.telegram_bots import task_changes
+
+    chat.e.full = "busy"
+    await chat.press(await chat.button("work_start"))
+    await chat.deliver()
+    if lost == "permission":
+
+        async def less(*args, **kwargs):
+            return frozenset({"agents:read", "agents:write"})
+
+        monkeypatch.setattr(task_changes, "ceilings", less)
+        text = "Permission to start this assignment is missing. Ask an administrator."
+    else:
+        async with chat.e.db.sessions.begin() as writer:
+            (await writer.get(AgentInstanceRow, chat.e.instance.id)).owner_id = "somebody-else"
+            await chat.e.db.hold(writer, chat.e.instance.id, chat.e.link.owner_user_id, "shared")
+        text = f"Only {chat.e.instance.name}'s owner can do that."
+    chat.e.clock.advance(seconds)
+    await chat.services.task_changes.tick()
+    (call,) = await chat.deliver()
+    assert (call.parameters["text"], shown(call)) == (text, ["Open in HartMesh"])
+
+
 REFUSALS = {
     "run-limit": ('{name} is already working on two things. Start "Report findings" when one of them finishes.', True),
     "restarting": ('{name} has to restart. Start "Report findings" again in a few minutes.', True),
@@ -200,7 +352,7 @@ REFUSALS = {
     "lifecycle-pending": ("{name}'s settings are being changed. Start this again in a minute.", True),
     "something-new": ("That did not go through. Tap again.", True),
     "attempt-running": ("{name} is already working on this.", False),
-    "attempt-unsettled": ("{name}'s last work on this is still being closed. Resume when the status says Interrupted or Stopped.", False),
+    "attempt-unsettled": ("{name}'s last work on this is still being closed. Resume when the status says Interrupted or Stopped.", True),
     "awaiting-review": ("This assignment is waiting for a review, so it cannot be started.", False),
     "work-closed": ("This assignment is finished or withdrawn. Reopening it is done in HartMesh on the web.", False),
     "brief-changed": ("{name}'s brief changed after this assignment was saved. {name}'s owner has to confirm on the web that the assignment still fits before {name} can work on it.", False),

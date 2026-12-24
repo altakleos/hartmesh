@@ -44,7 +44,7 @@ from deerflow.config.ui_config import product_name
 from deerflow.persistence.agent_instances.model import AgentInstanceRow
 from deerflow.persistence.agent_instances.work import AgentWorkEventRow, AgentWorkRow
 from deerflow.persistence.scheduled_task_details.model import ScheduledTaskPieceRow
-from deerflow.persistence.telegram_bots.model import TelegramActRow, TelegramBotLinkRow, TelegramPersonSettingsRow
+from deerflow.persistence.telegram_bots.model import TelegramActRow, TelegramBotLinkRow, TelegramCallbackRow, TelegramOutboxRow, TelegramPersonSettingsRow
 from deerflow.spaces.contract import PrincipalRef
 from deerflow.utils.file_io import await_drained
 
@@ -87,6 +87,11 @@ def _fits(key, locale, **values) -> bool:
     return len(split_html(render(key, locale, **values))) == 1
 
 
+async def _known(session, act) -> bool:
+    """Whether the service has taken this act."""
+    return await session.scalar(select(AgentWorkEventRow.id).where(AgentWorkEventRow.instance_id == act.instance_id, AgentWorkEventRow.operation_id == act.id)) is not None
+
+
 class TaskChanges(SettingsPrompts):
     purpose = KIND
 
@@ -108,7 +113,7 @@ class TaskChanges(SettingsPrompts):
             if synth is None or access is None or "agents:read" not in held:
                 raise CallbackRefused("access.agent_off")
             if not agent_access.manages(access):
-                raise CallbackRefused("denied.start" if starts else "denied.changes")
+                raise CallbackRefused("denied.other" if starts else "denied.changes")
             if not (START_PERMISSIONS if starts else {"agents:write"}) <= held:
                 raise CallbackRefused("denied.start" if starts else "denied.permission")
             if synth.status != "active":
@@ -142,7 +147,7 @@ class TaskChanges(SettingsPrompts):
             return await super().execute_callback(channel, row, query_id=query_id, update_id=update_id)
         if row.payload.get(KIND) != 1:
             return False
-        press = {"changes_open": self._ask, "changes_confirm": self._confirm, "work_start": self._resume, "dismiss": self._discard}.get(row.kind)
+        press = {"changes_open": self._ask, "changes_confirm": self._confirm, "work_start": self._resume, "cancel_wait": self._cancel, "dismiss": self._discard}.get(row.kind)
         if press is None:
             raise CallbackRefused()
         await await_drained(press(channel, deepcopy(channel.link), row, query_id))
@@ -273,6 +278,38 @@ class TaskChanges(SettingsPrompts):
         start = ActivateWork(operation_id=row.id, expected_revision=revision, expected_assignment_revision=target["assignment_revision"])
         await self._keep(channel, link, row, target, {"resume": start.model_dump(mode="json")})
 
+    async def _cancel(self, channel, link, row, query_id):
+        """Give up a start that waits for room. One that has begun may go through all the same, and that is said."""
+        act_id = row.payload["act_id"]
+        starting = act_id in self._under_way
+        # Until this is written, no other look at the act begins the start.
+        self._under_way.add(act_id)
+        try:
+            guard = self.services.commands._guard(channel, link)
+            async with self.services.callbacks.writer(link, guard) as writer:
+                await self.services.callbacks.consume_group(await self._locked(link, row, guard, writer), session=writer)
+                act = await writer.get(TelegramActRow, act_id, with_for_update=True, populate_existing=True)
+                if act is None or act.state != "pending":
+                    raise CallbackRefused()
+                begun = starting or await _known(writer, act)
+                act.state, act.reason = "refused", "cancel-unconfirmed" if begun else "cancelled"
+                act.cancel_requested_at = act.updated_at = self.services.outbox.clock()
+                url = page_address("web.task", link, work_id=act.work_id, public_base_url=NavigationOrigin().base)
+                await self._say(
+                    writer,
+                    link,
+                    guard,
+                    "task-resume-cancelled:" + act_id,
+                    "start.cancel_unconfirmed" if begun else "start.cancelled",
+                    kind="edit",
+                    target_message_id=row.message_id,
+                    keyboard=_open_in_product(url, self.services.product_name),
+                    topic=row.message_thread_id,
+                )
+        finally:
+            if not starting:
+                self._under_way.discard(act_id)
+
     async def _keep(self, channel, link, row, target, body):
         guard, now = self.services.commands._guard(channel, link), self.services.outbox.clock()
         async with self.services.callbacks.writer(link, guard) as writer:
@@ -296,7 +333,7 @@ class TaskChanges(SettingsPrompts):
             )
         await self._send(channel, row.id)
 
-    async def _admission(self, channel, link, needed=frozenset({"agents:write"})):
+    async def _admission(self, channel, link, act, needed=frozenset({"agents:write"})):
         """The account and its bot are looked at again inside the transaction that changes the assignment."""
         prepared = await prepare_attention(self.services.acts, link)
 
@@ -309,22 +346,26 @@ class TaskChanges(SettingsPrompts):
                 raise AgentDenied("Only the owner asks for changes", reason="not-owner")
             if not channel._callback_current(link):
                 raise AuthorityUnavailable()
+            if await writer.scalar(select(TelegramActRow.cancel_requested_at).where(TelegramActRow.id == act.id)) is not None:
+                raise AgentDenied("The person cancelled it")
 
         return admission
 
     async def _sent(self, act) -> bool:
         async with self.services.outbox.sessions() as reader:
-            return await reader.scalar(select(AgentWorkEventRow.id).where(AgentWorkEventRow.instance_id == act.instance_id, AgentWorkEventRow.operation_id == act.id)) is not None
+            return await _known(reader, act)
 
     async def _send(self, channel, act_id):
-        link = deepcopy(channel.link)
-        async with self.services.outbox.sessions() as reader:
-            act = await reader.get(TelegramActRow, act_id)
-        if act is None or act.state != "pending" or act_id in self._under_way:
+        if act_id in self._under_way:
             return
-        # A start can take longer than the next look at what is pending.
+        # A start can take longer than the next look at what is pending. Marked before it is read, so that what is read is not answered meanwhile.
         self._under_way.add(act_id)
         try:
+            link = deepcopy(channel.link)
+            async with self.services.outbox.sessions() as reader:
+                act = await reader.get(TelegramActRow, act_id)
+            if act is None or act.state != "pending":
+                return
             if "resume" in act.body:
                 refused = await self._start(channel, link, act)
             else:
@@ -348,7 +389,7 @@ class TaskChanges(SettingsPrompts):
         async def taken():
             return await self._sent(act)
 
-        return await task_resumes.start(self.services, link, act, admission=await self._admission(channel, link, START_PERMISSIONS), standing=standing, taken=taken)
+        return await task_resumes.start(self.services, link, act, admission=await self._admission(channel, link, act, START_PERMISSIONS), standing=standing, taken=taken)
 
     async def _wait(self, channel, link, act):
         """Say once that the start waits for room."""
@@ -360,8 +401,32 @@ class TaskChanges(SettingsPrompts):
             if saved.reason is None:
                 settings = await writer.get(TelegramPersonSettingsRow, link.owner_user_id)
                 values = await task_resumes.words(self.services, writer, act, settings.locale)
-                await self._say(writer, link, guard, "task-resume-waits:" + act.id, "start.busy_wait", values=values, topic=act.body["topic"], reply_to_message_id=act.message_id)
+                await self._say(
+                    writer,
+                    link,
+                    guard,
+                    "task-resume-waits:" + act.id,
+                    "start.busy_wait",
+                    values=values,
+                    keyboard=[[_button("cancel_wait", "label.cancel", {**act.body["target"], "act_id": act.id})]],
+                    topic=act.body["topic"],
+                    reply_to_message_id=act.message_id,
+                )
             saved.reason, saved.attempts, saved.updated_at = "busy", saved.attempts + 1, self.services.outbox.clock()
+
+    async def _waited(self, writer, link, act):
+        """The wait is over: its message loses "Cancel", or does not go out any more."""
+        now = self.services.outbox.clock()
+        told = await writer.scalar(select(TelegramOutboxRow).where(TelegramOutboxRow.link_id == link.id, TelegramOutboxRow.dedupe_key == "notice:task-resume-waits:" + act.id).with_for_update())
+        if told is None:
+            return
+        if told.state == "pending" and told.claim_id is None:
+            told.state, told.skip_reason, told.closed_at = "skipped", "superseded", now
+        groups = [part["callback_group_id"] for part in told.parts if part.get("callback_group_id")]
+        for cancel in await writer.scalars(select(TelegramCallbackRow).where(TelegramCallbackRow.group_id.in_(groups), TelegramCallbackRow.consumed_at.is_(None)).with_for_update()):
+            cancel.consumed_at, cancel.closed_reason = now, "completed"
+            if cancel.message_id is not None:
+                writer.add(keyboard_cleanup_row(cancel, owner_user_id=link.owner_user_id, now=now))
 
     async def _command(self, channel, link, act) -> str | None:
         """Ask the service; returns the sentence of a refusal."""
@@ -371,7 +436,7 @@ class TaskChanges(SettingsPrompts):
                 instance_id=act.instance_id,
                 work_id=act.work_id,
                 request=WorkCommand.model_validate(act.body["request"]),
-                admission=await self._admission(channel, link),
+                admission=await self._admission(channel, link, act),
             )
         except CeilingRefused:
             return "denied.permission"
@@ -399,6 +464,7 @@ class TaskChanges(SettingsPrompts):
             saved = await writer.get(TelegramActRow, act.id, with_for_update=True, populate_existing=True)
             if saved is None or saved.state != "pending":
                 return
+            await self._waited(writer, link, act)
             if refused is None and "resume" in act.body:
                 # The message every start has tells the rest.
                 saved.state, saved.reason = "done", None
