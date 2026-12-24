@@ -82,7 +82,7 @@ from deerflow.trace_context import ensure_trace_context
 from deerflow.uploads.manager import apply_upload_sandbox_permits
 from deerflow.utils.file_io import await_drained
 from deerflow.utils.http_policy import control_plane_trust_env
-from deerflow.utils.messages import ORIGINAL_USER_CONTENT_KEY, strip_injected_user_message_id_suffix
+from deerflow.utils.messages import ORIGINAL_USER_CONTENT_KEY, is_unfinished_tool_reply, strip_injected_user_message_id_suffix
 
 logger = logging.getLogger(__name__)
 
@@ -1053,6 +1053,12 @@ def _has_current_turn_clarification(result: dict | list) -> bool:
             if msg.get("tool_calls"):
                 return False
     return False
+
+
+def _ends_in_answer(result: dict | list) -> bool:
+    """Whether the last message of the current turn is the agent's and calls no tool: what a run that went to its end leaves."""
+    messages = _current_turn_messages(result)
+    return bool(messages) and messages[-1].get("type") == "ai" and not is_unfinished_tool_reply(messages[-1])
 
 
 def _extract_human_input_payload(result: dict | list) -> dict[str, Any] | None:
@@ -4230,9 +4236,9 @@ class ChannelManager:
                 run = await self._ended_run(msg, client, thread_id, receipt) if stream_error is None else None
                 cut_text = await self._cut_by_restart_reply(msg, run)
                 shown = latest_text if latest_text not in response_text and (text_is_newer or not response_text) else response_text
-                # A finished run saves its state after its last text. Without its stored end, that has to tell.
+                # Without the run's stored end, the state it saved has to tell whether the text is its last.
                 unknown = run is None and stream_error is None and bool(receipt.get("run_id"))
-                unfinished = not (ended or replay_gap) or (unknown and (replay_gap or text_is_newer))
+                unfinished = not (ended or replay_gap) or (unknown and (text_is_newer or not (pending_clarification or _ends_in_answer(result))))
                 if cut_text is None and shown and unfinished:
                     cut_text = await self._broken_off_reply(msg)
                 if cut_text:

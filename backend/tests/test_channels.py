@@ -2677,13 +2677,32 @@ class TestChannelManager:
 
         _run(go())
 
-    @pytest.mark.parametrize("finished", [True, False])
-    @pytest.mark.parametrize("gateway", ["is gone", "hangs"])
-    def test_an_answer_is_sent_in_the_time_a_stopping_manager_has(self, gateway, finished):
+    @pytest.mark.parametrize(
+        ("gateway", "saved", "finished"),
+        [
+            ("is gone", "the text", True),
+            ("is gone", "nothing yet", False),
+            ("hangs", "the text", True),
+            ("hangs", "nothing yet", False),
+            ("hangs", "the text and a tool call", False),
+            ("hangs", "the text, a tool call and its result", False),
+            ("hangs", "a question back", True),
+        ],
+    )
+    def test_an_answer_is_sent_in_the_time_a_stopping_manager_has(self, gateway, saved, finished):
         """The product's own client, whose tries on a closed port take longer than that."""
         from app.channels.manager import ChannelManager
 
-        said, text = [], "The whole answer." if finished else "The first part"
+        said, text = [], "I look first."
+        call = {"id": "call-1", "name": "ask_clarification" if saved == "a question back" else "read_file", "args": {}}
+        result = {"type": "tool", "name": call["name"], "tool_call_id": "call-1", "content": text}
+        reply = {"id": "ai-1", "type": "ai", "content": text}
+        state = {
+            "the text": [reply],
+            "the text and a tool call": [reply | {"tool_calls": [call]}],
+            "the text, a tool call and its result": [reply | {"tool_calls": [call]}, result | {"content": "a file"}],
+            "a question back": [reply | {"content": "", "tool_calls": [call]}, result],
+        }.get(saved)
 
         async def go():
             streamed = asyncio.Event()
@@ -2699,8 +2718,8 @@ class TestChannelManager:
                     writer.write(f'{begin}application/json\r\n\r\n{{"thread_id": "thread-1"}}'.encode())
                 else:
                     parts = [("messages", [{"id": "ai-1", "content": text, "type": "AIMessageChunk"}, {}])]
-                    if finished:
-                        parts.append(("values", {"messages": [{"type": "human", "content": "hi"}, {"id": "ai-1", "type": "ai", "content": text}]}))
+                    if state:
+                        parts.append(("values", {"messages": [{"type": "human", "content": "hi"}, *state]}))
                     if gateway == "is gone":
                         server.close()
                     events = "".join(f"event: {name}\ndata: {json.dumps(data)}\n\n" for name, data in [*parts, ("end", None)])
