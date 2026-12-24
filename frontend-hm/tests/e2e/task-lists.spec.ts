@@ -102,7 +102,7 @@ const work: WorkRecord[] = [
 async function open(
   page: Page,
   address: string,
-  { zh = false, mine = true, empty = false, limit = 20 } = {},
+  { zh = false, mine = true, empty = false, closed = false, limit = 20 } = {},
 ) {
   mockLangGraphAPI(page);
   await page.clock.setFixedTime(new Date("2026-12-24T16:00:00Z"));
@@ -119,7 +119,7 @@ async function open(
         },
         storage_spaces: { enabled: true },
         scheduled_tasks: { max_active_tasks_per_user: limit },
-        synth_tasks: true,
+        ...(closed ? {} : { synth_tasks: true }),
       },
     }),
   );
@@ -153,13 +153,18 @@ async function open(
   await page.route("**/api/agent-instances**", (route) => {
     const url = new URL(route.request().url());
     const path = url.pathname;
-    if (path.endsWith("/tasks")) {
+    if (path.endsWith(closed ? "/work" : "/tasks")) {
       const ended = url.searchParams.get("state") === "finished";
       const rows = empty
         ? []
         : work.filter(({ status }) => (status === "cancelled") === ended);
       return route.fulfill({
-        json: { work: rows, total: rows.length, next_cursor: null, tasks },
+        json: {
+          work: rows,
+          total: rows.length,
+          next_cursor: null,
+          ...(closed ? {} : { tasks }),
+        },
       });
     }
     if (path.endsWith("/agent-instances"))
@@ -188,7 +193,12 @@ async function open(
     await page.addInitScript(() => {
       document.cookie = "locale=zh-CN; path=/; SameSite=Lax";
     });
+  if (closed)
+    await page.route("**/api/scheduled-tasks", (route) =>
+      route.fulfill({ json: own }),
+    );
   await page.goto(address);
+  if (closed) return;
   if (!empty)
     await expect(
       page.getByRole("button", { name: /^Count the shelves/ }),
@@ -299,6 +309,49 @@ test("@phone the keyboard opens a synth's task, and Back leads to its row", asyn
   await page.goBack();
   await expect(row).toBeFocused();
 });
+
+for (const zh of [false, true])
+  test(`@phone while tasks of synths are closed the pages ask for nothing new and say what they said, Chinese ${zh}`, async ({
+    page,
+  }) => {
+    const asked: string[] = [];
+    page.on("request", (request) => {
+      const { pathname } = new URL(request.url());
+      if (/^\/api\/(attention|tasks|synth-tasks)\b|\/tasks$/.test(pathname))
+        asked.push(pathname);
+    });
+    await open(page, LIST, { zh, closed: true });
+    await expect(
+      page
+        .getByRole("button", {
+          name: zh ? "新建任务" : "New task",
+          exact: true,
+        })
+        .filter({ visible: true }),
+    ).toBeVisible();
+    await expect(page.getByText(/^(Nova|HartMesh) · /)).toHaveCount(0);
+    await page.goto(TAB);
+    const tab = page.getByRole("tab", { name: zh ? "任务" : "Assignments" });
+    await expect(tab).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: /^Read the new lease/ }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("button", {
+        name: zh ? "新建任务" : "New assignment",
+        exact: true,
+      }),
+    ).toBeVisible();
+    await page.goto("/workspace/attention");
+    await expect(
+      page.getByText(
+        zh
+          ? "当 Synth 需要你提供文件、信息或作出决定时，问题会显示在这里。"
+          : "When a synth needs a file, a fact or a decision from you, the question appears here.",
+      ),
+    ).toBeVisible();
+    expect(asked).toEqual([]);
+  });
 
 test.describe("where the tasks are at home", () => {
   test.use({ timezoneId: zone });

@@ -894,7 +894,7 @@ export function TaskForm({
                   ? editor.discardEdit
                   : editor.discardNew}
             </DialogDescription>
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,6.5rem),1fr))] gap-2">
               <Button
                 ref={keep}
                 type="button"
