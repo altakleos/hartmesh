@@ -16,14 +16,15 @@ from sqlalchemy.exc import DBAPIError, OperationalError
 from support.account_installation import account_databases as account_databases
 from support.account_installation import database_options as database_options
 from support.account_installation import installation as installation
-from support.account_installation import set_up
+from support.account_installation import set_up, sign_in
 from test_agent_instances import instances as instances
 from test_agent_instances import request_app
 from test_agent_work_records import delegate
 from test_agent_work_records import work as work
 
+from app.gateway.auth.login_throttle import set_login_throttle_store
 from app.gateway.storable_text import unstorable_handler
-from deerflow.config.app_config import reset_app_config
+from deerflow.config.app_config import get_app_config, reset_app_config
 from deerflow.config.scheduler_config import SchedulerConfig
 
 pytestmark = pytest.mark.asyncio
@@ -44,6 +45,7 @@ def configured(tmp_path, monkeypatch):
     monkeypatch.setenv("DEER_FLOW_CONFIG_PATH", str(path))
     monkeypatch.setenv("DEER_FLOW_HOME", str(tmp_path))
     yield
+    set_login_throttle_store(None)
     reset_app_config()
 
 
@@ -663,6 +665,19 @@ async def test_half_a_surrogate_in_an_address_is_an_unknown_name(person):
     browser, _ids = person
     assert (await browser.get("/api/projects/a%ED%A0%80b")).status_code == 404
     assert (await browser.get("/api/console/runs?status=a%ED%A0%80b")).status_code == 200
+
+
+@pytest.mark.parametrize("sent_as", ["email", "password"])
+async def test_signing_in_with_a_nul_is_a_wrong_sign_in_and_counted(person, installation, sent_as):
+    browser, _ids = person
+    email, password = ("no\x00body@example.com", "wrong") if sent_as == "email" else ("nobody@example.com", "wr\x00ong")
+    async with installation.browser() as stranger:
+        ordinary = await sign_in(stranger, "somebody@example.com", "wrong")
+        for _ in range(get_app_config().auth.local.effective_account_max_attempts):
+            answered = await sign_in(stranger, email, password)
+            assert (answered.status_code, answered.json()) == (401, ordinary.json())
+    locked = (await browser.get("/api/v1/auth/lockouts")).json()["lockouts"]
+    assert [row["label"] for row in locked if row["kind"] == "account"] == [email]
 
 
 async def test_another_failure_of_the_database_goes_on_as_it_was():
