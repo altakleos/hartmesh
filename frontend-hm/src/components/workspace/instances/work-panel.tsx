@@ -14,6 +14,7 @@ import {
   usePersonNames,
 } from "@/components/workspace/person-name";
 import { TaskForm } from "@/components/workspace/tasks/task-form";
+import { useKept } from "@/components/workspace/tasks/use-kept";
 import {
   synthURL,
   type AssignmentView,
@@ -307,7 +308,8 @@ function WorkControls({
     }
   }, [selected, detail.data, id, question, target]);
   const repeats = useTaskOf(instance, view ? null : detail.data);
-  const editingRecord = editing ? (detail.data ?? undefined) : undefined;
+  const edited = useKept(taskForm && editing ? selected : null, detail.data);
+  const editingRecord = editing ? (detail.data ?? edited) : undefined;
   const closing =
     view === "close" &&
     manage &&
@@ -677,7 +679,10 @@ function WorkControls({
             <TaskForm
               key={editingRecord?.id ?? formVersion}
               {...(editingRecord
-                ? { editing: { kind: "work", record: editingRecord } }
+                ? {
+                    editing: { kind: "work", record: editingRecord },
+                    missing: detail.data === null,
+                  }
                 : {
                     start: {
                       who: instance.id,

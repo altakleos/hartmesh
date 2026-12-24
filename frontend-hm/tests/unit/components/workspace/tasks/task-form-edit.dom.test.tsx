@@ -153,6 +153,8 @@ test("work without a time has no question about it, and its date can go", async 
   expect(screen.getByText(/^Due Nov 2, 2026/)).toBeTruthy();
   press("Remove the due date");
   expect(screen.queryByText(/^Due/)).toBeNull();
+  // The control before it: there is none behind it.
+  expect(document.activeElement?.textContent).toBe("Add a file");
   press("Save");
   await waitFor(() => expect(server.sent).toHaveLength(1));
   expect(server.sent[0]!.body).toMatchObject({
@@ -210,6 +212,17 @@ test("somebody else's change is told, and the next try goes through", async () =
   expect(server.sent[1]!.body).not.toHaveProperty("success_criteria");
 });
 
+test("a synth's task that is gone when it is saved is told", async () => {
+  server.answers = [json({ detail: "x" }, 404)];
+  await edit({ kind: "timed", task: synthTaskDetail() });
+  type(words(), "Count the boxes.");
+  press("Save");
+  expect((await screen.findByRole("alert")).textContent).toBe(
+    "This task can't be saved any more. It was removed, or you can no longer open it. Copy what you want to keep.",
+  );
+  expect(words().value).toBe("Count the boxes.");
+});
+
 test("a task that is gone leads to all of them", async () => {
   server.answers = [
     json({ detail: { code: "task_not_found", message: "x", params: {} } }, 404),
@@ -248,6 +261,9 @@ test("files that cannot be seen go only when the person takes them away", async 
     record: work({ sources: [file, { kind: "unavailable" }] }),
   });
   press("Remove stock.csv");
+  expect(document.activeElement?.getAttribute("aria-label")).toBe(
+    "Remove Source unavailable",
+  );
   press("Save");
   expect(
     await screen.findByText(/^This task also uses files you cannot open/),

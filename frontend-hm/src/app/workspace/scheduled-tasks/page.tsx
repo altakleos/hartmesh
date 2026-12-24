@@ -46,6 +46,7 @@ import { useScheduledTaskListHeading } from "@/components/workspace/scheduled-ta
 import { Refusal } from "@/components/workspace/scheduled-task-refusal";
 import { EditSynthTask } from "@/components/workspace/tasks/edit-synth-task";
 import { TaskForm } from "@/components/workspace/tasks/task-form";
+import { useKept } from "@/components/workspace/tasks/use-kept";
 import { WorkspaceContainer } from "@/components/workspace/workspace-container";
 import { GatewayApiError } from "@/core/api/errors";
 import { useAuth } from "@/core/auth/AuthProvider";
@@ -245,7 +246,13 @@ export default function ScheduledTasksPage() {
   const runs = useScheduledTaskRuns(task?.id);
   const history = runs.isRefetchError ? [] : (runs.data ?? []);
   const overview = task && taskOverview(task, history);
-  const target = newForm ? formSource : task;
+  const [reviewing, setReviewing] = useState<string>();
+  const suspended = !!reviewing && reviewing === taskId && !editForm;
+  const edited = useKept(
+    synthTasks && !newForm && (editForm || suspended) ? taskId : null,
+    task,
+  );
+  const target = newForm ? formSource : (task ?? edited);
   const destinationId =
     target?.context_mode === "reuse_thread" ? target.thread_id : null;
   const thread = useTaskDestination(destinationId);
@@ -288,7 +295,7 @@ export default function ScheduledTasksPage() {
       </Button>
     </div>
   );
-  const listFailed = query.isError && !task && !newForm;
+  const listFailed = query.isError && !task && !edited && !newForm;
   const showDetail = Boolean(taskId && !newForm && !editForm && !listFailed);
   const problem = refusal?.taskId === taskId ? refusal : null;
 
@@ -410,8 +417,6 @@ export default function ScheduledTasksPage() {
   }
 
   const formBack = useRef<((action?: () => void) => void) | null>(null);
-  const [reviewing, setReviewing] = useState<string>();
-  const suspended = !!reviewing && reviewing === taskId && !editForm;
   function back() {
     if (window.history.state?.scheduledTaskStep) {
       window.history.back();
@@ -817,6 +822,7 @@ export default function ScheduledTasksPage() {
           >
             {editForm &&
               !task &&
+              !edited &&
               (query.isPending ? (
                 <p role="status">{t.common.loading}</p>
               ) : synthTasks && taskId ? (
@@ -830,11 +836,11 @@ export default function ScheduledTasksPage() {
               ) : (
                 missingTask
               ))}
-            {synthTasks && (newForm || task) ? (
+            {synthTasks && (newForm || edited) ? (
               <TaskForm
                 key={newForm ? (formSource?.id ?? "new") : taskId}
                 scheduled
-                {...(newForm || !task
+                {...(newForm || !edited
                   ? {
                       start: formSource
                         ? copyOf({ kind: "own", task: formSource })
@@ -844,7 +850,10 @@ export default function ScheduledTasksPage() {
                             conversation: conversation ?? undefined,
                           },
                     }
-                  : { editing: { kind: "own", task } })}
+                  : {
+                      editing: { kind: "own", task: edited },
+                      missing: !task,
+                    })}
                 suspended={suspended}
                 conversationTitle={
                   target?.thread_id ? conversationTitle : filterTitle

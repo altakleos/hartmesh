@@ -8,6 +8,7 @@ import { useId, useRef, useState, type RefObject } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
+import { closeWorkspaceDialogThen } from "@/components/ui/dialog-history";
 import { useRefusalReader } from "@/components/workspace/instances/refusal-reader";
 import { AssignmentForm } from "@/components/workspace/instances/work-panel";
 import { TaskForm } from "@/components/workspace/tasks/task-form";
@@ -238,9 +239,14 @@ function GiveTask({
           backRef={back}
           onGiven={(made) => {
             const address = addressOf(made);
-            given(address);
-            // Its page says why it was not started.
-            if (made.kind === "start" && made.refused) router.push(address);
+            // Its page says why it was not started. The window first takes its
+            // own step in the history back, which would undo the way there.
+            if (made.kind === "start" && made.refused)
+              closeWorkspaceDialogThen(
+                () => given(address),
+                () => router.push(address),
+              );
+            else given(address);
           }}
         />
       </DialogContent>

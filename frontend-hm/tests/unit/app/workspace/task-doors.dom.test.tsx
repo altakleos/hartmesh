@@ -1,4 +1,11 @@
-import { afterEach, beforeEach, expect, rs, test } from "@rstest/core";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  rs,
+  test,
+} from "@rstest/core";
 import {
   act,
   fireEvent,
@@ -185,6 +192,91 @@ test("a synth's task is changed at its address", async () => {
   await form();
   expect(screen.getByText("Nova · Shared")).toBeTruthy();
   expect(words().value).toBe("Count the shelves");
+});
+
+describe("a task that goes away while somebody types", () => {
+  const SAID = /^This task can't be saved any more/;
+  const doors: [string, () => Promise<void>, () => void][] = [
+    [
+      "the assistant's",
+      () => {
+        server.own = [ownTask()];
+        return page("?task=count&edit=1");
+      },
+      () => (server.own = []),
+    ],
+    [
+      "a synth's",
+      () => {
+        server.timed = synthTaskDetail({ id: "timed-1" });
+        return page("?task=timed-1&edit=1");
+      },
+      () => (server.timed = null),
+    ],
+    [
+      "one without a time",
+      () => {
+        server.work = work();
+        return panel(`&work=${WORK}&assignment=edit`);
+      },
+      () => (server.work = null),
+    ],
+  ];
+  /** As when the person comes back to the window. */
+  const look = () =>
+    act(async () => void window.dispatchEvent(new Event("visibilitychange")));
+
+  test.each(doors)(
+    "leaves the words there and says so: %s",
+    async (_name, open, take) => {
+      await open();
+      await form();
+      fireEvent.change(words(), { target: { value: "Count the boxes." } });
+      take();
+      await look();
+      expect(await screen.findByText(SAID)).toBeTruthy();
+      expect(words().value).toBe("Count the boxes.");
+      press("Save");
+      expect(document.activeElement?.textContent).toMatch(SAID);
+      expect(server.sent).toHaveLength(0);
+    },
+  );
+
+  test("names the synth when that is what the person lost", async () => {
+    server.timed = synthTaskDetail({ id: "timed-1" });
+    await page("?task=timed-1&edit=1");
+    await form();
+    server.timed = null;
+    server.synths = [];
+    await look();
+    expect(await screen.findByText(SAID)).toBeTruthy();
+    expect(
+      await screen.findByText("Nova is not available to you any more."),
+    ).toBeTruthy();
+  });
+
+  test("opened again, it is not there", async () => {
+    server.timed = synthTaskDetail({ id: "timed-1" });
+    await page("?task=timed-1&edit=1");
+    await form();
+    server.timed = null;
+    await look();
+    await screen.findByText(SAID);
+    await act(async () =>
+      window.history.replaceState(null, "", "/workspace/scheduled-tasks"),
+    );
+    await act(async () =>
+      window.history.replaceState(
+        null,
+        "",
+        "/workspace/scheduled-tasks?task=timed-1&edit=1",
+      ),
+    );
+    expect(
+      await screen.findByRole("button", { name: "Show all tasks" }),
+    ).toBeTruthy();
+    expect(screen.queryByTestId("task-form")).toBeNull();
+  });
 });
 
 test("an address of nobody's task says that it is not there", async () => {

@@ -143,7 +143,8 @@ function SynthDetails({
       key:
         file.kind === "space_file"
           ? `${file.space_id}:${file.path}`
-          : `unavailable:${index}`,
+          : // Its place among its kind: it stays when another file goes.
+            `unavailable:${files.slice(0, index).filter(({ kind }) => kind === "unavailable").length}`,
       name:
         file.kind === "space_file"
           ? nameOf(file.path)
@@ -222,6 +223,18 @@ function SynthDetails({
   );
 }
 
+/** The button goes away with what it removes: the next control here takes the focus, or the one before. */
+function focusBeside(button: HTMLElement) {
+  const controls = [
+    ...(button
+      .closest("[data-task-details]")
+      ?.querySelectorAll<HTMLElement>(":is(button,input,select,textarea)") ??
+      []),
+  ];
+  const at = controls.indexOf(button);
+  (controls[at + 1] ?? controls[at - 1])?.focus();
+}
+
 /** Something the task has, with a button that takes it away. */
 function Removable({
   as: Tag = "div",
@@ -246,7 +259,10 @@ function Removable({
         size="icon"
         className="control-target shrink-0"
         aria-label={label}
-        onClick={remove}
+        onClick={({ currentTarget }) => {
+          focusBeside(currentTarget);
+          remove();
+        }}
       >
         <XIcon aria-hidden />
       </Button>

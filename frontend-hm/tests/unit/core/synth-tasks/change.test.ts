@@ -158,6 +158,19 @@ describe("what is wrong with a change", () => {
     expect(problems(none, mine, basis)).toEqual({});
   });
 
+  it("is nothing once a file that was taken out is back, wherever it stands", () => {
+    const read = { ...file, current_contents: true };
+    const basis = timed({ sources: [read, hidden, hidden] });
+    const files = [hidden, hidden, file];
+    const again = { ...draftOf(basis), ...beside(basis, { files }) };
+    expect(problems(again, mine, basis)).toEqual({});
+    expect(changeOf(again, basis, false)).toBeNull();
+    const less = beside(basis, { files: [hidden, file] });
+    expect(problems({ ...again, ...less }, mine, basis)).toEqual({
+      files: "hidden",
+    });
+  });
+
   it("is not that the synth is paused", () => {
     const paused = synthView({ status: "suspended" });
     expect(problems(draftOf(timed()), paused, timed())).toEqual({});
@@ -243,14 +256,20 @@ describe("files of a conversation", () => {
   });
 });
 
-it("puts a deadline behind the words as a sentence", () => {
-  const say = (day: string) => `Deadline: ${day}.`;
-  expect(withDeadline("Count", "Friday", say)).toBe("Count. Deadline: Friday.");
-  expect(withDeadline("Count!", "Friday", say)).toBe(
-    "Count! Deadline: Friday.",
-  );
-  expect(withDeadline("清点货架", "周五", (day) => `截止时间：${day}。`)).toBe(
-    "清点货架。截止时间：周五。",
-  );
-  expect(withDeadline(" Count ", null, say)).toBe("Count");
+describe("a deadline behind the words", () => {
+  const english = (day: string) => `Deadline: ${day}.`;
+  const chinese = (day: string) => `截止时间：${day}。`;
+  it.each([
+    ["Count", "Friday", english, "Count. Deadline: Friday."],
+    ["Count!", "Friday", english, "Count! Deadline: Friday."],
+    ["Count", "5 p.m.", english, "Count. Deadline: 5 p.m."],
+    ['Say "done."', "Friday", english, 'Say "done." Deadline: Friday.'],
+    ["清点货架", "周五", chinese, "清点货架。截止时间：周五。"],
+    ["请回复“好”", "周五", chinese, "请回复“好”。截止时间：周五。"],
+    ["请回复“好。”", "周五。", chinese, "请回复“好。”截止时间：周五。"],
+    ["清点货架（全部）", "周五", chinese, "清点货架（全部）。截止时间：周五。"],
+    [" Count ", null, english, "Count"],
+  ])("%s, %s", (words, day, sentence, said) => {
+    expect(withDeadline(words, day, sentence)).toBe(said);
+  });
 });

@@ -23,6 +23,8 @@ const taskFormEnglish = {
   fixed: "This can't be changed. To give it to someone else, use Make a copy.",
   changed:
     "This task changed while you were reading it. Save again to keep your changes.",
+  missing:
+    "This task can't be saved any more. It was removed, or you can no longer open it. Copy what you want to keep.",
   noDue: "Remove the due date",
   deadline: (day: string) => `Deadline: ${day}.`,
   seenByYou:
@@ -84,6 +86,8 @@ const taskFormChinese: TaskFormTexts = {
     "此任务还使用了你无法打开的文件。请一并移除它们，或保持原来的列表。",
   fixed: "此项无法更改。要交给别人，请使用“创建副本”。",
   changed: "此任务在你阅读期间已更改。再次保存即可保留你的更改。",
+  missing:
+    "此任务已无法保存。它已被移除，或者你已无法打开它。请复制你想保留的内容。",
   noDue: "移除截止时间",
   deadline: (day) => `截止时间：${day}。`,
   seenByYou: "只有你能看到此任务及其结果。它无法向你提问。",

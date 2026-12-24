@@ -143,9 +143,12 @@ export function withDeadline(
 ) {
   const said = words.trim();
   if (!day) return said;
-  const chinese = /[\u3400-\u9fff。！？]$/.test(said);
-  const ended = /[.!?…。！？]$/.test(said);
-  return `${said}${ended ? "" : chinese ? "。" : "."}${chinese ? "" : " "}${sentence(day)}`;
+  // What closes a quotation or a bracket belongs to neither language.
+  const chinese = /[\u3400-\u9fff。！？][\p{Pe}\p{Pf}"']*$/u.test(said);
+  const ended = /[.!?…。！？][\p{Pf}」』"']*$/u.test(said);
+  // The day can end as the sentence does.
+  const deadline = sentence(day).replace(/([.。])\1$/, "$1");
+  return `${said}${ended ? "" : chinese ? "。" : "."}${chinese ? "" : " "}${deadline}`;
 }
 
 /** Null is the assistant, undefined a synth that is not there for this person any more. */
@@ -237,6 +240,21 @@ function sourcesOf(files: VisibleWorkSource[] | undefined) {
   );
 }
 
+/** Their order says nothing, and of a file that cannot be seen only the number is known. */
+function sameFiles(
+  one: VisibleWorkSource[] | undefined,
+  other: VisibleWorkSource[] | undefined,
+) {
+  const [a, b] = [one, other].map((files) =>
+    (files ?? [])
+      .map((file) =>
+        file.kind === "space_file" ? `${file.space_id}:${file.path}` : "",
+      )
+      .sort(),
+  );
+  return same(a, b);
+}
+
 function filesOf(basis: Basis) {
   return basis.kind === "own"
     ? []
@@ -270,7 +288,7 @@ export function problems(
   if (
     basis &&
     beside?.files?.some(({ kind }) => kind === "unavailable") &&
-    !same(beside.files, filesOf(basis))
+    !sameFiles(beside.files, filesOf(basis))
   )
     found.files = "hidden";
   return found;
@@ -407,7 +425,7 @@ export function changeOf(
   if (reworded) body.objective = words;
   if (ended)
     body.success_criteria = done || (basis.kind === "timed" ? null : "");
-  if (!same(now.files, was.files)) body.sources = sourcesOf(now.files);
+  if (!sameFiles(now.files, was.files)) body.sources = sourcesOf(now.files);
   if ((now.responsibility ?? "") !== (was.responsibility ?? ""))
     // eslint-disable-next-line @typescript-eslint/prefer-nullish-coalescing -- An empty choice is none.
     body.responsibility = now.responsibility || null;

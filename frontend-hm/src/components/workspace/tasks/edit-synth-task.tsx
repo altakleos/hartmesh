@@ -12,6 +12,7 @@ import { scheduledTaskOverviewTranslations } from "@/core/i18n/locales/scheduled
 import { getSynthTask } from "@/core/synth-tasks/api";
 
 import { TaskForm } from "./task-form";
+import { useKept } from "./use-kept";
 
 /** The form for a synth's task of which only the address is known. */
 export function EditSynthTask({
@@ -39,12 +40,14 @@ export function EditSynthTask({
     staleTime: 0,
     gcTime: 0,
   });
-  if (found.data)
+  const opened = useKept(id, found.data);
+  if (opened)
     return (
       <TaskForm
         key={id}
-        editing={{ kind: "timed", task: found.data.task }}
-        synth={found.data.synth}
+        editing={{ kind: "timed", task: opened.task }}
+        synth={opened.synth}
+        missing={found.data === null}
         {...form}
       />
     );

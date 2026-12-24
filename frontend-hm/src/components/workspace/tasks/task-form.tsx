@@ -173,6 +173,7 @@ export function TaskForm({
   scheduled = false,
   windowed = false,
   suspended = false,
+  missing = false,
   synth,
   draftKey,
   conversationTitle,
@@ -189,6 +190,8 @@ export function TaskForm({
   windowed?: boolean;
   /** Out of sight, while the task is looked at as it is now. */
   suspended?: boolean;
+  /** The task that is changed cannot be read any more. */
+  missing?: boolean;
   /** The synth it was opened at, or that does the task. */
   synth?: SynthView;
   /** Under this name the browser keeps the words of a new task until it was given. */
@@ -279,7 +282,13 @@ export function TaskForm({
   const reader = doer ? as : null;
   const when = whenOf(draft, doer);
   const found = problems(draft, gone ? undefined : doer, basis);
-  const why = refused && whyRefused(refused, t, copy, reader, gone);
+  const answer = refused && whyRefused(refused, t, copy, reader, gone);
+  const why: typeof answer =
+    (missing && answer?.schedule?.code !== "task_not_found") ||
+    // Its synth is there, so it is the task that was not found.
+    (basis && refused?.status === 404 && answer?.at === "save" && answer.text)
+      ? { at: "save", text: copy.missing }
+      : answer;
   const priority = basis?.kind === "work" ? basis.record.priority : undefined;
   const [open, setOpen] = useState(
     () =>
@@ -428,6 +437,11 @@ export function TaskForm({
       void send(lost);
       return;
     }
+    if (missing) {
+      notice.current?.focus();
+      notice.current?.scrollIntoView?.({ block: "center" });
+      return;
+    }
     setRefused(undefined);
     if (found.done || found.conversation || found.files) setOpen(true);
     setAttempt((count) => count + 1);
@@ -467,7 +481,7 @@ export function TaskForm({
   const whoError =
     why?.at === "who"
       ? why.text
-      : attempt > 0 && reader && found.who
+      : (attempt > 0 || missing) && reader && found.who
         ? found.who === "gone"
           ? copy.gone(reader.name)
           : found.who === "ownerless"
@@ -664,6 +678,7 @@ export function TaskForm({
           <div
             id={`${id}-details`}
             hidden={!detailsOpen}
+            data-task-details
             className={
               detailsOpen ? "grid min-w-0 grid-cols-1 gap-5" : undefined
             }
@@ -682,7 +697,7 @@ export function TaskForm({
             />
           </div>
         </div>
-        {refusal("save")}
+        {!lost && refusal("save")}
       </fieldset>
       {lost && !busy && (
         <div

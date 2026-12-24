@@ -3,7 +3,7 @@ import { expect, test, type Page } from "@playwright/test";
 import type { SynthView } from "../../src/core/agent-instances/synths";
 import { workRecord } from "../fixtures/agent-work";
 import { synthDetail, synthView } from "../fixtures/synth";
-import { synthTaskDetail } from "../fixtures/synth-tasks";
+import { ownTask, synthTaskDetail } from "../fixtures/synth-tasks";
 
 import { mockLangGraphAPI, MOCK_THREAD_ID } from "./utils/mock-api";
 
@@ -52,10 +52,13 @@ async function open(
   {
     zh = false,
     ready = true,
+    refused = false,
+    form: opens = true,
     address = "/workspace/scheduled-tasks?new=1",
   } = {},
 ) {
   mockLangGraphAPI(page, {
+    scheduledTasks: [ownTask({ done_when: "Every shelf is counted." })],
     threads: [
       {
         thread_id: MOCK_THREAD_ID,
@@ -148,6 +151,7 @@ async function open(
           participants: [],
         },
       });
+    const work = { ...workRecord(), instance_id: NOVA, attempt: null };
     if (path.endsWith("/work/start")) {
       sent.push({
         path,
@@ -156,11 +160,14 @@ async function open(
       return route.fulfill({
         status: 201,
         json: {
-          work: { ...workRecord(), instance_id: NOVA, attempt: null },
-          refused: null,
+          work,
+          refused: refused
+            ? { status: 409, detail: "x", reason: "storage-busy" }
+            : null,
         },
       });
     }
+    if (path.endsWith(`/work/${work.id}`)) return route.fulfill({ json: work });
     const one = synths.find(({ id }) => path.endsWith(`/${id}`));
     if (one) return route.fulfill({ json: synthDetail(one) });
     return route.fulfill({ status: 404, json: {} });
@@ -200,7 +207,7 @@ async function open(
       .getByRole("button")
       .click({ timeout: 30_000 });
   const form = page.getByTestId("task-form");
-  if (ready) {
+  if (ready && opens) {
     if (address.includes("edit=1"))
       await expect(form.getByText(/^Nova · /)).toBeVisible();
     else
@@ -378,6 +385,63 @@ test("@phone a proposal is given in a window, which asks before it drops anythin
   await expect(form).toHaveCount(0);
   expect(sent).toHaveLength(1);
   expect(page.url()).toContain(CHAT);
+});
+
+test("@phone a proposal that could not be started leads to its page, which says why", async ({
+  page,
+}) => {
+  const { form, sent } = await open(page, { address: CHAT, refused: true });
+  await form.getByRole("button", { name: "Start", exact: true }).click();
+  await expect(page).toHaveURL(new RegExp(`tab=work&work=${workRecord().id}`));
+  await expect(
+    page.getByText("Nova's files are being changed right now"),
+  ).toBeVisible();
+  // The window has left no step of its own behind.
+  await page.goBack();
+  await expect(page).toHaveURL(new RegExp(`${CHAT}$`));
+  await expect(page.getByTestId("assignment-card")).toBeVisible();
+  await expect(form).toHaveCount(0);
+  expect(sent).toHaveLength(1);
+});
+
+test("@phone a copy of a task is a new one with the same words and time", async ({
+  page,
+}) => {
+  const { form } = await open(page, {
+    address: "/workspace/scheduled-tasks?task=count",
+    form: false,
+  });
+  const made: Record<string, unknown>[] = [];
+  page.on("request", (request) => {
+    if (
+      request.method() === "POST" &&
+      request.url().endsWith("/scheduled-tasks")
+    )
+      made.push(request.postDataJSON() as Record<string, unknown>);
+  });
+  await page
+    .getByTestId("scheduled-task-detail")
+    .getByRole("button", { name: "More", exact: true })
+    .click();
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: /Make a copy/ })
+    .click();
+  await expect(form.getByLabel(/^What should/)).toHaveValue(
+    "Count the shelves",
+  );
+  await expect(
+    form.getByRole("heading", { name: "New scheduled task" }),
+  ).toBeFocused();
+  await form.getByRole("button", { name: "Schedule", exact: true }).click();
+  await expect.poll(() => made.length).toBe(1);
+  expect(made[0]).toMatchObject({
+    prompt: "Count the shelves",
+    done_when: "Every shelf is counted.",
+    schedule_type: "cron",
+    schedule_spec: { cron: "0 8 * * 1" },
+    timezone: "America/Denver",
+  });
 });
 
 test("@phone a window that is left unchanged goes back to its button", async ({
