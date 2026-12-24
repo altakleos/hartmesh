@@ -612,7 +612,10 @@ async def test_another_failure_of_the_database_goes_on_as_it_was():
 async def test_a_synchronous_connection_refuses_it_in_its_own_way(database_options):
     if database_options["backend"] == "sqlite":
         pytest.skip("SQLite holds a NUL")
-    engine = create_engine(make_url(database_options["url"]).set(drivername="postgresql+psycopg"))
+    url = make_url(database_options["url"]).set(drivername="postgresql+psycopg")
+    if ssl := url.query.get("ssl"):  # asyncpg's name for what psycopg calls sslmode
+        url = url.difference_update_query(["ssl"]).update_query_dict({"sslmode": ssl})
+    engine = create_engine(url)
     try:
         with engine.connect() as connection, pytest.raises(DBAPIError) as refused:
             connection.execute(text("SELECT id FROM projects WHERE id = :id"), {"id": "a\x00b"})
