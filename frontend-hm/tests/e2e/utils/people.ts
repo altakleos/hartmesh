@@ -1,7 +1,13 @@
 import { expect, type Page, type Route } from "@playwright/test";
 
 import type { Account, Accounts } from "../../../src/core/people/accounts";
-import { account, deleted, linked, turnedOff } from "../../fixtures/accounts";
+import {
+  account,
+  administrator,
+  deleted,
+  linked,
+  turnedOff,
+} from "../../fixtures/accounts";
 
 import { settled } from "./low-rows";
 import { mockLangGraphAPI } from "./mock-api";
@@ -157,7 +163,24 @@ export async function people(
       });
       return;
     }
-    if (act === "name") {
+    if (act === "make-administrator" || act === "no-longer-administrator") {
+      const make = act === "make-administrator";
+      const row = before.people.find((one) => one.id === id)!;
+      person = {
+        ...row,
+        administrator: make
+          ? administrator("here", { at: new Date().toISOString() })
+          : null,
+        may: [
+          ...row.may.filter((one) => !one.endsWith("_administrator")),
+          make ? "no_longer_administrator" : "make_administrator",
+        ],
+      };
+      state.view = {
+        ...before,
+        people: before.people.map((one) => (one === row ? person! : one)),
+      };
+    } else if (act === "name") {
       person = { ...before.people.find((one) => one.id === id)!, name };
       state.view = {
         ...before,

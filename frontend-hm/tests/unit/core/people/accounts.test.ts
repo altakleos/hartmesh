@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 
 import {
+  type Account,
   carryOut,
   dayText,
   firstName,
@@ -255,6 +256,51 @@ describe("carrying out an act", () => {
       answers(cut, accounts([], { deleted: [deleted({ id: BLAKE.id })] }));
       expect(await ends("let_in")).toEqual(notDone);
     });
+  });
+
+  it.each([
+    ["make_administrator", "make-administrator", true],
+    ["no_longer_administrator", "no-longer-administrator", false],
+  ] as const)("%s goes by the role alone", async (act, path, isOne) => {
+    const one = account({ administrator: { set_by: "here" } });
+    const [after, before] = isOne ? [one, account()] : [account(), one];
+    const ends = async (body: unknown, people: Account[]) => {
+      posts = [];
+      rs.mocked(globalThis.fetch).mockImplementation((input, init) => {
+        if (init?.method !== "POST")
+          return Promise.resolve(
+            Response.json(
+              accounts(people, {
+                act: { act_id: "act-1", act: null, done: true, at: null },
+              }),
+            ),
+          );
+        const url = input instanceof Request ? input.url : input.toString();
+        posts.push({ url, body: JSON.parse(init.body as string) });
+        return body instanceof Error
+          ? Promise.reject(body)
+          : Promise.resolve(Response.json(body));
+      });
+      const result = carryOut(BLAKE, act, "act-1", { own_password: "mine" });
+      await rs.advanceTimersByTimeAsync(40_000);
+      return result;
+    };
+    const cut = new TypeError("Failed to fetch");
+    const notDone = { kind: "refused", code: "act_id_used" };
+    expect(await ends({ person: after }, [])).toEqual({
+      kind: "done",
+      person: after,
+    });
+    expect(posts).toEqual([
+      {
+        url: expect.stringMatching(new RegExp(`/people/${ID}/${path}$`)),
+        body: { act_id: "act-1", own_password: "mine" },
+      },
+    ]);
+    expect(await ends({ person: before }, [])).toEqual(notDone);
+    expect(await ends(cut, [after])).toMatchObject({ kind: "done" });
+    expect(await ends(cut, [before])).toEqual(notDone);
+    expect(await ends(cut, [])).toEqual(notDone);
   });
 
   it("comes to an end within 30 seconds where nothing answers at all", async () => {

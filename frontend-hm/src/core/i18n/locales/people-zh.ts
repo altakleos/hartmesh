@@ -146,6 +146,30 @@ export const peopleZh: PeopleCopy = {
       `${full} 的账号和文件已删除${free ? "，席位已释放" : ""}。`,
     doneUnused: (full) => `${full} 的账号已删除。`,
   },
+  role: {
+    make: "设为管理员",
+    back: "取消管理员身份",
+    makeTitle: (full) => `将 ${full} 设为管理员？`,
+    can: (passwords) =>
+      `管理员可以添加人员、${passwords ? "生成新链接、" : ""}停用和删除账号，并更改公司设置。`,
+    cannot:
+      "管理员使用自己的账号时，无法打开任何人的私有 Synth，也无法打开未共享的对话和文件。",
+    backTitle: (full) => `取消 ${full} 的管理员身份？`,
+    keeps: (name) =>
+      `${name} 会保留自己的所有内容，但不能再管理人员或公司设置。`,
+    madeBy: (who, date) =>
+      `管理员，由${date ? `${spaced(who)}于 ${date} ` : spaced(who).trimEnd()}设定。`,
+    start: "从一开始就是管理员。",
+    is: "管理员。",
+    claim: (provider) => `由 ${provider} 决定谁是管理员。`,
+    limit: (provider, name) => `${provider} 已设定 ${name} 不能成为管理员。`,
+    only: (provider) =>
+      `你是唯一的管理员。${
+        provider ? `如果忘记密码，只有 ${provider} 可以帮助你重新登录。` : ""
+      }请再设一位管理员。`,
+    last: (full) => `${full} 是唯一的管理员。请先将其他人设为管理员。`,
+    failed: "未能更改，请重试。",
+  },
   deleted: {
     group: (n) => `已删除（${n}）`,
     on: (date) => `删除于 ${date}`,
