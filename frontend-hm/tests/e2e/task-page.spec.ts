@@ -92,8 +92,59 @@ const STATES: Record<
   },
 };
 
+const OLDER = "8".repeat(32);
+/** What it was given at the time before; the server names the task and that time. */
+const older = piece({
+  id: OLDER,
+  task: { id: "count", time: "time-17" },
+  outcome: {
+    ...piece().outcome!,
+    id: "7".repeat(32),
+    statement:
+      "All 38 shelves are counted. None of them holds less than last week.",
+  },
+  attempt: {
+    ...piece().attempt!,
+    started_at: at(17),
+    conversation_readable: true,
+    thread_id: "chat-17",
+  },
+});
+const none = { result: null, work_id: null };
+/** Its times before, one of each kind. */
+const EARLIER: TaskTime[] = [
+  taskTime({
+    id: "time-17",
+    at: at(17),
+    result: older.outcome!.statement,
+    work_id: OLDER,
+  }),
+  taskTime({
+    id: "time-15",
+    at: at(15),
+    state: "error",
+    pressed_by: "casey",
+    work_id: OLDER,
+  }),
+  taskTime({
+    id: "time-14",
+    at: at(14),
+    state: "skipped",
+    ...none,
+    skipped: {
+      reason: "question",
+      count: 3,
+      first_at: at(12),
+      last_at: at(14),
+      work_id: OLDER,
+      held_at: at(10),
+    },
+  }),
+];
+
 interface Server {
   task: SynthTaskDetail;
+  earlier: TaskTime[];
   work: WorkRecord;
   sent: { path: string; body: Record<string, unknown> }[];
   /** What comes back for the next acts; null is a lost answer. */
@@ -112,6 +163,7 @@ async function serve(
   const status = paused ? "suspended" : "active";
   const server: Server = {
     work,
+    earlier: EARLIER,
     sent: [],
     answers: [],
     task: synthTaskDetail({
@@ -191,8 +243,17 @@ async function serve(
   );
   await page.route("**/api/synth-tasks/**", (route) => {
     const request = route.request();
+    const { pathname, searchParams } = new URL(request.url());
+    if (pathname.endsWith("/earlier")) {
+      const only = searchParams.get("time");
+      return route.fulfill({
+        json: {
+          times: server.earlier.filter(({ id }) => !only || id === only),
+          next_cursor: null,
+        },
+      });
+    }
     if (request.method() === "GET") return route.fulfill({ json: server.task });
-    const { pathname } = new URL(request.url());
     if (pathname.endsWith("/opened"))
       return route.fulfill({ json: { id: "count", waits: false } });
     server.sent.push({
@@ -251,6 +312,7 @@ async function serve(
       });
     if (path.endsWith(`/work/${PIECE}`))
       return route.fulfill({ json: server.work });
+    if (path.endsWith(`/work/${OLDER}`)) return route.fulfill({ json: older });
     if (path.endsWith("/files"))
       return route.fulfill({ json: { entries: [], files: [] } });
     return route.fulfill({ status: 404, json: {} });
@@ -288,26 +350,28 @@ const sticksOut = (page: Page, id: string) =>
       .map((element) => element.textContent),
   );
 
-/** The one without a synth, which ran once. */
+/** The one without a synth, which ran twice. */
 async function openOwn(page: Page) {
+  const run = (day: number, summary: string) => ({
+    id: `run-${day}`,
+    task_id: "own-1",
+    thread_id: `chat-${day}`,
+    run_id: `run-${day}`,
+    summary,
+    scheduled_for: at(day),
+    trigger: "scheduled",
+    status: "success",
+    error: null,
+    attempt_count: 1,
+    started_at: at(day),
+    finished_at: at(day),
+    created_at: at(day),
+  });
   await page.route("**/api/scheduled-tasks/own-1/runs?*", (route) =>
     route.fulfill({
       json: [
-        {
-          id: "run-1",
-          task_id: "own-1",
-          thread_id: "chat-1",
-          run_id: "run-1",
-          summary: "Nine repairs are open. Two wait for a part.",
-          scheduled_for: at(24),
-          trigger: "scheduled",
-          status: "success",
-          error: null,
-          attempt_count: 1,
-          started_at: at(24),
-          finished_at: at(24),
-          created_at: at(24),
-        },
+        run(24, "Nine repairs are open. Two wait for a part."),
+        run(23, "Six repairs are open. None waits for a part."),
       ],
     }),
   );
@@ -358,6 +422,116 @@ for (const zh of [false, true])
       await page.unrouteAll({ behavior: "ignoreErrors" });
     }
   });
+
+const TIME = "?task=count&time=time-17";
+/** Which of a page's text is seen now, and not waiting behind another one. */
+const seen = (page: Page, words: RegExp) =>
+  page.getByTestId("synth-task-page").getByText(words).filter({
+    visible: true,
+  });
+
+for (const own of [false, true])
+  test(`@phone an earlier time is read by the keyboard, and Back leads to its row, the browser's one ${own}`, async ({
+    page,
+    isMobile,
+  }) => {
+    await serve(page, "question");
+    await open(page);
+    await page.getByRole("textbox").first().fill("Yes, but only");
+    const row = page.getByRole("button", { name: /All 38 shelves/ });
+    await row.focus();
+    await page.keyboard.press("Enter");
+    await expect(page).toHaveURL(new RegExp(`\\${TIME}$`));
+    const title = page.getByRole("heading", { name: /^Thursday, Dec 17 at/ });
+    await expect(title).toBeFocused();
+    await expect(seen(page, /All 38 shelves/)).toBeVisible();
+    await expect(seen(page, /The third shelf/)).toHaveCount(0);
+    for (const name of ["Edit", "More", "Resume", "Request changes"])
+      await expect(page.getByRole("button", { name, exact: true })).toHaveCount(
+        0,
+      );
+    // Its history is read there, too, and leads back to it.
+    await page.getByRole("button", { name: "History" }).press("Enter");
+    await expect(page.getByRole("heading", { name: "History" })).toBeFocused();
+    expect(page.url()).toMatch(/assignment=history$/);
+    await page.goBack();
+    await expect(title).toBeFocused();
+    if (own || !isMobile) await page.goBack();
+    else await page.getByRole("button", { name: "Task", exact: true }).click();
+    await expect(row).toBeFocused();
+    await expect(page.getByRole("textbox").first()).toHaveValue(
+      "Yes, but only",
+    );
+  });
+
+test("@phone the address a piece of work had leads to where it is read now", async ({
+  page,
+}) => {
+  const server = await serve(page, "done");
+  server.work = { ...server.work, task: { id: "count", time: null } };
+  await page.goto(`${TAB}&work=${OLDER}`);
+  await expect(seen(page, /All 38 shelves/)).toBeVisible({ timeout: 30_000 });
+  expect(new URL(page.url()).search).toBe(
+    `?task=count&from=${NOVA}&time=time-17`,
+  );
+  await page.goto(`${TAB}&work=${PIECE}`);
+  await expect(seen(page, /All 40 shelves/)).toBeVisible();
+  expect(new URL(page.url()).search).toBe(`?task=count&from=${NOVA}`);
+});
+
+for (const zh of [false, true])
+  test(`@phone an earlier time fits, and with large text the buttons stay in one row, Chinese ${zh}`, async ({
+    page,
+    isMobile,
+  }) => {
+    await serve(page, "done", { zh });
+    await page.goto(LIST + TIME);
+    await expect(seen(page, /All 38 shelves/)).toBeVisible({ timeout: 30_000 });
+    await page.addStyleTag({ content: "html{font-size:200%!important}" });
+    const widths = isMobile ? [320, 360] : [768, 1024, 1280];
+    for (const width of widths) {
+      await page.setViewportSize({ width, height: 800 });
+      await expect.poll(() => wide(page)).toBeLessThanOrEqual(0);
+      expect(await sticksOut(page, "synth-task-page")).toEqual([]);
+    }
+    await open(page);
+    await page.addStyleTag({ content: "html{font-size:200%!important}" });
+    for (const width of widths) {
+      await page.setViewportSize({ width, height: 800 });
+      const tops = await page
+        .getByTestId("synth-task-page")
+        .locator("footer > button")
+        .evaluateAll((buttons) =>
+          buttons.map((button) => {
+            const { top, height } = button.getBoundingClientRect();
+            return [
+              Math.round(top),
+              button.scrollWidth <= button.clientWidth,
+              height < 100,
+            ];
+          }),
+        );
+      expect(tops).toHaveLength(2);
+      expect(tops[0]).toEqual(tops[1]);
+      expect(tops[0]!.slice(1)).toEqual([true, true]);
+    }
+  });
+
+test("@phone the settings of a synth say what its scheduled tasks do", async ({
+  page,
+}) => {
+  await serve(page, "done");
+  await page.goto(`/workspace/instances?instance=${NOVA}&tab=settings`);
+  await expect(
+    page.getByText(/and at the times of its scheduled tasks\.$/),
+  ).toBeVisible({ timeout: 30_000 });
+  await page.getByRole("button", { name: /^Pause…/ }).click();
+  await expect(
+    page
+      .getByRole("dialog")
+      .getByText("Its scheduled task does not run either."),
+  ).toBeVisible();
+});
 
 test("@phone the keyboard opens it from the list, and Back leads to its row", async ({
   page,
@@ -541,6 +715,25 @@ test.describe("where the task is at home", () => {
         await page.screenshot({
           path: `${PICTURES}/own-${zh ? "zh" : "en"}-${size}.png`,
         });
+        for (const [name, address, press] of [
+          ["39", LIST + TIME, ""],
+          ["39-failed", `${LIST}?task=count&time=time-15`, ""],
+          [
+            "40",
+            `/workspace/instances?instance=${NOVA}&tab=settings`,
+            zh ? "暂停…" : "Pause…",
+          ],
+        ] as const) {
+          await page.goto(address);
+          await page.waitForTimeout(1500);
+          if (press) {
+            await page.getByText(press, { exact: true }).click();
+            await page.waitForTimeout(500);
+          }
+          await page.screenshot({
+            path: `${PICTURES}/${name}-${zh ? "zh" : "en"}-${size}.png`,
+          });
+        }
         await page.unrouteAll({ behavior: "ignoreErrors" });
       }
     });

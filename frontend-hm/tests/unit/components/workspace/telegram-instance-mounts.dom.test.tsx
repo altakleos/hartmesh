@@ -17,6 +17,7 @@ const state = rs.hoisted(() => ({
   telegramReason: null as "secret-missing" | null,
 }));
 const features = rs.hoisted(() => ({
+  useFeatures: () => ({ data: undefined }),
   useAgentInstances: () => ({
     known: true,
     enabled: true,

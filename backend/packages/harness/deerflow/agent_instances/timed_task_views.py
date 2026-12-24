@@ -299,9 +299,17 @@ class TimedTaskViews:
                 query = query.where(_before(scope, cursor, at, time.id))
             found = (await session.execute(query.order_by(at.desc(), time.id.desc()).limit(limit + 1))).all()
             pieces = await _pieces(session, [piece.work_id for _row_, piece, _at_ in found[:limit]])
+            times = [_time(row, piece, pieces) for row, piece, _moment in found[:limit]]
+            held = {skip["work_id"] for shown in times if (skip := shown["skipped"]) and skip["work_id"]}
+            if held:
+                since = dict((await session.execute(select(beside.work_id, at).join(time, time.id == beside.occurrence_id).where(beside.work_id.in_(held)))).all())
+                for shown in times:
+                    if (skip := shown["skipped"]) and skip["work_id"] in since:
+                        # The day of what was still waiting, which can be far below or on the page itself.
+                        skip["held_at"] = _date(since[skip["work_id"]])
             position = None
             if len(found) > limit:
                 last, _piece, moment = found[limit - 1]
                 position = f"{_date(moment)}/{last.id}"
                 position += "." + _sign(scope, position)
-            return {"times": [_time(row, piece, pieces) for row, piece, _moment in found[:limit]], "next_cursor": position}
+            return {"times": times, "next_cursor": position}

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, rs, test } from "@rstest/core";
-import { act, screen, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 
 const nav = rs.hoisted(() => ({
   push: rs.fn(),
@@ -113,13 +113,69 @@ test("a task without a synth says who does it, and shows its last answer before 
   expect(headings(page)).toEqual([
     "Count the shelves",
     "HartMesh reports",
-    "History",
+    "Earlier",
     "What it does",
     "Done when",
     "When",
     "Where it answers",
   ]);
   expect(conversations(page)).toEqual(["/workspace/chats/chat-21"]);
+  expect(within(page).getByText("Done. 14 shelves are full.")).toBeTruthy();
+});
+
+test("what stands above is not told again among the times before", async () => {
+  const days = async (runs: ScheduledTaskRun[], task = {}) => {
+    const page = await open(runs, task);
+    await waitFor(() =>
+      expect(within(page).queryByText(/^Loading/)).toBeNull(),
+    );
+    const rows = within(page)
+      .queryAllByRole("listitem")
+      .map((row) => /Dec (\d+)/.exec(row.textContent)?.[1]);
+    cleanSynth();
+    return rows;
+  };
+  const failed = {
+    last_error: "x",
+    latest_scheduled_run: {
+      status: "failed" as const,
+      error: "x",
+      finished_at: at(28),
+    },
+  };
+  expect(await days([run(21), run(14)])).toEqual(["14"]);
+  expect(await days([run(21)])).toEqual([]);
+  expect(
+    await days(
+      [run(28, { status: "failed", summary: null, error: "x" }), run(21)],
+      failed,
+    ),
+  ).toEqual(["21"]);
+  expect(
+    await days(
+      [
+        run(28, { status: "running", summary: null, finished_at: null }),
+        run(21),
+        run(14),
+      ],
+      { status: "running", active_run_status: "running" },
+    ),
+  ).toEqual(["14"]);
+  // One it skipped is said nowhere else.
+  expect(
+    await days([run(28, { status: "skipped", summary: null }), run(21)]),
+  ).toEqual(["28", "21"]);
+});
+
+test("no heading stands over nothing", async () => {
+  const page = await open([run(21)]);
+  await within(page).findByText("21 shelves are full.", { selector: "p" });
+  const seen = (page: HTMLElement) =>
+    within(page).queryByRole("heading", { name: "Earlier" });
+  await waitFor(() => expect(seen(page)).toBeNull());
+  cleanSynth();
+  const unused = await open([]);
+  await waitFor(() => expect(seen(unused)).toBeNull());
 });
 
 test("so it does in Chinese", async () => {
@@ -153,7 +209,12 @@ test("an older answer is not shown as what came of a failure", async () => {
       },
     },
   );
-  await within(page).findByRole("button", { name: "Run now" });
+  const again = await within(page).findByRole("button", { name: "Run now" });
+  // As on the page of a synth's task: the first step is filled in, the words are plain.
+  expect(again.dataset.variant).toBe("default");
+  expect(within(page).getByRole("status").querySelector(".font-bold")).toBe(
+    null,
+  );
   expect(headings(page)).not.toContain("HartMesh reports");
   expect(conversations(page)).toEqual(["/workspace/chats/chat-28"]);
 });

@@ -79,6 +79,29 @@ const taskPageEnglish = {
   newer: (name: string) =>
     `${name} has worked on this again since. The page stays here because of what you typed.`,
   showNewest: "Show the newest",
+  /** The page of an earlier time leads back to it. */
+  task: "Task",
+  itsConversation: "The task’s conversation",
+  earlier: "Earlier",
+  /** How a time before ended; `.` closes each where more follows it. */
+  row: {
+    done: "Done",
+    didNotFinish: "Did not finish",
+    stopped: "Stopped",
+    asked: "Asked a question",
+  },
+  startedBy: (row: string, person: string) => `${row} · started by ${person}`,
+  followed: (row: string, words: string) => `${row}. ${words}`,
+  missed: (why: string) => `Skipped: ${why}`,
+  /** `relative` is a day such as yesterday. */
+  missedTimes: (count: number, day: string, relative: boolean, why: string) =>
+    `Skipped ${count} times, the last ${relative ? "" : "on "}${day}: ${why}`,
+  why: {
+    question: (day: string) => `the question from ${day} was still open.`,
+    notResumed: (day: string) => `the work from ${day} was not resumed.`,
+    paused: (name: string) => `${name} was paused.`,
+    working: (name: string) => `${name} was still working.`,
+  },
   withdraw: "Withdraw",
   withdrawAction: "Withdraw…",
   withdrawTitle: "Withdraw this task?",
@@ -151,6 +174,26 @@ const taskPageChinese: TaskPageTexts = {
   newer: (name) =>
     `${name} 之后又处理了此任务。因为你已输入内容，页面停留在这里。`,
   showNewest: "显示最新结果",
+  task: "任务",
+  itsConversation: "任务对话",
+  earlier: "更早",
+  row: {
+    done: "已完成",
+    didNotFinish: "未完成",
+    stopped: "已停止",
+    asked: "提出了问题",
+  },
+  startedBy: (row, person) => `${row} · 由 ${person} 启动`,
+  followed: (row, words) => `${row}。${words}`,
+  missed: (why) => `已跳过：${why}`,
+  missedTimes: (count, day, _relative, why) =>
+    `已跳过 ${count} 次，最近一次为${day}：${why}`,
+  why: {
+    question: (day) => `${day}的问题仍未回答。`,
+    notResumed: (day) => `${day}的工作尚未恢复执行。`,
+    paused: (name) => `${name} 已暂停。`,
+    working: (name) => `${name} 仍在工作。`,
+  },
   withdraw: "撤回",
   withdrawAction: "撤回…",
   withdrawTitle: "撤回此任务？",

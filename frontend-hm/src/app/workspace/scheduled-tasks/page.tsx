@@ -49,6 +49,7 @@ import { EditSynthTask } from "@/components/workspace/tasks/edit-synth-task";
 import { MenuAction } from "@/components/workspace/tasks/menu-action";
 import { SynthTaskPage } from "@/components/workspace/tasks/synth-task-page";
 import { TaskForm } from "@/components/workspace/tasks/task-form";
+import { TASK_FOOT } from "@/components/workspace/tasks/task-menu";
 import { useKept } from "@/components/workspace/tasks/use-kept";
 import { WorkspaceContainer } from "@/components/workspace/workspace-container";
 import { synthURL } from "@/core/agent-instances/addresses";
@@ -101,6 +102,8 @@ type Selection = {
   notice?: string;
   /** The synth on whose page the task was chosen. */
   from?: string;
+  /** One of its earlier times. */
+  time?: string;
 };
 type TaskFormStart = NonNullable<ComponentProps<typeof TaskForm>["start"]>;
 type Action = "run" | "pause" | "resume" | "delete";
@@ -118,10 +121,12 @@ function scheduleAddress({
   form,
   notice,
   from,
+  time,
 }: Selection) {
   const params = new URLSearchParams();
   if (task) params.set("task", task);
   if (from) params.set("from", from);
+  if (time) params.set("time", time);
   if (conversation) params.set("conversation", conversation);
   if (form) params.set(form, "1");
   if (notice) params.set("notice_id", notice);
@@ -211,6 +216,7 @@ export default function ScheduledTasksPage() {
     (assignment === "history" || assignment === "close")
       ? assignment
       : null;
+  const time = synthTasks && !newForm && !editForm ? params.get("time") : null;
   const registerListHeading = useScheduledTaskListHeading();
   const listHeading = useRef<HTMLHeadingElement | null>(null);
   const listHeadingRef = useCallback(
@@ -477,12 +483,21 @@ export default function ScheduledTasksPage() {
     if (formBack.current) formBack.current(open);
     else open();
   }
+  function leaveTime(replace = false) {
+    if (!replace && window.history.state?.scheduledTaskStep)
+      window.history.back();
+    else move({ task: taskId, conversation, from }, true);
+  }
   function back() {
     if (view && taskId) {
-      const href = taskURL(taskId, from);
+      const href = taskURL(taskId, from, ofSynth ? time : null);
       if (window.history.state?.assignmentParent === href)
         window.history.back();
       else window.history.replaceState(null, "", href);
+      return;
+    }
+    if (time && ofSynth) {
+      leaveTime();
       return;
     }
     if (window.history.state?.scheduledTaskStep) {
@@ -647,14 +662,16 @@ export default function ScheduledTasksPage() {
   }
 
   const backTo =
-    view || (editForm && ofSynth)
-      ? (ofSynths?.find(({ id }) => id === taskId)?.name ??
-        taskPageTranslations(locale).theTask)
-      : editForm && task
-        ? task.title
-        : alone
-          ? texts.tasks
-          : t.sidebar.scheduledTasks;
+    time && ofSynth
+      ? taskPageTranslations(locale).task
+      : view || (editForm && ofSynth)
+        ? (ofSynths?.find(({ id }) => id === taskId)?.name ??
+          taskPageTranslations(locale).theTask)
+        : editForm && task
+          ? task.title
+          : alone
+            ? texts.tasks
+            : t.sidebar.scheduledTasks;
   // At the limit the sentence about it stands in its place.
   const start = (className?: string) =>
     synthTasks && atLimit ? null : (
@@ -1059,6 +1076,11 @@ export default function ScheduledTasksPage() {
                   id={taskId}
                   from={from}
                   view={view}
+                  time={time}
+                  openTime={(time) =>
+                    move({ task: taskId, conversation, from, time })
+                  }
+                  leaveTime={leaveTime}
                   missing={missingTask}
                   back={back}
                   edit={() => startForm("edit")}
@@ -1143,6 +1165,7 @@ export default function ScheduledTasksPage() {
                     ) : (
                       <TaskOverviewActions
                         overview={overview}
+                        arranged={synthTasks}
                         shownBelow={
                           synthTasks ? newestAnswer(history)?.thread_id : null
                         }
@@ -1182,7 +1205,13 @@ export default function ScheduledTasksPage() {
                     )
                   }
                   footer={
-                    <footer className="bg-background grid shrink-0 grid-cols-2 justify-end gap-2 border-t px-4 py-2 min-[1024px]:flex [&>button]:min-[1024px]:min-w-32">
+                    <footer
+                      className={
+                        synthTasks
+                          ? TASK_FOOT
+                          : "bg-background grid shrink-0 grid-cols-2 justify-end gap-2 border-t px-4 py-2 min-[1024px]:flex [&>button]:min-[1024px]:min-w-32"
+                      }
+                    >
                       <Button
                         variant="outline"
                         disabled={taskState(task) === "running"}

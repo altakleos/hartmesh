@@ -45,6 +45,7 @@ import { assignmentPagesTranslations } from "@/core/i18n/locales/assignment-page
 import { assignmentResponses } from "@/core/i18n/locales/assignment-responses";
 import { scheduledTaskOverviewTranslations } from "@/core/i18n/locales/scheduled-task-overview";
 import { taskListsTranslations } from "@/core/i18n/locales/task-lists";
+import { taskPageTranslations } from "@/core/i18n/locales/task-page";
 import { useSpaceActionSignal } from "@/core/spaces/lifetime";
 import type { Given } from "@/core/synth-tasks/api";
 import { copyOf } from "@/core/synth-tasks/form";
@@ -322,6 +323,15 @@ function WorkControls({
     gcTime: 0,
     refetchInterval: 3000,
   });
+  // What a task made at a set time is read on the task's page, or at that time.
+  const source = taskForm && !attention ? detail.data?.task : undefined;
+  const sourceHref =
+    source &&
+    taskURL(source.id, instance.id, source.time) +
+      (view === "history" || view === "close" ? `&assignment=${view}` : "");
+  useEffect(() => {
+    if (sourceHref) router.replace(sourceHref);
+  }, [sourceHref, router]);
   // Read the addressed version once per visit, even when a poll changes it.
   const opened = useRef<string | null>(null);
   const target = attention?.request;
@@ -621,6 +631,7 @@ function WorkControls({
     creationRefusal = t.agentInstances.pending(instance.name);
   }
   if (!inspect) return null;
+  if (sourceHref) return <p role="status">{t.common.loading}</p>;
   return (
     <section
       ref={container}
@@ -2180,7 +2191,11 @@ function WorkDetail({
             className="control-target flex flex-col justify-center py-3"
             href={pathOfThread({ thread_id: record.attempt.thread_id })}
           >
-            <span>{pages.conversation}</span>
+            <span>
+              {task
+                ? taskPageTranslations(locale).itsConversation
+                : pages.conversation}
+            </span>
             <span className="text-muted-foreground text-sm">
               {pages.readOnly}
             </span>

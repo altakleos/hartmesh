@@ -52,11 +52,10 @@ type TaskAction =
   | "copy"
   | "delete";
 
+const UNDER_WAY: string[] = ["queued", "launching", "running"];
 /** What the last time came to, if it came to an answer. One at work has none yet. */
 export function newestAnswer(history: ScheduledTaskRun[]) {
-  const last = history.find(
-    ({ status }) => !["queued", "launching", "running"].includes(status),
-  );
+  const last = history.find(({ status }) => !UNDER_WAY.includes(status));
   return last?.summary &&
     last.thread_id &&
     (last.status === "success" ||
@@ -84,6 +83,7 @@ function TheTask({ card, children }: { card: boolean; children: ReactNode }) {
 
 export function TaskOverviewActions({
   overview,
+  arranged = false,
   shownBelow,
   runId,
   schedulerAllows,
@@ -94,6 +94,8 @@ export function TaskOverviewActions({
   focusResume,
 }: {
   overview: ReturnType<typeof taskOverview>;
+  /** On a page that looks like that of a synth's task. */
+  arranged?: boolean;
   /** The conversation that can be opened at the answer beneath. */
   shownBelow?: string | null;
   runId: string | null;
@@ -138,7 +140,7 @@ export function TaskOverviewActions({
           state === "failedOnce" ||
           state === "didNotRun") && (
           <Button
-            variant="outline"
+            variant={arranged ? "default" : "outline"}
             disabled={actionPending}
             onClick={() => activate("run")}
           >
@@ -416,6 +418,24 @@ export function ScheduledTaskDetails({
   ].some(Boolean);
   const failureTone =
     review !== null || state === "repeatFailure" || state === "failedOnce";
+  // The box says the same as the one of a synth's task, and looks the same.
+  const [lead, rest] = arranged ? [] : ["font-bold", "text-sm"];
+  // What stands above, in the box or as the answer, is no time before it.
+  const told =
+    failed && failureTone
+      ? history.find(
+          ({ status }) => status !== "skipped" && !UNDER_WAY.includes(status),
+        )
+      : answer;
+  const before = arranged
+    ? history.filter((run) => run !== told && !UNDER_WAY.includes(run.status))
+    : history;
+  const noneBefore =
+    !!arranged &&
+    !before.length &&
+    !historyPending &&
+    !retryHistory &&
+    !hasOlder;
   const warning =
     state === "goalPause" || state === "schedulePause" || state === "didNotRun";
   const successTone =
@@ -455,7 +475,10 @@ export function ScheduledTaskDetails({
         {showState && (
           <div
             className={cn(
-              "relative space-y-2 rounded-lg border p-3 pl-10 wrap-anywhere",
+              "relative wrap-anywhere",
+              arranged
+                ? "space-y-3 rounded-xl p-4 pl-11"
+                : "space-y-2 rounded-lg border p-3 pl-10",
               failureTone
                 ? "border-bad/40 bg-bad-bg"
                 : warning
@@ -467,7 +490,8 @@ export function ScheduledTaskDetails({
           >
             <StatusIcon
               className={cn(
-                "absolute top-3 left-3 size-4",
+                "absolute",
+                arranged ? "top-4.5 left-4 size-5" : "top-3 left-3 size-4",
                 failureTone
                   ? "text-bad"
                   : warning
@@ -488,26 +512,24 @@ export function ScheduledTaskDetails({
                 <>
                   {review && (
                     <>
-                      <p className="font-bold">
+                      <p className={lead}>
                         {review.time
                           ? copy.failedAt(when(review.time))
                           : copy.repeatFailure}
                       </p>
-                      <p className="text-sm">{reviewAdvice}</p>
+                      <p className={rest}>{reviewAdvice}</p>
                     </>
                   )}
                   {showScheduleState && (
                     <>
-                      {headline && <p className="font-bold">{headline}</p>}
-                      {supporting && <p className="text-sm">{supporting}</p>}
+                      {headline && <p className={lead}>{headline}</p>}
+                      {supporting && <p className={rest}>{supporting}</p>}
                     </>
                   )}
                   {(state === "running" || state === "waiting") &&
                     failureTime &&
                     manualRun && (
-                      <p className="text-sm">
-                        {copy.failedAt(when(failureTime))}
-                      </p>
+                      <p className={rest}>{copy.failedAt(when(failureTime))}</p>
                     )}
                 </>
               )}
@@ -652,9 +674,10 @@ export function ScheduledTaskDetails({
             key="runs"
             className="space-y-2"
             data-testid="scheduled-task-runs"
+            hidden={noneBefore}
           >
             <h3 ref={historyHeading} tabIndex={-1} className="font-semibold">
-              {copy.history}
+              {arranged ? taskPageTranslations(locale).earlier : copy.history}
             </h3>
             {historyPending ? (
               <p role="status">{t.common.loading}</p>
@@ -678,8 +701,14 @@ export function ScheduledTaskDetails({
                 </p>
               )
             )}
-            <ul className="divide-y" data-testid="scheduled-task-run-list">
-              {history.map((run) => {
+            <ul
+              className={cn(
+                "divide-y",
+                !!before.length && arranged && "border-y",
+              )}
+              data-testid="scheduled-task-run-list"
+            >
+              {before.map((run) => {
                 const label = scheduleSentenceStart(
                   when(run.started_at ?? run.scheduled_for),
                   locale,
@@ -707,6 +736,7 @@ export function ScheduledTaskDetails({
                   interruptedGoalRun
                     ? reason.sentence
                     : run.summary;
+                const done = arranged && run.status === "success" && body;
                 const partial = reason.interrupted
                   ? interruptedResultText(run.summary)
                   : null;
@@ -720,11 +750,33 @@ export function ScheduledTaskDetails({
                         : ClockIcon;
                 const content = (
                   <>
-                    <Icon aria-hidden className="mt-0.5 size-4 shrink-0" />
+                    <Icon
+                      aria-hidden
+                      className={cn(
+                        "size-4 shrink-0",
+                        arranged ? "self-center" : "mt-0.5",
+                      )}
+                    />
                     <span className="min-w-0 wrap-anywhere">
-                      <span className="block font-medium">{label}</span>
-                      <span>{outcome}</span>
-                      {body && (
+                      <span
+                        className={cn(
+                          "block",
+                          arranged ? "text-base" : "font-medium",
+                        )}
+                      >
+                        {label}
+                      </span>
+                      <span
+                        className={cn(
+                          arranged && "text-muted-foreground",
+                          done && "line-clamp-2",
+                        )}
+                      >
+                        {done
+                          ? taskPageTranslations(locale).followed(outcome, done)
+                          : outcome}
+                      </span>
+                      {body && !done && (
                         <span
                           id={
                             reason.interrupted ? historyId + run.id : undefined
@@ -753,7 +805,8 @@ export function ScheduledTaskDetails({
                   </>
                 );
                 const className = cn(
-                  "flex min-h-11 gap-2 py-2 text-sm",
+                  "flex py-2 text-sm",
+                  arranged ? "min-h-[60px] gap-3 px-1" : "min-h-11 gap-2",
                   run.status === "failed" && "text-bad",
                 );
                 return (

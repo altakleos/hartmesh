@@ -54,7 +54,9 @@ import { taskBox } from "@/core/tasks/box";
 import { taskURL } from "@/core/tasks/state";
 
 import { SynthTaskBox } from "./task-box";
+import { TaskEarlier } from "./task-earlier";
 import { TaskMenu } from "./task-menu";
+import { TaskPiece } from "./task-piece";
 import { taskTimeFormat } from "./task-times";
 
 interface Props {
@@ -62,6 +64,11 @@ interface Props {
   /** The synth on whose page it was chosen. */
   from?: string;
   view: "history" | "close" | null;
+  /** One of its earlier times, to be read by itself. */
+  time: string | null;
+  openTime: (time: string) => void;
+  /** Back to the page itself; `replace` where there was no such time. */
+  leaveTime: (replace?: boolean) => void;
   /** Stands there when the person has no such task. */
   missing: ReactNode;
   back: () => void;
@@ -186,7 +193,10 @@ function Page({
   synth,
   stale,
   from,
-  view,
+  view: viewed,
+  time,
+  openTime,
+  leaveTime,
   back,
   edit,
   startNew,
@@ -210,6 +220,12 @@ function Page({
   const giver = usePersonName(task.given_by ?? "", true);
   const mine = task.synth.owner_id === user?.id;
   const { when, place } = taskTimeFormat(task, locale, copy);
+  // While an earlier time is read, the page waits behind it with what was typed on it.
+  const [met, setMet] = useState(!time);
+  if (!time && !met) setMet(true);
+  const view = time ? null : viewed;
+  const scroll = useRef<HTMLDivElement>(null);
+  const lastTime = useRef<string | null>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const status = useRef<HTMLDivElement>(null);
   const notice = useRef<HTMLDivElement>(null);
@@ -239,7 +255,9 @@ function Page({
 
   // A question waits until it is answered, not until it is seen.
   useOpened(
-    mine && !view && !newer && task.state !== "question" ? task.id : undefined,
+    mine && !time && !view && !newer && task.state !== "question"
+      ? task.id
+      : undefined,
     task.key,
   );
 
@@ -252,8 +270,21 @@ function Page({
   );
   const acts = useActs(task.id, focusAfter);
   useLayoutEffect(() => {
-    if (!view) heading.current?.focus({ preventScroll: true });
-  }, [view]);
+    if (view) return;
+    if (time) {
+      if (scroll.current) scroll.current.scrollTop = 0;
+      lastTime.current = time;
+      return;
+    }
+    const row =
+      lastTime.current &&
+      scroll.current?.querySelector<HTMLElement>(
+        `[data-time="${CSS.escape(lastTime.current)}"]`,
+      );
+    lastTime.current = null;
+    if (row) row.focus();
+    else heading.current?.focus({ preventScroll: true });
+  }, [view, time]);
 
   const repeats = task.schedule_type !== "once";
   const goesOn = task.status === "enabled" && !task.off && !task.withdrawn;
@@ -384,142 +415,174 @@ function Page({
       className="mx-auto flex h-full min-h-0 w-full max-w-3xl flex-col"
     >
       <div
+        ref={scroll}
         data-synth-detail-scroll
-        className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain px-4 py-5"
+        className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-5"
       >
-        {view ? (
-          <Button
-            variant="ghost"
-            className="hidden @min-[30rem]/tasks:min-[1024px]:inline-flex"
-            onClick={back}
-          >
-            <ChevronLeftIcon aria-hidden />
-            <span className="truncate">{task.name}</span>
-          </Button>
-        ) : (
-          <>
-            <div>
-              <h2
-                ref={heading}
-                tabIndex={-1}
-                className="text-xl font-semibold wrap-anywhere outline-none"
-              >
-                {task.name}
-              </h2>
-              <p className="text-muted-foreground mt-1.5 text-sm wrap-anywhere">
-                <Link className="underline" href={synthURL(synth.id)}>
-                  {synth.name}
-                </Link>
-                {task.shared && ` · ${page.shared}`}
-                {` · ${pages.given(giver ?? "…", dayText(task.given_at, locale))}`}
-              </p>
-            </div>
-            {schedulerNotice}
-            {problem}
-            {box && (
-              <SynthTaskBox
-                task={task}
-                box={box}
-                reader={reader}
-                held={
-                  branding.providerLabel
-                    ? pages.heldBy(branding.providerLabel)
-                    : pages.held
-                }
-                focus={status}
-              >
-                {buttons && (
-                  <div className="flex flex-wrap gap-2 max-[1023px]:[&>*]:grow">
-                    {buttons}
-                  </div>
-                )}
-              </SynthTaskBox>
-            )}
-          </>
-        )}
-        {stale && <AssignmentRefresh retry={stale} />}
-        {newer && shown && !view && (
-          <div role="status" className="bg-accent space-y-2 rounded-xl p-4">
-            <p>{page.newer(synth.name)}</p>
-            <Button variant="outline" onClick={show}>
-              {page.showNewest}
-            </Button>
-          </div>
-        )}
-        {shown && (
-          <div>
-            <WorkPanel
-              key={shown}
-              attention={{
-                href,
-                task: {
-                  ended,
-                  repeats,
-                  withdrawn: !!task.withdrawn,
-                  edit,
-                  suggest: (words) =>
-                    startNew({ who: synth.id, when: "now", words }),
-                },
-              }}
-              instance={synth}
-              unavailable={agentBlock(synth, agents)}
+        {time && (
+          <div className="space-y-4">
+            <TaskPiece
+              key={time}
+              task={task}
+              synth={synth}
+              time={time}
+              from={from}
+              history={viewed === "history"}
               canRead={hasCeiling(user?.permissions, "agents:read")}
-              canWrite={hasCeiling(user?.permissions, "agents:write")}
-              canActivate={mine && hasCeiling(user?.permissions, "runs:create")}
-              canStop={hasCeiling(user?.permissions, "runs:cancel")}
-              initialWork={shown}
-              view={view}
-              lifecycleOperations={operations}
-              lifecyclePending={operations.some(({ complete }) => !complete)}
+              back={back}
+              showTask={leaveTime}
+              leave={() => leaveTime(true)}
             />
           </div>
         )}
-        {!view && (
-          <section
-            data-theme-part="card"
-            className="border-border bg-card space-y-4 rounded-xl border p-4 wrap-anywhere [&_h4]:text-sm [&_h4]:font-medium"
-          >
-            <h3 className="font-semibold">{page.theTask}</h3>
-            <p className="whitespace-pre-wrap">{task.objective}</p>
-            {task.success_criteria && (
-              <div>
-                <h4>{pages.doneWhen}</h4>
-                <p className="whitespace-pre-wrap">{task.success_criteria}</p>
+        {met && (
+          <div hidden={!!time} className="space-y-4">
+            {view ? (
+              <Button
+                variant="ghost"
+                className="hidden @min-[30rem]/tasks:min-[1024px]:inline-flex"
+                onClick={back}
+              >
+                <ChevronLeftIcon aria-hidden />
+                <span className="truncate">{task.name}</span>
+              </Button>
+            ) : (
+              <>
+                <div>
+                  <h2
+                    ref={heading}
+                    tabIndex={-1}
+                    className="text-xl font-semibold wrap-anywhere outline-none"
+                  >
+                    {task.name}
+                  </h2>
+                  <p className="text-muted-foreground mt-1.5 text-sm wrap-anywhere">
+                    <Link className="underline" href={synthURL(synth.id)}>
+                      {synth.name}
+                    </Link>
+                    {task.shared && ` · ${page.shared}`}
+                    {` · ${pages.given(giver ?? "…", dayText(task.given_at, locale))}`}
+                  </p>
+                </div>
+                {schedulerNotice}
+                {problem}
+                {box && (
+                  <SynthTaskBox
+                    task={task}
+                    box={box}
+                    reader={reader}
+                    held={
+                      branding.providerLabel
+                        ? pages.heldBy(branding.providerLabel)
+                        : pages.held
+                    }
+                    focus={status}
+                  >
+                    {buttons && (
+                      <div className="flex flex-wrap gap-2 max-[1023px]:[&>*]:grow">
+                        {buttons}
+                      </div>
+                    )}
+                  </SynthTaskBox>
+                )}
+              </>
+            )}
+            {stale && <AssignmentRefresh retry={stale} />}
+            {newer && shown && !view && (
+              <div role="status" className="bg-accent space-y-2 rounded-xl p-4">
+                <p>{page.newer(synth.name)}</p>
+                <Button variant="outline" onClick={show}>
+                  {page.showNewest}
+                </Button>
               </div>
             )}
-            {task.sources.length > 0 && (
-              <div className="space-y-2">
-                <h4>{pages.filesToUse}</h4>
-                <WorkSources
-                  sources={task.sources}
+            {shown && (
+              <div>
+                <WorkPanel
+                  key={shown}
+                  attention={{
+                    href,
+                    task: {
+                      ended,
+                      repeats,
+                      withdrawn: !!task.withdrawn,
+                      edit,
+                      suggest: (words) =>
+                        startNew({ who: synth.id, when: "now", words }),
+                    },
+                  }}
                   instance={synth}
-                  reader={reader}
+                  unavailable={agentBlock(synth, agents)}
+                  canRead={hasCeiling(user?.permissions, "agents:read")}
+                  canWrite={hasCeiling(user?.permissions, "agents:write")}
+                  canActivate={
+                    mine && hasCeiling(user?.permissions, "runs:create")
+                  }
+                  canStop={hasCeiling(user?.permissions, "runs:cancel")}
+                  initialWork={shown}
+                  view={view}
+                  lifecycleOperations={operations}
+                  lifecyclePending={operations.some(
+                    ({ complete }) => !complete,
+                  )}
                 />
               </div>
             )}
-            {task.responsibility && (
-              <div>
-                <h4>{t.agentWork.responsibility}</h4>
-                <p>{task.responsibility}</p>
-              </div>
+            {!view && <TaskEarlier task={task} open={openTime} />}
+            {!view && (
+              <section
+                data-theme-part="card"
+                className="border-border bg-card space-y-4 rounded-xl border p-4 wrap-anywhere [&_h4]:text-sm [&_h4]:font-medium"
+              >
+                <h3 className="font-semibold">{page.theTask}</h3>
+                <p className="whitespace-pre-wrap">{task.objective}</p>
+                {task.success_criteria && (
+                  <div>
+                    <h4>{pages.doneWhen}</h4>
+                    <p className="whitespace-pre-wrap">
+                      {task.success_criteria}
+                    </p>
+                  </div>
+                )}
+                {task.sources.length > 0 && (
+                  <div className="space-y-2">
+                    <h4>{pages.filesToUse}</h4>
+                    <WorkSources
+                      sources={task.sources}
+                      instance={synth}
+                      reader={reader}
+                    />
+                  </div>
+                )}
+                {task.responsibility && (
+                  <div>
+                    <h4>{t.agentWork.responsibility}</h4>
+                    <p>{task.responsibility}</p>
+                  </div>
+                )}
+                <div>
+                  <h4>{copy.when}</h4>
+                  <p>
+                    {describeTaskSchedule(task, locale, copy.schedule, when)}
+                  </p>
+                  <p className="text-muted-foreground text-sm">
+                    {copy.inZone(place)}
+                  </p>
+                </div>
+                {!repeats && task.review_required && (mine || reader.owner) && (
+                  <div>
+                    <h4>{pages.reviewLabel}</h4>
+                    <p>
+                      {mine ? pages.review : pages.ownerReviews(reader.owner!)}
+                    </p>
+                  </div>
+                )}
+              </section>
             )}
-            <div>
-              <h4>{copy.when}</h4>
-              <p>{describeTaskSchedule(task, locale, copy.schedule, when)}</p>
-              <p className="text-muted-foreground text-sm">
-                {copy.inZone(place)}
-              </p>
-            </div>
-            {!repeats && task.review_required && (mine || reader.owner) && (
-              <div>
-                <h4>{pages.reviewLabel}</h4>
-                <p>{mine ? pages.review : pages.ownerReviews(reader.owner!)}</p>
-              </div>
-            )}
-          </section>
+          </div>
         )}
       </div>
-      {!view && (
+      {!view && !time && (
         <TaskMenu
           task={task}
           busy={acts.busy || !!acts.lost}

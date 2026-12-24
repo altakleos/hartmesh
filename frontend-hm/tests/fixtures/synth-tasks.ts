@@ -60,6 +60,9 @@ export function taskTime(overrides: Partial<TaskTime> = {}): TaskTime {
     detail: null,
     limit_seconds: null,
     skipped: null,
+    pressed_by: null,
+    work_id: "c".repeat(32),
+    result: null,
     ...overrides,
   };
 }

@@ -75,6 +75,13 @@ async def newest(session, task_id: str) -> str | None:
     return await session.scalar(select(piece.work_id).join(time, time.id == piece.occurrence_id).where(piece.task_id == task_id, started).order_by(time.occurrence_seq.desc()).limit(1))
 
 
+async def made_by(session, work_id: str) -> dict | None:
+    """The task an assignment belongs to, and its time once another one came after it."""
+    piece = ScheduledTaskPieceRow
+    found = (await session.execute(select(piece.task_id, piece.occurrence_id).where(piece.work_id == work_id))).one_or_none() if SYNTH_TASKS_READY else None
+    return found and {"id": found.task_id, "time": found.occurrence_id if await newest(session, found.task_id) != work_id else None}
+
+
 async def last_made(session, task_id: str) -> str | None:
     """The same, also if it was not started yet: then it is about to be."""
     piece, time = ScheduledTaskPieceRow, ScheduledTaskRunRow

@@ -88,9 +88,9 @@ export function waitsForOwner({ state, withdrawn }: SynthTask) {
 export const taskEnd = ({ withdrawn, ended_at }: SynthTask) =>
   Date.parse(withdrawn?.at ?? ended_at ?? "") || 0;
 
-/** Its page, the same one for everybody. `from` is the synth on whose page it was chosen, for the way back. */
-export const taskURL = (id: string, from?: string) =>
-  `/workspace/scheduled-tasks?${new URLSearchParams({ task: id, ...(from && { from }) })}`;
+/** Its page, the same one for everybody. `from` is the synth on whose page it was chosen, for the way back, `time` one of its earlier times. */
+export const taskURL = (id: string, from?: string, time?: string | null) =>
+  `/workspace/scheduled-tasks?${new URLSearchParams({ task: id, ...(from && { from }), ...(time && { time }) })}`;
 
 const soonest = (one: AnyTask, other: AnyTask) =>
   (one.next_run_at ?? "\uffff").localeCompare(other.next_run_at ?? "\uffff");
