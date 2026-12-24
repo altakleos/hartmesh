@@ -194,6 +194,18 @@ describe("ServiceQuestionCard", () => {
     expect(onAnswer).not.toHaveBeenCalled();
   }, 10_000);
 
+  it("does not say that nothing was changed while an answer may have arrived", async () => {
+    mock.question
+      .mockResolvedValueOnce(open({ state: "sending" }))
+      .mockResolvedValue(open({ answer_lost: true }));
+    mount();
+    const alert = await screen.findByRole("alert", {}, { timeout: 5000 });
+    expect(alert.textContent).toBe(
+      "It isn't known whether your answer reached Sample Mail. Check there before you try again.",
+    );
+    expect(button("Allow this once").hasAttribute("disabled")).toBe(false);
+  }, 10_000);
+
   it("shows the vendor's question and its two choices", async () => {
     mock.question.mockResolvedValue(open());
     mount();

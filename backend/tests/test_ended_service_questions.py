@@ -306,7 +306,7 @@ async def test_a_question_that_changes_while_the_choice_ends_the_waiting_ones_is
 
 
 @pytest.mark.parametrize("how", ["stopped", "restarted"])
-async def test_nobody_knows_what_an_answer_did_whose_run_is_gone(desk, how):
+async def test_nobody_knows_what_an_answer_did_whose_run_is_gone(desk, how, monkeypatch):
     """The person pressed Stop, or the Gateway went down, after the choice was saved and before the service replied."""
     question = await desk.asked()
     await desk.answer(question)
@@ -319,6 +319,9 @@ async def test_nobody_knows_what_an_answer_did_whose_run_is_gone(desk, how):
     assert (row["form"], row["request_state"]) == (None, None)
     with pytest.raises(HTTPException):
         await desk.answer(question, run="run-3")
+    # A lost answer reads so without any choice, too, and then the view is the released one.
+    monkeypatch.setattr("deerflow.config.synth_start.SYNTH_START_READY", False)
+    assert "held_back" not in await desk.view(question)
 
 
 @pytest.mark.parametrize("how", ["no reply", "stopped"])
@@ -469,8 +472,34 @@ async def test_an_answer_whose_end_nobody_knows_is_not_told_as_not_done(desk, re
 
     messages = await converse(desk, [the_tool(CRITICAL, lost)[0]], message, "run-2")
     (told,) = [message for message in messages if isinstance(message, ToolMessage)]
-    assert told.content == words.UNKNOWN.replace("{vendor}", "Sample Mail") and messages[-1].content == "That is all."
+    assert told.content == words.UNKNOWN_SINCE.replace("{vendor}", "Sample Mail") and messages[-1].content == "That is all."
     assert await desk.shown(question) == "unknown"
+
+
+async def test_a_refusal_without_a_reply_did_nothing_when_the_choice_ends_the_question(desk):
+    question = await desk.asked()
+    message = await desk.answer(question, "DENY_REQUEST")
+
+    async def lost():
+        replaying.get().sent.append(True)
+        await desk.choose()
+        raise ConnectionRefused("timed-out")
+
+    messages = await converse(desk, [the_tool(CRITICAL, lost)[0]], message, "run-2")
+    (told,) = [message for message in messages if isinstance(message, ToolMessage)]
+    assert told.content == words.HELD_BACK.replace("{vendor}", "Sample Mail") and await desk.shown(question) == "held_back"
+
+
+@pytest.mark.parametrize(("answered", "then"), [("not_done", "unknown"), ("answered", "answered"), ("expired", "unknown")])
+async def test_after_a_lost_answer_only_an_accepted_one_ends_a_question_as_known_whatever_was_chosen(desk, answered, then):
+    question = await desk.asked()
+    await desk.answer(question)
+    await desk.questions.release(question, "run-2", sent=True)
+    await desk.ended("run-2")
+    await desk.answer(question, run="run-3")
+    await desk.choose()
+    assert await desk.questions.finish(question, "run-3", answered)
+    assert await desk.state(question) == then
 
 
 async def test_an_earlier_answer_that_may_have_arrived_is_told_too(desk):
@@ -486,7 +515,7 @@ async def test_an_earlier_answer_that_may_have_arrived_is_told_too(desk):
 
     messages = await converse(desk, [the_tool(CRITICAL, never)[0]], message, "run-3")
     (told,) = [message for message in messages if isinstance(message, ToolMessage)]
-    assert told.content == words.UNKNOWN.replace("{vendor}", "Sample Mail") and await desk.shown(question) == "unknown"
+    assert told.content == words.UNKNOWN_SINCE.replace("{vendor}", "Sample Mail") and await desk.shown(question) == "unknown"
 
 
 async def test_without_a_change_a_failed_answer_still_opens_the_question_again(desk):
@@ -497,7 +526,7 @@ async def test_without_a_change_a_failed_answer_still_opens_the_question_again(d
         raise ConnectionRefused("unreachable")
 
     messages = await converse(desk, [the_tool(CRITICAL, lost)[0]], message, "run-2")
-    assert messages[-1].artifact == {"service_question_attempt": {"request_id": question}} and await desk.state(question) == "open"
+    assert messages[-1].artifact == {"service_question_attempt": {"request_id": question, "lost": False}} and await desk.state(question) == "open"
 
 
 async def test_the_synth_is_told_at_once_when_a_question_arrives_too_late(desk):
@@ -529,8 +558,8 @@ async def test_the_model_reads_later_what_became_of_an_ended_question(desk, end)
     ]
     request = SimpleNamespace(messages=[*earlier, HumanMessage(content="And?")], runtime=SimpleNamespace(context={"thread_id": "chat"}), override=lambda **changes: changes)
     seen = (await ServiceQuestionMiddleware()._model_view(request))["messages"]
-    said = [text for text in (words.HELD_BACK, words.UNKNOWN, words.NOT_ANSWERED) if text.replace("{vendor}", "Sample Mail") in seen[2].text]
-    assert said == [words.HELD_BACK if end == "nothing sent" else words.UNKNOWN]
+    said = [text for text in (words.HELD_BACK, words.UNKNOWN, words.UNKNOWN_SINCE, words.NOT_ANSWERED) if text.replace("{vendor}", "Sample Mail") in seen[2].text]
+    assert said == [{"nothing sent": words.HELD_BACK, "sent": words.UNKNOWN, "not looked at since": words.UNKNOWN_SINCE}[end]]
 
 
 @pytest.mark.parametrize("change", ["nothing", "without"])

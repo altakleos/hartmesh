@@ -84,7 +84,7 @@ async def test_somebody_is_added_with_a_link_and_gets_in(page, casey, everything
     assert (stored["password_hash"], bool(stored["needs_setup"]), stored["system_role"], stored["display_name"]) == (None, False, "user", "Sam Example")
     person = await page.person(casey, said["id"])
     assert person["came"]["how"] == "added" and person["came"]["by"] == {"kind": "you", "name": None}
-    assert (person["not_signed_in_yet"], person["group"], person["may"], person["own_password"]) == (True, "waiting", ["turn_off", "new_link", "change_name"], False)
+    assert (person["not_signed_in_yet"], person["group"], person["may"], person["own_password"]) == (True, "waiting", ["turn_off", "delete", "new_link", "change_name"], False)
     assert person["link"] == {"kind": "first", "state": "open", "last_day": LAST_DAY, "by": {"kind": "you", "name": None}, "at": person["link"]["at"]}
     async with page.browser() as sam:
         assert (await sam.post(CHECK, json={"key": said["key"]})).json() == {"kind": "first", "address": "sam@example.com", "signed_in": None}
@@ -114,6 +114,10 @@ async def test_nobody_is_added_when_it_is_refused(page, casey):
         refused = await _add(casey, **body)
         assert _code(refused) == expected, refused.text
         assert refused.headers["cache-control"] == "no-store" and "Sam" not in refused.text and "at home" not in refused.text
+    # A page that was open during the update sends only the address, and shows the sentence of whatever refusal it gets.
+    old_page = await _post(casey, ADD, email="sam@example.com")
+    assert _code(old_page) == (409, "old_page") and "Reload" in old_page.json()["detail"]["message"]
+    assert await _everything(page) == before
     page.installation.users.seats_allowed = _seats(2)
     assert _code(await _add(casey)) == (409, "no_seats_left")
     page.installation.users.seats_allowed = seats
@@ -243,7 +247,7 @@ async def test_where_the_company_signs_people_in_there_are_no_links(page):
         assert (await _new_link(browser, toni)).status_code == 200
         page.config = _config(passwords=False)
         person, before = await page.person(browser, toni), await _everything(page)
-        assert (person["state"], person["link"], person["may"], person["group"]) == ("cannot_sign_in", None, [], "on")
+        assert (person["state"], person["link"], person["may"], person["group"]) == ("cannot_sign_in", None, ["delete"], "on")
         assert _code(await _new_link(browser, toni)) == (403, "sign_on_required")
         assert _code(await _rename(browser, toni, "Toni")) == (409, "cannot_sign_in")
         assert await _everything(page) == before

@@ -329,6 +329,29 @@ async def test_a_part_that_says_when_it_ended_is_waited_for_no_longer_than_that(
     assert await pat.work() is None
 
 
+async def test_an_earlier_worker_of_the_same_part_is_waited_for_too(pat, installation):
+    """Two workers had the part, one after the other; the later one has to end first, and says that it did."""
+    await pat.job(running=True)
+    now = datetime.now(UTC)
+    async with pat.reach.sf() as session, session.begin():
+        part = (await session.scalars(select(SubagentBatchItemRow).where(SubagentBatchItemRow.status == "running"))).one()
+        part.stop_owner, part.stop_started_at, part.stop_due_at = "worker", part.started_at, now + timedelta(seconds=180)
+        part.stop_others_due_at = now + timedelta(seconds=600)
+    await pat.off()
+    await pat.limit_passes()
+    for confirms in (False, True):
+        if confirms:
+            await pat.reach.batches.confirm_item_stopped(part.id, stop_owner="worker", now=datetime.now(UTC))
+        await pat.look()
+        assert (await pat.work())["state"] == "unconfirmed"
+        assert 500 < (await pat.row())["possible_until"] - time.time() <= 600
+    async with pat.reach.sf() as session, session.begin():
+        (await session.get(SubagentBatchItemRow, part.id)).stop_others_due_at = now
+    await _long_ago(installation, "subagent_batches")
+    await pat.look()
+    assert await pat.work() is None
+
+
 @pytest.mark.parametrize("step", account_work.STEPS)
 async def test_a_process_that_ends_at_any_step_is_continued_by_the_next(pat, step):
     task = await pat.schedule()
@@ -509,6 +532,37 @@ async def test_a_server_that_starts_writes_the_record_a_release_before_did_not_k
         late = await pat.schedule()
     await pat.server().repair()
     assert (await pat.value("scheduled_tasks", late), [target for _, target, _ in await pat.users.list_holds(ISSUER, SUBJECT)]) == ("paused", [late])
+
+
+async def test_a_server_that_starts_removes_nothing_of_an_account_a_release_before_let_go(pat, installation):
+    """That one kept what the person had. Only somebody who asks for the deletion ends that."""
+    await pat.off()
+    await installation.write("DELETE FROM account_work")
+    await installation.write("DELETE FROM account_acts")
+    await installation.write("UPDATE users SET released_at = created_at WHERE id = :owner", owner=pat.id)
+    asked = []
+
+    class Removal:
+        async def look(self, mine, still):
+            asked.append(mine.account_id)
+            return []
+
+    server = account_work.AccountWork(pat.reach, removal=Removal())
+    await server.start()
+    try:
+        for _ in range(3):
+            server.wake()
+            await asyncio.sleep(0.2)
+        await server.repair()
+        await server.look()
+        assert asked == [] and await pat.row() is None
+        async with installation.sf() as session, session.begin():
+            await account_work.begin(session, [pat.id], account_work.DELETING)
+        await installation.write("UPDATE account_work SET asked_at = 1, lease_expires_at = 0")
+        await server.look()
+        assert asked == [pat.id]
+    finally:
+        await server.stop()
 
 
 async def test_the_loop_begins_by_itself_and_stops_when_the_gateway_does(pat):

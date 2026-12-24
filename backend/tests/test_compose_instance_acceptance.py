@@ -913,13 +913,17 @@ def test_chat_without_shared_mounts_the_users_space_alone(compose, session):
     user_mounts(compose, compose.sandbox(thread_id), thread_id, compose.role(session.user["id"]))
 
 
+def newcomer(email):
+    return {"email": email, "today": time.strftime("%Y-%m-%d", time.gmtime())}
+
+
 def test_seat_is_taken_at_the_three_creation_paths_and_refused_past_the_count(compose, session, member):
     seats = session.request("GET", "/api/features").json()["accounts"]["seats"]
     assert type(seats["allowed"]) is int and seats["allowed"] >= 3
     added = []
     while seats["in_use"] < seats["allowed"]:
         email = f"bundle-seated-{len(added)}@example.com"
-        added.append(session.request("POST", "/api/v1/auth/users", json={"email": email}, expected=201).json())
+        added.append(session.request("POST", "/api/v1/auth/users", json=newcomer(email), expected=201).json())
         seats = session.request("GET", "/api/features").json()["accounts"]["seats"]
     assert added and seats["in_use"] == seats["allowed"]
     shared = company(compose)
@@ -929,9 +933,7 @@ def test_seat_is_taken_at_the_three_creation_paths_and_refused_past_the_count(co
         grant = compose.psql("SELECT permissions FROM storage_space_grants WHERE space_id=" + sql(shared["space"]) + " AND principal_kind='human' AND subject_id=" + sql(account["id"]))
         assert grant == "17"
     for endpoint, status, email in [("/api/v1/auth/users", 409, "bundle-refused-admin@example.com"), ("/api/v1/auth/register", 403, "bundle-refused-registration@example.com")]:
-        payload = {"email": email}
-        if endpoint.endswith("register"):
-            payload["password"] = "Acceptance-Refused-2026!"
+        payload = {"email": email, "password": "Acceptance-Refused-2026!"} if endpoint.endswith("register") else newcomer(email)
         refusal = session.request("POST", endpoint, json=payload, expected=status).json()["detail"]
         assert refusal["code"] == "no_seats_left"
         assert compose.psql("SELECT count(*) FROM users WHERE email=" + sql(email)) == "0"
@@ -946,8 +948,7 @@ def test_release_seat_frees_the_seat_and_empties_the_users_space(compose, sessio
     person = Person(compose)
     paired_resources = []
     try:
-        person.request("POST", "/api/v1/auth/login/local", data={"username": account["email"], "password": account["one_time_password"]})
-        person.request("POST", "/api/v1/auth/change-password", json={"current_password": account["one_time_password"], "new_password": "Acceptance-Released-2026!", "new_email": account["email"]})
+        person.request("POST", "/api/v1/auth/links/choose", json={"key": account["key"], "password": "Acceptance-Released-2026!"})
         person.user = person.request("GET", "/api/v1/auth/me").json()
         assert person.user["id"] == account["id"] and person.user["needs_setup"] is False
         for _index in range(2):
@@ -980,15 +981,15 @@ def test_release_seat_frees_the_seat_and_empties_the_users_space(compose, sessio
     finally:
         person.client.close()
 
-    code, result = compose.accounts("release-seat", account["email"])
+    code, result = compose.accounts("release-seat", account["address"])
     assert code == 1 and result["error"] == "not_disabled"
     # Both complete sets must still exist at the containment boundary.
     for kind, identity, name in paired_resources:
         (current,) = json.loads(compose.invoke(["docker", *(["network"] if kind == "network" else []), "inspect", identity]).stdout)
         assert current["Id"] == identity and current["Name"].removeprefix("/") == name
-    code, result = compose.accounts("disable", account["email"])
+    code, result = compose.accounts("disable", account["address"])
     assert code == 0 and result["returncode"] == 0
-    code, result = compose.accounts("release-seat", account["email"])
+    code, result = compose.accounts("release-seat", account["address"])
     assert code == 0 and result["returncode"] == 0
     eventually(lambda: old["slot"] not in compose.bindings())
     eventually(lambda: f"storage: user space reclaimed ({old['slot']})" in compose.logs())
@@ -1014,7 +1015,7 @@ def test_release_seat_frees_the_seat_and_empties_the_users_space(compose, sessio
     compose.gateway("python", "-c", "from pathlib import Path; import sys; p=Path(sys.argv[1]); assert not any((p/'data').iterdir()) and not any((p/'control').iterdir())", path)
     code, result = compose.accounts("enable", account_id=account["id"])
     assert code == 1 and result["error"] == "released"
-    replacement = session.request("POST", "/api/v1/auth/users", json={"email": "bundle-replacement@example.com"}, expected=201).json()
+    replacement = session.request("POST", "/api/v1/auth/users", json=newcomer("bundle-replacement@example.com"), expected=201).json()
     assert eventually(lambda: compose.role(replacement["id"]))["slot"] == old["slot"]
 
 

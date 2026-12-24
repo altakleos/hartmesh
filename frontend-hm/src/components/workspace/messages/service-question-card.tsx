@@ -143,7 +143,7 @@ export function ServiceQuestionCard({
 
   const view = question.data;
 
-  // The answering run ended and the question is open again: nothing was sent.
+  // The answering run ended without a result, and the question is open again.
   useEffect(() => {
     if (view?.state === "sending") {
       // A reload can land here without a local button press.
@@ -319,9 +319,11 @@ export function ServiceQuestionCard({
             {fmt(company, { vendor, service })}
           </p>
         ) : null}
-        {failed ? (
+        {failed || view.answer_lost ? (
           <p className="text-destructive text-sm" role="alert">
-            {copy.actionFailed}
+            {view.answer_lost
+              ? fmt(copy.question.unsure, { service })
+              : copy.actionFailed}
           </p>
         ) : null}
         <div ref={noteRemovedFocus} className="flex flex-wrap gap-2">

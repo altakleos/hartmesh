@@ -406,3 +406,16 @@ async def test_a_schedule_held_while_its_run_was_starting_stays_held_when_the_ru
     await world.occurrences.reconcile_active_runs(error="lost", now=datetime.now(UTC))
     [row] = [row for row in await world.installation.rows("scheduled_tasks") if row["id"] == task]
     assert (row["status"], row["last_run_id"]) == ("paused", "found")
+
+
+async def test_the_answer_to_a_job_whose_conversation_loses_its_history(world, caplog):
+    """The answer holds the conversation and wants the run clock; so whoever removes the history takes them in the same order."""
+    from deerflow.runtime.events.store.db import DbRunEventStore
+
+    async def history_goes():
+        return lambda: DbRunEventStore(world.installation.sf).delete_by_thread("thread", user_id=OWNER, require_complete=True)
+
+    ready, answer = world.ready, "the answer to a job of a conversation"
+    world.ready = lambda name: history_goes() if name == "history goes" else ready(name)
+    await _all_finish(world, caplog, [answer, "history goes"])
+    await _all_finish(world, caplog, ["history goes", answer])

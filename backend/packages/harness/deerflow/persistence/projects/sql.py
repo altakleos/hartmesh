@@ -29,6 +29,7 @@ from deerflow.persistence.projects.model import ProjectDocumentRow, ProjectRow
 from deerflow.persistence.thread_meta.model import ThreadMetaRow
 from deerflow.runtime.user_context import AUTO, _AutoSentinel, resolve_user_id
 from deerflow.utils.file_io import await_drained
+from deerflow.utils.storable_text import without_nul
 from deerflow.utils.time import coerce_iso
 
 logger = logging.getLogger(__name__)
@@ -142,7 +143,7 @@ class ProjectRepository:
             row = await session.get(ProjectRow, project_id, with_for_update=check_instructions)
             if row is None or (resolved_user_id is not None and row.user_id != resolved_user_id):
                 return None
-            if check_instructions and row.instructions != expected_instructions:
+            if check_instructions and without_nul(row.instructions) != without_nul(expected_instructions):
                 raise ProjectInstructionsConflictError("Project instructions changed. Review the saved instructions before saving your draft.")
             if name is not None:
                 row.name = name

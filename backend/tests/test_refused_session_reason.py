@@ -24,6 +24,9 @@ from starlette.websockets import WebSocketDisconnect
 
 os.environ.setdefault("AUTH_JWT_SECRET", "test-secret-key-refused-session-min-32")
 
+# Imported before the fixture below replaces ``get_app_config``: a module loaded
+# during a test would keep the replacement for every test that follows.
+from app.gateway.app import create_app
 from app.gateway.auth import create_access_token
 from app.gateway.auth.account_acts import OPERATOR
 from app.gateway.auth.config import AuthConfig, set_auth_config
@@ -89,8 +92,6 @@ _ENDINGS = [pytest.param(_turn_off, False, id="off"), pytest.param(_turn_off, Tr
 
 
 def _http_code(cookie: str) -> str:
-    from app.gateway.app import create_app
-
     client = TestClient(create_app())
     client.cookies.set("access_token", cookie)
     response = client.get("/api/v1/auth/me")
@@ -99,8 +100,6 @@ def _http_code(cookie: str) -> str:
 
 
 def _websocket_close(cookie: str) -> tuple[int, str]:
-    from app.gateway.app import create_app
-
     client = TestClient(create_app())
     client.cookies.set("access_token", cookie)
     with pytest.raises(WebSocketDisconnect) as refused:

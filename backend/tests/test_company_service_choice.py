@@ -357,7 +357,7 @@ async def test_an_entry_with_any_other_field_is_not_given_as_before(office):
     lend(office, "with", since="yesterday")
     assert (await issued(office))[0] == {}
     assert connections.granted_connections(office.bound.instance.id) == []
-    assert connections.catalogue_recipients(json.loads(file_of().read_text()), office.env.id) == set()
+    assert connections.catalogue_recipients(json.loads(file_of().read_text()), office.env.id) == {}
 
 
 def test_a_connection_by_address_has_no_choice(tmp_path, monkeypatch):

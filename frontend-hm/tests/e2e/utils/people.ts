@@ -35,6 +35,10 @@ export async function openPeople(page: Page) {
   await drawn(page);
 }
 
+/** Nobody's name: it takes a line of its own and has no place to break. */
+export const LONG_SURNAME = "Quillenbrackstunderhofenmarvelstadt";
+export const LONG_NAME = `Maximiliane-Charlotte ${LONG_SURNAME}-Ng`;
+
 /** Nothing answers to it, so a picture of it shows no link that works. */
 export const KEY = "example-key-that-opens-nothing";
 

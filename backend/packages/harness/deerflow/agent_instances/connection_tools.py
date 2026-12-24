@@ -243,6 +243,17 @@ class InstanceConnectionTool(BaseTool):
     # The run's inventory notes. They are only in what the model is sent; others can read a stored refusal, so it does not name the choice.
     notes: Any = None
 
+    async def _note_choice(self, execution, resolve, names):
+        """Put into the notes what was chosen since the answer began, before the refusal that sends the model there. ``names``: what the service offers."""
+        if self.notes is None:
+            return
+        try:
+            item = await resolve()
+        except (ConnectionRefused, AgentDenied):
+            return
+        if note := await _note_of_a_choice(execution, item, self.service_name, names):
+            self.notes[self.connection_name] = note
+
     async def _kept_meanwhile(self, resolve):
         """Whether somebody's choice kept this tool from the synth while the service was asking about it."""
         from deerflow.mcp.service_connections import why_not_given
@@ -278,7 +289,8 @@ class InstanceConnectionTool(BaseTool):
         if reason == "held-back" and not self.owner_user_id:
             from deerflow.mcp.service_connections import COMPANYS_HELD_BACK
 
-            return ConnectionRefused(reason, guidance=COMPANYS_HELD_BACK.format(service=name) + " The note of this connection in your inventory says who can change it.")
+            noted = " The note of this connection in your inventory says who can change it." if self.connection_name in (self.notes or {}) else ""
+            return ConnectionRefused(reason, guidance=COMPANYS_HELD_BACK.format(service=name) + noted)
         if reason == "needs-reconnect":
             product = getattr(get_connection_store(), "product_name", DEFAULT_PRODUCT_NAME)
             card = {"kind": "reconnect", "service_id": self.service_id, "service_name": name, "scope": "company", "owner_user_id": None}
@@ -398,8 +410,8 @@ class InstanceConnectionTool(BaseTool):
 
                 allowed = item.catalogue["allowed_tools"]
                 if reason := why_not_given(self.remote_name, allowed, item.catalogue.get("offered_tools", allowed)):
-                    if reason == "held-back" and self.notes is not None and (note := await _note_of_a_choice(execution, item, self.service_name, result.names)):
-                        self.notes[self.connection_name] = note  # Chosen since the answer began.
+                    if reason == "held-back":
+                        await self._note_choice(execution, resolve, result.names)
                     raise self._refusal(reason)
             matches = [tool for tool in result.tools if _original_name(tool, item) == self.remote_name]
             if len(matches) != 1:
@@ -461,6 +473,7 @@ class InstanceConnectionTool(BaseTool):
 
             if isinstance(exc, ServiceAsksFirst):
                 if self.service_id and await self._kept_meanwhile(resolve):
+                    await self._note_choice(execution, resolve, result.names)
                     await record("refused", "held-back")
                     raise self._refusal("held-back") from None
                 await record("asked")
@@ -472,6 +485,8 @@ class InstanceConnectionTool(BaseTool):
                 from deerflow.mcp.service_connections import ServiceConnectionUnavailable
 
                 if isinstance(exc, ServiceConnectionUnavailable):
+                    if exc.reason == "held-back":
+                        await self._note_choice(execution, resolve, result.names)
                     refused = self._refusal(exc.reason, exc)
                     await record("refused", refused.reason, refused)
                     raise refused from None

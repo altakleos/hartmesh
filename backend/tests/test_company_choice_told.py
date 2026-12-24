@@ -61,7 +61,7 @@ async def test_a_synth_is_told_who_chose_and_who_can_change_it(office):
         note = await _note(c, bound)
         assert note.startswith("The company's Sample Mail connection is set to") and " for you." in note and who in note
         assert '"Limited"' in note and "受限" in note and CRITICAL in note and "something newer" in note
-        assert UNSORTED not in note and ORDINARY not in note
+        assert UNSORTED not in note and ORDINARY not in note and "Your page" not in note
 
     # Where both hold it back, the company's is named.
     allow(c, "without")
@@ -78,11 +78,13 @@ async def test_a_synth_without_an_owner_says_that_one_can_be_assigned(office):
     assert "An administrator can assign one" in await _note(office, _from(office, "ben"))
 
 
-async def test_an_owner_whose_name_reads_like_another_address_is_named_by_their_own(office):
+@pytest.mark.parametrize("name", [None, " ", "ana@example.test", "someone-else@example.test"])
+async def test_no_address_goes_to_the_model_for_an_owner_without_a_name(office, name):
     lend(office, "without")
-    _change(office, UserRow, display_name="someone-else@example.test")
+    _change(office, UserRow, display_name=name)
     note = await _note(office, _from(office, "ben"))
-    assert "someone-else" not in note and "ana@example.test" in note
+    # Whoever asks can still find out whom to ask.
+    assert note.endswith(" Your owner can change it in your settings. Your page says who owns you, and you may say so.") and "@" not in note
 
 
 async def test_with_everything_a_synth_is_told_nothing_more(office):
@@ -121,6 +123,56 @@ async def test_a_choice_saved_during_the_answer_is_in_the_note_from_then_on(offi
     with pytest.raises(connection_tools.ConnectionRefused):
         await call(tools[CRITICAL])
     assert "for everybody" in notes(inventory)["sample-mail"]
+
+
+@pytest.mark.parametrize("moment", ["the last check", "the service asks"])
+@pytest.mark.parametrize("who", ["the company", "the owner"])
+async def test_a_choice_saved_as_the_last_thing_before_sending_is_in_the_note_the_refusal_names(office, monkeypatch, who, moment):
+    from support.asking_service import AskingService
+
+    from deerflow.mcp import service_credentials
+
+    c = office
+    tools, inventory = await issued(c)
+
+    def choose():
+        (allow if who == "the company" else lend)(c, "without")
+
+    if moment == "the last check":
+        real = connection_tools._dispatch
+
+        async def dispatch(*args, **kwargs):
+            choose()
+            return await real(*args, **kwargs)
+
+        monkeypatch.setattr(connection_tools, "_dispatch", dispatch)
+    else:
+        asking = AskingService()
+
+        def ask(params):
+            choose()
+            return asking(params)
+
+        c.env.stub.tool_answers[CRITICAL] = ask
+    with pytest.raises(connection_tools.ConnectionRefused) as refused:
+        await call(tools[CRITICAL])
+    note = notes(inventory)["sample-mail"]
+    assert refused.value.reason == "held-back" and "note of this connection" in str(refused.value)
+    assert '"Limited"' in note and CRITICAL in note and ("for everybody" if who == "the company" else " for you.") in note and "can change it" in note
+    assert service_credentials.calling_synth.get() is None
+
+
+async def test_a_refusal_names_no_note_that_could_not_be_written(office, monkeypatch):
+    tools, inventory = await issued(office)
+    allow(office, "without")
+
+    async def none(*_args):
+        return None
+
+    monkeypatch.setattr(connection_tools, "_note_of_a_choice", none)
+    with pytest.raises(connection_tools.ConnectionRefused) as refused:
+        await call(tools[CRITICAL])
+    assert notes(inventory)["sample-mail"] is None and "note" not in str(refused.value)
 
 
 # --- A chat without a synth -----------------------------------------------------------

@@ -1,4 +1,4 @@
-"""The page "People": who has an account here, adding somebody, turning one off and on, a new link and a name.
+"""The page "People": who has an account here, adding somebody, turning one off and on, deleting one, a new link and a name.
 
 For an administrator's own browser session. The acts are those of the account
 commands, called with who asks and with the id of the press. An answer with a
@@ -29,7 +29,9 @@ from sqlalchemy import event
 from sqlalchemy.exc import SQLAlchemyError
 from starlette.routing import Match
 
-from app.gateway.auth import account_acts, account_rules, account_work, local_accounts, password_links, people_list, people_page
+from app.gateway.account_data import delete as deleting
+from app.gateway.account_data.let_in import let_in_again
+from app.gateway.auth import account_acts, account_rules, account_work, local_accounts, password_links, people_list, people_page, returned_work
 from app.gateway.auth.errors import AuthErrorCode
 from app.gateway.auth.login_throttle import LoginThrottleUnavailable, normalize_account
 from app.gateway.auth.mode import sign_on_only, sign_on_required
@@ -42,21 +44,30 @@ from app.gateway.storage_spaces import assign_created_account
 from deerflow.persistence.user.access import AccountActRow, issuer_key, local_account
 from deerflow.persistence.user.directory import clean_display_name, reads_as_address
 from deerflow.persistence.user.model import UserRow
+from deerflow.spaces.contract import SpaceConflict
 from deerflow.utils.file_io import run_file_io
 
 logger = logging.getLogger(__name__)
+
+#: Holds the tasks that ask services to cancel access, so that none is dropped half-way.
+_cancelling: set[asyncio.Task] = set()
 
 #: The page has its own words for each code; these are for a log.
 _REFUSALS = {
     "self": (409, "Nobody does this to their own account."),
     "last_administrator": (409, "This would leave the installation without an administrator who can sign in."),
     "cannot_sign_in": (409, "This account can't sign in here."),
+    "not_off": (409, "This account is on."),
+    "has_data": (409, "Somebody has worked with this account."),
+    "no_seat": (409, "Every seat is taken."),
+    "address_taken": (409, "The address belongs to another account."),
     "turned_off": (409, "This account is turned off."),
     "company_account": (409, "This account signs in with the company account."),
     "act_id_used": (409, "This act_id belongs to another act."),
     "not_found": (404, "There is no such account."),
     "not_allowed": (403, "This needs an administrator's own browser session."),
     "own_password_required": (403, "This account is an administrator's. Your own password is needed."),
+    "old_page": (409, "This page is from before an update. Reload it, then add the person again."),
     "not_an_address": (422, "This is not an email address."),
     "wrong_date": (422, "The date is more than a day away from the server's."),
     "not_understood": (422, "The request was not understood."),
@@ -83,6 +94,9 @@ class _OnceReady(APIRoute):
             try:
                 return await original(request)
             except RequestValidationError as wrong:
+                # The form of earlier versions sends no date, and shows the sentence it is given.
+                if self.path == ADDING and any(tuple(error["loc"]) == ("body", "today") and error["type"] == "missing" for error in wrong.errors()):
+                    raise _Refused("old_page") from None
                 # The usual answer repeats what was sent, and that can be a password.
                 address = any(tuple(error["loc"]) == ("body", "email") for error in wrong.errors())
                 raise _Refused("not_an_address" if address else "not_understood") from None
@@ -90,10 +104,12 @@ class _OnceReady(APIRoute):
         return handler
 
 
-PREFIX, ADDING = "/api/v1/people", "/api/v1/auth/users"
+PREFIX, ADDING, RETURNED = "/api/v1/people", "/api/v1/auth/users", "/api/v1/auth/returned-work"
 router = APIRouter(prefix=PREFIX, tags=["people"], route_class=_OnceReady, include_in_schema=people_page.PEOPLE_PAGE_READY)
 #: Takes the place of the route that answers with a one-time password.
 adding = APIRouter(tags=["people"], route_class=_OnceReady, include_in_schema=people_page.PEOPLE_PAGE_READY)
+#: For anybody, about themselves.
+own = APIRouter(prefix=RETURNED, tags=["people"], route_class=_OnceReady, include_in_schema=people_page.PEOPLE_PAGE_READY)
 
 
 def _day(value: object) -> date:
@@ -148,6 +164,13 @@ class Newcomer(BaseModel):
     today: Today
 
 
+class Read(BaseModel):
+    """The ``id`` of what stood on the screen when it was confirmed."""
+
+    model_config = ConfigDict(extra="forbid")
+    id: Annotated[str, Field(max_length=36)]
+
+
 class _AnsweredBefore(Exception):
     """This press was carried out already."""
 
@@ -161,6 +184,18 @@ async def _administrator(request: Request) -> str:
 
 
 Caller = Annotated[str, Depends(_administrator)]
+
+
+async def _myself(request: Request) -> str:
+    user = await get_current_user_from_request(request)
+    try:
+        auth.require_session_source(request)
+    except HTTPException:
+        raise _Refused("not_allowed") from None
+    return str(user.id)
+
+
+Myself = Annotated[str, Depends(_myself)]
 
 
 def _account(account_id: str, _caller: Caller) -> str:
@@ -228,7 +263,7 @@ async def _act() -> AsyncIterator[_Act]:
         yield act
     except _AnsweredBefore:
         pass
-    except (account_rules.LastAdministrator, account_rules.OwnAccount, password_links.LinkRefused) as refused:
+    except (account_rules.LastAdministrator, account_rules.OwnAccount, password_links.LinkRefused, deleting.Refused) as refused:
         raise _Refused(refused.code) from None
     except ReleasedAccount:
         raise _Refused("not_found") from None
@@ -238,7 +273,7 @@ async def _act() -> AsyncIterator[_Act]:
         raise
     except HTTPException as refused:
         raise _Refused("not_allowed") if refused.status_code == 403 else refused from None
-    except (SQLAlchemyError, OSError) as error:
+    except (SQLAlchemyError, OSError, SpaceConflict) as error:
         logger.warning("An account was not changed, or nobody knows (%s)", type(error).__name__)
         if not act.began_to_commit:
             raise _Refused("busy") from None
@@ -262,10 +297,16 @@ async def _present(session, account_id: str) -> UserRow:
     return row
 
 
-async def _answer(request: Request, repository: SQLiteUserRepository, caller: str, press: account_acts.Asked) -> dict[str, Any]:
-    """What became of the press, and the person as they are now."""
+async def _answer(request: Request, repository: SQLiteUserRepository, caller: str, press: account_acts.Asked, *, person: str | None = None) -> dict[str, Any]:
+    """What became of the press, and the person as they are now: ``person`` where another account is theirs since."""
     answer = await _read(request, repository, caller, press.act_id, admitted=True)
-    return {"act": answer["act"], "person": people_list.person_in(answer, press.account_id)}
+    return {"act": answer["act"], "person": people_list.person_in(answer, person or press.account_id)}
+
+
+def _go_on(request: Request) -> None:
+    """The server does the rest at once, not at its next look."""
+    if (work := getattr(request.app.state, "account_work", None)) is not None:
+        work.wake()
 
 
 async def _identity(session, account_id: str, ways: account_rules.SignInWays) -> tuple[str, str] | None:
@@ -305,8 +346,7 @@ async def _turn(request: Request, caller: str, press: account_acts.Asked, act: s
             await repository.disable_identity(*identity, **asked)
         else:
             await repository.enable_identity(*identity, account_id=press.account_id, restore_held=True, **asked)
-    if (work := getattr(request.app.state, "account_work", None)) is not None:
-        work.wake()
+    _go_on(request)
     return await _answer(request, repository, caller, press)
 
 
@@ -320,6 +360,53 @@ async def turn_off(account_id: AccountId, body: Press, request: Request, caller:
 async def turn_on(account_id: AccountId, body: Press, request: Request, caller: Caller) -> dict[str, Any]:
     """With everything that was held when it was turned off."""
     return await _turn(request, caller, account_acts.Asked(body.act_id, account_id), account_acts.TURNED_ON)
+
+
+@router.post("/{account_id}/delete", summary="Delete An Account")
+async def delete_account(account_id: AccountId, body: Press, request: Request, caller: Caller) -> dict[str, Any]:
+    """Answered as soon as the seat is free; what the person had is removed by the server afterwards."""
+    repository, press = _repository(), account_acts.Asked(body.act_id, account_id)
+
+    async def admit(session) -> None:
+        await account_rules.require_acting_administrator(request, session)
+        if await _identity(session, account_id, ways) != identity:
+            raise _Refused("busy")
+        act.admitted(session)
+
+    async with _act() as act:
+        ways = await run_file_io(account_rules.sign_in_ways)
+        async with repository.sessions() as session:
+            identity = await _identity(session, account_id, ways)
+        done = await deleting.delete_account(
+            repository,
+            account_id,
+            actor=account_acts.administrator(caller),
+            admit=admit,
+            asked=press,
+            identity=identity,
+            one_step=True,
+            connections=getattr(request.app.state, "connection_service", None),
+        )
+    _go_on(request)
+    # Services elsewhere may take their time, and the account is gone whatever they say.
+    cancelling = asyncio.create_task(done.cancel_connections(), name="cancel-deleted-access")
+    _cancelling.add(cancelling)
+    cancelling.add_done_callback(_cancelling.discard)
+    return await _answer(request, repository, caller, press)
+
+
+@router.post("/{account_id}/let-in", summary="Let A Deleted Person In")
+async def let_in(account_id: AccountId, body: Press, request: Request, caller: Caller) -> dict[str, Any]:
+    """``account_id`` is the deleted account; the person in the answer is the one with the new account."""
+    repository, press = _repository(), account_acts.Asked(body.act_id, account_id)
+
+    async def admit(session) -> None:
+        await account_rules.require_acting_administrator(request, session)
+        act.admitted(session)
+
+    async with _act() as act:
+        done = await let_in_again(repository, account_id, actor=account_acts.administrator(caller), admit=admit, asked=press)
+    return await _answer(request, repository, caller, press, person=done.account_id)
 
 
 @router.post("/{account_id}/name", summary="Correct A Name")
@@ -379,6 +466,29 @@ async def make_new_link(account_id: AccountId, body: NewLink, request: Request, 
         # Using the link clears it once more, and asks nobody.
         logger.warning("Could not clear the login failure counter of account %s: throttle store unavailable", account_id)
     return {"key": made.key, "last_day": made.last_day.isoformat(), "instead_of_another": made.instead_of_another}
+
+
+async def _returned_work(account_id: str, *, was_read: str | None = None) -> dict[str, Any]:
+    async with _act() as act, _repository().sessions() as session:
+        act.admitted(session)
+        if was_read is not None:
+            await returned_work.told(session, account_id, was_read)
+        answer = {"returned": await returned_work.read(session, account_id)}
+        if was_read is not None:
+            await session.commit()
+    return answer
+
+
+@own.get("", summary="Read What Works Again")
+async def read_returned_work(myself: Myself) -> dict[str, Any]:
+    """After the caller's own account was turned on again; reading it does not count as having read it."""
+    return await _returned_work(myself)
+
+
+@own.post("", summary="Say That It Was Read")
+async def confirm_returned_work(body: Read, myself: Myself) -> dict[str, Any]:
+    """The same answer as the read. An ``id`` that is not the current one changes nothing."""
+    return await _returned_work(myself, was_read=body.id)
 
 
 @adding.post(ADDING, status_code=201, summary="Add A Person With A Link")

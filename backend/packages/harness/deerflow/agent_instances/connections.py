@@ -53,9 +53,10 @@ def catalogue_binding(row_id):
 
 
 def catalogue_recipients(raw, row_id):
+    """The synths the company's connection is switched on for, each with its owner's choice."""
     key = catalogue_binding(row_id)
     agents = _object(_object(raw, "agentConnections"), "agents")
-    return {instance for instance, grants in agents.items() if isinstance(grants, dict) and _known_grant(grants.get(key), chosen=True)}
+    return {instance: grants[key].get("choice", WITH) for instance, grants in agents.items() if isinstance(grants, dict) and _known_grant(grants.get(key), chosen=True)}
 
 
 def preserve_registry_bindings(previous_servers, servers):

@@ -26,7 +26,7 @@ from deerflow.spaces.principals import HostPrincipalResolver
 async def maintenance(seated_accounts):
     repo, sf, files, catalog = seated_accounts
     async with sf.kw["bind"].begin() as connection:
-        await connection.run_sync(StorageFeatureLinkRow.__table__.create)
+        await connection.run_sync(StorageFeatureLinkRow.__table__.create, checkfirst=True)
     for spec, kind in zip(catalog.volumes.values(), ["user", "synth", "synth", "company"], strict=True):
         spec.kind = kind
     files.registry._resolver = HostPrincipalResolver(human=ss.human_lookup(repo))

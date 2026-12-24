@@ -7,6 +7,7 @@ import asyncio
 import json
 import os
 from datetime import UTC, datetime
+from types import SimpleNamespace
 
 import pytest
 import pytest_asyncio
@@ -33,6 +34,7 @@ from app.connections.company_choice import set_company_choice
 from app.gateway.routers import service_questions as routes
 from deerflow.agent_instances import connections
 from deerflow.agent_instances.connection_tools import ConnectionRefused
+from deerflow.agents.middlewares.service_question_middleware import ServiceQuestionMiddleware
 from deerflow.config import synth_start
 from deerflow.mcp import service_catalog
 from deerflow.mcp import service_questions as words
@@ -244,15 +246,71 @@ async def test_the_model_reads_that_it_is_the_companys_account(counter, who):
     assert told == words.HELD_BACK_COMPANYS.replace("{vendor}", "Sample Mail") and messages[-1].content == "That is all."
 
 
-async def test_the_card_names_the_synth_only_where_its_owner_chose(counter):
+@pytest.mark.parametrize("who", ["administrator", "owner"])
+async def test_after_a_lost_answer_the_model_reads_that_nobody_knows(counter, who):
+    desk = counter.desk
     question = await counter.asked()
-    await counter.owner("without")
-    read = routes.read_service_question.__wrapped__
-    view = await read("chat", question, _request(counter.desk.world.owner))
-    assert (view["state"], view["scope"], view["held_back"]) == ("held_back", "company", {"synth": counter.desk.agent.name, "choice": {"en": "Limited", "zh": "受限"}})
+    await desk.answer(question)
+    await desk.questions.release(question, "run-2", sent=True)
+    await desk.ended("run-2")
+    message = await desk.answer(question, run="run-3")
+    await getattr(counter, who)("without")
+
+    async def never():
+        raise AssertionError("It was called")
+
+    messages = await converse(desk, [the_tool(CRITICAL, never)[0]], message, "run-3")
+    [told] = [message.content for message in messages if isinstance(message, ToolMessage)]
+    assert told == words.UNKNOWN_COMPANYS.replace("{vendor}", "Sample Mail") and await desk.shown(question) == "unknown"
+
+
+@pytest.mark.parametrize(
+    ("end", "sentence"),
+    [("nothing sent", words.HELD_BACK_COMPANYS), ("not looked at since", words.UNKNOWN_COMPANYS), ("sent", words.UNKNOWN)],
+)
+async def test_the_model_reads_beside_the_card_what_became_of_it(counter, end, sentence):
+    desk = counter.desk
+    question = await counter.asked()
+    if end != "nothing sent":
+        await desk.answer(question)
     await counter.administrator()
-    view = await read("chat", question, _request(counter.desk.world.owner))
-    assert view["held_back"]["synth"] is None
+    if end == "sent":
+        assert await desk.questions.release(question, "run-2", sent=True) == "unknown"
+    card = {"source": "service_question", "request_id": question, "vendor": "Sample Mail", "scope": "company"}
+    earlier = ToolMessage(content="It was asked.", tool_call_id="call-1", id="service-question:" + question, artifact={"human_input": card})
+    request = SimpleNamespace(messages=[earlier], runtime=SimpleNamespace(context={"thread_id": "chat"}), override=lambda **changes: changes)
+    [seen] = (await ServiceQuestionMiddleware()._model_view(request))["messages"]
+    every = (words.HELD_BACK, words.HELD_BACK_COMPANYS, words.UNKNOWN, words.UNKNOWN_SINCE, words.UNKNOWN_COMPANYS, words.NOT_ANSWERED)
+    assert [text for text in every if text.replace("{vendor}", "Sample Mail") in seen.text] == [sentence]
+
+
+@pytest.mark.parametrize("when", ["waiting", "answered before", "answered after"])
+@pytest.mark.parametrize("who", ["administrator", "owner"])
+async def test_the_card_names_the_synth_only_where_its_owners_choice_ended_it(counter, who, when):
+    desk = counter.desk
+    question = await counter.asked()
+    if when != "waiting":
+        await desk.answer(question)
+    if when == "answered after":
+        # Saved in the moment between the answer and its run, so the run is the first to see it.
+        real, ending = getattr(counter, who), "deerflow.persistence.service_questions.sql.ending_for_company"
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setattr(ending, lambda *_args, **_options: None)
+            patch.setattr("app.connections.company_choice.ending_for_company", lambda *_args, **_options: None)
+            await real("without")
+        assert await desk.state(question) == "sending"
+        assert (await desk.questions.claimed_by("run-2", synth_id=desk.agent.id))["state"] == "held_back"
+    else:
+        await getattr(counter, who)("without")
+        if when == "answered before":
+            assert await desk.questions.release(question, "run-2", sent=False) == "held_back"
+    # What is chosen later changes nothing in what ended this one.
+    for choice in (None, "with", "without"):
+        if choice:
+            await counter.administrator(choice)
+        view = await routes.read_service_question.__wrapped__("chat", question, _request(desk.world.owner))
+        assert (view["state"], view["scope"]) == ("held_back", "company")
+        assert view["held_back"] == {"synth": desk.agent.name if who == "owner" else None, "choice": {"en": "Limited", "zh": "受限"}}
 
 
 @pytest.mark.parametrize("who", ["the company", "the owner", "nobody"])
