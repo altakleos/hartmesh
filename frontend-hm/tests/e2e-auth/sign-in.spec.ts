@@ -519,13 +519,15 @@ for (const [locale, copy] of Object.entries(linkWords)) {
           await page.addStyleTag({
             content: `html { font-size: ${zoom * 100}% }`,
           });
-          await expect(page.getByText(copy.forgot)).toBeVisible();
+          const reason = page.locator("main").getByRole("alert");
+          if (query) await expect(reason).toHaveText(copy.why);
+          else await expect(page.getByText(copy.forgot)).toBeVisible();
+          // Another link would end the one the notice speaks of.
+          await expect(page.getByText(copy.forgot)).toHaveCount(query ? 0 : 1);
           await expect(page.locator("html")).toHaveClass(
             dark ? /\bdark\b/ : /\blight\b/,
           );
-          const reason = page.locator("main").getByRole("alert");
-          if (query) await expect(reason).toHaveText(copy.why);
-          else await expect(reason).toHaveCount(0);
+          await expect(reason).toHaveCount(query ? 1 : 0);
           expect(
             await page.evaluate(
               () => document.documentElement.scrollWidth - innerWidth,

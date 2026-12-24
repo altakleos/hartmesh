@@ -77,6 +77,7 @@ from deerflow.runtime.turn_phases import (
 )
 from deerflow.runtime.user_context import get_effective_user_id
 from deerflow.sandbox.acquire_serialization import AcquireSerializer
+from deerflow.sandbox.acquisition_stop import acquisition_stopped, stoppable_acquisition, wait_unless_stopped
 from deerflow.sandbox.admission import ProviderAdmission
 from deerflow.sandbox.exceptions import SandboxCapacityExceededError, SandboxRecoveryDeferredError, SandboxRuntimeAdmissionError, SandboxRuntimeError
 from deerflow.sandbox.identity import derive_sandbox_scope_token
@@ -1096,9 +1097,11 @@ class AioSandboxProvider(WarmPoolLifecycleMixin[SandboxInfo], SandboxProvider):
         """``_admit_create`` for the event loop: same decision, awaited wait.
 
         The counting and the eviction are blocking work and are offloaded; the
-        wait itself is an awaited future, so a ``Stop`` during it cancels the
+        wait itself is an awaited future, so a ``Stop`` during it ends the
         acquisition at once and leaves no reservation behind, rather than
-        sitting out the budget in a worker thread nothing can interrupt.
+        sitting out the budget. The layers above drain a cancelled acquisition
+        instead of cancelling it, so the Stop arrives as the signal of
+        ``acquisition_stop`` as well as a cancellation of this task.
 
         No ``allow_eviction`` here, unlike the sync form: the only caller that
         declines to evict or wait is the prewarm, which is synchronous. The
@@ -1134,17 +1137,14 @@ class AioSandboxProvider(WarmPoolLifecycleMixin[SandboxInfo], SandboxProvider):
                     waiting = waiting or self._open_capacity_wait_span(measured, sandbox_id)
                     remaining = deadline - time.monotonic()
                     if remaining > 0:
-                        try:
-                            await asyncio.wait_for(asyncio.shield(waiter), timeout=remaining)
-                        except TimeoutError:
-                            pass
+                        await wait_unless_stopped(waiter, remaining)
                 finally:
                     if waiter is not None:
                         self._forget_capacity_waiter(waiter)
 
     def _check_async_capacity_admission_locked(self) -> None:
         task = asyncio.current_task()
-        if task is not None and task.cancelling():
+        if (task is not None and task.cancelling()) or acquisition_stopped():
             raise asyncio.CancelledError
         if self._shutdown_called:
             raise RuntimeError("Sandbox provider is shut down")
@@ -1200,10 +1200,7 @@ class AioSandboxProvider(WarmPoolLifecycleMixin[SandboxInfo], SandboxProvider):
                         record_capacity_refusal()
                         raise self._capacity_refusal(key, waited=time.monotonic() - started)
                     waiting = waiting or self._open_capacity_wait_span(measured, key)
-                    try:
-                        await asyncio.wait_for(asyncio.shield(waiter), timeout=remaining)
-                    except TimeoutError:
-                        pass
+                    await wait_unless_stopped(waiter, remaining)
                 finally:
                     if waiter is not None:
                         self._forget_capacity_waiter(waiter)
@@ -4949,8 +4946,10 @@ class AioSandboxProvider(WarmPoolLifecycleMixin[SandboxInfo], SandboxProvider):
             # Shielding only individual to_thread workers is insufficient: cancellation
             # after backend.create() would otherwise discard SandboxInfo before readiness
             # and registration/cleanup run, then finally release the flock over an
-            # unregistered deterministic container.
-            return await await_drained(self._create_sandbox_async(thread_id, sandbox_id, user_id=effective_user_id))
+            # unregistered deterministic container. Only its wait for a free slot,
+            # before anything is created, ends at the caller's Stop.
+            with stoppable_acquisition() as stop:
+                return await await_drained(self._create_sandbox_async(thread_id, sandbox_id, user_id=effective_user_id), on_cancel=stop)
         finally:
             try:
                 if locked:

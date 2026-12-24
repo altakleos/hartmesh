@@ -42,6 +42,7 @@ logger = logging.getLogger(__name__)
 # and silently zeroed out the entire BM25 score (disabled tf saturation),
 # collapsing ranking to ``confidence * _CONFIDENCE_WEIGHT``.  Use the
 # no-arg form so SQLite defaults apply and BM25 is actually scored.
+INDEX_FILENAME = "memory-fts5.sqlite3"
 _CONFIDENCE_WEIGHT = 0.2
 
 
@@ -726,6 +727,21 @@ class FTS5RetrievalAdapter:
         self._engine.close()
 
 
+def forget_user(index_dir: Path, user_id: str) -> int:
+    """Take one user's facts out of the index file and say how many there were; raises when the file refuses.
+
+    Apart from the adapter, which only marks a failed removal for a later refresh. So
+    it also works while another memory service is in use.
+    """
+    path = index_dir / INDEX_FILENAME
+    if not path.exists():
+        return 0
+    with closing(sqlite3.connect(path, timeout=5)) as index, index:
+        if index.execute("SELECT 1 FROM sqlite_master WHERE name = 'memory_fts'").fetchone() is None:
+            return 0
+        return index.execute("DELETE FROM memory_fts WHERE scope_user = ?", (_scope_value(user_id),)).rowcount
+
+
 def create_fts5_retrieval(config: Any) -> FTS5RetrievalAdapter | None:
     """Build DeerMem's bundled adapter, using a persistent derived index.
 
@@ -744,7 +760,7 @@ def create_fts5_retrieval(config: Any) -> FTS5RetrievalAdapter | None:
         logger.warning("Cannot prepare the SQLite FTS5 index directory (%s). DeerMem will use %s", type(exc).__name__, mode)
         return None
 
-    db_path: str | Path = ":memory:" if index_dir is None else index_dir / "memory-fts5.sqlite3"
+    db_path: str | Path = ":memory:" if index_dir is None else index_dir / INDEX_FILENAME
     try:
         return FTS5RetrievalAdapter(db_path)
     except sqlite3.DatabaseError as exc:

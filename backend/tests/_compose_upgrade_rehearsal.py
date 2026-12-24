@@ -1146,6 +1146,8 @@ CHECKS = {
     "new-runs-work": CheckSpec(ALL_PAIRS, EVERY_SCENARIO, "new runs on the candidate present their file"),
     "agents-keep-their-identity": CheckSpec(SAME, EVERY_SCENARIO, "ai list names each synth, its owner and its Space as before"),
     "connection-data-through-upgrade": CheckSpec(SAME, EVERY_SCENARIO, "old connections work, encrypted rows survive, new tables start empty and the default Gateway only offers dated services"),
+    "accounts-through-upgrade": CheckSpec(SAME, AGENTS_ONLY, "an account the older release turned off is off and comes back with its schedule, one it released is deleted for good, an access token works, the last administrator stays"),
+    "stuck-schedule-runs-again": CheckSpec(SAME, AGENTS_ONLY, "a schedule the older release left running without a lease runs and gets its next date"),
     "connection-data-after-restore": CheckSpec(SAME, EVERY_SCENARIO, "the restored older image has its exact saved connection data and no candidate-only changes", frozenset({"snapshot"})),
     "existing-data-unchanged": CheckSpec(ALL_PAIRS, EVERY_SCENARIO, "conversations and the files their runs presented open unchanged before any new run; Homes the upgrade does not move are unchanged"),
     "search-key-through-upgrade": CheckSpec(ALL_PAIRS, EVERY_SCENARIO, "a saved web-search key is on the candidate with who added it, or the older release saves none"),

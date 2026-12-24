@@ -163,7 +163,7 @@ async def _managed_features(startup, *, user_id="alice", source="session", attri
 
     @app.middleware("http")
     async def identity(request, call_next):
-        request.state.user = SimpleNamespace(id=user_id, system_role=INTERNAL_SYSTEM_ROLE if source == "internal" else "user") if user_id else None
+        request.state.user = SimpleNamespace(id=user_id, system_role=INTERNAL_SYSTEM_ROLE if source == "internal" else "user", oauth_provider="sso", oauth_id=user_id) if user_id else None
         request.state.auth_source = source
         return await call_next(request)
 
@@ -628,7 +628,7 @@ def test_a_deployment_that_names_no_bundle_reports_no_brand() -> None:
 
 
 def _features_reader(app):
-    reader = SimpleNamespace(id="example", system_role="user")
+    reader = SimpleNamespace(id="example", system_role="user", oauth_provider="sso", oauth_id="example")
 
     @app.middleware("http")
     async def session(request, call_next):

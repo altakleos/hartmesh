@@ -14,6 +14,8 @@ import asyncio
 import contextlib
 import logging
 import sqlite3
+from collections.abc import Callable, Coroutine
+from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker, create_async_engine
 
@@ -84,6 +86,7 @@ protect_database_logs()
 
 _engine: AsyncEngine | None = None
 _session_factory: async_sessionmaker[AsyncSession] | None = None
+_engine_loop: asyncio.AbstractEventLoop | None = None
 
 # SQLSTATE invalid_catalog_name: the database named in the URL does not exist.
 _MISSING_DATABASE_SQLSTATE = "3D000"
@@ -201,7 +204,7 @@ async def init_engine(
         existing_only: Open an existing database without bootstrap, DDL or creation.
         read_only: Open read-only connections; implies existing_only.
     """
-    global _engine, _session_factory
+    global _engine, _session_factory, _engine_loop
     existing_only = existing_only or read_only
 
     if backend == "memory":
@@ -304,6 +307,7 @@ async def init_engine(
         raise ValueError(f"Unknown persistence backend: {backend!r}")
 
     _session_factory = async_sessionmaker(_engine, expire_on_commit=False)
+    _engine_loop = asyncio.get_running_loop()
     if existing_only:
         try:
             # Validate existence/reachability now, without importing schema or
@@ -399,6 +403,21 @@ async def init_engine_from_config(config, *, existing_only: bool = False, read_o
 def get_session_factory() -> async_sessionmaker[AsyncSession] | None:
     """Return the async session factory, or None if backend=memory."""
     return _session_factory
+
+
+def run_on_engine_loop[T](ask: Callable[[], Coroutine[Any, Any, T]], *, timeout: float) -> T:
+    """Run ``ask`` where the engine's connections live, for a worker thread that waits for the answer."""
+    try:
+        here = asyncio.get_running_loop()
+    except RuntimeError:
+        here = None
+    if _engine_loop is None or not _engine_loop.is_running() or here is _engine_loop:
+        raise RuntimeError("The database answers only a worker thread, while its own loop runs")
+    future = asyncio.run_coroutine_threadsafe(ask(), _engine_loop)
+    try:
+        return future.result(timeout)
+    finally:
+        future.cancel()
 
 
 def get_engine() -> AsyncEngine | None:

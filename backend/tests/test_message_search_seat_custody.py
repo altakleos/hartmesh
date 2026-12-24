@@ -13,6 +13,7 @@ from test_agent_kind_release import agents
 from test_compose_user_assignment import account_storage as account_storage
 from test_compose_user_assignment import seated_accounts as seated_accounts
 
+from app.gateway.account_data import delete
 from app.gateway.auth.accounts import AccountsCommand
 from app.gateway.auth.models import User
 from app.gateway.search_corpus import GatewaySearchCorpus
@@ -122,18 +123,18 @@ async def test_release_removes_a_private_synth_atomically_and_the_shared_one_rem
 
     command = AccountsCommand(repo, tokens=None, schedules=None)
     await command.run("disable", account_id=actor.subject_id)
-    original = command._purge_released_search_rows
+    original = delete._purge_search_rows
 
     async def interrupted(*args):
         await original(*args)
         raise RuntimeError("simulated interrupted release")
 
-    monkeypatch.setattr(command, "_purge_released_search_rows", interrupted)
+    monkeypatch.setattr(delete, "_purge_search_rows", interrupted)
     with pytest.raises(RuntimeError, match="simulated interrupted release"):
         await command.run("release-seat", account_id=actor.subject_id)
     assert (await repo.get_user_by_id(actor.subject_id)).released_at is None
     assert await remaining() == [ids, ids]
-    monkeypatch.setattr(command, "_purge_released_search_rows", original)
+    monkeypatch.setattr(delete, "_purge_search_rows", original)
 
     try:
         result = await command.run("release-seat", account_id=actor.subject_id)

@@ -17,6 +17,7 @@ from test_compose_user_assignment import account_storage as account_storage
 from test_compose_user_assignment import seated_accounts as seated_accounts
 from test_synth_ownership import CAROL, client_for, make, no_owner, people, room, stored, utc, waits_for  # noqa: F401
 
+from app.gateway.account_data import delete
 from app.gateway.agent_sharing import stop_work_of
 from app.gateway.auth.accounts import AccountsCommand
 from app.gateway.auth.models import User
@@ -534,14 +535,14 @@ async def test_a_share_that_races_the_seat_release_of_the_person_leaves_them_no_
         tasks.append(asyncio.create_task(release()))
     else:
         await command.run("disable", account_id=subject)
-        purge = command._purge_released_search_rows
+        purge = delete._purge_search_rows
 
         async def hold(*args):
             held.set()
             await proceed.wait()
             return await purge(*args)
 
-        monkeypatch.setattr(command, "_purge_released_search_rows", hold)
+        monkeypatch.setattr(delete, "_purge_search_rows", hold)
         tasks = [asyncio.create_task(release())]
         await asyncio.wait_for(held.wait(), 10)
         tasks.append(asyncio.create_task(share_with()))

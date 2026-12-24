@@ -310,6 +310,8 @@ class DeerMemConfig(BaseModel):
     project_memory: Any = Field(default=None, exclude=True, description="Optional host hook preparing a separate project fact pool for the same extraction call.")
     merge_queue_messages: Any = Field(default=None, exclude=True, description="Optional host hook carrying trusted per-message annotations into a coalesced conversation.")
 
+    may_write: Any = Field(default=None, exclude=True, description="Optional host hook ``(user_id) -> bool``, asked from a worker thread under the lock of each write; False drops the write.")
+
     extraction_callback: Any = Field(
         default=None,
         description=(

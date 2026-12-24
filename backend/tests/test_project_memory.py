@@ -223,7 +223,8 @@ def memory_app(repo, monkeypatch):
     return app
 
 
-def test_owner_reviews_the_visible_proposal_source_before_confirming(repo, memory_app, monkeypatch):
+@pytest.mark.parametrize("quote", ["Use the west depot from 2024-03-01.", "Use the west depot fr\x00om 2024-03-01."])
+def test_owner_reviews_the_visible_proposal_source_before_confirming(repo, memory_app, monkeypatch, quote):
     import asyncio
     from unittest.mock import AsyncMock
 
@@ -235,7 +236,6 @@ def test_owner_reviews_the_visible_proposal_source_before_confirming(repo, memor
 
     path = "/api/projects/p1/memory"
     headers = {"x-test-user": "u1"}
-    quote = "Use the west depot from 2024-03-01."
     apply(repo, [fact()])
     old = repo.get("p1", "u1")["facts"][0]["id"]
     store = memory_app.state.run_event_store = MemoryRunEventStore()

@@ -204,7 +204,7 @@ async def test_departure_or_disabled_sender_stops_cached_tool(instances, install
     from deerflow.persistence.channel_connections.model import ChannelConnectionRow, ChannelOAuthStateRow
     from deerflow.persistence.personal_access_tokens import PersonalAccessTokenRow
     from deerflow.persistence.scheduled_tasks.model import ScheduledTaskRow
-    from deerflow.persistence.user.access import AccountActRow, AccountWorkRow, HeldConnectionGrantRow, IdentityHoldRow, RoleLimitRow
+    from deerflow.persistence.user.access import AccountActRow, AccountReturnedWorkRow, AccountWorkRow, HeldConnectionGrantRow, IdentityHoldRow, RoleLimitRow
     from deerflow.persistence.user.password_link import PasswordLinkRow
 
     env = installation("sample-mail")
@@ -226,7 +226,7 @@ async def test_departure_or_disabled_sender_stops_cached_tool(instances, install
     store = ConnectionStore(sessionmaker(engine), env.store.cipher, env.store.catalog)
     try:
         with store.sessions.begin() as db:
-            held = (PersonalAccessTokenRow, IdentityHoldRow, AccountWorkRow, HeldConnectionGrantRow, ScheduledTaskRow, ChannelConnectionRow, ChannelOAuthStateRow)
+            held = (PersonalAccessTokenRow, IdentityHoldRow, AccountWorkRow, AccountReturnedWorkRow, HeldConnectionGrantRow, ScheduledTaskRow, ChannelConnectionRow, ChannelOAuthStateRow)
             for model in (*held, PasswordLinkRow, AccountActRow, RoleLimitRow, DisabledIdentityRow, ConnectionClientRow, ConnectionServiceRow, ServiceConnectionRow, SynthConnectionGrantRow):
                 model.__table__.create(db.connection(), checkfirst=True)
             now = datetime.now(UTC)

@@ -17,6 +17,7 @@ from deerflow.agent_instances import agent_access
 from deerflow.agent_instances.contract import RESIDENT_INTERRUPTED, WORKSPACE_OUTCOME_UNVERIFIED, AgentDenied, ExecutionUnavailable, NotOwner, Ownerless, Refusal
 from deerflow.agent_instances.conversations import AGENT_EXECUTION_CONTEXT_KEY, AgentExecution
 from deerflow.runtime.turn_phases import TurnPhase, phase_span
+from deerflow.sandbox.acquisition_stop import stoppable_acquisition
 from deerflow.sandbox.exceptions import SandboxCapacityExceededError
 from deerflow.sandbox.sandbox_provider import SandboxProvider
 from deerflow.spaces.attachments import ResourceMount, SpaceAttachments
@@ -495,7 +496,9 @@ async def prepare_environment(execution, *, baseline_provider=None, app_config=N
 
     # Publish the client inside the owned operation. Cancellation drains that
     # operation but discards its return value; completion still needs its client.
-    return await await_drained(prepare_resident(execution, environment, residents, baseline_provider=baseline_provider, app_config=app_config, run_id=run_id))
+    # Its wait for a free slot comes before any effect and ends at the Stop.
+    with stoppable_acquisition() as stop:
+        return await await_drained(prepare_resident(execution, environment, residents, baseline_provider=baseline_provider, app_config=app_config, run_id=run_id), on_cancel=stop)
 
 
 async def _prepare_environment_legacy(execution, *, baseline_provider=None, app_config=None):

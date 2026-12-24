@@ -4,6 +4,7 @@ import asyncio
 from contextlib import asynccontextmanager
 from threading import Event, Lock
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 from sqlalchemy import select, text
@@ -11,15 +12,26 @@ from test_compose_user_assignment import account_storage as account_storage
 from test_compose_user_assignment import seated_accounts as seated_accounts
 
 from app.gateway import storage_spaces as ss
+from app.gateway.account_data import chats, removal
+from app.gateway.account_data.delete import delete_account
+from app.gateway.auth import account_work
 from app.gateway.auth.account_acts import OPERATOR
 from app.gateway.auth.accounts import AccountsCommand
 from app.gateway.auth.models import User
 from deerflow.community.aio_sandbox.native_retirement import NativeRetirementScope
 from deerflow.community.aio_sandbox.owner_admission import OwnerAdmissions
+from deerflow.config import paths as config_paths
 from deerflow.features.resources import StorageFeatureLinkRow
+from deerflow.persistence.mcp_tasks import McpTaskRepository
+from deerflow.persistence.run import RunRepository
+from deerflow.persistence.scheduled_tasks import ScheduledTaskRepository
 from deerflow.persistence.spaces.files import SpaceBackingRow, SpaceFileOperationRow
 from deerflow.persistence.spaces.model import SpaceEventRow, SpaceRow
+from deerflow.persistence.subagent_batches import SubagentBatchRepository
+from deerflow.persistence.thread_meta.model import ThreadMetaRow
 from deerflow.persistence.user.model import UserRow
+from deerflow.runtime import RunManager
+from deerflow.runtime.events.store.db import DbRunEventStore
 
 
 class ContainmentFixture:
@@ -594,3 +606,95 @@ async def test_final_borrowed_admission_refuses_changed_facts_after_proof(accoun
         assert len((await session.scalars(select(StorageFeatureLinkRow).where(StorageFeatureLinkRow.space_id == original[0]))).all()) == 1
         operation = (await session.scalars(select(SpaceFileOperationRow))).one()
         assert operation.phase == "pending" and operation.result["stage"] == "filesystem-complete"
+
+
+@pytest.mark.asyncio
+async def test_a_deletion_ends_with_the_real_storage_and_the_next_person_gets_the_place(account_storage, monkeypatch, tmp_path):
+    """Nobody looks into the Space of somebody who is turned off, so the seat goes first and the chats after it."""
+    app, repo, sf, _files, catalog, _company = account_storage
+    home = tmp_path / "home"
+    monkeypatch.setenv("DEER_FLOW_HOME", str(home))
+    monkeypatch.setattr(config_paths, "_paths", None)
+    monkeypatch.setattr(chats, "get_session_factory", lambda: sf)
+    monkeypatch.setattr(removal, "get_memory_manager", lambda: SimpleNamespace(clear_memory=lambda **_person: {}))
+
+    class Sandboxes:
+        @asynccontextmanager
+        async def conversation_cleanup_scope(self, *_args, **_options):
+            yield
+
+    monkeypatch.setattr("deerflow.sandbox.sandbox_provider.get_sandbox_provider", Sandboxes)
+    runs = RunRepository(sf)
+    app.state.run_store, app.state.run_manager = runs, RunManager(store=runs)
+    app.state.run_event_store, app.state.storage_recheck_wake = DbRunEventStore(sf), asyncio.Event()
+    app.state.agent_execution.qualified_provider = ContainmentFixture(sf)
+    batches, tasks = SubagentBatchRepository(sf), McpTaskRepository(sf)
+    server = account_work.AccountWork(account_work.Reach(sf=sf, users=repo, runs=runs, schedules=ScheduledTaskRepository(sf), batches=batches, tasks=tasks, connections=None), removal=removal.Removal(app, sf))
+
+    repo.seats_allowed = AsyncMock(return_value=2)
+    await repo.create_first_admin(User(email="owner@example.com", system_role="admin"))
+    person = await repo.create_user(User(email="leaver@example.com"))
+    owner = str(person.id)
+    await ss.assign_user_space(app, person)
+    _space, handle, slot = await assigned(sf, person)
+    (catalog.verified[slot].data_path / "conversations" / "words").write_bytes(b"of the chat")
+    async with sf.begin() as session:
+        session.add(ThreadMetaRow(thread_id="chat", user_id=owner))
+    folder = home / "users" / owner / "threads" / "chat"
+    folder.mkdir(parents=True)
+    (folder / "notes.txt").write_text("of the chat")
+
+    assert (await AccountsCommand(repo, tokens=None, schedules=None).run("disable", account_id=owner))["returncode"] == 0
+    with pytest.raises(chats.ChatRemains) as remains:
+        await chats.delete_chat(app, owner, "chat")
+    assert remains.value.failures["files in the Space"].status_code == 401
+
+    async def look():
+        async with sf.begin() as session:
+            await session.execute(text("UPDATE account_work SET lease_expires_at = 0, asked_at = 1"))
+        await server.look()
+
+    await delete_account(repo, owner, actor=OPERATOR)
+    following = await repo.create_user(User(email="next@example.com"))
+    for _ in range(2):  # The second one finds that the first removed everything it could.
+        await look()
+    async with sf() as session:
+        assert await session.get(ThreadMetaRow, "chat") is None and not folder.exists()
+        assert (await account_work.removing(session))[owner]["left"] == {"space": 1}
+    assert app.state.storage_recheck_wake.is_set()
+    assert await ss.reclaim_released_user_spaces(app) == 1
+    assert not any(catalog.verified[slot].data_path.iterdir())
+    for _ in range(4):
+        await look()
+    async with sf() as session:
+        assert await account_work.removing(session) == {}
+        assert await session.get(SpaceBackingRow, handle) is None
+        assert (await session.get(UserRow, owner)).released_at is not None
+    assert not (home / "users" / owner).exists()
+    await ss.assign_user_space(app, following)
+    assert (await assigned(sf, following))[2] == slot
+
+
+@pytest.mark.asyncio
+async def test_without_a_proven_host_the_space_is_said_to_wait(account_storage, monkeypatch, tmp_path):
+    """Nobody can prove here that no container still writes, so the place stays taken and the deletion open."""
+    app, repo, sf, _files, _catalog, _company = account_storage
+    monkeypatch.setenv("DEER_FLOW_HOME", str(tmp_path / "home"))
+    monkeypatch.setattr(config_paths, "_paths", None)
+    monkeypatch.setattr(removal, "get_memory_manager", lambda: SimpleNamespace(clear_memory=lambda **_person: {}))
+    await repo.create_first_admin(User(email="owner@example.com", system_role="admin"))
+    person = await repo.create_user(User(email="leaver@example.com"))
+    await ss.assign_user_space(app, person)
+    await delete_account(repo, str(person.id), actor=OPERATOR, one_step=True)
+    runs = RunRepository(sf)
+    server = account_work.AccountWork(
+        account_work.Reach(sf=sf, users=repo, runs=runs, schedules=ScheduledTaskRepository(sf), batches=SubagentBatchRepository(sf), tasks=McpTaskRepository(sf), connections=None), removal=removal.Removal(app, sf)
+    )
+    for _ in range(3):
+        assert await ss.reclaim_released_user_spaces(app) == 0
+        async with sf.begin() as session:
+            await session.execute(text("UPDATE account_work SET lease_expires_at = 0, asked_at = 1"))
+        await server.look()
+    async with sf() as session:
+        assert (await account_work.removing(session))[str(person.id)]["left"] == {"space": 1}
+    assert await repo.count_seated_users() == 1

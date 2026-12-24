@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from collections.abc import AsyncIterator, Callable, Mapping, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
@@ -38,6 +39,7 @@ from deerflow.persistence.user.access import AccountWorkRow, DisabledIdentityRow
 from deerflow.persistence.user.model import UserRow
 
 if TYPE_CHECKING:
+    from app.gateway.account_data.removal import Removal
     from app.gateway.account_ends import HereEnds
     from app.gateway.auth.repositories.sqlite import SQLiteUserRepository
     from deerflow.persistence.channel_connections import ChannelConnectionRepository
@@ -54,6 +56,13 @@ _ACT = {STOPPING: account_acts.TURNED_OFF, RESTORING: account_acts.TURNED_ON, DE
 
 #: What is ended, in this order. Sandboxes come last: a run that uses one lets it go first.
 STEPS = ("held", "runs", "occurrences", "jobs", "long_tasks", "sandboxes")
+#: While one of these is left, nothing of a deleted person is removed yet: it would be written again.
+_WRITES_ON = frozenset({"runs", "occurrences", "jobs", "job_parts", "long_tasks"})
+
+#: Between what is left of a deleted account and why, in a word of ``detail``.
+BECAUSE = ": "
+#: Where ``detail`` keeps which conversations wait, by the same reasons, and how many of them it names for each.
+WHICH, NAMED = "conversations", 20
 
 #: How long the work may take before it is said to be unconfirmed.
 LIMIT_SECONDS = 120.0
@@ -69,8 +78,12 @@ SOON_SECONDS, LATER_SECONDS = 1.0, 15.0
 LATEST_SECONDS = 600.0
 #: How long one look waits for the sandbox provider, which works in a thread that can't be ended.
 SANDBOX_SECONDS = 30.0
+#: How soon to look again while only the files of a deleted person's Space are left.
+SPACE_SECONDS = 5.0
 #: How many accounts one process works on at a time.
 AT_A_TIME = 4
+# How often it is asked whether deleted accounts have something to remove again.
+LEFT_BEHIND_SECONDS = 60.0
 
 #: What an ended occurrence and an ended job say.
 OCCURRENCE_ENDED = "the owner's account was turned off"
@@ -98,6 +111,8 @@ class Open:
     number: int
     can_retry: bool = True
     until: float | None = None
+    #: The ids of the conversations that are meant, where it is about conversations.
+    which: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -127,10 +142,16 @@ async def begin(session: AsyncSession, account_ids: Sequence[str], kind: str, *,
     The caller holds the installation's lock and has recorded the act. The same
     act again is "try again": the same row with a new limit. With ``holder`` the
     caller works itself and gets the claims; without, the loop begins at once.
+
+    A deleted account only ever has its deletion here: what is asked of its sign-in
+    afterwards must not end the removal of what it had.
     """
     claims = []
     now = await _now(session) if account_ids else 0.0
+    deleted = set(await session.scalars(select(UserRow.id).where(UserRow.id.in_(account_ids), UserRow.released_at.is_not(None)))) if kind != DELETING else set()
     for account_id in account_ids:
+        if account_id in deleted:
+            continue
         act = await account_acts.last(session, account_id, _ACT[kind])
         row = await session.get(AccountWorkRow, account_id, with_for_update=True, populate_existing=True)
         # Turned off before acts were recorded: the row itself tells whether it is the same.
@@ -169,6 +190,29 @@ async def standing(session: AsyncSession, account_ids: Sequence[str]) -> dict[st
         if unconfirmed and row.possible_until is not None and now >= row.possible_until:
             continue
         said[row.account_id] = {"state": "unconfirmed" if unconfirmed else "stopping", "can_retry": unconfirmed and row.can_retry, "repeated": unconfirmed and row.tries > 1}
+    return said
+
+
+async def still_bringing_back(session: AsyncSession, account_id: str) -> bool:
+    """Whether the first attempt to turn on what was held is not over; after the limit nobody waits for it."""
+    row = AccountWorkRow
+    begun = await session.scalar(select(row).where(row.account_id == account_id, row.kind == RESTORING).execution_options(populate_existing=True))
+    # An attempt that left something says so in ``detail``; one that left nothing took the row away.
+    return begun is not None and not begun.detail and await _now(session) < begun.started_at + LIMIT_SECONDS
+
+
+async def removing(session: AsyncSession) -> dict[str, dict[str, Any]]:
+    """For each deleted account of which something is left: since when, how many of what the last look found, why it waits, and which conversations do, by their ids alone."""
+    said = {}
+    for row in await session.scalars(select(AccountWorkRow).where(AccountWorkRow.kind == DELETING).execution_options(populate_existing=True)):
+        detail = dict(row.detail or {})
+        which = detail.pop(WHICH, {})
+        said[row.account_id] = {
+            "since": datetime.fromtimestamp(row.started_at, UTC).isoformat(),
+            "left": {word: number for word, number in detail.items() if BECAUSE not in word},
+            "because": {word.partition(BECAUSE)[2]: number for word, number in detail.items() if BECAUSE in word},
+            "conversations": {word.partition(BECAUSE)[2]: {"ids": ids, "more": detail[word] - len(ids)} for word, ids in which.items()},
+        }
     return said
 
 
@@ -250,11 +294,14 @@ async def report(sf: async_sessionmaker[AsyncSession], mine: Claim, left: Sequen
             unconfirmed = bool(left) and now >= mine.deadline_at
             if pause is None:
                 # What does not end for long is asked for less and less often.
-                pause = min(max(LATER_SECONDS, (now - mine.asked_at) / 10), LATEST_SECONDS) if unconfirmed or mine.kind == RESTORING else SOON_SECONDS
+                soon = SPACE_SECONDS if {item.word for item in left} == {"space"} else SOON_SECONDS
+                pause = min(max(LATER_SECONDS, (now - mine.asked_at) / 10), LATEST_SECONDS) if unconfirmed or mine.kind == RESTORING else soon
                 pause = min(pause, max(until - now, SOON_SECONDS)) if until is not None else pause
-            detail: dict[str, int] = {}
+            detail: dict[str, Any] = {}
             for item in left:
                 detail[item.word] = detail.get(item.word, 0) + item.number
+            if which := {item.word: sorted(item.which)[:NAMED] for item in left if item.which}:
+                detail[WHICH] = which
             values = {
                 "state": UNCONFIRMED if unconfirmed else RUNNING,
                 "can_retry": not left or any(item.can_retry for item in left),
@@ -355,6 +402,7 @@ async def restore(users: Any, schedules: Any, connections: Any, identity: tuple[
     """Turn on again what is recorded as held, each in its own transaction; what became of each.
 
     ``restore_failed`` stays recorded and can be tried again; ``turned_off_again`` stays recorded for the new refusal.
+    ``account_deleted`` stays off for good and leaves the record.
     """
     outcomes = []
     now = datetime.now(UTC)
@@ -367,7 +415,10 @@ async def restore(users: Any, schedules: Any, connections: Any, identity: tuple[
                 if session is None:
                     outcomes.append((target, "turned_off_again"))
                     continue
-                if kind == account_holds.SCHEDULE:
+                account = await session.get(UserRow, user_id)
+                if account is not None and account.released_at is not None:
+                    outcome = "account_deleted"
+                elif kind == account_holds.SCHEDULE:
                     outcome = await schedules.restore_held(target_id, user_id=user_id, now=now, session=session) if schedules is not None else "not_reached"
                 else:
                     outcome = await connections.restore_held_connection(target_id, owner_user_id=user_id, session=session) if connections is not None else "not_reached"
@@ -405,8 +456,8 @@ async def identity_of(session: AsyncSession, account_id: str) -> tuple[str, str]
 class AccountWork:
     """Goes on with the work of every account, in this process and beside the same loop of the others."""
 
-    def __init__(self, reach: Reach, *, here: HereEnds | None = None) -> None:
-        self._reach, self._here = reach, here
+    def __init__(self, reach: Reach, *, here: HereEnds | None = None, removal: Removal | None = None) -> None:
+        self._reach, self._here, self._removal = reach, here, removal
         self._wake, self._stopping = asyncio.Event(), False
         self._loop: asyncio.Task | None = None
         self._working: dict[str, asyncio.Task] = {}
@@ -437,9 +488,13 @@ class AccountWork:
             await self.repair()
         except Exception:
             logger.warning("Failed to look for what an earlier release left without a record", exc_info=True)
+        looked = None
         while not self._stopping:
             self._wake.clear()
             try:
+                if looked is None or time.monotonic() - looked >= LEFT_BEHIND_SECONDS:
+                    looked = time.monotonic()
+                    await self.begin_again()
                 await self._begin_due()
                 if self._here is not None:
                     await self._here.look(set(self._working))
@@ -455,6 +510,22 @@ class AccountWork:
         for issuer, subject, _at in await self._reach.users.list_disabled_identities():
             if any(account.released_at is None for account in await self._reach.users.list_users_by_identity(issuer, subject)):
                 await self._reach.users.hold_again(issuer, subject)
+
+    async def begin_again(self) -> None:
+        """Go on with deleted accounts that have something to remove again; see ``Removal.left_behind``."""
+        if self._removal is None:
+            return
+        try:
+            async with self._reach.sf() as session:
+                if not await self._removal.left_behind(session):
+                    return
+            async with self._reach.sf() as session, session.begin():
+                await self._reach.users.serialize_accounts(session)
+                await begin(session, await self._removal.left_behind(session), DELETING)
+        except Exception:
+            logger.warning("Failed to look for what deleted accounts have to remove again", exc_info=True)
+        else:
+            self.wake()
 
     async def look(self) -> None:
         """One look at everything that is due, waited for."""
@@ -481,6 +552,9 @@ class AccountWork:
                 return
             async with _renewed(self._reach.sf, [mine]):
                 left = await self._look_at(mine)
+            if left is not None and mine.kind == DELETING and not any(item.number for item in left):
+                # What stayed of people deleted before, only because this one was still there.
+                await self.begin_again()
             if left is not None:
                 await report(self._reach.sf, mine, left)
         except Exception:
@@ -497,7 +571,13 @@ class AccountWork:
             if found is None:
                 return None
             left += found
-        return left
+        if mine.kind != DELETING or any(item.number and item.word in _WRITES_ON for item in left):
+            return left
+        if self._removal is None:
+            # Nobody has looked, and that is never "nothing left".
+            return [*left, Open("rows", 1)]
+        removed = await self._removal.look(mine, lambda step: self._still(mine, step))
+        return None if removed is None else left + removed
 
     async def _take_step(self, mine: Claim, step: str) -> list[Open] | None:
         return await getattr(self, f"_{step}")(mine)

@@ -206,14 +206,15 @@ async def test_the_last_persons_removal_deletes_it_and_a_delete_with_others_in_i
     assert (await case.leave(CAROL, chat)).status_code == 204
     assert (await case.leave(BOB, chat)).status_code == 204
     assert not await exists(case, chat)
-    assert await case.authority.binding(chat) == case.agent.id and await row(case, chat, BOB) is not None
+    # Its rows stay, and they say that nobody is in it: what a deleted account has in it waits for that.
+    assert await case.authority.binding(chat) == case.agent.id and (await row(case, chat, BOB)).left_at is not None
     # Once the one who started it has left, the one left deletes it.
     second = await case.conversation(BOB)
     await case.add(BOB, second, CAROL)
     assert (await case.leave(BOB, second)).status_code == 204
     async with case.client(CAROL) as client:
         assert (await client.delete(f"/api/threads/{second}")).status_code == 200
-    assert not await exists(case, second)
+    assert not await exists(case, second) and (await row(case, second, CAROL)).left_at is not None
     telegram = await case.conversation(BOB, kind="telegram")
     async with case.client(BOB) as client:
         assert (await client.delete(f"/api/threads/{telegram}")).status_code == 200

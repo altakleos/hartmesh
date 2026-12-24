@@ -73,6 +73,14 @@ test("Chinese speaks to the reader with 你 and leaves Synth untranslated", () =
   expect(text).toContain("Synth");
 });
 
+test("the Chinese page Account speaks to the reader with 你 throughout", () => {
+  const text = JSON.stringify(zhCN.settings.account, (_key, value: unknown) =>
+    typeof value === "function" ? String(value) : value,
+  );
+  expect(text).toContain("你使用公司账号");
+  expect(text).not.toContain("您");
+});
+
 const REMOVED_CODES = [
   "ai-assistant-limit",
   "ai-assistant-none-free",

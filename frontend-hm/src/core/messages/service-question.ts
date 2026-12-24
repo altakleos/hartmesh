@@ -52,8 +52,10 @@ export interface ServiceQuestionView {
   choices?: ServiceChoice[];
   withheld?: number;
   waiting_for?: string | null;
-  /** The person's own choice for this synth ended the question; `unknown` after an answer that may have arrived. */
+  /** The person's own choice for this synth ended the question. Also given with every `unknown` one about their account. */
   held_back?: { synth: string | null; choice: { en: string; zh: string } };
+  /** The question is open again after an answer that may have reached the service. */
+  answer_lost?: boolean;
 }
 
 function record(value: unknown): Record<string, unknown> | null {

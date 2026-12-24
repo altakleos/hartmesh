@@ -7,6 +7,7 @@ import asyncio
 import json
 import os
 from datetime import UTC, datetime
+from types import SimpleNamespace
 
 import pytest
 import pytest_asyncio
@@ -33,6 +34,7 @@ from app.connections.company_choice import set_company_choice
 from app.gateway.routers import service_questions as routes
 from deerflow.agent_instances import connections
 from deerflow.agent_instances.connection_tools import ConnectionRefused
+from deerflow.agents.middlewares.service_question_middleware import ServiceQuestionMiddleware
 from deerflow.config import synth_start
 from deerflow.mcp import service_catalog
 from deerflow.mcp import service_questions as words
@@ -242,6 +244,44 @@ async def test_the_model_reads_that_it_is_the_companys_account(counter, who):
     messages = await converse(desk, [tool], HumanMessage(content="Water the beds"), "run-1", wants)
     [told] = [message.content for message in messages if isinstance(message, ToolMessage)]
     assert told == words.HELD_BACK_COMPANYS.replace("{vendor}", "Sample Mail") and messages[-1].content == "That is all."
+
+
+@pytest.mark.parametrize("who", ["administrator", "owner"])
+async def test_after_a_lost_answer_the_model_reads_that_nobody_knows(counter, who):
+    desk = counter.desk
+    question = await counter.asked()
+    await desk.answer(question)
+    await desk.questions.release(question, "run-2", sent=True)
+    await desk.ended("run-2")
+    message = await desk.answer(question, run="run-3")
+    await getattr(counter, who)("without")
+
+    async def never():
+        raise AssertionError("It was called")
+
+    messages = await converse(desk, [the_tool(CRITICAL, never)[0]], message, "run-3")
+    [told] = [message.content for message in messages if isinstance(message, ToolMessage)]
+    assert told == words.UNKNOWN_COMPANYS.replace("{vendor}", "Sample Mail") and await desk.shown(question) == "unknown"
+
+
+@pytest.mark.parametrize(
+    ("end", "sentence"),
+    [("nothing sent", words.HELD_BACK_COMPANYS), ("not looked at since", words.UNKNOWN_COMPANYS), ("sent", words.UNKNOWN)],
+)
+async def test_the_model_reads_beside_the_card_what_became_of_it(counter, end, sentence):
+    desk = counter.desk
+    question = await counter.asked()
+    if end != "nothing sent":
+        await desk.answer(question)
+    await counter.administrator()
+    if end == "sent":
+        assert await desk.questions.release(question, "run-2", sent=True) == "unknown"
+    card = {"source": "service_question", "request_id": question, "vendor": "Sample Mail", "scope": "company"}
+    earlier = ToolMessage(content="It was asked.", tool_call_id="call-1", id="service-question:" + question, artifact={"human_input": card})
+    request = SimpleNamespace(messages=[earlier], runtime=SimpleNamespace(context={"thread_id": "chat"}), override=lambda **changes: changes)
+    [seen] = (await ServiceQuestionMiddleware()._model_view(request))["messages"]
+    every = (words.HELD_BACK, words.HELD_BACK_COMPANYS, words.UNKNOWN, words.UNKNOWN_SINCE, words.UNKNOWN_COMPANYS, words.NOT_ANSWERED)
+    assert [text for text in every if text.replace("{vendor}", "Sample Mail") in seen.text] == [sentence]
 
 
 @pytest.mark.parametrize("when", ["waiting", "answered before", "answered after"])

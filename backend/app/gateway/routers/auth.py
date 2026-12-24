@@ -18,6 +18,7 @@ from starlette.responses import RedirectResponse
 from app.gateway.auth import (
     UserResponse,
     create_access_token,
+    people_page,
 )
 from app.gateway.auth.config import get_auth_config
 from app.gateway.auth.errors import AuthErrorCode, AuthErrorResponse
@@ -52,6 +53,7 @@ from app.gateway.auth.session_cookie_state import SKIP_AUTH_CSRF_COOKIE_STATE_AT
 from app.gateway.auth.user_provisioning import get_or_provision_oidc_user
 from app.gateway.csrf_middleware import CSRF_COOKIE_NAME, _request_origin, auth_csrf_cookie_settings, generate_csrf_token, is_secure_request
 from app.gateway.deps import get_current_user_from_request, get_local_provider, require_admin_user
+from app.gateway.storable_text import storable_text
 from app.gateway.storage_spaces import assign_created_account
 from app.gateway.utils import constant_time_equals, sanitize_log_param
 from deerflow.config.auth_config import OIDCAuthConfig, OIDCProviderConfig
@@ -756,7 +758,8 @@ async def list_people(request: Request, response: Response, query: str | None = 
         raise HTTPException(503, "Directory lookup unavailable") from None
 
 
-@router.post("/users", response_model=AddedUserResponse, status_code=status.HTTP_201_CREATED, dependencies=[Depends(require_session_source)])
+# With the page "People" another route answers here, and the description must not name this one.
+@router.post("/users", response_model=AddedUserResponse, status_code=status.HTTP_201_CREATED, dependencies=[Depends(require_session_source)], include_in_schema=not people_page.PEOPLE_PAGE_READY)
 async def add_user(request: Request, response: Response, body: AddUserRequest):
     """Add a local-password account for someone, whether or not self-registration is open.
 
@@ -843,7 +846,7 @@ def _pat_summary(record: dict) -> PATSummaryResponse:
     )
 
 
-@router.post("/pats", status_code=status.HTTP_201_CREATED, response_model=PATCreatedResponse, dependencies=[Depends(require_session_source)])
+@router.post("/pats", status_code=status.HTTP_201_CREATED, response_model=PATCreatedResponse, dependencies=[Depends(require_session_source), Depends(storable_text("name"))])
 async def create_pat(request: Request, body: PATCreateRequest):
     """Create a personal access token for the session user.
 

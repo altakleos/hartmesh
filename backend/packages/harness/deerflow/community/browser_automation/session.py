@@ -373,6 +373,7 @@ class BrowserSession:
         # task can be collected mid-execution. The schedulers below clear their
         # ``*_pending`` guards in a ``finally`` block, which would then never run.
         self._background_tasks: set[asyncio.Future[Any]] = set()
+        self._closing: Future[Any] | None = None
 
     def _spawn_background(self, coro: Coroutine[Any, Any, Any]) -> None:
         """Run *coro* detached, keeping a strong reference until it settles."""
@@ -931,9 +932,13 @@ class BrowserSession:
             await self._loop.run(self._dispatch_input(event))
 
     def _submit_close(self) -> Future[Any]:
+        # One that hangs is waited for again, and not begun a second time.
+        if self._closing is not None and not self._closing.done():
+            return self._closing
         close_coro = self._close()
         try:
-            return self._loop.submit(close_coro)
+            self._closing = self._loop.submit(close_coro)
+            return self._closing
         except Exception:
             close_coro.close()
             raise
