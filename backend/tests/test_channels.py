@@ -2630,11 +2630,11 @@ class TestChannelManager:
         ("end", "ended_as", "said_below"),
         [
             # The kept stream of a run that was cut off is played again whole, its end included.
-            ("end", ("interrupted", "gateway_stopped"), "Your request was interrupted when HartMesh restarted. Check what was already done, then send it again."),
-            ("end", ("error", "orphan_recovered"), "Your request was interrupted when HartMesh restarted. Check what was already done, then send it again."),
+            ("end", ("interrupted", "gateway_stopped"), "HartMesh was interrupted while working on your request. Check what was already done, then send it again."),
+            ("end", ("error", "orphan_recovered"), "HartMesh was interrupted while working on your request. Check what was already done, then send it again."),
             ("end", ("success", "gateway_stopped"), None),
             ("end", ("interrupted", None), None),
-            ("end", None, None),
+            ("end", None, "The answer broke off here and may be incomplete."),
             (None, ("running", None), "The answer broke off here and may be incomplete."),
             (ConnectionError("stream broken"), ("running", None), "The answer broke off here and may be incomplete."),
         ],
@@ -2676,6 +2676,56 @@ class TestChannelManager:
                 assert said == [f"The first part\n\n{said_below}"]
 
         _run(go())
+
+    @pytest.mark.parametrize("finished", [True, False])
+    @pytest.mark.parametrize("gateway", ["is gone", "hangs"])
+    def test_an_answer_is_sent_in_the_time_a_stopping_manager_has(self, gateway, finished):
+        """The product's own client, whose tries on a closed port take longer than that."""
+        from app.channels.manager import ChannelManager
+
+        said, text = [], "The whole answer." if finished else "The first part"
+
+        async def go():
+            streamed = asyncio.Event()
+
+            async def serve(reader, writer):
+                head = (await reader.readuntil(b"\r\n\r\n")).decode()
+                [length] = re.findall(r"content-length: (\d+)", head.lower()) or ["0"]
+                await reader.readexactly(int(length))
+                if head.startswith("GET"):
+                    await asyncio.sleep(60)
+                begin = "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Type: "
+                if "/runs/stream " not in head:
+                    writer.write(f'{begin}application/json\r\n\r\n{{"thread_id": "thread-1"}}'.encode())
+                else:
+                    parts = [("messages", [{"id": "ai-1", "content": text, "type": "AIMessageChunk"}, {}])]
+                    if finished:
+                        parts.append(("values", {"messages": [{"type": "human", "content": "hi"}, {"id": "ai-1", "type": "ai", "content": text}]}))
+                    if gateway == "is gone":
+                        server.close()
+                    events = "".join(f"event: {name}\ndata: {json.dumps(data)}\n\n" for name, data in [*parts, ("end", None)])
+                    writer.write(f"{begin}text/event-stream\r\nContent-Location: /api/threads/thread-1/runs/run-1\r\n\r\n{events}".encode())
+                    streamed.set()
+                await writer.drain()
+                writer.close()
+
+            async def capture_outbound(msg):
+                if msg.is_final:
+                    said.append(msg.text)
+
+            server = await asyncio.start_server(serve, "127.0.0.1", 0)
+            address = f"http://127.0.0.1:{server.sockets[0].getsockname()[1]}"
+            bus = MessageBus()
+            bus.subscribe_outbound(capture_outbound)
+            manager = ChannelManager(bus=bus, store=JsonChannelStore(path=Path(tempfile.mkdtemp()) / "store.json"), langgraph_url=f"{address}/api", gateway_url=address)
+            await manager.start()
+            await bus.publish_inbound(InboundMessage(channel_name="feishu", chat_id="chat1", user_id="user1", text="hi"))
+            await asyncio.wait_for(streamed.wait(), 30)
+            await manager.stop()
+            server.close()
+
+        _run(go())
+        assert said == [text if finished else f"{text}\n\nThe answer broke off here and may be incomplete."]
 
     def test_handle_feishu_stream_conflict_sends_busy_message(self, monkeypatch):
         import httpx

@@ -91,6 +91,9 @@ DEFAULT_GATEWAY_URL = "http://localhost:8001"
 DEFAULT_ASSISTANT_ID = "lead_agent"
 DEFAULT_CHANNEL_MAX_CONCURRENCY = 5
 DEFAULT_CHANNEL_SHUTDOWN_GRACE_PERIOD_SECONDS = 3.0
+# All that is read about a run after its answer, tries included. An answer waits
+# for it, and still has to be sent within the grace period above.
+_END_READ_SECONDS = 1.5
 CUSTOM_AGENT_NAME_PATTERN = re.compile(r"^[A-Za-z0-9-]+$")
 CHANNEL_AGENT_METADATA_KEY = "channel_agent_name"
 THREAD_AGENT_METADATA_KEY = "agent_name"
@@ -165,8 +168,8 @@ _RESTARTING_TEMPLATES = {
 }
 # The same run, asked for again once the Gateway is back.
 _CUT_BY_RESTART_TEMPLATES = {
-    "en-US": "Your request was interrupted when {product} restarted. Check what was already done, then send it again.",
-    "zh-CN": "{product} 重启时，你的请求被中断了。请先查看哪些内容已经完成，然后重新发送。",
+    "en-US": "{product} was interrupted while working on your request. Check what was already done, then send it again.",
+    "zh-CN": "{product} 在处理你的请求时被中断了。请先查看哪些内容已经完成，然后重新发送。",
 }
 # A run that had finished keeps its answer, whatever reason is stored beside it.
 _CUT_BY_RESTART_REASONS = frozenset({GATEWAY_STOP_REASON, ORPHAN_RECOVERY_STOP_REASON})
@@ -3796,7 +3799,8 @@ class ChannelManager:
         if not receipt:
             return None
         owner = _effective_owner_user_id(msg)
-        return await run_notice(client, thread, receipt, _owner_headers(msg), failed=failed, locale=await self._reply_locale.locale_for(owner), owner=owner)
+        locale = await self._reply_locale.locale_for(owner)
+        return await self._read_end(receipt, run_notice(client, thread, receipt, _owner_headers(msg), failed=failed, locale=locale, owner=owner))
 
     async def _refusal_reply(self, msg, exc):
         if _start_refusal_code(exc) == "no_model":
@@ -3982,7 +3986,7 @@ class ChannelManager:
                 # The run ended, as after a terminal error frame: release the key.
                 await self._send_error_then_release_dedupe(msg, step_limit_text)
                 return
-            if cut_text := await self._cut_by_restart_reply(msg, client, thread_id, receipt):
+            if cut_text := await self._cut_by_restart_reply(msg, await self._ended_run(msg, client, thread_id, receipt)):
                 _note_run_confirmed()
                 await self._send_error(msg, cut_text)
                 return
@@ -3996,7 +4000,10 @@ class ChannelManager:
                 logger.info("[Manager] run already admitted for this message is still %s: thread_id=%s", result["status"], thread_id)
                 await self._send_error(msg, await self._admitted_reply(msg))
                 return
-            cut_text = await self._cut_by_restart_reply(msg, client, thread_id, receipt)
+            run = await self._ended_run(msg, client, thread_id, receipt)
+            cut_text = await self._cut_by_restart_reply(msg, run)
+            if run is None and receipt.get("run_id") and result["status"] in _CUT_RUN_STATUSES:
+                cut_text = await self._broken_off_reply(msg)
             result = await self._admitted_turn(client, msg, thread_id) or result
 
         response_text = _extract_response_text(result, thread_id=thread_id)
@@ -4220,10 +4227,14 @@ class ChannelManager:
                 response_text = f"{response_text}\n\n{step_limit_text}" if response_text else step_limit_text
             else:
                 # A repeated message may get the kept stream of a run that was cut off, so text alone proves no answer.
-                cut_text = await self._cut_by_restart_reply(msg, client, thread_id, receipt) if stream_error is None else None
+                run = await self._ended_run(msg, client, thread_id, receipt) if stream_error is None else None
+                cut_text = await self._cut_by_restart_reply(msg, run)
                 shown = latest_text if latest_text not in response_text and (text_is_newer or not response_text) else response_text
-                if cut_text is None and shown and not (ended or replay_gap):
-                    cut_text = _BROKEN_OFF_TEXTS[supported_locale(await self._reply_locale.locale_for(_effective_owner_user_id(msg)))]
+                # A finished run saves its state after its last text. Without its stored end, that has to tell.
+                unknown = run is None and stream_error is None and bool(receipt.get("run_id"))
+                unfinished = not (ended or replay_gap) or (unknown and (replay_gap or text_is_newer))
+                if cut_text is None and shown and unfinished:
+                    cut_text = await self._broken_off_reply(msg)
                 if cut_text:
                     response_text = f"{shown}\n\n{cut_text}" if shown else cut_text
 
@@ -4305,16 +4316,36 @@ class ChannelManager:
         locale = await self._reply_locale.locale_for(_effective_owner_user_id(msg))
         return _RESTARTING_TEMPLATES[supported_locale(locale)].format(product=channel_product())
 
-    async def _cut_by_restart_reply(self, msg, client, thread_id, receipt) -> str | None:
-        """The sentence for a run that a stop or loss of the Gateway ended, going by the run's stored status and reason, else None."""
+    async def _broken_off_reply(self, msg):
+        return _BROKEN_OFF_TEXTS[supported_locale(await self._reply_locale.locale_for(_effective_owner_user_id(msg)))]
+
+    @staticmethod
+    async def _read_end(receipt, read):
+        """What *read* gives, or None once all such reads of this run took ``_END_READ_SECONDS`` together."""
+        clock = asyncio.get_running_loop().time
+        left, began = receipt.get("end_read_seconds", _END_READ_SECONDS), clock()
+        try:
+            return await asyncio.wait_for(read, left)
+        except TimeoutError:
+            logger.warning("[Manager] how a run ended could not be read in time: thread_id=%s, run_id=%s", receipt.get("thread_id"), receipt.get("run_id"))
+            return None
+        finally:
+            receipt["end_read_seconds"] = max(0.0, left - (clock() - began))
+
+    async def _ended_run(self, msg, client, thread_id, receipt) -> dict[str, Any] | None:
+        """The stored run of this message, or None where it cannot be read."""
         if receipt.get("thread_id") != thread_id or not (run_id := receipt.get("run_id")):
             return None
         try:
-            run = await client.runs.get(thread_id, run_id, headers=_owner_headers(msg))
+            run = await self._read_end(receipt, client.runs.get(thread_id, run_id, headers=_owner_headers(msg)))
         except Exception:
             logger.warning("[Manager] could not read how a run ended: thread_id=%s, run_id=%s", thread_id, run_id, exc_info=True)
             return None
-        if not isinstance(run, dict) or run.get("status") not in _CUT_RUN_STATUSES or run.get("stop_reason") not in _CUT_BY_RESTART_REASONS:
+        return run if isinstance(run, dict) else None
+
+    async def _cut_by_restart_reply(self, msg, run) -> str | None:
+        """The sentence for a run that a stop or loss of the Gateway ended, going by its stored status and reason, else None."""
+        if run is None or run.get("status") not in _CUT_RUN_STATUSES or run.get("stop_reason") not in _CUT_BY_RESTART_REASONS:
             return None
         from app.channels.brand import channel_product
 
