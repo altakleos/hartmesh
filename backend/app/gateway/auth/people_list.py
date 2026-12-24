@@ -20,12 +20,14 @@ from typing import Any
 from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.gateway.account_data import delete as deleting
 from app.gateway.auth import account_acts, account_rules, account_work, administrators, password_links, people_page
 from app.gateway.auth.mode import is_provider_account
 from app.gateway.auth.repositories.sqlite import SQLiteUserRepository
+from deerflow.config.auth_config import LOCAL_ACCOUNT_ISSUER
 from deerflow.persistence.agent_instances.model import AgentInstanceRow
 from deerflow.persistence.readers import reader_session
-from deerflow.persistence.user.access import AccountActRow, issuer_key, local_account
+from deerflow.persistence.user.access import AccountActRow, given_up_subject, issuer_key, local_account
 from deerflow.persistence.user.administrator_source import HERE, PROVIDER, START, AdministratorSourceRow
 from deerflow.persistence.user.directory import shown_name
 from deerflow.persistence.user.model import UserRow
@@ -125,6 +127,8 @@ class _Reading:
     links: dict[str, password_links.Standing]
     #: None until ``people_page.ADMINISTRATORS_READY``.
     sources: dict[str, dict[str, AdministratorSourceRow]] | None
+    made: set[str]
+    seat_free: bool
 
     def __post_init__(self) -> None:
         found = account_rules.administrators(self.by_id.values(), self.ways, self.refusals)
@@ -147,15 +151,23 @@ class _Reading:
         """What the server would do now if this caller asked, and why it would not turn the account off."""
         if cannot_sign_in(row, self.ways):
             return [], {}
-        covered = self._covered(row)
         if state == OFF:
-            return ([] if any(other.released_at is not None for other in covered) else ["turn_on"]), {}
-        ids = {other.id for other in covered}
+            return ["turn_on"], {}
+        ids = {other.id for other in self._covered(row)}
         if self.caller in ids:
             return [], {"turn_off": "self" if self._able - ids else "self_only_administrator"}
         if self._last and self._last <= ids:
             return [], {"turn_off": "last_administrator"}
         return (["turn_off"] if local_account(row) or issuer_of(row, self.ways) else []), {}
+
+    def _delete_loses(self, row: UserRow, state: str) -> str | None:
+        """What deleting the account now would lose; None where it would be refused, as ``delete_account`` refuses it."""
+        others = [other for other in self._covered(row) if other.id != row.id]
+        if row.id == self.caller or (state != OFF and (any(other.released_at is None for other in others) or not (local_account(row) or issuer_of(row, self.ways)))):
+            return None
+        if self._last == {row.id} or (self.refusals.role(row) == "admin" and not self._able):
+            return None
+        return deleting.losing(row, made=row.id in self.made, off=state == OFF, shut=cannot_sign_in(row, self.ways))
 
     def _may_with_password(self, row: UserRow, state: str) -> list[str]:
         """What only an account with a password of its own knows, and nobody does to themselves."""
@@ -214,9 +226,9 @@ class _Reading:
         return {"kind": "person", "name": _name(row) or row.email}
 
     def _came(self, row: UserRow, company: bool) -> dict[str, Any]:
-        added = self.acts.get((row.id, account_acts.ADDED))
-        if added is not None:
-            return {"how": "added", "by": self._who_did(added), "at": _iso(added.at)}
+        for act, how in ((account_acts.LET_IN, "let_in"), (account_acts.ADDED, "added")):
+            if (began := self.acts.get((row.id, act))) is not None:
+                return {"how": how, "by": self._who_did(began), "at": _iso(began.at)}
         return {"how": "first_sign_in" if company else "here", "by": None, "at": _iso(row.created_at)}
 
     def person(self, row: UserRow) -> dict[str, Any]:
@@ -226,6 +238,8 @@ class _Reading:
         silent = company and state == ON and row.last_sign_in_at is not None and self.now - _aware(row.last_sign_in_at) > LONG_SILENT
         change = self.acts.get((row.id, account_acts.TURNED_OFF if state == OFF else account_acts.TURNED_ON))
         may, why_not = self._may(row, state)
+        loses = self._delete_loses(row, state)
+        may += ["delete"] if loses is not None else []
         may += self._may_with_password(row, state)
         link = self._link(row)
         work = self.work.get(row.id) if state == OFF else None
@@ -253,11 +267,41 @@ class _Reading:
             "own_password": "new_link" in may and account_rules.needs_own_password(row, self.by_id[self.caller]),
             "may": may,
             "why_not": why_not,
-            "delete_loses": None,
+            "delete_loses": loses,
         }
         if self.sources is not None:
             self._add_role(person, row)
         return person
+
+    def deleted(self) -> list[dict[str, Any]]:
+        """Whose company account was deleted, each person once with the account they had last; nobody where no company account is of use."""
+        if self.ways.providers is not None and not self.ways.providers:
+            return []
+        taken = {row.email.lower() for row in self.by_id.values()}
+        gone = [row for row in self.by_id.values() if row.released_at is not None and not local_account(row) and row.oauth_id != given_up_subject(row.id) and row.email_released_from]
+        said, listed = [], set()
+        for row in sorted(gone, key=lambda row: _aware(row.released_at), reverse=True):
+            if row.id in listed:
+                continue
+            covered = self._covered(row)
+            listed.update(other.id for other in covered)
+            address, may, why_not = row.email_released_from, [], {}
+            # As ``let_in_again`` refuses it, and in its order.
+            if any(other.released_at is None for other in covered) or not (row.oauth_issuer or self._refused_once(row)):
+                pass
+            elif address.lower() in taken:
+                why_not = {"let_in": "address_taken"}
+            elif not self.seat_free:
+                why_not = {"let_in": "no_seat"}
+            else:
+                may = ["let_in"]
+            name = shown_name((row.released_name or "").strip() or None, address)
+            said.append({"id": row.id, "name": name, "email": address, "deleted_at": _iso(row.released_at), "may": may, "why_not": why_not})
+        return said
+
+    def _refused_once(self, row: UserRow) -> bool:
+        """Whether only one identity can be meant by a row without an issuer."""
+        return sum(subject == row.oauth_id and issuer != LOCAL_ACCOUNT_ISSUER for issuer, subject in self.refusals.off) == 1
 
 
 def _name(row: UserRow) -> str | None:
@@ -285,6 +329,7 @@ async def read(repository: SQLiteUserRepository, *, caller: str, synths: bool, a
         if not admitted and (asking is None or asking.released_at is not None or refusals.is_off(asking) or refusals.role(asking) != "admin"):
             raise NoAdministrator()
         seated = [row for row in by_id.values() if row.released_at is None]
+        allowed = await repository.seats_allowed(session) if repository.seats_allowed is not None else None
         reading = _Reading(
             caller=caller,
             now=datetime.now(UTC),
@@ -296,14 +341,15 @@ async def read(repository: SQLiteUserRepository, *, caller: str, synths: bool, a
             synths=await _Synths.read(session) if synths else None,
             links=await password_links.standing(session),
             sources=await _sources(session) if people_page.ADMINISTRATORS_READY else None,
+            made=await deleting.with_data(session, [row.id for row in seated if deleting.never_came(row)]),
+            seat_free=allowed is None or len(seated) < allowed,
         )
         act = await account_acts.of_caller(session, act_id, caller) if act_id is not None else None
-        allowed = await repository.seats_allowed(session) if repository.seats_allowed is not None else None
         return {
             "seats": _seats(allowed, len(seated)) if allowed is not None else None,
             "begin": begin,
             "people": [reading.person(row) for row in seated],
-            "deleted": [],
+            "deleted": reading.deleted(),
             "act": {"act_id": act_id, "act": act.act if act is not None else None, "done": act is not None, "at": _iso(act.at) if act is not None else None} if act_id is not None else None,
         }
 

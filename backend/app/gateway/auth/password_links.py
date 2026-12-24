@@ -20,6 +20,7 @@ from uuid import uuid4
 
 from sqlalchemy import ColumnElement, and_, exists, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from app.gateway.auth import account_acts
 from app.gateway.auth.password import hash_password_async
@@ -351,10 +352,16 @@ async def of_account(session: AsyncSession, account_id: str, *, now: datetime | 
 async def notice_at_sign_in(session: AsyncSession, account_id: str) -> None:
     """Somebody signs in with the password: tell them of used links that nobody was told of.
 
-    Not of the first one of the account: that is how they chose this password.
+    Not of the one that set the account up: that is how they chose this password.
+    It is the first one, or the one made instead of a first one nobody used.
     An old one stays unseen, because :func:`of_account` leaves it out.
     """
-    news = update(PasswordLinkRow).where(PasswordLinkRow.account_id == account_id, PasswordLinkRow.kind != FIRST, PasswordLinkRow.used_at.is_not(None), PasswordLinkRow.told_at.is_(None))
+    first, before = aliased(PasswordLinkRow), aliased(PasswordLinkRow)
+    set_up = and_(
+        exists().where(first.account_id == account_id, first.kind == FIRST, first.used_at.is_(None)),
+        ~exists().where(before.account_id == account_id, before.used_at < PasswordLinkRow.used_at),
+    )
+    news = update(PasswordLinkRow).where(PasswordLinkRow.account_id == account_id, PasswordLinkRow.kind != FIRST, PasswordLinkRow.used_at.is_not(None), PasswordLinkRow.told_at.is_(None), ~set_up)
     await session.execute(news.values(notice_due=True).execution_options(synchronize_session=False))
 
 

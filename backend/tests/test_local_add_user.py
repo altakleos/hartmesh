@@ -49,6 +49,12 @@ def _sign_on_only() -> AppConfig:
     return AppConfig(sandbox=_SANDBOX, auth=AuthAppConfig(local=LocalAuthConfig(enabled=False), oidc=OIDCAuthConfig(enabled=True, providers={"sso": _PROVIDER})))
 
 
+@pytest.fixture(autouse=True)
+def _before_the_page_for_people(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The route with the one-time password answers only while that page is closed; the command works in both."""
+    monkeypatch.setattr("app.gateway.auth.people_page.PEOPLE_PAGE_READY", False)
+
+
 @pytest.fixture
 def users_db(tmp_path, monkeypatch: pytest.MonkeyPatch):
     """A fresh users table, the auth secret, and no cached provider."""

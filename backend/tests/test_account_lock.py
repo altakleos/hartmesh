@@ -456,4 +456,4 @@ def test_every_writer_of_a_role_a_refusal_or_a_limit_takes_the_lock():
                     if "serialize_accounts(" not in body:
                         missing.append(f"{path.relative_to(BACKEND)}:{function.name}")
     assert missing == []
-    assert {"disable_identity", "enable_identity", "limit_role", "lift_role_limit", "record_sign_in", "_insert_user", "release_seat"} <= writers
+    assert {"disable_identity", "enable_identity", "limit_role", "lift_role_limit", "record_sign_in", "_insert_user", "delete_account"} <= writers

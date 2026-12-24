@@ -14,7 +14,15 @@ import {
   settled,
   sideways,
 } from "./utils/low-rows";
-import { drawn, names, openPeople, PEOPLE, people } from "./utils/people";
+import {
+  drawn,
+  LONG_NAME,
+  LONG_SURNAME,
+  names,
+  openPeople,
+  PEOPLE,
+  people,
+} from "./utils/people";
 import {
   expectPressableTarget,
   pressConfirm,
@@ -232,7 +240,7 @@ for (const zh of [false, true])
     page,
     isMobile,
   }) => {
-    const long = "Maximiliane-Charlotte Wolfeschlegelsteinhausenbergerdorff-Ng";
+    const long = LONG_NAME;
     expect(long).toHaveLength(60);
     const email = `${"m".repeat(48)}@example.com`;
     const person = turnedOff({
@@ -285,7 +293,7 @@ for (const zh of [false, true])
   test(`@workspace-smoke holds the question at every size, Chinese ${zh}`, async ({
     page,
   }) => {
-    const name = "Maximiliane Wolfeschlegelsteinhausenbergerdorff";
+    const name = `Maximiliane ${LONG_SURNAME}`;
     await people(
       page,
       accounts([

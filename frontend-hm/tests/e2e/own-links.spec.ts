@@ -104,9 +104,11 @@ test(
     await expect(
       dialog.getByRole("button", { name: "Sign out" }),
     ).toBeVisible();
+    // What stays private is true for everybody, with links or without.
     await expect(
-      dialog.getByText(/What administrators can do|new link/),
-    ).toHaveCount(0);
+      dialog.getByRole("heading", { name: "What administrators can do" }),
+    ).toBeVisible();
+    await expect(dialog.getByText(/new link|Links made/)).toHaveCount(0);
     await page.waitForTimeout(500);
     expect(asked).toEqual([]);
   },

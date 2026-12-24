@@ -193,9 +193,9 @@ class HeldConnectionGrantRow(Base):
 
 
 class AccountReturnedWorkRow(Base):
-    """What really came back to an account that was turned on, by the act that did it: numbers by plain words.
+    """What really came back to an account that was turned on, by the act that did it: the ids of each kind.
 
-    ``told_at`` is set when the person has been told, which happens once.
+    ``told_at`` is set when the person says that they read it, which happens once.
     """
 
     __tablename__ = "account_returned_work"
@@ -238,7 +238,8 @@ class AccountWorkRow(Base):
     Written by ``app.gateway.auth.account_work``. Times are epoch seconds of the
     database's clock. Whoever holds the lease works; every claim raises
     ``epoch``, and a write asks for its own holder and epoch, so a process that
-    lost the row can't write to it. ``detail`` holds numbers by plain words.
+    lost the row can't write to it. ``detail`` holds numbers by plain words,
+    and the ids of some conversations that wait.
     """
 
     __tablename__ = "account_work"

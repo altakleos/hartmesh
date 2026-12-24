@@ -8,8 +8,7 @@ record, and nothing is recorded that was not turned off.
 
 from __future__ import annotations
 
-from collections import Counter
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
@@ -22,9 +21,9 @@ from deerflow.persistence.user.access import SCHEDULE_HOLD, AccountReturnedWorkR
 
 SCHEDULE, CHANNEL_BINDING = SCHEDULE_HOLD, "channel_binding"
 
-#: What came back, by the words ``account_returned_work`` counts under.
-SYNTHS, CONNECTIONS = "synths", "connections"
-RETURNED_AS = {SCHEDULE: "schedules", CHANNEL_BINDING: "chat_apps"}
+#: What came back, by the words ``account_returned_work`` keeps their ids under.
+SCHEDULES, CHAT_APPS, CONNECTIONS = "schedules", "chat_apps", "connections"
+RETURNED_AS = {SCHEDULE: SCHEDULES, CHANNEL_BINDING: CHAT_APPS}
 
 
 class ChangedSince(Exception):
@@ -123,8 +122,8 @@ async def synths_waited_for(session: AsyncSession, user_ids: Sequence[str]) -> l
     return list(await session.scalars(select(HeldConnectionGrantRow.instance_id).where(HeldConnectionGrantRow.account_id.in_(user_ids)).distinct()))
 
 
-async def return_grants(session: AsyncSession, user_ids: Sequence[str]) -> Counter[str]:
-    """Switch on again what still may be, with its old date, and forget the rest; returns how many by account.
+async def return_grants(session: AsyncSession, user_ids: Sequence[str]) -> dict[str, list[str]]:
+    """Switch on again what still may be, with its old date, and forget the rest; returns the connection of each grant by account.
 
     The accounts are on, and the synths' rows are locked. A connection made
     anew is another one, and access to the synth is asked as when switching on.
@@ -134,14 +133,14 @@ async def return_grants(session: AsyncSession, user_ids: Sequence[str]) -> Count
 
     waiting = HeldConnectionGrantRow
     held = (await session.scalars(select(waiting).where(waiting.account_id.in_(user_ids)).order_by(waiting.instance_id, waiting.connection_id))).all()
-    returned: Counter[str] = Counter()
+    returned: dict[str, list[str]] = {}
     own = select(ServiceConnectionRow.id, ServiceConnectionRow.owner_user_id).where(ServiceConnectionRow.id.in_({row.connection_id for row in held}), ServiceConnectionRow.scope == "personal")
     owners = dict((await session.execute(own.order_by(ServiceConnectionRow.id).with_for_update())).tuples().all()) if held else {}
     for row in held:
         if owners.get(row.connection_id) == row.account_id and await agent_access.access(session, row.instance_id, row.account_id):
             if await session.get(SynthConnectionGrantRow, (row.instance_id, row.connection_id)) is None:
                 session.add(SynthConnectionGrantRow(agent_instance_id=row.instance_id, connection_id=row.connection_id, user_id=row.account_id, granted_at=row.granted_at))
-                returned[row.account_id] += 1
+                returned.setdefault(row.account_id, []).append(row.connection_id)
         await session.delete(row)
     await session.flush()
     return returned
@@ -163,18 +162,28 @@ async def forget(session: AsyncSession, account_id: str) -> None:
 # -- What really came back ----------------------------------------------------
 
 
-async def came_back(session: AsyncSession, account_id: str, items: Mapping[str, int]) -> None:
-    """Add these numbers to what the last turning on brought back to the account."""
-    items = {word: number for word, number in items.items() if number}
-    act = await account_acts.last(session, account_id, account_acts.TURNED_ON) if items else None
+async def came_back(session: AsyncSession, account_id: str, kind: str, ids: Sequence[str]) -> None:
+    """Add these to what the last turning on brought back to the account."""
+    act = await account_acts.last(session, account_id, account_acts.TURNED_ON) if ids else None
     if act is None:
         return
     row = await session.get(AccountReturnedWorkRow, (account_id, act.id), with_for_update=True)
     if row is None:
-        session.add(AccountReturnedWorkRow(account_id=account_id, act_id=act.id, items=items))
-    else:
-        row.items = dict(Counter(row.items) + Counter(items))
+        row = AccountReturnedWorkRow(account_id=account_id, act_id=act.id, items={})
+        session.add(row)
+    row.items = {**row.items, kind: sorted({*returned_ids(row, kind), *ids})}
     await session.flush()
+
+
+def returned_ids(row: AccountReturnedWorkRow, kind: str) -> list[str]:
+    """Nothing for a row of an earlier release, which kept numbers only: nobody can say what still works of those."""
+    ids = row.items.get(kind)
+    return ids if isinstance(ids, list) else []
+
+
+async def nothing_came_back(session: AsyncSession, account_ids: Sequence[str]) -> None:
+    """What the last turning on brought back has stopped again, so nobody is told of it any more."""
+    await session.execute(delete(AccountReturnedWorkRow).where(AccountReturnedWorkRow.account_id.in_(account_ids)))
 
 
 async def settle(session: AsyncSession, issuer: str, subject: str, target: tuple[str, str, str], *, restored: bool) -> None:
@@ -190,4 +199,4 @@ async def settle(session: AsyncSession, issuer: str, subject: str, target: tuple
         if taken.rowcount != 1:
             # The target is locked, so whoever took it out of the record was here first.
             raise ChangedSince(target_id)
-        await came_back(session, user_id, {RETURNED_AS[kind]: 1})
+        await came_back(session, user_id, RETURNED_AS[kind], [target_id])

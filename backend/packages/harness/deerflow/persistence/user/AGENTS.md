@@ -77,7 +77,8 @@ imported from may come last: who holds one waits for no synth. Never take the
 installation's lock while holding one of the later ones. Whoever changes an account
 takes no row of large jobs, runs or Telegram links with it. Whoever stores work takes the
 account first, shared, and only after a conversation: before the run clock,
-occurrences, runs and jobs. The other way round everything stands still: the
+occurrences, runs and jobs. Whoever removes a conversation's history
+(`DbRunEventStore.delete_by_thread`) takes the conversation before the clock too. The other way round everything stands still: the
 recovery of schedules holds a schedule in one transaction and waits for the clock
 in another, and PostgreSQL sees no circle there. Delete files outside the lock.
 `tests/test_account_lock.py` records the order, `tests/test_account_lock_forced.py`
@@ -100,8 +101,9 @@ refusal made, and does nothing once the person is on. Turning on returns the
 connections in its own transaction; each schedule and chat app returns under
 `while_on`, with its record removed there. Whoever takes a person out of a synth or
 deletes one removes the held grant too, after the live one.
-`account_returned_work` counts what really came back, by the act that turned the
-account on; nothing tells the person yet, `told_at` is for that.
+`account_returned_work` keeps the ids of what really came back, by the act that turned
+the account on. `app/gateway/auth/returned_work.py` tells the person what of it works at
+that moment, until they say that they read it; the next refusal takes the row away.
 Whether a held schedule runs is the person's to say: a write that changes its
 status while the account is on calls `_decided_by_the_person`, any other edit does
 not, and a restore whose record is gone is rolled back. A chat app needs none:
@@ -131,6 +133,14 @@ browser or a tool session that never closes is only asked again and logged; the 
 statement can't see it, so the row may go while one is still open in its process.
 `account_acts.changed` is false for a request that changed nothing; `last` skips it.
 
+Only `app/gateway/account_data/delete.py` deletes an account; it cannot be undone.
+Its transaction frees the seat and leaves an `account_work` row of the kind
+`deleting`, which nothing may replace. `removal.py` works on that until a whole look
+finds nothing: a step answers with what it found, never "done" from a missing row.
+In doubt something stays and `accounts list` says why. A new table or folder is
+decided in `register.py`; `tests/test_account_goes_completely.py` looks for it, and
+its `OPEN` cases say of nobody whose they are and keep the work open.
+
 Whoever had a company account that was deleted is refused at the sign-in until
 `app/gateway/account_data/let_in.py` makes them another. The deleted row then has
 `given_up_subject` and a refusal for it; whoever lists the deleted leaves it out.
@@ -142,7 +152,8 @@ The page "People" calls the same functions with `asked` (`account_acts.Asked`): 
 press is kept under its id, also when it changed nothing, and is answered again
 instead of done again. Its list (`app/gateway/auth/people_list.py`) is one read
 transaction with a fixed number of queries; a rule over many accounts reads
-`account_rules.Refusals` once, never one account at a time.
+`account_rules.Refusals` once, never one account at a time. It offers an act exactly
+where the act would succeed: a new reason to refuse one goes into both places.
 
 `password_links` holds the links with which people choose a password; only
 `app/gateway/auth/password_links.py` writes it. An open link means its account has

@@ -1797,6 +1797,7 @@ This gateway provides runtime endpoints for agent runs plus custom endpoints for
     app.include_router(people.adding)
     app.include_router(auth.router)
     app.include_router(people.router)
+    app.include_router(people.own)
     app.include_router(password_links.router)
     app.include_router(password_links.my_links)
     app.include_router(user_preferences.router)

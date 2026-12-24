@@ -126,8 +126,18 @@ const closed = [
   { password_links: true },
 ];
 
+const CANNOT =
+  "From their own account, administrators can't open your private synths, or chats and files you haven't shared.";
+/** What stands there for everybody, also where nobody has a password. */
+const onlyCannot = () => {
+  screen.getByRole("heading", { name: "What administrators can do" });
+  screen.getByText(CANNOT);
+  expect(screen.queryByText(/link/i)).toBeNull();
+  expect(screen.queryByRole("list")).toBeNull();
+};
+
 it.each(closed)(
-  "asks and shows nothing while closed (%j)",
+  "asks for no links, and only says what is private, while closed (%j)",
   async (features) => {
     answers = { [FEATURES]: json(features), [MINE]: listed(link("a")) };
     show(
@@ -139,8 +149,7 @@ it.each(closed)(
     await settled();
     expect(asked(FEATURES)).toHaveLength(1);
     expect(calls.filter(({ path }) => path !== FEATURES)).toEqual([]);
-    expect(screen.queryByText("What administrators can do")).toBeNull();
-    expect(screen.queryByText(/link/i)).toBeNull();
+    onlyCannot();
   },
 );
 
@@ -194,9 +203,7 @@ it("lists each link with its maker and what became of it", async () => {
     ],
   ]);
   screen.getByRole("heading", { name: "What administrators can do" });
-  screen.getByText(
-    "From their own account, administrators can't open your private synths, or chats and files you haven't shared.",
-  );
+  screen.getByText(CANNOT);
   screen.getByText(
     "An administrator can make you a new link, for example when you forget your password. Whoever uses it gets in as you. Links made for you in the last 90 days are listed here.",
   );
@@ -254,7 +261,7 @@ it("never takes a missing list for an empty one", async () => {
 });
 
 it.each([403, 404])(
-  "leaves the part out when the server refuses it (%s)",
+  "leaves the links out when the server refuses them (%s)",
   async (status) => {
     answers[MINE] = json(
       { detail: { code: "sign_on_required", message: "INTERNAL" } },
@@ -262,9 +269,7 @@ it.each([403, 404])(
     );
     show(<AccountSettingsPage />);
     await waitFor(() => expect(asked(MINE)).toHaveLength(1));
-    await waitFor(() =>
-      expect(screen.queryByText("What administrators can do")).toBeNull(),
-    );
+    await waitFor(onlyCannot);
     expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
   },
 );
@@ -462,3 +467,27 @@ it("asks for no list while there is nothing to tell", async () => {
   await settled();
   expect(asked(MINE)).toEqual([]);
 });
+
+it.each([
+  [
+    false,
+    "Whoever manages your company's accounts can reset yours and get in as you. That does not show here.",
+  ],
+  [
+    true,
+    "管理公司账号的人可以重置你的账号并以你的身份登录。这不会在此处显示。",
+  ],
+])(
+  "tells company sign-in who else can get in, Chinese %s",
+  async (zh, words) => {
+    answers = { [FEATURES]: json({}) };
+    const first = show(<AccountSettingsPage />, zh);
+    await settled();
+    expect(screen.queryByText(words)).toBeNull();
+    first.unmount();
+    company = true;
+    show(<AccountSettingsPage />, zh);
+    expect(await screen.findByText(words)).toBeTruthy();
+    expect(asked(MINE)).toEqual([]);
+  },
+);

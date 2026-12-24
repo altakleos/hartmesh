@@ -86,11 +86,13 @@ people it is shared with; a private synth stays with its owner and waits. No
 synth that loses its owner keeps a pending lifecycle operation, and those the
 person began on other synths are given up too (``synths``: ``ownerless``,
 ``operations_abandoned``). ``enable`` gives back those that still have no owner
-(``owner_again``). ``release-seat`` is final: it deletes the person's private
+(``owner_again``). ``release-seat`` deletes the account for good, with everything
+that is only this person's, and asks nothing first; repeated for an account that
+an earlier release let go, it deletes what was kept then. It deletes the person's private
 synths and those still being created, takes the owner of the shared ones, and
-removes their access to every other. It deletes no conversation of a synth it
-leaves; it counts those nobody remains in, which the Gateway deletes within a
-minute (``conversations``: ``to_delete``).
+removes their access to every other. A conversation somebody else is in stays; it
+counts those nobody remains in (``conversations``: ``to_delete``), which the
+Gateway deletes with the rest.
 
 ``end-sessions`` does the same only when asked, with
 ``--end-running-work``: demoting an administrator is not removing them, and
@@ -236,6 +238,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from app.gateway.auth import account_acts, account_holds, account_rules, account_work, people_page
 from app.gateway.auth.models import User
+from app.gateway.auth.repositories.base import UserNotFoundError
 from app.gateway.auth.repositories.sqlite import ReleasedAccount, SQLiteUserRepository
 from deerflow.config.auth_config import LOCAL_ACCOUNT_ISSUER
 from deerflow.persistence.user.access import LIMIT_ROLES, issuer_key, limited_role, local_account
@@ -641,6 +644,7 @@ def _account_document(user: User) -> dict[str, Any]:
         "last_sign_in_at": _iso(user.last_sign_in_at),
         # Released is a column, not the shape of the address: nothing here
         # parses an email to decide what an account is.
+        # A deleted password account keeps no address to say so.
         "released": user.released_at is not None or user.email_released_from is not None,
         "released_from": user.email_released_from,
         "released_at": _iso(user.released_at),
@@ -890,6 +894,9 @@ class AccountsCommand:
             # Acting on whichever came back first would be a wrong-target
             # write, so say so and let the deployer address one by its email.
             candidates = await self._users.list_users_by_identity(*key)
+            if any(account.oauth_issuer for account in candidates):
+                # A deleted account without an issuer has only the subject in common with the one that is meant.
+                candidates = [account for account in candidates if account.oauth_issuer or account.released_at is None]
             if len(candidates) > 1 and one_account:
                 named = ", ".join(sorted(f"{account.oauth_provider} ({account.email})" for account in candidates))
                 raise CommandError(f"{len(candidates)} accounts have subject {key[1]!r} at this issuer, one per configured provider: {named}; address one of them by --email")
@@ -910,8 +917,11 @@ class AccountsCommand:
     # ── The forms ────────────────────────────────────────────────────────
 
     async def list(self) -> dict[str, Any]:
+        async with self._users.sessions() as session:
+            removing = await account_work.removing(session)
         users = await self._users.list_users()
-        accounts = [_account_document(user) for user in users]
+        # What the server has still to remove of an account that was deleted; null when nothing is left.
+        accounts = [{**_account_document(user), "removing": removing.get(str(user.id))} for user in users]
         if people_page.ADMINISTRATORS_READY:
             sources = await self._administrator_sources(users)
             for entry in accounts:
@@ -1065,7 +1075,7 @@ class AccountsCommand:
         # provider who is turned off, so it covers every account that identity
         # has here, and everything below reaches each of them. The document
         # names the ones besides the account addressed.
-        siblings = [other for other in await self._users.list_users_by_identity(issuer, subject) if account is None or str(other.id) != str(account.id)]
+        siblings = [other for other in await self._users.list_users_by_identity(issuer, subject) if other.released_at is None and (account is None or str(other.id) != str(account.id))]
         if siblings:
             document["identity_also_covers"] = [{"provider": other.oauth_provider, "email": other.email, "id": str(other.id)} for other in siblings]
         accounts = ([account] if account is not None else []) + siblings
@@ -1426,7 +1436,7 @@ class AccountsCommand:
         """Withdraw the refusal. What ``disable`` held stays off unless ``restore_held``, and every ``enable`` discards the record of it.
 
         A plain ``enable`` discards the record and withdraws the refusal in
-        one transaction, after checking every covered account for release.
+        one transaction, unless the account that is asked about was released.
         With ``restore_held`` the refusal goes first
         and each held target leaves the record once it is settled, so a
         re-run finishes a restore that was stopped.
@@ -1439,6 +1449,8 @@ class AccountsCommand:
             )
         except ReleasedAccount as exc:
             return {"command": "enable", "error": "released", "id": exc.account_id, "returncode": 1}
+        except UserNotFoundError:
+            raise CommandError("the accounts of this person changed while this ran, for example because they were let in again; nothing was turned on, so look with `list` and run this again if it is still needed") from None
         if self._sweeps is not None:
             # So each Gateway takes the person off its refused list now,
             # rather than cut what they open for up to its periodic look.
@@ -1488,6 +1500,8 @@ class AccountsCommand:
             )
             if any(entry["reason"] == "turned_off_again" for entry in stayed_off):
                 document["note"] += "; the ones whose reason is `turned_off_again` met a new refusal and are still recorded for it"
+            if any(entry["reason"] == "account_deleted" for entry in stayed_off):
+                document["note"] += "; the ones whose reason is `account_deleted` stay off for good: their account was deleted, and they are no longer recorded"
             if failed:
                 document["note"] += "; the ones whose reason is `restore_failed` could not be turned back on and are still recorded; a running Gateway tries them again by itself, or re-run this command with --restore-held to try them now"
             if not record:
@@ -1499,184 +1513,38 @@ class AccountsCommand:
             )
         return document
 
-    @staticmethod
-    async def _purge_released_search_rows(session, account_id, synth_ids):
-        """The offline command and the Gateway serialize on the seat and on the rows of the deleted synths."""
-        from sqlalchemy import column, delete, inspect, or_, select, table
-
-        from deerflow.persistence.agent_instances.model import AgentConversationRow
-        from deerflow.persistence.thread_meta.model import ThreadMetaRow
-
-        connection = await session.connection()
-        ordinary = select(ThreadMetaRow.thread_id).where(
-            ThreadMetaRow.user_id == account_id,
-            ~select(AgentConversationRow.thread_id).where(AgentConversationRow.thread_id == ThreadMetaRow.thread_id).exists(),
-        )
-        personal = select(AgentConversationRow.thread_id).where(AgentConversationRow.instance_id.in_(synth_ids))
-        for name in ("hm_message_search_words", "hm_message_search_threads"):
-            if await connection.run_sync(lambda sync, name=name: inspect(sync).has_table(name)):
-                index = table(name, column("thread_id"))
-                await session.execute(delete(index).where(or_(index.c.thread_id.in_(ordinary), index.c.thread_id.in_(personal))))
-
-    def _remove_released_connections(self, db, account_id):
-        """Borrow the account writer. Only cancellable plaintext leaves this transaction."""
-        from sqlalchemy import delete, select
-
-        from app.connections.accounts import cancellation_for
-        from deerflow.persistence.service_connections.model import ServiceConnectionRow, ServiceSignInRow
-        from deerflow.persistence.service_connections.sql import released_sign_ins
-
-        owned = select(ServiceConnectionRow).where(ServiceConnectionRow.scope == "personal", ServiceConnectionRow.owner_user_id == account_id).order_by(ServiceConnectionRow.id).with_for_update()
-        rows = db.scalars(owned).all()
-        cancellations = []
-        for row in rows:
-            if self._connection_service is not None:
-                cancellation = cancellation_for(self._connection_service, row, db)
-                if cancellation:
-                    cancellations.append(cancellation)
-            db.delete(row)
-        db.execute(delete(ServiceSignInRow).where(released_sign_ins(account_id)))
-        return len(rows), cancellations
-
     async def release_seat(self, identity, account):
-        """Retain account rows; host cleanup empties the marked Space in a later pass."""
-        from sqlalchemy import delete, or_, select
-
-        from app.gateway.storage_spaces import serialize_role_assignment
-        from deerflow.agent_instances import ownership
-        from deerflow.agent_instances.contract import PRIVATE
-        from deerflow.features.resources import StorageFeatureLinkRow
-        from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow, AgentInstanceRow
-        from deerflow.persistence.spaces.files import SpaceBackingRow
-        from deerflow.persistence.spaces.model import SpaceRow
-        from deerflow.persistence.user.access import DisabledIdentityRow
-        from deerflow.persistence.user.model import UserPreferenceRow, UserRow
-        from deerflow.persistence.user.preferences import FIRST_SYNTH_OFFER_ANSWERED
-        from deerflow.spaces.contract import PrincipalRef, SpaceConflict
-        from deerflow.spaces.recovery import SpaceRecovery
-        from deerflow.spaces.service import SpaceFiles
+        """Delete an account that is off. The server removes what is left whenever it runs; this waits only for running work."""
+        from app.gateway.account_data import delete
 
         if account is None:
             raise CommandError("release-seat requires an existing account")
         account_id = str(account.id)
-        slot = None
-        counts = {}
-        async with self._users._sf() as session, session.begin():
-            if session.get_bind().dialect.name == "postgresql":
-                await SpaceFiles._serialize_allocation(session)
-            await self._users.serialize_accounts(session)
-            await serialize_role_assignment(session)
-            await self._users._hold_identity(session, *identity)
-            disabled = await session.get(DisabledIdentityRow, identity, with_for_update=True)
-            # The person's key and the Spaces come before the account's row, as
-            # whoever changes a synth or assigns a Space takes them.
-            await ownership.hold_people(session, [account_id])
-            leaving = AgentInstanceRow.status != "deleted", or_(AgentInstanceRow.sharing == PRIVATE, AgentInstanceRow.status == "provisioning")
-            homes = set(await session.scalars(select(AgentInstanceRow.home_id).where(AgentInstanceRow.owner_id == account_id, AgentInstanceRow.home_id.is_not(None), *leaving)))
-            company = await session.get(StorageFeatureLinkRow, ("hm.company-space", "company"))
-            user = await session.get(StorageFeatureLinkRow, ("hm.user-space", "human:" + account_id))
-            parents = {}
-            for identifier in sorted({link.space_id for link in (company, user) if link is not None} | homes):
-                parents[identifier] = (await session.execute(select(SpaceRow).where(SpaceRow.id == identifier).with_for_update())).scalar_one_or_none()
-            current = await session.get(UserRow, account_id, with_for_update=True)
-            if current is None:
-                raise CommandError("release-seat requires an existing account")
-            if not any(row.id == account_id for row in await self._users._covered_rows(session, *identity)):
-                raise CommandError("The selected account no longer belongs to this identity")
-            if disabled is None:
+        try:
+            deletion = await delete.delete_account(
+                self._users,
+                account_id,
+                actor=account_acts.OPERATOR,
+                identity=identity,
+                again=True,
+                allow_no_administrator=self._allow_no_administrator,
+                connections=self._connection_service,
+                holder=uuid4().hex,
+            )
+        except account_rules.LastAdministrator:
+            raise LastAdministratorStays() from None
+        except delete.Refused as refused:
+            if refused.code == "not_off":
                 return {"command": "release-seat", "error": "not_disabled", "id": account_id, "returncode": 1}
-            if current.released_at is None and not self._allow_no_administrator:
-                try:
-                    await account_rules.refuse_last_release(session, current)
-                except account_rules.LastAdministrator:
-                    raise LastAdministratorStays() from None
-            synths = await ownership.lock_synths_of(session, account_id)
-            owned = [row for row in synths if row.owner_id == account_id]
-            # A private synth leaves with its owner, and nobody else finishes creating
-            # one. A shared synth stays with the people it is shared with.
-            deleted = [row for row in owned if ownership.leaves_with_owner(row)]
-            gone = [row.id for row in owned if row in deleted or row.status == "deleted"]
-            if not {row.home_id for row in deleted} <= {*parents, None}:
-                raise SpaceConflict("The synths of this account changed during seat release")
-            space = parents.get(user.space_id) if user is not None else None
-            if user is not None and (
-                space is None
-                or (space.mode, space.custody_kind, space.custodian_kind, space.custodian_id, space.feature_namespace, space.feature_controller, space.feature_metadata_version)
-                != ("native", "personal", "human", account_id, None, None, None)
-            ):
-                raise SpaceConflict("Release requires the exact owned user Space")
-            if space is not None:
-                backing = await session.get(SpaceBackingRow, space.backing_handle)
-                slot = backing.slot_id if backing is not None else None
-            now = datetime.now(UTC)
-            current.display_name = None
-            current.display_name_search = None
-            await session.execute(delete(UserPreferenceRow).where(UserPreferenceRow.user_id == account_id, UserPreferenceRow.key == FIRST_SYNTH_OFFER_ANSWERED))
-            if current.released_at is None:
-                current.released_at = now
-                if current.email_released_from is None:
-                    current.email_released_from = current.email
-                current.email = released_email_for(account_id)
-                account_acts.record(session, account_acts.DELETED, actor=account_acts.OPERATOR, account_id=account_id, identity=identity, at=now)
-                if space is not None:
-                    space.status = "deleted"
-                    SpaceRecovery._advance(session, space, PrincipalRef("human", account_id), "delete", {"retained_backups": False, "retained_binding": True, "by": "host", "cause": "seat-released"})
-            await ownership.forget(session, [row.id for row in deleted])
-            for synth in deleted:
-                if synth.home_id is None:
-                    if synth.status != "provisioning":
-                        raise SpaceConflict("Only an unfinished creation may have no Space")
-                    grants = (await session.scalars(select(AgentInstanceGrantRow).where(AgentInstanceGrantRow.instance_id == synth.id))).all()
-                    for grant in grants:
-                        await session.delete(grant)
-                    await session.flush()
-                    await session.delete(synth)
-                    continue
-                home = parents[synth.home_id]
-                if home is None or (home.mode, home.custody_kind, home.custodian_kind, home.custodian_id, home.feature_namespace, home.feature_controller, home.feature_metadata_version) != (
-                    "native",
-                    "company",
-                    None,
-                    None,
-                    None,
-                    None,
-                    None,
-                ):
-                    raise SpaceConflict("Release requires the exact Home of the synth")
-                if synth.generation >= 2**31 - 1:
-                    raise SpaceConflict("Synth generation cannot advance")
-                synth.status = "deleted"
-                synth.generation += 1
-                synth.updated_at = now
-                if home.status != "deleted":
-                    home.status = "deleted"
-                    SpaceRecovery._advance(session, home, PrincipalRef("human", account_id), "delete", {"retained_backups": False, "retained_binding": True, "by": "host", "cause": "seat-released"})
-            counts["synths"] = {
-                "deleted": len(deleted),
-                "ownerless_final": await ownership.seat_released(session, synths, account_id, now=now),
-                "sharing_removed": await ownership.remove_sharing(session, account_id),
-            }
-            await session.flush()
-            # The Gateway's next pass deletes them; nobody can read them any more.
-            counts["conversations"] = {"to_delete": await ownership.conversations_left_empty(session, account_id)}
-            await self._purge_released_search_rows(session, account_id, gone)
-            deleted_connections, cancellations = await session.run_sync(self._remove_released_connections, account_id)
-            await account_holds.forget(session, account_id)
-            claims = await account_work.begin(session, [account_id], account_work.DELETING, holder=uuid4().hex)
+            raise CommandError(str(refused)) from None
         # Cancellation cannot interfere with the account transaction or cancel
         # a credential when an unrelated release step rolls back.
-        cancelled = 0
-        if cancellations:
-            from app.connections.accounts import cancel_access
-
-            results = await asyncio.gather(*(cancel_access(item) for item in cancellations), return_exceptions=True)
-            cancelled = sum(result is True for result in results)
-        counts["connections"] = {"deleted": deleted_connections, "cancelled": cancelled}
+        counts = {**deletion.counts, "connections": {**deletion.counts["connections"], "cancelled": await deletion.cancel_connections()}}
         # A retry still reaches unfinished work cleanup after the durable release.
-        released = {"command": "release-seat", "released": account_id, **counts, "space": slot}
+        released = {"command": "release-seat", "released": account_id, **counts, "space": deletion.slot}
         try:
             refreshed = await self._users.get_user_by_id(account_id)
-            async with account_work.tended(self._users.sessions, claims):
+            async with account_work.tended(self._users.sessions, deletion.work):
                 cleanup = await self.end_sessions(identity, refreshed, end_running_work=True)
         except Exception as exc:
             logger.warning("Account %s is released; cleanup is unconfirmed (%s)", account_id, type(exc).__name__)
@@ -2263,7 +2131,14 @@ def _command_word(argv: list[str]) -> str | None:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = _ArgumentParser(prog="python -m app.gateway.auth.accounts", description="Turn one account off or on, end its sessions, limit its role, release its address, or list every account. Not a network route.")
+    parser = _ArgumentParser(
+        prog="python -m app.gateway.auth.accounts",
+        description=(
+            "Turn one account off or on, end its sessions, limit its role, release its address, delete it, or list every account. "
+            "release-seat deletes a turned-off account for good, with the person's own conversations, files and memory; it does not ask first, "
+            "and for an account that an earlier version released it deletes what was kept then. Not a network route."
+        ),
+    )
     parser.add_argument("command", choices=_commands())
     parser.add_argument("--issuer", help="the identity provider's issuer URL, as configured")
     parser.add_argument("--subject", help="the person's subject at that issuer")

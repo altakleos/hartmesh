@@ -15,6 +15,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 from pydantic_core import PydanticOmit
 from sqlalchemy import func, select
+from sqlalchemy.exc import SQLAlchemyError
 
 from app.gateway.auth import people_page
 from app.gateway.auth.mode import local_registration_open
@@ -321,6 +322,7 @@ class FeaturesResponse(BaseModel):
     ai_models_attention: bool | None = Field(default=None, exclude_if=lambda value: value is None)
     people: bool | None = Field(default=None, exclude_if=lambda value: value is None)
     password_links: PasswordLinksFeature | None = Field(default=None, exclude_if=lambda value: value is None)
+    returned_work: bool | None = Field(default=None, exclude_if=lambda value: value is None)
     customer_administration: CustomerAdministrationFeature = Field(default_factory=CustomerAdministrationFeature)
     connection_sign_in: ConnectionSignInFeature = Field(default_factory=ConnectionSignInFeature)
     file_browser: FileBrowserFeature
@@ -402,6 +404,7 @@ async def list_features(request: Request, response: Response, config: AppConfig 
         # Its routes answer an administrator's own session only.
         people=True if people_page.PEOPLE_PAGE_READY and own_session else None,
         password_links=None if news is None else PasswordLinksFeature(news=news),
+        returned_work=await _returned_work(request),
         channel_pictures=catalog.urls if catalog else {},
         voice_input=VoiceInputFeature(enabled=True, max_audio_bytes=voice.max_audio_bytes, max_duration_seconds=voice.max_duration_seconds) if voice is not None and composer_voice_allowed(request) else VoiceInputFeature(),
         shared_conversations=sharing,
@@ -468,6 +471,22 @@ async def _feature_owner(request):
         user = await get_current_user_from_request(request)
         return str(user.id) if getattr(user, "id", None) is not None else None
     return None
+
+
+async def _returned_work(request) -> bool | None:
+    """True while whoever asks has not read yet what works again since their account was turned on."""
+    from app.gateway.auth import returned_work
+    from app.gateway.auth_disabled import AUTH_SOURCE_SESSION
+    from app.gateway.deps import get_user_repo
+
+    if not people_page.PEOPLE_PAGE_READY or getattr(request.state, "auth_source", None) != AUTH_SOURCE_SESSION or (repository := get_user_repo()) is None:
+        return None
+    try:
+        async with repository.sessions() as session:
+            return True if await returned_work.read(session, str((await get_current_user_from_request(request)).id)) else None
+    except (SQLAlchemyError, OSError) as error:
+        logger.warning("What works again for an account could not be read (%s)", type(error).__name__)
+        return None
 
 
 async def _administrator(app, owner) -> bool:

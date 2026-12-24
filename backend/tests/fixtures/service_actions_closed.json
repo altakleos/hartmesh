@@ -1,0 +1,1421 @@
+{
+ "administrator": {
+  "features": {
+   "attention": 1,
+   "attention_services": [
+    "Moss CRM"
+   ],
+   "enabled": true,
+   "reason": null,
+   "verification": false
+  },
+  "list": {
+   "administrator": true,
+   "catalogue": "ready",
+   "categories": [
+    {
+     "id": "work",
+     "name": {
+      "en": "Work",
+      "zh": "工作"
+     }
+    }
+   ],
+   "reason": null,
+   "return_address": "https://app.example.test/api/connections/callback",
+   "returned": null,
+   "services": [
+    {
+     "approvals_address": null,
+     "category": "work",
+     "company": null,
+     "connection_count": 0,
+     "description": {
+      "en": "Work with Brook Wiki.",
+      "zh": "使用 Brook Wiki。"
+     },
+     "disconnect_note": {
+      "company": null,
+      "personal": {
+       "en": "Remove {product} at {vendor} too.",
+       "zh": "请同时在 {vendor} 移除 {product}。"
+      }
+     },
+     "enabled_at": null,
+     "enabled_by": null,
+     "glyph": "document",
+     "key_fields": null,
+     "limit_notes": {
+      "company": null,
+      "personal": null,
+      "shared_synth": null
+     },
+     "limited": {
+      "company": false,
+      "personal": false,
+      "shared_synth": false
+     },
+     "name": "Brook Wiki",
+     "note": null,
+     "offered": {
+      "company": "sign-in",
+      "personal": "sign-in"
+     },
+     "personal": null,
+     "picture": null,
+     "service_id": "brook-wiki",
+     "setup": {
+      "client": "provided",
+      "client_key": "brook",
+      "guide": {
+       "note": null,
+       "steps": [
+        {
+         "link": null,
+         "return_address": true,
+         "text": {
+          "en": "Open **Apps** at {vendor} and add {scopes}.",
+          "zh": "在 {vendor} 打开 **Apps**，添加 {scopes}。"
+         }
+        }
+       ]
+      },
+      "scopes": [
+       "openid",
+       "brook-wiki.use"
+      ],
+      "set_at": null,
+      "set_by": null,
+      "state": "needed",
+      "vendor": "Brook"
+     },
+     "shared": {
+      "services": [
+       "Brook Wiki"
+      ],
+      "vendor": "Brook"
+     },
+     "status": "off",
+     "unverified": false
+    },
+    {
+     "approvals_address": null,
+     "category": "work",
+     "company": {
+      "account_label": "office@fennel.example.test",
+      "agent_count": 0,
+      "can_cancel_at_service": false,
+      "connected_at": "2026-12-03T09:30:00+00:00",
+      "connected_by": "dora",
+      "last_ok_at": "2026-12-03T09:30:00+00:00",
+      "method": "sign-in",
+      "state": "connected",
+      "state_reason": null,
+      "state_since": "2026-12-03T09:30:00+00:00"
+     },
+     "connection_count": 4,
+     "description": {
+      "en": "Work with Fern Mail.",
+      "zh": "使用 Fern Mail。"
+     },
+     "disconnect_note": {
+      "company": null,
+      "personal": {
+       "en": "Remove {product} at {vendor} too.",
+       "zh": "请同时在 {vendor} 移除 {product}。"
+      }
+     },
+     "enabled_at": "2026-12-03T09:30:00+00:00",
+     "enabled_by": "dora",
+     "glyph": "mail",
+     "key_fields": null,
+     "limit_notes": {
+      "company": {
+       "en": "Reading only.",
+       "zh": "仅读取。"
+      },
+      "personal": null,
+      "shared_synth": null
+     },
+     "limited": {
+      "company": true,
+      "personal": false,
+      "shared_synth": false
+     },
+     "name": "Fern Mail",
+     "note": {
+      "en": "{product} reads mail.",
+      "zh": "{product} 读取邮件。"
+     },
+     "offered": {
+      "company": "sign-in",
+      "personal": "sign-in"
+     },
+     "personal": {
+      "account_label": "dora@fennel.example.test",
+      "agent_count": null,
+      "can_cancel_at_service": false,
+      "connected_at": "2026-12-03T09:30:00+00:00",
+      "connected_by": null,
+      "last_ok_at": "2026-12-03T09:30:00+00:00",
+      "method": "sign-in",
+      "state": "connected",
+      "state_reason": null,
+      "state_since": "2026-12-03T09:30:00+00:00"
+     },
+     "picture": null,
+     "service_id": "fern-mail",
+     "setup": {
+      "client": "provided",
+      "client_id": "fennel-app",
+      "client_key": "fennel",
+      "guide": {
+       "note": null,
+       "steps": [
+        {
+         "link": null,
+         "return_address": true,
+         "text": {
+          "en": "Open **Apps** at {vendor} and add {scopes}.",
+          "zh": "在 {vendor} 打开 **Apps**，添加 {scopes}。"
+         }
+        }
+       ]
+      },
+      "scopes": [
+       "openid",
+       "fern-mail.use"
+      ],
+      "set_at": "2026-12-03T09:30:00+00:00",
+      "set_by": "dora",
+      "state": "ready",
+      "vendor": "Fennel"
+     },
+     "shared": {
+      "services": [
+       "Fern Mail"
+      ],
+      "vendor": "Fennel"
+     },
+     "status": "on",
+     "unverified": false
+    },
+    {
+     "approvals_address": null,
+     "category": "work",
+     "company": {
+      "account_label": null,
+      "agent_count": 0,
+      "can_cancel_at_service": false,
+      "connected_at": "2026-12-03T09:30:00+00:00",
+      "connected_by": "dora",
+      "last_ok_at": "2026-12-03T09:30:00+00:00",
+      "method": "key",
+      "state": "connected",
+      "state_reason": null,
+      "state_since": "2026-12-03T09:30:00+00:00"
+     },
+     "connection_count": 1,
+     "description": {
+      "en": "Work with Hazel Pay.",
+      "zh": "使用 Hazel Pay。"
+     },
+     "disconnect_note": {
+      "company": null,
+      "personal": null
+     },
+     "enabled_at": "2026-12-03T09:30:00+00:00",
+     "enabled_by": "dora",
+     "glyph": "document",
+     "key_fields": [
+      {
+       "help": null,
+       "label": {
+        "en": "Token",
+        "zh": "令牌"
+       },
+       "name": "token",
+       "secret": true
+      }
+     ],
+     "limit_notes": {
+      "company": null,
+      "personal": null,
+      "shared_synth": null
+     },
+     "limited": {
+      "company": false,
+      "personal": false,
+      "shared_synth": false
+     },
+     "name": "Hazel Pay",
+     "note": null,
+     "offered": {
+      "company": "key",
+      "personal": null
+     },
+     "personal": null,
+     "picture": null,
+     "service_id": "hazel-pay",
+     "setup": null,
+     "shared": {
+      "services": [
+       "Hazel Pay"
+      ],
+      "vendor": "Hazel Pay"
+     },
+     "status": "on",
+     "unverified": false
+    },
+    {
+     "approvals_address": null,
+     "category": "work",
+     "company": null,
+     "connection_count": 1,
+     "description": {
+      "en": "Work with Larch Notes.",
+      "zh": "使用 Larch Notes。"
+     },
+     "disconnect_note": {
+      "company": null,
+      "personal": null
+     },
+     "enabled_at": "2026-12-03T09:30:00+00:00",
+     "enabled_by": "dora",
+     "glyph": "document",
+     "key_fields": null,
+     "limit_notes": {
+      "company": null,
+      "personal": null,
+      "shared_synth": null
+     },
+     "limited": {
+      "company": false,
+      "personal": false,
+      "shared_synth": false
+     },
+     "name": "Larch Notes",
+     "note": null,
+     "offered": {
+      "company": "sign-in",
+      "personal": "sign-in"
+     },
+     "personal": null,
+     "picture": null,
+     "service_id": "larch-notes",
+     "setup": {
+      "client": "registered",
+      "client_key": "larch",
+      "guide": null,
+      "scopes": [
+       "openid",
+       "larch-notes.use"
+      ],
+      "set_at": "2026-12-03T09:30:00+00:00",
+      "set_by": null,
+      "state": "registered",
+      "vendor": "Larch Notes"
+     },
+     "shared": {
+      "services": [
+       "Larch Notes"
+      ],
+      "vendor": "Larch Notes"
+     },
+     "status": "on",
+     "unverified": false
+    },
+    {
+     "approvals_address": null,
+     "category": "work",
+     "company": {
+      "account_label": null,
+      "agent_count": 0,
+      "can_cancel_at_service": true,
+      "connected_at": "2026-12-03T09:30:00+00:00",
+      "connected_by": "dora",
+      "last_ok_at": "2026-12-03T09:30:00+00:00",
+      "method": "sign-in",
+      "state": "needs-reconnect",
+      "state_reason": "client-replaced",
+      "state_since": "2026-12-03T09:30:00+00:00"
+     },
+     "connection_count": 2,
+     "description": {
+      "en": "Work with Moss CRM.",
+      "zh": "使用 Moss CRM。"
+     },
+     "disconnect_note": {
+      "company": null,
+      "personal": {
+       "en": "Remove {product} at {vendor} too.",
+       "zh": "请同时在 {vendor} 移除 {product}。"
+      }
+     },
+     "enabled_at": "2026-12-03T09:30:00+00:00",
+     "enabled_by": "dora",
+     "glyph": "document",
+     "key_fields": null,
+     "limit_notes": {
+      "company": null,
+      "personal": null,
+      "shared_synth": null
+     },
+     "limited": {
+      "company": false,
+      "personal": false,
+      "shared_synth": false
+     },
+     "name": "Moss CRM",
+     "note": null,
+     "offered": {
+      "company": "sign-in",
+      "personal": "sign-in"
+     },
+     "personal": null,
+     "picture": null,
+     "service_id": "moss-crm",
+     "setup": {
+      "client": "provided",
+      "client_id": "moss-app",
+      "client_key": "moss",
+      "guide": {
+       "note": null,
+       "steps": [
+        {
+         "link": null,
+         "return_address": true,
+         "text": {
+          "en": "Open **Apps** at {vendor} and add {scopes}.",
+          "zh": "在 {vendor} 打开 **Apps**，添加 {scopes}。"
+         }
+        }
+       ]
+      },
+      "scopes": [
+       "openid",
+       "moss-crm.use"
+      ],
+      "set_at": "2026-12-03T09:30:00+00:00",
+      "set_by": "dora",
+      "state": "refused",
+      "vendor": "Moss"
+     },
+     "shared": {
+      "services": [
+       "Moss CRM"
+      ],
+      "vendor": "Moss"
+     },
+     "status": "being-set-up",
+     "unverified": false
+    },
+    {
+     "approvals_address": null,
+     "category": "work",
+     "company": null,
+     "connection_count": 0,
+     "description": {
+      "en": "Work with Reed Docs.",
+      "zh": "使用 Reed Docs。"
+     },
+     "disconnect_note": {
+      "company": null,
+      "personal": {
+       "en": "Remove {product} at {vendor} too.",
+       "zh": "请同时在 {vendor} 移除 {product}。"
+      }
+     },
+     "enabled_at": "2026-12-03T09:30:00+00:00",
+     "enabled_by": "dora",
+     "glyph": "document",
+     "key_fields": null,
+     "limit_notes": {
+      "company": null,
+      "personal": null,
+      "shared_synth": null
+     },
+     "limited": {
+      "company": false,
+      "personal": false,
+      "shared_synth": false
+     },
+     "name": "Reed Docs",
+     "note": null,
+     "offered": {
+      "company": "sign-in",
+      "personal": "sign-in"
+     },
+     "personal": null,
+     "picture": null,
+     "service_id": "reed-docs",
+     "setup": {
+      "client": "provided",
+      "client_key": "reed",
+      "guide": {
+       "note": null,
+       "steps": [
+        {
+         "link": null,
+         "return_address": true,
+         "text": {
+          "en": "Open **Apps** at {vendor} and add {scopes}.",
+          "zh": "在 {vendor} 打开 **Apps**，添加 {scopes}。"
+         }
+        }
+       ]
+      },
+      "scopes": [
+       "openid",
+       "reed-docs.use"
+      ],
+      "set_at": null,
+      "set_by": null,
+      "state": "needed",
+      "vendor": "Reed"
+     },
+     "shared": {
+      "services": [
+       "Reed Docs"
+      ],
+      "vendor": "Reed"
+     },
+     "status": "being-set-up",
+     "unverified": false
+    },
+    {
+     "approvals_address": null,
+     "category": null,
+     "company": null,
+     "connection_count": 1,
+     "description": null,
+     "disconnect_note": {
+      "company": null,
+      "personal": null
+     },
+     "enabled_at": "2026-12-03T09:30:00+00:00",
+     "enabled_by": "dora",
+     "glyph": null,
+     "key_fields": null,
+     "limit_notes": {
+      "company": null,
+      "personal": null,
+      "shared_synth": null
+     },
+     "limited": {
+      "company": false,
+      "personal": false,
+      "shared_synth": false
+     },
+     "name": "birch-board",
+     "note": null,
+     "offered": {
+      "company": null,
+      "personal": null
+     },
+     "personal": null,
+     "picture": null,
+     "service_id": "birch-board",
+     "setup": null,
+     "shared": {
+      "services": [
+       "birch-board"
+      ],
+      "vendor": "birch-board"
+     },
+     "status": "no-longer-offered",
+     "unverified": false
+    },
+    {
+     "approvals_address": null,
+     "category": null,
+     "company": null,
+     "connection_count": 1,
+     "description": null,
+     "disconnect_note": {
+      "company": null,
+      "personal": null
+     },
+     "enabled_at": "2026-12-03T09:30:00+00:00",
+     "enabled_by": "dora",
+     "glyph": null,
+     "key_fields": null,
+     "limit_notes": {
+      "company": null,
+      "personal": null,
+      "shared_synth": null
+     },
+     "limited": {
+      "company": false,
+      "personal": false,
+      "shared_synth": false
+     },
+     "name": "fern-calendar",
+     "note": null,
+     "offered": {
+      "company": null,
+      "personal": null
+     },
+     "personal": null,
+     "picture": null,
+     "service_id": "fern-calendar",
+     "setup": null,
+     "shared": {
+      "services": [
+       "fern-calendar"
+      ],
+      "vendor": "fern-calendar"
+     },
+     "status": "no-longer-offered",
+     "unverified": false
+    }
+   ],
+   "sign_in": true
+  }
+ },
+ "member": {
+  "features": {
+   "attention": 0,
+   "attention_services": [],
+   "enabled": true,
+   "reason": null,
+   "verification": false
+  },
+  "list": {
+   "administrator": false,
+   "categories": [
+    {
+     "id": "work",
+     "name": {
+      "en": "Work",
+      "zh": "工作"
+     }
+    }
+   ],
+   "reason": null,
+   "return_address": null,
+   "returned": null,
+   "services": [
+    {
+     "approvals_address": null,
+     "category": "work",
+     "company": {
+      "state": "connected"
+     },
+     "description": {
+      "en": "Work with Fern Mail.",
+      "zh": "使用 Fern Mail。"
+     },
+     "disconnect_note": {
+      "company": null,
+      "personal": {
+       "en": "Remove {product} at {vendor} too.",
+       "zh": "请同时在 {vendor} 移除 {product}。"
+      }
+     },
+     "glyph": "mail",
+     "limit_notes": {
+      "company": {
+       "en": "Reading only.",
+       "zh": "仅读取。"
+      },
+      "personal": null,
+      "shared_synth": null
+     },
+     "limited": {
+      "company": true,
+      "personal": false,
+      "shared_synth": false
+     },
+     "name": "Fern Mail",
+     "note": {
+      "en": "{product} reads mail.",
+      "zh": "{product} 读取邮件。"
+     },
+     "offered": {
+      "company": "sign-in",
+      "personal": "sign-in"
+     },
+     "personal": {
+      "account_label": "ana@fennel.example.test",
+      "agent_count": null,
+      "can_cancel_at_service": false,
+      "connected_at": "2026-12-03T09:30:00+00:00",
+      "connected_by": null,
+      "last_ok_at": "2026-12-03T09:30:00+00:00",
+      "method": "sign-in",
+      "state": "connected",
+      "state_reason": null,
+      "state_since": "2026-12-03T09:30:00+00:00"
+     },
+     "picture": null,
+     "service_id": "fern-mail",
+     "shared": {
+      "services": [
+       "Fern Mail"
+      ],
+      "vendor": "Fennel"
+     },
+     "status": "on"
+    },
+    {
+     "approvals_address": null,
+     "category": "work",
+     "company": {
+      "state": "connected"
+     },
+     "description": {
+      "en": "Work with Hazel Pay.",
+      "zh": "使用 Hazel Pay。"
+     },
+     "disconnect_note": {
+      "company": null,
+      "personal": null
+     },
+     "glyph": "document",
+     "limit_notes": {
+      "company": null,
+      "personal": null,
+      "shared_synth": null
+     },
+     "limited": {
+      "company": false,
+      "personal": false,
+      "shared_synth": false
+     },
+     "name": "Hazel Pay",
+     "note": null,
+     "offered": {
+      "company": "key",
+      "personal": null
+     },
+     "personal": null,
+     "picture": null,
+     "service_id": "hazel-pay",
+     "shared": {
+      "services": [
+       "Hazel Pay"
+      ],
+      "vendor": "Hazel Pay"
+     },
+     "status": "on"
+    },
+    {
+     "approvals_address": null,
+     "category": "work",
+     "company": null,
+     "description": {
+      "en": "Work with Larch Notes.",
+      "zh": "使用 Larch Notes。"
+     },
+     "disconnect_note": {
+      "company": null,
+      "personal": null
+     },
+     "glyph": "document",
+     "limit_notes": {
+      "company": null,
+      "personal": null,
+      "shared_synth": null
+     },
+     "limited": {
+      "company": false,
+      "personal": false,
+      "shared_synth": false
+     },
+     "name": "Larch Notes",
+     "note": null,
+     "offered": {
+      "company": "sign-in",
+      "personal": "sign-in"
+     },
+     "personal": {
+      "account_label": null,
+      "agent_count": null,
+      "can_cancel_at_service": false,
+      "connected_at": "2026-12-03T09:30:00+00:00",
+      "connected_by": null,
+      "last_ok_at": "2026-12-03T09:30:00+00:00",
+      "method": "sign-in",
+      "state": "connected",
+      "state_reason": null,
+      "state_since": "2026-12-03T09:30:00+00:00"
+     },
+     "picture": null,
+     "service_id": "larch-notes",
+     "shared": {
+      "services": [
+       "Larch Notes"
+      ],
+      "vendor": "Larch Notes"
+     },
+     "status": "on"
+    },
+    {
+     "approvals_address": null,
+     "category": "work",
+     "company": {
+      "state": "needs-reconnect"
+     },
+     "description": {
+      "en": "Work with Moss CRM.",
+      "zh": "使用 Moss CRM。"
+     },
+     "disconnect_note": {
+      "company": null,
+      "personal": {
+       "en": "Remove {product} at {vendor} too.",
+       "zh": "请同时在 {vendor} 移除 {product}。"
+      }
+     },
+     "glyph": "document",
+     "limit_notes": {
+      "company": null,
+      "personal": null,
+      "shared_synth": null
+     },
+     "limited": {
+      "company": false,
+      "personal": false,
+      "shared_synth": false
+     },
+     "name": "Moss CRM",
+     "note": null,
+     "offered": {
+      "company": "sign-in",
+      "personal": "sign-in"
+     },
+     "personal": {
+      "account_label": null,
+      "agent_count": null,
+      "can_cancel_at_service": true,
+      "connected_at": "2026-12-03T09:30:00+00:00",
+      "connected_by": null,
+      "last_ok_at": "2026-12-03T09:30:00+00:00",
+      "method": "sign-in",
+      "state": "needs-reconnect",
+      "state_reason": "renewal-refused",
+      "state_since": "2026-12-03T09:30:00+00:00"
+     },
+     "picture": null,
+     "service_id": "moss-crm",
+     "shared": {
+      "services": [
+       "Moss CRM"
+      ],
+      "vendor": "Moss"
+     },
+     "status": "being-set-up"
+    },
+    {
+     "approvals_address": null,
+     "category": null,
+     "company": null,
+     "description": null,
+     "disconnect_note": {
+      "company": null,
+      "personal": null
+     },
+     "glyph": null,
+     "limit_notes": {
+      "company": null,
+      "personal": null,
+      "shared_synth": null
+     },
+     "limited": {
+      "company": false,
+      "personal": false,
+      "shared_synth": false
+     },
+     "name": "birch-board",
+     "note": null,
+     "offered": {
+      "company": null,
+      "personal": null
+     },
+     "personal": {
+      "account_label": null,
+      "agent_count": null,
+      "can_cancel_at_service": false,
+      "connected_at": "2026-12-03T09:30:00+00:00",
+      "connected_by": null,
+      "last_ok_at": "2026-12-03T09:30:00+00:00",
+      "method": "sign-in",
+      "state": "no-longer-offered",
+      "state_reason": null,
+      "state_since": "2026-12-03T09:30:00+00:00"
+     },
+     "picture": null,
+     "service_id": "birch-board",
+     "shared": {
+      "services": [
+       "birch-board"
+      ],
+      "vendor": "birch-board"
+     },
+     "status": "no-longer-offered"
+    },
+    {
+     "approvals_address": null,
+     "category": null,
+     "company": null,
+     "description": null,
+     "disconnect_note": {
+      "company": null,
+      "personal": null
+     },
+     "glyph": null,
+     "limit_notes": {
+      "company": null,
+      "personal": null,
+      "shared_synth": null
+     },
+     "limited": {
+      "company": false,
+      "personal": false,
+      "shared_synth": false
+     },
+     "name": "fern-calendar",
+     "note": null,
+     "offered": {
+      "company": null,
+      "personal": null
+     },
+     "personal": {
+      "account_label": null,
+      "agent_count": null,
+      "can_cancel_at_service": false,
+      "connected_at": "2026-12-03T09:30:00+00:00",
+      "connected_by": null,
+      "last_ok_at": "2026-12-03T09:30:00+00:00",
+      "method": "sign-in",
+      "state": "no-longer-offered",
+      "state_reason": null,
+      "state_since": "2026-12-03T09:30:00+00:00"
+     },
+     "picture": null,
+     "service_id": "fern-calendar",
+     "shared": {
+      "services": [
+       "fern-calendar"
+      ],
+      "vendor": "fern-calendar"
+     },
+     "status": "no-longer-offered"
+    }
+   ],
+   "sign_in": true
+  }
+ },
+ "operator": {
+  "cn clear-client fennel": {
+   "client_key": "fennel",
+   "command": "clear-client",
+   "connections": 0,
+   "note": "cleared",
+   "returncode": 0,
+   "services": [
+    "fern-mail"
+   ],
+   "verdict": "cleared"
+  },
+  "cn clear-client reed": {
+   "client_key": "reed",
+   "command": "clear-client",
+   "connections": 0,
+   "note": "already clear",
+   "returncode": 0,
+   "services": [
+    "reed-docs"
+   ],
+   "verdict": "already_clear"
+  },
+  "cn disable fern-mail": {
+   "command": "disable",
+   "connections": 4,
+   "note": "disabled",
+   "returncode": 0,
+   "service_id": "fern-mail",
+   "setup": "ready",
+   "verdict": "disabled"
+  },
+  "cn enable alder-forms": {
+   "command": "enable",
+   "error": "unverified: alder-forms has no tested day in this installation's list of services and is not offered",
+   "note": "refused; nothing was changed",
+   "returncode": 1
+  },
+  "cn enable fern-calendar": {
+   "command": "enable",
+   "error": "no-longer-offered: fern-calendar is not in this installation's list of services; its connections are kept and not used",
+   "note": "refused; nothing was changed",
+   "returncode": 1
+  },
+  "cn pack": {
+   "command": "pack",
+   "note": "product pack at <pack>: connections.json format 1, revision as-before, sha256 <digest>; 8 services: 6 offered, 1 awaiting test, 1 left out; 5 guides; 0 pictures; 2 problems",
+   "pack": {
+    "awaiting": [
+     "alder-forms"
+    ],
+    "channels": {
+     "awaiting": [],
+     "guides": [],
+     "lost": [],
+     "offered": [],
+     "pictures": 0,
+     "problems": [],
+     "state": "none",
+     "verdict": "clean"
+    },
+    "digest": "<digest>",
+    "identity_lines": [
+     "identity: absent"
+    ],
+    "left_out": [
+     {
+      "field": "entry",
+      "file": "connections/services/fern-calendar.json"
+     }
+    ],
+    "moved": [],
+    "name_taken": [],
+    "offered": [
+     {
+      "id": "brook-wiki",
+      "verified": "2026-11-20"
+     },
+     {
+      "id": "fern-mail",
+      "verified": "2026-11-20"
+     },
+     {
+      "id": "hazel-pay",
+      "verified": "2026-11-20"
+     },
+     {
+      "id": "larch-notes",
+      "verified": "2026-11-20"
+     },
+     {
+      "id": "moss-crm",
+      "verified": "2026-11-20"
+     },
+     {
+      "id": "reed-docs",
+      "verified": "2026-11-20"
+     }
+    ],
+    "orphans": [
+     {
+      "client": false,
+      "connections": {
+       "company": 0,
+       "personal": 1
+      },
+      "enabled": true,
+      "service_id": "birch-board"
+     },
+     {
+      "client": false,
+      "connections": {
+       "company": 0,
+       "personal": 1
+      },
+      "enabled": false,
+      "service_id": "fern-calendar"
+     }
+    ],
+    "pictures": {
+     "problems": [],
+     "usable": 0
+    },
+    "problems": [
+     "product pack: connections/services/fern-calendar.json: a field this release does not know; service left out (the pack may be written for a newer release)",
+     "product pack: connections/services/reed-docs.json: display: 1 field this release does not know was ignored"
+    ],
+    "revision": "as-before",
+    "source": "<pack>",
+    "state": "ready",
+    "themes": {
+     "default": null,
+     "digest": null,
+     "left_out": [],
+     "not_offered": [],
+     "offered": 0,
+     "problems": [],
+     "state": "none",
+     "verdict": "clean"
+    },
+    "verdict": "attention"
+   },
+   "returncode": 0
+  },
+  "cn services": {
+   "command": "services",
+   "note": "9 services",
+   "pack": {
+    "digest": "<digest>",
+    "revision": "as-before",
+    "source": "<pack>",
+    "state": "ready"
+   },
+   "returncode": 0,
+   "services": [
+    {
+     "client": "provided",
+     "client_key": "alder",
+     "connections": {
+      "company": 0,
+      "needs_reconnect": 0,
+      "personal": 0
+     },
+     "enabled": false,
+     "enabled_at": null,
+     "enabled_by": null,
+     "in_catalogue": true,
+     "kinds": {
+      "company": "sign-in",
+      "personal": "sign-in"
+     },
+     "name": "Alder Forms",
+     "name_taken_by": null,
+     "service_id": "alder-forms",
+     "set_at": null,
+     "set_by": null,
+     "setup": "needed",
+     "status": "unverified"
+    },
+    {
+     "client": null,
+     "client_key": null,
+     "connections": {
+      "company": 0,
+      "needs_reconnect": 0,
+      "personal": 1
+     },
+     "enabled": true,
+     "enabled_at": "2026-12-03T09:30:00+00:00",
+     "enabled_by": "dora",
+     "in_catalogue": false,
+     "kinds": {
+      "company": null,
+      "personal": null
+     },
+     "name": "birch-board",
+     "name_taken_by": null,
+     "service_id": "birch-board",
+     "set_at": null,
+     "set_by": null,
+     "setup": null,
+     "status": "no-longer-offered"
+    },
+    {
+     "client": "provided",
+     "client_key": "brook",
+     "connections": {
+      "company": 0,
+      "needs_reconnect": 0,
+      "personal": 0
+     },
+     "enabled": false,
+     "enabled_at": null,
+     "enabled_by": null,
+     "in_catalogue": true,
+     "kinds": {
+      "company": "sign-in",
+      "personal": "sign-in"
+     },
+     "name": "Brook Wiki",
+     "name_taken_by": null,
+     "service_id": "brook-wiki",
+     "set_at": null,
+     "set_by": null,
+     "setup": "needed",
+     "status": "off"
+    },
+    {
+     "client": null,
+     "client_key": null,
+     "connections": {
+      "company": 0,
+      "needs_reconnect": 0,
+      "personal": 1
+     },
+     "enabled": false,
+     "enabled_at": "2026-12-03T09:30:00+00:00",
+     "enabled_by": "dora",
+     "in_catalogue": false,
+     "kinds": {
+      "company": null,
+      "personal": null
+     },
+     "name": "fern-calendar",
+     "name_taken_by": null,
+     "service_id": "fern-calendar",
+     "set_at": null,
+     "set_by": null,
+     "setup": null,
+     "status": "no-longer-offered"
+    },
+    {
+     "client": "provided",
+     "client_key": "fennel",
+     "connections": {
+      "company": 1,
+      "needs_reconnect": 1,
+      "personal": 3
+     },
+     "enabled": true,
+     "enabled_at": "2026-12-03T09:30:00+00:00",
+     "enabled_by": "dora",
+     "in_catalogue": true,
+     "kinds": {
+      "company": "sign-in",
+      "personal": "sign-in"
+     },
+     "name": "Fern Mail",
+     "name_taken_by": null,
+     "service_id": "fern-mail",
+     "set_at": "2026-12-03T09:30:00+00:00",
+     "set_by": "dora",
+     "setup": "ready",
+     "status": "on"
+    },
+    {
+     "client": null,
+     "client_key": "hazel",
+     "connections": {
+      "company": 1,
+      "needs_reconnect": 0,
+      "personal": 0
+     },
+     "enabled": true,
+     "enabled_at": "2026-12-03T09:30:00+00:00",
+     "enabled_by": "dora",
+     "in_catalogue": true,
+     "kinds": {
+      "company": "key",
+      "personal": null
+     },
+     "name": "Hazel Pay",
+     "name_taken_by": null,
+     "service_id": "hazel-pay",
+     "set_at": null,
+     "set_by": null,
+     "setup": null,
+     "status": "on"
+    },
+    {
+     "client": "registered",
+     "client_key": "larch",
+     "connections": {
+      "company": 0,
+      "needs_reconnect": 0,
+      "personal": 1
+     },
+     "enabled": true,
+     "enabled_at": "2026-12-03T09:30:00+00:00",
+     "enabled_by": "dora",
+     "in_catalogue": true,
+     "kinds": {
+      "company": "sign-in",
+      "personal": "sign-in"
+     },
+     "name": "Larch Notes",
+     "name_taken_by": null,
+     "service_id": "larch-notes",
+     "set_at": "2026-12-03T09:30:00+00:00",
+     "set_by": "dora",
+     "setup": "registered",
+     "status": "on"
+    },
+    {
+     "client": "provided",
+     "client_key": "moss",
+     "connections": {
+      "company": 1,
+      "needs_reconnect": 2,
+      "personal": 1
+     },
+     "enabled": true,
+     "enabled_at": "2026-12-03T09:30:00+00:00",
+     "enabled_by": "dora",
+     "in_catalogue": true,
+     "kinds": {
+      "company": "sign-in",
+      "personal": "sign-in"
+     },
+     "name": "Moss CRM",
+     "name_taken_by": null,
+     "service_id": "moss-crm",
+     "set_at": "2026-12-03T09:30:00+00:00",
+     "set_by": "dora",
+     "setup": "refused",
+     "status": "being-set-up"
+    },
+    {
+     "client": "provided",
+     "client_key": "reed",
+     "connections": {
+      "company": 0,
+      "needs_reconnect": 0,
+      "personal": 0
+     },
+     "enabled": true,
+     "enabled_at": "2026-12-03T09:30:00+00:00",
+     "enabled_by": "dora",
+     "in_catalogue": true,
+     "kinds": {
+      "company": "sign-in",
+      "personal": "sign-in"
+     },
+     "name": "Reed Docs",
+     "name_taken_by": null,
+     "service_id": "reed-docs",
+     "set_at": null,
+     "set_by": null,
+     "setup": "needed",
+     "status": "being-set-up"
+    }
+   ]
+  },
+  "cn set-client fennel --client-id second-app": {
+   "client_id": "second-app",
+   "client_key": "fennel",
+   "command": "set-client",
+   "connections": 4,
+   "note": "replaced",
+   "returncode": 0,
+   "services": [
+    "fern-mail"
+   ],
+   "verdict": "replaced"
+  },
+  "cn status": {
+   "attention": [
+    {
+     "connection": "birch-board-ana",
+     "last_error_at": null,
+     "last_ok_at": "2026-12-03T09:30:00+00:00",
+     "owner": "ana",
+     "scope": "personal",
+     "service_id": "birch-board",
+     "service_state": "no-longer-offered",
+     "state": "connected",
+     "state_reason": null,
+     "state_since": "2026-12-03T09:30:00+00:00"
+    },
+    {
+     "connection": "fern-calendar-ana",
+     "last_error_at": null,
+     "last_ok_at": "2026-12-03T09:30:00+00:00",
+     "owner": "ana",
+     "scope": "personal",
+     "service_id": "fern-calendar",
+     "service_state": "no-longer-offered",
+     "state": "connected",
+     "state_reason": null,
+     "state_since": "2026-12-03T09:30:00+00:00"
+    },
+    {
+     "connection": "fern-mail-ben",
+     "last_error_at": null,
+     "last_ok_at": "2026-12-03T09:30:00+00:00",
+     "owner": "ben",
+     "scope": "personal",
+     "service_id": "fern-mail",
+     "service_state": "on",
+     "state": "needs-reconnect",
+     "state_reason": "token-refused",
+     "state_since": "2026-12-03T09:30:00+00:00"
+    },
+    {
+     "connection": "moss-crm-ana",
+     "last_error_at": null,
+     "last_ok_at": "2026-12-03T09:30:00+00:00",
+     "owner": "ana",
+     "scope": "personal",
+     "service_id": "moss-crm",
+     "service_state": "on",
+     "state": "needs-reconnect",
+     "state_reason": "renewal-refused",
+     "state_since": "2026-12-03T09:30:00+00:00"
+    },
+    {
+     "connection": "moss-crm-company",
+     "last_error_at": null,
+     "last_ok_at": "2026-12-03T09:30:00+00:00",
+     "owner": null,
+     "scope": "company",
+     "service_id": "moss-crm",
+     "service_state": "on",
+     "state": "needs-reconnect",
+     "state_reason": "client-replaced",
+     "state_since": "2026-12-03T09:30:00+00:00"
+    }
+   ],
+   "by_state": {
+    "connected": 5,
+    "needs_reconnect": 3,
+    "no_longer_offered": 2,
+    "switched_off": 0
+   },
+   "command": "status",
+   "connections": {
+    "company": 3,
+    "personal": 7
+   },
+   "note": "connections on: 10 connections, 3 need reconnecting; sign-in ready",
+   "pack": {
+    "digest": "<digest>",
+    "revision": "as-before",
+    "source": "<pack>",
+    "state": "ready"
+   },
+   "reason": null,
+   "return_address": "https://app.example.test/api/connections/callback",
+   "returncode": 0,
+   "secret": "set",
+   "services": {
+    "being_set_up": 2,
+    "off": 2,
+    "on": 5,
+    "refused": 1,
+    "unreadable": 0
+   },
+   "sign_in": "ready",
+   "values": {
+    "current": 21,
+    "previous": 0,
+    "unreadable": 0
+   }
+  },
+  "pack report": [
+   "identity: absent",
+   "product pack at <pack>: connections.json format 1, revision as-before, sha256 <digest>; 8 services: 6 offered, 1 awaiting test, 1 left out; 5 guides; 0 pictures; 2 problems",
+   "product pack: connections/services/fern-calendar.json: a field this release does not know; service left out (the pack may be written for a newer release)",
+   "product pack: connections/services/reed-docs.json: display: 1 field this release does not know was ignored",
+   "chat apps: none, 0 offered, 0 pictures",
+   "product pack themes at <pack>: none (no folder themes)",
+   "awaiting test: alder-forms",
+   "offered: brook-wiki: 2026-11-20",
+   "offered: fern-mail: 2026-11-20",
+   "offered: hazel-pay: 2026-11-20",
+   "offered: larch-notes: 2026-11-20",
+   "offered: moss-crm: 2026-11-20",
+   "offered: reed-docs: 2026-11-20",
+   "left out: connections/services/fern-calendar.json"
+  ]
+ },
+ "start lines": [
+  "INFO: connections: chat apps: none, 0 offered, 0 pictures",
+  "INFO: connections: product pack at <pack>: connections.json format 1, revision as-before, sha256 <digest>; 8 services: 6 offered, 1 awaiting test, 1 left out; 5 guides; 0 pictures; 2 problems",
+  "WARNING: connections: product pack: connections/services/fern-calendar.json: a field this release does not know; service left out (the pack may be written for a newer release)",
+  "WARNING: connections: product pack: connections/services/reed-docs.json: display: 1 field this release does not know was ignored",
+  "INFO: connections: product pack themes at <pack>: none (no folder themes)",
+  "INFO: connections: not offered until tested: alder-forms",
+  "WARNING: connections: 2 connections, 2 switches and 0 clients are kept for services the pack does not hold (birch-board, fern-calendar); nothing uses them until it does",
+  "INFO: connections: on, return address https://app.example.test/api/connections/callback; 5 services on, 2 being set up; 10 connections, 3 need reconnecting"
+ ]
+}

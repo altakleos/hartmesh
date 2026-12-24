@@ -149,6 +149,7 @@ class HereEnds:
 
 def account_work_of(app: Any) -> AccountWork | None:
     """The loop of this Gateway; None without a database and its stores, where no account is ever off."""
+    from app.gateway.account_data.removal import Removal
     from app.gateway.auth.repositories.sqlite import SQLiteUserRepository
     from deerflow.persistence.channel_connections import ChannelConnectionRepository
     from deerflow.persistence.engine import get_session_factory
@@ -168,4 +169,4 @@ def account_work_of(app: Any) -> AccountWork | None:
         sandboxes=lambda start: get_baseline_sandbox_provider() if start else get_initialized_sandbox_provider(),
     )
     here = HereEnds(reach, exports=lambda: getattr(state, "account_export", None), synths=lambda: getattr(getattr(state, "resident_runtime", None), "registry", None))
-    return AccountWork(reach, here=here)
+    return AccountWork(reach, here=here, removal=Removal(app, sf))

@@ -2799,6 +2799,8 @@ export interface Translations {
   ownLinks: {
     title: string;
     cannot: string;
+    /** To whoever signs in with a company account. */
+    company: string;
     about: string;
     none: string;
     notLoaded: string;
