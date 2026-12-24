@@ -37,6 +37,7 @@ from deerflow.config.auth_config import LOCAL_ACCOUNT_ISSUER
 from deerflow.persistence.clock import db_now
 from deerflow.persistence.user.access import AccountWorkRow, DisabledIdentityRow, disabled_at, issuer_key, local_account
 from deerflow.persistence.user.model import UserRow
+from deerflow.utils.task_end import wait_and_tell
 
 if TYPE_CHECKING:
     from app.gateway.account_data.removal import Removal
@@ -474,7 +475,7 @@ class AccountWork:
         tasks = [task for task in (self._loop, *self._working.values(), *self._asking.values()) if task is not None]
         for task in tasks:
             task.cancel()
-        await asyncio.gather(*tasks, return_exceptions=True)
+        await wait_and_tell(tasks)
         if self._here is not None:
             await self._here.stop()
         self._loop = None

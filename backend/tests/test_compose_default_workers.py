@@ -22,6 +22,8 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 COMPOSE_PATH = REPO_ROOT / "docker" / "docker-compose.yaml"
 DEV_COMPOSE_PATH = REPO_ROOT / "docker" / "docker-compose-dev.yaml"
 DEV_ENTRYPOINT_PATH = REPO_ROOT / "docker" / "dev-entrypoint.sh"
+PROFILE_COMPOSE_PATH = REPO_ROOT / "deploy" / "compose" / "compose.yaml"
+PROFILE_LAUNCHER_PATH = REPO_ROOT / "deploy" / "compose" / "gateway" / "run.sh"
 GATEWAY_APP_PATH = REPO_ROOT / "backend" / "app" / "gateway" / "app.py"
 
 
@@ -79,6 +81,14 @@ def test_dev_gateway_bounds_uvicorn_graceful_shutdown_and_covers_it():
     bound = _graceful_shutdown_bound(DEV_ENTRYPOINT_PATH.read_text(encoding="utf-8"))
     assert bound <= 30
     assert _stop_grace_seconds(DEV_COMPOSE_PATH) >= bound + lifespan_shutdown_seconds()
+
+
+def test_profile_gateway_ends_by_itself_before_docker_kills_it():
+    """One open page or half-sent request used to take the profile's whole grace period, so no run was drained and no memory saved."""
+    [launch] = [line for line in PROFILE_LAUNCHER_PATH.read_text(encoding="utf-8").splitlines() if "uvicorn app.gateway.app:app" in line]
+    bound, grace = _graceful_shutdown_bound(launch), _stop_grace_seconds(PROFILE_COMPOSE_PATH)
+    assert (bound, grace) == (10, 90)
+    assert grace >= bound + lifespan_shutdown_seconds()
 
 
 def test_shutdown_budget_models_every_bounded_lifespan_hook():

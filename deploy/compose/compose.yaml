@@ -305,8 +305,10 @@ services:
     # are the only other bounded processes on the guest.
     pids_limit: 2048
     cpus: 2
-    # Covers every configured graceful-shutdown phase plus the memory flush.
-    stop_grace_period: 60s
+    # 10 s for open connections (gateway/run.sh) plus 79 s for the Gateway's
+    # own steps that have a limit, memory flush included; the rest is slack
+    # (README: "Stopping the Gateway").
+    stop_grace_period: 90s
     networks: [app]
     restart: unless-stopped
 

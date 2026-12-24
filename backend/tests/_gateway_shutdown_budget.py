@@ -1,6 +1,6 @@
 """Shutdown work every deployment's stop grace period must cover.
 
-The chart's ``terminationGracePeriodSeconds`` and both compose files'
+The chart's ``terminationGracePeriodSeconds`` and every compose file's
 ``stop_grace_period`` must outlast the Gateway's lifespan shutdown. Besides the
 memory queue flush, ``app.gateway.app.lifespan`` runs several *sequential*,
 individually bounded hooks around it, and ``langgraph_runtime`` drains in-flight
@@ -13,6 +13,7 @@ from __future__ import annotations
 
 from app.gateway.deps import _RUN_DRAIN_TIMEOUT_SECONDS
 from deerflow.config.memory_config import MemoryConfig
+from deerflow.utils.task_end import END_SECONDS
 
 #: Teardown steps in ``app.gateway.app.lifespan`` that each wait up to
 #: ``_SHUTDOWN_HOOK_TIMEOUT_SECONDS`` before proceeding. They run one after
@@ -62,14 +63,17 @@ def memory_flush_seconds() -> float:
     return float(MemoryConfig.model_fields["shutdown_flush_timeout_seconds"].default)
 
 
-def lifespan_shutdown_seconds() -> float:
-    """Worst-case lifespan shutdown: every bounded hook + retrieval-warm wait + run drain + memory flush.
+def end_tasks_seconds() -> float:
+    """Bound on the one call that ends what runs as long as the Gateway."""
+    return float(END_SECONDS)
 
-    Unbounded steps (OIDC close, MCP task-service stop, backend close) are
+
+def lifespan_shutdown_seconds() -> float:
+    """Worst-case lifespan shutdown: long-running tasks + every bounded hook + retrieval-warm wait + run drain + memory flush.
+
+    Unbounded steps (account work, OIDC close, MCP task-service stop, backend close) are
     expected to be quick and are not modeled; deployments keep slack on top of
     this figure for them. Sandbox provider shutdown is unbounded too and is not
     quick: it runs one backend destroy per tracked sandbox after the run drain.
-    ``end_tasks`` gives up after 5 seconds at each of its four places. It needs
-    half a second where a cancellation was lost, and none otherwise.
     """
-    return bounded_hooks_seconds() + retrieval_warm_wait_seconds() + run_drain_seconds() + memory_flush_seconds()
+    return end_tasks_seconds() + bounded_hooks_seconds() + retrieval_warm_wait_seconds() + run_drain_seconds() + memory_flush_seconds()

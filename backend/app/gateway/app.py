@@ -989,7 +989,7 @@ async def _gateway_lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     from app.gateway.mcp_oauth_tokens import mcp_oauth_token_persistence
     from app.gateway.personal_mcp_access import personal_mcp_authority
     from app.gateway.pool_runtime import managed_pool_runtime
-    from app.gateway.run_input_cleanup import queued_upload_cleanup_lifetime
+    from app.gateway.run_input_cleanup import begin_queued_upload_cleanup
     from app.gateway.storage_spaces import storage_spaces_lifecycle
 
     async with (
@@ -1254,17 +1254,21 @@ async def _gateway_lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
             if app.state.account_work is not None:
                 await app.state.account_work.start()
 
+            from app.gateway.routers import company_model_keys
+
+            upload_cleanup = begin_queued_upload_cleanup(app)
             try:
-                async with queued_upload_cleanup_lifetime(app):
+                try:
                     yield
+                finally:
+                    # All in one call, as its time limit is part of the stop grace period. What a
+                    # company key's tests have not saved by now is not saved.
+                    await end_tasks([upload_cleanup, app.state.left_sessions_task, *company_model_keys.running(), *connection_service.tasks])
+                    connection_service.tasks.clear()
             finally:
-                # First: it reaches the stores and services that stop after it.
+                # Next: it reaches the stores and services that stop after it.
                 if app.state.account_work is not None:
                     await app.state.account_work.stop()
-                # Before the database closes: a company key's tests not yet saved are not saved.
-                from app.gateway.routers import company_model_keys
-
-                await company_model_keys.stop()
                 if app.state.account_export is not None:
                     await app.state.account_export.close()
 
@@ -1296,8 +1300,6 @@ async def _gateway_lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         set_mcp_task_config_snapshot(None)
 
         await _shutdown_subagent_batch_service(app)
-
-        await end_tasks([getattr(app.state, "left_sessions_task", None)])
 
         # Browser sessions have their own bounded teardown. MCP sessions close
         # after the runtime drains runs, since those runs may still call tools.

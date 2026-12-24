@@ -7352,11 +7352,57 @@ Gateway's trust are the same interpolation, one line moves both back together.
 `hartmesh_app`: `hartmesh_sandbox` is unlabelled and survives, along with
 anything attached to it (verified with a stand-in container across a `down`).
 What does depend on the sandboxes is the Gateway's own shutdown: it releases
-them during its 60 s `stop_grace_period`, which `down` honours. A `down -t 0`,
-or a guest that loses power mid-move, leaves sandbox containers and per-sandbox
+them during its 90 s `stop_grace_period`, which `down` honours (§ "Stopping
+the Gateway"). A `down -t 0`, or a guest that loses power mid-move, leaves sandbox containers and per-sandbox
 networks with no owner; remove those by name afterwards
 (`deer-flow-sandbox-*`, `deer-flow-netproxy-*`) rather than with a prune. Do
 the move when the tenant is idle: any turn in flight dies with the stack.
+
+## Stopping the Gateway
+
+`stop`, `restart`, `down` and an `up` that replaces the container all end the
+Gateway the same way. It takes no new connections and gives the open ones 10 s
+(`--timeout-graceful-shutdown` in `gateway/run.sh`): an answer still streaming
+is cut off then. After that it saves the memory it has not written yet, ends
+the runs still in flight and removes its sandboxes, in this order. The steps
+with a limit of their own add up to 79 s, so `compose.yaml` gives the Gateway
+90 s before Docker kills it. Most stops take far less. With `-t`, give at least 90; `hm stop -t 120
+gateway` is fine. A few steps have no limit of their own, removing sandboxes
+among them.
+
+Releases up to `2.2.0+hartmesh.137` waited for open connections without a
+limit and had 60 s in all. One open page could use that up, and the Gateway was
+then killed with its runs unfinished and its latest memory unsaved.
+
+**If you keep your own copy of `compose.yaml`**, or an override that sets the
+Gateway's `stop_grace_period`, set it to `90s` there. `gateway/run.sh` comes
+from this directory; a copy of that file needs the new option too. The two
+belong together: the option alone leaves too little time for a slow shutdown,
+the longer time alone still waits for the open page. Any tool around Compose
+that gives up on a stop sooner needs more than 90 s as well.
+
+Docker keeps the time a container was created with. The first stop of a Gateway
+that an earlier release started therefore still follows the old behaviour, even
+from the new directory. Do that upgrade while nobody is working, and use
+`down`, which ends nginx and with it the browsers' connections first.
+
+**Before you reboot or shut down the VM, run `hm down`**, and start the stack
+with the usual `up -d` afterwards: `down` removes the containers, so they do not
+come back by themselves. Without it, Docker stops every container at the same
+time. PostgreSQL can then be gone before the Gateway has recorded how its runs
+ended, and they stay unfinished until the next start settles them. systemd also
+gives Docker itself only 90 s by default, too little for a slow Gateway stop.
+For reboots nobody prepares, raise that limit with `systemctl edit
+docker.service`:
+
+```ini
+[Service]
+TimeoutStopSec=150
+```
+
+`systemctl show docker -p TimeoutStopUSec` prints the value in force. The longer
+limit does not change that PostgreSQL stops at the same time; only `down` keeps
+the order.
 
 ## Applying a `.env` re-render
 

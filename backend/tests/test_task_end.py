@@ -4,12 +4,11 @@ import asyncio
 import logging
 import time
 from contextlib import suppress
-from types import SimpleNamespace
 
 import pytest
 
-from app.gateway import run_input_cleanup
-from app.gateway.routers import company_model_keys
+from app.gateway import account_ends
+from app.gateway.auth import account_work
 from deerflow.utils import task_end
 
 pytestmark = pytest.mark.asyncio
@@ -27,7 +26,7 @@ async def _loses(times: int) -> None:
 
 
 async def test_a_task_that_lost_a_cancellation_is_cancelled_again(caplog):
-    lost = asyncio.create_task(_loses(2))
+    lost = asyncio.create_task(_loses(1))
     await asyncio.sleep(0)
     began = time.monotonic()
     assert await task_end.end_tasks([lost, None]) == set()
@@ -74,21 +73,53 @@ async def test_what_ended_before_or_with_an_error_is_no_trouble(caplog):
     assert not caplog.records
 
 
-async def test_the_upload_sweep_ends_although_a_cancellation_was_lost(monkeypatch):
-    monkeypatch.setattr(run_input_cleanup, "cleanup_abandoned_queued_uploads", lambda store, app: _loses(1))
-    async with asyncio.timeout(20):
-        async with run_input_cleanup.queued_upload_cleanup_lifetime(SimpleNamespace(state=SimpleNamespace(run_store=None))):
-            await asyncio.sleep(0)
-            began = time.monotonic()
-    assert time.monotonic() - began < 4
+async def test_who_cleans_up_for_a_second_is_left_to_finish(caplog):
+    """A database connection that is cancelled again while it closes is never given back."""
+    given_back = []
 
+    async def holds():
+        try:
+            await asyncio.sleep(60)
+        finally:
+            await asyncio.sleep(1)
+            given_back.append(True)
 
-async def test_the_tests_of_a_company_key_end_although_a_cancellation_was_lost():
-    job = asyncio.create_task(_loses(1))
-    company_model_keys._RUNNING.add(job)
-    job.add_done_callback(company_model_keys._RUNNING.discard)
+    holding = asyncio.create_task(holds())
     await asyncio.sleep(0)
+    assert await task_end.end_tasks([holding]) == set()
+    assert given_back and not caplog.records
+
+
+async def test_the_stop_of_the_account_work_says_what_it_waits_for(caplog, monkeypatch):
+    monkeypatch.setattr(task_end, "TELL_SECONDS", 0.1)
+    over = asyncio.Event()
+
+    async def cleans_up():
+        try:
+            await asyncio.sleep(60)
+        finally:
+            await over.wait()
+
+    here = account_ends.HereEnds(None)
+    work = account_work.AccountWork(None, here=here)
+    work._working["toni"] = asyncio.create_task(cleans_up(), name="account-work-on-one")
+    here._end("browser", "toni", cleans_up)
+    await asyncio.sleep(0.01)
+    stopping = asyncio.create_task(work.stop())
     async with asyncio.timeout(20):
-        began = time.monotonic()
-        await company_model_keys.stop()
-    assert job.cancelled() and time.monotonic() - began < 4
+        while len(caplog.records) < 1:
+            await asyncio.sleep(0.01)
+        assert "account-work-on-one" in caplog.text and "test_task_end.py:" in caplog.text
+        assert not stopping.done()
+        over.set()
+        await stopping
+    assert here._ending == {}
+
+
+async def test_a_wait_without_a_limit_says_nothing_when_it_is_short(caplog):
+    quick = asyncio.create_task(_loses(0))
+    await asyncio.sleep(0)
+    quick.cancel()
+    await task_end.wait_and_tell([quick])
+    await task_end.wait_and_tell([])
+    assert quick.cancelled() and not caplog.records

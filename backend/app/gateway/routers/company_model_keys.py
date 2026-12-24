@@ -22,7 +22,6 @@ from deerflow.config.app_config import get_app_config
 from deerflow.config.model_provider_catalog import ProviderCatalog, canonical, load_providers, logo_of
 from deerflow.persistence.engine import get_session_factory
 from deerflow.utils.file_io import await_drained
-from deerflow.utils.task_end import end_tasks
 
 logger = logging.getLogger(__name__)
 
@@ -289,7 +288,7 @@ def _lines(work):
     *work* gets the function each model's line goes to and returns the last
     line. The job outlives the HTTP connection so a disconnect cannot
     interrupt testing or saving. Gateway shutdown
-    cancels it (``stop``), and nothing is saved.
+    cancels it (``running``), and nothing is saved.
     """
     queue = asyncio.Queue()
     job = asyncio.create_task(_finish(work, queue.put_nowait))
@@ -329,9 +328,9 @@ async def _stored(answer, store):
     return {**answer, "code": code, "message": ERRORS[code]}
 
 
-async def stop():
-    """Cancel the tests and saves under way, as the Gateway stops: what has not been saved is not."""
-    await end_tasks(_RUNNING)
+def running():
+    """The tests and saves under way, for the Gateway to cancel as it stops: what has not been saved is not."""
+    return tuple(_RUNNING)
 
 
 @router.get("")

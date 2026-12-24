@@ -6,19 +6,16 @@ import logging
 import re
 import stat
 import time
-from contextlib import asynccontextmanager
 
 from app.gateway import run_input_files
 from deerflow.uploads.manager import UPLOAD_STAGING_MIN_AGE
 from deerflow.utils.file_io import run_file_io
-from deerflow.utils.task_end import end_tasks
 
 logger = logging.getLogger(__name__)
 
 
-@asynccontextmanager
-async def queued_upload_cleanup_lifetime(app, *, interval_seconds=3600):
-    """Revisit private captures that were too recent to reclaim at startup."""
+def begin_queued_upload_cleanup(app, *, interval_seconds=3600):
+    """Revisit private captures that were too recent to reclaim at startup, until the caller ends the task."""
 
     async def sweep():
         while True:
@@ -28,11 +25,7 @@ async def queued_upload_cleanup_lifetime(app, *, interval_seconds=3600):
                 logger.warning("Queued upload stage cleanup deferred", exc_info=True)
             await asyncio.sleep(interval_seconds)
 
-    task = asyncio.create_task(sweep(), name="queued-upload-cleanup")
-    try:
-        yield
-    finally:
-        await end_tasks([task])
+    return asyncio.create_task(sweep(), name="queued-upload-cleanup")
 
 
 def _stage_candidates():
