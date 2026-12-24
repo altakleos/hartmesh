@@ -12,11 +12,18 @@ rs.mock("@/core/features", () => ({
   useAgentInstances: () => state.agents,
   useSpacesPageVisible: () => state.spaces,
 }));
+rs.mock("@/core/features/hooks", () => ({
+  useAgentInstances: () => state.agents,
+  useSynthTasks: () => false,
+}));
 rs.mock("@/core/agent-instances/notices", () => ({
   useSynthNotices: () => state.notices,
 }));
 rs.mock("@/core/attention/hooks", () => ({
   useAttention: () => ({ data: { counts: { pending: 3, routing: 0 } } }),
+}));
+rs.mock("@/core/attention/entries", () => ({
+  useAttentionEntries: () => ({ data: undefined }),
 }));
 rs.mock("@/core/scheduled-tasks/hooks", () => ({
   useScheduledTaskNotices: () => ({ data: state.taskNotices }),
