@@ -206,9 +206,13 @@ def _check(home, rows, files, rows_after, files_after):
     taken = {key for key in rows if key not in rows_after and not _may_go(key, rows[key], rows)}
     assert taken == set(), f"Taken from others: {sorted(taken)}"
     changed = {key for key in rows if key in rows_after and rows[key] != rows_after[key]}
-    # The shared synth only loses its owner, and with that the change of it that she had begun.
-    shared = {("agent_instances", "s-team"), ("agent_lifecycle_operations", "s-team", "adopt")}
+    # The shared synth only loses its owner, and with that the change of it that she had begun and what she did of its job.
+    job = ("agent_instance_jobs", "s-team")
+    shared = {("agent_instances", "s-team"), ("agent_lifecycle_operations", "s-team", "adopt"), job}
     assert shared <= changed
+    hers = {"first", "first_thread_id", "given", "hidden_at"}
+    assert {column: rows_after[job][column] for column in hers} == dict.fromkeys(hers, "null")
+    assert {column for column, value in rows[job].items() if rows_after[job][column] != value} <= hers | {"needs"}
     owner = {"owner_id", "previous_owner_id", "ownerless_since", "ownerless_reason", "status", "updated_at"}
     assert {column for column, value in rows["agent_instances", "s-team"].items() if rows_after["agent_instances", "s-team"][column] != value} <= owner
     assert {key[0] for key in changed - shared} == {name for name, entry in ENTRIES.items() if entry.removed}
