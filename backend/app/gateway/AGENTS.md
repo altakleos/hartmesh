@@ -38,8 +38,14 @@ Studio keeps sanitized creation metadata.
 
 HTTP and run metadata creation share `goal_thread_lock`. Lock in detached
 `_ensure_thread_metadata`; preserve await-free attachment and cancel/drain
-ownership. Its 5s budget covers admission and I/O: timeout fails strict starts;
-others omit incarnation (MCP fails closed). Tests: `test_thread_create_run_metadata_race.py`.
+ownership. Its 5s budget covers admission and I/O: a failure or timeout fails the
+run before the agent is built. Tests: `test_thread_create_run_metadata_race.py`.
+
+`unowned_chats.may_use` decides who may use a conversation, for `owner_check`, run
+starts and creation alike: never call `check_access` for that. A row without an
+owner, or contents without a row, are refused except to the author
+`account_data.chats.whose` proves; the same proof decides what an account deletion
+takes. `ownerless_chats` is the operator's command. Tests: `test_chats_without_an_owner.py`.
 
 Capability Center `business`: validate bundled credentials, create MCP connection.
 MCP API allows only its isolated launcher and credential env keys; reject arbitrary

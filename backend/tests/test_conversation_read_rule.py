@@ -252,7 +252,7 @@ async def test_a_route_that_takes_a_thread_in_its_body_does_not_tell_them_apart_
 
 @pytest.mark.asyncio
 async def test_a_chat_the_host_has_anything_of_is_known_and_an_ordinary_one_answers_as_before(instances, monkeypatch):
-    """A new chat's run is admitted before its row is written, and an old chat may have only its checkpoint."""
+    """A new chat's run is admitted before its row is written. An old chat with only its checkpoint is nobody's, but its id is taken."""
     from langgraph.checkpoint.memory import InMemorySaver
     from test_threads_router import _write_checkpoint
 
@@ -265,9 +265,10 @@ async def test_a_chat_the_host_has_anything_of_is_known_and_an_ordinary_one_answ
     others = (await case.threads.create(operation(), user_id="bob"))["thread_id"]
     async with case.client(CAROL) as client:
         for thread_id in (starting, old, own):
-            assert (await client.get(f"/api/threads/{thread_id}/runs")).status_code == 200
+            assert (await client.get(f"/api/threads/{thread_id}/runs")).status_code == (404 if thread_id == old else 200)
             assert (await client.get(f"/api/agent-instances/conversations/{thread_id}/instance")).json() == {"instance": None}
-        assert (await client.get(f"/api/threads/{others}/runs")).json() == {"detail": f"Thread {others} not found"}
+        for thread_id in (old, others):
+            assert (await client.get(f"/api/threads/{thread_id}/runs")).json() == {"detail": f"Thread {thread_id} not found"}
         assert (await client.get(f"/api/agent-instances/conversations/{others}/instance")).content == UNAVAILABLE
         assert (await client.get(f"/api/threads/{operation()}/runs")).content == UNAVAILABLE
     # A run still creates the thread it names, as an ordinary chat's always has.

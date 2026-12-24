@@ -162,9 +162,7 @@ class MemoryThreadMetaStore(ThreadMetaStore):
         if item is None:
             return not require_existing
         record_user_id = item.value.get("user_id")
-        if record_user_id is None:
-            return True
-        return record_user_id == user_id
+        return record_user_id is not None and record_user_id == user_id
 
     async def update_display_name(
         self,

@@ -118,6 +118,7 @@ def test_preview_hashes_the_actual_snapshot_if_file_changes_between_reads(source
 def test_projection_rechecks_thread_ownership_before_returning_bytes(source_file):
     with client_for() as client:
         client.app.state.thread_store.check_access.side_effect = [True, False]
+        client.app.state.thread_store.get.side_effect = lambda thread_id, **_: {"thread_id": thread_id, "user_id": "somebody-else"}
         result = client.get(URL, params={"preview": KEY})
         assert result.status_code == 404
         assert "x-artifact-projection" not in result.headers

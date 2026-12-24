@@ -39,12 +39,13 @@ import sqlalchemy as sa
 
 from app.gateway.account_data.register import Decision, Gone, Whose
 from app.gateway.account_data.selection import _in_it, allowed, chat_statements, leads_to_rowless_chats, left_in, order, who_is_named, without_a_name
-from deerflow.config.paths import get_paths, is_there
+from deerflow.config.paths import get_paths, is_there, make_safe_user_id
 from deerflow.features.resources import StorageFeatureLinkRow
 from deerflow.mcp.tasks.models import TERMINAL_TASK_STATUSES, TaskStatus
 from deerflow.persistence.agent_instances.model import AgentConversationParticipantRow, AgentConversationRow, AgentInstanceRow
 from deerflow.persistence.engine import get_session_factory
 from deerflow.persistence.mcp_tasks.model import McpTaskRow
+from deerflow.persistence.models.run_event import RunEventRow
 from deerflow.persistence.run.model import RunRow
 from deerflow.persistence.spaces.files import SpaceBackingRow
 from deerflow.persistence.spaces.model import SpaceRow
@@ -54,16 +55,20 @@ from deerflow.persistence.subagent_batches.stops import stop_unconfirmed
 from deerflow.persistence.thread_meta.model import ThreadMetaRow
 from deerflow.runtime import ConflictError, ThreadOperationKind
 from deerflow.runtime.checkpointer.seed import delete_thread_checkpoints
+from deerflow.runtime.checkpointer.thread_spans import first_state_at
 from deerflow.runtime.events.store.db import DbRunEventStore
 from deerflow.runtime.goal import goal_thread_lock
 from deerflow.spaces.chat_paths import ChatStoragePaths
 from deerflow.utils.file_io import await_drained, run_file_io
 from deerflow.utils.thread_id import validate_thread_id
+from deerflow.utils.time import coerce_iso
 
 logger = logging.getLogger(__name__)
 
 # In this order: a schedule that ends writes a line only while the conversation's row exists, and holds that row meanwhile.
 _LATE_LINES, _ROW, _WAS_IN_IT = "scheduled_task_events", "threads_meta", "agent_conversation_participants"
+# The tables with a person's replies.
+_REPLIES = ("runs", "run_events")
 
 # Nothing in the product hands a conversation on while it is reserved. If it ever happens, what is left stays, and that is told.
 _TAKEN = {"the decision": RuntimeError("The conversation is no longer only this person's")}
@@ -314,7 +319,12 @@ async def whose(app, sf, account_id: str, thread_id: str, reservation: str = "")
     Rows that name nobody, contents without a name and a folder in ``threads/`` prove
     nothing, and in doubt it stays. A folder of the person's proves nothing about the
     rest either: they may have added a file to somebody else's. Their own replies prove
-    whose the contents are, as long as nobody else and nothing unnamed is there.
+    whose the contents are, as long as nobody else and nothing unnamed is there, and
+    nothing was said before the first of them. Whatever was said earlier has no record
+    of whose it was, and the person may have come upon it later.
+
+    One rule for two uses: who may open such a conversation (``unowned_chats``), and
+    what goes with a deleted account.
     """
     async with sf() as session:
         row = await session.get(ThreadMetaRow, thread_id)
@@ -324,25 +334,41 @@ async def whose(app, sf, account_id: str, thread_id: str, reservation: str = "")
         named = {(name, how, person) for name, how, people in who_is_named(thread_id) if name in there for person in await session.scalars(people)}
     own, others, of_nobody = await run_file_io(_folders_by_person, account_id, thread_id)
     inside = own or any(person == account_id and how is Whose.LEFTOVER for _name, how, person in named)
-    if row is not None:
-        return Proof.DOUBT if inside else Proof.NOT_THEIRS
-    if not inside and not any(person == account_id for _name, _how, person in named):
+    if not inside and (row is not None or not any(person == account_id for _name, _how, person in named)):
         return Proof.NOT_THEIRS
     if others or of_nobody or any(person != account_id for _name, _how, person in named):
         return Proof.DOUBT
-    if any(name in ("runs", "run_events") for name, _how, _person in named):
-        return Proof.THEIRS
+    if any(name in _REPLIES for name, _how, _person in named):
+        return Proof.THEIRS if await _said_nothing_before(app, sf, account_id, thread_id) else Proof.DOUBT
+    if row is not None:
+        # Its row may hold a title of somebody's, and only a reply would tell whose.
+        return Proof.DOUBT
     unnamed = set(await _left(app, sf, thread_id, reservation)) - {name for name, _how, _person in named} - {"files"}
     return Proof.DOUBT if unnamed & (without_a_name() | _LOOKED_INTO) else Proof.THEIRS
+
+
+async def _said_nothing_before(app, sf, account_id: str, thread_id: str) -> bool:
+    """Whether the first reply recorded for the person is as old as the contents. A reply is recorded before anything of it is saved."""
+    async with sf() as session:
+        began = [await session.scalar(sa.select(sa.func.min(row.created_at)).where(row.thread_id == thread_id, row.user_id == account_id, *only)) for row, only in ((RunRow, [RunRow.operation_kind == "run"]), (RunEventRow, []))]
+    if (saver := getattr(app.state, "checkpointer", None)) is None:
+        return True
+    said = await first_state_at(saver, thread_id)
+    return said is None or any(time is not None and datetime.fromisoformat(coerce_iso(time)) <= said for time in began)
+
+
+def _folders_of(account_id: str, thread_id: str) -> set[Path]:
+    # The person a chat app names can have an id that no folder may have.
+    paths, person = get_paths(), make_safe_user_id(account_id)
+    return {paths.thread_dir(thread_id, user_id=person), ChatStoragePaths(paths, user_id=person).operational_thread_dir(thread_id, user_id=person)}
 
 
 def _folders_by_person(account_id: str, thread_id: str) -> tuple[bool, bool, bool]:
     """Whether the person, somebody else and nobody has a folder of this conversation with something in it."""
     if not _has_folders(thread_id):
         return False, False, False
-    paths = get_paths()
-    own = {paths.thread_dir(thread_id, user_id=account_id), ChatStoragePaths(paths, user_id=account_id).operational_thread_dir(thread_id, user_id=account_id)}
-    of_nobody = {paths.thread_dir(thread_id)}
+    own = _folders_of(account_id, thread_id)
+    of_nobody = {get_paths().thread_dir(thread_id)}
     there = set(_folders(thread_id))
     return bool(there & own), bool(there - own - of_nobody), bool(there & of_nobody)
 

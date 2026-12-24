@@ -311,11 +311,11 @@ async def legacy_reader(request, cleanup_bridge):
 @pytest.mark.anyio
 @pytest.mark.parametrize("cleanup_bridge", ["memory", *BACKENDS], indirect=True)
 @pytest.mark.parametrize("legacy_reader", ["cached", "peer"], indirect=True)
-@pytest.mark.parametrize("legacy", ["missing", "null-owner"])
+@pytest.mark.parametrize("legacy", ["missing", "own"])
 async def test_legacy_thread_observers_require_run_owner(cleanup_bridge, legacy_reader, legacy):
-    owner, state, _, client = legacy_reader
-    if legacy == "null-owner":
-        await state.thread_store.create("legacy", user_id=None)
+    owner, state, viewer, client = legacy_reader
+    if legacy == "own":
+        await state.thread_store.create("legacy", user_id=str(viewer.id))
     record = await owner.create("legacy", user_id=str(uuid4()), metadata={"subject": "private"})
     path = f"/api/threads/legacy/runs/{record.run_id}"
     try:
@@ -336,8 +336,8 @@ async def test_legacy_thread_observers_require_run_owner(cleanup_bridge, legacy_
 @pytest.mark.parametrize("cleanup_bridge", ["memory", *BACKENDS], indirect=True)
 @pytest.mark.parametrize("legacy_reader", ["cached", "peer"], indirect=True)
 async def test_cancel_cannot_interrupt_or_drain_a_foreign_run(cleanup_bridge, legacy_reader):
-    owner, state, _, client = legacy_reader
-    await state.thread_store.create("legacy", user_id=None)
+    owner, state, viewer, client = legacy_reader
+    await state.thread_store.create("legacy", user_id=str(viewer.id))
     record = await owner.create("legacy", user_id=str(uuid4()), metadata={"subject": "private"})
     path = f"/api/threads/legacy/runs/{record.run_id}"
     try:
@@ -359,7 +359,7 @@ async def test_cancel_cannot_interrupt_or_drain_a_foreign_run(cleanup_bridge, le
 @pytest.mark.parametrize("legacy_reader", ["cached", "peer"], indirect=True)
 async def test_run_routes_cannot_control_or_stream_thread_operations(cleanup_bridge, legacy_reader):
     owner, state, viewer, client = legacy_reader
-    await state.thread_store.create("legacy", user_id=None)
+    await state.thread_store.create("legacy", user_id=str(viewer.id))
     async with owner.reserve_thread_operation("legacy", kind=ThreadOperationKind.checkpoint_write, user_id=str(viewer.id)) as record:
         assert (await state.run_manager.get(record.run_id)).store_only is (state.run_manager is not owner)
         try:

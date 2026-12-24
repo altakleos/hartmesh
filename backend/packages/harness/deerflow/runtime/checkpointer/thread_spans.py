@@ -19,8 +19,10 @@ saver falls back to a single ``list(None)`` walk: equally correct, only slower.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
+from langgraph.checkpoint.base.id import UUID as TimeOrderedId
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.checkpoint.sqlite import SqliteSaver
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
@@ -36,6 +38,7 @@ except ImportError:  # pragma: no cover - exercised only without the extra
     AsyncPostgresSaver = None
 
 ThreadSpanOrder = Literal["first", "latest"]
+_GREGORIAN = datetime(1582, 10, 15, tzinfo=UTC)
 
 _ORDER_COLUMNS: dict[str, str] = {"first": "first_checkpoint_id", "latest": "latest_checkpoint_id"}
 
@@ -74,6 +77,45 @@ async def root_checkpoint_exists(checkpointer: Any, thread_id: str) -> bool | No
             await cursor.execute("SELECT 1 FROM checkpoints WHERE thread_id = %s AND checkpoint_ns = '' LIMIT 1", (thread_id,))
             return await cursor.fetchone() is not None
     return None
+
+
+def checkpoint_time(checkpoint_id: str) -> datetime:
+    """When this checkpoint was written, by its id. One whose id does not tell counts as older than everything."""
+    try:
+        ticks = TimeOrderedId(checkpoint_id)
+        if ticks.version != 6:
+            raise ValueError("Not an id in the order of time")
+        return _GREGORIAN + timedelta(microseconds=ticks.time // 10)
+    except (ValueError, OverflowError):
+        return datetime.min.replace(tzinfo=UTC)
+
+
+async def first_state_at(checkpointer: Any, thread_id: str) -> datetime | None:
+    """When the thread's oldest root checkpoint that holds any state was written; None when none does.
+
+    The one written while a thread is created holds nothing, so it is passed over.
+    """
+    after = ""
+    while (checkpoint_id := await _next_root_id(checkpointer, thread_id, after)) is not None:
+        found = await checkpointer.aget_tuple({"configurable": {"thread_id": thread_id, "checkpoint_ns": "", "checkpoint_id": checkpoint_id}})
+        if found is None or found.checkpoint.get("channel_versions"):
+            return checkpoint_time(checkpoint_id)
+        after = checkpoint_id
+    return None
+
+
+async def _next_root_id(checkpointer: Any, thread_id: str, after: str) -> str | None:
+    saver = checkpointer.source_saver if type(checkpointer) in (OwnedCheckpointSaver, CachedHistorySaver) else checkpointer
+    statement = "SELECT MIN(checkpoint_id) AS id FROM checkpoints WHERE thread_id = {0} AND checkpoint_ns = '' AND checkpoint_id > {0}"
+    if type(saver) is AsyncSqliteSaver:
+        async with saver.lock, saver.conn.execute(statement.format("?"), (thread_id, after)) as cursor:
+            return (await cursor.fetchone())[0]
+    if type(saver) is AsyncPostgresSaver:
+        async with saver._cursor() as cursor:
+            await cursor.execute(statement.format("%s"), (thread_id, after))
+            return (await cursor.fetchone())["id"]
+    ids = [found.config["configurable"]["checkpoint_id"] async for found in checkpointer.alist({"configurable": {"thread_id": thread_id, "checkpoint_ns": ""}})]
+    return min((one for one in ids if one > after), default=None)
 
 
 def list_thread_spans(checkpointer: Any, *, order_by: ThreadSpanOrder, limit: int | None = None) -> list[ThreadSpan]:

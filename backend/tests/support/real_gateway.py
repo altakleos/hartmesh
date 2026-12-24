@@ -105,6 +105,8 @@ skills:
   container_path: /mnt/skills
 memory:
   enabled: false
+scheduler:
+  enabled: true
 run_events:
   backend: db
 database:

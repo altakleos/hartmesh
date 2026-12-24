@@ -18,6 +18,7 @@ from types import SimpleNamespace
 
 import pytest
 import sqlalchemy as sa
+from langgraph.checkpoint.base import empty_checkpoint
 from support.account_data import NOW, WORDS
 from test_chat_goes_completely import copies as copies
 from test_chat_goes_completely import gateway
@@ -501,12 +502,18 @@ async def _copied(made, name, **other):
         if name == "run_events":
             # The next one after all that are planted, however many tables come to be filled.
             hers["id"] = await session.scalar(sa.select(sa.func.max(table.c.id))) + 1
+        if name in ("runs", "run_events"):
+            # As in life: a reply is recorded before its words are saved.
+            hers["created_at"] = datetime(2020, 1, 1, tzinfo=UTC)
+        if name == "runs":
+            hers["operation_kind"] = "run"
         await session.execute(sa.insert(table).values(hers | other))
 
 
 async def _checkpoint(made, chat):
-    columns = "checkpoint_ns, checkpoint_id, parent_checkpoint_id, type, checkpoint, metadata"
-    await made.write(f"INSERT INTO checkpoints (thread_id, {columns}) SELECT '{chat}', {columns} FROM checkpoints WHERE thread_id = 't-ann'")
+    """Words saved now, in the form the Gateway saves them in."""
+    words = empty_checkpoint() | {"channel_values": {"title": OWN}, "channel_versions": {"title": "1"}}
+    await made.app.state.checkpointer.aput({"configurable": {"thread_id": chat, "checkpoint_ns": ""}}, words, {"source": "loop", "step": 1}, {"title": "1"})
 
 
 def _file(folder):
@@ -565,8 +572,11 @@ OWNERLESS = {
     "her replies and one of Ben": (False, {"runs": ["ann", "ben"]}, KEPT_OPEN),
     "her replies and a schedule of Ben": (False, {"runs": ["ann"], "scheduled_tasks": ["ben"]}, KEPT_OPEN),
     "her replies and a file of Ben": (False, {"runs": ["ann"], "folder": ["ben"]}, KEPT_OPEN),
-    "no owner, her replies": (True, {"runs": ["ann", None], "checkpoints": True}, KEPT_OPEN),
-    "no owner, her messages": (True, {"run_events": ["ann"]}, KEPT_OPEN),
+    "her replies to older words": (False, {"runs": ["ann"], "run_events": ["ann"], "checkpoints": True, "later": True}, KEPT_OPEN),
+    "no owner, her replies": (True, {"runs": ["ann"], "checkpoints": True, "folder": ["ann"]}, GOES_TOO),
+    "no owner, her messages": (True, {"run_events": ["ann"]}, GOES_TOO),
+    "no owner, her replies to older words": (True, {"runs": ["ann"], "checkpoints": True, "later": True}, KEPT_OPEN),
+    "no owner, her replies and one of nobody": (True, {"runs": ["ann", None], "checkpoints": True}, KEPT_OPEN),
     "no owner, her long task": (True, {"mcp_tasks": ["ann"]}, KEPT_OPEN),
     "no owner, her folder": (True, {"folder": ["ann"]}, KEPT_OPEN),
     "no owner, what she read": (True, {"runs": [None], "checkpoints": True, "thread_read_markers": ["ann"]}, NOT_OURS),
@@ -591,7 +601,8 @@ async def _ownerless(made, chat, own_row, holds, number):
             column = "last_thread_id" if place == "scheduled_tasks" else "thread_id"
             key = {_KEYS[place]: f"made-{number}"} if place in _KEYS else {}
             more = {"runs": {"status": "success"}, "run_events": {"seq": number}, "mcp_tasks": {"remote_task_id": f"made-{number}"}}.get(place, {})
-            await _copied(made, place, **key, **more, **{column: chat, "user_id": person})
+            later = {"created_at": NOW} if "later" in holds else {}
+            await _copied(made, place, **key, **more, **later, **{column: chat, "user_id": person})
     if "checkpoints" in holds:
         await _checkpoint(made, chat)
     if "threads" in holds:

@@ -1374,6 +1374,29 @@ hm run --rm --no-deps -T --entrypoint sh gateway /opt/hartmesh/gateway/as-user.s
   /app/backend/.venv/bin/python -m app.gateway.technical_screens status
 ```
 
+### Chats without an owner
+
+A chat from before there were accounts, or one whose entry in the database was
+lost, can have contents and no owner. Nobody can open it by its address. If the
+records prove that one person alone wrote in it, that person becomes the owner
+with their next visit. For the others you decide:
+
+```bash
+chats() { hm exec -T --user 1000:1000 --workdir /app/backend -e PYTHONPATH=. gateway /app/backend/.venv/bin/python -m app.gateway.ownerless_chats "$@"; }
+```
+
+| Command | Effect |
+| --- | --- |
+| `chats list` | Changes nothing. `without_owner` has each such chat with its dates, the number of replies, the accounts the records name, and `author` (proved) or `why` (nobody is). `changed_hands` has the chats whose owner is not the person they were begun by, as far as the records tell. Such a chat may have been taken over by its address, or given away on purpose; look at each. |
+| `chats assign <chat> <account>` | Makes the account, named by its id or email address, the owner of a chat without one. Refused for a chat that has an owner, for a synth's conversation, and while a reply is being written. |
+
+Before you assign a chat, know what its new owner can read: the whole
+conversation. What stays hidden from them is counted in the answer:
+`files_elsewhere`, files in another person's folder or in nobody's, and
+`replies_of_others`, replies the message history keeps for somebody else.
+Nothing is moved. Both commands print ids, dates and numbers, never words or
+titles.
+
 ### Public skills
 
 The Gateway image carries the repository's public skill library at

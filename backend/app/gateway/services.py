@@ -366,7 +366,17 @@ async def _ensure_thread_metadata_locked(
         run_input = (record.kwargs or {}).get("input")
         title = run_input.get("title") if isinstance(run_input, dict) else None
         display_name = title if isinstance(title, str) and title.strip() else None
-        existing = await run_capture_io(lambda: thread_store.create(record.thread_id, assistant_id=record.assistant_id, display_name=display_name, metadata=metadata))
+        try:
+            existing = await run_capture_io(lambda: thread_store.create(record.thread_id, assistant_id=record.assistant_id, display_name=display_name, metadata=metadata))
+        except Exception:
+            # Another request of the same person can have written it meanwhile.
+            existing = await run_capture_io(lambda: thread_store.get(record.thread_id))
+            if existing is None and is_auth_disabled():
+                # Without sign-in everybody uses a row that names nobody, and the read above leaves it out.
+                unowned = await run_capture_io(lambda: thread_store.get(record.thread_id, user_id=None))
+                existing = unowned if unowned is not None and unowned.get("user_id") is None else None
+            if existing is None:
+                raise
     return existing
 
 
@@ -3153,21 +3163,15 @@ async def _start_run(
             if not require_existing_thread:
                 return True
             return await run_ctx.thread_store.get(thread_id) is not None
-        allowed = await run_ctx.thread_store.check_access(
-            thread_id,
-            str(user.id),
-            require_existing=require_existing_thread,
-        )
-        if not allowed and owner_user_id and getattr(user, "system_role", None) == INTERNAL_SYSTEM_ROLE:
+        from app.gateway.unowned_chats import may_use
+
+        persons = [str(user.id)]
+        if owner_user_id and getattr(user, "system_role", None) == INTERNAL_SYSTEM_ROLE:
             # Channel workers may also act for the connection owner named in
             # the trusted header (e.g. claiming a legacy default-owned channel
             # thread for its real owner).
-            allowed = await run_ctx.thread_store.check_access(
-                thread_id,
-                owner_user_id,
-                require_existing=require_existing_thread,
-            )
-        return allowed
+            persons.append(owner_user_id)
+        return await may_use(request, run_ctx.thread_store, thread_id, persons, require_existing=require_existing_thread)
 
     if not await thread_access_allowed():
         raise HTTPException(status_code=404, detail=f"Thread {thread_id} not found")
@@ -3656,9 +3660,8 @@ async def _start_run(
                         metadata_failure_logged = True
                         metadata_failure = exc
                         logger.warning(
-                            "Failed to ensure thread_meta for %s%s",
+                            "Failed to ensure thread_meta for %s",
                             sanitize_log_param(thread_id),
-                            "" if require_existing_thread else " (non-fatal)",
                             exc_info=True,
                         )
                 elif abort_task not in done:
@@ -3667,8 +3670,7 @@ async def _start_run(
                         sanitize_log_param(thread_id),
                         _THREAD_METADATA_SETUP_TIMEOUT_SECONDS,
                     )
-                    if require_existing_thread:
-                        metadata_failure = TimeoutError("Timed out verifying existing thread metadata")
+                    metadata_failure = TimeoutError("Timed out ensuring thread metadata")
             finally:
                 if metadata_task.done():
                     if metadata_record is None and not metadata_failure_logged:
@@ -3680,9 +3682,8 @@ async def _start_run(
                             metadata_failure_logged = True
                             metadata_failure = exc
                             logger.warning(
-                                "Failed to ensure thread_meta for %s%s",
+                                "Failed to ensure thread_meta for %s",
                                 sanitize_log_param(thread_id),
-                                "" if require_existing_thread else " (non-fatal)",
                                 exc_info=True,
                             )
                 else:
@@ -3697,10 +3698,12 @@ async def _start_run(
                     abort_task.cancel()
                     abort_task.add_done_callback(_consume_task_result)
             owner = current_capture_io_owner()
-            if metadata_failure is not None and require_existing_thread and (owner is None or not owner.retired):
+            if metadata_failure is not None and (owner is None or not owner.retired):
+                # Going on would leave words in a conversation that no row says is anybody's.
+                known = isinstance(metadata_failure, (LookupError, TimeoutError))
                 await run_mgr.fail_start_if_pending(
                     record.run_id,
-                    error=str(metadata_failure),
+                    error=str(metadata_failure) if known else "The conversation could not be saved, so nothing was started.",
                 )
             # Continue through run_agent even after metadata abort, timeout,
             # or strict verification failure:
