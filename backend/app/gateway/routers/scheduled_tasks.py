@@ -8,7 +8,7 @@ from functools import partial
 from typing import Annotated, Any, ClassVar
 from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import AwareDatetime, BaseModel, Field, PrivateAttr, WrapValidator, field_validator, model_validator
 
 from app.channels.capabilities import supports_proactive_group_notifications
@@ -27,6 +27,7 @@ from app.gateway.deps import (
 from app.gateway.person_view_of_errors import person_view_of_runs, person_view_of_task
 from app.gateway.scheduled_task_errors import active_occurrence_error, active_occurrence_message, repository_error, scheduler_error
 from app.gateway.scheduled_task_validation import expected_schedule_for_update, prepare_resume_updates, validate_scheduled_task_create, validate_scheduled_task_update
+from app.gateway.storable_text import storable_text
 from app.scheduler.service import TASK_CHANGED_ERROR
 from deerflow.agent_instances import timed_tasks
 from deerflow.agent_instances.contract import AgentConflict
@@ -49,7 +50,7 @@ from deerflow.utils.thread_id import ThreadId
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter(prefix="/api", tags=["scheduled-tasks"])
+router = APIRouter(prefix="/api", tags=["scheduled-tasks"], dependencies=[Depends(storable_text("title", "prompt", "goal_objective", "stop_condition", "done_when", "note"))])
 
 _DEFAULT_ASSISTANT_ID = "lead_agent"
 

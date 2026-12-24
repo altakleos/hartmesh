@@ -108,6 +108,12 @@ async def test_when_it_is_done_is_kept_shown_and_taken_away(page):
         assert (await change(page, task["id"], done_when=nothing))["done_when"] is None
 
 
+async def test_a_character_that_shows_nowhere_is_left_out_as_it_is_of_the_words(page):
+    task = await make(page, prompt="Look\x00 around.", done_when="One\x00 page")
+    assert (task["prompt"], task["done_when"]) == ("Look around.", "One page")
+    assert (await change(page, task["id"], done_when="Two\x00 pages"))["done_when"] == "Two pages"
+
+
 async def test_the_work_starts_with_it_set_off_from_the_words_and_without_a_goal(page):
     task = await make(page, done_when="One page", stop_condition="Nobody buys tea")
     started = await launched(page.stores, task["id"])

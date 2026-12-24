@@ -41,15 +41,16 @@ async def test_an_administrator_adds_a_person(installation):
         owner = (await set_up(browser)).json()["id"]
         assert await _acts(installation) == [], "the first set-up and a registration are nobody's act on somebody else"
         await browser.get("/api/v1/auth/me")
-        answer = await browser.post("/api/v1/auth/users", json={"email": "ana@example.com"}, headers={"X-CSRF-Token": browser.cookies["csrf_token"]})
+        ana = {"email": "ana@example.com", "today": str(datetime.now(UTC).date())}
+        answer = await browser.post("/api/v1/auth/users", json=ana, headers={"X-CSRF-Token": browser.cookies["csrf_token"]})
         assert answer.status_code == 201, answer.text
-        again = await browser.post("/api/v1/auth/users", json={"email": "ana@example.com"}, headers={"X-CSRF-Token": browser.cookies["csrf_token"]})
+        again = await browser.post("/api/v1/auth/users", json=ana, headers={"X-CSRF-Token": browser.cookies["csrf_token"]})
         assert again.status_code == 400
     person = answer.json()
-    (act,) = await _acts(installation)
+    (act,) = [act for act in await _acts(installation) if act["act"] == "added"]
     assert _said(act) == ("added", "administrator", owner, person["id"], LOCAL_ACCOUNT_ISSUER, person["id"])
-    stored = json.dumps(act, default=str)
-    for private in ("ana@example.com", "owner@example.com", person["one_time_password"], "installation.test", "127.0.0.1"):
+    stored = json.dumps(await _acts(installation), default=str)
+    for private in ("ana@example.com", "owner@example.com", person["key"], "installation.test", "127.0.0.1"):
         assert private not in stored
 
 

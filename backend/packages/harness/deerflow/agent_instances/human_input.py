@@ -17,6 +17,7 @@ from deerflow.persistence.agent_instances.model import AgentInstanceRow, AgentLi
 from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkEventRow, AgentWorkRow
 from deerflow.spaces.contract import PrincipalRef
 from deerflow.utils.file_io import await_drained
+from deerflow.utils.storable_text import without_nul
 
 
 class HumanInput:
@@ -352,7 +353,7 @@ class HumanInput:
                     await timed_tasks.require_newest(session, work.id)
                 await self._mutable_work(session, parent, work, responding=True)
                 await self.work._admit_sources(session, actor, parent, request.sources)
-                if request.choice is not None and request.choice not in row.choices:
+                if request.choice is not None and without_nul(request.choice) not in map(without_nul, row.choices):
                     raise AgentConflict("Choice is not offered by this request")
                 ids = await self._response_ids(session, row.id)
                 if len(ids) >= 200:

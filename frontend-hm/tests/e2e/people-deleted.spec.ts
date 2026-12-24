@@ -21,7 +21,14 @@ import {
   sideways,
 } from "./utils/low-rows";
 import { mockLangGraphAPI } from "./utils/mock-api";
-import { drawn, names, openPeople, PEOPLE, people } from "./utils/people";
+import {
+  drawn,
+  LONG_NAME,
+  names,
+  openPeople,
+  PEOPLE,
+  people,
+} from "./utils/people";
 import {
   expectPressableTarget,
   pressConfirm,
@@ -293,7 +300,6 @@ for (const [width, height] of [
     await expect(content).toBeFocused();
   });
 
-const LONG = "Maximiliane-Charlotte Wolfeschlegelsteinhausenbergerdorff-Ng";
 for (const zh of [false, true]) {
   const say = (english: string, chinese: string) => (zh ? chinese : english);
   /** The list with one long name in it and one after it. */
@@ -302,8 +308,11 @@ for (const zh of [false, true]) {
     await people(
       page,
       accounts(
-        [reader(), turnedOff({ name: LONG, id: "long", sign_in: "company" })],
-        { begin: COMPANY, deleted: [deleted({ name: LONG, email })] },
+        [
+          reader(),
+          turnedOff({ name: LONG_NAME, id: "long", sign_in: "company" }),
+        ],
+        { begin: COMPANY, deleted: [deleted({ name: LONG_NAME, email })] },
       ),
       { zh },
     );
@@ -323,7 +332,7 @@ for (const zh of [false, true]) {
       await drawn(page);
       const touch = small && !!isMobile;
       expect(await sideways(dialog)).toBeLessThanOrEqual(1);
-      await expectLowRow(lowRow(dialog, page, LONG).last(), touch);
+      await expectLowRow(lowRow(dialog, page, LONG_NAME).last(), touch);
       for (const label of [
         say("Deleted (1)", "已删除（1）"),
         say("Message for a new person", "发给新同事的消息"),
@@ -341,14 +350,14 @@ for (const zh of [false, true]) {
       if (act === "delete")
         await askToDelete(
           page,
-          say(`Details: ${LONG}`, `详情：${LONG}`),
+          say(`Details: ${LONG_NAME}`, `详情：${LONG_NAME}`),
           say("Delete account", "删除账号"),
         );
       else {
         await unfold(page);
         const back = button(
           page,
-          say(`Let ${LONG} in again`, `重新允许 ${LONG} 登录`),
+          say(`Let ${LONG_NAME} in again`, `重新允许 ${LONG_NAME} 登录`),
         );
         await back.scrollIntoViewIfNeeded();
         await pressControl(page, back);
@@ -356,8 +365,11 @@ for (const zh of [false, true]) {
       const window = page.getByRole("dialog", {
         name:
           act === "delete"
-            ? say(`Delete the account of ${LONG}?`, `删除 ${LONG} 的账号？`)
-            : say(`Let ${LONG} in again?`, `重新允许 ${LONG} 登录？`),
+            ? say(
+                `Delete the account of ${LONG_NAME}?`,
+                `删除 ${LONG_NAME} 的账号？`,
+              )
+            : say(`Let ${LONG_NAME} in again?`, `重新允许 ${LONG_NAME} 登录？`),
       });
       const confirm =
         act === "delete"

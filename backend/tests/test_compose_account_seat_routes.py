@@ -1,8 +1,14 @@
 """Account capacity is distinguished from duplicate-email refusals at each door."""
 
+from datetime import UTC, datetime
+
 import pytest
-from test_local_add_user import _add, _admin, _client, _local, _row
+from test_local_add_user import _admin, _client, _csrf, _local, _row
 from test_local_add_user import users_db as users_db
+
+
+def _add(client, email):
+    return client.post("/api/v1/auth/users", json={"email": email, "today": str(datetime.now(UTC).date())}, headers=_csrf(client))
 
 
 def seat_limit(value):

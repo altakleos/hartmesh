@@ -193,6 +193,14 @@ async def standing(session: AsyncSession, account_ids: Sequence[str]) -> dict[st
     return said
 
 
+async def still_bringing_back(session: AsyncSession, account_id: str) -> bool:
+    """Whether the first attempt to turn on what was held is not over; after the limit nobody waits for it."""
+    row = AccountWorkRow
+    begun = await session.scalar(select(row).where(row.account_id == account_id, row.kind == RESTORING).execution_options(populate_existing=True))
+    # An attempt that left something says so in ``detail``; one that left nothing took the row away.
+    return begun is not None and not begun.detail and await _now(session) < begun.started_at + LIMIT_SECONDS
+
+
 async def removing(session: AsyncSession) -> dict[str, dict[str, Any]]:
     """For each deleted account of which something is left: since when, how many of what the last look found, why it waits, and which conversations do, by their ids alone."""
     said = {}
@@ -394,6 +402,7 @@ async def restore(users: Any, schedules: Any, connections: Any, identity: tuple[
     """Turn on again what is recorded as held, each in its own transaction; what became of each.
 
     ``restore_failed`` stays recorded and can be tried again; ``turned_off_again`` stays recorded for the new refusal.
+    ``account_deleted`` stays off for good and leaves the record.
     """
     outcomes = []
     now = datetime.now(UTC)
@@ -406,7 +415,10 @@ async def restore(users: Any, schedules: Any, connections: Any, identity: tuple[
                 if session is None:
                     outcomes.append((target, "turned_off_again"))
                     continue
-                if kind == account_holds.SCHEDULE:
+                account = await session.get(UserRow, user_id)
+                if account is not None and account.released_at is not None:
+                    outcome = "account_deleted"
+                elif kind == account_holds.SCHEDULE:
                     outcome = await schedules.restore_held(target_id, user_id=user_id, now=now, session=session) if schedules is not None else "not_reached"
                 else:
                     outcome = await connections.restore_held_connection(target_id, owner_user_id=user_id, session=session) if connections is not None else "not_reached"

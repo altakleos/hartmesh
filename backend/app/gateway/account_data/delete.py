@@ -13,12 +13,12 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import column, delete, exists, inspect, or_, select, table
+from sqlalchemy import column, delete, inspect, or_, select, table, union
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.gateway.account_data.register import Gone
@@ -127,34 +127,40 @@ async def _forget_tries(users: SQLiteUserRepository, account_id: str, address: s
         logger.warning("The wrong passwords counted for the deleted account %s stay until they run out (%s)", account_id, type(error).__name__)
 
 
+async def with_data(session: AsyncSession, account_ids: Sequence[str]) -> set[str]:
+    """Of these people, who has a chat or a file, or something else they made themselves; one query for any number."""
+    whose = (ThreadMetaRow.user_id, AgentConversationParticipantRow.user_id, AgentInstanceRow.owner_id, ProjectRow.user_id, ScheduledTaskRow.user_id, SpaceFileOperationRow.actor_id)
+    found = set(await session.scalars(union(*(select(owner).where(owner.in_(account_ids)) for owner in whose))))
+
+    def files() -> set[str]:
+        paths = get_paths()
+        return {one for one in account_ids if one not in found and any(path.is_symlink() or not path.is_dir() for path in paths.user_dir(one).rglob("*"))}
+
+    return found | await run_file_io(files)
+
+
 async def has_data(session: AsyncSession, account_id: str) -> bool:
-    """Whether the person has a chat or a file, or something else they made themselves."""
-    made = (
-        exists().where(ThreadMetaRow.user_id == account_id),
-        exists().where(AgentConversationParticipantRow.user_id == account_id),
-        exists().where(AgentInstanceRow.owner_id == account_id),
-        exists().where(ProjectRow.user_id == account_id),
-        exists().where(ScheduledTaskRow.user_id == account_id),
-        exists().where(SpaceFileOperationRow.actor_id == account_id),
-    )
-    if await session.scalar(select(or_(*made))):
-        return True
+    return bool(await with_data(session, [account_id]))
 
-    def files() -> bool:
-        return any(path.is_symlink() or not path.is_dir() for path in get_paths().user_dir(account_id).rglob("*"))
 
-    return await run_file_io(files)
+def never_came(row: UserRow) -> bool:
+    """Whether it is certain that nobody signed in to the account."""
+    return row.sign_ins_recorded and row.last_sign_in_at is None
+
+
+def losing(row: UserRow, *, made: bool, off: bool, shut: bool) -> str | None:
+    """``delete_loses`` of an account that is not deleted. ``shut``: it can't sign in here, on or off."""
+    if never_came(row) and not made:
+        return NOTHING
+    return EVERYTHING if off or shut else None
 
 
 async def delete_loses(session: AsyncSession, row: UserRow) -> str | None:
     """What is lost by deleting this account now: ``nothing``, ``everything``, or None while it can't be deleted."""
     if row.released_at is not None:
         return None
-    if row.sign_ins_recorded and row.last_sign_in_at is None and not await has_data(session, row.id):
-        return NOTHING
-    if await disabled_at(session, row) is not None or (local_account(row) and await run_file_io(sign_on_only)):
-        return EVERYTHING
-    return None
+    made = never_came(row) and await has_data(session, row.id)
+    return losing(row, made=made, off=await disabled_at(session, row) is not None, shut=local_account(row) and await run_file_io(sign_on_only))
 
 
 async def _refuse_or_go_on(session: AsyncSession, row: UserRow, *, one_step: bool, allow_no_administrator: bool) -> bool:

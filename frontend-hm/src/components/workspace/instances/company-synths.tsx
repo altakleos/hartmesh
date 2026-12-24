@@ -38,7 +38,11 @@ import {
 } from "@/core/agent-instances/synths";
 import { awaitAbortable } from "@/core/api/abort";
 import { useAuth } from "@/core/auth/AuthProvider";
-import { useAgentInstances, useDocumentTitle } from "@/core/features";
+import {
+  useAgentInstances,
+  useBranding,
+  useDocumentTitle,
+} from "@/core/features";
 import { useI18n } from "@/core/i18n/hooks";
 import type { Person } from "@/core/people/api";
 import { usePublicProvider } from "@/core/product/provider-presentation";
@@ -263,7 +267,7 @@ function Company() {
 
 function PerPerson({ people }: { people: CompanySynths["counts"]["people"] }) {
   const { t, locale } = useI18n();
-  const { administrator: supportVisible } = usePublicProvider();
+  const { administrator, providerName } = useBranding();
   const copy = t.synths.company;
   const names = usePersonNames(people.map((person) => person.user_id));
   if (!people.length) return null;
@@ -297,8 +301,10 @@ function PerPerson({ people }: { people: CompanySynths["counts"]["people"] }) {
         </tbody>
       </table>
       <p className="text-muted-foreground text-sm">{copy.perPersonNote}</p>
-      {supportVisible && people.some((person) => person.account_off) && (
-        <p className="text-muted-foreground text-sm">{copy.accountOffNote}</p>
+      {administrator && people.some((person) => person.account_off) && (
+        <p className="text-muted-foreground text-sm">
+          {copy.accountOffNote(providerName)}
+        </p>
       )}
     </section>
   );

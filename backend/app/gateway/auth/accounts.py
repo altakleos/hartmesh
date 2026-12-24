@@ -237,6 +237,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from app.gateway.auth import account_acts, account_holds, account_rules, account_work, people_page
 from app.gateway.auth.models import User
+from app.gateway.auth.repositories.base import UserNotFoundError
 from app.gateway.auth.repositories.sqlite import ReleasedAccount, SQLiteUserRepository
 from deerflow.config.auth_config import LOCAL_ACCOUNT_ISSUER
 from deerflow.persistence.scheduled_tasks.model import ALL_CONTEXT_MODES
@@ -874,6 +875,9 @@ class AccountsCommand:
             # Acting on whichever came back first would be a wrong-target
             # write, so say so and let the deployer address one by its email.
             candidates = await self._users.list_users_by_identity(*key)
+            if any(account.oauth_issuer for account in candidates):
+                # A deleted account without an issuer has only the subject in common with the one that is meant.
+                candidates = [account for account in candidates if account.oauth_issuer or account.released_at is None]
             if len(candidates) > 1 and one_account:
                 named = ", ".join(sorted(f"{account.oauth_provider} ({account.email})" for account in candidates))
                 raise CommandError(f"{len(candidates)} accounts have subject {key[1]!r} at this issuer, one per configured provider: {named}; address one of them by --email")
@@ -1047,7 +1051,7 @@ class AccountsCommand:
         # provider who is turned off, so it covers every account that identity
         # has here, and everything below reaches each of them. The document
         # names the ones besides the account addressed.
-        siblings = [other for other in await self._users.list_users_by_identity(issuer, subject) if account is None or str(other.id) != str(account.id)]
+        siblings = [other for other in await self._users.list_users_by_identity(issuer, subject) if other.released_at is None and (account is None or str(other.id) != str(account.id))]
         if siblings:
             document["identity_also_covers"] = [{"provider": other.oauth_provider, "email": other.email, "id": str(other.id)} for other in siblings]
         accounts = ([account] if account is not None else []) + siblings
@@ -1408,7 +1412,7 @@ class AccountsCommand:
         """Withdraw the refusal. What ``disable`` held stays off unless ``restore_held``, and every ``enable`` discards the record of it.
 
         A plain ``enable`` discards the record and withdraws the refusal in
-        one transaction, after checking every covered account for release.
+        one transaction, unless the account that is asked about was released.
         With ``restore_held`` the refusal goes first
         and each held target leaves the record once it is settled, so a
         re-run finishes a restore that was stopped.
@@ -1421,6 +1425,8 @@ class AccountsCommand:
             )
         except ReleasedAccount as exc:
             return {"command": "enable", "error": "released", "id": exc.account_id, "returncode": 1}
+        except UserNotFoundError:
+            raise CommandError("the accounts of this person changed while this ran, for example because they were let in again; nothing was turned on, so look with `list` and run this again if it is still needed") from None
         if self._sweeps is not None:
             # So each Gateway takes the person off its refused list now,
             # rather than cut what they open for up to its periodic look.
@@ -1470,6 +1476,8 @@ class AccountsCommand:
             )
             if any(entry["reason"] == "turned_off_again" for entry in stayed_off):
                 document["note"] += "; the ones whose reason is `turned_off_again` met a new refusal and are still recorded for it"
+            if any(entry["reason"] == "account_deleted" for entry in stayed_off):
+                document["note"] += "; the ones whose reason is `account_deleted` stay off for good: their account was deleted, and they are no longer recorded"
             if failed:
                 document["note"] += "; the ones whose reason is `restore_failed` could not be turned back on and are still recorded; a running Gateway tries them again by itself, or re-run this command with --restore-held to try them now"
             if not record:
