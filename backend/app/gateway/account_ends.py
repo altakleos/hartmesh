@@ -23,6 +23,7 @@ from deerflow.persistence.agent_instances.model import AgentInstanceRow
 from deerflow.persistence.thread_meta.model import ThreadMetaRow
 from deerflow.persistence.user.access import AccountWorkRow, disabled_at
 from deerflow.persistence.user.model import UserRow
+from deerflow.utils.task_end import wait_and_tell
 
 logger = logging.getLogger(__name__)
 
@@ -85,7 +86,7 @@ class HereEnds:
     async def stop(self) -> None:
         for task in self._ending.values():
             task.cancel()
-        await self.settled()
+        await wait_and_tell(self._ending.values())
 
     async def look(self, working: set[str]) -> None:
         """End what is held here; ``working``: the accounts this process has claimed, whose sandboxes it stops there."""

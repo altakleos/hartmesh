@@ -9,8 +9,13 @@ from collections.abc import Iterable
 logger = logging.getLogger(__name__)
 
 #: How long all of them together may take. Those that are left are named in the log.
-END_SECONDS = 5.0
-CANCEL_AGAIN_SECONDS = 0.5
+#: Part of what every deployment's stop grace period covers (``tests/_gateway_shutdown_budget.py``).
+END_SECONDS = 3.0
+#: Long enough for a task to give its database connection back: cancelled again
+#: while it closes one, it never finishes that.
+CANCEL_AGAIN_SECONDS = 2.0
+#: When a wait without a limit says what it waits for.
+TELL_SECONDS = 5.0
 
 
 def _where(task: asyncio.Task) -> str:
@@ -41,3 +46,14 @@ async def end_tasks(tasks: Iterable[asyncio.Task | None], *, seconds: float | No
     for task in pending:
         logger.error("%s did not end although it was cancelled again and again; the stop goes on without it. It waits at %s", task.get_name(), _where(task))
     return pending
+
+
+async def wait_and_tell(tasks: Iterable[asyncio.Task]) -> None:
+    """Wait without a limit for ``tasks``, which are being cancelled, and say in the log which ones take long."""
+    given = set(tasks)
+    if not given:
+        return
+    _, pending = await asyncio.wait(given, timeout=TELL_SECONDS)
+    for task in pending:
+        logger.warning("The stop still waits for %s, cancelled %.0f seconds ago. It waits at %s", task.get_name(), TELL_SECONDS, _where(task))
+    await asyncio.gather(*given, return_exceptions=True)

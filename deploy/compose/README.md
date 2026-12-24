@@ -7312,9 +7312,10 @@ Gateway the same way. It takes no new connections and gives the open ones 10 s
 (`--timeout-graceful-shutdown` in `gateway/run.sh`): an answer still streaming
 is cut off then. After that it ends the runs in flight, saves the memory it has
 not written yet and removes its sandboxes. The steps with a limit of their own
-add up to 76 s, so `compose.yaml` gives the Gateway 90 s before Docker kills
+add up to 79 s, so `compose.yaml` gives the Gateway 90 s before Docker kills
 it. Most stops take far less. With `-t`, give at least 90; `hm stop -t 120
-gateway` is fine. Removing sandboxes has no limit of its own.
+gateway` is fine. A few steps have no limit of their own, removing sandboxes
+among them.
 
 Releases up to `2.2.0+hartmesh.137` waited for open connections without a
 limit and had 60 s in all. One open page could use that up, and the Gateway was
