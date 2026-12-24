@@ -312,20 +312,24 @@ class HeldBack:
     newer: bool  # The service offers something the provider has not sorted.
 
 
+def limiting_choice(store, entry):
+    """What the choice that keeps something back is called at this service, for the person who made it."""
+    from deerflow.config.ui_config import DEFAULT_PRODUCT_NAME
+
+    called = (entry.display.choices or GENERAL_CHOICES).without.name
+    product = getattr(store, "product_name", DEFAULT_PRODUCT_NAME)
+    return LocalizedText(**{language: text.replace("{service}", entry.name).replace("{product}", product) for language, text in called.model_dump().items()})
+
+
 def held_back(definition, names):
     """For a definition with a limiting choice, or None. ``names``: all that the service offers."""
     data, store = definition.service_connection, definition.store_for_use()
     entry = store.catalog.entry(data["service_id"], "own")
     if "offered_tools" not in data or not entry or not entry.actions:
         return None
-    from deerflow.config.ui_config import DEFAULT_PRODUCT_NAME
-
     limit, actions = data["offered_tools"], entry.actions
     offered = {name for name in names if limit is None or name in limit}
-    called = (entry.display.choices or GENERAL_CHOICES).without.name
-    product = getattr(store, "product_name", DEFAULT_PRODUCT_NAME)
-    filled = {language: text.replace("{service}", entry.name).replace("{product}", product) for language, text in called.model_dump().items()}
-    return HeldBack(LocalizedText(**filled), tuple(name for name in actions.critical if name in offered), bool(offered.difference(actions.critical, actions.ordinary)))
+    return HeldBack(limiting_choice(store, entry), tuple(name for name in actions.critical if name in offered), bool(offered.difference(actions.critical, actions.ordinary)))
 
 
 def _build(store, db, row, *, shared_synth=False, choice=WITH):

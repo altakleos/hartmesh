@@ -432,6 +432,8 @@ export const connectionsZh = {
     allowedAlways: "你已允许，并选择了“{choice}”。{vendor} 不会再为此询问你。",
     declined: "你没有允许，因此没有执行任何操作。",
     chose: "你选择了“{choice}”。",
+    heldBack:
+      "有一个步骤没有使用你的 {service}：当时你为 {name} 设置的是“{choice}”。",
     expired:
       "{vendor} 的问题已过期，因此没有执行任何操作。如仍需要，请重新提出。",
     companyMember:

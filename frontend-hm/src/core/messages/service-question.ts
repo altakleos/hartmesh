@@ -36,6 +36,7 @@ export interface ServiceQuestionView {
     | "expired"
     | "not_done"
     | "not_answered"
+    | "held_back"
     | "waiting"
     | "ended";
   request_id?: string;
@@ -50,6 +51,8 @@ export interface ServiceQuestionView {
   choices?: ServiceChoice[];
   withheld?: number;
   waiting_for?: string | null;
+  /** The person's own choice for this synth ended the question. */
+  held_back?: { synth: string | null; choice: { en: string; zh: string } };
 }
 
 function record(value: unknown): Record<string, unknown> | null {

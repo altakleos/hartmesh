@@ -444,6 +444,45 @@ describe("ServiceQuestionCard", () => {
       "That did not work, and nothing was changed. Try again.",
     ],
   ];
+  it("says which choice of the person ended it, and for which synth", async () => {
+    const kept = {
+      ...ended("held_back"),
+      held_back: {
+        synth: "Garden help",
+        choice: { en: "Limited", zh: "受限" },
+      },
+    };
+    mock.question.mockResolvedValue(kept);
+    mount();
+    expect(
+      await screen.findByText(
+        /^Your .+ was not used for one step: it was set to “Limited” for Garden help\.$/,
+      ),
+    ).toBeTruthy();
+    expect(screen.queryAllByRole("button")).toHaveLength(0);
+  });
+
+  it("asks again on an open page, so a choice saved on another device takes the buttons away", async () => {
+    rs.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      mock.question.mockResolvedValue(open());
+      mount();
+      await screen.findByText("Allow this once");
+      mock.question.mockResolvedValue({
+        ...ended("held_back"),
+        held_back: {
+          synth: "Garden help",
+          choice: { en: "Limited", zh: "受限" },
+        },
+      });
+      await act(() => rs.advanceTimersByTimeAsync(10_000));
+      await screen.findByText(/it was set to “Limited”/);
+      expect(screen.queryAllByRole("button")).toHaveLength(0);
+    } finally {
+      rs.useRealTimers();
+    }
+  });
+
   for (const [view, line] of lines) {
     it(`closes with “${line}” for ${view.state} ${view.outcome?.kind ?? ""}`, async () => {
       mock.question.mockResolvedValue(view);

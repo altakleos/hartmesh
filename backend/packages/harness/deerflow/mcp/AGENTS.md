@@ -150,7 +150,11 @@ need an administrator unless the credential is personal. Replays compare
 the current account (row id and connection time) or URL endpoint and scope
 before sending. `InstanceConnectionTool` preserves the remote target and
 records `asked` when an approval is needed. The reply is a separate call with
-fresh authority and its own journal entries. Coverage includes
+fresh authority and its own journal entries. Whoever saves a choice that keeps
+tools from a synth calls `end_held_back` in the same transaction, after the grant
+row: it ends the person's waiting questions about them (`held_back`), also while an
+answer is on its way. Such a question never opens again, and the run that carried
+its answer ends normally (`test_ended_service_questions.py`). Coverage includes
 `tests/test_service_question_*.py` and the personal connection runtime tests.
 
 ## Catalogue service connections

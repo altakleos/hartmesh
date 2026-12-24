@@ -227,6 +227,16 @@ class InstanceConnectionTool(BaseTool):
     # The run's inventory notes. They are only in what the model is sent; others can read a stored refusal, so it does not name the choice.
     notes: Any = None
 
+    async def _kept_meanwhile(self, resolve):
+        """Whether the person kept this tool from the synth while the service was asking about it."""
+        from deerflow.mcp.service_connections import why_not_given
+
+        try:
+            data = (await resolve()).catalogue
+        except (ConnectionRefused, AgentDenied):
+            return False  # The question waits as before; its answer is checked anew.
+        return why_not_given(self.remote_name, data["allowed_tools"], data.get("offered_tools", data["allowed_tools"])) == "held-back"
+
     def _why_unissued(self, item):
         from deerflow.mcp.service_connections import why_not_given
 
@@ -426,6 +436,9 @@ class InstanceConnectionTool(BaseTool):
             from deerflow.mcp.service_questions import ConnectionChangedError, ServiceAsksFirst, ServiceQuestionExpired
 
             if isinstance(exc, ServiceAsksFirst):
+                if self.owner_user_id and await self._kept_meanwhile(resolve):
+                    await record("refused", "held-back")
+                    raise self._refusal("held-back") from None
                 await record("asked")
                 raise
             if isinstance(exc, (ServiceQuestionExpired, ConnectionChangedError, ServiceBlocked)):

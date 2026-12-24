@@ -18,6 +18,7 @@ from deerflow.mcp.service_connections import choice_problem
 from deerflow.persistence.agent_instances.model import AgentInstanceRow
 from deerflow.persistence.readers import reader_session
 from deerflow.persistence.service_connections.model import WITH, WITHOUT, ConnectionServiceRow, ServiceConnectionRow, SynthConnectionGrantRow
+from deerflow.persistence.service_questions.sql import end_held_back
 from deerflow.utils.file_io import await_drained, run_file_io
 
 
@@ -117,7 +118,7 @@ async def _change(agents, service, actor, instance_id, service_id, give, choice)
     async with agents._sf() as session, session.begin():
         await agents._reserve_writer(session)
         await hold_people(session, [actor.subject_id])
-        await _accessible(agents, session, actor, instance_id, locked=True)
+        synth = await _accessible(agents, session, actor, instance_id, locked=True)
         if not give:
             await session.execute(
                 delete(SynthConnectionGrantRow).where(
@@ -151,6 +152,9 @@ async def _change(agents, service, actor, instance_id, service_id, give, choice)
             if getattr(cause, "sqlstate", None) == "23503" or getattr(cause, "sqlite_errorname", None) == "SQLITE_CONSTRAINT_FOREIGNKEY":
                 raise _not_connected() from None
             raise
+        if entry.actions:
+            saved = await session.scalar(select(SynthConnectionGrantRow.choice).where(SynthConnectionGrantRow.agent_instance_id == instance_id, SynthConnectionGrantRow.connection_id == row_id))
+            await end_held_back(session, synth, actor.subject_id, entry, saved)
 
 
 async def change_personal_grant(agents, service, actor, instance_id, service_id, *, give, choice=None):
@@ -173,6 +177,7 @@ async def _choose(agents, service, actor, instance_id, service_id, choice):
         changed = await session.execute(update(grant).where(grant.agent_instance_id == instance_id, grant.connection_id == row_id, grant.user_id == actor.subject_id).values(choice=choice))
         if not changed.rowcount:
             raise ConnectionRefusal("not-switched-on", f"{entry.name} is switched off for {synth.name}. Switch it on first.")
+        await end_held_back(session, synth, actor.subject_id, entry, choice)
 
 
 async def choose_for_personal_grant(agents, service, actor, instance_id, service_id, *, choice):

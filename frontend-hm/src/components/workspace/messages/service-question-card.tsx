@@ -37,6 +37,7 @@ const CLOSED = new Set<ServiceQuestionView["state"]>([
   "expired",
   "not_done",
   "not_answered",
+  "held_back",
 ]);
 
 function unavailable(error: unknown) {
@@ -89,7 +90,7 @@ export function ServiceQuestionCard({
   ) => HumanInputSubmitResult | Promise<HumanInputSubmitResult>;
 }) {
   const { user } = useAuth();
-  const { copy, fmt } = useConnectionCopy();
+  const { copy, fmt, language } = useConnectionCopy();
   const titleId = useId();
   const moreId = useId();
   const question = useQuery({
@@ -105,13 +106,14 @@ export function ServiceQuestionCard({
       loadServiceQuestion(threadId, card.request_id, signal),
     retry: false,
     refetchOnWindowFocus: false,
-    // Another participant's answer may arrive without a run on this page.
-    refetchInterval: (query) =>
-      !unavailable(query.state.error) &&
-      (query.state.data?.state === "sending" ||
-        query.state.data?.state === "waiting")
-        ? 2000
-        : false,
+    // Another participant's answer may arrive without a run on this page, and
+    // a choice saved elsewhere ends a question about a person's own account.
+    refetchInterval: (query) => {
+      if (unavailable(query.state.error)) return false;
+      const { state, scope } = query.state.data ?? {};
+      if (state === "sending" || state === "waiting") return 2000;
+      return state === "open" && scope === "personal" ? 10000 : false;
+    },
   });
   const row = useConnections().data?.services.find(
     (service) => service.service_id === card.service_id,
@@ -257,7 +259,7 @@ export function ServiceQuestionCard({
   if (closed) {
     body = (
       <p className="text-sm" aria-live="polite">
-        {outcomeLine(view, copy, fmt)}
+        {outcomeLine(view, copy, fmt, service, language)}
       </p>
     );
   } else {
@@ -349,11 +351,21 @@ function outcomeLine(
   view: ServiceQuestionView,
   copy: ReturnType<typeof useConnectionCopy>["copy"],
   fmt: ReturnType<typeof useConnectionCopy>["fmt"],
+  service: string,
+  language: "en" | "zh",
 ) {
   const words = copy.question;
   const vendor = view.vendor;
   if (view.state === "expired") return fmt(words.expired, { vendor });
   if (view.state === "not_answered") return words.declined;
+  if (view.state === "held_back" && view.held_back?.synth) {
+    const { synth, choice } = view.held_back;
+    return fmt(words.heldBack, {
+      service,
+      choice: choice[language],
+      name: synth,
+    });
+  }
   if (view.state !== "answered" || !view.outcome) return copy.actionFailed;
   const choice = view.outcome.label;
   switch (view.outcome.kind) {

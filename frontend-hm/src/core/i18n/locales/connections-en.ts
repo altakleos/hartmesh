@@ -456,6 +456,8 @@ export const connectionsEn = {
       "You allowed it, and chose “{choice}”. {vendor} will not ask you again for it.",
     declined: "You did not allow it, so nothing was done.",
     chose: "You chose “{choice}”.",
+    heldBack:
+      "Your {service} was not used for one step: it was set to “{choice}” for {name}.",
     expired:
       "{vendor}'s question expired, so nothing was done. Ask again if you still want it.",
     companyMember:
