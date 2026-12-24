@@ -4,7 +4,8 @@ Its model never answers a message with ``slowly`` in it, says a few words of an
 answer to one with ``Begin``, and keeps one with ``patiently`` waiting until the
 file ``may answer`` is there. With a file named in
 ``HOLD_BEFORE_ADMISSION``, it writes that file and holds every start of a run just
-before the run would exist.
+before the run would exist. A stop has as long as it needs to save how its runs
+ended; with ``LOSE_ENDS`` it has a second, and nothing it saves gets through.
 """
 
 import asyncio
@@ -62,7 +63,7 @@ class StoppingGateway:
         (home / "config.yaml").write_text(build_config_yaml(model_block=model, home=home), encoding="utf-8")
         self.extensions = prepare_hermetic_extras(home)
 
-    async def start(self, *, hold: bool = False):
+    async def start(self, *, hold: bool = False, lose_ends: bool = False):
         environment = {
             **os.environ,
             "PYTHONPATH": os.pathsep.join(path for path in sys.path if path),
@@ -73,6 +74,7 @@ class StoppingGateway:
             "DEER_FLOW_INTERNAL_AUTH_TOKEN": self.token,
             "AUTH_JWT_SECRET": "made-up-session-secret",
             "HOLD_BEFORE_ADMISSION": str(self.held) if hold else "",
+            "LOSE_ENDS": "1" if lose_ends else "",
         }
         with (self.home / "gateway.log").open("ab") as log:
             self.process = await asyncio.create_subprocess_exec(sys.executable, "-m", "support.stopping_gateway", str(self.port), env=environment, stdout=log, stderr=log)
@@ -115,6 +117,19 @@ def _hold(marker: str):
     runs.start_run_reporting_reuse = thread_runs.start_run_reporting_reuse = held
 
 
+def _limit_the_stop(lose_ends: bool):
+    from app.gateway import deps
+    from deerflow.persistence.run.sql import RunRepository
+
+    deps._RUN_DRAIN_TIMEOUT_SECONDS = 1 if lose_ends else 120
+
+    async def never(*_args, **_options):
+        await asyncio.sleep(600)
+
+    if lose_ends:
+        RunRepository.finalize_owned = RunRepository.finalize_if_not_cancelled = never
+
+
 async def _may_answer():
     """Waits for the test's word. A stop that closes the chat apps meanwhile lasts until the answer is saved."""
     from app.gateway import app as gateway
@@ -134,4 +149,5 @@ async def _may_answer():
 if __name__ == "__main__":
     if marker := os.environ["HOLD_BEFORE_ADMISSION"]:
         _hold(marker)
+    _limit_the_stop(bool(os.environ["LOSE_ENDS"]))
     uvicorn.run("app.gateway.app:app", port=int(sys.argv[1]), log_config=None, timeout_graceful_shutdown=1)

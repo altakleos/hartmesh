@@ -221,6 +221,22 @@ async def test_a_run_that_still_ends_well_during_the_stop_is_never_called_interr
     assert set(gateway.runs()) == {(run, "success") for run in runs}
 
 
+async def test_a_run_whose_end_was_not_saved_in_time_is_ended_by_the_next_start(gateway, apps):
+    await gateway.start(lose_ends=True)
+    await _everybody_asks(gateway, apps)
+    runs = await _begun(gateway, 3)
+    await gateway.stop()
+    for side in apps:
+        await side.handled()
+    assert set(gateway.runs()) == {(run, "running") for run in runs}
+
+    await gateway.start()
+    assert set(gateway.runs()) == {(run, "error") for run in runs}
+    await _everybody_asks(gateway, apps)
+    assert [await side.says(2) for side in apps] == [CUT["en-US"], CUT["zh-CN"], CUT["en-US"]]
+    assert set(gateway.runs()) == {(run, "error") for run in runs}
+
+
 async def test_the_reason_is_told_after_a_crash_too(gateway, apps):
     await gateway.start()
     await _everybody_asks(gateway, apps)

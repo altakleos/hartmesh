@@ -46997,6 +46997,7 @@
   "tests/test_run_creation_route_contract.py::test_every_run_creation_route_requires_runs_create": 0.459,
   "tests/test_run_cut_by_gateway_stop.py::test_a_run_cut_off_by_a_stop_is_named_as_such_and_never_begun_twice": 35.957646,
   "tests/test_run_cut_by_gateway_stop.py::test_a_run_that_still_ends_well_during_the_stop_is_never_called_interrupted": 37.214208,
+  "tests/test_run_cut_by_gateway_stop.py::test_a_run_whose_end_was_not_saved_in_time_is_ended_by_the_next_start": 39.420334,
   "tests/test_run_cut_by_gateway_stop.py::test_both_routes_describe_that_answer": 5.754698,
   "tests/test_run_cut_by_gateway_stop.py::test_the_answer_to_a_cut_wait_names_the_run": 26.277709,
   "tests/test_run_cut_by_gateway_stop.py::test_the_reason_is_told_after_a_crash_too": 29.647959,
