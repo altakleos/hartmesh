@@ -17,7 +17,7 @@ from sqlalchemy.schema import CreateSchema, DropSchema
 from deerflow.config.run_ownership_config import RunOwnershipConfig
 from deerflow.persistence.run.model import CompletedRunSnapshotRow, RunChangeClockRow, RunRow
 from deerflow.persistence.run.sql import RunRepository
-from deerflow.runtime.runs.manager import ConflictError, RunManager
+from deerflow.runtime.runs.manager import UNCONFIRMED_END_ERROR, ConflictError, RunManager
 from deerflow.runtime.runs.schemas import RunStatus
 from deerflow.runtime.runs.worker import RunContext, run_agent
 from deerflow.runtime.stream_bridge.memory import MemoryStreamBridge
@@ -338,6 +338,24 @@ async def test_a_stop_that_could_not_be_saved_still_reads_as_a_stop(repository, 
     assert (row["status"], row["error"], row["stop_reason"]) == (status, error, None)
     assert told == [(record.run_id, status)]
     await manager.create_or_reject(record.thread_id)
+
+
+@pytest.mark.anyio
+async def test_a_start_that_failed_does_not_read_as_a_stop(repository, quick):
+    """It signals the run to end as well, but nobody has stopped it."""
+    manager, told = listening(repository)
+    record = await manager.create_or_reject("failed start")
+    fault = PersistenceFault(repository, persistent=True)
+    await asyncio.wait_for(manager.fail_start_if_pending(record.run_id, error="no worker"), timeout=10)
+    assert record.abort_event.is_set() and record.status == RunStatus.error
+    await manager._mark_ownership_lost(record, reason="unconfirmed", require_active=False)
+    fault.persistent = False
+
+    await ended(manager)
+
+    row = await repository.get(record.run_id)
+    assert (row["status"], row["error"]) == ("error", UNCONFIRMED_END_ERROR)
+    assert told == [(record.run_id, "error")]
 
 
 @pytest.mark.anyio

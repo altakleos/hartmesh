@@ -1,5 +1,6 @@
 """PostgreSQL text cannot hold a NUL. One in a message must not hold up the conversation."""
 
+import hashlib
 import json
 import uuid
 from functools import partial
@@ -12,7 +13,9 @@ from support.real_gateway import ANSWER, AnsweringModel, real_gateway, started_a
 from app.gateway.run_inputs import RunInputRequest, _parse_input
 from app.gateway.services import launch_scheduled_thread_run
 from deerflow.persistence.engine import get_session_factory
+from deerflow.persistence.models.run_event import RunEventRow
 from deerflow.persistence.run.model import RunRow
+from deerflow.runtime.events.store.db import DbRunEventStore
 
 pytestmark = pytest.mark.no_auto_user
 
@@ -79,18 +82,29 @@ def test_what_names_something_in_a_run_is_refused_before_it_starts(real_gateway,
         {"config": {"configurable": {"note": [{"one": sent}]}}},
         {"config": {"configurable": {sent: "one"}}},
         {"config": {"tags": [sent]}},
-        {"context": {"model_name": sent}},
+        {"config": {"context": {"note": sent}}},
         {"context": {"note": sent}},
         {"checkpoint": {"checkpoint_id": sent}},
         {"checkpoint_id": sent},
         {"interrupt_before": [sent]},
         {"interrupt_after": [sent]},
-        {"conversation_references": [sent]},
-        {"assistant_id": sent},
     ):
         body = {**_LEAD, "input": {"messages": [{"role": "user", "content": "one"}]}, **more}
         said = real_gateway.post(f"/api/threads/{thread}/runs/wait", content=json.dumps(body), headers={"content-type": "application/json"})
         assert (said.status_code, "cannot be stored" in said.text) == (422, True), (more, said.text)
+    # These have a rule of their own, which keeps its answer.
+    for status, words, more in (
+        (400, "not in the configured model allowlist", {"context": {"model_name": sent}}),
+        (400, "not in the configured model allowlist", {"config": {"configurable": {"model_name": sent}}}),
+        (400, "not_offered", {"context": {"model_selection_requested": sent}}),
+        (422, "Invalid agent_name", {"context": {"agent_name": sent}}),
+        (422, "Invalid assistant_id", {"assistant_id": sent}),
+        (400, "does not match", {"checkpoint": {"thread_id": sent}}),
+        (400 if "\x00" in sent else 422, "", {"conversation_references": [sent]}),
+    ):
+        body = {**_LEAD, "input": {"messages": [{"role": "user", "content": "one"}]}, **more}
+        said = real_gateway.post(f"/api/threads/{thread}/runs/wait", content=json.dumps(body), headers={"content-type": "application/json"})
+        assert (said.status_code, words in said.text) == (status, True), (more, said.text)
 
     # What a person notes about a run is free text here too.
     assert _say(real_gateway, thread, "one", config={"metadata": {"note": "a\x00b"}}).status_code == 200
@@ -108,6 +122,23 @@ def test_a_run_that_fails_on_such_a_name_leaves_the_conversation_free(real_gatew
 
         assert said.status_code == 200, said.text
         assert not {"pending", "running"} & {run["status"] for run in real_gateway.get(f"/api/threads/{thread}/runs").json()}
+
+
+def test_what_a_run_leaves_as_evidence_keeps_it(real_gateway):  # noqa: F811
+    """PostgreSQL cannot hold it in bare text, so there the event is kept as JSON. Its digest is that of what is kept."""
+    said = "before\x00after"
+
+    async def kept():
+        events = DbRunEventStore(get_session_factory())
+        put = await events.put(thread_id="t", run_id="r", event_type="test", category="message", content=said)
+        (batched,) = await events.put_batch([{"thread_id": "t", "run_id": "r", "event_type": "test", "category": "message", "content": said}])
+        async with get_session_factory()() as session:
+            rows = (await session.scalars(select(RunEventRow).where(RunEventRow.run_id == "r"))).all()
+        return [put["content"], batched["content"], *(DbRunEventStore._row_to_dict(row)["content"] for row in rows)], [(row.content_sha256, row.content) for row in rows]
+
+    contents, digests = real_gateway.portal.call(kept)
+    assert contents == [said] * 4
+    assert all(digest == hashlib.sha256(content.encode()).hexdigest() for digest, content in digests)
 
 
 def test_a_change_of_the_state_keeps_the_title_without_it(real_gateway):  # noqa: F811

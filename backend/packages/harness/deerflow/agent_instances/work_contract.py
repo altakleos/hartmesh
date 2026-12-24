@@ -12,8 +12,9 @@ from deerflow.utils.thread_id import validate_thread_id
 
 Key = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{32}$")]
 Revision = Annotated[int, Field(strict=True, ge=1, le=2147483647)]
-# A synth's own report comes through no route that could clean it.
-Statement = Annotated[str, BeforeValidator(lambda said: without_nul(said) if isinstance(said, str) else said), StringConstraints(strip_whitespace=True, min_length=1, max_length=4096)]
+# A synth's own report comes through no route that could clean it. The cleaning stands
+# last, so it runs first and the text's own rules keep their released answers.
+Statement = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=4096), BeforeValidator(lambda said: without_nul(said) if isinstance(said, str) else said)]
 
 
 def _may_be_empty(value, handler):

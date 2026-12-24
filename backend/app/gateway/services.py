@@ -2941,6 +2941,9 @@ NO_MODEL_DETAIL = {"message": "No AI model is set up here yet. Ask an administra
 NOT_OFFERED_DETAIL = {"message": "The model you chose is not available here. Choose another one.", "code": "not_offered"}
 # Bound the saved selection before it can appear in run events.
 MAX_MODEL_NAME = 255
+# What a run's body names and a rule below refuses in its own words, before the run
+# starts. So do the assistant and the conversations it refers to.
+_REFUSED_BY_THEIR_OWN_RULE = frozenset({"model_name", "model_selection_requested", "agent_name", "thread_id"})
 
 
 def _admit_model_choice(app_config: AppConfig, model_name: str | None, express: Any) -> None:
@@ -2962,7 +2965,7 @@ def _admit_model_choice(app_config: AppConfig, model_name: str | None, express: 
     if row is not None:
         return
     entry = app_config.row_of(model_name) not in (None, model_name)
-    if entry or len(model_name) > MAX_MODEL_NAME or any(ord(char) < 32 or 127 <= ord(char) < 160 for char in model_name):
+    if entry or len(model_name) > MAX_MODEL_NAME or any(ord(char) < 32 or 127 <= ord(char) < 160 or 0xD800 <= ord(char) < 0xE000 for char in model_name):
         raise HTTPException(status_code=400, detail=f"Model {model_name[:MAX_MODEL_NAME]!r} is not in the configured model allowlist")
 
 
@@ -3022,8 +3025,11 @@ async def _start_run(
     config = getattr(body, "config", None) or {}
     sent = {name: getattr(body, name, None) for name in ("input", "command", "metadata")} | {"config": config.get("metadata")}
     make_storable(sent, frozenset(sent))
-    named = ("assistant_id", "context", "checkpoint", "checkpoint_id", "interrupt_before", "interrupt_after", "conversation_references")
-    refuse_unstorable([{key: value for key, value in config.items() if key != "metadata"}, *(getattr(body, name, None) for name in named)])
+    named = [getattr(body, name, None) for name in ("checkpoint_id", "interrupt_before", "interrupt_after")]
+    named += [value for key, value in config.items() if key not in ("metadata", "configurable", "context")]
+    for part in (config.get("configurable"), config.get("context"), getattr(body, "context", None), getattr(body, "checkpoint", None)):
+        named.append({key: value for key, value in part.items() if key not in _REFUSED_BY_THEIR_OWN_RULE} if isinstance(part, dict) else part)
+    refuse_unstorable(named)
 
     capture_intent = None
     if capture_requested:

@@ -29,7 +29,6 @@ from deerflow.runtime.events.message_identity import message_identity
 from deerflow.runtime.events.producer import HistorySeedAuthority, RunEventProducerRejected, current_producer
 from deerflow.runtime.events.store.base import RunEventLifecycleRejected, RunEventStore, RunEventStoreNotCommittedError, SessionAwareRunEventLifecycleGuard
 from deerflow.runtime.user_context import AUTO, _AutoSentinel, get_current_user, resolve_user_id
-from deerflow.utils.storable_text import without_nul
 from deerflow.utils.time import coerce_iso
 
 logger = logging.getLogger(__name__)
@@ -87,6 +86,10 @@ class DbRunEventStore(RunEventStore):
         # process ever wrote would then hold one until it was deleted.
         self._write_locks: weakref.WeakValueDictionary[str, asyncio.Lock] = weakref.WeakValueDictionary()
 
+    def _on_postgres(self) -> bool:
+        bind = getattr(self._sf, "kw", {}).get("bind")
+        return bind is not None and bind.dialect.name == "postgresql"
+
     def _get_write_lock(self, thread_id: str) -> asyncio.Lock:
         """Return (creating if needed) the per-thread seq-assignment lock."""
         lock = self._write_locks.get(thread_id)
@@ -132,12 +135,12 @@ class DbRunEventStore(RunEventStore):
                 metadata = {**(metadata or {}), "content_truncated": True, "original_byte_length": len(encoded)}
         return content, metadata or {}
 
-    @staticmethod
-    def _content_to_db(content: Any, metadata: dict | None) -> tuple[str, dict]:
+    def _content_to_db(self, content: Any, metadata: dict | None) -> tuple[str, dict]:
         metadata = metadata or {}
-        if isinstance(content, str):
-            # JSON content escapes a NUL; bare text has to lose it.
-            return without_nul(content), metadata
+        # PostgreSQL cannot hold a NUL in bare text. JSON escapes it, so there it is
+        # kept as well, and like all JSON its digest is that of what is stored.
+        if isinstance(content, str) and not ("\x00" in content and self._on_postgres()):
+            return content, metadata
 
         db_content = json.dumps(content, default=str, ensure_ascii=False)
         metadata = {**metadata, "content_is_json": True}

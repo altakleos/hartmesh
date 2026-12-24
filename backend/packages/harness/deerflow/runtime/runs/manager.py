@@ -4304,7 +4304,9 @@ class RunManager:
         if not self.heartbeat_enabled and self._store is not None and not self._shutting_down.is_set():
             # Without leases, and so without the periodic pass, no other worker
             # ends this row. Which write failed makes no difference to that.
-            self._unended[record.run_id] = (record, record.abort_event.is_set())
+            # A failed start sets the event too, but only a rollback ends as an error.
+            stopping = record.abort_event.is_set() and (record.status != RunStatus.error or record.abort_action == "rollback")
+            self._unended[record.run_id] = (record, stopping)
             self._start_recovery_task(self._end_unended_runs, "deerflow-unconfirmed-run-recovery")
         record.ownership_lost = True
         record.terminal_confirmed = False
