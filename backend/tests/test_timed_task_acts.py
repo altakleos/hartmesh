@@ -35,6 +35,8 @@ from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, Agent
 from deerflow.persistence.scheduled_task_details.model import ScheduledTaskActRow
 from deerflow.persistence.scheduled_task_runs.model import ScheduledTaskRunRow
 from deerflow.persistence.scheduled_tasks.model import ScheduledTaskRow
+from deerflow.persistence.scheduled_tasks.sql import hold_active_tasks
+from deerflow.persistence.user.access import IdentityHoldRow
 from deerflow.runtime.run_origin import make_origin
 from deerflow.runtime.runs.store.memory import MemoryRunStore
 from deerflow.spaces.contract import PrincipalRef
@@ -60,7 +62,8 @@ async def ask(company, monkeypatch):
     from app.gateway.routers import agent_instances, synth_tasks
 
     async with company.sf.kw["bind"].begin() as connection:
-        await connection.run_sync(lambda sync: ScheduledTaskActRow.__table__.create(sync, checkfirst=True))
+        for table in (ScheduledTaskActRow, IdentityHoldRow):
+            await connection.run_sync(table.__table__.create, checkfirst=True)
     monkeypatch.setattr(agent_instances, "get_agents_api_config", lambda: SimpleNamespace(enabled=True))
     monkeypatch.setattr(synth_tasks, "get_config", lambda: SimpleNamespace(scheduler=SchedulerConfig()))
 
@@ -395,6 +398,19 @@ async def test_a_pause_lets_the_work_go_on_and_ends_what_waits(company, works, a
     assert (time.status, time.error, piece.outcome) == ("interrupted", "task-paused", "stopped")
     await company.poll(2)
     assert len(works) == 1
+
+
+@pytest.mark.parametrize("name", ["pause", "resume", "withdraw"])
+async def test_what_the_owner_says_ends_the_wait_to_come_back_after_their_account_was_off(company, act, name):
+    await company.give()
+    async with company.sf.begin() as session:
+        await hold_active_tasks(session, ["alice"], now=datetime.now(UTC))
+        for task_id in ("weekly", "another"):
+            session.add(IdentityHoldRow(issuer="i", subject="alice", kind="schedule", target_id=task_id, user_id="alice", held_at=datetime.now(UTC)))
+    assert (await act("change", name="Weekly")).status_code == 200
+    assert len(await company.rows(IdentityHoldRow)) == 2, "another title says nothing of whether it runs"
+    assert (await act(name)).status_code == 200
+    assert [row.target_id for row in await company.rows(IdentityHoldRow)] == ["another"]
 
 
 async def test_resuming_after_the_only_time_has_passed_says_so(company, act):

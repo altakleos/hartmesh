@@ -25,12 +25,14 @@ from deerflow.persistence.scheduled_task_details.sql import first_answer, keep_a
 from deerflow.persistence.scheduled_task_runs.model import ScheduledTaskRunRow
 from deerflow.persistence.scheduled_tasks import ScheduledTaskQuotaExceeded, ScheduledTaskRepository
 from deerflow.persistence.scheduled_tasks.model import SYNTH_CONTEXT_MODE, TERMINAL_TASK_STATUSES, ScheduledTaskRow
-from deerflow.persistence.scheduled_tasks.sql import ACTIVE_TASK_STATUSES
+from deerflow.persistence.scheduled_tasks.sql import ACTIVE_TASK_STATUSES, _decided_by_the_person
 from deerflow.scheduler.schedules import synth_schedule_allowed
 from deerflow.utils.file_io import await_drained
 
 NAME_MAX = 64
 _TIMES = ("schedule_type", "schedule_spec", "timezone")
+# With these the owner says whether the task runs, so it no longer waits to come back after their account was off.
+_DECIDES = frozenset({"pause", "resume", "withdraw"})
 # What the assignment calls each field of a task's words.
 _WORDS = {"objective": "prompt", "success_criteria": "done_when", "sources": "sources", "responsibility": "responsibility"}
 
@@ -95,6 +97,8 @@ class TimedTasks:
                 task.updated_at = now
                 answer = self._answer(task, details) | more
                 await keep_act(session, **kept, result=answer)
+                if action in _DECIDES:
+                    await _decided_by_the_person(session, task_id)
                 return answer
 
         return await await_drained(once())
