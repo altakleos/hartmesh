@@ -1481,13 +1481,17 @@ This gateway provides runtime endpoints for agent runs plus custom endpoints for
     )
 
     # Auth: reject unauthenticated requests to non-public paths (fail-closed safety net)
+    from sqlalchemy.exc import DBAPIError
+
     from app.gateway.refusals import SynthUnavailable, off_handler, refusal_handler, unavailable_handler
+    from app.gateway.storable_text import NamesNothing, unstorable_handler
     from deerflow.agent_instances.contract import Refusal
     from deerflow.persistence.user.access import AccountIsOff
 
     app.add_exception_handler(Refusal, refusal_handler)
     app.add_exception_handler(SynthUnavailable, unavailable_handler)
     app.add_exception_handler(AccountIsOff, off_handler)
+    app.add_exception_handler(DBAPIError, unstorable_handler)
 
     @app.middleware("http")
     async def bind_customer_policy(request: Request, call_next):
@@ -1575,6 +1579,8 @@ This gateway provides runtime endpoints for agent runs plus custom endpoints for
     from app.gateway.routers import ai_models, company_model_keys, model_states
 
     app.add_middleware(company_model_keys.PrivateResponses)
+    # Outside of everything that asks a database, so strangers get its answer too.
+    app.add_middleware(NamesNothing)
     app.include_router(company_model_keys.router)
     app.include_router(model_states.router)
     app.include_router(ai_models.router)

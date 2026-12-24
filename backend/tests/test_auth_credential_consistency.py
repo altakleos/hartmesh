@@ -20,6 +20,7 @@ from app.gateway.auth.models import User
 from app.gateway.auth.password import hash_password, verify_password
 from app.gateway.auth.repositories.sqlite import SQLiteUserRepository
 from deerflow.persistence.user.access import AccountActRow, DisabledIdentityRow, InstallationFactRow, RoleLimitRow
+from deerflow.persistence.user.administrator_source import AdministratorSourceRow
 from deerflow.persistence.user.model import UserRow
 from deerflow.persistence.user.password_link import PasswordLinkRow
 
@@ -31,7 +32,7 @@ async def repo(tmp_path):
     # A dedicated disposable PostgreSQL database can run this same contract.
     url = os.environ.get("HARTMESH_CREDENTIAL_TEST_DATABASE_URL", f"sqlite+aiosqlite:///{tmp_path / 'users.db'}")
     engine = create_async_engine(url)
-    tables = (UserRow.__table__, PasswordLinkRow.__table__, AccountActRow.__table__, InstallationFactRow.__table__, DisabledIdentityRow.__table__, RoleLimitRow.__table__)
+    tables = (UserRow.__table__, AdministratorSourceRow.__table__, PasswordLinkRow.__table__, AccountActRow.__table__, InstallationFactRow.__table__, DisabledIdentityRow.__table__, RoleLimitRow.__table__)
     async with engine.begin() as connection:
         for table in tables:
             await connection.run_sync(table.create)

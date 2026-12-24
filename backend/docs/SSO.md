@@ -116,7 +116,7 @@ providers:
     auto_create_users: true         # Auto-create DeerFlow account on first SSO login (default: true)
     require_verified_email: true    # Reject logins without verified email (default: true)
     allowed_email_domains: []       # Restrict to specific domains (default: no restriction)
-    admin_emails: []                # Auto-grant admin role to these emails (default: none)
+    admin_emails: []                # Give or end the admin role at each sign-in; without entries (default) it is left alone
 
     # Security features (both enabled by default)
     pkce_enabled: true

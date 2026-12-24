@@ -1,5 +1,7 @@
 Decide new tables and columns in `app/gateway/account_data/register.py`.
 
+`0087_administrator_sources`: a `here` row blocks downgrade; the others are derived again.
+
 `0086_password_links` (not resets), `0083_held_while_off`: a row blocks downgrade.
 
 `0085_account_work`: a row or an unchanged act blocks downgrade.
@@ -54,9 +56,7 @@ original ancestry; schema availability does not enable deferred runtime/routes.
 `0053_work_operation_indexes` appends nonunique activation/operation leading-key
 indexes to Work attempts/events after 0052. Global conflicting-evidence reads
 must not hide other targets behind scoped predicates. Upgrade verifies existing
-index shape; downgrade removes only these indexes. No rows, historical ancestry
-or bootstrap compatibility floor change. Qualify old-to-new, fresh bootstrap and
-downgrade/reupgrade on SQLite/PostgreSQL in the matching migration test.
+index shape; downgrade removes only these indexes.
 
 HartMesh's own chain (`0027_account_access` … `0044_telegram_assistant_ids`) forks
 from `0026_mcp_task_lease_tokens`; upstream's `0027_notification_deliveries` …

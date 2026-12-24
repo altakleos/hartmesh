@@ -167,6 +167,36 @@ export const peopleEn = {
       `The account and files of ${full} are deleted.${free ? " The seat is free." : ""}`,
     doneUnused: (full: string) => `The account of ${full} is deleted.`,
   },
+  role: {
+    make: "Make administrator",
+    back: "No longer an administrator",
+    makeTitle: (full: string) => `Make ${full} an administrator?`,
+    can: (passwords: boolean) =>
+      `Administrators add people, ${passwords ? "make new links, " : ""}turn accounts off and delete them, and change the company's settings.`,
+    cannot:
+      "From their own account, they can't open anybody's private synths, or chats and files that were not shared.",
+    backTitle: (full: string) => `${full}: no longer an administrator?`,
+    keeps: (name: string) =>
+      `${name} keeps everything of their own, and can no longer manage people or the company's settings.`,
+    madeBy: (who: string, date: string | null) =>
+      `Administrator, made by ${who}${date ? `, ${date}` : ""}.`,
+    start: "Administrator since the start.",
+    /** Before the next one, of somebody who is an administrator. */
+    is: "Administrator. ",
+    claim: (provider: string) => `${provider} decides who is an administrator.`,
+    limit: (provider: string, name: string) =>
+      `${provider} has set that ${name} can't be an administrator.`,
+    /** Whoever has a password can lose it. */
+    only: (provider: string | null) =>
+      `You are the only administrator. ${
+        provider
+          ? `If you lose your password, only ${provider} can help you back in. `
+          : ""
+      }Make one more person an administrator.`,
+    last: (full: string) =>
+      `${full} is the only administrator. Make somebody else an administrator first.`,
+    failed: "It could not be changed. Try again.",
+  },
   deleted: {
     group: (n: number) => `Deleted (${n})`,
     on: (date: string) => `Deleted ${date}`,

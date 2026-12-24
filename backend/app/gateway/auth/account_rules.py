@@ -9,19 +9,22 @@ from __future__ import annotations
 
 from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from functools import cached_property
 from typing import TYPE_CHECKING, Any
 
 from fastapi import HTTPException
-from sqlalchemy import select
+from sqlalchemy import case, delete, func, literal, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from deerflow.config.auth_config import LOCAL_ACCOUNT_ISSUER
-from deerflow.persistence.user.access import ROLES, DisabledIdentityRow, RoleLimitRow, issuer_key, limited_role, local_account
+from deerflow.persistence.user.access import LIMIT_ROLES, ROLES, DisabledIdentityRow, RoleLimitRow, issuer_key, limited_role, local_account
+from deerflow.persistence.user.administrator_source import HERE, PROVIDER, START, AdministratorSourceRow
 from deerflow.persistence.user.model import UserRow
 from deerflow.utils.file_io import run_file_io
 
 if TYPE_CHECKING:
+    from app.gateway.auth.account_acts import Actor
     from app.gateway.auth.models import User
 
 
@@ -45,10 +48,19 @@ class OwnAccount(Exception):
 
 @dataclass(frozen=True)
 class SignInWays:
-    """How people sign in here. ``providers`` maps each name to its issuer; None when no configuration says."""
+    """How people sign in here. ``providers`` maps each name to its issuer; None when no configuration says.
+
+    ``claims`` names those whose claim carries the role, and
+    ``unlisted`` those for which the settings name nobody now.
+    """
 
     passwords: bool = True
     providers: Mapping[str, str] | None = None
+    claims: frozenset[str] = frozenset()
+    unlisted: frozenset[str] = frozenset()
+
+    def claim_decides(self, row: UserRow) -> bool:
+        return not local_account(row) and row.oauth_provider in self.claims
 
     def open_to(self, row: UserRow) -> bool:
         if local_account(row):
@@ -67,7 +79,13 @@ def sign_in_ways() -> SignInWays:
         auth = get_app_config().auth
     except FileNotFoundError:
         return SignInWays()
-    return SignInWays(passwords=auth.local.enabled is not False, providers={name: provider.issuer for name, provider in auth.oidc.providers.items()} if auth.oidc.enabled else {})
+    offered = auth.oidc.providers if auth.oidc.enabled else {}
+    return SignInWays(
+        passwords=auth.local.enabled is not False,
+        providers={name: provider.issuer for name, provider in offered.items()},
+        claims=frozenset(name for name, provider in offered.items() if provider.access_roles),
+        unlisted=frozenset(name for name, provider in offered.items() if not provider.access_roles and not provider.admin_emails),
+    )
 
 
 @dataclass(frozen=True)
@@ -102,12 +120,126 @@ class Refusals:
     def role(self, row: UserRow) -> str:
         """The role the account has under its limit."""
         role = row.system_role
-        if role == ROLES[0] or local_account(row):
+        if role == ROLES[0]:
             return role
-        for issuer, subject, limit in self.limits:
-            if subject == row.oauth_id and (not row.oauth_issuer or issuer == issuer_key(row.oauth_issuer)):
-                role = limited_role(role, limit)
+        for limit in self._limits_of(row):
+            role = limited_role(role, limit)
         return role
+
+    def limited(self, row: UserRow) -> bool:
+        """Whether a limit is set for the account, whatever role it has."""
+        return bool(self._limits_of(row))
+
+    def _limits_of(self, row: UserRow) -> list[str]:
+        if local_account(row):
+            return []
+        return [limit for issuer, subject, limit in self.limits if subject == row.oauth_id and (not row.oauth_issuer or issuer == issuer_key(row.oauth_issuer))]
+
+
+def _within_limit(role: str, row: UserRow) -> Any:
+    """``role``, held at the limit of the row being written, as one SQL expression.
+
+    Evaluated in the write itself, because a Gateway of an earlier release may
+    set a limit without the installation's lock. A row with no recorded issuer
+    matches on its subject alone, failing closed like every other read.
+    """
+    if local_account(row):
+        return literal(role)
+    limit = select(func.min(RoleLimitRow.role)).where(RoleLimitRow.subject == UserRow.oauth_id)
+    if row.oauth_issuer:
+        limit = limit.where(RoleLimitRow.issuer == issuer_key(row.oauth_issuer))
+    held = limit.scalar_subquery()
+    # A limit this code does not know holds the lowest role, as every read does.
+    return case((held.is_(None), literal(role)), *((held == ceiling, literal(limited_role(role, ceiling))) for ceiling in LIMIT_ROLES), else_=literal(ROLES[0]))
+
+
+def _origin(row: UserRow) -> str:
+    return START if local_account(row) else PROVIDER
+
+
+def role_sources(row: UserRow, recorded: Iterable[str]) -> set[str]:
+    """Where the role of the account comes from, given what is recorded.
+
+    A Gateway of an earlier release writes the role alone, and what it wrote counts:
+    no source outlives a role it took away, or the role would come back by itself.
+    """
+    if row.system_role != "admin":
+        return set()
+    return set(recorded) or {_origin(row)}
+
+
+def sources_now(row: UserRow, recorded: Iterable[str], ways: SignInWays) -> set[str]:
+    """``role_sources`` as the settings are now, for whoever reads them or takes the role back.
+
+    Without entries in the settings, ``provider`` is answered as ``start``;
+    otherwise nobody could end it. The answer depends on the settings alone and
+    is never written to the table.
+    """
+    sources = role_sources(row, recorded)
+    if PROVIDER in sources and not local_account(row) and row.oauth_provider in ways.unlisted:
+        return sources - {PROVIDER} | {START}
+    return sources
+
+
+def on_list(listed: Collection[str], email: str) -> bool:
+    lowered = email.lower()
+    return any(candidate.lower() == lowered for candidate in listed)
+
+
+def role_on_list(listed: Collection[str], email: str) -> str | None:
+    """The role that the administrators' list gives an address; None without any entry, and then the caller changes nothing."""
+    if not listed:
+        return None
+    return "admin" if on_list(listed, email) else "user"
+
+
+async def loses_role(session: AsyncSession, row: UserRow, *, by_claim: bool) -> bool:
+    """Whether this administrator is none any more once their sign-in says so: a claim ends it alone, a list only what it gave."""
+    if row.system_role != "admin" or by_claim:
+        return row.system_role == "admin"
+    recorded = await session.scalars(select(AdministratorSourceRow.source).where(AdministratorSourceRow.account_id == row.id))
+    return role_sources(row, recorded) <= {_origin(row)}
+
+
+async def settle_role(session: AsyncSession, account_id: str, *, says: str | None = None, by_claim: bool = False, made_by: Actor | None = None, taken_back: bool = False) -> str:
+    """Store the role of an account as its sources and its limit make it, and return it.
+
+    The only writer of ``users.system_role`` and of ``administrator_sources``.
+    ``says`` is the role that the account's own origin gives it now: the
+    company's sign-in, or the first set-up; None when it says nothing.
+    ``by_claim`` says that nothing else counts beside it. ``made_by`` decided here that the
+    account is an administrator; ``taken_back`` ends every source, after
+    ``administrators.why_not_take_back`` allowed it or because a limit is set. An administrator is whoever has any source, and a limit ends
+    them all: lifting it gives nothing back. The caller holds the
+    installation's lock, on PostgreSQL also the identity's and the row.
+    """
+    row = await session.get(UserRow, account_id, populate_existing=True)
+    recorded = set(await session.scalars(select(AdministratorSourceRow.source).where(AdministratorSourceRow.account_id == account_id)))
+    origin, sources = _origin(row), role_sources(row, recorded)
+    # A row that no longer counted does not come back with its old maker and date.
+    valid = recorded & sources
+    if says == "admin":
+        sources.add(origin)
+    elif says is not None:
+        sources = set() if by_claim else sources - {origin}
+    if taken_back:
+        sources.clear()
+    if made_by is not None:
+        sources.add(HERE)
+    lower = says or row.system_role
+    role = "admin" if sources else lower if lower != "admin" else ROLES[0]
+    write = update(UserRow).where(UserRow.id == account_id).values(system_role=_within_limit(role, row))
+    stored = await session.scalar(write.returning(UserRow.system_role).execution_options(synchronize_session=False))
+    if stored != "admin":
+        sources.clear()
+    kept = valid & sources
+    if ended := recorded - kept:
+        await session.execute(delete(AdministratorSourceRow).where(AdministratorSourceRow.account_id == account_id, AdministratorSourceRow.source.in_(ended)))
+    for source in sources - kept:
+        by = made_by if source == HERE else None
+        session.add(AdministratorSourceRow(account_id=account_id, source=source, by_kind=by and by.kind, by_id=by and by.id, at=datetime.now(UTC)))
+    await session.flush()
+    return stored
 
 
 def administrators(rows: Iterable[UserRow], ways: SignInWays, refusals: Refusals) -> list[UserRow]:
@@ -126,6 +258,11 @@ def needs_own_password(target: UserRow, acting: Any) -> bool:
     Only for an administrator's account, and only of somebody who has a password.
     """
     return target.system_role == "admin" and acting.password_hash is not None
+
+
+def has_own_password(acting: Any, ways: SignInWays) -> bool:
+    """Whether *acting* can be asked for a password of their own. One left over from before the company's sign-in is none."""
+    return ways.passwords and acting.password_hash is not None
 
 
 def last_ones(found: Collection[UserRow]) -> set[str]:
@@ -159,8 +296,17 @@ async def refuse_last(session: AsyncSession, leaving: Collection[str]) -> None:
         raise LastAdministrator()
 
 
+async def refuse_last_role(session: AsyncSession, rows: Collection[UserRow]) -> None:
+    """Before these accounts lose the role: also whoever is off keeps it while nobody else could administer."""
+    await refuse_last(session, [row.id for row in rows])
+    refusals = await Refusals.read(session)
+    for row in rows:
+        if row.released_at is None and refusals.is_off(row):
+            await refuse_last_release(session, row)
+
+
 async def refuse_last_release(session: AsyncSession, row: UserRow) -> None:
-    """An account that is off administers nothing, but it could be turned on again until its seat is released."""
+    """An account that is off administers nothing, but it could be turned on again until its seat is released or its role taken back."""
     if (await Refusals.read(session)).role(row) == "admin" and not await able_administrators(session):
         raise LastAdministrator()
 
