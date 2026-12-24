@@ -415,6 +415,19 @@ code. The candidate must hold it, with who added it and when, and so must the
 older release after the way back. A release that saves no search keys is said so
 in the evidence.
 
+Every job also compares who is an administrator. The upgrade must leave each
+account its role and its sessions and record one source per administrator. An
+administrator then gives the role on the page **People** and ends it, and
+`accounts make-administrator` gives it once more. While a role that was given
+after the upgrade stands, the migration must refuse to be undone. The restored
+older release must have its own administrators again.
+
+The `agents` job repeats this for a company sign-in, on a SQLite database of its
+own with networking disabled: the list of administrators, someone who is turned
+off, the last administrator, a role given by the operator and a claim that
+decides. The older image must refuse the upgraded database if it does not know
+its schema. Read `administrators.json` in the artifact.
+
 The `agents` job also opens a separate populated SQLite database using the
 older, candidate, then older backend image. Each runs its installed migrations
 with networking disabled. For a snapshot return, the older image reads a
