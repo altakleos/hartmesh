@@ -257,19 +257,19 @@ async def test_a_second_press_on_the_result_asks_again_and_takes_one_answer(chat
 
 SINCE = [
     ("succeeded", "A newer result has come since. Ask for changes to that one.", "之后已有更新的结果。请对最新的结果提出修改。"),
-    ("running", "The task has started again since and is being worked on. Wait for the new result.", "任务之后又执行了，目前正在处理。请等待新的结果。"),
+    ("running", "The task has run again since and is being worked on. Wait for the new result.", "任务之后又执行了，目前正在处理。请等待新的结果。"),
 ]
 
 
 def test_the_words_for_an_earlier_result_and_for_what_is_not_typed():
-    """In English a chat says "start" where the page says "run"."""
+    """A chat and the page use the same words for a task that made something newer."""
     said = {
         "newer.done": ("A newer result has come since. Reopen that one if it has to change.", "之后已有更新的结果。如需修改，请重新打开最新的结果。"),
-        "newer.question": ("The task has started again since and asks a question. Answer that one first.", "任务之后又执行了，并提出了一个问题。请先回答那个问题。"),
-        "newer.resume": ("The task has started again since and waits for “Resume”. Go on with the newer one.", "任务之后又执行了，正在等待“恢复执行”。请从较新的一次继续。"),
-        "newer.unfinished": ("The task has started again since and did not finish. Resume that one, or start the task again.", "任务之后又执行了，但未完成。请恢复那一次，或重新执行任务。"),
-        "newer.stopped": ("The task has started again since and was stopped. Start it again if you still need a result.", "任务之后又执行了，但已停止。如果仍需要结果，请重新执行。"),
-        "newer.coming": ("The task is about to start again. Wait for the new result.", "任务即将再次执行。请等待新的结果。"),
+        "newer.question": ("The task has run again since and asks a question. Answer that one first.", "任务之后又执行了，并提出了一个问题。请先回答那个问题。"),
+        "newer.resume": ("The task has run again since and waits for “Resume”. Go on with the newer one.", "任务之后又执行了，正在等待“恢复执行”。请从较新的一次继续。"),
+        "newer.unfinished": ("The task has run again since and did not finish. Resume that one, or run the task again.", "任务之后又执行了，但未完成。请恢复那一次，或重新执行任务。"),
+        "newer.stopped": ("The task has run again since and was stopped. Run it again if you still need a result.", "任务之后又执行了，但已停止。如果仍需要结果，请重新执行。"),
+        "newer.coming": ("The task is about to run again. Wait for the new result.", "任务即将再次执行。请等待新的结果。"),
         "changes_typed": ("Type what should change, or open the result in Example.", "请输入需要修改的内容，或在 Example 中打开结果。"),
     }
     for key, words in said.items():

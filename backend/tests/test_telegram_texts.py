@@ -249,6 +249,9 @@ def test_chat_texts_use_no_internal_term():
         if key == "scheduled.paused":
             assert "will not run until you resume it" in verbs_removed
             verbs_removed = verbs_removed.replace("will not run until you resume it", "", 1)
+        if key.startswith("task.newer."):
+            # A task runs, here as on its page; only the noun is ours.
+            verbs_removed = re.sub(r"\b(?:has run again|about to run again|run the task again|Run it again)\b", "", verbs_removed)
         assert not re.search(r"\bruns?\b", verbs_removed)
 
 
