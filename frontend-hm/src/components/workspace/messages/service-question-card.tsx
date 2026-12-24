@@ -18,6 +18,7 @@ import { InstanceApiError } from "@/core/agent-instances/api";
 import { useAuth } from "@/core/auth/AuthProvider";
 import { loadServiceQuestion } from "@/core/connections/api";
 import { useConnectionCopy, useConnections } from "@/core/connections/hooks";
+import { useSynthStart } from "@/core/features/synth-start";
 import type {
   HumanInputRequest,
   HumanInputResponse,
@@ -92,7 +93,8 @@ export function ServiceQuestionCard({
   ) => HumanInputSubmitResult | Promise<HumanInputSubmitResult>;
 }) {
   const { user } = useAuth();
-  const { copy, fmt, language } = useConnectionCopy();
+  const { t, copy, fmt, language } = useConnectionCopy();
+  const start = useSynthStart();
   const titleId = useId();
   const moreId = useId();
   const services = useConnections().data?.services;
@@ -347,11 +349,16 @@ export function ServiceQuestionCard({
     </Button>
   );
 
+  const unsure = start
+    ? fmt(copy.question.unsure, { service })
+    : t.synths.connections.callRefused.other(service, t.pages.appName);
   let body;
   if (closed) {
     body = (
       <p className="text-sm" aria-live="polite">
-        {outcomeLine(view, copy, fmt, service, language)}
+        {view.state === "unknown"
+          ? unsure
+          : outcomeLine(view, copy, fmt, service, language)}
       </p>
     );
   } else {
@@ -389,9 +396,7 @@ export function ServiceQuestionCard({
         ) : null}
         {failed || view.answer_lost ? (
           <p className="text-destructive text-sm" role="alert">
-            {view.answer_lost
-              ? fmt(copy.question.unsure, { service })
-              : copy.actionFailed}
+            {view.answer_lost ? unsure : copy.actionFailed}
           </p>
         ) : null}
         <div ref={noteRemovedFocus} className="flex flex-wrap gap-2">
@@ -459,7 +464,6 @@ function outcomeLine(
   const vendor = view.vendor;
   if (view.state === "expired") return fmt(words.expired, { vendor });
   if (view.state === "not_answered") return words.declined;
-  if (view.state === "unknown") return fmt(words.unsure, { service });
   if (view.held_back) {
     const { synth, choice } = view.held_back;
     const company = view.scope === "company";

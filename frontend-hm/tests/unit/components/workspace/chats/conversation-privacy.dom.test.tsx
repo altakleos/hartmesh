@@ -9,6 +9,10 @@ import {
 import { act, waitFor } from "@testing-library/react";
 
 const reader = rs.hoisted(() => ({ id: "owner-1" }));
+const gate = rs.hoisted(() => ({ start: true }));
+rs.mock("@/core/features/synth-start", () => ({
+  useSynthStart: () => gate.start,
+}));
 rs.mock("@/core/auth/AuthProvider", () => ({
   useAuth: () => ({ user: { ...reader, permissions: ["*"] } }),
 }));
@@ -52,6 +56,7 @@ beforeAll(async () => {
 });
 beforeEach(() => {
   reader.id = "owner-1";
+  gate.start = true;
   rs.mocked(directory.getPeople)
     .mockReset()
     .mockImplementation(async (ids) => ({
@@ -86,6 +91,26 @@ function line(
 }
 const says = (sentence: string) =>
   waitFor(() => expect(document.body.textContent).toBe(sentence));
+
+test("until the new beginning is open it says what it said, and asks nobody", async () => {
+  gate.start = false;
+  for (const [locale, sentence] of [
+    [
+      "en-US",
+      "Only the people in this conversation can read it. Nova remembers what it learns here and may use it with anyone it is shared with, now or later.",
+    ],
+    [
+      "zh-CN",
+      "只有本对话中的人可以阅读此对话。Nova 会记住在这里了解到的内容，并可能在与任何共享对象（无论现在还是以后）交谈时用到。",
+    ],
+  ] as const) {
+    const view = renderSynth(line(), locale);
+    await says(sentence);
+    view.unmount();
+  }
+  expect(synths.getSharing).not.toHaveBeenCalled();
+  expect(directory.getPeople).not.toHaveBeenCalled();
+});
 
 test("the owner reads who else may hear it", async () => {
   for (const [people, sentence] of [

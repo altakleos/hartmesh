@@ -26,7 +26,7 @@ test("sharing with a colleague says what the colleague gets and shows them in th
     .click();
   const dialog = page.getByRole("dialog");
   await expect(
-    dialog.getByText(copy.share.givesOne(true), { exact: true }),
+    dialog.getByText(copy.memoryNoticeForOwner("Researcher")),
   ).toBeVisible();
   await dialog.getByRole("combobox").fill(COLLEAGUE.email);
   await page.getByRole("option", { name: /Alex Rivera/ }).click();

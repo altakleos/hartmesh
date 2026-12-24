@@ -16,6 +16,7 @@ import { synthURL } from "@/core/agent-instances/addresses";
 import { hasCeiling } from "@/core/agent-instances/presentation";
 import { isOwner, type SynthDetail } from "@/core/agent-instances/synths";
 import { useAuth } from "@/core/auth/AuthProvider";
+import { useSynthStart } from "@/core/features/synth-start";
 import { useI18n } from "@/core/i18n/hooks";
 import type { AgentThread } from "@/core/threads/types";
 
@@ -79,8 +80,9 @@ export function AgentWelcome({
     detail.sharing === "shared" &&
     (detail.status === "active" || detail.status === "suspended") &&
     hasCeiling(user?.permissions, "agents:write");
+  const start = useSynthStart();
   const colleagues =
-    detail !== null && detail.sharing === "shared" && !isOwner(detail);
+    start && detail !== null && detail.sharing === "shared" && !isOwner(detail);
   const ownerName = usePersonName(
     colleagues ? (detail.owner_id ?? "") : "",
     "sentence",

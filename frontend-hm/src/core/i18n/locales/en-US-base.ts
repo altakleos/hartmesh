@@ -755,7 +755,9 @@ export function createEnUS(product: string): Translations {
         shareOnePerson: "Share with 1 person",
         sharePeople: (count) => `Share with ${count} people`,
         takeOff: (person) => `Take ${person} off the list`,
-        givesOne: (remembers) =>
+        givesOne: (name) =>
+          `The people you add can talk to ${name}, open its library and see its assignments. They cannot read your conversations, and you cannot read theirs. Sharing gives ${name} none of their files.`,
+        peopleGetOne: (remembers) =>
           `The people you add can use it, open its library, see its assignments and read its instructions. They can't open your conversations${remembers ? ", but it may tell them things you told it" : ""}.`,
         failedOne: (name) => `${name} could not be shared. Try again.`,
         failedMany: "The sharing could not be changed. Try again.",
@@ -766,7 +768,9 @@ export function createEnUS(product: string): Translations {
             ? `${name} is now shared with 1 more person.`
             : `${name} is now shared with ${count} more people.`,
         tooManyPeople: "You can add or remove at most 50 people at once.",
-        gives: (remember) =>
+        gives:
+          "The people you add can talk to these synths, open their library and see their assignments. They cannot read your conversations, and you cannot read theirs. Sharing gives the synths none of their files.",
+        peopleGet: (remember) =>
           `The people you add can use them, open their libraries and read their instructions. They can't open your conversations${remember ? ", but the synths may tell them things you told them" : ""}.`,
         removes:
           "People you remove can no longer open these synths, their conversations with them, or the files of those conversations. A reply running for them stops. If you share again later, their conversations come back.",

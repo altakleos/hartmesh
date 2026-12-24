@@ -713,7 +713,9 @@ export function createZhCN(product: string): Translations {
         shareOnePerson: "共享给 1 人",
         sharePeople: (count) => `共享给 ${count} 人`,
         takeOff: (person) => `将 ${person} 从列表中移除`,
-        givesOne: (remembers) =>
+        givesOne: (name) =>
+          `添加的人可以与 ${name} 对话、打开它的资料库并查看它的任务。他们无法阅读你的对话，你也无法阅读他们的对话。共享不会将他们的文件交给 ${name}。`,
+        peopleGetOne: (remembers) =>
           `你添加的人可以使用它、打开它的资料库、查看它的任务并阅读它的职责说明。他们无法打开你的对话${remembers ? "，但它可能会把你告诉它的内容告诉他们" : ""}。`,
         failedOne: (name) => `无法共享 ${name}。请重试。`,
         failedMany: "无法更改共享。请重试。",
@@ -721,7 +723,9 @@ export function createZhCN(product: string): Translations {
         changedTitle: "共享已更改",
         sharedCount: (name, count) => `${name} 现已额外共享给 ${count} 人。`,
         tooManyPeople: "一次最多可添加或移除 50 人。",
-        gives: (remember) =>
+        gives:
+          "你添加的人可以与这些 Synth 对话、打开它们的资料库并查看它们的任务。他们无法阅读你的对话，你也无法阅读他们的对话。共享不会让 Synth 获得对方的任何文件。",
+        peopleGet: (remember) =>
           `你添加的人可以使用这些 Synth、打开它们的资料库并阅读它们的职责说明。他们无法打开你的对话${remember ? "，但这些 Synth 可能会把你告诉它们的内容告诉他们" : ""}。`,
         removes:
           "被移除的人将无法再打开这些 Synth、与它们的对话以及这些对话的文件。正在为他们运行的回复会停止。如果之后再次共享，他们的对话会恢复。",

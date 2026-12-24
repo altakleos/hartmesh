@@ -46,9 +46,13 @@ for (const width of [360, 768, 1280]) {
       reducedMotion: "reduce",
     });
 
-    for (const sharing of ["private", "shared"] as const) {
+    for (const [sharing, start] of [
+      ["private", false],
+      ["shared", false],
+      ["shared", true],
+    ] as const) {
       test(
-        `${sharing} synth privacy text is unobstructed`,
+        `${sharing} synth privacy text is unobstructed${start ? " and names who may hear it" : ""}`,
         { tag: width === 360 ? "@phone" : [] },
         async ({ page }, testInfo) => {
           const state = await setupAgents(page, {
@@ -60,11 +64,14 @@ for (const width of [360, 768, 1280]) {
             messages: history,
           });
           state.people = [COLLEAGUE.id];
+          if (start) state.feature.synth_start = true;
           await page.goto(`/workspace/chats/${MOCK_THREAD_ID}`);
           const privacy = page.getByText(
             sharing === "private"
               ? `Only you can use ${name}. It can never be shared.`
-              : `${COLLEAGUE.name} can't open this conversation, but ${name} may tell ${COLLEAGUE.name.split(" ")[0]} things you say here.`,
+              : start
+                ? `${COLLEAGUE.name} can't open this conversation, but ${name} may tell ${COLLEAGUE.name.split(" ")[0]} things you say here.`
+                : `Only the people in this conversation can read it. ${name} remembers what it learns here and may use it with anyone it is shared with, now or later.`,
             { exact: true },
           );
           await expect(privacy).toBeVisible();
@@ -88,7 +95,7 @@ for (const width of [360, 768, 1280]) {
             );
           });
           expect(points.length).toBeGreaterThanOrEqual(
-            sharing === "shared" && width === 360 ? 2 : 1,
+            sharing === "shared" && (!start || width === 360) ? 2 : 1,
           );
           expect(points.map((row) => row.filter(Boolean).length)).toEqual(
             points.map((row) => row.length),

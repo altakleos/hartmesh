@@ -20,9 +20,14 @@ rs.mock("@/components/ai-elements/prompt-input", () => ({
     textInput: { value: state.input, setInput: state.setInput },
   }),
 }));
+const gate = rs.hoisted(() => ({ start: false, asked: rs.fn() }));
+rs.mock("@/core/features/synth-start", () => ({
+  useSynthStart: () => gate.start,
+}));
 rs.mock("@/core/people/hooks", () => ({
-  usePeople: (ids: string[]) =>
-    new Map(
+  usePeople: (ids: string[]) => {
+    ids.forEach((id) => gate.asked(id));
+    return new Map(
       ids.map((id) => [
         id,
         {
@@ -35,7 +40,8 @@ rs.mock("@/core/people/hooks", () => ({
           },
         },
       ]),
-    ),
+    );
+  },
 }));
 rs.mock("@/components/workspace/telegram/instance-controls", () => ({
   TelegramInstanceTip: () => null,
@@ -89,6 +95,8 @@ const show = (overrides: Partial<SynthDetail> = {}) =>
 beforeEach(() => {
   state.query = "welcome=1";
   state.input = "";
+  gate.start = false;
+  gate.asked.mockReset();
   state.setInput.mockReset().mockImplementation((value: string) => {
     state.input = value;
   });
@@ -152,9 +160,19 @@ test("an existing draft is preserved and welcome still consumes the parameter", 
   expect(location.search).toBe("");
 });
 
+const colleague = { access: "shared", owner_id: "ana" } as const;
+test("until the new beginning is open a colleague's new conversation says nothing of the owner", () => {
+  state.query = "";
+  for (const owner_id of ["ana", null]) {
+    const view = show({ ...colleague, owner_id, ...opened(4) });
+    expect(document.body.textContent).not.toMatch(/Ana|remember/);
+    view.unmount();
+  }
+  expect(gate.asked).not.toHaveBeenCalled();
+});
 test("a colleague reads in every new conversation whose synth it is and who reads its memory", () => {
   state.query = "";
-  const colleague = { access: "shared", owner_id: "ana" } as const;
+  gate.start = true;
   for (const count of [1, 4]) {
     const view = show({ ...colleague, ...opened(count) });
     expect(

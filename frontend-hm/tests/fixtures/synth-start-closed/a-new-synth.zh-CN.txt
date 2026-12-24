@@ -1,0 +1,64 @@
+## the list
+- main:
+  - button "隐藏菜单" [expanded]
+  - heading "Synth" [level=1]
+  - button "新建 Synth"
+  - region "我的":
+    - heading "我的" [level=2]
+    - link "Researcher":
+      - /url: /workspace/instances?instance=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+      - text: Researcher 共享
+      - paragraph: 未与任何人共享
+    - paragraph: 你拥有 1 个 Synth，每人最多可拥有 3 个。
+  - region "共享给我的":
+    - heading "共享给我的" [level=2]
+    - paragraph: 还没有人与你共享 Synth。同事共享给你后，会显示在这里。
+
+## the form
+- main:
+  - button "隐藏菜单" [expanded]
+  - link "Synth":
+    - /url: /workspace/synths
+  - heading "新建 Synth" [level=1]
+  - paragraph: Synth 是拥有名称、职责说明、记忆和自己文件的 AI 同事。
+  - text: 名称
+  - textbox "名称":
+    - /placeholder: 例如：报表分析师
+  - paragraph: 此 Synth 出现时大家看到的名称。
+  - group "谁会使用它？":
+    - text: 谁会使用它？
+    - paragraph: 之后无法更改此选择。
+    - radio "只有我"
+    - text: 只有我 私有 Synth。只有你能使用它。它永远无法共享，也无法移交给他人。
+    - radio "我和同事"
+    - text: 我和同事 共享 Synth。创建后，你可以选择哪些同事使用它，并随时更改。它会记住从每个人那里了解到的内容，并可能在与其中任何人交谈时用到。管理员可以看到它的名称和所有者，并可以更改它的所有者。它永远不能设为私有。
+  - text: 职责说明 （可以留空）
+  - paragraph: 它的长期指令，说明它负责什么以及如何工作。
+  - button "从示例开始"
+  - textbox "职责说明":
+    - /placeholder: 用几句话描述职责：做什么、保留什么，以及何时向人提问。
+  - paragraph: 职责说明还会指导 Synth 记住什么。只要求不要转告某件事，并不会阻止 Synth 记住它。如果希望某些内容不被记住，请在职责说明中写明。你可以稍后修改职责说明。
+  - paragraph: 新 Synth 不会获得你的任何文件。请附加它需要的文件。
+  - button "取消"
+  - button "创建 Synth"
+
+## the question before leaving
+- dialog "不创建 Synth 就离开？":
+  - heading "不创建 Synth 就离开？" [level=2]
+  - paragraph: 你已输入的内容不会保留。
+  - button "继续编辑"
+  - button "离开"
+  - button "关闭"
+
+## asked
+GET /api/agent-instances
+GET /api/agent-instances/notices
+GET /api/agent-instances/roles
+GET /api/channels/providers
+GET /api/features
+GET /api/human-input
+GET /api/plugins
+GET /api/scheduled-tasks/notices
+GET /api/v1/themes
+POST /api/agent-instances/notices/seen
+POST /api/langgraph/threads/search

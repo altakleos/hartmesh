@@ -27,8 +27,6 @@ const locales = {
     line: `Only the people in this conversation can read it. ${name}'s memory is switched off: while it is, ${name} learns nothing here.`,
     shared: `${name}'s memory is switched off: it neither learns nor uses what it remembered. Its owner can switch it on.`,
     ownerless: `${name}'s memory is switched off: it neither learns nor uses what it remembered. Its next owner can switch it on.`,
-    gives:
-      "The people you add can use it, open its library, see its assignments and read its instructions. They can't open your conversations.",
     row: /^Memory Off$/,
     share: "Share",
   },
@@ -37,8 +35,6 @@ const locales = {
     line: `只有本对话中的人可以阅读此对话。${name} 的记忆已关闭，关闭期间 ${name} 不会记住这里的内容。`,
     shared: `${name} 的记忆已关闭：它既不会学习新内容，也不会使用已记住的内容。它的所有者可以开启。`,
     ownerless: `${name} 的记忆已关闭：它既不会学习新内容，也不会使用已记住的内容。它的下一位所有者可以开启。`,
-    gives:
-      "你添加的人可以使用它、打开它的资料库、查看它的任务并阅读它的职责说明。他们无法打开你的对话。",
     row: /^记忆 ?关闭$/,
     share: "共享",
   },
@@ -113,7 +109,7 @@ for (const [width, height, text] of [
           .getByRole("button", { name: words.share, exact: true })
           .click();
         await expectSeenWhole(
-          page.getByRole("dialog").getByText(words.gives, { exact: true }),
+          page.getByRole("dialog").getByText(words.under, { exact: true }),
         );
         await shot("share");
 
@@ -175,11 +171,11 @@ test(
     const synths = enUS.synths;
     const told = {
       on: {
-        share: synths.share.givesOne(true),
-        chat: synths.conversation.hearLater(name),
+        share: synths.memoryNoticeForOwner(name),
+        chat: synths.conversation.privacy(name),
       },
       off: {
-        share: locales["en-US"].gives,
+        share: locales["en-US"].under,
         chat: locales["en-US"].line,
       },
     };

@@ -25,6 +25,10 @@ rs.mock("@/components/workspace/person-name", () => ({
   usePersonNames: (ids: string[]) =>
     new Map(ids.map((id) => [id, names.get(id) ?? null])),
 }));
+const gate = rs.hoisted(() => ({ start: true }));
+rs.mock("@/core/features/synth-start", () => ({
+  useSynthStart: () => gate.start,
+}));
 const directory = rs.hoisted(() => ({ asked: rs.fn() }));
 rs.mock("@/core/people/hooks", () => ({
   usePeople: (ids: string[], options?: unknown) => {
@@ -95,6 +99,8 @@ const changed = rs.fn();
 const onClose = rs.fn();
 beforeEach(() => {
   picker.choices = ["kim", "lee"];
+  gate.start = true;
+  directory.asked.mockReset();
   changed.mockReset();
   onClose.mockReset();
   rs.mocked(synths.getSharing)
@@ -144,6 +150,37 @@ test("the share dialog says what people get, and leaves out what a synth without
     view.unmount();
   }
 });
+test("until the new beginning is open the share dialog says what it said, and reads no account anew", async () => {
+  gate.start = false;
+  const nova = { id: SYNTH_ID, name: "Nova", memory_enabled: true };
+  const orion = { id: OTHER, name: "Orion", memory_enabled: false };
+  const one = openShare([nova]);
+  expect(
+    screen.getByText(
+      "The people you add can talk to Nova, open its library and see its assignments. They cannot read your conversations, and you cannot read theirs. Sharing gives Nova none of their files.",
+    ),
+  ).toBeDefined();
+  expect(screen.getByText(copy.memoryNoticeForOwner("Nova"))).toBeDefined();
+  one.unmount();
+  openShare([nova, orion]);
+  expect(
+    screen.getByText(
+      "The people you add can talk to these synths, open their library and see their assignments. They cannot read your conversations, and you cannot read theirs. Sharing gives the synths none of their files.",
+    ),
+  ).toBeDefined();
+  expect(screen.getByText(copy.memoryNoticeForOwner("Nova"))).toBeDefined();
+  expect(screen.getByText(copy.memoryOffForOwner("Orion"))).toBeDefined();
+  await screen.findByRole("checkbox", { name: "Kim" });
+  expect(directory.asked).not.toHaveBeenCalledWith(["kim"], {
+    anew: "opened",
+  });
+});
+test("until the new beginning is open removing a person says nothing of what it keeps", async () => {
+  gate.start = false;
+  renderSynth(<PeopleSection instance={synthView()} changed={changed} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Remove Kim" }));
+  expect(screen.getByRole("dialog").textContent).not.toContain("It keeps");
+});
 test("the share dialog of several synths reads anew whose accounts are on", async () => {
   openShare([
     { id: SYNTH_ID, name: "Nova", memory_enabled: true },
@@ -160,7 +197,7 @@ test("the share dialog says it every time it opens", async () => {
     });
     const view = openShare();
     expect(screen.getByText(copy.share.titleOne("Nova"))).toBeDefined();
-    expect(screen.getByText(copy.share.givesOne(true))).toBeDefined();
+    expect(screen.getByText(copy.share.peopleGetOne(true))).toBeDefined();
     expect(screen.queryByRole("checkbox")).toBeNull();
     expect(screen.queryByRole("button", { name: copy.share.apply })).toBeNull();
     expect(document.body.textContent).not.toMatch(/connection/i);
