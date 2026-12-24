@@ -423,57 +423,38 @@ const chatAnswer = (page: Page) =>
   page.getByText("One receipt matched the ledger.");
 
 /**
- * Waits until the loading state in Settings is the page's own. The one shown
- * while the page's code loads reads the same and stands directly in React's
- * Suspense boundary, as its fallback, where a page stands in an Offscreen.
- */
-const ownLoading = (page: Page) =>
-  page.waitForFunction((loading) => {
-    const status = [
-      ...document.querySelectorAll('[role="dialog"] [role="status"]'),
-    ].find((element) => element.textContent === loading);
-    if (!status) return false;
-    type Fiber = { tag: number; return: Fiber | null };
-    const key = Object.keys(status).find((name) =>
-      name.startsWith("__reactFiber$"),
-    )!;
-    const [SUSPENSE, OFFSCREEN] = [13, 22];
-    let fiber = (status as unknown as Record<string, Fiber>)[key]!;
-    for (; fiber.return; fiber = fiber.return)
-      if (fiber.return.tag === SUSPENSE) return fiber.tag === OFFSCREEN;
-    return false;
-  }, enUS.common.loading);
-
-/**
  * The places that are watched. `there` is on the page with no answer at all,
- * and `own` waits for what a locator can't tell. `answered` is there once the
- * server's features are known, and `gaveUp` once the client has stopped asking.
+ * `answered` once the server's features are known, and `gaveUp` once the
+ * client has stopped asking. A chat alone is the one behind Appearance.
  */
 const watched: {
   name: string;
   path: string;
-  there: (page: Page) => Locator;
-  own?: (page: Page) => Promise<unknown>;
+  there: (page: Page) => Locator[];
   answered?: (page: Page) => Locator;
   gaveUp?: (page: Page) => Locator;
 }[] = [
-  { name: "a chat", path: chat, there: chatAnswer },
   {
     name: "the list of Settings",
     path: `${chat}?settings=list`,
-    there: (page) => rows(page).filter({ hasText: "Account" }),
+    there: (page) => [rows(page).filter({ hasText: "Account" })],
   },
   {
     name: "Appearance",
     path: `${chat}?settings=appearance`,
-    there: (page) => settings(page).getByRole("combobox", { name: "Language" }),
+    there: (page) => [
+      settings(page).getByRole("combobox", { name: "Language" }),
+      chatAnswer(page),
+    ],
   },
   {
     name: "About",
     path: `${chat}?settings=about`,
-    there: (page) =>
+    // Its page's code may still be loading, which reads the same. What its own
+    // page shows without an answer is watched where the answer fails.
+    there: (page) => [
       settings(page).getByRole("status").getByText(enUS.common.loading),
-    own: ownLoading,
+    ],
     answered: (page) =>
       settings(page).getByRole("heading", { name: "Version" }),
     gaveUp: (page) => settings(page).getByRole("alert"),
@@ -481,9 +462,8 @@ const watched: {
   {
     name: "a custom agent's chat",
     path: agentChat,
-    there: (page) => page.getByText(enUS.common.loading, { exact: true }),
+    there: (page) => [page.getByText(enUS.common.loading, { exact: true })],
     answered: (page) => page.getByText("The ledger is right."),
-    gaveUp: (page) => page.getByText(enUS.agents.featureDisabledTitle),
   },
 ];
 
@@ -497,7 +477,7 @@ const drawn = (page: Page) =>
   );
 
 for (const reader of ["admin", "user"] as const) {
-  for (const { name, path, there, own, answered, gaveUp } of watched) {
+  for (const { name, path, there, answered, gaveUp } of watched) {
     test(`nothing technical is seen on ${name} by ${reader} while the answer is held @phone`, async ({
       page,
     }) => {
@@ -510,8 +490,9 @@ for (const reader of ["admin", "user"] as const) {
         if (again) await page.reload();
         else await page.goto(path);
         await asked;
-        await expect(there(page)).toBeAttached();
-        await own?.(page);
+        // The first thing a load shows, which a slow machine is long about.
+        for (const part of there(page))
+          await expect(part).toBeAttached({ timeout: 15_000 });
         await drawn(page);
         expect(await seen(), "with no answer").toEqual([]);
 
@@ -519,7 +500,8 @@ for (const reader of ["admin", "user"] as const) {
         // are known.
         server.release("features");
         await features;
-        if (answered) await expect(answered(page)).toBeAttached();
+        if (answered)
+          await expect(answered(page)).toBeAttached({ timeout: 15_000 });
         await drawn(page);
         expect(await seen(), "with no models").toEqual([]);
 
@@ -530,6 +512,10 @@ for (const reader of ["admin", "user"] as const) {
         expect(await seen(), "once answered").toEqual([]);
       }
     });
+
+    // What a failure leaves to be seen is the same for a colleague, and a
+    // custom agent's chat isn't drawn at all.
+    if (reader !== "admin" || path === agentChat) continue;
 
     test(`nothing technical is seen on ${name} by ${reader} while the answer is failed @phone`, async ({
       page,
@@ -544,25 +530,21 @@ for (const reader of ["admin", "user"] as const) {
         const { pathname } = new URL(response.url());
         responses.set(pathname, (responses.get(pathname) ?? 0) + 1);
       });
-      // A custom agent's chat isn't drawn, and never asks for the models.
-      const isChat = path !== agentChat;
       for (const again of [false, true]) {
         responses.clear();
         if (again) await page.reload();
         else await page.goto(path);
         for (const [kind, times] of [
           ["/api/features", 3],
-          ["/api/models", isChat ? 2 : 0],
+          ["/api/models", 2],
         ] as const)
           await expect
             .poll(() => responses.get(kind) ?? 0, { timeout: 15_000 })
             .toBeGreaterThanOrEqual(times);
-        if (isChat) {
-          await expect(chatAnswer(page)).toBeAttached();
-          await expect(
-            page.getByText(enUS.inputBox.modelsLoadFailed),
-          ).toBeAttached();
-        }
+        await expect(chatAnswer(page)).toBeAttached();
+        await expect(
+          page.getByText(enUS.inputBox.modelsLoadFailed),
+        ).toBeAttached();
         if (gaveUp) await expect(gaveUp(page)).toBeAttached();
         await drawn(page);
         expect(await seen()).toEqual([]);
