@@ -17,7 +17,7 @@ from sqlalchemy.schema import CreateSchema, DropSchema
 from deerflow.config.run_ownership_config import RunOwnershipConfig
 from deerflow.persistence.run.model import CompletedRunSnapshotRow, RunChangeClockRow, RunRow
 from deerflow.persistence.run.sql import RunRepository
-from deerflow.runtime.runs.manager import ConflictError, RunManager
+from deerflow.runtime.runs.manager import UNCONFIRMED_END_ERROR, ConflictError, RunManager
 from deerflow.runtime.runs.schemas import RunStatus
 from deerflow.runtime.runs.worker import RunContext, run_agent
 from deerflow.runtime.stream_bridge.memory import MemoryStreamBridge
@@ -206,6 +206,229 @@ async def test_outage_ends_stream_unconfirmed_and_restart_recovers_without_heart
     assert [row.run_id for row in recovered] == [record.run_id]
     assert (await repository.get(record.run_id))["status"] == "error"
     assert (await replacement.create_or_reject(record.thread_id)).run_id != record.run_id
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("refused", ["for a while", "whatever it says"])
+async def test_a_run_whose_end_was_refused_is_ended_without_a_restart(repository, refused, monkeypatch):
+    """Nobody else takes it over where there is only one worker, so its conversation would stay busy."""
+    monkeypatch.setattr("deerflow.runtime.runs.manager.UNCONFIRMED_END_RETRY_SECONDS", (0.05,))
+    told = []
+
+    async def recovered(records):
+        told.extend(record.run_id for record in records)
+
+    manager = RunManager(repository, on_orphans_recovered=recovered)
+    record = await manager.create_or_reject("refused")
+    if refused == "for a while":
+        fault = PersistenceFault(repository, persistent=True)
+    else:
+
+        async def never(*_args, **_kwargs):
+            raise RuntimeError("refused")
+
+        monkeypatch.setattr(repository, "finalize_owned", never)
+    await asyncio.wait_for(run_turn(manager, record), timeout=10)
+    assert record.terminal_write_unconfirmed
+    if refused == "for a while":
+        async with asyncio.timeout(20):
+            while fault.attempts <= 3:
+                await asyncio.sleep(0.01)
+        fault.persistent = False
+
+    await asyncio.wait_for(manager._orphan_recovery_task, timeout=20)
+
+    assert told == [record.run_id] and not record.terminal_write_unconfirmed
+    assert (await repository.get(record.run_id))["status"] == "error"
+    assert (await manager.create_or_reject(record.thread_id)).run_id != record.run_id
+
+
+@pytest.mark.anyio
+async def test_a_run_never_keeps_the_words_of_a_database(repository):
+    """They hold the statement and what people wrote."""
+
+    class Agent:
+        async def astream(self, *args, **kwargs):
+            raise OperationalError("UPDATE private_sql", {"prompt": SECRET}, sqlite3.OperationalError(SECRET))
+            yield {}
+
+    manager = RunManager(repository)
+    record = await manager.create_or_reject("database words")
+
+    frames = await run_turn(manager, record, agent=Agent())
+
+    row = await repository.get(record.run_id)
+    assert (row["status"], row["error"]) == ("error", "The database could not complete this.")
+    assert SECRET not in str(frames) and "private_sql" not in str(frames)
+
+
+@pytest.fixture
+def quick(monkeypatch):
+    """The manager tries again at once."""
+    monkeypatch.setattr("deerflow.runtime.runs.manager.UNCONFIRMED_END_RETRY_SECONDS", (0.05,))
+
+
+def listening(repository, **kwargs):
+    told = []
+
+    async def recovered(records):
+        told.extend((record.run_id, record.status.value) for record in records)
+
+    return RunManager(repository, on_orphans_recovered=recovered, **kwargs), told
+
+
+async def ended(manager):
+    if manager.heartbeat_enabled:
+        # Whoever holds no lease any more is looked after by the periodic pass.
+        async with manager._store._sf() as session:
+            await session.execute(update(RunRow).values(lease_expires_at=datetime.now(UTC) - timedelta(minutes=5)))
+            await session.commit()
+        manager._schedule_orphan_reconciliation()
+    if manager._orphan_recovery_task is not None:
+        await asyncio.wait_for(asyncio.shield(manager._orphan_recovery_task), timeout=20)
+
+
+def leases(on):
+    return {"run_ownership_config": RunOwnershipConfig(heartbeat_enabled=on)}
+
+
+@pytest.mark.anyio
+async def test_an_outage_longer_than_a_record_is_kept_still_ends_the_run(repository, quick):
+    manager, told = listening(repository)
+    record = await manager.create_or_reject("long outage")
+    fault = PersistenceFault(repository, persistent=True)
+    await asyncio.wait_for(run_turn(manager, record), timeout=10)
+    await manager.cleanup(record.run_id, delay=0)
+    await asyncio.sleep(0.3)
+    fault.persistent = False
+
+    await ended(manager)
+
+    assert told == [(record.run_id, "error")]
+    assert (await repository.get(record.run_id))["status"] == "error"
+    await manager.create_or_reject(record.thread_id)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("action", ["interrupt", "rollback"])
+@pytest.mark.parametrize("leased", [False, True])
+async def test_a_stop_that_could_not_be_saved_still_reads_as_a_stop(repository, quick, action, leased):
+    class Agent:
+        async def astream(self, *args, **kwargs):
+            working.set()
+            await asyncio.Event().wait()
+            yield {}
+
+    working = asyncio.Event()
+    manager, told = listening(repository, **leases(leased))
+    record = await manager.create_or_reject("stopped")
+    record.task = asyncio.create_task(run_turn(manager, record, agent=Agent()))
+    await asyncio.wait_for(working.wait(), timeout=10)
+    fault = PersistenceFault(repository, persistent=True)
+    await manager.cancel(record.run_id, action=action)
+    await asyncio.wait_for(asyncio.wait([record.task]), timeout=10)
+    assert record.ownership_lost and (await repository.get(record.run_id))["status"] == "running"
+    fault.persistent = False
+
+    await ended(manager)
+
+    row = await repository.get(record.run_id)
+    # A conversation that was to be set back was not: such a run is no plain Stop.
+    status, error = ("interrupted", None) if action == "interrupt" else ("error", "The run was stopped.")
+    assert (row["status"], row["error"], row["stop_reason"]) == (status, error, None)
+    assert told == [(record.run_id, status)]
+    await manager.create_or_reject(record.thread_id)
+
+
+@pytest.mark.anyio
+async def test_a_start_that_failed_does_not_read_as_a_stop(repository, quick):
+    """It signals the run to end as well, but nobody has stopped it."""
+    manager, told = listening(repository)
+    record = await manager.create_or_reject("failed start")
+    fault = PersistenceFault(repository, persistent=True)
+    await asyncio.wait_for(manager.fail_start_if_pending(record.run_id, error="no worker"), timeout=10)
+    assert record.abort_event.is_set() and record.status == RunStatus.error
+    await manager._mark_ownership_lost(record, reason="unconfirmed", require_active=False)
+    fault.persistent = False
+
+    await ended(manager)
+
+    row = await repository.get(record.run_id)
+    assert (row["status"], row["error"]) == ("error", UNCONFIRMED_END_ERROR)
+    assert told == [(record.run_id, "error")]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("leased", [False, True])
+async def test_a_run_ended_by_a_write_whose_answer_was_lost_is_told_of_once(repository, quick, monkeypatch, leased):
+    manager, told = listening(repository, **leases(leased))
+    record = await manager.create_or_reject("lost answer")
+    fault = PersistenceFault(repository, persistent=True)
+    await asyncio.wait_for(run_turn(manager, record), timeout=10)
+    claim, answers = repository.claim_for_takeover, []
+
+    async def lose_the_answer(*args, **kwargs):
+        answers.append(await claim(*args, **kwargs))
+        raise ConnectionError(SECRET)
+
+    monkeypatch.setattr(repository, "claim_for_takeover", lose_the_answer)
+    fault.persistent = False
+
+    await ended(manager)
+
+    if leased:
+        await ended(manager)
+    assert answers[0] is True and told == [(record.run_id, "error")]
+
+
+@pytest.mark.anyio
+async def test_a_run_somebody_else_has_taken_over_is_left_alone(repository, quick):
+    manager, told = listening(repository)
+    record = await manager.create_or_reject("taken over")
+    fault = PersistenceFault(repository, persistent=True)
+    await asyncio.wait_for(run_turn(manager, record), timeout=10)
+    async with fault.factory() as session:
+        await session.execute(update(RunRow).where(RunRow.run_id == record.run_id).values(owner_worker_id="new-owner"))
+        await session.commit()
+    fault.persistent = False
+
+    await ended(manager)
+
+    assert told == [] and (await repository.get(record.run_id))["status"] == "running"
+
+
+@pytest.mark.anyio
+async def test_waiting_to_try_again_does_not_hold_up_a_shutdown(repository, monkeypatch):
+    monkeypatch.setattr("deerflow.runtime.runs.manager.UNCONFIRMED_END_RETRY_SECONDS", (60.0,))
+    manager, told = listening(repository)
+    record = await manager.create_or_reject("shutdown")
+    PersistenceFault(repository, persistent=True)
+    await asyncio.wait_for(run_turn(manager, record), timeout=10)
+    waiting = manager._orphan_recovery_task
+    assert not waiting.done()
+
+    await asyncio.wait_for(manager.shutdown(timeout=20), timeout=5)
+
+    assert waiting.done() and not waiting.cancelled() and told == []
+
+
+@pytest.mark.anyio
+async def test_with_leases_the_periodic_pass_ends_such_a_run_once_its_lease_is_over(repository, quick):
+    manager, told = listening(repository, **leases(True))
+    record = await manager.create_or_reject("leased")
+    fault = PersistenceFault(repository, persistent=True)
+    await asyncio.wait_for(run_turn(manager, record), timeout=10)
+    await manager.cleanup(record.run_id, delay=0)
+    fault.persistent = False
+    # Its own retry would not respect the lease, so there is none.
+    assert manager._orphan_recovery_task is None
+    await manager._reconcile_orphans_periodic()
+    assert told == [] and (await repository.get(record.run_id))["status"] == "running"
+
+    await ended(manager)
+
+    assert told == [(record.run_id, "error")]
+    await manager.create_or_reject(record.thread_id)
 
 
 @pytest.mark.anyio

@@ -354,9 +354,8 @@ async def _persist_terminal(manager, record, status, *, error=None, stop_reason=
                         pass
                     owner.check_open()
 
-        # This is a process-local fence only. Restoring persistence and restarting
-        # the stopped Gateway invokes existing startup orphan recovery; no peer
-        # heartbeat is needed in the single-worker profile.
+        # This is a process-local fence only. Without leases the manager ends the
+        # run as soon as the store takes it, or the next start of the Gateway does.
         unconfirmed = not ownership_rejected
         if manager.heartbeat_enabled:
             deadline = manager._parse_lease_deadline(record.lease_expires_at)

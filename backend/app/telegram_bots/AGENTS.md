@@ -338,7 +338,7 @@ is rendered once and then cut by `split_html`, so no block is broken at a raw of
 slices remain for previews and acknowledged edit parts, so `streaming: edit` can still
 show a torn block. Telegram ignores entities past 100 in a message, so nothing counts them
 over a whole answer. A saved part is recomputed before each send, so a render change
-strands unsent rows: `_saved_part` ends them as `SourceGone`.
+strands unsent rows: `_saved_part` or authority ends them as `SourceGone`.
 
 A manager worker holds a message only until its run's first frame, because the run goes on
 with `on_disconnect="continue"` and the driver reads it itself. Eight workers therefore

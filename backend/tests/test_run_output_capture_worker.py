@@ -191,6 +191,50 @@ async def test_actual_worker_flush_uncertainty_never_terminalizes_staged_success
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("refused", ["its end", "its events"])
+async def test_a_captured_run_that_could_not_be_ended_does_not_stay_busy(output_store, monkeypatch, refused):
+    """Without leases only this worker can end it, whichever of its writes was refused."""
+    monkeypatch.setattr("deerflow.runtime.runs.manager.UNCONFIRMED_END_RETRY_SECONDS", (0.05,))
+    env = await _environment(output_store, monkeypatch)
+    target, name = (output_store.repository, "finalize_owned") if refused == "its end" else (env.events, "put_batch")
+    monkeypatch.setattr(target, name, AsyncMock(side_effect=RuntimeError("synthetic refusal")))
+    await _execute(env)
+    assert env.record.ownership_lost
+    await asyncio.wait_for(asyncio.shield(env.manager._orphan_recovery_task), timeout=20)
+    row = await output_store.repository.get(env.record.run_id, user_id=RAW_OWNER)
+    assert row["status"] == "error"
+    assert (row["kwargs"]["output_evidence"]["kind"], row["kwargs"]["output_evidence"]["reason"]) == ("unavailable", "failed")
+    await env.manager.create_or_reject(env.record.thread_id, user_id=RAW_OWNER)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("capture", [True, False], ids=["captured", "plain"])
+async def test_a_stop_that_could_not_be_saved_leaves_whole_evidence_of_one(output_store, monkeypatch, capture):
+    """Nobody can vouch for captured output any more, so there a Stop stays an error in its own words."""
+    monkeypatch.setattr("deerflow.runtime.runs.manager.UNCONFIRMED_END_RETRY_SECONDS", (0.05,))
+    env = await _environment(output_store, monkeypatch, capture=capture)
+    working = asyncio.Event()
+
+    async def node(state, config):
+        working.set()
+        await asyncio.Event().wait()
+
+    env.graph = _graph(node)
+    monkeypatch.setattr(output_store.repository, "finalize_owned", AsyncMock(side_effect=RuntimeError("synthetic refusal")))
+    env.record.task = asyncio.create_task(_execute(env))
+    await asyncio.wait_for(working.wait(), timeout=10)
+    await env.manager.cancel(env.record.run_id)
+    await asyncio.wait_for(asyncio.wait([env.record.task]), timeout=20)
+    await asyncio.wait_for(asyncio.shield(env.manager._orphan_recovery_task), timeout=20)
+
+    status, error = ("error", "The run was stopped.") if capture else ("interrupted", None)
+    row = await output_store.repository.get(env.record.run_id, user_id=RAW_OWNER)
+    assert (row["status"], row["error"]) == (status, error)
+    ends = await env.events.list_events(env.record.thread_id, env.record.run_id, event_types=["run.terminal"], user_id=RAW_OWNER)
+    assert [event["content"] for event in ends] == [{"status": status}]
+
+
+@pytest.mark.asyncio
 async def test_known_local_source_fence_is_not_acknowledgeable_pending(output_store):
     manager = RunManager(output_store.repository)
     record = await manager.create_or_reject(uuid4().hex, user_id=RAW_OWNER, kwargs={"output_capture": {"version": 1}})

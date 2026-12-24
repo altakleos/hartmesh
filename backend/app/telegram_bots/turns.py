@@ -16,6 +16,7 @@ from app.telegram_bots.queue import ChatQueue
 from deerflow.runtime.keyed_lock import AsyncKeyedLockTable
 from deerflow.runtime.runs.terminal import failure_chain
 from deerflow.utils.file_io import await_drained
+from deerflow.utils.storable_text import without_nul
 
 logger = logging.getLogger(__name__)
 TURN_WAIT_REPORT_SECONDS = 600
@@ -404,6 +405,7 @@ class ChatTurns:
         text = message.text if type(message.text) is str else message.caption if type(message.caption) is str else ""
         if separate:
             text = channel.command_text(message)  # A skill's word reaches the run as the person meant it.
+        text = without_nul(text)
         if not text.strip() and not files:
             return False
         if not await channel._input_current(link) or self._closed or channel in self._retired or not channel._callback_current(link):

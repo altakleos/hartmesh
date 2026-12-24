@@ -7,22 +7,24 @@ import logging
 from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import NAMESPACE_URL, uuid5
 
 from fastapi import HTTPException, Request
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, ValidationError, model_validator
 from python_multipart.exceptions import MultipartParseError
 from starlette.datastructures import UploadFile
 from starlette.formparsers import MultiPartException, MultiPartParser
 
 from app.gateway.authz import require_permission
 from app.gateway.deps import get_agent_runs, get_config, get_current_user, get_run_manager
+from app.gateway.storable_text import holds_unstorable
 from deerflow.config.app_config import AppConfig
 from deerflow.runtime.runs.inputs import MAX_VISIBLE_INPUTS, InputCancelled, InputConflict, RunInputs, input_sender
 from deerflow.runtime.runs.manager import RunManager
 from deerflow.runtime.runs.schemas import RunStatus
 from deerflow.utils.file_io import await_drained, run_file_io
+from deerflow.utils.storable_text import without_nul
 
 logger = logging.getLogger(__name__)
 
@@ -86,22 +88,27 @@ class QueuedAttachments:
             raise
 
 
+FreeText = Annotated[str, BeforeValidator(lambda sent: without_nul(sent) if isinstance(sent, str) else sent)]
+
+
 class RunInputRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     request_id: str = Field(min_length=1, max_length=96)
-    text: str = Field(min_length=1, max_length=16 * 1024)
+    text: FreeText = Field(min_length=1, max_length=16 * 1024)
     mode: Literal["queue", "steer"]
     context: dict = Field(default_factory=dict)
 
     @model_validator(mode="after")
     def bounded_context(self):
+        if holds_unstorable(self.context):
+            raise ValueError("Input context holds a character that cannot be stored")
         if len(json.dumps(self.context, ensure_ascii=True, allow_nan=False).encode()) > 32 * 1024:
             raise ValueError("Input context exceeds 32 KiB")
         return self
 
 
 class QueuedFileInputRequest(RunInputRequest):
-    text: str = Field(max_length=16 * 1024)
+    text: FreeText = Field(max_length=16 * 1024)
     mode: Literal["queue"]
 
 
