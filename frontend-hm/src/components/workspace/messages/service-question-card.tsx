@@ -37,6 +37,7 @@ const CLOSED = new Set<ServiceQuestionView["state"]>([
   "expired",
   "not_done",
   "not_answered",
+  "unknown",
 ]);
 
 function unavailable(error: unknown) {
@@ -89,7 +90,7 @@ export function ServiceQuestionCard({
   ) => HumanInputSubmitResult | Promise<HumanInputSubmitResult>;
 }) {
   const { user } = useAuth();
-  const { copy, fmt } = useConnectionCopy();
+  const { t, copy, fmt } = useConnectionCopy();
   const titleId = useId();
   const moreId = useId();
   const question = useQuery({
@@ -257,7 +258,9 @@ export function ServiceQuestionCard({
   if (closed) {
     body = (
       <p className="text-sm" aria-live="polite">
-        {outcomeLine(view, copy, fmt)}
+        {view.state === "unknown"
+          ? t.synths.connections.callRefused.other(service, t.pages.appName)
+          : outcomeLine(view, copy, fmt)}
       </p>
     );
   } else {

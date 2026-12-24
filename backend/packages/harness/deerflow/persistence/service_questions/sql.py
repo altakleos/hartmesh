@@ -5,6 +5,10 @@ that inserts the run carrying it (``claim_in_admission``). That claim is the
 single gate on delivery: regenerating, editing or rolling back a conversation
 finds no ``open`` row and delivers nothing. A row a dead or stopped run left in
 ``sending`` is ``open`` again once that run is no longer active.
+
+An open question keeps in ``answered_at`` when an earlier answer may have reached
+the service. When the asker writes on, it then ends as ``unknown``: nobody can say
+that nothing was done.
 """
 
 from __future__ import annotations
@@ -13,7 +17,7 @@ import uuid
 from datetime import UTC, datetime
 from typing import Any, NamedTuple
 
-from sqlalchemy import delete, exists, select, update
+from sqlalchemy import case, delete, exists, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from deerflow.persistence.run.model import RunRow
@@ -21,6 +25,7 @@ from deerflow.persistence.service_questions.model import ServiceQuestionRow as R
 from deerflow.persistence.thread_meta.model import ThreadMetaRow
 
 ENDED = {"form": None, "request_state": None}
+_ANSWERING = exists().where(RunRow.run_id == Row.claim_run_id, RunRow.status.in_(("pending", "running")))
 
 
 class ServiceQuestionClaim(NamedTuple):
@@ -77,10 +82,15 @@ class ServiceQuestionRepository:
             result = await session.execute(update(Row).where(Row.id == question_id, Row.claim_run_id == run_id, Row.state == "sending").values(state=state, answered_at=datetime.now(UTC), **ENDED))
             return result.rowcount == 1
 
-    async def release(self, question_id: str, run_id: str) -> None:
-        """The answer could not be sent: the question is open again, as it was."""
+    async def release(self, question_id: str, run_id: str, *, sent: bool) -> None:
+        """No reply came: the question is open again, as it was. ``sent``: the service may have read the answer."""
         async with self._sf.begin() as session:
-            await session.execute(update(Row).where(Row.id == question_id, Row.claim_run_id == run_id, Row.state == "sending").values(state="open", claim_run_id=None, choice=None, choice_label=None, choice_kind=None))
+            await self._let_go(session, Row.id == question_id, Row.claim_run_id == run_id, sent=sent)
+
+    @staticmethod
+    async def _let_go(session: AsyncSession, *which: Any, sent: bool) -> None:
+        earlier = {"answered_at": datetime.now(UTC)} if sent else {}
+        await session.execute(update(Row).where(*which, Row.state == "sending").values(state="open", claim_run_id=None, choice=None, choice_label=None, choice_kind=None, **earlier).execution_options(synchronize_session=False))
 
     async def reopen_if_stale(self, question_id: str) -> None:
         """A row whose answering run is no longer active is ``open`` again.
@@ -88,14 +98,16 @@ class ServiceQuestionRepository:
         The answer may have reached the service; a second attempt repeats the
         stored state, which the service ties to a single decision.
         """
-        active = exists().where(RunRow.run_id == Row.claim_run_id, RunRow.status.in_(("pending", "running")))
         async with self._sf.begin() as session:
-            await session.execute(update(Row).where(Row.id == question_id, Row.state == "sending", ~active).values(state="open", claim_run_id=None, choice=None, choice_label=None, choice_kind=None))
+            await self._let_go(session, Row.id == question_id, ~_ANSWERING, sent=True)
 
     async def close_unanswered(self, thread_id: str, requester_id: str) -> int:
         """The asker wrote on: their open questions in the thread end, and nothing is sent."""
+        theirs = (Row.thread_id == thread_id, Row.requester_id == requester_id)
+        ended = case((Row.answered_at.is_not(None), "unknown"), else_="not_answered")
         async with self._sf.begin() as session:
-            result = await session.execute(update(Row).where(Row.thread_id == thread_id, Row.requester_id == requester_id, Row.state == "open").values(state="not_answered", answered_at=datetime.now(UTC), **ENDED))
+            await self._let_go(session, *theirs, ~_ANSWERING, sent=True)
+            result = await session.execute(update(Row).where(*theirs, Row.state == "open").values(state=ended, answered_at=datetime.now(UTC), **ENDED))
             return result.rowcount
 
     async def states(self, thread_id: str) -> dict[str, str]:
@@ -110,4 +122,5 @@ class ServiceQuestionRepository:
         """A person's own questions, for their data download; never the service's opaque state."""
         async with self._sf() as session:
             rows = (await session.execute(select(Row).where(Row.requester_id == user_id).order_by(Row.created_at))).scalars()
-            return [{key: value for key, value in _plain(row).items() if key not in {"request_state", "connection_binding"}} for row in rows]
+            # An open question's time is that of an attempt, not of an answer.
+            return [{key: None if key == "answered_at" and row.state == "open" else value for key, value in _plain(row).items() if key not in {"request_state", "connection_binding"}} for row in rows]

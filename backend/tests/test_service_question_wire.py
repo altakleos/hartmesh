@@ -10,9 +10,11 @@ is shown only when it has exactly one field whose values are listed.
 from __future__ import annotations
 
 import logging
+from contextlib import asynccontextmanager
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
+import httpx
 import pytest
 from mcp.shared.exceptions import McpError
 from support.asking_service import FOUR, MARKER, TWO, AskingService, form
@@ -118,6 +120,42 @@ async def test_the_replay_repeats_the_call_with_the_state_and_answer_beside_meta
         assert set(replay) == {"name", "arguments", "_meta", "requestState", "inputResponses"}
         assert "requestState" not in replay["_meta"] and "inputResponses" not in replay["_meta"]
         assert asking.mismatches == []
+
+
+def _status(code):
+    request = httpx.Request("POST", "https://example.test/r")
+    return httpx.HTTPStatusError(str(code), request=request, response=httpx.Response(code, request=request))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("failure", "sent"),
+    [(httpx.ReadTimeout("late"), True), (_status(503), True), (_status(401), False), (ExceptionGroup("in the transport", [_status(401)]), False), ("moved", False), ("no session", False)],
+    ids=["no reply", "503", "401", "401 in a group", "the connection moved", "no session"],
+)
+async def test_an_answer_counts_as_sent_once_it_is_handed_over_unless_the_service_refused_the_sign_in(monkeypatch, failure, sent):
+    connection = {"transport": "streamable_http", "url": "https://example.test/r", "headers": {}}
+
+    async def handed_over(*_):
+        assert replay.sent
+        raise failure
+
+    @asynccontextmanager
+    async def session(*_args, **_options):
+        if failure == "no session":
+            raise httpx.ConnectError("nobody there")
+        yield SimpleNamespace(call=handed_over, protocol="a", stateless=False)
+
+    monkeypatch.setattr(remote_calls, "_session", session)
+    binding = "elsewhere" if failure == "moved" else remote_calls._binding(connection, "records", "company", stateless=False)
+    replay = remote_calls.Replay("echo", "opaque", {}, binding, 1)
+    token = remote_calls.replaying.set(replay)
+    try:
+        with pytest.raises(Exception):  # noqa: B017 -- the failure itself, or the moved connection
+            await remote_calls.call_remote_tool(connection, "echo", {}, server="records")
+    finally:
+        remote_calls.replaying.reset(token)
+    assert bool(replay.sent) == sent
 
 
 @pytest.mark.asyncio

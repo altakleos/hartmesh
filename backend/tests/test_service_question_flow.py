@@ -327,6 +327,25 @@ async def test_a_card_the_person_wrote_past_reads_as_not_done_to_the_model_only(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("wrote", ["after the reply was lost", "while it was on its way"])
+async def test_a_card_the_person_wrote_past_after_a_lost_answer_does_not_read_as_not_done(store, service, wrote):
+    service.tool_answers["echo"] = asked = AskingService(FOUR, then="drop")
+    tool = await _tool(service)
+    chat = Conversation([tool], [_call(tool)])
+    _, request_id = _card(await chat.turn(HumanMessage("Send the reply."), "run-1"))
+    await _answer(store, request_id, "ALLOW_THIS_TIME", "run-2")
+    if wrote == "after the reply was lost":
+        await chat.turn(_answer_message(request_id), "run-2")
+        assert len(asked.calls) == 2, "the service was given the answer"
+        await store.questions.close_unanswered(THREAD, PERSON)
+    chat.rebuild([tool], [AIMessage(content="Please look.")])
+    await chat.turn(HumanMessage("What about it?"), "run-3")
+    seen_card = next(message for message in SEEN[-1] if isinstance(message, ToolMessage))
+    assert words.UNKNOWN.replace("{vendor}", "records") in seen_card.text
+    assert "no effect" not in seen_card.text
+
+
+@pytest.mark.asyncio
 async def test_a_refusal_covers_the_same_tool_on_every_connection_of_a_catalogue_service_only(store):
     from langgraph.prebuilt.tool_node import ToolCallRequest
 

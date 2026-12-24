@@ -36,6 +36,7 @@ export interface ServiceQuestionView {
     | "expired"
     | "not_done"
     | "not_answered"
+    | "unknown"
     | "waiting"
     | "ended";
   request_id?: string;

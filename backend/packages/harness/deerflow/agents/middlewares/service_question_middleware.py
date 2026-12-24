@@ -62,6 +62,8 @@ _REPLAY = "_service_question_replay"
 _DECLINED = "_service_question_declined"
 _REFUSED = "_service_question_refused"
 _STATES = "_service_question_states"
+# What the model reads beside a card, by its row's state. One still ``sending`` in another run's model step has an answer on its way.
+_NOTICES = {"not_answered": words.NOT_ANSWERED, "unknown": words.UNKNOWN, "sending": words.UNKNOWN}
 SERVER_OWNED_CONTEXT_KEYS = frozenset({ASKER_KEY, VENDOR_KEY, _CARDS, _REPLAY, _DECLINED, _REFUSED, _STATES})
 """Run context keys no caller may supply: the Gateway stamps the first, this middleware the rest."""
 
@@ -213,7 +215,8 @@ class ServiceQuestionMiddleware(AgentMiddleware[AgentState]):
         repository = _repository()
         run_id = str(context.get("run_id") or "")
         form = ServiceForm.from_json(row["form"])
-        token = replaying.set(Replay(row["remote_tool"], row["request_state"], input_responses(form, row["choice"]), row["connection_binding"], row["round"]))
+        replay = Replay(row["remote_tool"], row["request_state"], input_responses(form, row["choice"]), row["connection_binding"], row["round"])
+        token = replaying.set(replay)
         outcome = {"service_question_outcome": {"request_id": row["id"]}}
         try:
             if request.tool is None:
@@ -239,7 +242,7 @@ class ServiceQuestionMiddleware(AgentMiddleware[AgentState]):
             raise
         except Exception as exc:  # noqa: BLE001 - nothing reached the person; the question stays open
             logger.warning("service question: the answer could not be sent (%s)", type(exc).__name__)
-            await repository.release(row["id"], run_id)
+            await repository.release(row["id"], run_id, sent=bool(replay.sent))
             context[_REPLAY]["failed"] = True
             return _message(request, "The answer was not sent.", artifact={"service_question_attempt": {"request_id": row["id"]}})
         finally:
@@ -283,7 +286,7 @@ class ServiceQuestionMiddleware(AgentMiddleware[AgentState]):
         return {"messages": [call], "jump_to": "tools"}
 
     async def _model_view(self, request: ModelRequest) -> ModelRequest:
-        """The model's copy: failed attempts left out, and a card the person wrote past says it was not done."""
+        """The model's copy: failed attempts left out, and a card the person wrote past says that it was not done, or that nobody knows."""
         messages = _without_failed_attempts(request.messages)
         cards = [index for index, message in enumerate(messages) if _is_card(message)]
         if cards:
@@ -293,9 +296,10 @@ class ServiceQuestionMiddleware(AgentMiddleware[AgentState]):
                 context[_STATES] = await repository.states(str(context.get("thread_id") or "")) if repository is not None else {}
             for index in cards:
                 card = messages[index]
-                if context[_STATES].get(_is_card(card), "not_answered") == "not_answered":
+                notice = _NOTICES.get(context[_STATES].get(_is_card(card), "not_answered"))
+                if notice:
                     vendor = card.artifact["human_input"].get("vendor") or ""
-                    messages[index] = append_notice_for_model(card, _message_for(card, words.NOT_ANSWERED.replace("{vendor}", vendor)))
+                    messages[index] = append_notice_for_model(card, _message_for(card, notice.replace("{vendor}", vendor)))
         return request.override(messages=messages) if messages != list(request.messages) else request
 
     @override

@@ -440,6 +440,10 @@ describe("ServiceQuestionCard", () => {
     ],
     [ended("not_answered"), "You did not allow it, so nothing was done."],
     [
+      ended("unknown"),
+      "Sample Mail did not give a result Workbench could use. Check the service before trying again.",
+    ],
+    [
       ended("not_done"),
       "That did not work, and nothing was changed. Try again.",
     ],
