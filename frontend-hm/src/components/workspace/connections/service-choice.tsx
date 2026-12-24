@@ -100,7 +100,7 @@ export function ServiceChoiceFields({
                 className="text-muted-foreground block text-[0.8125rem] leading-5"
               >
                 {closed && refusal ? (
-                  <span ref={refusal} role="alert">
+                  <span ref={refusal} role="alert" className="text-bad">
                     {closed}
                   </span>
                 ) : (
@@ -163,6 +163,17 @@ export function ChangeServiceChoice({
   useLayoutEffect(() => {
     if (error) outcome.current?.scrollIntoView?.({ block: "nearest" });
   }, [error]);
+  const done = useRef<HTMLButtonElement>(null);
+  const limited = useRef(!!limit);
+  useLayoutEffect(() => {
+    const newly = !!limit && !limited.current;
+    limited.current = !!limit;
+    if (!newly) return;
+    // "Save" and "with" can no longer hold the focus. A choice that stays keeps it.
+    const at = document.activeElement;
+    if (!(at instanceof HTMLInputElement) || at.disabled)
+      done.current?.focus({ preventScroll: true });
+  }, [limit]);
 
   async function save() {
     if (live.current) return;
@@ -271,7 +282,7 @@ export function ChangeServiceChoice({
         </form>
         <DialogFooter className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,8rem),1fr))] md:flex [&>button]:h-auto [&>button]:whitespace-normal">
           {limit ? (
-            <Button type="submit" form={form}>
+            <Button ref={done} type="submit" form={form}>
               {t.connections.sheets.done}
             </Button>
           ) : (

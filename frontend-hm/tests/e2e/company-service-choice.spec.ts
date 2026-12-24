@@ -290,5 +290,28 @@ for (const [language, copy] of Object.entries(words)) {
     await page.keyboard.press("Escape");
     await expect(window).toHaveCount(0);
     await expect(link).toBeFocused();
+
+    // The company allows it again, and no longer while it is being saved.
+    row.company_choice = "with";
+    row.choice = "without";
+    await page.route(`${base}/connections/row/choice`, (route) => {
+      row.company_choice = "without";
+      return route.fulfill({
+        status: 409,
+        json: { detail: "private diagnostic", reason: "company-choice" },
+      });
+    });
+    await page.setViewportSize({ width: 360, height: 640 });
+    await page.reload();
+    await link.press("Enter");
+    await window.getByRole("radio").nth(1).check();
+    await window.getByRole("button", { name: copy.save, exact: true }).click();
+    const refused = window.getByRole("alert");
+    await expect(refused).toHaveText(copy.limit);
+    await expect(refused).toBeInViewport({ ratio: 0.95 });
+    await expect(window.getByText(copy.limit)).toHaveCount(1);
+    await expect(
+      window.getByRole("button", { name: copy.done, exact: true }),
+    ).toBeFocused();
   });
 }

@@ -609,26 +609,33 @@ describe("ServiceQuestionCard", () => {
     }
   });
 
-  it("asks again on an open page, so a choice saved on another device takes the buttons away", async () => {
-    rs.useFakeTimers({ shouldAdvanceTime: true });
-    try {
-      mock.question.mockResolvedValue(open());
-      mount();
-      await screen.findByText("Allow this once");
-      mock.question.mockResolvedValue({
-        ...ended("held_back"),
-        held_back: {
-          synth: "Garden help",
-          choice: { en: "Limited", zh: "受限" },
-        },
-      });
-      await act(() => rs.advanceTimersByTimeAsync(10_000));
-      await screen.findByText(/it was set to “Limited”/);
-      expect(screen.queryAllByRole("button")).toHaveLength(0);
-    } finally {
-      rs.useRealTimers();
-    }
-  });
+  it.each([
+    ["personal", "Garden help"],
+    ["company", null],
+  ])(
+    "asks again on an open page, so a choice saved elsewhere takes the buttons away: %s",
+    async (scope, synth) => {
+      rs.useFakeTimers({ shouldAdvanceTime: true });
+      try {
+        mock.question.mockResolvedValue(open({ scope }));
+        mount();
+        await screen.findByText("Allow this once");
+        mock.question.mockResolvedValue({
+          ...ended("held_back"),
+          scope,
+          held_back: {
+            synth,
+            choice: { en: "Limited", zh: "受限" },
+          },
+        });
+        await act(() => rs.advanceTimersByTimeAsync(10_000));
+        await screen.findByText(/it was set to “Limited”/);
+        expect(screen.queryAllByRole("button")).toHaveLength(0);
+      } finally {
+        rs.useRealTimers();
+      }
+    },
+  );
 
   for (const [view, line] of lines) {
     it(`closes with “${line}” for ${view.state} ${view.outcome?.kind ?? ""}`, async () => {

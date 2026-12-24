@@ -108,12 +108,12 @@ export function ServiceQuestionCard({
     retry: false,
     refetchOnWindowFocus: false,
     // Another participant's answer may arrive without a run on this page, and
-    // a choice saved elsewhere ends a question about a person's own account.
+    // a choice saved elsewhere ends a question.
     refetchInterval: (query) => {
       if (unavailable(query.state.error)) return false;
-      const { state, scope } = query.state.data ?? {};
+      const state = query.state.data?.state;
       if (state === "sending" || state === "waiting") return 2000;
-      return state === "open" && scope === "personal" ? 10000 : false;
+      return state === "open" ? 10000 : false;
     },
   });
   const row = useConnections().data?.services.find(

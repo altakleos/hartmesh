@@ -468,13 +468,16 @@ class InstanceConnectionTool(BaseTool):
         except Exception as exc:
             from deerflow.mcp.discovery_errors import discovery_failure
             from deerflow.mcp.oauth import McpOAuthReauthorizationRequired
+            from deerflow.mcp.remote_calls import replaying
             from deerflow.mcp.service_answers import ServiceBlocked
             from deerflow.mcp.service_questions import ConnectionChangedError, ServiceAsksFirst, ServiceQuestionExpired
 
             if isinstance(exc, ServiceAsksFirst):
                 if self.service_id and await self._kept_meanwhile(resolve):
                     await self._note_choice(execution, resolve, result.names)
-                    await record("refused", "held-back")
+                    # Nobody knows what the service did with an answer it was given. The history may not say that it was not used.
+                    replay = replaying.get()
+                    await (record("failed", "error") if replay and replay.sent and not replay.harmless else record("refused", "held-back"))
                     raise self._refusal("held-back") from None
                 await record("asked")
                 raise

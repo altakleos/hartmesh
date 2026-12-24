@@ -250,7 +250,8 @@ class ServiceQuestionMiddleware(AgentMiddleware[AgentState]):
         repository = _repository()
         run_id = str(context.get("run_id") or "")
         form = ServiceForm.from_json(row["form"])
-        replay = Replay(row["remote_tool"], row["request_state"], input_responses(form, row["choice"]), row["connection_binding"], row["round"])
+        harmless = row["choice_kind"] == "decline" and not row["answered_at"]
+        replay = Replay(row["remote_tool"], row["request_state"], input_responses(form, row["choice"]), row["connection_binding"], row["round"], harmless=harmless)
         token = replaying.set(replay)
         outcome = {"service_question_outcome": {"request_id": row["id"]}}
 

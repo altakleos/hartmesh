@@ -14,6 +14,7 @@ import pytest_asyncio
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from sqlalchemy import create_engine, make_url, select, text, update
 from sqlalchemy.orm import sessionmaker
+from support.asking_service import AskingService
 from test_company_service_choice import allow, lend
 from test_company_service_choice import issued as issued_of_the_company
 from test_company_service_choice import office as office
@@ -26,7 +27,7 @@ from test_service_question_admission import _request
 from test_synth_account_commands import world as world
 from test_synth_personal_connection_routes import browser
 from test_synth_personal_connection_runtime import conversation as conversation
-from test_synth_service_choice import CRITICAL, ORDINARY, UNSORTED, call, offer
+from test_synth_service_choice import CRITICAL, ORDINARY, UNSORTED, call, choose, issued, offer
 from test_synth_service_choice import garden as garden
 
 from app.connections import company_choice
@@ -38,6 +39,7 @@ from deerflow.agents.middlewares.service_question_middleware import ServiceQuest
 from deerflow.config import synth_start
 from deerflow.mcp import service_catalog
 from deerflow.mcp import service_questions as words
+from deerflow.mcp.remote_calls import Replay, replaying
 from deerflow.mcp.service_questions import Choice, ServiceAsksFirst, ServiceForm
 from deerflow.persistence.agent_instances.model import AgentInstanceRow
 from deerflow.persistence.postgres_schema import dsn_with_search_path
@@ -315,8 +317,6 @@ async def test_the_card_names_the_synth_only_where_its_owners_choice_ended_it(co
 
 @pytest.mark.parametrize("who", ["the company", "the owner", "nobody"])
 async def test_the_call_itself_is_refused_when_the_choice_came_while_the_service_asked(office, who):
-    from support.asking_service import AskingService
-
     tools, _ = await issued_of_the_company(office)
     asking = AskingService()
 
@@ -330,6 +330,50 @@ async def test_the_call_itself_is_refused_when_the_choice_came_while_the_service
         await call(tools[CRITICAL])
     last = office.events[-1]
     assert (last["outcome"], last["reason"]) == (("asked", None) if who == "nobody" else ("refused", "held-back")) and len(asking.calls) == 1
+
+
+@pytest.mark.parametrize("harmless", [False, True])
+@pytest.mark.parametrize("whose", ["the company's", "the person's"])
+async def test_the_receipt_does_not_say_that_nothing_was_used_once_an_answer_went_out(request, whose, harmless):
+    """The service was given an answer and asks again; a choice saved meanwhile keeps the tool back."""
+    place = request.getfixturevalue("office" if whose == "the company's" else "garden")
+    tools, _ = await (issued_of_the_company if whose == "the company's" else issued)(place)
+    asking = AskingService(then="ask")
+    place.env.stub.tool_answers[CRITICAL] = asking
+    with pytest.raises(ServiceAsksFirst) as asked:
+        await call(tools[CRITICAL])
+
+    def answer(params):
+        (allow if whose == "the company's" else choose)(place, "without")
+        return asking(params)
+
+    place.env.stub.tool_answers[CRITICAL] = answer
+    token = replaying.set(Replay(CRITICAL, asked.value.request_state, {}, asked.value.connection_binding, 1, harmless=harmless))
+    try:
+        with pytest.raises(ConnectionRefused) as refused:
+            await call(tools[CRITICAL])
+    finally:
+        replaying.reset(token)
+    last = place.events[-1]
+    assert refused.value.reason == "held-back" and len(asking.calls) == 2
+    assert (last["outcome"], last["reason"]) == (("refused", "held-back") if harmless else ("failed", "error"))
+
+
+@pytest.mark.parametrize(("choice", "lost_before", "harmless"), [("DENY_REQUEST", False, True), ("DENY_REQUEST", True, False), ("ALLOW_THIS_TIME", False, False)])
+async def test_only_a_refusal_with_nothing_lost_before_it_is_harmless(desk, choice, lost_before, harmless):
+    question = await desk.asked()
+    if lost_before:
+        await desk.answer(question, run="run-1", status="error")
+        await desk.questions.release(question, "run-1", sent=True)
+    message = await desk.answer(question, value=choice)
+    seen = []
+
+    async def look():
+        seen.append(replaying.get().harmless)
+        return "done"
+
+    await converse(desk, [the_tool(CRITICAL, look)[0]], message, "run-2")
+    assert seen == [harmless]
 
 
 async def test_closed_nothing_ends(counter, monkeypatch):
