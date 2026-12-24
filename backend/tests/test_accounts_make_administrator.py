@@ -295,6 +295,17 @@ async def test_the_list_names_where_each_role_comes_from(page, run, monkeypatch)
     assert not [entry for entry in (await run("list"))["accounts"] if "administrator_sources" in entry]
 
 
+async def test_the_help_explains_both_commands_that_let_somebody_in(monkeypatch, capsys):
+    for ready in (False, True):
+        monkeypatch.setattr(people_page, "PEOPLE_PAGE_READY", ready)
+        monkeypatch.setattr(people_page, "ADMINISTRATORS_READY", ready)
+        with pytest.raises(SystemExit):
+            accounts.main(["--help"])
+        said = " ".join(capsys.readouterr().out.split())
+        assert ("new-link makes a link" in said, "make-administrator gives" in said) == (ready, ready)
+    assert all(f"accounts {command} --email" in accounts.__doc__ for command in ("new-link", COMMAND))
+
+
 async def test_the_command_line_knows_it_only_once_it_is_opened(monkeypatch, capsys):
     monkeypatch.setattr(accounts, "_run", None)
     for ready in (False, True):

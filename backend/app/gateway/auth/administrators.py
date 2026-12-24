@@ -131,9 +131,7 @@ async def change(session: AsyncSession, account_id: str, *, make: bool, actor: a
     changed = is_one != make
     if changed:
         if not make:
-            await account_rules.refuse_last(session, {account_id})
-            if refusals.is_off(row):
-                await account_rules.refuse_last_release(session, row)
+            await account_rules.refuse_last_role(session, [row])
         stored = await account_rules.settle_role(session, account_id, **({"made_by": actor} if make else {"taken_back": True}))
         if make and stored != "admin":
             # A Gateway of an earlier release limited the identity between the look and the write.

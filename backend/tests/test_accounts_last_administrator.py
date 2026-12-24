@@ -64,6 +64,21 @@ async def test_a_command_for_everybody_leaves_one_and_says_so(installation):
 
 
 @pytest.mark.asyncio
+async def test_who_is_off_is_limited_only_with_the_flag_while_nobody_else_could_administer(installation):
+    await _add(installation, "ana")
+    await _add(installation, "bo")
+    await _run(installation, "disable", "ana")
+    assert (await _run(installation, "limit-role", "ana"))["verdict"] == "limited", "bo is still there"
+    await _run(installation, "disable", "bo", allow_no_administrator=True)
+    before = await _facts(installation)
+    with pytest.raises(CommandError, match="^last_administrator$"):
+        await _run(installation, "limit-role", "bo")
+    assert await _facts(installation) == before
+    assert (await _run(installation, "limit-role", "bo", allow_no_administrator=True))["verdict"] == "limited"
+    assert (await _run(installation, "limit-role", "bo"))["returncode"] == 0, "the same limit again takes nothing more"
+
+
+@pytest.mark.asyncio
 async def test_the_seat_of_somebody_already_off_is_released_only_with_the_flag_when_no_administrator_is_left(installation):
     await _add(installation, "ana")
     await _add(installation, "bo")

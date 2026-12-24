@@ -653,7 +653,9 @@ docker compose --project-directory /opt/hartmesh --env-file /srv/hartmesh/.env \
   who is turned on, past their set-up and able to sign in the way this
   deployment is configured: `"error": "last_administrator"`, a `note`, exit
   **1**, nothing changed. With `--subjects` only the entry that would take the
-  last one is refused. Make someone else an administrator first
+  last one is refused. While nobody is left who can administer, `limit-role`
+  and `release-seat` also refuse for a turned-off administrator, whom you
+  could still turn on again. Make someone else an administrator first
   (`make-administrator`, or on the page **People**), or pass
   `--allow-no-administrator` to do it all the same. Two commands at the same
   moment cannot take one administrator each. A sign-in whose claim no longer

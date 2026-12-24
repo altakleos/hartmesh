@@ -296,6 +296,15 @@ async def refuse_last(session: AsyncSession, leaving: Collection[str]) -> None:
         raise LastAdministrator()
 
 
+async def refuse_last_role(session: AsyncSession, rows: Collection[UserRow]) -> None:
+    """Before these accounts lose the role: also whoever is off keeps it while nobody else could administer."""
+    await refuse_last(session, [row.id for row in rows])
+    refusals = await Refusals.read(session)
+    for row in rows:
+        if row.released_at is None and refusals.is_off(row):
+            await refuse_last_release(session, row)
+
+
 async def refuse_last_release(session: AsyncSession, row: UserRow) -> None:
     """An account that is off administers nothing, but it could be turned on again until its seat is released or its role taken back."""
     if (await Refusals.read(session)).role(row) == "admin" and not await able_administrators(session):

@@ -22,6 +22,8 @@ Usage:
     python -m app.gateway.auth.accounts limit-role --issuer URL --subject SUB [--role user] [--end-running-work]
     python -m app.gateway.auth.accounts lift-role-limit --issuer URL --subject SUB
     python -m app.gateway.auth.accounts disable --issuer URL --subjects SUB SUB ...   (also enable, limit-role, lift-role-limit)
+    python -m app.gateway.auth.accounts new-link --email who@example.com
+    python -m app.gateway.auth.accounts make-administrator --email who@example.com
 
 Every form is idempotent and prints one JSON document on stdout, with the
 verdict and what was done. Three exit statuses: ``0`` means done; ``1`` means
@@ -198,7 +200,8 @@ account or turns a held binding back on.
 
 The last administrator: ``disable``, ``limit-role`` and ``release-seat``
 refuse what would leave nobody who is on, past their set-up and able to sign
-in here with the administrator role: ``error`` is ``last_administrator``,
+in here with the administrator role. While there is nobody, somebody who is
+off keeps the role and the seat too. ``error`` is ``last_administrator``,
 nothing changes and the exit status is 1. ``--allow-no-administrator`` does it
 all the same. One lock for the installation decides, so two commands at the
 same moment cannot take one administrator each.
@@ -2136,7 +2139,10 @@ def main(argv: list[str] | None = None) -> int:
         description=(
             "Turn one account off or on, end its sessions, limit its role, release its address, delete it, or list every account. "
             "release-seat deletes a turned-off account for good, with the person's own conversations, files and memory; it does not ask first, "
-            "and for an account that an earlier version released it deletes what was kept then. Not a network route."
+            "and for an account that an earlier version released it deletes what was kept then. "
+            + ("new-link makes a link with which the person chooses a password, and ends an earlier one. " if people_page.PEOPLE_PAGE_READY else "")
+            + ("make-administrator gives an account the administrator role, also when no administrator can sign in. " if people_page.ADMINISTRATORS_READY else "")
+            + "Not a network route."
         ),
     )
     parser.add_argument("command", choices=_commands())

@@ -1273,7 +1273,7 @@ class SQLiteUserRepository(UserRepository):
             await self.serialize_accounts(session)
             await self._hold_identity(session, key, subject)
             if not allow_no_administrator:
-                await account_rules.refuse_last(session, [row.id for row in await self._covered_rows(session, key, subject)])
+                await account_rules.refuse_last_role(session, await self._covered_rows(session, key, subject))
             existing = await session.get(RoleLimitRow, (key, subject))
             recorded = existing is None or existing.role != role
             if existing is None:
