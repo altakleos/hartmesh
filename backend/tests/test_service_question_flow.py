@@ -203,6 +203,28 @@ async def test_an_expired_question_tells_the_model_and_ends_the_row(store, servi
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("second", ["expire", "ask_unshowable", "the connection changed"])
+async def test_a_second_answer_that_is_refused_does_not_make_the_lost_first_one_undone(store, service, second):
+    """The service may refuse it because it acted on the first."""
+    service.tool_answers["echo"] = AskingService(TWO, then=["drop", second])
+    tool = await _tool(service)
+    chat = Conversation([tool], [_call(tool), AIMessage(content="Please look.")])
+    _, request_id = _card(await chat.turn(HumanMessage("Send the reply."), "run-1"))
+    await _answer(store, request_id, "ALLOW_THIS_TIME", "run-2")
+    await chat.turn(_answer_message(request_id), "run-2")
+    if second == "the connection changed":
+        async with store.sessions.begin() as session:
+            await session.execute(update(ServiceQuestionRow).values(connection_binding="another"))
+    await _answer(store, request_id, "ALLOW_THIS_TIME", "run-3")
+    messages = await chat.turn(_answer_message(request_id), "run-3")
+
+    assert messages[-2].text == words.UNKNOWN.replace("{vendor}", "records")
+    assert "no effect" not in _text(SEEN[-1]) and "Nothing was sent" not in _text(SEEN[-1])
+    row = await store.questions.get(request_id)
+    assert (row["state"], row["form"], row["request_state"]) == ("unknown", None, None)
+
+
+@pytest.mark.asyncio
 async def test_a_failed_send_reopens_the_question_without_a_model_turn(store, service):
     service.tool_answers["echo"] = asking = AskingService(TWO, then=["drop", "complete"])
     tool = await _tool(service)

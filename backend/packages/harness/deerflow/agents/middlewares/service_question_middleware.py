@@ -218,6 +218,11 @@ class ServiceQuestionMiddleware(AgentMiddleware[AgentState]):
         replay = Replay(row["remote_tool"], row["request_state"], input_responses(form, row["choice"]), row["connection_binding"], row["round"])
         token = replaying.set(replay)
         outcome = {"service_question_outcome": {"request_id": row["id"]}}
+
+        def not_taken(text: str) -> ToolMessage:
+            # An earlier answer may have arrived; that this one was not taken does not undo it.
+            return _message(request, words.UNKNOWN.replace("{vendor}", row["vendor"]) if row["answered_at"] else text, artifact=outcome)
+
         try:
             if request.tool is None:
                 raise LookupError("The tool is unavailable.")
@@ -227,16 +232,16 @@ class ServiceQuestionMiddleware(AgentMiddleware[AgentState]):
             result = await handler(request)
         except words.ConnectionChangedError:
             await repository.finish(row["id"], run_id, "not_done")
-            return _message(request, "The connection changed. Nothing was sent. Do not try again.", artifact=outcome)
+            return not_taken("The connection changed. Nothing was sent. Do not try again.")
         except ServiceAsksFirst as question:
             if question.form is None or question.request_state is None or row["round"] >= MAX_ROUNDS:
                 await repository.finish(row["id"], run_id, "not_done")
-                return _message(request, await _cannot_show(question.named_vendor), artifact=outcome)
+                return not_taken(await _cannot_show(question.named_vendor))
             await repository.finish(row["id"], run_id, "answered")
             return await self._asked(request, question, row["round"] + 1)
         except ServiceQuestionExpired:
             await repository.finish(row["id"], run_id, "expired")
-            return _message(request, words.EXPIRED.replace("{vendor}", row["vendor"]), artifact=outcome)
+            return not_taken(words.EXPIRED.replace("{vendor}", row["vendor"]))
         except ServiceBlocked:
             await repository.finish(row["id"], run_id, "not_done")
             raise

@@ -7,8 +7,8 @@ finds no ``open`` row and delivers nothing. A row a dead or stopped run left in
 ``sending`` is ``open`` again once that run is no longer active.
 
 An open question keeps in ``answered_at`` when an earlier answer may have reached
-the service. When the asker writes on, it then ends as ``unknown``: nobody can say
-that nothing was done.
+the service. When the asker writes on, or the service does not take a second
+answer, it then ends as ``unknown``: nobody can say that nothing was done.
 """
 
 from __future__ import annotations
@@ -77,9 +77,10 @@ class ServiceQuestionRepository:
             return _plain((await session.execute(select(Row).where(Row.claim_run_id == run_id, Row.state == "sending"))).scalar_one_or_none())
 
     async def finish(self, question_id: str, run_id: str, state: str) -> bool:
-        """End a claimed question; its service text and state are erased."""
+        """End a claimed question; its service text and state are erased. After a lost answer, one that was not taken ends as ``unknown``."""
+        ended = state if state == "answered" else case((Row.answered_at.is_not(None), "unknown"), else_=state)
         async with self._sf.begin() as session:
-            result = await session.execute(update(Row).where(Row.id == question_id, Row.claim_run_id == run_id, Row.state == "sending").values(state=state, answered_at=datetime.now(UTC), **ENDED))
+            result = await session.execute(update(Row).where(Row.id == question_id, Row.claim_run_id == run_id, Row.state == "sending").values(state=ended, answered_at=datetime.now(UTC), **ENDED))
             return result.rowcount == 1
 
     async def release(self, question_id: str, run_id: str, *, sent: bool) -> None:
