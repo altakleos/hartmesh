@@ -415,6 +415,18 @@ async def choose_for_instance_connection(instance_id: str, connection_id: str, b
     return await _change_instance_connection(request, instance_id, connection_id, choose=body.choice)
 
 
+@require_permission("agents", "read")
+async def needed_services_of_instance(instance_id: str, request: Request, service: Annotated[list[str], Query(min_length=1, max_length=4)]):
+    from app.connections.needed_services import needed_services
+    from app.gateway.deps import is_admin_user
+
+    agents, connections = await _service(request), getattr(request.app.state, "connection_service", None)
+    return {"services": await needed_services(agents, connections, await _actor(request), instance_id, service, administrator=await is_admin_user(request))}
+
+
+router.add_api_route("/{instance_id}/needed-services", needed_services_of_instance, methods=["GET"], include_in_schema=False, route_class_override=_RouteOnceOpen)
+
+
 for path, choose in (("/{instance_id}/my-connections/{service_id}/choice", choose_for_my_connection), ("/{instance_id}/connections/{connection_id}/choice", choose_for_instance_connection)):
     router.add_api_route(path, choose, methods=["PUT"], status_code=204, include_in_schema=False, route_class_override=_RouteOnceOpen)
 

@@ -68,6 +68,7 @@ ROUTES = {
     "definition": ("GET", AGENT + "/definition", {}),
     "connections": ("GET", AGENT + "/connections", {}),
     "my-connections": ("GET", AGENT + "/my-connections", {}),
+    "needed-services": ("GET", AGENT + "/needed-services?service=sample-mail", {}),
     "choose-for-my-connection": ("PUT", AGENT + "/my-connections/sample-mail/choice", {"json": {"choice": "without"}}),
     "give-my-connection": ("PUT", AGENT + "/my-connections/sample-mail", {}),
     "remove-my-connection": ("DELETE", AGENT + "/my-connections/sample-mail", {}),
@@ -160,7 +161,7 @@ ROUTES = {
 }
 
 # These are there only behind the gate; every other route is asked as released.
-ONCE_OPEN = {"choose-for-my-connection", "choose-for-connection"}
+ONCE_OPEN = {"needed-services", "choose-for-my-connection", "choose-for-connection"}
 
 ANSWERS = {
     "gone": (404, {"detail": "This synth is not available.", "reason": "unavailable"}),
