@@ -1,5 +1,10 @@
 Decide new tables and columns in `app/gateway/account_data/register.py`.
 
+`0093_sign_in_choice`: a sign-in under way that named `without` blocks downgrade.
+
+`0091_connection_choice`, `0092_company_choice`: switches and company connections in
+place get `with`; an empty choice gives nothing. Less than `with` blocks downgrade.
+
 `0090_agent_instance_jobs`: a row blocks downgrade.
 
 `0087_administrator_sources`: a `here` row blocks downgrade; the others are derived again.

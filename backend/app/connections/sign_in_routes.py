@@ -6,12 +6,14 @@ from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Request, Response
 from fastapi.responses import RedirectResponse
-from pydantic import BaseModel, ConfigDict
+from fastapi.routing import APIRoute
+from pydantic import BaseModel, ConfigDict, model_validator
 
 from app.connections.accounts import disconnect, read_connections
 from app.connections.sign_in import callback, start
 from app.connections.store import ConnectionRefusal, unavailable
 from app.gateway.deps import get_config, get_optional_user_from_request, is_admin_user
+from app.gateway.once_open import OnceOpen
 from app.gateway.routers.product import get_product
 from deerflow.mcp.service_catalog import current_service_catalog
 from deerflow.mcp.service_pack import read_pack_picture
@@ -25,6 +27,22 @@ class SignInRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     scope: Scope
     return_to: str = "/workspace"
+
+
+class SignInWithChoice(SignInRequest):
+    """The company's account, and what everybody may do with it. Without a ``choice`` it is the ordinary request."""
+
+    choice: Literal["with", "without"] | None = None
+
+    @model_validator(mode="after")
+    def _only_for_the_company(self):
+        if "choice" in self.model_fields_set and (self.choice is None or self.scope != "company"):
+            raise ValueError("Only the company's connection has a choice of its own.")
+        return self
+
+
+class _RouteOnceOpen(OnceOpen, APIRoute):
+    pass
 
 
 async def _caller(request):
@@ -102,6 +120,14 @@ async def service_picture(service_id: str, request: Request):
     )
 
 
+async def start_sign_in_with_choice(service_id: str, body: SignInWithChoice, request: Request, response: Response):
+    return await start_sign_in(service_id, body, request, response)
+
+
+# Before the ordinary one, which it stands in for once it is open.
+router.add_api_route("/{service_id}/sign-in", start_sign_in_with_choice, methods=["POST"], include_in_schema=False, route_class_override=_RouteOnceOpen)
+
+
 @router.post("/{service_id}/sign-in")
 async def start_sign_in(service_id: str, body: SignInRequest, request: Request, response: Response):
     user, administrator = await _caller(request)
@@ -112,7 +138,7 @@ async def start_sign_in(service_id: str, body: SignInRequest, request: Request, 
     if service.reason:
         raise unavailable(service.reason)
     product = await asyncio.to_thread(lambda: get_product(get_config()).name)
-    return {"authorize_url": await start(service, service_id, scope=body.scope, user=user, administrator=administrator, return_to=body.return_to, product=product)}
+    return {"authorize_url": await start(service, service_id, scope=body.scope, user=user, administrator=administrator, return_to=body.return_to, product=product, choice=getattr(body, "choice", None))}
 
 
 @router.delete("/{service_id}")

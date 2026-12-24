@@ -142,8 +142,10 @@ def test_connection_switch_routes_and_personal_grant_storage():
     assert paths == {
         "/api/agent-instances/{instance_id}/connections",
         "/api/agent-instances/{instance_id}/connections/{connection_id}",
+        "/api/agent-instances/{instance_id}/connections/{connection_id}/choice",
         "/api/agent-instances/{instance_id}/my-connections",
         "/api/agent-instances/{instance_id}/my-connections/{service_id}",
+        "/api/agent-instances/{instance_id}/my-connections/{service_id}/choice",
     }
     assert tuple(SynthConnectionGrantRow.__table__.primary_key.columns.keys()) == ("agent_instance_id", "connection_id")
 

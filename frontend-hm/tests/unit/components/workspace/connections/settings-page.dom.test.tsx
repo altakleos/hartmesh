@@ -520,6 +520,7 @@ describe("Connections settings", () => {
         true,
         expect.any(AbortSignal),
         expect.any(Function),
+        undefined,
       ),
     );
     await waitFor(() =>
@@ -559,6 +560,7 @@ describe("Connections settings", () => {
         "sample-pay",
         { api_key: "test-only" },
         expect.any(AbortSignal),
+        undefined,
       ),
     );
     await waitFor(() =>

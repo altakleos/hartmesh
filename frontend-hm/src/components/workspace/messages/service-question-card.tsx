@@ -37,6 +37,7 @@ const CLOSED = new Set<ServiceQuestionView["state"]>([
   "expired",
   "not_done",
   "not_answered",
+  "held_back",
   "unknown",
 ]);
 
@@ -51,7 +52,7 @@ function useServiceFocusTarget() {
   const fallback = useRef<HTMLElement | null>(null);
   const attach = useCallback((node: HTMLElement | null) => {
     const previous = target.current;
-    if (previous && document.activeElement === previous) {
+    if (previous?.contains(document.activeElement)) {
       fallback.current =
         previous.parentElement?.closest<HTMLElement>(
           '[role="region"][tabindex="0"]',
@@ -90,7 +91,7 @@ export function ServiceQuestionCard({
   ) => HumanInputSubmitResult | Promise<HumanInputSubmitResult>;
 }) {
   const { user } = useAuth();
-  const { t, copy, fmt } = useConnectionCopy();
+  const { copy, fmt, language } = useConnectionCopy();
   const titleId = useId();
   const moreId = useId();
   const question = useQuery({
@@ -106,13 +107,14 @@ export function ServiceQuestionCard({
       loadServiceQuestion(threadId, card.request_id, signal),
     retry: false,
     refetchOnWindowFocus: false,
-    // Another participant's answer may arrive without a run on this page.
-    refetchInterval: (query) =>
-      !unavailable(query.state.error) &&
-      (query.state.data?.state === "sending" ||
-        query.state.data?.state === "waiting")
-        ? 2000
-        : false,
+    // Another participant's answer may arrive without a run on this page, and
+    // a choice saved elsewhere ends a question.
+    refetchInterval: (query) => {
+      if (unavailable(query.state.error)) return false;
+      const state = query.state.data?.state;
+      if (state === "sending" || state === "waiting") return 2000;
+      return state === "open" ? 10000 : false;
+    },
   });
   const row = useConnections().data?.services.find(
     (service) => service.service_id === card.service_id,
@@ -124,6 +126,13 @@ export function ServiceQuestionCard({
   const lastChoice = useRef<HTMLButtonElement | null>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const focusTarget = useServiceFocusTarget();
+  const focusRemoved = useRef(false);
+  const noteRemovedFocus = useCallback((part: HTMLElement | null) => {
+    if (!part) return;
+    return () => {
+      focusRemoved.current ||= part.contains(document.activeElement);
+    };
+  }, []);
 
   const { refetch } = question;
   const wasBusy = useRef(busy);
@@ -150,6 +159,22 @@ export function ServiceQuestionCard({
       setFailed(true);
     }
   }, [awaiting, busy, question.isFetching, view?.state]);
+
+  // A read can also end the question, or show that another device answers it,
+  // while a control here has the focus. It then goes to the card's title.
+  useLayoutEffect(() => {
+    const title = heading.current;
+    const active = document.activeElement;
+    const removed = focusRemoved.current && active === document.body;
+    const switchedOff =
+      view?.state === "sending" &&
+      pressed === null &&
+      active instanceof HTMLButtonElement &&
+      active.disabled &&
+      title?.closest("section")?.contains(active);
+    focusRemoved.current = false;
+    if (removed || switchedOff) title?.focus({ preventScroll: true });
+  });
 
   // Disabling a focused button can drop keyboard focus. Do not take it
   // back if the reader has already moved elsewhere while waiting.
@@ -254,15 +279,11 @@ export function ServiceQuestionCard({
     </Button>
   );
 
-  const noResult = t.synths.connections.callRefused.other(
-    service,
-    t.pages.appName,
-  );
   let body;
   if (closed) {
     body = (
       <p className="text-sm" aria-live="polite">
-        {view.state === "unknown" ? noResult : outcomeLine(view, copy, fmt)}
+        {outcomeLine(view, copy, fmt, service, language)}
       </p>
     );
   } else {
@@ -286,7 +307,10 @@ export function ServiceQuestionCard({
           <p className="text-sm font-semibold">{view.title}</p>
         ) : null}
         {view.message ? (
-          <div className="bg-muted rounded-md p-3 text-sm">
+          <div
+            ref={noteRemovedFocus}
+            className="bg-muted rounded-md p-3 text-sm"
+          >
             <ServiceMarkdown text={view.message} />
           </div>
         ) : null}
@@ -297,13 +321,18 @@ export function ServiceQuestionCard({
         ) : null}
         {failed || view.answer_lost ? (
           <p className="text-destructive text-sm" role="alert">
-            {view.answer_lost ? noResult : copy.actionFailed}
+            {view.answer_lost
+              ? fmt(copy.question.unsure, { service })
+              : copy.actionFailed}
           </p>
         ) : null}
-        <div className="flex flex-wrap gap-2">{front.map(choiceButton)}</div>
+        <div ref={noteRemovedFocus} className="flex flex-wrap gap-2">
+          {front.map(choiceButton)}
+        </div>
         {more.length > 0 ? (
           <>
             <Button
+              ref={noteRemovedFocus}
               type="button"
               variant="link"
               className="h-auto max-w-full px-0 whitespace-normal underline"
@@ -315,6 +344,7 @@ export function ServiceQuestionCard({
               {copy.question.more}
             </Button>
             <div
+              ref={noteRemovedFocus}
               id={moreId}
               hidden={!moreOpen}
               className="flex flex-wrap gap-2"
@@ -354,11 +384,27 @@ function outcomeLine(
   view: ServiceQuestionView,
   copy: ReturnType<typeof useConnectionCopy>["copy"],
   fmt: ReturnType<typeof useConnectionCopy>["fmt"],
+  service: string,
+  language: "en" | "zh",
 ) {
   const words = copy.question;
   const vendor = view.vendor;
   if (view.state === "expired") return fmt(words.expired, { vendor });
   if (view.state === "not_answered") return words.declined;
+  if (view.state === "unknown") return fmt(words.unsure, { service });
+  if (view.held_back) {
+    const { synth, choice } = view.held_back;
+    const company = view.scope === "company";
+    if (company || synth)
+      return fmt(
+        !company
+          ? words.heldBack
+          : synth
+            ? copy.company.choice.callHeldBackBySynth
+            : copy.company.choice.callHeldBack,
+        { service, choice: choice[language], name: synth ?? "" },
+      );
+  }
   if (view.state !== "answered" || !view.outcome) return copy.actionFailed;
   const choice = view.outcome.label;
   switch (view.outcome.kind) {

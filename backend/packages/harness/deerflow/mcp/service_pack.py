@@ -22,6 +22,7 @@ from deerflow.mcp.service_catalog import (
     _ID,
     _REGISTRATION_FIELDS,
     GENERAL_CHOICES,
+    TOOL_NAME,
     BlockedMatch,
     ChoiceWords,
     CountedText,
@@ -52,7 +53,6 @@ _SERVICE_VALUES = frozenset({"service", "product"})
 _GUIDE_VALUES = frozenset({"product", "vendor", "services"})
 _KINDS = ("company", "personal", "shared_synth")
 _KNOWN_SERVICE_FIELDS = ServiceEntry.model_fields.keys()
-_TOOL_NAME = re.compile(r"[A-Za-z0-9_-]+")
 _LEFT_OUT = "service left out"
 _GENERAL_WORDS = "general words are shown for both"
 _GUIDE_HIDDEN = "the guide is not shown"
@@ -158,7 +158,7 @@ def _actions(raw):
         if not names:
             raise _Problem("empty", f"actions.{field}")
         for position, name in enumerate(names, 1):
-            if not isinstance(name, str) or not _TOOL_NAME.fullmatch(name):
+            if not isinstance(name, str) or not TOOL_NAME.fullmatch(name):
                 raise _Problem("not a tool's name", f"actions.{field}.{position}")
         if len(set(names)) != len(names):
             raise _Problem("a tool is named twice", f"actions.{field}")

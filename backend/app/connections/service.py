@@ -23,19 +23,20 @@ from app.connections.cipher import connections_cipher
 from app.connections.sign_in_service import sign_in_service_report
 from app.connections.store import ConnectionRefusal, ConnectionStore, unavailable
 from app.gateway.provider_keys.cipher import WrappingKeyInvalid
+from deerflow.config import synth_start
 from deerflow.config.channel_catalog import SHARED, installed, load_channels
 from deerflow.config.extensions_config import ExtensionsConfig, read_raw_extensions_config
 from deerflow.config.model_provider_catalog import load_providers
 from deerflow.config.search_catalog import load_searches
 from deerflow.config.sign_in_service import SignInServiceSettings, missing_for_chat_app, return_address
 from deerflow.mcp.service_catalog import ServiceEntry, configured_service_catalog
-from deerflow.mcp.service_connections import app_reason, private_reason
+from deerflow.mcp.service_connections import app_reason, choice_problem, private_reason
 from deerflow.mcp.service_host_binding import client_hosts, connection_hosts, hosts_changed
 from deerflow.mcp.service_pack import pack_summary
 from deerflow.mcp.theme_pack import load_themes
 from deerflow.persistence.agents.sql import get_sync_sessionmaker
 from deerflow.persistence.json_compat import dumps_json_safe
-from deerflow.persistence.service_connections.model import ConnectionClientRow, ConnectionServiceRow, ProviderAppRow, ServiceConnectionRow
+from deerflow.persistence.service_connections.model import WITH, WITHOUT, ConnectionClientRow, ConnectionServiceRow, ProviderAppRow, ServiceConnectionRow
 from deerflow.persistence.service_connections.sql import REMOVED_CLIENT_SECONDS, ServiceConnectionRepository
 from deerflow.persistence.user.model import UserPreferenceRow
 from deerflow.utils.time import coerce_iso
@@ -284,6 +285,8 @@ class ConnectionService:
             state = "no-longer-offered"
         elif not switch or not switch.enabled:
             state = "switched-off"
+        elif row.scope == "company" and (problem := choice_problem(row.choice, service)):
+            state, reason = "no-longer-offered", problem
         elif lost := self._app_reason(service, row.client_origin, snap) or private_reason(row, snap.private_accounts.get(service.client_key, {}).get("allowed")):
             # Worked out here and never stored, so that nothing needs a repair when it can be used again.
             state, reason = lost, "client-replaced" if lost == "needs-reconnect" else lost
@@ -330,28 +333,33 @@ class ConnectionService:
             **({"app": app} if (app := self._app_setup(entry, snap)) else {}),
         }
 
-    def _agent_count(self, row):
+    def _synth_counts(self, row):
+        """The shared synths the company's connection is switched on for, and those among them that would lose something if the company allowed less."""
         from deerflow.agent_instances.connections import catalogue_recipients
         from deerflow.agent_instances.contract import SHARED as SHARED_SYNTH
         from deerflow.persistence.agent_instances.model import AgentInstanceRow
 
         raw = self.read_extensions()
         if not raw.get("agentConnections", {}).get("agents"):
-            return 0
-        ids = catalogue_recipients(raw, row.id)
-        if not ids:
-            return 0
+            return 0, 0
+        chosen = catalogue_recipients(raw, row.id)
+        if not chosen:
+            return 0, 0
         with self.store.transaction() as session:
             # An administrator is shown nothing of a private synth, not even that it uses a connection.
-            return session.scalar(select(func.count()).select_from(AgentInstanceRow).where(AgentInstanceRow.id.in_(ids), AgentInstanceRow.status != "deleted", AgentInstanceRow.sharing == SHARED_SYNTH))
+            shared = session.scalars(select(AgentInstanceRow.id).where(AgentInstanceRow.id.in_(chosen), AgentInstanceRow.status != "deleted", AgentInstanceRow.sharing == SHARED_SYNTH)).all()
+        return len(shared), sum(chosen[synth] == WITH for synth in shared)
 
     def _connection_view(self, row, snap, administrator):
         is_company = row.scope == "company"
         state, reason = self._state(row, snap)
+        # Everybody may know what the company's account may be used for. One that nobody can read is not shown.
+        chosen = {"choice": row.choice if row.choice in (WITH, WITHOUT) else None} if is_company and synth_start.SYNTH_START_READY else {}
         if is_company and not administrator:
-            return {"state": state} if state not in {"switched-off", "no-longer-offered"} else None
+            return {"state": state, **chosen} if state not in {"switched-off", "no-longer-offered"} else None
         entry = self._entry_of(row)
         service = self._offered.get(row.service_id)
+        synths, losing = self._synth_counts(row) if is_company else (None, None)
         return {
             **self._other_app(row, service, snap),
             "state": state,
@@ -363,7 +371,9 @@ class ConnectionService:
             "connected_by": row.connected_by if is_company else None,
             "method": row.method,
             "can_cancel_at_service": bool(entry and entry.revocation_endpoint and not hosts_changed(row.issued_hosts, connection_hosts(entry))),
-            "agent_count": self._agent_count(row) if is_company else None,
+            "agent_count": synths,
+            **chosen,
+            **({"losing": losing} if chosen else {}),
         }
 
     def _view(self, identifier, user_id, administrator, snap):
@@ -397,6 +407,9 @@ class ConnectionService:
             "personal": self._connection_view(personal, snap, administrator) if personal else None,
             "company": self._connection_view(company, snap, administrator) if company else None,
         }
+        if synth_start.SYNTH_START_READY:
+            # Also before anybody is connected: the question comes first.
+            view["choices"] = display.choices.model_dump(by_alias=True) if entry and entry.actions and display.choices else None
         if sign_in_state := self._sign_in_state(entry, snap):
             view["sign_in_state"] = sign_in_state
         if administrator:

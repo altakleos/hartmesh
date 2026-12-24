@@ -1,7 +1,7 @@
 "use client";
 
 import { useQueryClient } from "@tanstack/react-query";
-import { useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -14,11 +14,17 @@ import {
 } from "@/components/ui/dialog";
 import { Switch } from "@/components/ui/switch";
 import { ServiceTile } from "@/components/workspace/connections/parts";
+import {
+  ChoiceMark,
+  ServiceChoiceFields,
+} from "@/components/workspace/connections/service-choice";
 import { usePersonName } from "@/components/workspace/person-name";
 import { LowRow } from "@/components/workspace/settings/low-row";
 import { InstanceApiError } from "@/core/agent-instances/api";
 import {
   activeConnectionNames,
+  activeConnections,
+  heldChoice,
   isManaged,
   setConnection,
   useInstanceConnections,
@@ -31,9 +37,21 @@ import { hasCeiling } from "@/core/agent-instances/presentation";
 import { synthRefusal } from "@/core/agent-instances/refusals";
 import type { SynthView } from "@/core/agent-instances/synths";
 import { useAuth } from "@/core/auth/AuthProvider";
-import { entryText, fill, fillEntry } from "@/core/connections/presentation";
+import {
+  choiceName,
+  entryText,
+  fill,
+  fillEntry,
+} from "@/core/connections/presentation";
+import type { ServiceChoice } from "@/core/connections/types";
 import { useI18n } from "@/core/i18n/hooks";
 import { usePeople } from "@/core/people/hooks";
+
+import {
+  ChangeSynthChoice,
+  useChoiceRefusal,
+  useCompanyLimit,
+} from "./service-choice";
 
 type Synth = Pick<
   SynthView,
@@ -92,14 +110,26 @@ export function ConnectionDisclosure({
 
 /** One line, for a person the synth is shared with. */
 export function ConnectionsReadOnly({ instance }: { instance: Synth }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
+  const language = locale === "zh-CN" ? "zh" : "en";
   const copy = t.synths.connections;
   const { data, query } = useInstanceConnections(instance);
   const owner = usePersonName(instance.owner_id ?? "", true);
   if (query.isPending) return <p role="status">{t.common.loading}</p>;
   if (!data)
     return <p role="alert">{t.agentInstances.connections.loadFailed}</p>;
-  const names = activeConnectionNames(data.connections).join(", ");
+  const names = activeConnections(data.connections)
+    .map((row) => {
+      const service = row.service_name ?? row.name;
+      const choice = choiceName(row.choices, heldChoice(row), language, {
+        service,
+        product: t.pages.appName,
+      });
+      return choice
+        ? fill(t.connections.company.choice.named, { service, choice })
+        : service;
+    })
+    .join(", ");
   return (
     <p>
       {!names
@@ -155,7 +185,13 @@ function ConnectionControls({
       given_by && given_by !== user?.id ? [given_by] : [],
     ),
   );
+  // The connection somebody is about to switch on, and what the synth may do with it.
   const [choice, setChoice] = useState<ManagedConnection | null>(null);
+  const [allowed, setAllowed] = useState<ServiceChoice>("without");
+  // The connection whose choice is being changed.
+  const [limiting, setLimiting] = useState<ManagedConnection | null>(null);
+  const limit = useCompanyLimit();
+  const refused = useChoiceRefusal(instance.name);
   const [changing, setChanging] = useState<string | null>(null);
   const [error, setError] = useState<{ id: string; text: string }>();
   // The switch that was pressed, and the sentence that stands in for its row.
@@ -196,7 +232,7 @@ function ConnectionControls({
   const chosen = choice?.service_name ?? choice?.name ?? "";
   const language = locale === "zh-CN" ? "zh" : "en";
   /** What is said before a connection is switched on, and again in its Details. */
-  function terms(row: ManagedConnection) {
+  function terms(row: ManagedConnection, asked?: ReactNode) {
     // What the row leaves out stands first.
     const about = [
       row.service_name ? "" : row.host,
@@ -222,6 +258,7 @@ function ConnectionControls({
             ))}
           </div>
         )}
+        {asked}
         <DialogDescription className="text-foreground text-base">
           {copy.giveScope(instance.name)}
         </DialogDescription>
@@ -255,8 +292,9 @@ function ConnectionControls({
     owner.current = request;
     setChanging(row.id);
     setError(undefined);
+    const named = give && row.choices ? allowed : undefined;
     try {
-      await setConnection(instance.id, row.id, give, request.signal);
+      await setConnection(instance.id, row.id, give, request.signal, named);
       // A read that began before the change may still bring the old rows.
       await client.cancelQueries({ queryKey: access.key });
       if (!request.signal.aborted)
@@ -273,6 +311,7 @@ function ConnectionControls({
                       given: give,
                       given_by: give ? (user?.id ?? null) : null,
                       given_at: give ? new Date().toISOString() : null,
+                      ...(item.choices && { choice: named ?? null }),
                     }
                   : item,
               ),
@@ -283,13 +322,20 @@ function ConnectionControls({
         setError({
           id: row.id,
           text:
+            (named &&
+            failure instanceof InstanceApiError &&
+            (failure.reason === "company-choice" ||
+              failure.reason === "no-choice")
+              ? refused(row.service_name ?? row.name, failure)
+              : null) ??
             (failure instanceof InstanceApiError
               ? synthRefusal(t, failure.reason, {
                   name: instance.name,
                   isOwner: true,
                   owner: t.people.you,
                 })
-              : null) ?? copy.writeFailed,
+              : null) ??
+            copy.writeFailed,
         });
     } finally {
       if (!request.signal.aborted) {
@@ -351,6 +397,16 @@ function ConnectionControls({
                       glyph={row.glyph}
                     />
                   }
+                  mark={
+                    <ChoiceMark>
+                      {row.given
+                        ? choiceName(row.choices, heldChoice(row), language, {
+                            service: name,
+                            product: t.pages.appName,
+                          })
+                        : undefined}
+                    </ChoiceMark>
+                  }
                   state={[host, state].filter(Boolean).join(" · ")}
                   linkSubject={name}
                   separator={locale === "zh-CN" ? "：" : ": "}
@@ -365,6 +421,20 @@ function ConnectionControls({
                               setShownId(row.id);
                             },
                           },
+                          ...(row.choices && canWrite
+                            ? [
+                                {
+                                  label: t.connections.synth.choice.change,
+                                  onClick: (button: HTMLButtonElement) => {
+                                    if (changing !== null) return;
+                                    detailsLink.current = button;
+                                    detailsRow.current = button.closest("li");
+                                    setError(undefined);
+                                    setLimiting(row);
+                                  },
+                                },
+                              ]
+                            : []),
                         ]
                       : []
                   }
@@ -382,8 +452,10 @@ function ConnectionControls({
                       onCheckedChange={(give) => {
                         if (changing !== null) return;
                         setError(undefined);
-                        if (give) setChoice(row);
-                        else void change(row, false);
+                        if (give) {
+                          setAllowed("without");
+                          setChoice(row);
+                        } else void change(row, false);
                       }}
                     />
                   }
@@ -424,7 +496,22 @@ function ConnectionControls({
           <DialogTitle className="static!">
             {copy.giveTitle(instance.name, chosen)}
           </DialogTitle>
-          {choice && terms(choice)}
+          {choice &&
+            terms(
+              choice,
+              choice.choices && (
+                <ServiceChoiceFields
+                  service={chosen}
+                  question={fill(t.connections.company.choice.synth.question, {
+                    name: instance.name,
+                  })}
+                  words={choice.choices}
+                  value={allowed}
+                  limit={choice.company_choice === "with" ? undefined : limit}
+                  onChange={(value) => changing === null && setAllowed(value)}
+                />
+              ),
+            )}
           {!unchanged && <p role="alert">{copy.changed}</p>}
           <DialogFooter>
             <Button
@@ -445,6 +532,21 @@ function ConnectionControls({
           </DialogFooter>
         </DialogContent>
       </Dialog>
+      {limiting?.choices && (
+        <ChangeSynthChoice
+          instance={instance}
+          // As the list has it now, while there is still something to choose.
+          row={
+            items.find(
+              (row) => row.id === limiting.id && row.given && row.choices,
+            ) ?? limiting
+          }
+          words={limiting.choices}
+          listKey={access.key}
+          returnFocus={detailsReturn}
+          onClose={() => setLimiting(null)}
+        />
+      )}
       <Dialog open={!!shown} onOpenChange={(open) => !open && setShownId(null)}>
         <DialogContent
           className="max-h-[85dvh] overflow-y-auto [overflow-wrap:anywhere]"

@@ -52,7 +52,18 @@ CANNOT_SHOW = "{vendor} sent an approval form {product} cannot display, so the c
 DECLINED = "The person declined, so this call had no effect. Say so plainly, and do not attempt the same thing by other means."
 EXPIRED = "{vendor} no longer accepts that approval, so the call had no effect. The person may request it again if they still want it."
 NOT_ANSWERED = "The person moved on without replying to {vendor}'s approval request, so the call had no effect."
+HELD_BACK = "This was not done: the person who was asked has changed what you may do with their {vendor} account. Say so plainly, do not try again and do not look for another way. They can change it in your settings."
 UNKNOWN = "An earlier answer from the person was sent to {vendor}, but no result came back, so nobody knows whether this was done. Say so plainly, ask them to check in {vendor}, do not try again and do not look for another way."
+UNKNOWN_SINCE = (
+    "The person's answer was sent to {vendor}, but no result came back, so nobody knows whether this was done. Say so plainly, ask them to check in {vendor}, "
+    "do not try again and do not look for another way. They have since changed what you may do with their {vendor} account."
+)
+# The same for the company's account, which somebody else may have changed.
+HELD_BACK_COMPANYS = "This was not done: what you may do with the company's {vendor} account has changed. Say so plainly, do not try again and do not look for another way."
+UNKNOWN_COMPANYS = (
+    "The person's answer was sent to {vendor}, but no result came back, so nobody knows whether this was done. Say so plainly, ask them to check in {vendor}, "
+    "do not try again and do not look for another way. What you may do with the company's {vendor} account has changed since."
+)
 REFUSED_IN_RUN = "This call was not made: the person declined an earlier call in this conversation, so no further calls run until they make a new request."
 ANSWER_TEXT = "The requester replied to the service's approval request."
 """The hidden answer message's text, whatever the browser sent; it carries neither the picked value nor its label."""

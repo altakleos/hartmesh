@@ -224,7 +224,7 @@ TABLES: tuple[Table, ...] = (
         "Which synths used the person's own connections when the account was turned off; nothing returns after it.",
         found={"account_id": PERSON, "instance_id": SYNTH, "connection_id": "service_connections.id"},
         people="issuer subject account_id",
-        plain="instance_id connection_id granted_at",
+        plain="instance_id connection_id granted_at choice",
         after=("synth_connection_grants",),
     ),
     Table("account_returned_work", GOES, "What came back when the account was turned on, told to this person.", found={"account_id": PERSON}, people="account_id", plain="act_id items told_at", after=_BEFORE_HELD),
@@ -325,7 +325,7 @@ TABLES: tuple[Table, ...] = (
         "A question only this person could answer.",
         found={"requester_id": PERSON, "thread_id": CHAT},
         people="thread_id requester_id connection_binding arguments request_state form choice choice_label",
-        plain="id incarnation run_id origin server service_id scope vendor tool remote_tool tool_call_id state claim_run_id choice_kind round created_at answered_at",
+        plain="id incarnation run_id origin server service_id scope vendor tool remote_tool tool_call_id state claim_run_id choice_kind round created_at answered_at held_by",
     ),
     Table(
         "mcp_tasks",
@@ -507,7 +507,7 @@ TABLES: tuple[Table, ...] = (
         "Lets a synth use a connection of this person. The company's connections have no such row.",
         found={"user_id": PERSON, "agent_instance_id": SYNTH, "connection_id": "service_connections.id"},
         people="user_id",
-        plain="agent_instance_id connection_id granted_at",
+        plain="agent_instance_id connection_id granted_at choice",
     ),
     # --- Spaces ----------------------------------------------------------------
     Table(
@@ -560,7 +560,7 @@ TABLES: tuple[Table, ...] = (
         found={"owner_user_id": PERSON},
         people="owner_user_id connected_by account_label state_reason",
         plain="""id service_id scope method client_id scopes_granted state access_token_enc refresh_token_enc refresh_lease_owner issued_hosts client_origin connected_at state_since access_expires_at
-        last_ok_at last_error_at version refresh_lease_until private_account""",
+        last_ok_at last_error_at version refresh_lease_until private_account choice""",
     ),
     Table(
         "service_sign_ins",
@@ -568,7 +568,7 @@ TABLES: tuple[Table, ...] = (
         "A sign-in this person began. One that may have added the chat app without leaving a token is the company's to know of, and stays until the operator was told, a month at most.",
         found={"user_id": PERSON},
         people="user_id outcome_detail outcome_account",
-        plain="state_hash service_id scope client_id code_verifier_enc return_to outcome client_origin created_at expires_at consumed_at outcome_at outcome_seen_at",
+        plain="state_hash service_id scope client_id code_verifier_enc return_to outcome client_origin created_at expires_at consumed_at outcome_at outcome_seen_at choice",
     ),
     Table(
         "mcp_oauth_tokens",

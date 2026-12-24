@@ -22,7 +22,7 @@ TABLE = "synth_connection_grants"
 def shape(connection):
     inspector = sa.inspect(connection)
     return (
-        [(column["name"], str(column["type"]), column["nullable"]) for column in inspector.get_columns(TABLE)],
+        [(column["name"], str(column["type"]), column["nullable"]) for column in inspector.get_columns(TABLE) if column["name"] != "choice"],  # Added later.
         inspector.get_pk_constraint(TABLE)["constrained_columns"],
         [(i["name"], i["column_names"]) for i in inspector.get_indexes(TABLE)],
         {tuple(fk["constrained_columns"]): (fk["referred_table"], tuple(fk["referred_columns"]), fk["options"].get("ondelete")) for fk in inspector.get_foreign_keys(TABLE)},

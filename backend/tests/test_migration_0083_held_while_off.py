@@ -45,7 +45,7 @@ def _layout(database):
         inspector = sa.inspect(connection)
         return {
             table: (
-                {column["name"]: (str(column["type"]), column["nullable"], column["default"]) for column in inspector.get_columns(table)},
+                {column["name"]: (str(column["type"]), column["nullable"], column["default"]) for column in inspector.get_columns(table) if column["name"] != "choice"},  # Added later.
                 sorted((index["name"], tuple(index["column_names"]), bool(index["unique"])) for index in inspector.get_indexes(table)),
                 inspector.get_pk_constraint(table)["constrained_columns"],
                 inspector.get_foreign_keys(table),
