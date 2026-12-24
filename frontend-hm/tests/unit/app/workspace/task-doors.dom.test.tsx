@@ -361,9 +361,7 @@ const card = () =>
   ));
 async function openCard() {
   await card();
-  fireEvent.click(
-    await screen.findByRole("button", { name: "Add assignment" }),
-  );
+  fireEvent.click(await screen.findByRole("button", { name: "Add task" }));
   const dialog = await screen.findByRole("dialog");
   await within(dialog).findByTestId("task-form");
   return dialog;
@@ -385,7 +383,7 @@ test("a proposal in a conversation opens the form over it, filled in", async () 
     conversation_files: { thread_id: "thread", paths: ["outputs/a.txt"] },
     success_criteria: "Report gaps",
   });
-  expect(screen.queryByRole("button", { name: "Add assignment" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Add task" })).toBeNull();
   expect(screen.getByRole("link").getAttribute("href")).toContain(WORK);
   expect(nav.push).not.toHaveBeenCalled();
 });
@@ -403,5 +401,5 @@ test("the window over a conversation closes without a question when nothing was 
   const dialog = await openCard();
   fireEvent.keyDown(dialog, { key: "Escape" });
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-  expect(screen.getByRole("button", { name: "Add assignment" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Add task" })).toBeTruthy();
 });

@@ -147,18 +147,14 @@ test("Work delegation requires separate activation, retries exactly and retains 
     return route.fulfill({ status: 201, json: state.work[0] });
   });
   await detail(page, "work");
-  await page
-    .getByRole("button", { name: "New assignment", exact: true })
-    .click();
+  await page.getByRole("button", { name: "New task", exact: true }).click();
   await page
     .getByLabel("What should be done?", { exact: true })
     .fill("Review the deployment guide");
   await page
     .getByLabel("How will you know it is done?", { exact: true })
     .fill("Explain verified gaps");
-  await page
-    .getByRole("button", { name: "Save assignment", exact: true })
-    .click();
+  await page.getByRole("button", { name: "Save task", exact: true }).click();
   await page.getByRole("button", { name: "Try again", exact: true }).click();
   await expect(
     page.getByRole("button", { name: "Work on this", exact: true }),
@@ -185,13 +181,13 @@ test("Work delegation requires separate activation, retries exactly and retains 
   await expect(
     page
       .getByRole("listitem")
-      .filter({ hasText: "Assignment saved" })
+      .filter({ hasText: "Task saved" })
       .filter({ hasText: /you/i }),
   ).toBeVisible();
   await expect(
     page
       .getByRole("listitem")
-      .filter({ hasText: "Assignment withdrawn" })
+      .filter({ hasText: "Task withdrawn" })
       .filter({ hasText: /you/i }),
   ).toBeVisible();
   expect(state.executionStarts).toEqual([]);

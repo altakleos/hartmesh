@@ -31,6 +31,8 @@ export interface WorkActivationProps {
   record: WorkRecord;
   allowed: boolean;
   statusAction?: "resume" | "activate";
+  /** What Resume is called where something else can be resumed beside it. */
+  resumeName?: string;
   reasonOnly?: boolean;
   reasonFirst?: boolean;
   pending: boolean;
@@ -164,6 +166,7 @@ export function WorkActivation({
   record,
   allowed,
   statusAction,
+  resumeName,
   reasonOnly,
   reasonFirst,
   pending,
@@ -287,6 +290,7 @@ export function WorkActivation({
     </>
   );
   if (reasonOnly) return explanation;
+  const resumes = !!record.attempt || statusAction === "resume";
   return (
     <div
       className={
@@ -309,15 +313,14 @@ export function WorkActivation({
         aria-busy={disabled}
         aria-disabled={blocked ? true : undefined}
         aria-describedby={sentence ? description : undefined}
+        aria-label={resumes ? resumeName : undefined}
         onClick={() => {
           if (disabled || blocked) return;
           setFree(false);
           activate();
         }}
       >
-        {record.attempt || statusAction === "resume"
-          ? copy.resume
-          : copy.activate}
+        {resumes ? copy.resume : copy.activate}
       </Button>
       {!reasonFirst && explanation}
       {!blocked && free && <p role="status">{copy.workLimit.free(name)}</p>}

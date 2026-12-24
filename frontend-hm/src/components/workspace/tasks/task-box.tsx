@@ -52,7 +52,7 @@ export function SynthTaskBox({
   const copy = scheduledTaskOverviewTranslations(locale);
   const page = taskPageTranslations(locale);
   const { day, when } = taskTimeFormat(task, locale, copy);
-  const withdrawer = usePersonName(task.withdrawn?.by ?? "", "sentence");
+  const withdrawer = usePersonName(task.withdrawn?.by ?? "", true);
   const previous = usePersonName(task.off?.previous_owner ?? "", "sentence");
   const { name, isOwner, owner } = reader;
   const next = task.next_run_at ? when(task.next_run_at) : null;
@@ -116,7 +116,7 @@ export function SynthTaskBox({
           return [copy.why.queue_timeout, again ?? undefined];
         const detail = task.last?.detail;
         const why = detail?.file
-          ? page.fileGone(detail.file, name)
+          ? join(page.fileGone(detail.file, name), isOwner && page.otherFile)
           : synthRefusal(t, detail?.code, reader, {
               extra: detail ?? undefined,
             });

@@ -5,6 +5,7 @@ import { ChevronLeftIcon } from "lucide-react";
 import Link from "next/link";
 import {
   useCallback,
+  useEffect,
   useLayoutEffect,
   useRef,
   useState,
@@ -142,13 +143,41 @@ export function SynthTaskPage(props: Props) {
 }
 
 /** Sends one act at a time, and keeps one whose answer was lost to send the same again. */
-function useActs(task: string, done: () => void) {
+function useActs(task: SynthTaskDetail, done: () => void) {
   const client = useQueryClient();
   const capture = useSpaceActionSignal();
   const sending = useRef(false);
   const [busy, setBusy] = useState(false);
-  const [refused, setRefused] = useState<InstanceApiError>();
+  const [refused, setRefused] = useState<{
+    act: TaskAct;
+    error: InstanceApiError;
+    /** How the task stood when this was first shown. */
+    stood?: string;
+  }>();
   const [lost, setLost] = useState<{ act: TaskAct; operation: string }>();
+  const stands = JSON.stringify([
+    task.status,
+    task.synth.status,
+    task.off,
+    task.withdrawn,
+    task.state,
+    task.work_id,
+  ]);
+  // A refusal goes with what it spoke about; the page says what is so instead.
+  if (refused && !refused.stood) setRefused({ ...refused, stood: stands });
+  else if (
+    refused &&
+    (refused.stood !== stands || !task.acts.includes(refused.act))
+  )
+    setRefused(undefined);
+  const said = refused?.error;
+  useEffect(() => {
+    if (!said) return;
+    return () => {
+      // The focus was on it and went with it.
+      if (document.activeElement === document.body) done();
+    };
+  }, [said, done]);
   async function send(job: { act: TaskAct; operation: string }) {
     if (sending.current) return;
     sending.current = true;
@@ -157,7 +186,7 @@ function useActs(task: string, done: () => void) {
     setRefused(undefined);
     let failure: unknown;
     try {
-      await actOnTask(task, job.act, job.operation, signal);
+      await actOnTask(task.id, job.act, job.operation, signal);
     } catch (error) {
       failure = error;
     }
@@ -172,13 +201,13 @@ function useActs(task: string, done: () => void) {
     }
     sending.current = false;
     if (signal.aborted) return;
-    if (isRefused(failure)) setRefused(failure);
+    if (isRefused(failure)) setRefused({ act: job.act, error: failure });
     setBusy(false);
     done();
   }
   return {
     busy,
-    refused,
+    refused: said,
     lost,
     again: () => void (lost && send(lost)),
     act: (act: TaskAct) => {
@@ -268,7 +297,7 @@ function Page({
       ),
     [],
   );
-  const acts = useActs(task.id, focusAfter);
+  const acts = useActs(task, focusAfter);
   useLayoutEffect(() => {
     if (view) return;
     if (time) {
@@ -336,6 +365,7 @@ function Page({
           <>
             <Button
               disabled={acts.busy || !!resumeLimit}
+              aria-label={page.resumeTimes}
               aria-describedby={resumeLimit ? "task-resume-limit" : undefined}
               onClick={() => acts.act("resume")}
             >

@@ -28,7 +28,13 @@ export function WhatItMeans({ synth, to }: { synth: string; to?: string }) {
     staleTime: 0,
   });
   const count =
-    tasks.data?.filter((task) => !task.withdrawn && !isPast(task)).length ?? 0;
+    tasks.data?.filter(
+      (task) =>
+        !task.withdrawn &&
+        !isPast(task) &&
+        // One that stands still already is not stopped by a pause.
+        (to !== undefined || (!task.off && task.status !== "paused")),
+    ).length ?? 0;
   if (!count) return null;
   return (
     <p>

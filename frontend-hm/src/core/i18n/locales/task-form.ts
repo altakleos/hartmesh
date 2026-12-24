@@ -58,6 +58,8 @@ const taskFormEnglish = {
   resultWaits: "The result waits in Attention until you open it.",
   answerEach: "The answer is a new conversation in Chats each time.",
   answerOnce: "The answer is a new conversation in Chats.",
+  answersAlone:
+    "Each answer stands alone. The task's page shows the last one and lists those before it under Earlier.",
   details: "Details",
   done: "How will you know it is done? (you can leave it empty)",
   start: "Start",
@@ -118,6 +120,8 @@ const taskFormChinese: TaskFormTexts = {
   resultWaits: "结果会在“关注事项”中等你打开。",
   answerEach: "每次的回答都是“对话”中的一个新对话。",
   answerOnce: "回答是“对话”中的一个新对话。",
+  answersAlone:
+    "每个回答相互独立。任务页面会显示最近一次的回答，之前的列在“更早”中。",
   details: "详细设置",
   done: "如何判断任务已经完成？（可以不填）",
   start: "开始",

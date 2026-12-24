@@ -121,6 +121,9 @@ test("a task without a synth says who does it, and shows its last answer before 
   ]);
   expect(conversations(page)).toEqual(["/workspace/chats/chat-21"]);
   expect(within(page).getByText("Done. 14 shelves are full.")).toBeTruthy();
+  // It names the heading that is there.
+  expect(page.textContent).toContain("listed under Earlier.");
+  expect(page.textContent).not.toContain("History");
 });
 
 test("what stands above is not told again among the times before", async () => {
@@ -182,6 +185,8 @@ test("so it does in Chinese", async () => {
   const page = await open([run(21)], {}, "zh-CN");
   await within(page).findByText("21 shelves are full.", { selector: "p" });
   expect(page.textContent).toContain("HartMesh · 12月1日创建");
+  expect(page.textContent).toContain("列在“更早”中。");
+  expect(page.textContent).not.toContain("执行记录");
   expect(conversations(page)).toEqual(["/workspace/chats/chat-21"]);
 });
 

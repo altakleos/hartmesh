@@ -315,7 +315,7 @@ test("a cancelled assignment names the earliest stop in the current history brac
     expect(stopped.textContent).toContain(
       when.toLocaleDateString("en-US", { month: "short", day: "numeric" }),
     );
-  expect(screen.queryByText(/withdrew the assignment/)).toBeNull();
+  expect(screen.queryByText(/withdrew the task/)).toBeNull();
 });
 test("a retired conflict read cannot issue a follow-up Stop or update its old view", async () => {
   let resolve!: (value: api.WorkRecord) => void;
@@ -343,7 +343,7 @@ test("a retired conflict read cannot issue a follow-up Stop or update its old vi
 test.each([
   [
     "en-US",
-    "Researcher's workspace closed during this assignment. Check the files before continuing.",
+    "Researcher's workspace closed during this task. Check the files before continuing.",
   ],
   ["zh-CN", "这项任务期间，Researcher 的工作区已关闭。请先检查文件，再继续。"],
 ] as const)(
@@ -360,7 +360,7 @@ test.each([
 );
 const STEP_LIMIT = {
   "en-US": [
-    "Researcher stopped before it finished: it used up the steps one piece of work may take. What it did so far is in its files. Press Resume to go on, or edit the assignment to ask for less.",
+    "Researcher stopped before it finished: it used up the steps one piece of work may take. What it did so far is in its files. Press Resume to go on, or edit the task to ask for less.",
     "Researcher stopped before it finished: it used up the steps one piece of work may take. What it did so far is in its files. Press Resume to go on.",
   ],
   "zh-CN": [

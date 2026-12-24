@@ -446,10 +446,8 @@ for (const own of [false, true])
     await expect(title).toBeFocused();
     await expect(seen(page, /All 38 shelves/)).toBeVisible();
     await expect(seen(page, /The third shelf/)).toHaveCount(0);
-    for (const name of ["Edit", "More", "Resume", "Request changes"])
-      await expect(page.getByRole("button", { name, exact: true })).toHaveCount(
-        0,
-      );
+    for (const name of [/^Edit$/, /^More$/, /^Resume/, /^Request changes$/])
+      await expect(page.getByRole("button", { name })).toHaveCount(0);
     // Its history is read there, too, and leads back to it.
     await page.getByRole("button", { name: "History" }).press("Enter");
     await expect(page.getByRole("heading", { name: "History" })).toBeFocused();
@@ -635,7 +633,7 @@ test("@phone it is withdrawn after a question, by the keyboard alone", async ({
     acts: [],
   };
   await asks.getByRole("button", { name: "Withdraw" }).press("Enter");
-  await expect(page.getByText(/^Withdrawn by you, today\.$/i)).toBeVisible();
+  await expect(page.getByText(/^Withdrawn by you, today\.$/)).toBeVisible();
   await expect(more).toHaveCount(0);
   await expect(page.getByText(/All 40 shelves are counted/)).toBeVisible();
 });

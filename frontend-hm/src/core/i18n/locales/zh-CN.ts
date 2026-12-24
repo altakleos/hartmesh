@@ -142,8 +142,6 @@ export function createZhCN(product: string): Translations {
       resetResponse: "为当前记录重置回复",
       replaceUnavailable: "替换引用列表，包括删除不可访问的引用。",
       title: "任务",
-      recordsOnly: (name) =>
-        `保存任务不会启动工作。点击“执行此工作”或“恢复执行”后，${name}才开始工作。`,
       reviewRequired: "要求人工审核",
       responsibility: "职责",
       objective: "目标",
@@ -220,6 +218,8 @@ export function createZhCN(product: string): Translations {
         `${name}因错误停止了此任务。请点击“恢复执行”以重试；如果持续发生，请联系${support}。`,
       endedWithoutReport: (name) =>
         `${name}停止了工作，但没有报告结果或提问。它最后写下的内容在任务对话中。如果它在那里提了问题，请编辑任务说明，然后点击“恢复执行”。`,
+      endedWithoutReportReader: (name, owner) =>
+        `${name}停止了工作，但没有报告结果或提问。${owner ? `${owner} 恢复后，它才会继续执行。` : ""}`,
       recoverActivationNote: "这不会重复启动工作。",
       advanced: "高级",
       latest: "（最新）",
@@ -243,9 +243,9 @@ export function createZhCN(product: string): Translations {
           `${name} 尚未完成就停止了：它已用完一项工作允许的步骤数。已完成的内容保留在它的文件中。点击“${action}”继续${mayEdit ? "，或编辑任务以减少工作内容" : ""}。`,
       },
       workLimit: {
-        one: "另一个任务正在运行，此处一次只能运行一个。该任务结束后即可启动此任务。",
+        one: "另一个 Synth 的任务正在执行，这里一次只能执行一个。该任务结束后即可启动此任务。",
         many: (count) =>
-          `已有${count}个任务正在运行，已达到同时运行的上限。请等其中一个结束后再启动此任务。`,
+          `有 ${count} 个 Synth 任务正在执行，已达到同时执行的上限。请等其中一个结束后再启动此任务。`,
         which: (agent, objective, time, person) =>
           `${agent}正在处理“${objective}”，由${person}于${time}启动。`,
         starting: (agent) => `${agent}正在启动一个任务。`,
@@ -371,7 +371,7 @@ export function createZhCN(product: string): Translations {
             "此连接从每次请求中获取凭据，因此无法开启。",
           "agent-credential":
             "你的服务提供方已将此连接专门保留给一个 Synth，因此无法开启。",
-          "long-running": "此连接会在后台运行长任务，因此无法开启。",
+          "long-running": "此连接的工作会在后台持续很长时间，因此无法开启。",
           ambiguous:
             "此连接与另一个连接使用相同的标识。管理员需要移除其中一个，然后重新添加。",
         },
@@ -403,7 +403,7 @@ export function createZhCN(product: string): Translations {
       interruptedByManager: (name) =>
         `${name} 的所有者更改了 ${name} 的设置，重启了 ${name} 的工作环境并停止了此回复。${name} 文件中已保存的内容没有丢失。请再次发送消息以继续。`,
       commandOutcomeUnknown: (name) =>
-        `${name} 的工作区任务已中断。命令可能已经生效。请先检查已保存的文件或命令使用的服务，再决定是否重新运行。`,
+        `${name} 工作区中的工作已中断。命令可能已经生效。请先检查已保存的文件或命令使用的服务，再决定是否重新运行。`,
       interruptedByRecovery: (name) =>
         `这次回复期间，${name} 的工作区已关闭。请先检查文件，再继续。`,
       interrupted: (name) =>
@@ -1316,8 +1316,8 @@ export function createZhCN(product: string): Translations {
     runDuration: {
       reasoning: "思考过程",
       working: "执行中…",
-      completedIn: (duration) => `本次任务耗时 ${duration}`,
-      description: "任务总耗时，包括模型推理、工具调用和等待时间。",
+      completedIn: (duration) => `本次耗时 ${duration}`,
+      description: "总耗时，包括模型推理、工具调用和等待时间。",
       lessThanSecond: "不足 1 秒",
       hours: (value) => `${value} 小时`,
       minutes: (value) => `${value} 分`,
@@ -1712,22 +1712,22 @@ export function createZhCN(product: string): Translations {
       pleaseWaitStreaming: "请等待当前响应完成。",
       runInputMode: "运行中发送方式",
       queueMode: "排队执行",
-      steerMode: "调整当前任务",
-      queueModeHelp: "当前任务结束后发送消息或文件",
-      steerModeHelp: "仅用文字调整当前任务",
+      steerMode: "调整当前回复",
+      queueModeHelp: "当前回复结束后发送消息或文件",
+      steerModeHelp: "仅用文字调整当前回复",
       runInputSend: "发送补充消息",
-      runInputSteerTextOnly: "调整当前任务只支持文字。请使用排队功能发送文件。",
-      runInputUnsupported: "请等当前任务结束后再发送链接文件、引用或斜杠命令。",
+      runInputSteerTextOnly: "调整当前回复只支持文字。请使用排队功能发送文件。",
+      runInputUnsupported: "请等当前回复结束后再发送链接文件、引用或斜杠命令。",
       runInputFilesNotReady: "无法使用选中的文件，草稿已保留。",
       runInputFilesQueued: "已将消息和附件加入队列。",
       runInputFilesTooLarge: "排队文件超过上传限制，草稿已保留。",
       runInputFilesFull: "空间不足，无法将这些文件加入队列。草稿已保留。",
       runInputUnavailable:
-        "尚未确认消息是否送达，请检查任务状态后重试，输入内容已保留。",
+        "尚未确认消息是否送达，请检查状态后重试，输入内容已保留。",
       send: "发送",
-      stopRun: "停止当前任务",
+      stopRun: "停止",
       runInputQueued: "排队中",
-      runInputSteering: "等待加入当前任务",
+      runInputSteering: "等待加入当前回复",
       runInputUnapplied: "本轮未确认生效",
       runInputFilesUnapplied: "发送失败",
       runInputRetry: "重新发送",
@@ -1883,18 +1883,18 @@ export function createZhCN(product: string): Translations {
     },
 
     backgroundTasks: {
-      label: "后台任务",
-      title: "后台任务",
-      description: "当前对话中连接的长时间任务。",
+      label: "后台工作",
+      title: "后台工作",
+      description: "当前对话中连接的长时间工作。",
       active: "进行中",
-      recent: "最近任务",
-      empty: "暂无后台任务",
-      emptyHint: "在当前对话中通过连接启动的长时间任务会显示在这里。",
-      loadFailed: "无法加载后台任务",
+      recent: "最近",
+      empty: "暂无后台工作",
+      emptyHint: "在当前对话中通过连接启动的长时间工作会显示在这里。",
+      loadFailed: "无法加载后台工作",
       retry: "重试",
-      cancel: "取消任务",
+      cancel: "取消",
       cancelling: "正在取消…",
-      cancelFailed: "取消任务失败",
+      cancelFailed: "取消失败",
       cancellationRetrying: (attempt) =>
         `第 ${attempt} 次取消失败；${product} 将继续重试。`,
       notificationRetrying: (attempt) =>
@@ -1903,11 +1903,11 @@ export function createZhCN(product: string): Translations {
       trackingDegraded: `状态检查有所延迟，${product} 仍在重试。`,
       viewDetails: "查看详情",
       hideDetails: "收起详情",
-      detailsFailed: "无法加载任务详情",
+      detailsFailed: "无法加载详情",
       result: "结果",
       resultArtifact: "结果产物",
       inputRequired: "需要输入",
-      inputUnavailable: "当前集成暂时无法将你的回复发回远端任务。",
+      inputUnavailable: "当前集成暂时无法将你的回复发回远程工作。",
       lastPollError: "最近一次状态错误",
       created: (time) => `开始于${time}`,
       updated: (time) => `更新于${time}`,
@@ -2348,7 +2348,7 @@ export function createZhCN(product: string): Translations {
     accountExport: {
       menuItem: "下载我的全部数据",
       title: "下载我的全部数据",
-      description: `${product} 中你的数据副本，包括对话和其中的文件、我的文件、${product} 对你的记忆、计划任务和设置。下载中附有完整清单。`,
+      description: `${product} 中你的数据副本，包括对话和其中的文件、我的文件、${product} 对你的记忆、定时任务和设置。下载中附有完整清单。`,
       onlyYours:
         "只包含你自己的内容，不含他人的内容，也不含你保存的密码、密钥或连接设置。",
       closeAnytime: "准备可能需要一些时间。你可以关闭后再回来。",
@@ -2532,7 +2532,7 @@ export function createZhCN(product: string): Translations {
       scheduledTime: (when) => `此任务于${when}运行。`,
       taskFailed: (why) => `任务未完成。${why}`,
       active: "正在运行",
-      activeCount: (n) => `${n} 个任务正在运行`,
+      activeCount: (n) => `${n} 项正在运行`,
       rename: "重命名此对话",
       name: "名称",
       emptyName: "请输入此对话的名称。",

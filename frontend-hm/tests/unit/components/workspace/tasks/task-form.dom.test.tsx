@@ -291,6 +291,14 @@ test("without a synth nobody is asked who does it", async () => {
   expect(screen.getByText(/^Only you see this task/)).toBeTruthy();
 });
 
+test("where it answers names the heading of the page it will have", async () => {
+  await open({ who: null, when: "repeats", conversation: "chat-1" });
+  expect(document.body.textContent).toContain(
+    "lists those before it under Earlier.",
+  );
+  expect(document.body.textContent).not.toContain("History");
+});
+
 test("the field that is missing gets the focus and nothing is sent", async () => {
   await open();
   press("Schedule");

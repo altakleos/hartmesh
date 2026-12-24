@@ -359,7 +359,7 @@ describe("one of them", () => {
       await screen.findByText(/It did not finish Saturday, Nov 14/),
     ).toBeTruthy();
     expect(screen.queryByText(/runs again/)).toBeNull();
-    expect(screen.queryByRole("button", { name: "Resume" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Resume/ })).toBeNull();
   });
 
   test("that is the newest, or none, shows the task instead", async () => {

@@ -387,7 +387,10 @@ function AttemptBox({
     time?.state === "time_limit"
       ? [
           page.tooLong,
-          [time.limit && page.limit(name, time.limit), page.less]
+          [
+            time.limit && page.limit(name, time.limit),
+            reader.isOwner && page.less,
+          ]
             .filter(Boolean)
             .join(gap),
         ]
@@ -445,7 +448,13 @@ function AttemptBox({
       {label === "noResult" &&
         record.status === "open" &&
         !record.human_input_request_id &&
-        !told && <p>{copy.endedWithoutReport(name)}</p>}
+        !told && (
+          <p>
+            {reader.isOwner || canResume
+              ? copy.endedWithoutReport(name)
+              : copy.endedWithoutReportReader(name, reader.owner)}
+          </p>
+        )}
       {time && (told?.[1] ?? time.again) && (
         <p>{[told?.[1], time.again].filter(Boolean).join(gap)}</p>
       )}

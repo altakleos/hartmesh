@@ -196,7 +196,7 @@ it("a person it is shared with gives and starts assignments, and decides nothing
   show(shared);
   await open();
   await screen.findByRole("button", { name: "Work on this" });
-  expect(screen.getByRole("button", { name: "New assignment" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "New task" })).toBeTruthy();
   for (const name of ["Edit…", "Withdraw…"])
     expect(screen.queryByRole("button", { name })).toBeNull();
   expect(screen.queryByLabelText(copy.priority)).toBeNull();
@@ -281,11 +281,11 @@ it("only the owner decides, accepts, reopens and asks for changes", async () => 
 });
 it("a shared synth says that everyone with access sees its assignments, and a private one does not", async () => {
   const view = show();
-  await press("New assignment");
+  await press("New task");
   expect(screen.getByText(copy.sharedNotice("Nova"))).toBeTruthy();
   view.unmount();
   show({ sharing: "private", shared_count: 0 });
-  await press("New assignment");
+  await press("New task");
   expect(screen.queryByText(copy.sharedNotice("Nova"))).toBeNull();
 });
 it("every assignment shows its files to everyone with access", async () => {
@@ -545,14 +545,14 @@ it("delegates records without claiming execution and retries an uncertain respon
   rs.mocked(api.delegateWork).mockRejectedValueOnce(new Error("response lost"));
   show(shared);
   expect(screen.queryByText(/is working on this/)).toBeNull();
-  await press("New assignment");
+  await press("New task");
   fireEvent.change(screen.getByLabelText("What should be done?"), {
     target: { value: "Review the guide" },
   });
   fireEvent.change(screen.getByLabelText("How will you know it is done?"), {
     target: { value: "Explain the gaps" },
   });
-  await press("Save assignment");
+  await press("Save task");
   await press("Try again");
   await waitFor(() => expect(api.delegateWork).toHaveBeenCalledTimes(2));
   const calls = rs.mocked(api.delegateWork).mock.calls;
@@ -573,14 +573,14 @@ it.each([
       new api.InstanceApiError(409, "PRIVATE", reason),
     );
     show(shared);
-    await press("New assignment");
+    await press("New task");
     fireEvent.change(screen.getByLabelText("What should be done?"), {
       target: { value: "Review the guide" },
     });
     fireEvent.change(screen.getByLabelText("How will you know it is done?"), {
       target: { value: "Explain the gaps" },
     });
-    await press("Save assignment");
+    await press("Save task");
     await screen.findByText(text);
     expect(screen.queryByText(/PRIVATE/)).toBeNull();
   },
@@ -590,7 +590,7 @@ it("retains history and withholds every change without the permission to write",
   show({}, [], false);
   await open();
   expect(await screen.findByText("Explain the gaps")).toBeTruthy();
-  for (const name of ["New assignment", "Edit…", "Work on this"])
+  for (const name of ["New task", "Edit…", "Work on this"])
     expect(screen.queryByRole("button", { name })).toBeNull();
   fireEvent.click(screen.getByText("History"));
   await waitFor(() => expect(api.workHistory).toHaveBeenCalled());
@@ -617,14 +617,14 @@ it("retires a pending delegation when the account changes", async () => {
       }),
   );
   const view = show();
-  await press("New assignment");
+  await press("New task");
   fireEvent.change(screen.getByLabelText("What should be done?"), {
     target: { value: "Private draft" },
   });
   fireEvent.change(screen.getByLabelText("How will you know it is done?"), {
     target: { value: "Current account" },
   });
-  await press("Save assignment");
+  await press("Save task");
   await waitFor(() => expect(api.delegateWork).toHaveBeenCalledTimes(1));
   const signal = rs.mocked(api.delegateWork).mock.calls[0]?.[2];
   state.user = "bob";
@@ -695,9 +695,7 @@ it("requires consent to replace unavailable sources and strips projection fields
   show();
   await open();
   await press("Edit…");
-  expect(
-    screen.getAllByRole("button", { name: "New assignment" }),
-  ).toHaveLength(1);
+  expect(screen.getAllByRole("button", { name: "New task" })).toHaveLength(1);
   expect(screen.getAllByRole("button", { name: "Save changes" })).toHaveLength(
     1,
   );
@@ -743,7 +741,7 @@ it("new sources come from the synth’s own folders, without a path field", asyn
       }) as Awaited<ReturnType<typeof readAgentFolder>>,
   );
   show(shared);
-  await press("New assignment");
+  await press("New task");
   await press("Add a file");
   await press("Policies");
   await press("travel.md");
@@ -760,7 +758,7 @@ it("new sources come from the synth’s own folders, without a path field", asyn
   fireEvent.change(screen.getByLabelText("How will you know it is done?"), {
     target: { value: "Gaps" },
   });
-  await press("Save assignment");
+  await press("Save task");
   await waitFor(() => expect(api.delegateWork).toHaveBeenCalledTimes(1));
   expect(rs.mocked(api.delegateWork).mock.calls[0]![1].sources).toEqual([
     {
@@ -776,7 +774,7 @@ it("Shared is not offered where no Space holds it", async () => {
     truncated: false,
   } as Awaited<ReturnType<typeof readAgentFolder>>);
   show(shared);
-  await press("New assignment");
+  await press("New task");
   await press("Add a file");
   await screen.findByText("Nova has no files yet.");
   expect(screen.queryByRole("option", { name: "Company shared" })).toBeNull();
@@ -920,13 +918,13 @@ it("retries the same finished page and preserves older rows across refreshes", a
     return stateAnswer(rows, q);
   });
   const view = show();
-  await screen.findByText("The assignments could not be loaded.");
+  await screen.findByText("The tasks could not be loaded.");
   expect(screen.getByText("Item 0")).toBeTruthy();
   expect(screen.getByRole("heading", { name: /^Done/ })).toBeTruthy();
   failed = "5";
   await press("Try again");
   await press("Show older (55 more)");
-  await screen.findByText("The assignments could not be loaded.");
+  await screen.findByText("The tasks could not be loaded.");
   expect(screen.getByText("Item 19")).toBeTruthy();
   failed = false;
   await press("Try again");
@@ -960,11 +958,11 @@ it("distinguishes a loading, failed and empty list and lets the person try again
   rs.mocked(api.listWork).mockRejectedValueOnce(new Error("service"));
   show();
   expect(
-    screen.getByRole("status", { name: "Loading the assignments" }),
+    screen.getByRole("status", { name: "Loading the tasks" }),
   ).toBeTruthy();
-  await screen.findByText("The assignments could not be loaded.");
+  await screen.findByText("The tasks could not be loaded.");
   await press("Try again");
-  await screen.findByText("No assignments yet.");
+  await screen.findByText("No tasks yet.");
   expect(api.listWork).toHaveBeenCalledTimes(4);
 });
 
@@ -1002,7 +1000,7 @@ it("a note keeps focus and its original revision while a single confirmation is 
   });
   value = record({ revision: 3 });
   await act(async () => release(value));
-  await screen.findByText("Confirmed. The assignment can be worked on again.");
+  await screen.findByText("Confirmed. The task can be worked on again.");
 });
 
 it("refreshes a refused withdrawal without showing server diagnostics", async () => {
@@ -1017,7 +1015,7 @@ it("refreshes a refused withdrawal without showing server diagnostics", async ()
   await open();
   await press("Withdraw…");
   await press("Withdraw");
-  await screen.findByText("This assignment changed while you were reading it.");
+  await screen.findByText("This task changed while you were reading it.");
   await screen.findByText("Nova is working on this.");
   expect(screen.queryByText(/server reload/)).toBeNull();
 });
@@ -1360,7 +1358,7 @@ it.each(["paused", "full", "pending", "brief", "hold", "running"] as const)(
       ).toBeTruthy();
     if (block === "paused")
       expect(
-        screen.getAllByText(/Nova is paused. Its assignments cannot start/),
+        screen.getAllByText(/Nova is paused. Its tasks cannot start/),
       ).toHaveLength(2);
     expect(screen.queryByText("Save and resume")).toBeNull();
     rs.mocked(attention.respond).mockResolvedValue({
@@ -1424,7 +1422,7 @@ it.each([true, false])(
       expect(document.activeElement?.textContent).toContain(
         replaced
           ? "Nova changed its question"
-          : "This assignment changed while you were reading it.",
+          : "This task changed while you were reading it.",
       ),
     );
     if (replaced) expect(answerBox().value).toBe("Edition five");
@@ -1453,7 +1451,7 @@ it("keeps a decision note and picks through a conflict, then uses the new revisi
     throw new api.InstanceApiError(409, "diagnostic", "work-changed");
   });
   await press("Decide only");
-  await screen.findByText("This assignment changed while you were reading it.");
+  await screen.findByText("This task changed while you were reading it.");
   expect(note.value).toBe("Current edition");
   await press("Decide only");
   expect(rs.mocked(api.commandWork).mock.calls[1]?.[2]).toMatchObject({
@@ -1685,7 +1683,7 @@ it("announces a failed transfer without announcing every progress update", async
 });
 it("keeps device files out of assignment creation, decisions and explanations", async () => {
   const view = show();
-  await press("New assignment");
+  await press("New task");
   await press("Add a file");
   await screen.findByRole("dialog", { name: "Nova’s files" });
   expect(document.querySelector("input[type=file]")).toBeNull();
@@ -1805,7 +1803,7 @@ it.each([403, 404])(
       new api.InstanceApiError(status, "gone"),
     );
     await reload();
-    await screen.findByText("This assignment is not available to you.");
+    await screen.findByText("This task is not available to you.");
     rs.mocked(api.getWork).mockRejectedValueOnce(
       new api.InstanceApiError(503, "down"),
     );
@@ -1826,7 +1824,7 @@ it("does not interrupt a reader elsewhere on the page when an answer arrives", a
     state: "answered",
   });
   await act(() => view.client.invalidateQueries({ queryKey: ["agent-work"] }));
-  await screen.findByText("This assignment changed while you were reading it.");
+  await screen.findByText("This task changed while you were reading it.");
   expect(document.activeElement).toBe(history);
 });
 
@@ -1872,7 +1870,7 @@ it.each(["poll", "older"])(
     denied = true;
     if (mode === "older") await press("Show older (55 more)");
     else await act(() => view.client.invalidateQueries());
-    await screen.findByText("The assignments could not be loaded.");
+    await screen.findByText("The tasks could not be loaded.");
     expect(screen.queryByText("Item 0")).toBeNull();
     expect(screen.queryByText("Item 19")).toBeNull();
   },
@@ -2236,7 +2234,7 @@ it.each(["pending", "answered", "none"] as const)(
     await press("Confirm it still fits");
     const dialog = await screen.findByRole("dialog");
     const warning =
-      "Confirming closes the open question, and Nova will not read the answers to it. If they still matter, put them in the assignment first.";
+      "Confirming closes the open question, and Nova will not read the answers to it. If they still matter, put them in the task first.";
     if (state === "none") expect(dialog.textContent).not.toContain(warning);
     else expect(dialog.textContent).toContain(warning);
   },
@@ -2271,7 +2269,7 @@ it.each(["empty", "interrupted"])(
     for (const row of rows.slice(2, 10)) row.status = "completed";
     await act(() => view.client.invalidateQueries());
     if (mode === "interrupted") {
-      await screen.findByText("The assignments could not be loaded.");
+      await screen.findByText("The tasks could not be loaded.");
       const button = await screen.findByRole("button", { name: "Try again" });
       await press("Try again");
       try {
