@@ -294,13 +294,17 @@ class TaskChanges(SettingsPrompts):
                 begun = starting or await _known(writer, act)
                 act.state, act.reason = "refused", "cancel-unconfirmed" if begun else "cancelled"
                 act.cancel_requested_at = act.updated_at = self.services.outbox.clock()
+                # That nothing started is true of this press alone: the work may have been started on the page.
+                key = "start.cancel_unconfirmed" if begun else await task_resumes.unfinished(writer, act.work_id) or "start.cancelled"
+                settings = await writer.get(TelegramPersonSettingsRow, link.owner_user_id)
                 url = page_address("web.task", link, work_id=act.work_id, public_base_url=NavigationOrigin().base)
                 await self._say(
                     writer,
                     link,
                     guard,
                     "task-resume-cancelled:" + act_id,
-                    "start.cancel_unconfirmed" if begun else "start.cancelled",
+                    key,
+                    values=await task_resumes.words(self.services, writer, act, settings.locale),
                     kind="edit",
                     target_message_id=row.message_id,
                     keyboard=_open_in_product(url, self.services.product_name),

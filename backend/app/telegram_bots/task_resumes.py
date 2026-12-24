@@ -45,7 +45,10 @@ async def start(services, link, act, *, admission, standing, taken) -> str | Non
 
     async def in_the_way():
         """What keeps this start from going through, however much room there is."""
-        return await standing() or await _unfinished(services, act.work_id)
+        if refused := await standing():
+            return refused
+        async with services.outbox.sessions() as reader:
+            return await unfinished(reader, act.work_id)
 
     late = no_longer_waits(services, act)
     if late and not await taken():
@@ -77,10 +80,9 @@ async def start(services, link, act, *, admission, standing, taken) -> str | Non
     return None
 
 
-async def _unfinished(services, work_id) -> str | None:
+async def unfinished(session, work_id) -> str | None:
     """The sentence about a start from elsewhere, which this one comes too late for."""
-    async with services.outbox.sessions() as reader:
-        status = await reader.scalar(select(AgentWorkAttemptRow.status).where(AgentWorkAttemptRow.work_id == work_id, AgentWorkAttemptRow.status.in_(UNRESOLVED)))
+    status = await session.scalar(select(AgentWorkAttemptRow.status).where(AgentWorkAttemptRow.work_id == work_id, AgentWorkAttemptRow.status.in_(UNRESOLVED)))
     return None if status is None else "start.already" if status in {"starting", "running"} else "start.not_settled"
 
 

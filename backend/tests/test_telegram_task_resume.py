@@ -213,6 +213,28 @@ async def test_a_wait_can_be_cancelled(chat):
     assert chat.e.launches == [] and await attempts(chat) == ["succeeded"] and await acts(chat) == ["done", "refused"]
 
 
+async def started_on_the_page(chat, status="running"):
+    async with chat.e.db.sessions.begin() as writer:
+        work = await writer.get(AgentWorkRow, chat.work_id)
+        old = await writer.scalar(select(AgentWorkAttemptRow).where(AgentWorkAttemptRow.work_id == chat.work_id))
+        work.revision += 1
+        writer.add(AgentWorkAttemptRow(**{**{column.key: getattr(old, column.key) for column in AgentWorkAttemptRow.__mapper__.column_attrs}, "id": "e" * 32, "activation_id": "d" * 32, "run_id": "from-the-page", "status": status}))
+
+
+@pytest.mark.asyncio
+async def test_a_cancel_after_a_start_from_the_page_does_not_say_that_nothing_runs(chat):
+    chat.e.full = "busy"
+    await chat.press(await chat.button("work_start"))
+    await chat.deliver()
+    await started_on_the_page(chat)
+    cancel = await chat.button("cancel_wait")
+    await chat.press(cancel)
+    (call,) = await chat.deliver()
+    said = (call.endpoint, call.parameters["message_id"], call.parameters["text"], shown(call))
+    assert said == ("editMessageText", cancel.message_id, f"{chat.e.instance.name} is already working on this.", ["Open in HartMesh"])
+    assert await acts(chat) == ["done", "refused"] and chat.e.launches == []
+
+
 CANCELLED_LATE = "Further starts were cancelled, but the earlier start may have completed. Open the assignment to check."
 
 
@@ -299,11 +321,7 @@ async def test_a_start_from_the_page_during_the_wait_is_told(chat, room, status)
     chat.e.full = "busy"
     await chat.press(await chat.button("work_start"))
     await chat.deliver()
-    async with chat.e.db.sessions.begin() as writer:
-        work = await writer.get(AgentWorkRow, chat.work_id)
-        old = await writer.scalar(select(AgentWorkAttemptRow).where(AgentWorkAttemptRow.work_id == chat.work_id))
-        work.revision += 1
-        writer.add(AgentWorkAttemptRow(**{**{column.key: getattr(old, column.key) for column in AgentWorkAttemptRow.__mapper__.column_attrs}, "id": "e" * 32, "activation_id": "d" * 32, "run_id": "from-the-page", "status": status}))
+    await started_on_the_page(chat, status)
     if room:
         chat.e.full = None
     chat.e.clock.advance(20)
