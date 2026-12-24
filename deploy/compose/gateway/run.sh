@@ -70,6 +70,6 @@ if [ ! -f "$DEER_FLOW_EXTENSIONS_CONFIG_PATH" ]; then
 fi
 
 # Without the last option uvicorn waits for open connections for as long as they
-# stay open, and only then drains runs and saves memory: one streaming answer
+# stay open, and only then saves memory and drains runs: one streaming answer
 # would use up the whole stop_grace_period (README: "Stopping the Gateway").
 exec env PYTHONPATH=. uv run --no-sync uvicorn app.gateway.app:app --host 0.0.0.0 --port 8001 --workers 1 --timeout-graceful-shutdown 10
