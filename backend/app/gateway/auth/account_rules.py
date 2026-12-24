@@ -297,7 +297,7 @@ async def refuse_last(session: AsyncSession, leaving: Collection[str]) -> None:
 
 
 async def refuse_last_release(session: AsyncSession, row: UserRow) -> None:
-    """An account that is off administers nothing, but it could be turned on again until its seat is released."""
+    """An account that is off administers nothing, but it could be turned on again until its seat is released or its role taken back."""
     if (await Refusals.read(session)).role(row) == "admin" and not await able_administrators(session):
         raise LastAdministrator()
 

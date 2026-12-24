@@ -161,6 +161,24 @@ async def test_turning_an_account_off_keeps_its_role_which_can_be_ended_meanwhil
     assert (await page.act(casey, toni, "turn-on")).json()["person"]["administrator"] is None
 
 
+async def test_whoever_is_off_keeps_the_role_while_nobody_else_could_administer(page):
+    """Turned on again, they could come back; without the role nobody could."""
+    ana, lou, kim = await page.company("ana", system_role="admin"), await _signed_in(page, "lou", "admin"), await _signed_in(page, "kim")
+    page.config = _config(providers=())
+    await page.off(lou, allow_no_administrator=True)
+    async with page.browser() as browser:
+        # Ana's session goes on, but she could not sign in again.
+        await page.session_of(browser, ana)
+        person, before = await page.person(browser, lou), await _everything(page)
+        assert ("no_longer_administrator" in person["may"], person["why_not"].get("no_longer_administrator")) == (False, "last_administrator")
+        assert _code(await _ask(browser, lou, TAKE)) == (409, "last_administrator")
+        assert await _everything(page) == before
+        assert (await _ask(browser, kim, MAKE)).status_code == 200
+        assert "no_longer_administrator" in (await page.person(browser, lou))["may"]
+        assert (await _ask(browser, lou, TAKE)).status_code == 200
+    assert (await _role(page, lou), await _role(page, kim)) == ("user", "admin")
+
+
 # -- Refused, and nothing is changed ----------------------------------------------
 
 

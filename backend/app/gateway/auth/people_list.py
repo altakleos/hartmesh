@@ -190,7 +190,7 @@ class _Reading:
         if row.id != self.caller:
             what = "no_longer_administrator" if is_one else "make_administrator"
             refused = administrators.why_not_take_back(row, sources, self.ways) if is_one else administrators.why_not_make(row, self.ways, self.refusals)
-            if refused is None and is_one and self._last and self._last <= {row.id}:
+            if refused is None and is_one and (self._last == {row.id} or (self.refusals.is_off(row) and not self._able)):
                 refused = "last_administrator"
             if refused is None:
                 person["may"].append(what)
