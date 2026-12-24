@@ -5,9 +5,20 @@ import {
   withoutSentence,
   withSentence,
 } from "./added-sentence";
-import type { Sharing, SynthJob } from "./synths";
+import type {
+  Sharing,
+  SynthJob,
+  SynthNeed,
+  WrittenInstructions,
+} from "./synths";
 
 type Locale = Parameters<typeof withSentence>[1];
+
+/** What a person said in their own words, and what was written from it: nothing where the words are used as they are. */
+export interface OwnWords {
+  words: string;
+  written: WrittenInstructions | null;
+}
 
 /** What a person has chosen and typed for a synth that does not exist yet. */
 export interface NewSynth {
@@ -15,10 +26,12 @@ export interface NewSynth {
   begun: boolean;
   /** Null while the person writes the instructions. */
   job: SynthJob | null;
+  /** Null with a job, and while the person writes the instructions by hand. */
+  own: OwnWords | null;
   name: string;
   nameTyped: boolean;
   brief: string;
-  /** The instructions as the job gave them, without the added sentence. */
+  /** The instructions as the job or the person's words gave them, without the added sentence. */
   given: string;
   sharing: Sharing;
 }
@@ -26,6 +39,7 @@ export interface NewSynth {
 export const NEW_SYNTH: NewSynth = {
   begun: false,
   job: null,
+  own: null,
   name: "",
   nameTyped: false,
   brief: "",
@@ -48,6 +62,7 @@ export function hasOwnWords(synth: NewSynth) {
 export function isDirty(synth: NewSynth) {
   return (
     synth.job !== null ||
+    synth.own !== null ||
     synth.nameTyped ||
     synth.sharing === "shared" ||
     hasOwnWords(synth)
@@ -62,6 +77,7 @@ export function hasNewText({ job, given }: NewSynth) {
 function isChosen(synth: NewSynth, job: SynthJob | null) {
   return (
     synth.begun &&
+    synth.own === null &&
     synth.job?.id === job?.id &&
     synth.job?.digest === job?.digest &&
     !hasNewText(synth)
@@ -73,16 +89,69 @@ export function replacesOwn(synth: NewSynth, job: SynthJob) {
   return !isChosen(synth, job) && hasOwnWords(synth);
 }
 
-function filledIn(synth: NewSynth, job: SynthJob | null, locale: Locale) {
-  const given = job ? inLocale(job.instructions, locale) : "";
+function isWrittenFrom({ own }: NewSynth, next: OwnWords) {
+  return own?.words === next.words && own.written === next.written;
+}
+
+/** The person's words, or null while nothing is written from them yet, would take the place of instructions they changed. */
+export function replacesOwnWords(synth: NewSynth, next: OwnWords | null) {
+  return !(next && isWrittenFrom(synth, next)) && hasOwnWords(synth);
+}
+
+function filled(
+  synth: NewSynth,
+  from: Pick<NewSynth, "job" | "own" | "name" | "given">,
+  locale: Locale,
+): NewSynth {
+  const { given } = from;
   return {
     ...synth,
+    ...from,
     begun: true,
-    job,
-    name: synth.nameTyped ? synth.name : job ? inLocale(job.name, locale) : "",
+    name: synth.nameTyped ? synth.name : from.name,
     brief: leadingSentence(synth.brief) ? withSentence(given, locale) : given,
-    given,
   };
+}
+
+function filledIn(synth: NewSynth, job: SynthJob | null, locale: Locale) {
+  return filled(
+    synth,
+    {
+      job,
+      own: null,
+      name: job ? inLocale(job.name, locale) : "",
+      given: job ? inLocale(job.instructions, locale) : "",
+    },
+    locale,
+  );
+}
+
+/** Begins with the answer to a description, or with the description itself. */
+export function beginWithWords(
+  synth: NewSynth,
+  own: OwnWords,
+  locale: Locale,
+): NewSynth {
+  if (isWrittenFrom(synth, own)) return synth;
+  const { words, written } = own;
+  return filled(
+    synth,
+    {
+      job: null,
+      own,
+      name: written?.name ?? "",
+      given: written?.instructions ?? words,
+    },
+    locale,
+  );
+}
+
+/** What the work is best done with. A person writes in one language, which stands in the place of both. */
+export function needsOf({ job, own }: NewSynth): SynthNeed[] {
+  if (job) return job.needs;
+  return (own?.written?.needs ?? []).map((need) =>
+    "file" in need ? { ...need, file: { en: need.file, zh: need.file } } : need,
+  );
 }
 
 /** Begins with a job, or with the person's own words where there is none. */

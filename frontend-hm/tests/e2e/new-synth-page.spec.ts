@@ -1,6 +1,12 @@
 import { expect, test, type Page } from "@playwright/test";
 
+import type {
+  OwnWordsAnswer,
+  OwnWordsState,
+} from "../../src/core/agent-instances/synths";
 import { enUS } from "../../src/core/i18n/locales/en-US";
+import { synthStartEn } from "../../src/core/i18n/locales/synth-start-en";
+import { synthStartZh } from "../../src/core/i18n/locales/synth-start-zh";
 import { zhCN } from "../../src/core/i18n/locales/zh-CN";
 import {
   MOCK_THREAD_ID,
@@ -108,13 +114,54 @@ const words = {
   },
 };
 
-async function arrange(page: Page, listed = jobs) {
+async function arrange(page: Page, listed = jobs, own?: OwnWordsState) {
   const state = await setupAgents(page);
   state.feature.synth_start = true;
   await page.route("**/api/agent-instances/roles", (route) =>
-    route.fulfill({ json: { roles: [], jobs: listed } }),
+    route.fulfill({
+      json: { roles: [], jobs: listed, ...(own && { own_words: own }) },
+    }),
   );
   return state;
+}
+const READY: OwnWordsState = { state: "ready", longest: 2000 };
+const WRITTEN: OwnWordsAnswer = {
+  kind: "written",
+  name: "Seed clerk",
+  instructions: "Never guess a year.\nSort the seeds by year.",
+  needs: [{ file: "the seed list", for: "message" }],
+};
+
+/** Answers each request with the next of `answers`; a request beyond them stays open. */
+async function answerOwnWords(page: Page, answers: (OwnWordsAnswer | null)[]) {
+  const asked: unknown[] = [];
+  await page.route("**/api/agent-instances/instructions", async (route) => {
+    asked.push(route.request().postDataJSON());
+    const answer = answers.shift();
+    if (answer) await route.fulfill({ json: answer });
+    else if (answer === null)
+      await route.fulfill({
+        status: 503,
+        json: { detail: "private diagnostic", reason: "not-written" },
+      });
+  });
+  return asked;
+}
+
+/** Neither the page nor a part of it is wider than its place. */
+async function expectFits(page: Page) {
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth - innerWidth,
+    ),
+  ).toBeLessThanOrEqual(0);
+  const past = await page.locator("#workspace-content").evaluate((page) =>
+    [...page.querySelectorAll("main div, main p, main h1, main button")]
+      .filter((element) => element.scrollWidth > element.clientWidth + 1)
+      .filter((element) => element.clientWidth > 0 && element.textContent)
+      .map((element) => element.textContent),
+  );
+  expect(past).toEqual([]);
 }
 const button = (page: Page, name: string) =>
   page.getByRole("button", { name, exact: true });
@@ -279,20 +326,7 @@ for (const [language, copy] of Object.entries(words))
     const listed = [...jobs];
     await arrange(page, listed);
     await page.goto(NEW);
-    const fits = async () => {
-      expect(
-        await page.evaluate(
-          () => document.documentElement.scrollWidth - innerWidth,
-        ),
-      ).toBeLessThanOrEqual(0);
-      const past = await page.locator("#workspace-content").evaluate((page) =>
-        [...page.querySelectorAll("main div, main p, main h1, main button")]
-          .filter((element) => element.scrollWidth > element.clientWidth + 1)
-          .filter((element) => element.clientWidth > 0 && element.textContent)
-          .map((element) => element.textContent),
-      );
-      expect(past).toEqual([]);
-    };
+    const fits = () => expectFits(page);
     const target = (small: boolean) => (small && isMobile ? 44 : 24);
     await expect(row(page, copy.job)).toBeVisible();
     await atEverySize(page, async (small) => {
@@ -393,6 +427,163 @@ for (const [language, copy] of Object.entries(words))
       ]);
       expect(begin).toBeGreaterThanOrEqual(end);
     });
+  });
+
+test("a described synth is written, read and created @phone @workspace-smoke", async ({
+  page,
+}) => {
+  const state = await arrange(page, jobs, READY);
+  const asked = await answerOwnWords(page, [
+    { kind: "question", text: "Which seeds do you mean?" },
+    WRITTEN,
+  ]);
+  const own = synthStartEn.own;
+  await page.goto(NEW);
+  await expect(heading(page)).toBeFocused();
+  const box = field(page, own.question);
+  await box.fill("Seeds");
+  await button(page, own.goOn).click();
+  await expect(box).toBeFocused();
+  await expect(box).toHaveAccessibleDescription("Which seeds do you mean?");
+  await box.fill("Put our seed list in order.");
+  await button(page, own.goOn).click();
+  await expect(page).toHaveURL(/\/new\?step=instructions$/);
+  await expect(heading(page)).toBeFocused();
+  await expect(
+    page.getByText(synthStartEn.sentence.quoted("Put our seed list in order.")),
+  ).toBeVisible();
+  await expect(field(page, "Name")).toHaveValue("Seed clerk");
+  await expect(await openInstructions(page)).toHaveValue(
+    "Never guess a year.\nSort the seeds by year.",
+  );
+  await button(page, "Create synth").click();
+  await expect(page).toHaveURL(new RegExp(`/chats/${MOCK_THREAD_ID}`));
+  expect(asked).toEqual([
+    { text: "Seeds", asked: false },
+    { text: "Put our seed list in order.", asked: true },
+  ]);
+  expect(state.creations).toEqual([
+    {
+      creation_id: expect.stringMatching(/^[0-9a-f]{32}$/),
+      name: "Seed clerk",
+      sharing: "private",
+      brief: "Never guess a year.\nSort the seeds by year.",
+      needs: [{ file: "the seed list", for: "message" }],
+    },
+  ]);
+});
+
+test("other words replace changed instructions only after a yes, and Stop ends the writing @phone", async ({
+  page,
+}) => {
+  await arrange(page, jobs, READY);
+  await answerOwnWords(page, [WRITTEN]);
+  const own = synthStartEn.own;
+  await page.goto(NEW);
+  const box = field(page, own.question);
+  await box.fill("Put our seed list in order.");
+  await button(page, own.goOn).click();
+  await (await openInstructions(page)).fill("Own rules.");
+  await button(page, "Change").click();
+  await box.fill("Read our maps.");
+  await button(page, own.goOn).press("Enter");
+  const question = page.getByRole("dialog", { name: words.en.replaceTitle });
+  await page.keyboard.press("Escape");
+  await expect(question).toHaveCount(0);
+  await expect(button(page, own.goOn)).toBeFocused();
+  await button(page, own.goOn).press("Enter");
+  await question.getByRole("button", { name: words.en.replace }).press("Enter");
+
+  await expect(question).toHaveCount(0);
+  await expect(button(page, own.stop)).toBeFocused();
+  await expect(button(page, own.stop)).toHaveAccessibleDescription(own.writing);
+  await expect(row(page, "Read old maps")).toBeDisabled();
+  await button(page, own.stop).press("Enter");
+  await expect(box).toBeFocused();
+  await expect(box).toHaveValue("Read our maps.");
+  await row(page, "Sort seed lists").press("Enter");
+  await question
+    .getByRole("button", { name: words.en.keepMine })
+    .press("Enter");
+  await expect(field(page, words.en.instructions)).toHaveValue("Own rules.");
+});
+
+for (const [language, copy, own] of [
+  ["en", words.en, synthStartEn.own],
+  ["zh", words.zh, synthStartZh.own],
+] as const)
+  test(`the description's box holds in each of its states at every size, ${language} @phone @workspace-smoke`, async ({
+    page,
+    isMobile,
+    baseURL,
+  }) => {
+    test.setTimeout(150_000);
+    await page
+      .context()
+      .addCookies([{ name: "locale", value: copy.locale, url: baseURL! }]);
+    await arrange(page, jobs, READY);
+    // As long as an answer may be, and with a word that doesn't break by itself.
+    const long = `${"Seeds ".repeat(33)}${"x".repeat(42)}`;
+    await answerOwnWords(page, [
+      { kind: "question", text: long },
+      { kind: "cannot", text: long },
+      null,
+      { ...WRITTEN, name: "x".repeat(60) },
+    ]);
+    await page.goto(NEW);
+    const box = field(page, own.question);
+    const holds = (names: string[]) =>
+      atEverySize(page, async (small) => {
+        await expectFits(page);
+        for (const name of names)
+          await expectPressableTarget(
+            button(page, name),
+            small && isMobile ? 44 : 24,
+          );
+      });
+    await expect(box).toBeVisible();
+    await holds([own.goOn, copy.byHand]);
+    await button(page, own.goOn).click();
+    await expect(page.getByText(own.empty)).toBeVisible();
+    await holds([own.goOn]);
+    await box.fill("种子 ".repeat(200));
+    await button(page, own.goOn).click();
+    await expect(button(page, own.asTheyAre)).toBeVisible();
+    await holds([own.goOn, own.asTheyAre]);
+    await button(page, own.goOn).click();
+    await expect(button(page, own.asTheyAre)).toHaveCount(0);
+    await holds([own.goOn]);
+    await button(page, own.goOn).click();
+    await expect(page.getByText(own.failed)).toBeVisible();
+    await holds([own.again, own.asTheyAre]);
+    await button(page, own.again).click();
+    await expect(page).toHaveURL(/step=instructions$/);
+    await holds([]);
+    await heading(page).scrollIntoViewIfNeeded();
+    await button(page, copy.change).click();
+    await box.fill("Another");
+    await button(page, own.goOn).click();
+    await expect(page.getByText(own.writing)).toBeVisible();
+    await holds([own.stop]);
+  });
+
+for (const [name, own, sentence] of [
+  ["no model", { state: "no-model" }, synthStartEn.own.noModel],
+  ["no right", { state: "not-allowed" }, synthStartEn.own.notAllowed],
+] as const)
+  test(`with ${name} the page says so, with and without jobs @phone`, async ({
+    page,
+  }) => {
+    await arrange(page, jobs, own);
+    await page.goto(NEW);
+    await expect(page.getByText(sentence(true))).toBeVisible();
+    await expect(page.getByRole("textbox")).toHaveCount(0);
+    await atEverySize(page, () => expectFits(page));
+    await arrange(page, [], own);
+    await page.goto(NEW);
+    await expect(page.getByText(sentence(false))).toBeVisible();
+    await expect(field(page, words.en.instructions)).toBeVisible();
+    await atEverySize(page, () => expectFits(page));
   });
 
 test("the box for the instructions grows with them, up to a part of the window", async ({

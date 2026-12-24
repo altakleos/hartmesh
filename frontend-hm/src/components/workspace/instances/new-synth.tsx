@@ -18,16 +18,21 @@ import { takeWorkspaceDialogDepth } from "@/components/ui/dialog-history";
 import { SERVICE_GLYPHS } from "@/components/workspace/connections/parts";
 import {
   begin,
+  beginWithWords,
   chooseSharing,
   hasNewText,
   hasOwnWords,
   inLocale,
   isDirty,
   keepOwn,
+  needsOf,
   NEW_SYNTH,
   readAnew,
   replacesOwn,
+  replacesOwnWords,
   typeName,
+  type NewSynth as Synth,
+  type OwnWords,
 } from "@/core/agent-instances/new-synth";
 import { listSynthJobs, type SynthJob } from "@/core/agent-instances/synths";
 import { useAuth } from "@/core/auth/AuthProvider";
@@ -43,6 +48,7 @@ import {
   SynthNameField,
 } from "./creation-form";
 import { CreationBackLink, useLeaveCreation } from "./leave-creation";
+import { newOwnWordsMemory, NoOwnWords, OwnWordsBox } from "./own-words-box";
 import { SynthInstructions } from "./synth-instructions";
 import { useSynthCreation } from "./use-synth-creation";
 import { useSynthStartCopy } from "./use-synth-start-copy";
@@ -53,6 +59,15 @@ const LIST = "/workspace/synths";
 const FIRST_STEP = `${LIST}/new`;
 const SECOND_STEP = `${FIRST_STEP}?step=instructions`;
 
+/** What would take the place of the person's own words, and what is there if they keep them. */
+interface Replacement {
+  kept: Synth;
+  /** Null where the new instructions are not written yet. */
+  replaced: Synth | null;
+  /** Writes them, once the question is off the page. */
+  write?: () => void;
+}
+
 /** Makes a synth: first what it should do, then everything that follows from it, to read and change. */
 export function NewSynth() {
   const { user } = useAuth();
@@ -62,8 +77,12 @@ export function NewSynth() {
   const router = useRouter();
   const atSecond = useSearchParams().get("step") === "instructions";
   const [synth, setSynth] = useState(NEW_SYNTH);
-  const [replacement, setReplacement] = useState<SynthJob | null>(null);
+  const [words, setWords] = useState("");
+  const [memory] = useState(newOwnWordsMemory);
+  const [writing, setWriting] = useState(false);
+  const [replacement, setReplacement] = useState<Replacement | null>(null);
   const [submitted, setSubmitted] = useState(false);
+  const afterClosing = useRef<() => void>(undefined);
   const opener = useRef<HTMLElement>(null);
   const keepMine = useRef<HTMLButtonElement>(null);
   const goesOn = useRef(false);
@@ -95,23 +114,29 @@ export function NewSynth() {
       invalidField.current?.focus();
       return null;
     }
+    const needs = synth.own?.written?.needs;
     return {
       name: synth.name.trim(),
       sharing: synth.sharing,
       brief: synth.brief,
       ...(synth.job
         ? { job: { id: synth.job.id, digest: synth.job.digest } }
-        : {}),
+        : needs?.length
+          ? { needs }
+          : {}),
     };
   }
   const creation = useSynthCreation({ request, submitButton });
   const { failure, forget } = creation;
   const { intercept, question } = useLeaveCreation(
-    isDirty(synth),
+    isDirty(synth) || words.trim() !== "",
     creation.busyRef,
   );
 
-  const nothingToChoose = jobs.data?.jobs.length === 0;
+  const listed = jobs.data?.jobs ?? [];
+  const ownWords = jobs.data?.own_words ?? { state: "off" as const };
+  const nothingToChoose =
+    jobs.data?.jobs.length === 0 && ownWords.state !== "ready";
   const locked = creation.busy || failure?.type === "unconfirmed";
   const second = locked || nothingToChoose || (atSecond && synth.begun);
 
@@ -155,23 +180,40 @@ export function NewSynth() {
     if (takeWorkspaceDialogDepth() > 0) router.replace(SECOND_STEP);
     else router.push(SECOND_STEP);
   }
+  function ask(pressed: HTMLElement, about: Replacement) {
+    opener.current = pressed;
+    goesOn.current = false;
+    setReplacement(about);
+  }
   function choose(job: SynthJob | null, row: HTMLElement) {
-    if (job && replacesOwn(synth, job)) {
-      opener.current = row;
-      goesOn.current = false;
-      setReplacement(job);
-      return;
-    }
-    setSynth(begin(synth, job, locale));
+    const next = begin(synth, job, locale);
+    if (job && replacesOwn(synth, job))
+      return ask(row, { kept: keepOwn(synth, job), replaced: next });
+    setSynth(next);
+    goOn();
+  }
+  function mayBegin(
+    own: OwnWords | null,
+    pressed: HTMLElement,
+    write: () => void,
+  ) {
+    if (!replacesOwnWords(synth, own)) return true;
+    const replaced = own && beginWithWords(synth, own, locale);
+    ask(pressed, { kept: synth, replaced, write });
+    return false;
+  }
+  function beginOwn(own: OwnWords) {
+    setSynth((now) => beginWithWords(now, own, locale));
     goOn();
   }
   function answer(replace: boolean) {
     if (!replacement) return;
-    setSynth(
-      replace ? begin(synth, replacement, locale) : keepOwn(synth, replacement),
-    );
+    const next = replace ? replacement.replaced : replacement.kept;
     goesOn.current = true;
-    goOn();
+    if (next) {
+      setSynth(next);
+      goOn();
+    } else afterClosing.current = replacement.write;
     setReplacement(null);
   }
 
@@ -205,7 +247,32 @@ export function NewSynth() {
               </p>
             </div>
             {jobs.data ? (
-              <JobRows jobs={jobs.data.jobs} onChoose={choose} />
+              <>
+                {ownWords.state === "ready" ? (
+                  <OwnWordsBox
+                    longest={ownWords.longest}
+                    jobs={listed.length > 0}
+                    words={words}
+                    onWords={setWords}
+                    memory={memory}
+                    onBusy={setWriting}
+                    mayBegin={mayBegin}
+                    onBegin={beginOwn}
+                  />
+                ) : (
+                  <NoOwnWords state={ownWords.state} jobs />
+                )}
+                {listed.length > 0 && (
+                  <JobRows
+                    title={
+                      ownWords.state === "ready" ? start.orJobs : start.jobs
+                    }
+                    jobs={listed}
+                    onChoose={choose}
+                    disabled={writing}
+                  />
+                )}
+              </>
             ) : jobs.errorUpdateCount > 0 ? (
               <div className="space-y-3" role="alert">
                 <p>
@@ -230,6 +297,7 @@ export function NewSynth() {
               type="button"
               variant="link"
               className="h-auto min-h-(--control-target-size) max-w-full justify-start px-0 text-left whitespace-normal underline"
+              disabled={writing}
               onClick={(event) => choose(null, event.currentTarget)}
             >
               {start.byHand}
@@ -265,16 +333,21 @@ export function NewSynth() {
           }}
         >
           <StepHeading />
+          {nothingToChoose && (
+            <NoOwnWords state={ownWords.state} jobs={false} />
+          )}
           {!nothingToChoose && (
             <div className="bg-muted flex min-w-0 flex-wrap items-center justify-between gap-x-3 rounded-xl px-3.5 py-2.5">
               <div className="min-w-0 flex-1 basis-40 wrap-anywhere">
                 <p className="text-muted-foreground text-[13px] leading-5">
                   {start.purpose}
                 </p>
-                <p>
+                <p className="line-clamp-6 whitespace-pre-line">
                   {synth.job
                     ? inLocale(synth.job.title, locale)
-                    : start.ownInstructions}
+                    : synth.own
+                      ? start.sentence.quoted(synth.own.words)
+                      : start.ownInstructions}
                 </p>
               </div>
               {!locked && (
@@ -292,11 +365,21 @@ export function NewSynth() {
           <SynthInstructions
             value={synth.brief}
             onChange={(brief) => setSynth({ ...synth, brief })}
-            help={synth.job ? start.fromJob : start.inOwnWords}
-            placeholder={
-              synth.job ? undefined : t.agentInstances.create.briefPlaceholder
+            help={
+              synth.job
+                ? start.fromJob
+                : synth.own?.written
+                  ? start.own.fromWords
+                  : synth.own
+                    ? start.own.yourWords
+                    : start.inOwnWords
             }
-            open={!synth.job || hasOwnWords(synth)}
+            placeholder={
+              (synth.job ?? synth.own)
+                ? undefined
+                : t.agentInstances.create.briefPlaceholder
+            }
+            open={!(synth.job ?? synth.own?.written) || hasOwnWords(synth)}
             field={briefField}
             disabled={locked}
           />
@@ -322,7 +405,7 @@ export function NewSynth() {
               disabled={locked}
             />
           )}
-          <WhatItCannotSee needs={synth.job?.needs ?? []} />
+          <WhatItCannotSee needs={needsOf(synth)} />
         </CreationForm>
       )}
       {question}
@@ -340,6 +423,8 @@ export function NewSynth() {
           }}
           onCloseAutoFocus={(event) => {
             if (goesOn.current) event.preventDefault();
+            afterClosing.current?.();
+            afterClosing.current = undefined;
           }}
         >
           <DialogHeader className="border-b pb-3">
@@ -390,17 +475,20 @@ function StepHeading() {
 }
 
 function JobRows({
+  title,
   jobs,
   onChoose,
+  disabled,
 }: {
+  title: string;
   jobs: SynthJob[];
   onChoose: (job: SynthJob, row: HTMLElement) => void;
+  disabled: boolean;
 }) {
   const { locale } = useI18n();
-  const start = useSynthStartCopy();
   return (
     <section className="space-y-3">
-      <h2 className="text-[15px] leading-5 font-semibold">{start.jobs}</h2>
+      <h2 className="text-[15px] leading-5 font-semibold">{title}</h2>
       <ul className="divide-y border-y">
         {jobs.map((job) => {
           const Icon = valueIn(SERVICE_GLYPHS, job.icon) ?? Bot;
@@ -408,7 +496,8 @@ function JobRows({
             <li key={job.id}>
               <button
                 type="button"
-                className="hover:bg-muted flex w-full min-w-0 items-center gap-2.5 px-1 py-2.5 text-left"
+                className="enabled:hover:bg-muted flex w-full min-w-0 items-center gap-2.5 px-1 py-2.5 text-left disabled:cursor-not-allowed disabled:opacity-50"
+                disabled={disabled}
                 onClick={(event) => onChoose(job, event.currentTarget)}
               >
                 <span

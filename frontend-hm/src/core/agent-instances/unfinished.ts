@@ -18,6 +18,20 @@ const creation = z
       })
       .strict()
       .optional(),
+    needs: z
+      .array(
+        z.union([
+          z
+            .object({
+              file: z.string().min(1).max(240),
+              for: z.enum(["message", "library"]),
+            })
+            .strict(),
+          z.object({ service: z.string().regex(/^[a-z0-9-]{1,40}$/) }).strict(),
+          z.object({ time: z.string().min(1).max(240) }).strict(),
+        ]),
+      )
+      .optional(),
     copy_of: z
       .string()
       .regex(/^[0-9a-f]{32}$/)

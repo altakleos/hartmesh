@@ -39,6 +39,21 @@ test("remembers the job a creation began with", () => {
   rememberCreation("alice", { ...begun, job: { ...job, digest: "changed" } });
   expect(readCreation("alice")).toBeNull();
 });
+test("remembers what the person's own words need", () => {
+  const needs = [
+    { file: "a map", for: "message" as const },
+    { service: "sample-mail" },
+    { time: "every spring" },
+  ];
+  const begun = { ...request, settings: undefined, needs };
+  rememberCreation("alice", begun);
+  expect(readCreation("alice")).toEqual(begun);
+  rememberCreation("alice", {
+    ...begun,
+    needs: [{ file: "a map" } as never],
+  });
+  expect(readCreation("alice")).toBeNull();
+});
 test("matches the unfinished entry by name", () => {
   expect(matchesCreation(request, { name: "Researcher" })).toBe(true);
   expect(matchesCreation(request, { name: "Another" })).toBe(false);

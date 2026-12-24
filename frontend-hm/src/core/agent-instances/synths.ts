@@ -86,6 +86,28 @@ export interface SynthJob {
   first: Localized | null;
 }
 
+/** A need that a description brings, in its one language. */
+export type OwnNeed =
+  | { file: string; for: "message" | "library" }
+  | { service: string }
+  | { time: string };
+
+export interface WrittenInstructions {
+  kind: "written";
+  name: string;
+  instructions: string;
+  needs: OwnNeed[];
+}
+
+export type OwnWordsAnswer =
+  | WrittenInstructions
+  | { kind: "question" | "cannot"; text: string };
+
+/** Whether instructions can be written from a person's own words here. */
+export type OwnWordsState =
+  | { state: "ready"; longest: number }
+  | { state: "off" | "no-model" | "not-allowed" };
+
 export interface SynthCounts {
   allowed: number;
   in_use: number;
@@ -114,6 +136,8 @@ export interface CreateSynth {
   settings?: Record<string, unknown>;
   /** The job it begins with, as it was read. */
   job?: Pick<SynthJob, "id" | "digest">;
+  /** Those of a description. A job brings its own. */
+  needs?: OwnNeed[];
   /** The person's private synth this is a shared copy of. */
   copy_of?: string;
 }
@@ -149,9 +173,27 @@ export function getSynth(id: string, signal?: AbortSignal) {
 
 /** What a synth may begin with here. Answered only where creating begins with a job. */
 export function listSynthJobs(signal?: AbortSignal) {
-  return request<{ jobs: SynthJob[] }>(`${instanceBaseURL()}/roles`, {
+  return request<{ jobs: SynthJob[]; own_words?: OwnWordsState }>(
+    `${instanceBaseURL()}/roles`,
+    { signal },
+  );
+}
+
+/** Longer than the server takes at most, so that its own answer arrives. */
+const WRITING_LIMIT = 60_000;
+
+/** `asked`: the last answer was a question, so this one is none. */
+export function writeInstructions(
+  body: { text: string; asked: boolean },
+  signal?: AbortSignal,
+) {
+  return write<OwnWordsAnswer>(
+    `${instanceBaseURL()}/instructions`,
+    "POST",
+    body,
     signal,
-  });
+    WRITING_LIMIT,
+  );
 }
 
 export function createSynth(body: CreateSynth, signal?: AbortSignal) {

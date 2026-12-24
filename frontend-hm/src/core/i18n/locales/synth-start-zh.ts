@@ -16,6 +16,28 @@ export const synthStartZh: SynthStartCopy = {
   worksBest: (needs) => `这项工作最好配合：${needs}。`,
   keptOpen: "在此页面关闭之前，你输入的内容会保留在这里。",
   jobs: "从以下工作开始",
+  orJobs: "或从以下工作开始",
+  own: {
+    question: "它应该做什么？",
+    placeholder: "例如：根据我的笔记写报价单，按我们一直用的格式",
+    help: "两三句话就够了。我们会据此写出它的职责说明，创建之前你可以先阅读。",
+    goOn: "继续",
+    empty: "请用几句话说明它应该做什么。",
+    tooLong: (longest) =>
+      `内容过长。最多可包含 ${longest.toLocaleString("en-US")} 个字符。`,
+    writing: "正在写职责说明…",
+    stop: "停止",
+    asTheyAre: "直接使用我写的内容",
+    failed: "未能写出职责说明。你写的内容还在这里。",
+    again: "重试",
+    noModel: (jobs) =>
+      `目前没有可用的 AI 模型，因此无法为你代写。${jobs ? "请从下面选择一项工作，或自己写职责说明。" : "请自己写职责说明。"}`,
+    notAllowed: (jobs) =>
+      `你无法使用此功能所需的 AI 模型。${jobs ? "请从下面选择一项工作，或自己写职责说明。" : "请自己写职责说明。"}`,
+    fromWords:
+      "根据你的话写成。请阅读，并修改不合适的地方。现在或以后都可以改。",
+    yourWords: "你自己写的内容。",
+  },
   byHand: "自己写职责说明",
   purpose: "它要做什么",
   change: "更改",

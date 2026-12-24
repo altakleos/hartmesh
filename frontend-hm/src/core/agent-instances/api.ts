@@ -83,9 +83,13 @@ export function instanceBaseURL(id?: string) {
   return base(id);
 }
 
-export async function request<T>(url: string, init?: RequestInit): Promise<T> {
+export async function request<T>(
+  url: string,
+  init?: RequestInit,
+  limit = 20_000,
+): Promise<T> {
   const signal = AbortSignal.any([
-    AbortSignal.timeout(20_000),
+    AbortSignal.timeout(limit),
     ...(init?.signal ? [init.signal] : []),
   ]);
   const response = await awaitAbortable(
@@ -113,13 +117,18 @@ export function write<T>(
   method: string,
   body: unknown,
   signal?: AbortSignal,
+  limit?: number,
 ) {
-  return request<T>(url, {
-    method,
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-    signal,
-  });
+  return request<T>(
+    url,
+    {
+      method,
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+      signal,
+    },
+    limit,
+  );
 }
 
 export function operationID() {

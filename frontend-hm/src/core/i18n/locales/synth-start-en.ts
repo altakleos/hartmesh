@@ -17,6 +17,29 @@ export const synthStartEn = {
   worksBest: (needs: string) => `This job works best with: ${needs}.`,
   keptOpen: "What you typed is kept here as long as this page is open.",
   jobs: "Start from one of these",
+  orJobs: "Or start from one of these",
+  own: {
+    question: "What should it do?",
+    placeholder:
+      "For example: write quotes from my notes, in the form we always use",
+    help: "Two or three sentences are enough. Its instructions are written from them, and you can read them before it is created.",
+    goOn: "Go on",
+    empty: "Say in a few words what it should do.",
+    tooLong: (longest: number) =>
+      `That is too long. Keep it to ${longest.toLocaleString("en-US")} characters.`,
+    writing: "Writing its instructions…",
+    stop: "Stop",
+    asTheyAre: "Use my words as they are",
+    failed: "Its instructions could not be written. Your words are still here.",
+    again: "Try again",
+    noModel: (jobs: boolean) =>
+      `Nothing can be written for you right now, because no AI model is ready. ${jobs ? "Choose a job below, or write its instructions yourself." : "Write its instructions yourself."}`,
+    notAllowed: (jobs: boolean) =>
+      `You can't use the AI model for this. ${jobs ? "Choose a job below, or write its instructions yourself." : "Write its instructions yourself."}`,
+    fromWords:
+      "Written from your words. Read them, and change what doesn't fit, now or later.",
+    yourWords: "Your own words.",
+  },
   byHand: "Write its instructions yourself",
   purpose: "What it should do",
   change: "Change",
