@@ -167,8 +167,9 @@ no choice (`test_company_service_choice.py`, `test_company_choice_saved.py`).
 Connecting may name the choice, in the sign-in's body or, as a service names its own
 key fields, as `?choice=` with a key; it is saved with the new access, and without one a
 connection in place keeps its own (`test_company_choice_connecting.py`). Whoever saves
-one ends the waiting questions it keeps back, with `ending_for_company` in the same
-transaction (`test_company_choice_ends_questions.py`).
+one, named or not, ends the waiting questions it keeps back, with `ending_for_company`
+in the same transaction; `held_by` in the question's row says whose choice it was
+(`test_company_choice_ends_questions.py`).
 
 A model may call a tool it was not given. Where the name stands under a connection
 whose choice limits it, `InstanceAuthorityMiddleware` refuses that one step, before

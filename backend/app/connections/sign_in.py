@@ -393,7 +393,8 @@ def _finish(service, hashed, user, administrator, exchange, outcome, detail, inv
                     choice=pending.choice,
                     wrap_for_id=wrap,
                 )
-                end_waiting(session, entry, pending.choice)
+                if pending.scope == "company":
+                    end_waiting(session, entry)
                 outcome = "reconnected" if reconnected else "connected"
         repo.record_outcome(hashed, user, outcome=outcome, detail=detail, now=now, account=account)
 

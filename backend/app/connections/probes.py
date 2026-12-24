@@ -76,7 +76,7 @@ def _save_key(service, service_id, actor, values, choice):
             choice=choice,
             wrap_for_id=lambda row_id: (service.store.cipher.wrap(f"service-connection:{row_id}:key", json.dumps(values, ensure_ascii=False)), None),
         )
-        end_waiting(db, entry, choice)
+        end_waiting(db, entry)
     return service.service_view(service_id, actor, True)["company"]
 
 

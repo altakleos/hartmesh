@@ -244,15 +244,33 @@ async def test_the_model_reads_that_it_is_the_companys_account(counter, who):
     assert told == words.HELD_BACK_COMPANYS.replace("{vendor}", "Sample Mail") and messages[-1].content == "That is all."
 
 
-async def test_the_card_names_the_synth_only_where_its_owner_chose(counter):
+@pytest.mark.parametrize("when", ["waiting", "answered before", "answered after"])
+@pytest.mark.parametrize("who", ["administrator", "owner"])
+async def test_the_card_names_the_synth_only_where_its_owners_choice_ended_it(counter, who, when):
+    desk = counter.desk
     question = await counter.asked()
-    await counter.owner("without")
-    read = routes.read_service_question.__wrapped__
-    view = await read("chat", question, _request(counter.desk.world.owner))
-    assert (view["state"], view["scope"], view["held_back"]) == ("held_back", "company", {"synth": counter.desk.agent.name, "choice": {"en": "Limited", "zh": "受限"}})
-    await counter.administrator()
-    view = await read("chat", question, _request(counter.desk.world.owner))
-    assert view["held_back"]["synth"] is None
+    if when != "waiting":
+        await desk.answer(question)
+    if when == "answered after":
+        # Saved in the moment between the answer and its run, so the run is the first to see it.
+        real, ending = getattr(counter, who), "deerflow.persistence.service_questions.sql.ending_for_company"
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setattr(ending, lambda *_args, **_options: None)
+            patch.setattr("app.connections.company_choice.ending_for_company", lambda *_args, **_options: None)
+            await real("without")
+        assert await desk.state(question) == "sending"
+        assert (await desk.questions.claimed_by("run-2", synth_id=desk.agent.id))["state"] == "held_back"
+    else:
+        await getattr(counter, who)("without")
+        if when == "answered before":
+            assert await desk.questions.release(question, "run-2", sent=False) == "held_back"
+    # What is chosen later changes nothing in what ended this one.
+    for choice in (None, "with", "without"):
+        if choice:
+            await counter.administrator(choice)
+        view = await routes.read_service_question.__wrapped__("chat", question, _request(desk.world.owner))
+        assert (view["state"], view["scope"]) == ("held_back", "company")
+        assert view["held_back"] == {"synth": desk.agent.name if who == "owner" else None, "choice": {"en": "Limited", "zh": "受限"}}
 
 
 @pytest.mark.parametrize("who", ["the company", "the owner", "nobody"])

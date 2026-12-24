@@ -87,13 +87,13 @@ async def claim_in_admission(session: AsyncSession, claim: ServiceQuestionClaim,
         raise ConflictError("This question is no longer open")
 
 
-def _ending(entry: Any, scope: str, offered: Any, choice: str | None, *which: Any) -> Any:
+def _ending(entry: Any, scope: str, offered: Any, choice: str | None, *which: Any, held_by: str | None = None) -> Any:
     from deerflow.mcp.service_connections import given_tools
 
     return (
         update(Row)
         .where(*which, Row.service_id == entry.id, Row.scope == scope, Row.state.in_(("open", "sending")), Row.remote_tool.not_in(given_tools(entry, offered, choice)))
-        .values(**_over_if(Row.state == "open", state="stopping"))
+        .values(**_over_if(Row.state == "open", state="stopping"), held_by=held_by)
         .execution_options(synchronize_session=False)
     )
 
@@ -122,7 +122,8 @@ def ending_for_company(entry: Any, choice: str | None, *, synth_id: str | None =
 
     if choice == WITH:
         return None
-    return _ending(entry, "company", offered_tools(entry, "company"), choice, *([_conversations(synth_id)] if synth_id else []))
+    offered = offered_tools(entry, "company")
+    return _ending(entry, "company", offered, choice, _conversations(synth_id), held_by="synth") if synth_id else _ending(entry, "company", offered, choice, held_by="company")
 
 
 def _owners_choice(synth_id: str, row_id: str) -> str | None:
@@ -136,33 +137,39 @@ def _owners_choice(synth_id: str, row_id: str) -> str | None:
         return WITH
 
 
-async def _companys_held_back(session: AsyncSession, entry: Any, synth_id: str | None, question: Mapping[str, Any]) -> bool:
+async def _companys_held_back(session: AsyncSession, entry: Any, synth_id: str | None, question: Mapping[str, Any]) -> dict[str, Any] | None:
     """The same for the company's connection. Its row and the synth's stay as they are, and with them what both may save."""
-    from deerflow.mcp.service_connections import given_tools, offered_tools, strictest
+    from deerflow.mcp.service_connections import given_tools, offered_tools
 
     if synth_id:
         await session.execute(select(AgentInstanceRow.id).where(AgentInstanceRow.id == synth_id).with_for_update(read=True))
     companys = select(ServiceConnectionRow.id, ServiceConnectionRow.choice).where(ServiceConnectionRow.service_id == entry.id, ServiceConnectionRow.scope == "company")
     found = (await session.execute(companys.with_for_update(read=True))).one_or_none()
     if found is None:
-        return False
-    choice = strictest(found.choice, await run_file_io(_owners_choice, synth_id, found.id) if synth_id else WITH)
-    return choice != WITH and question["remote_tool"] not in given_tools(entry, offered_tools(entry, "company"), choice)
+        return None
+    offered = offered_tools(entry, "company")
+
+    def kept(choice: str | None) -> bool:
+        return choice != WITH and question["remote_tool"] not in given_tools(entry, offered, choice)
+
+    if kept(found.choice):
+        return {"held_by": "company"}
+    return {"held_by": "synth"} if synth_id and kept(await run_file_io(_owners_choice, synth_id, found.id)) else None
 
 
-async def _held_back(session: AsyncSession, synth_id: str | None, question: Mapping[str, Any]) -> bool:
-    """Whether a choice keeps the question's tool from who asked for it. What was chosen stays as it is until the transaction ends."""
+async def _held_back(session: AsyncSession, synth_id: str | None, question: Mapping[str, Any]) -> dict[str, Any] | None:
+    """What the row keeps of the choice that keeps the question's tool from who asked for it, or None. What was chosen stays as it is until the transaction ends."""
     from deerflow.mcp.service_connections import get_connection_store, given_tools, offered_tools
 
     store = get_connection_store()
     entry = store.catalog.entry(question["service_id"], "own") if store and question["service_id"] else None
     if entry is None:
-        return False
+        return None
     if question["scope"] == "company":
         # Closed, nobody can have chosen, and nothing more is read or locked than before.
-        return synth_start.SYNTH_START_READY and await _companys_held_back(session, entry, synth_id, question)
+        return await _companys_held_back(session, entry, synth_id, question) if synth_start.SYNTH_START_READY else None
     if question["scope"] != "personal" or not synth_id:
-        return False
+        return None
     found = (
         await session.execute(
             select(SynthConnectionGrantRow.choice, AgentInstanceRow.sharing)
@@ -172,9 +179,9 @@ async def _held_back(session: AsyncSession, synth_id: str | None, question: Mapp
             .with_for_update(read=True, of=SynthConnectionGrantRow)
         )
     ).one_or_none()
-    if found is None or found.choice == WITH:
-        return False
-    return question["remote_tool"] not in given_tools(entry, offered_tools(entry, "personal", shared_synth=found.sharing == "shared"), found.choice)
+    if found is None or found.choice == WITH or question["remote_tool"] in given_tools(entry, offered_tools(entry, "personal", shared_synth=found.sharing == "shared"), found.choice):
+        return None
+    return {"held_by": None}  # Only the person can keep their own account back.
 
 
 class ServiceQuestionRepository:
@@ -189,7 +196,7 @@ class ServiceQuestionRepository:
             # Written before the choice is read: SQLite then lets nobody else save one.
             session.add(Row(id=question_id, state="open", incarnation=incarnation, created_at=datetime.now(UTC), **fields))
             await session.flush()
-            if await _held_back(session, synth_id, fields):
+            if await _held_back(session, synth_id, fields) is not None:
                 await session.rollback()
                 return None
             await session.commit()
@@ -204,9 +211,14 @@ class ServiceQuestionRepository:
         async with self._sf.begin() as session:
             row = (await session.execute(select(Row).where(Row.claim_run_id == run_id, Row.state.in_(CLAIMED)))).scalar_one_or_none()
             question = _plain(row)
-            if question is None or question["state"] == "sending" and not await _held_back(session, synth_id, question):
+            if question is None:
+                return None
+            kept = {} if question["state"] == "stopping" else await _held_back(session, synth_id, question)
+            if kept is None:
                 return question
-            await session.execute(update(Row).where(Row.id == question["id"], Row.state.in_(CLAIMED)).values(**_over()).execution_options(synchronize_session=False))
+            # A choice saved in the moment before has marked the row itself, and says whose it was.
+            marked = {name: case((Row.state == "stopping", getattr(Row, name)), else_=value) for name, value in kept.items()}
+            await session.execute(update(Row).where(Row.id == question["id"], Row.state.in_(CLAIMED)).values(**_over(), **marked).execution_options(synchronize_session=False))
             return {**question, "state": "unknown" if question["answered_at"] else "held_back"}
 
     async def finish(self, question_id: str, run_id: str, state: str) -> bool:

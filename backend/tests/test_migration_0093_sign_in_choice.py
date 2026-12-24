@@ -12,7 +12,7 @@ from deerflow.persistence import models  # noqa: F401 -- register the applicatio
 from deerflow.persistence.base import Base
 
 PREVIOUS = "0092_company_choice"
-REVISION = "0094_sign_in_choice"
+REVISION = "0093_sign_in_choice"
 TABLE = "service_sign_ins"
 
 
@@ -56,6 +56,17 @@ def test_a_sign_in_under_way_names_none_and_a_second_run_changes_nothing(before)
 
     before.run(renew)
     assert _columns(before) == layout
+
+
+def test_a_question_keeps_whose_choice_ended_it(before):
+    def held_by(connection):
+        return {column["name"]: str(column["type"]) for column in sa.inspect(connection).get_columns("service_questions")}.get("held_by")
+
+    assert before.run(held_by) is None
+    before.upgrade(REVISION)
+    assert before.run(held_by) == "VARCHAR(16)"
+    before.downgrade(PREVIOUS)
+    assert before.run(held_by) is None
 
 
 @pytest.mark.parametrize(

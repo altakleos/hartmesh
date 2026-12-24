@@ -311,7 +311,7 @@ TABLES: tuple[Table, ...] = (
         "A question only this person could answer.",
         found={"requester_id": PERSON, "thread_id": CHAT},
         people="thread_id requester_id connection_binding arguments request_state form choice choice_label",
-        plain="id incarnation run_id origin server service_id scope vendor tool remote_tool tool_call_id state claim_run_id choice_kind round created_at answered_at",
+        plain="id incarnation run_id origin server service_id scope vendor tool remote_tool tool_call_id state claim_run_id choice_kind round created_at answered_at held_by",
     ),
     Table(
         "mcp_tasks",

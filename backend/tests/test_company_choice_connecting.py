@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -13,7 +14,7 @@ from support.provider_app import ADMINISTRATOR
 from support.provider_app_company import BOTH_DATABASES
 from support.provider_app_company import company as company
 from support.provider_app_company import database as database
-from test_company_choice_saved import ACTIONS, offer, sort_tools
+from test_company_choice_saved import ACTIONS, CRITICAL, ORDINARY, offer, sort_tools
 from test_company_choice_saved import opened as opened
 from test_company_choice_saved import requests as requests
 
@@ -23,6 +24,7 @@ from deerflow.agent_instances.contract import Refusal
 from deerflow.config import synth_start
 from deerflow.persistence.service_connections.model import ServiceConnectionRow, ServiceSignInRow
 from deerflow.persistence.service_connections.sql import ServiceConnectionRepository
+from deerflow.persistence.service_questions.model import ServiceQuestionRow
 
 pytestmark = pytest.mark.asyncio
 
@@ -158,6 +160,66 @@ async def test_a_key_is_saved_with_the_choice_that_is_named_and_a_new_key_keeps_
 async def test_a_first_key_without_a_named_choice_begins_with_less(key, opened):
     offer(key.here.service.catalog, key.here.slug)
     assert (await key.save()).json()["choice"] == "without"
+
+
+def _ask(here, *names):
+    """Questions of the service about the company's account that wait in some conversation. The pack offers these tools there."""
+    catalog = here.service.catalog
+    entry = catalog.entry(here.slug)
+    catalog._valid[here.slug] = catalog._offered[here.slug] = entry.model_copy(update={"tools": entry.tools.model_copy(update={"company": None})})
+    with here.sessions.begin() as session:
+        for name in names:
+            session.add(
+                ServiceQuestionRow(
+                    id=name,
+                    thread_id="chat",
+                    run_id="run-1",
+                    requester_id="ana",
+                    origin="web",
+                    server=here.slug,
+                    service_id=here.slug,
+                    scope="company",
+                    connection_binding="binding",
+                    vendor="Fern Mail",
+                    tool=f"{here.slug}_{name}",
+                    remote_tool=name,
+                    tool_call_id="call-1",
+                    arguments={},
+                    request_state="opaque",
+                    form={},
+                    round=1,
+                    state="open",
+                    created_at=datetime.now(UTC),
+                )
+            )
+
+
+def _states(here):
+    with here.sessions() as session:
+        return dict(session.execute(sa.select(ServiceQuestionRow.id, ServiceQuestionRow.state)).tuples().all())
+
+
+@BOTH_DATABASES
+@pytest.mark.parametrize("named", [None, "with", "without"])
+async def test_a_new_connection_ends_what_waits_by_the_choice_it_is_saved_with(company, database, opened, named):
+    here = company()
+    sort_tools(here)
+    await _connect(here, choice="with")
+    _ask(here, CRITICAL, ORDINARY)
+    await _connect(here)
+    assert _states(here) == {CRITICAL: "open", ORDINARY: "open"}
+    await here.disconnect(ADMINISTRATOR, scope="company")
+    await _connect(here, person="ana", scope="personal")
+    assert _states(here)[CRITICAL] == "open"
+    await _connect(here, choice=named)
+    assert _states(here) == {CRITICAL: "open" if named == "with" else "held_back", ORDINARY: "open"}
+
+
+async def test_a_first_key_ends_what_waits_by_the_choice_it_is_saved_with(key, opened):
+    offer(key.here.service.catalog, key.here.slug)
+    _ask(key.here, CRITICAL, ORDINARY)
+    await key.save()
+    assert _states(key.here) == {CRITICAL: "held_back", ORDINARY: "open"}
 
 
 async def test_closed_a_choice_beside_a_key_is_not_read(key):

@@ -58,3 +58,5 @@ class ServiceQuestionRow(Base):
     choice_kind: Mapped[str | None] = mapped_column(String(16))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     answered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Whose choice ended a question about the company's account: "company", or "synth" for the owner's.
+    held_by: Mapped[str | None] = mapped_column(String(16))

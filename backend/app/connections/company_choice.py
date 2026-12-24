@@ -4,14 +4,18 @@ from sqlalchemy import select
 
 from app.connections.authority import lock_company_administrator
 from app.connections.store import ConnectionRefusal, unavailable
+from deerflow.config import synth_start
 from deerflow.persistence.service_connections.model import ServiceConnectionRow
 from deerflow.persistence.service_questions.sql import ending_for_company
 
 
-def end_waiting(db, entry, choice):
-    """End the waiting questions that the choice just saved keeps back. None: none was named, and the saved one ended its own."""
-    if choice is not None and (ending := ending_for_company(entry, choice)) is not None:
-        db.flush()
+def end_waiting(db, entry):
+    """End the waiting questions that the company's saved choice keeps back, also one that a new connection began with."""
+    if not synth_start.SYNTH_START_READY:
+        return
+    db.flush()
+    saved = db.execute(select(ServiceConnectionRow.choice).where(ServiceConnectionRow.service_id == entry.id, ServiceConnectionRow.scope == "company")).one_or_none()
+    if saved is not None and (ending := ending_for_company(entry, saved.choice)) is not None:
         db.execute(ending)
 
 
@@ -29,5 +33,5 @@ def set_company_choice(service, service_id, choice, actor):
         if entry is None or not entry.actions:
             raise ConnectionRefusal("no-choice", f"There is nothing to choose for {entry.name if entry else service_id} right now.")
         row.choice = choice
-        end_waiting(db, entry, choice)
+        end_waiting(db, entry)
     return service.service_view(service_id, actor, True)["company"]

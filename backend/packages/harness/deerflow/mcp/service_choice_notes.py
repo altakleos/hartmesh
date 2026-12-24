@@ -10,7 +10,7 @@ from deerflow.mcp.service_connections import get_connection_store, held_back
 from deerflow.persistence.agent_instances.model import AgentInstanceRow
 from deerflow.persistence.service_connections.model import WITH, ServiceConnectionRow
 from deerflow.persistence.user.access import holds_admin_role
-from deerflow.persistence.user.directory import shown_name
+from deerflow.persistence.user.directory import reads_as_address
 from deerflow.persistence.user.model import UserRow
 
 _WHERE = "in Settings, Connections, under Company connections"
@@ -49,7 +49,9 @@ def _who(db, synth_id, reader):
         return " You have no owner who can change it. An administrator can assign one."
     if reader == owner.id:
         return " The person who sent this message is your owner and can change it in your settings."
-    return f" Your owner, {shown_name(owner.display_name, owner.email) or owner.email}, can change it in your settings."
+    # The model's provider reads this with every step, and so may everybody who writes to the synth: no address, also not as a name.
+    name = (owner.display_name or "").strip()
+    return f" Your owner{f', {name},' if name and not reads_as_address(name) else ''} can change it in your settings."
 
 
 def synth_note(definition, service, names, *, synth_id, reader):

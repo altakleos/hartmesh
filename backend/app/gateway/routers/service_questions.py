@@ -32,7 +32,6 @@ from deerflow.mcp.service_connections import get_connection_store, limiting_choi
 from deerflow.mcp.service_questions import ANSWER_TEXT
 from deerflow.persistence.agent_instances.model import AgentConversationRow, AgentInstanceRow
 from deerflow.persistence.engine import get_session_factory
-from deerflow.persistence.service_connections.model import WITH, ServiceConnectionRow
 from deerflow.persistence.service_questions import ServiceQuestionClaim, ServiceQuestionRepository
 from deerflow.persistence.thread_meta.model import ThreadMetaRow
 from deerflow.persistence.user.directory import shown_name
@@ -135,11 +134,11 @@ async def close_when_written_past(request: Request, thread_id: str, message: Any
 async def _kept(row: dict) -> dict:
     """What the asker's card says of a question that a choice ended: for which synth, and what the choice is called.
 
-    No synth while the company's own choice holds everybody back.
+    No synth where it was the company's own, which holds for everybody.
     """
     async with get_session_factory()() as session:
-        everybody = row["scope"] == "company" and WITH != await session.scalar(select(ServiceConnectionRow.choice).where(ServiceConnectionRow.service_id == row["service_id"], ServiceConnectionRow.scope == "company"))
-        synth = None if everybody else await session.scalar(select(AgentInstanceRow.name).join(AgentConversationRow, AgentConversationRow.instance_id == AgentInstanceRow.id).where(AgentConversationRow.thread_id == row["thread_id"]))
+        named = select(AgentInstanceRow.name).join(AgentConversationRow, AgentConversationRow.instance_id == AgentInstanceRow.id).where(AgentConversationRow.thread_id == row["thread_id"])
+        synth = None if row["held_by"] == "company" else await session.scalar(named)
     store = get_connection_store()
     entry = store.catalog.entry(row["service_id"], "own") if store else None
     return {"synth": synth, "choice": (limiting_choice(store, entry) if entry else GENERAL_CHOICES.without.name).model_dump()}
