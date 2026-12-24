@@ -17,8 +17,11 @@ class ServiceQuestionRow(Base):
     ``state``: ``open``, ``sending`` (an answer's run holds it: ``claim_run_id``),
     then one of ``answered`` (``choice_kind`` says how), ``expired``,
     ``not_done`` (the replay brought a question the product does not show),
-    ``not_answered`` (the asker wrote on instead) and ``held_back`` (the asker
-    keeps this tool from the synth since then, also while an answer was sent).
+    ``not_answered`` (the asker wrote on instead), and where the asker has kept
+    this tool from the synth since: ``stopping`` (an answer was on its way, and
+    its run will say what became of it), ``held_back`` (nothing was sent) or
+    ``unknown`` (it may have been). ``answered_at`` of an open question is when an
+    earlier attempt may have reached the service.
     Delivery is gated on this row's state alone. ``form`` and ``request_state``
     are the service's, and are erased when the question ends.
     """

@@ -37,6 +37,7 @@ export interface ServiceQuestionView {
     | "not_done"
     | "not_answered"
     | "held_back"
+    | "unknown"
     | "waiting"
     | "ended";
   request_id?: string;
@@ -51,7 +52,7 @@ export interface ServiceQuestionView {
   choices?: ServiceChoice[];
   withheld?: number;
   waiting_for?: string | null;
-  /** The person's own choice for this synth ended the question. */
+  /** The person's own choice for this synth ended the question; `unknown` after an answer that may have arrived. */
   held_back?: { synth: string | null; choice: { en: string; zh: string } };
 }
 

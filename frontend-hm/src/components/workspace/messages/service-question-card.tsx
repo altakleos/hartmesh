@@ -38,6 +38,7 @@ const CLOSED = new Set<ServiceQuestionView["state"]>([
   "not_done",
   "not_answered",
   "held_back",
+  "unknown",
 ]);
 
 function unavailable(error: unknown) {
@@ -51,7 +52,7 @@ function useServiceFocusTarget() {
   const fallback = useRef<HTMLElement | null>(null);
   const attach = useCallback((node: HTMLElement | null) => {
     const previous = target.current;
-    if (previous && document.activeElement === previous) {
+    if (previous?.contains(document.activeElement)) {
       fallback.current =
         previous.parentElement?.closest<HTMLElement>(
           '[role="region"][tabindex="0"]',
@@ -125,6 +126,13 @@ export function ServiceQuestionCard({
   const lastChoice = useRef<HTMLButtonElement | null>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const focusTarget = useServiceFocusTarget();
+  const focusRemoved = useRef(false);
+  const noteRemovedFocus = useCallback((part: HTMLElement | null) => {
+    if (!part) return;
+    return () => {
+      focusRemoved.current ||= part.contains(document.activeElement);
+    };
+  }, []);
 
   const { refetch } = question;
   const wasBusy = useRef(busy);
@@ -151,6 +159,22 @@ export function ServiceQuestionCard({
       setFailed(true);
     }
   }, [awaiting, busy, question.isFetching, view?.state]);
+
+  // A read can also end the question, or show that another device answers it,
+  // while a control here has the focus. It then goes to the card's title.
+  useLayoutEffect(() => {
+    const title = heading.current;
+    const active = document.activeElement;
+    const removed = focusRemoved.current && active === document.body;
+    const switchedOff =
+      view?.state === "sending" &&
+      pressed === null &&
+      active instanceof HTMLButtonElement &&
+      active.disabled &&
+      title?.closest("section")?.contains(active);
+    focusRemoved.current = false;
+    if (removed || switchedOff) title?.focus({ preventScroll: true });
+  });
 
   // Disabling a focused button can drop keyboard focus. Do not take it
   // back if the reader has already moved elsewhere while waiting.
@@ -283,7 +307,10 @@ export function ServiceQuestionCard({
           <p className="text-sm font-semibold">{view.title}</p>
         ) : null}
         {view.message ? (
-          <div className="bg-muted rounded-md p-3 text-sm">
+          <div
+            ref={noteRemovedFocus}
+            className="bg-muted rounded-md p-3 text-sm"
+          >
             <ServiceMarkdown text={view.message} />
           </div>
         ) : null}
@@ -297,10 +324,13 @@ export function ServiceQuestionCard({
             {copy.actionFailed}
           </p>
         ) : null}
-        <div className="flex flex-wrap gap-2">{front.map(choiceButton)}</div>
+        <div ref={noteRemovedFocus} className="flex flex-wrap gap-2">
+          {front.map(choiceButton)}
+        </div>
         {more.length > 0 ? (
           <>
             <Button
+              ref={noteRemovedFocus}
               type="button"
               variant="link"
               className="h-auto max-w-full px-0 whitespace-normal underline"
@@ -312,6 +342,7 @@ export function ServiceQuestionCard({
               {copy.question.more}
             </Button>
             <div
+              ref={noteRemovedFocus}
               id={moreId}
               hidden={!moreOpen}
               className="flex flex-wrap gap-2"
@@ -358,8 +389,11 @@ function outcomeLine(
   const vendor = view.vendor;
   if (view.state === "expired") return fmt(words.expired, { vendor });
   if (view.state === "not_answered") return words.declined;
-  if (view.state === "held_back" && view.held_back?.synth) {
+  if (view.held_back?.synth) {
     const { synth, choice } = view.held_back;
+    if (view.state === "unknown") {
+      return fmt(copy.synth.ownCallRefused.other, { service, name: synth });
+    }
     return fmt(words.heldBack, {
       service,
       choice: choice[language],

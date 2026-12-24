@@ -5,8 +5,10 @@ the calls the tool received, never from what the synth was told.
 """
 
 import asyncio
+from contextlib import asynccontextmanager
 from types import SimpleNamespace
 
+import httpx
 import pytest
 import pytest_asyncio
 from fastapi import HTTPException
@@ -34,7 +36,9 @@ from deerflow.agent_instances.conversations import AGENT_EXECUTION_CONTEXT_KEY
 from deerflow.agents.middlewares.service_question_middleware import ASKER_KEY, ServiceQuestionMiddleware
 from deerflow.agents.middlewares.tool_error_handling_middleware import ToolErrorHandlingMiddleware
 from deerflow.config import synth_start
+from deerflow.mcp import remote_calls
 from deerflow.mcp import service_questions as words
+from deerflow.mcp.remote_calls import replaying
 from deerflow.mcp.service_connections import set_connection_store
 from deerflow.mcp.service_questions import Choice, ServiceAsksFirst, ServiceForm
 from deerflow.persistence import engine as persistence_engine
@@ -49,6 +53,11 @@ from deerflow.spaces.contract import PrincipalRef
 
 pytestmark = pytest.mark.asyncio
 FORM = {"key": "approval", "field": "decision", "title": "t", "message": "m", "choices": CHOICES}
+
+
+def _status(code):
+    request = httpx.Request("POST", "https://records.example.com/mcp")
+    return httpx.HTTPStatusError(str(code), request=request, response=httpx.Response(code, request=request))
 
 
 @pytest_asyncio.fixture
@@ -122,6 +131,16 @@ class Desk:
     async def state(self, question):
         row = await self.questions.get(question)
         return row["state"]
+
+    async def ended(self, run, status="error"):
+        async with self.world.sf.begin() as db:
+            await db.execute(update(RunRow).where(RunRow.run_id == run).values(status=status))
+
+    async def view(self, question, who=None):
+        return await routes.read_service_question.__wrapped__("chat", question, _request(who or self.world.owner))
+
+    async def shown(self, question):
+        return (await self.view(question))["state"]
 
 
 # --- What saving the choice ends ----------------------------------------------------
@@ -223,29 +242,81 @@ async def test_an_answer_and_the_choice_each_first(desk):
     first, second = await desk.asked(), await desk.asked()
     claim, _ = await _admit(second, request=_request(desk.world.owner))
     await desk.answer(first)
-    assert await desk.state(first) == "sending"
     await desk.choose()
-    assert await desk.state(first) == "held_back"
+    assert await desk.shown(first) == "sending"
     # The other answer was read as open before the saving, and comes to be sent after it.
     with pytest.raises(ConflictError):
         async with desk.world.sf.begin() as db:
             await claim_in_admission(db, claim, "run-3")
     # Nothing opens it again: not the run that held it, nor the look at one whose run is gone.
-    assert await desk.questions.release(first, "run-2") is False
-    async with desk.world.sf.begin() as db:
-        await db.execute(update(RunRow).values(status="error"))
-    await desk.questions.reopen_if_stale(first)
-    assert await desk.state(first) == "held_back"
-    assert not await desk.questions.finish(first, "run-2", "expired")
+    assert await desk.questions.release(first, "run-2", sent=False) == "held_back"
+    await desk.ended("run-2")
+    assert await desk.shown(first) == await desk.shown(second) == "held_back"
+    assert not await desk.questions.finish(first, "run-2", "answered")
 
 
 async def test_an_answer_that_went_out_before_the_saving_is_shown_as_what_it_was(desk):
     question = await desk.asked()
     await desk.answer(question)
     await desk.choose()
+    # Until its run knows, every device goes on asking.
+    view = await desk.view(question)
+    assert view["state"] == "sending" and view["title"] == "t" and "held_back" not in view
+    assert (await desk.view(question, desk.world.peer))["state"] == "waiting"
     assert not await desk.questions.finish(question, "run-3", "answered")
     assert await desk.questions.finish(question, "run-2", "answered")
     assert await desk.state(question) == "answered"
+
+
+@pytest.mark.parametrize("how", ["stopped", "restarted"])
+async def test_nobody_knows_what_an_answer_did_whose_run_is_gone(desk, how):
+    """The person pressed Stop, or the Gateway went down, after the choice was saved and before the service replied."""
+    question = await desk.asked()
+    await desk.answer(question)
+    await desk.choose()
+    await desk.ended("run-2", "interrupted" if how == "stopped" else "error")
+    view = await desk.view(question)
+    assert (view["state"], view["held_back"]["synth"]) == ("unknown", desk.agent.name) and view["outcome"] is None and "choices" not in view
+    assert (await desk.view(question, desk.world.peer)) == {"state": "ended"}
+    row = await desk.questions.get(question)
+    assert (row["form"], row["request_state"]) == (None, None)
+    with pytest.raises(HTTPException):
+        await desk.answer(question, run="run-3")
+
+
+@pytest.mark.parametrize("how", ["no reply", "stopped"])
+async def test_an_answer_that_may_have_arrived_is_not_forgotten_when_the_question_opens_again(desk, how):
+    question = await desk.asked()
+    await desk.answer(question)
+    if how == "no reply":
+        assert await desk.questions.release(question, "run-2", sent=True) == "open"
+    await desk.ended("run-2")
+    assert await desk.shown(question) == "open"
+    # As the release says it: the person has not answered yet.
+    (exported,) = [row for row in await desk.questions.for_requester(desk.world.owner) if row["id"] == question]
+    assert exported["answered_at"] is None
+    # A later attempt that never left does not make the first one undone.
+    await desk.answer(question, run="run-3")
+    assert await desk.questions.release(question, "run-3", sent=False) == "open"
+    await desk.choose()
+    assert await desk.shown(question) == "unknown"
+
+
+async def test_an_answer_that_never_left_ends_as_not_used(desk):
+    question = await desk.asked()
+    await desk.answer(question)
+    assert await desk.questions.release(question, "run-2", sent=False) == "open"
+    await desk.choose()
+    assert await desk.shown(question) == "held_back"
+
+
+@pytest.mark.parametrize(("end", "then"), [("answered", "answered"), ("expired", "expired"), ("not_done", "held_back")])
+async def test_what_the_service_replied_is_what_the_card_says(desk, end, then):
+    question = await desk.asked()
+    await desk.answer(question)
+    await desk.choose()
+    assert await desk.questions.finish(question, "run-2", end)
+    assert await desk.shown(question) == then
 
 
 # --- The card -------------------------------------------------------------------------
@@ -348,17 +419,37 @@ async def test_a_choice_saved_during_the_call_is_no_failed_answer(desk, value, r
     assert await desk.state(question) == "held_back"
 
 
-async def test_an_answer_whose_end_nobody_knows_is_not_told_as_not_done(desk):
+@pytest.mark.parametrize("reason", ["timed-out", "unreachable", "error", "changed"])
+async def test_an_answer_whose_end_nobody_knows_is_not_told_as_not_done(desk, reason):
     question = await desk.asked()
     message = await desk.answer(question)
 
     async def lost():
+        replaying.get().sent.append(True)
         await desk.choose()
-        raise ConnectionRefused("timed-out")
+        assert await desk.shown(question) == "sending"
+        raise ConnectionRefused(reason)
 
     messages = await converse(desk, [the_tool(CRITICAL, lost)[0]], message, "run-2")
     (told,) = [message for message in messages if isinstance(message, ToolMessage)]
-    assert told.content == ConnectionRefused("timed-out").guidance and messages[-1].content == "That is all."
+    assert told.content == words.UNKNOWN.replace("{vendor}", "Sample Mail") and messages[-1].content == "That is all."
+    assert await desk.shown(question) == "unknown"
+
+
+async def test_an_earlier_answer_that_may_have_arrived_is_told_too(desk):
+    question = await desk.asked()
+    await desk.answer(question)
+    await desk.questions.release(question, "run-2", sent=True)
+    await desk.ended("run-2")
+    message = await desk.answer(question, run="run-3")
+    await desk.choose()
+
+    async def never():
+        raise AssertionError("It was called")
+
+    messages = await converse(desk, [the_tool(CRITICAL, never)[0]], message, "run-3")
+    (told,) = [message for message in messages if isinstance(message, ToolMessage)]
+    assert told.content == words.UNKNOWN.replace("{vendor}", "Sample Mail") and await desk.shown(question) == "unknown"
 
 
 async def test_without_a_change_a_failed_answer_still_opens_the_question_again(desk):
@@ -385,9 +476,14 @@ async def test_the_synth_is_told_at_once_when_a_question_arrives_too_late(desk):
     assert messages[-1].content == "That is all." and calls == [CRITICAL] and await desk.questions.states("chat") == {}
 
 
-async def test_the_model_reads_later_that_an_ended_question_was_not_done(desk):
+@pytest.mark.parametrize("end", ["nothing sent", "sent", "not looked at since"])
+async def test_the_model_reads_later_what_became_of_an_ended_question(desk, end):
     question = await desk.asked()
+    if end != "nothing sent":
+        await desk.answer(question)
     await desk.choose()
+    if end == "sent":
+        assert await desk.questions.release(question, "run-2", sent=True) == "unknown"
     card = {"version": 1, "kind": "human_input_request", "source": "service_question", "request_id": question, "vendor": "Sample Mail"}
     earlier = [
         HumanMessage(content="Water the beds"),
@@ -396,7 +492,60 @@ async def test_the_model_reads_later_that_an_ended_question_was_not_done(desk):
     ]
     request = SimpleNamespace(messages=[*earlier, HumanMessage(content="And?")], runtime=SimpleNamespace(context={"thread_id": "chat"}), override=lambda **changes: changes)
     seen = (await ServiceQuestionMiddleware()._model_view(request))["messages"]
-    assert words.HELD_BACK.replace("{vendor}", "Sample Mail") in seen[2].text and words.NOT_ANSWERED.replace("{vendor}", "Sample Mail") not in seen[2].text
+    said = [text for text in (words.HELD_BACK, words.UNKNOWN, words.NOT_ANSWERED) if text.replace("{vendor}", "Sample Mail") in seen[2].text]
+    assert said == [words.HELD_BACK if end == "nothing sent" else words.UNKNOWN]
+
+
+@pytest.mark.parametrize("change", ["nothing", "without"])
+async def test_a_synths_call_tells_whether_its_answer_went_out(garden, change):
+    tools, _ = await issued(garden)
+    garden.env.stub.tool_answers[CRITICAL] = AskingService()
+    with pytest.raises(ServiceAsksFirst) as asked:
+        await call(tools[CRITICAL])
+    garden.env.stub.tool_answers[CRITICAL] = {"error": {"code": -32000, "message": "It broke"}}
+    replay = remote_calls.Replay(CRITICAL, "opaque", {}, asked.value.connection_binding, 1)
+    if change == "without":
+        choose(garden, "without")
+    token = replaying.set(replay)
+    try:
+        with pytest.raises(ConnectionRefused) as refused:
+            await call(tools[CRITICAL])
+    finally:
+        replaying.reset(token)
+    assert (refused.value.reason, bool(replay.sent)) == (("held-back", False) if change == "without" else ("error", True))
+
+
+@pytest.mark.parametrize(
+    ("failure", "sent"),
+    [(None, True), (httpx.ReadTimeout("late"), True), (_status(503), True), (_status(401), False), (ExceptionGroup("in the transport", [_status(401)]), False), ("moved", False), ("no session", False)],
+    ids=["a reply", "no reply", "503", "401", "401 in a group", "the connection moved", "no session"],
+)
+async def test_an_answer_counts_as_sent_once_it_is_handed_over_unless_the_service_refused_the_sign_in(monkeypatch, failure, sent):
+    connection = {"transport": "streamable_http", "url": "https://records.example.com/mcp", "headers": {}}
+
+    async def handed_over(*_):
+        assert replay.sent
+        if failure is not None:
+            raise failure
+        return remote_calls._AnyCallResult(content=[])
+
+    @asynccontextmanager
+    async def session(*_args, **_options):
+        if failure == "no session":
+            raise httpx.ConnectError("nobody there")
+        yield SimpleNamespace(call=handed_over, protocol="a", stateless=False)
+
+    monkeypatch.setattr(remote_calls, "_session", session)
+    binding = "elsewhere" if failure == "moved" else remote_calls._binding(connection, "records", "company", stateless=False)
+    replay = remote_calls.Replay("echo", "opaque", {}, binding, 1)
+    token = remote_calls.replaying.set(replay)
+    try:
+        await remote_calls.call_remote_tool(connection, "echo", {}, server="records")
+    except Exception:
+        assert failure is not None
+    finally:
+        remote_calls.replaying.reset(token)
+    assert bool(replay.sent) == sent
 
 
 @pytest.mark.parametrize("change", ["without", "nothing", "switched off"])

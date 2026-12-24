@@ -23,7 +23,7 @@ run's own tool and interceptors with the stored state and picked value set on
 blocks any later tool call of the run. When delivery fails, the row reopens,
 no model step runs and the run stops. A question that ended because the person
 keeps the tool from the synth is no failure: nothing is repeated, and the model
-is told that it was not done.
+is told that it was not done, or that nobody knows it.
 """
 
 from __future__ import annotations
@@ -64,7 +64,8 @@ _REPLAY = "_service_question_replay"
 _DECLINED = "_service_question_declined"
 _REFUSED = "_service_question_refused"
 _STATES = "_service_question_states"
-_END_UNKNOWN = frozenset({"timed-out", "unreachable", "error"})
+# What the model reads of a question that the person's choice ended, by the row's state. One that nobody has looked at since its run was stopped may have been answered.
+_ENDED = {"held_back": words.HELD_BACK, "unknown": words.UNKNOWN, "stopping": words.UNKNOWN}
 SERVER_OWNED_CONTEXT_KEYS = frozenset({ASKER_KEY, VENDOR_KEY, _CARDS, _REPLAY, _DECLINED, _REFUSED, _STATES})
 """Run context keys no caller may supply: the Gateway stamps the first, this middleware the rest."""
 
@@ -103,10 +104,6 @@ def _synth_id(context: Mapping) -> str | None:
 
     execution = context.get(AGENT_EXECUTION_CONTEXT_KEY)
     return execution.instance.id if execution is not None else None
-
-
-def _held_back(vendor: str) -> str:
-    return words.HELD_BACK.replace("{vendor}", vendor)
 
 
 def _target(request: ToolCallRequest) -> tuple[str, str, str] | None:
@@ -208,7 +205,7 @@ class ServiceQuestionMiddleware(AgentMiddleware[AgentState]):
             round=round_,
         )
         if request_id is None:
-            return _message(request, _held_back(vendor))
+            return _message(request, words.HELD_BACK.replace("{vendor}", vendor))
         card = {
             "version": 1,
             "kind": "human_input_request",
@@ -230,7 +227,8 @@ class ServiceQuestionMiddleware(AgentMiddleware[AgentState]):
         repository = _repository()
         run_id = str(context.get("run_id") or "")
         form = ServiceForm.from_json(row["form"])
-        token = replaying.set(Replay(row["remote_tool"], row["request_state"], input_responses(form, row["choice"]), row["connection_binding"], row["round"]))
+        replay = Replay(row["remote_tool"], row["request_state"], input_responses(form, row["choice"]), row["connection_binding"], row["round"])
+        token = replaying.set(replay)
         outcome = {"service_question_outcome": {"request_id": row["id"]}}
         try:
             if request.tool is None:
@@ -255,11 +253,10 @@ class ServiceQuestionMiddleware(AgentMiddleware[AgentState]):
             await repository.finish(row["id"], run_id, "not_done")
             raise
         except Exception as exc:  # noqa: BLE001 - nothing reached the person; the question stays open
-            if not await repository.release(row["id"], run_id) and ((await repository.get(row["id"])) or {}).get("state") == "held_back":
+            state = await repository.release(row["id"], run_id, sent=bool(replay.sent))
+            if state in _ENDED:
                 context[_DECLINED] = row["choice_kind"] == "decline"
-                # Sent, and no answer came: whether it was done is not known.
-                unknown = getattr(exc, "reason", None) in _END_UNKNOWN
-                return _message(request, exc.guidance if unknown else _held_back(row["vendor"]), artifact=outcome)
+                return _message(request, _ENDED[state].replace("{vendor}", row["vendor"]), artifact=outcome)
             logger.warning("service question: the answer could not be sent (%s)", type(exc).__name__)
             context[_REPLAY]["failed"] = True
             return _message(request, "The answer was not sent.", artifact={"service_question_attempt": {"request_id": row["id"]}})
@@ -300,9 +297,9 @@ class ServiceQuestionMiddleware(AgentMiddleware[AgentState]):
             return None
         call_id = f"call_{uuid4().hex}"
         call = AIMessage(content="", tool_calls=[{"name": row["tool"], "args": row["arguments"], "id": call_id, "type": "tool_call"}])
-        if row["state"] == "held_back":
+        if row["state"] in _ENDED:
             context[_DECLINED] = row["choice_kind"] == "decline"
-            return {"messages": [call, ToolMessage(content=_held_back(row["vendor"]), tool_call_id=call_id, name=row["tool"], status="error", artifact={"service_question_outcome": {"request_id": row["id"]}})]}
+            return {"messages": [call, ToolMessage(content=_ENDED[row["state"]].replace("{vendor}", row["vendor"]), tool_call_id=call_id, name=row["tool"], status="error", artifact={"service_question_outcome": {"request_id": row["id"]}})]}
         if not row["form"]:
             return None
         context[_REPLAY] = {"call_id": call_id, "row": row}
@@ -319,7 +316,7 @@ class ServiceQuestionMiddleware(AgentMiddleware[AgentState]):
                 context[_STATES] = await repository.states(str(context.get("thread_id") or "")) if repository is not None else {}
             for index in cards:
                 card = messages[index]
-                notice = {"not_answered": words.NOT_ANSWERED, "held_back": words.HELD_BACK}.get(context[_STATES].get(_is_card(card), "not_answered"))
+                notice = {"not_answered": words.NOT_ANSWERED, **_ENDED}.get(context[_STATES].get(_is_card(card), "not_answered"))
                 if notice:
                     vendor = card.artifact["human_input"].get("vendor") or ""
                     messages[index] = append_notice_for_model(card, _message_for(card, notice.replace("{vendor}", vendor)))

@@ -462,6 +462,118 @@ describe("ServiceQuestionCard", () => {
     expect(screen.queryAllByRole("button")).toHaveLength(0);
   });
 
+  describe("a card that changes without this page doing anything", () => {
+    const over = () => ({
+      ...ended("held_back"),
+      held_back: {
+        synth: "Garden help",
+        choice: { en: "Limited", zh: "受限" },
+      },
+    });
+    const refused = () => new InstanceApiError(404, "Not found");
+
+    beforeEach(() => {
+      rs.useFakeTimers({ shouldAdvanceTime: true });
+    });
+    afterEach(() => {
+      rs.useRealTimers();
+    });
+
+    async function changed(name: string, next: () => unknown) {
+      const all = { choices: [ONCE, ALWAYS, LATER, DENY] };
+      mock.question.mockResolvedValue(open(all));
+      mount();
+      const button = await screen.findByRole("button", { name });
+      const conversation = document.body.firstElementChild!;
+      conversation.setAttribute("role", "region");
+      conversation.setAttribute("aria-label", "Conversation");
+      conversation.setAttribute("tabindex", "0");
+      button.focus();
+      expect(document.activeElement).toBe(button);
+      const after = next();
+      if (after instanceof Error) mock.question.mockRejectedValue(after);
+      else mock.question.mockResolvedValue(after as ServiceQuestionView);
+      await act(() => rs.advanceTimersByTimeAsync(10_100));
+      return button;
+    }
+
+    it.each([
+      ["Allow this once", "ended", over],
+      ["More choices", "ended", over],
+      [
+        "Allow this once",
+        "being answered elsewhere",
+        () => open({ state: "sending", choices: [ONCE, ALWAYS, LATER, DENY] }),
+      ],
+    ])("moves the focus from %s to its title when it is %s", async (...row) => {
+      await changed(row[0], row[2]);
+      expect(document.activeElement).toBe(
+        screen.getByRole("heading", { name: /asks you first/ }),
+      );
+    });
+
+    it("leaves the focus where the person has gone since", async () => {
+      const elsewhere = document.createElement("button");
+      document.body.append(elsewhere);
+      mock.question.mockResolvedValue(open());
+      mount();
+      await screen.findByText("Allow this once");
+      elsewhere.focus();
+      mock.question.mockResolvedValue(over());
+      await act(() => rs.advanceTimersByTimeAsync(10_100));
+      await screen.findByText(/was not used for one step/);
+      expect(document.activeElement).toBe(elsewhere);
+      elsewhere.remove();
+    });
+
+    it("keeps the focus on a button that stays", async () => {
+      const button = await changed("Allow this once", () => open());
+      expect(document.activeElement).toBe(button);
+    });
+
+    it("hands the focus to the conversation when the card is gone", async () => {
+      const button = await changed("Allow this once", refused);
+      expect(button.isConnected).toBe(false);
+      expect(document.activeElement).toBe(
+        screen.getByRole("region", { name: "Conversation" }),
+      );
+    });
+  });
+
+  it("does not say that nothing happened when an answer may have arrived", async () => {
+    mock.question.mockResolvedValue({
+      ...ended("unknown"),
+      held_back: {
+        synth: "Garden help",
+        choice: { en: "Limited", zh: "受限" },
+      },
+    });
+    mount();
+    expect(
+      await screen.findByText(
+        /^Your .+ did not give a result Garden help could use\. Check the service before trying again\.$/,
+      ),
+    ).toBeTruthy();
+    expect(screen.queryByText(/was not used/)).toBeNull();
+    expect(screen.queryAllByRole("button")).toHaveLength(0);
+  });
+
+  it("goes on asking while an answer from another device is on its way", async () => {
+    rs.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      mock.question.mockResolvedValue({ ...open(), state: "sending" });
+      mount();
+      await screen.findByText("Allow this once");
+      mock.question.mockResolvedValue(
+        ended("answered", { kind: "once", label: "Allow this once" }),
+      );
+      await act(() => rs.advanceTimersByTimeAsync(2_000));
+      expect(await screen.findByText("You allowed it this once.")).toBeTruthy();
+    } finally {
+      rs.useRealTimers();
+    }
+  });
+
   it("asks again on an open page, so a choice saved on another device takes the buttons away", async () => {
     rs.useFakeTimers({ shouldAdvanceTime: true });
     try {

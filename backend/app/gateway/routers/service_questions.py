@@ -159,6 +159,8 @@ async def read_service_question(thread_id: ThreadId, request_id: str, request: R
     row = await repository.get(request_id)
     if row is None or row["thread_id"] != thread_id:
         raise HTTPException(404, "Not found")
+    if row["state"] == "stopping":
+        row["state"] = "sending"  # What became of the answer shows when its run says so.
     pending = row["state"] in {"open", "sending"}
     if row["requester_id"] != _user_id(request):
         if not pending:
@@ -169,7 +171,7 @@ async def read_service_question(thread_id: ThreadId, request_id: str, request: R
         return {"state": "waiting", "vendor": row["vendor"], "waiting_for": name}
     administrator = await is_admin_user(request)
     view: dict[str, Any] = {"request_id": row["id"], "state": row["state"], "vendor": row["vendor"], "service_id": row["service_id"], "scope": row["scope"], "round": row["round"], "administrator": administrator, "outcome": _outcome(row)}
-    if row["state"] == "held_back":
+    if row["state"] in {"held_back", "unknown"}:
         view["held_back"] = await _kept(row)
     if pending and row["form"]:
         form = row["form"]

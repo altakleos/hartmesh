@@ -6,10 +6,14 @@ single gate on delivery: regenerating, editing or rolling back a conversation
 finds no ``open`` row and delivers nothing. A row a dead or stopped run left in
 ``sending`` is ``open`` again once that run is no longer active.
 
-Where the person has kept the tool from the synth, the question is over
-(``held_back``) and opens no more. Whoever saves that choice ends the waiting
-questions in the same transaction, after the grant row; ``create`` locks that
-row too, so a question arriving meanwhile is either ended or never stored.
+Where the person has kept the tool from the synth, the question is over and
+opens no more. Whoever saves that choice ends the waiting questions in the same
+transaction, after the grant row; ``create`` locks that row too, so a question
+arriving meanwhile is either ended or never stored. One whose answer is on its
+way is ``stopping`` until its run knows what became of it. ``held_back`` says that
+nothing was done, so an answer that may have reached the service, now or in an
+earlier attempt, ends as ``unknown``: an open question keeps the time of that
+attempt in ``answered_at``.
 """
 
 from __future__ import annotations
@@ -19,7 +23,7 @@ from collections.abc import Mapping
 from datetime import UTC, datetime
 from typing import Any, NamedTuple
 
-from sqlalchemy import delete, exists, select, update
+from sqlalchemy import case, delete, exists, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from deerflow.persistence.agent_instances.model import AgentConversationRow, AgentInstanceRow
@@ -29,6 +33,7 @@ from deerflow.persistence.service_questions.model import ServiceQuestionRow as R
 from deerflow.persistence.thread_meta.model import ThreadMetaRow
 
 ENDED = {"form": None, "request_state": None}
+CLAIMED = ("sending", "stopping")
 
 
 class ServiceQuestionClaim(NamedTuple):
@@ -40,6 +45,11 @@ class ServiceQuestionClaim(NamedTuple):
     choice: str
     choice_label: str
     choice_kind: str
+
+
+def _over() -> dict[str, Any]:
+    """What a question becomes that the person's choice ends."""
+    return {"state": case((Row.answered_at.is_not(None), "unknown"), else_="held_back"), "answered_at": datetime.now(UTC), **ENDED}
 
 
 def _plain(row: Row | None) -> dict[str, Any] | None:
@@ -67,12 +77,13 @@ async def end_held_back(session: AsyncSession, synth: AgentInstanceRow, requeste
         return
     given = given_tools(entry, offered_tools(entry, "personal", shared_synth=synth.sharing == "shared"), choice)
     conversations = select(AgentConversationRow.thread_id).where(AgentConversationRow.instance_id == synth.id)
-    await session.execute(
-        update(Row)
-        .where(Row.thread_id.in_(conversations), Row.requester_id == requester_id, Row.service_id == entry.id, Row.scope == "personal", Row.state.in_(("open", "sending")), Row.remote_tool.not_in(given))
-        .values(state="held_back", answered_at=datetime.now(UTC), **ENDED)
-        .execution_options(synchronize_session=False)
-    )
+    for state, then in (("open", _over()), ("sending", {"state": "stopping"})):
+        await session.execute(
+            update(Row)
+            .where(Row.thread_id.in_(conversations), Row.requester_id == requester_id, Row.service_id == entry.id, Row.scope == "personal", Row.state == state, Row.remote_tool.not_in(given))
+            .values(**then)
+            .execution_options(synchronize_session=False)
+        )
 
 
 async def _held_back(session: AsyncSession, synth_id: str | None, question: Mapping[str, Any]) -> bool:
@@ -120,37 +131,49 @@ class ServiceQuestionRepository:
             return _plain(await session.get(Row, question_id))
 
     async def claimed_by(self, run_id: str, *, synth_id: str | None = None) -> dict[str, Any] | None:
-        """The question this run answers, ``sending``, or ``held_back`` if it ended meanwhile."""
+        """The question this run answers, ``sending``, or ended if the person keeps its tool from the synth by now. Ask before anything is sent."""
         async with self._sf.begin() as session:
-            row = (await session.execute(select(Row).where(Row.claim_run_id == run_id, Row.state.in_(("sending", "held_back"))))).scalar_one_or_none()
+            row = (await session.execute(select(Row).where(Row.claim_run_id == run_id, Row.state.in_(CLAIMED)))).scalar_one_or_none()
             question = _plain(row)
-            if question is None or question["state"] == "held_back" or not await _held_back(session, synth_id, question):
+            if question is None or question["state"] == "sending" and not await _held_back(session, synth_id, question):
                 return question
-            await session.execute(update(Row).where(Row.id == question["id"], Row.state == "sending").values(state="held_back", answered_at=datetime.now(UTC), **ENDED))
-            return {**question, "state": "held_back"}
+            await session.execute(update(Row).where(Row.id == question["id"], Row.state.in_(CLAIMED)).values(**_over()).execution_options(synchronize_session=False))
+            return {**question, "state": "unknown" if question["answered_at"] else "held_back"}
 
     async def finish(self, question_id: str, run_id: str, state: str) -> bool:
-        """End a claimed question; its service text and state are erased. An answer that did go out counts, whatever was saved meanwhile."""
-        states = ("sending", "held_back") if state == "answered" else ("sending",)
+        """End a claimed question as the service replied; its text and state are erased. What did happen counts, whatever was saved meanwhile."""
+        mine = (Row.id == question_id, Row.claim_run_id == run_id)
         async with self._sf.begin() as session:
-            result = await session.execute(update(Row).where(Row.id == question_id, Row.claim_run_id == run_id, Row.state.in_(states)).values(state=state, answered_at=datetime.now(UTC), **ENDED))
+            if state == "not_done" and (await session.execute(update(Row).where(*mine, Row.state == "stopping").values(**_over()))).rowcount:
+                return True
+            result = await session.execute(update(Row).where(*mine, Row.state.in_(CLAIMED)).values(state=state, answered_at=datetime.now(UTC), **ENDED))
             return result.rowcount == 1
 
-    async def release(self, question_id: str, run_id: str) -> bool:
-        """The answer could not be sent: the question is open again, as it was, unless it ended meanwhile."""
+    async def release(self, question_id: str, run_id: str, *, sent: bool) -> str | None:
+        """No reply came, so the question is open again as it was, unless the person ended it meanwhile. ``sent``: the service may have read the answer."""
         async with self._sf.begin() as session:
-            result = await session.execute(update(Row).where(Row.id == question_id, Row.claim_run_id == run_id, Row.state == "sending").values(state="open", claim_run_id=None, choice=None, choice_label=None, choice_kind=None))
-            return result.rowcount == 1
+            await self._let_go(session, (Row.id == question_id, Row.claim_run_id == run_id), sent=sent)
+            return await session.scalar(select(Row.state).where(Row.id == question_id))
+
+    @staticmethod
+    async def _let_go(session: AsyncSession, which: tuple, *, sent: bool) -> None:
+        if sent:
+            await session.execute(update(Row).where(*which, Row.state.in_(CLAIMED)).values(answered_at=datetime.now(UTC)).execution_options(synchronize_session=False))
+        await session.execute(update(Row).where(*which, Row.state == "stopping").values(**_over()).execution_options(synchronize_session=False))
+        await session.execute(update(Row).where(*which, Row.state == "sending").values(state="open", claim_run_id=None, choice=None, choice_label=None, choice_kind=None).execution_options(synchronize_session=False))
 
     async def reopen_if_stale(self, question_id: str) -> None:
-        """A row whose answering run is no longer active is ``open`` again.
+        """A row whose answering run is no longer active is ``open`` again, or over if the person ended it meanwhile.
 
         The answer may have reached the service; a second attempt repeats the
         stored state, which the service ties to a single decision.
         """
         active = exists().where(RunRow.run_id == Row.claim_run_id, RunRow.status.in_(("pending", "running")))
+        async with self._sf() as session:
+            if not await session.scalar(select(Row.id).where(Row.id == question_id, Row.state.in_(CLAIMED), ~active)):
+                return
         async with self._sf.begin() as session:
-            await session.execute(update(Row).where(Row.id == question_id, Row.state == "sending", ~active).values(state="open", claim_run_id=None, choice=None, choice_label=None, choice_kind=None))
+            await self._let_go(session, (Row.id == question_id, ~active), sent=True)
 
     async def close_unanswered(self, thread_id: str, requester_id: str) -> int:
         """The asker wrote on: their open questions in the thread end, and nothing is sent."""
@@ -170,4 +193,5 @@ class ServiceQuestionRepository:
         """A person's own questions, for their data download; never the service's opaque state."""
         async with self._sf() as session:
             rows = (await session.execute(select(Row).where(Row.requester_id == user_id).order_by(Row.created_at))).scalars()
-            return [{key: value for key, value in _plain(row).items() if key not in {"request_state", "connection_binding"}} for row in rows]
+            # An open question's time is that of an attempt, not of an answer.
+            return [{key: None if key == "answered_at" and row.state == "open" else value for key, value in _plain(row).items() if key not in {"request_state", "connection_binding"}} for row in rows]
