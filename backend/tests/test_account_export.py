@@ -1822,7 +1822,7 @@ async def test_the_archive_says_when_the_person_got_a_link_to_choose_their_passw
 @pytest.mark.anyio
 async def test_the_archive_says_where_an_administrator_s_role_comes_from(tmp_path, monkeypatch) -> None:
     deployment = _Deployment(tmp_path, monkeypatch)
-    entries = _archive(await deployment.export(PERSON_A))
+    entries = _archive(await deployment.export(PERSON_B))
     assert "administrator-role.json" not in entries and b"administrator-role" not in entries["README.md"]
     rows = [{"account_id": A_ID, "source": "start", "by_kind": None, "by_id": None, "at": None}]
     sources = AsyncMock(return_value=rows)
