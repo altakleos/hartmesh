@@ -667,7 +667,7 @@ describe("ServiceQuestionCard", () => {
       mock.question.mockImplementation(async (_thread, id: string) =>
         open({ request_id: id, scope }),
       );
-      mount({
+      const page = mount({
         cards: Array.from({ length: count }, (_, at) => ({
           ...card,
           request_id: `q${at}`,
@@ -676,6 +676,7 @@ describe("ServiceQuestionCard", () => {
       expect(await screen.findAllByText("Allow this once")).toHaveLength(count);
       await act(() => rs.advanceTimersByTimeAsync(0));
       mock.question.mockClear();
+      return page;
     }
     const wait = (ms: number) => act(() => rs.advanceTimersByTimeAsync(ms));
     const asked = () => mock.question.mock.calls.length;
@@ -728,6 +729,16 @@ describe("ServiceQuestionCard", () => {
       expect(asked()).toBeLessThanOrEqual(12);
       await wait(1_000);
       expect(asked()).toBe(20);
+    });
+
+    it("asks as often while the page renders all the time", async () => {
+      const page = await openCards(1, "company");
+      for (let step = 0; step < 600; step += 1) {
+        page.setBusy(false);
+        await wait(200);
+      }
+      expect(asked()).toBeGreaterThanOrEqual(11);
+      expect(asked()).toBeLessThanOrEqual(13);
     });
 
     it("does not let cards that arrived together ask together", async () => {
