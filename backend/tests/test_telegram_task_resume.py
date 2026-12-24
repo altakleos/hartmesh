@@ -80,7 +80,7 @@ def shown(call):
 async def test_the_message_about_the_changes_offers_to_go_on(work_delivery, monkeypatch, locale):
     await in_language(work_delivery, locale)
     chat = await sent_back(work_delivery, monkeypatch)
-    assert shown(chat.saved) == (["Resume", "Open in HartMesh"] if locale == "en-US" else ["恢复执行", "在 HartMesh 中打开"])
+    assert shown(chat.saved) == (["Resume", "Open in HartMesh"] if locale == "en-US" else ["继续", "在 HartMesh 中打开"])
 
 
 @pytest.mark.asyncio

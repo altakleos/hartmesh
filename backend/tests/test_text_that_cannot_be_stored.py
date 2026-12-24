@@ -8,16 +8,21 @@ import pytest
 import pytest_asyncio
 from _storage_spaces_test_support import operation
 from fastapi.routing import APIRoute
+from sqlalchemy import create_engine, text
+from sqlalchemy.engine import make_url
+from sqlalchemy.exc import DBAPIError, OperationalError
 from support.account_installation import account_databases as account_databases
 from support.account_installation import database_options as database_options
 from support.account_installation import installation as installation
-from support.account_installation import set_up
+from support.account_installation import set_up, sign_in
 from test_agent_instances import instances as instances
 from test_agent_instances import request_app
 from test_agent_work_records import delegate
 from test_agent_work_records import work as work
 
-from deerflow.config.app_config import reset_app_config
+from app.gateway.auth.login_throttle import set_login_throttle_store
+from app.gateway.storable_text import unstorable_handler
+from deerflow.config.app_config import get_app_config, reset_app_config
 from deerflow.config.scheduler_config import SchedulerConfig
 
 pytestmark = pytest.mark.asyncio
@@ -38,6 +43,7 @@ def configured(tmp_path, monkeypatch):
     monkeypatch.setenv("DEER_FLOW_CONFIG_PATH", str(path))
     monkeypatch.setenv("DEER_FLOW_HOME", str(tmp_path))
     yield
+    set_login_throttle_store(None)
     reset_app_config()
 
 
@@ -306,6 +312,8 @@ EVERY_PERSONAL = {
     "conversation in a project": ("POST", "/api/threads", {"project_id": "{project}"}),
     "branch": ("POST", "/api/threads/" + THREAD + "/branches", {"message_id": "one", "message_ids": ["one"], "title": "Branch"}),
     "conversation change": ("PATCH", "/api/threads/" + THREAD, {"title": "One", "metadata": {"note": "One"}}),
+    "conversation state": ("POST", "/api/threads/" + THREAD + "/state", {"values": {"title": "One"}, "as_node": "note"}),
+    "search": ("POST", "/api/threads/search", {"query": "One"}),
     "goal": ("PUT", "/api/threads/" + THREAD + "/goal", {"objective": "Done"}),
     "preview": ("POST", "/api/scheduled-tasks/preview-cron", {"cron": "0 9 * * 1", "timezone": "UTC", "start_at": "2099-01-01T00:00:00Z"}),
     "notice": ("POST", "/api/scheduled-tasks/{task}/notice/read", {"notice_id": "a" * 32}),
@@ -531,12 +539,12 @@ async def still_refused(client, make, cases, refused=REFUSED):
     told = await answers(client, make, cases)
     expected = {(case, field): status for case in cases for field, status in refused.get(case, {}).items()}
     assert {key: told[key][0] for key in expected} == expected
+    # And none makes a request fail that works as it was written.
+    assert {key: status for key, (status, _text) in told.items() if status >= 500 and told[key[0], ""][0] < 500} == {}
 
 
-async def test_a_text_that_was_refused_is_still_refused(every_personal, installation):
-    # PostgreSQL cannot look a project up by such an ID, and the release failed there too.
-    failed = {"conversation in a project": {"project_id": 500}} if installation.sf.kw["bind"].dialect.name == "postgresql" else {}
-    await still_refused(*every_personal, EVERY_PERSONAL, REFUSED | failed)
+async def test_a_text_that_was_refused_is_still_refused(every_personal):
+    await still_refused(*every_personal, EVERY_PERSONAL)
 
 
 async def test_a_synths_text_that_was_refused_is_still_refused(every_synth):
@@ -576,3 +584,50 @@ async def test_a_route_without_a_body_does_not_read_one(person):
     deep = "[" * 100_000 + "]" * 100_000
     answered = await browser.post(f"/api/projects/{ids['project']}/archive", content=deep, headers={"content-type": "application/json"})
     assert answered.status_code == 200, answered.text
+
+
+async def test_half_a_surrogate_in_an_address_is_an_unknown_name(person):
+    """The server reads it as the sign for an unreadable character, which can be stored."""
+    browser, _ids = person
+    assert (await browser.get("/api/projects/a%ED%A0%80b")).status_code == 404
+    assert (await browser.get("/api/console/runs?status=a%ED%A0%80b")).status_code == 200
+
+
+@pytest.mark.parametrize("sent_as", ["email", "password"])
+async def test_signing_in_with_a_nul_is_a_wrong_sign_in_and_counted(person, installation, sent_as):
+    browser, _ids = person
+    email, password = ("no\x00body@example.com", "wrong") if sent_as == "email" else ("nobody@example.com", "wr\x00ong")
+    async with installation.browser() as stranger:
+        ordinary = await sign_in(stranger, "somebody@example.com", "wrong")
+        for _ in range(get_app_config().auth.local.effective_account_max_attempts):
+            answered = await sign_in(stranger, email, password)
+            assert (answered.status_code, answered.json()) == (401, ordinary.json())
+    locked = (await browser.get("/api/v1/auth/lockouts")).json()["lockouts"]
+    assert [row["label"] for row in locked if row["kind"] == "account"] == [email]
+
+
+async def test_another_failure_of_the_database_goes_on_as_it_was():
+    with pytest.raises(OperationalError):
+        await unstorable_handler(None, OperationalError("SELECT 1", ("a\x00b",), OSError("connection lost")))
+
+
+async def test_a_synchronous_connection_refuses_it_in_its_own_way(database_options):
+    if database_options["backend"] == "sqlite":
+        pytest.skip("SQLite holds a NUL")
+    url = make_url(database_options["url"]).set(drivername="postgresql+psycopg")
+    if ssl := url.query.get("ssl"):  # asyncpg's name for what psycopg calls sslmode
+        url = url.difference_update_query(["ssl"]).update_query_dict({"sslmode": ssl})
+    engine = create_engine(url)
+    try:
+        with engine.connect() as connection, pytest.raises(DBAPIError) as refused:
+            connection.execute(text("SELECT id FROM projects WHERE id = :id"), {"id": "a\x00b"})
+    finally:
+        engine.dispose()
+    assert (await unstorable_handler(None, refused.value)).status_code == 404
+
+
+async def test_words_to_search_for_lose_it(person):
+    browser, _ids = person
+    assert (await browser.patch(f"/api/threads/{THREAD}", json={"title": "Rates of May"})).status_code == 200
+    found = await browser.post("/api/threads/search", json={"query": "of\x00 May"})
+    assert (found.status_code, [thread["thread_id"] for thread in found.json()]) == (200, [THREAD]), found.text

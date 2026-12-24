@@ -57,6 +57,50 @@ async def test_command_list_and_reusable_details_have_durable_distinct_gestures(
 
 
 @pytest.mark.asyncio
+async def test_a_sender_that_passes_before_the_answer_is_written_leaves_it_and_sends_it_once(work_delivery, monkeypatch):
+    """The answer to ``/work`` is saved first and gets its parts afterwards."""
+    from app.telegram_bots.producer import OutboxSender
+    from app.telegram_bots.work_view_delivery import WorkViewPlans
+
+    e = work_delivery
+    sent, between = [], []
+
+    async def deliver(**part):
+        sent.append(part["outbox_id"])
+        return [900 + len(sent)]
+
+    sender = OutboxSender(e.sender.outbox, run_id="passes-between", deliver_part=deliver, eligibility=e.live.authority.delivery, jitter=lambda: 0)
+
+    async def passes():
+        await sender.tick()
+        await sender.drain()
+
+    written = WorkViewPlans.materialize
+
+    async def materialize(self, link, identity, **options):
+        await passes()
+        async with e.db.sessions() as reader:
+            row = await reader.get(TelegramOutboxRow, identity)
+            between.append((row.state, row.skip_reason, row.parts))
+        return await written(self, link, identity, **options)
+
+    monkeypatch.setattr(WorkViewPlans, "materialize", materialize)
+    try:
+        await prepare_view(e)
+        for _ in range(3):
+            await passes()
+            e.clock.advance(2)
+        assert between == [("pending", None, [])]
+        assert sent == [e.identity]
+        async with e.db.sessions() as reader:
+            rows = list(await reader.scalars(select(TelegramOutboxRow)))
+        assert next(row for row in rows if row.id == e.identity).state == "sent"
+        assert not [row for row in rows if row.dedupe_key.startswith("delivery-gone:")]
+    finally:
+        await sender.stop()
+
+
+@pytest.mark.asyncio
 async def test_explicit_work_list_is_full_and_protected_with_notifications_off(work_delivery):
     from deerflow.persistence.telegram_bots.model import TelegramInstancePolicyRow, TelegramPersonSettingsRow
 

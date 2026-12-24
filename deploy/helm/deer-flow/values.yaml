@@ -96,8 +96,9 @@ gateway:
   # lifespan's worst case (eight 5s-bounded hooks: trash sweep, notification
   # worker, channel service, Telegram supervisor, scheduled task service,
   # subagent batch service, browser sessions, MCP session pool; the 1s
-  # retrieval-warm wait; the 5s run drain; the memory queue drain,
-  # memory.shutdown_flush_timeout_seconds, default 30s -- about 76s) + buffer.
+  # retrieval-warm wait; the 5s run drain; 3s to end long-running tasks; the
+  # memory queue drain, memory.shutdown_flush_timeout_seconds, default 30s --
+  # about 79s) + buffer.
   # backend/tests/_gateway_shutdown_budget.py pins the arithmetic. K8s defaults
   # to 30s, which SIGKILLs the memory drain mid-flight and silently re-introduces
   # the memory loss that shutdown_flush is fixing. Raise this when you raise the
@@ -422,7 +423,7 @@ ingress:
 # -- DeerFlow config.yaml content. Secrets MUST stay as $VAR references — never
 #    inline literal secret values here. The default enables provisioner sandbox.
 config: |
-  config_version: 72
+  config_version: 71
   log_level: info
   recursion_limit: 100
   max_recursion_limit: 1000

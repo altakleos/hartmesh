@@ -7,7 +7,9 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
+import pytest_asyncio
 from sqlalchemy import event
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 from support.subagent_batches import batch_repository as batch_repository
 from support.subagent_batches import create_batch, finalize_item, item_state
@@ -2266,6 +2268,63 @@ async def test_interrupted_settlement_retains_the_original_lease_and_evidence(ba
     if cleanup_error or failure in {"rollback", "cancel-write", "lost-reply"}:
         assert len(writes) == 2 and writes[0] == writes[1]
         assert writes[0]["lease_owner"] == "worker"
+
+
+@pytest_asyncio.fixture
+async def finished_item(batch_repository, monkeypatch, real_executor):
+    """An item whose agent has answered, with what is needed to settle it."""
+    from test_batch_dependencies import claim, create
+
+    from deerflow.subagents.batch_lease import BatchItemLease
+
+    repo = batch_repository
+    await create(repo, [{"key": "first", "prompt": "Write"}], execution_spec=_request().execution_spec, max_attempts=3)
+    (item,) = await claim(repo)
+    registry = _Registry()
+    service, _ = _running_item_service(monkeypatch, registry, mark_item_running=None)
+    service._repository = repo
+    monkeypatch.setattr(service_module, "SubagentStatus", real_executor.SubagentStatus)
+
+    async def settle(**answer):
+        registry.results["execution-1"] = result = real_executor.SubagentResult("execution-1", "trace", real_executor.SubagentStatus.RUNNING)
+        result.try_set_terminal(**answer)
+        result.execution_done_event.set()
+        await service._execute_leased_item(item, BatchItemLease(repo, item_id=item["id"], owner="worker", seconds=120))
+        (row,) = await repo.list_items("batch", user_id="owner", include_result=True)
+        return row, await claim(repo, now=datetime.now(UTC) + timedelta(days=1))
+
+    return SimpleNamespace(repo=repo, settle=settle, status=real_executor.SubagentStatus)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("ended", ["COMPLETED", "FAILED"])
+async def test_a_nul_in_what_an_item_says_does_not_run_it_again(finished_item, ended):
+    """Each run of an item is paid for, and PostgreSQL text cannot hold a NUL."""
+    said = {"result": "one\x00two"} if ended == "COMPLETED" else {"error": "broken\x00 answer"}
+
+    row, again = await finished_item.settle(status=finished_item.status[ended], **said)
+
+    if ended == "COMPLETED":
+        assert (row["status"], row["attempt"], row["error"], again) == ("succeeded", 1, None, [])
+        assert row["result"] == row["result_preview"] == "onetwo"
+    else:
+        assert row["error"] == "broken answer"
+
+
+@pytest.mark.asyncio
+async def test_an_item_never_keeps_the_words_of_a_database(finished_item, monkeypatch):
+    finalize, failures = finished_item.repo.finalize_item, [OperationalError("UPDATE private_table", {"prompt": "private words"}, RuntimeError("private host"))]
+
+    async def refused_once(*args, **kwargs):
+        if failures:
+            raise failures.pop()
+        return await finalize(*args, **kwargs)
+
+    monkeypatch.setattr(finished_item.repo, "finalize_item", refused_once)
+
+    row, _again = await finished_item.settle(status=finished_item.status.COMPLETED, result="done")
+
+    assert row["error"] == "The database could not complete this."
 
 
 @pytest.mark.asyncio

@@ -592,6 +592,7 @@ class RunStore(abc.ABC):
         error: str,
         stop_reason: str | None = None,
         target: CancelTarget | None = None,
+        status: str = "error",
     ) -> bool:
         """Atomically mark an expired-lease active run as ``error``.
 
@@ -601,6 +602,7 @@ class RunStore(abc.ABC):
         and a concurrent heartbeat renewal by the owning worker. When
         provided, *stop_reason* is persisted in the same atomic update.
         Cancellation-triggered claims must also match any supplied target.
+        *status* is another one only where a worker ends its own stopped run.
 
         Returns ``False`` when:
           - the run is no longer ``pending`` / ``running``,

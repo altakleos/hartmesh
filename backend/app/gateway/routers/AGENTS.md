@@ -2,6 +2,9 @@
 
 `Depends(storable_text("title", ...))` names free-text fields to drop NUL from, never
 IDs; half a surrogate is 422 anywhere. Read older rows via `without_nul`.
+`NamesNothing` answers a NUL in any address before a route. Elsewhere in a body
+`unstorable_handler` does; a route's broad `except` re-raises when `is_unstorable(exc)`.
+`_start_run` refuses both in what a run's body names (`refuse_unstorable`).
 
 Scan admitted directories. Virtual groups need a visible file. Report truncation.
 Shared loads proof and attribution under its read lock. A selected personal

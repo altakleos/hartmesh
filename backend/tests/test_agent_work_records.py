@@ -332,7 +332,7 @@ async def test_work_migration_rebuild_and_used_downgrade_guard(work):
         before = columns()
         before_indexes = indexes()
         operation_indexes = importlib.import_module("deerflow.persistence.migrations.versions.0053_work_operation_indexes")
-        who_reads_it = importlib.import_module("deerflow.persistence.migrations.versions.0088_tasks_of_synths")
+        who_reads_it = importlib.import_module("deerflow.persistence.migrations.versions.0089_tasks_of_synths")
         with Operations.context(MigrationContext.configure(connection)):
             who_reads_it.downgrade()
             operation_indexes.downgrade()

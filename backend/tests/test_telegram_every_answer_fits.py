@@ -1,5 +1,6 @@
 """An answer's shape cannot stop it arriving: it is rendered once and then cut, and a table always draws."""
 
+import json
 from dataclasses import replace
 from unittest.mock import AsyncMock
 
@@ -212,6 +213,44 @@ async def test_a_saved_part_that_no_longer_validates_is_gone_and_not_retried_for
     read = AsyncMock(return_value=output) if gone else AsyncMock(side_effect=OSError("blip"))
     with pytest.raises(raised):
         await ModelSource(read_output=read).read_part(SendingPart(e.link, item, item.parts[0], "process", "c" * 32, e.link.token_revision))
+
+
+@pytest.mark.asyncio
+async def test_an_unsent_answer_that_no_longer_matches_its_proof_ends_with_a_word_to_the_person(db, monkeypatch, tmp_path):
+    """The upgrade takes a NUL out of what an answer kept, and not out of the hash made with it."""
+    s = await stack(db, monkeypatch, tmp_path)
+    e = s.e
+    try:
+        assert await send(s, 11021, "First") is True
+        turn = only_turn(s)
+        await until(lambda: turn.run_id is not None)
+        s.gateway.finish(turn.record.publication_id, output=output_projection(turn.record, text="No\x00ted now."))
+        await until(lambda: not s.turns._turns)
+        async with s.db.sessions.begin() as session:
+            for row in await session.scalars(select(TelegramOutboxRow)):
+                if row.dedupe_key.startswith("reply:"):
+                    row.payload = json.loads(json.dumps(row.payload).replace("\\u0000", ""))
+                    answer = row.id
+                else:
+                    row.state, row.closed_at = "sent", e.clock.now()
+
+        async def deliver(**kwargs):
+            return await e.channel.send_part(**{key: value for key, value in kwargs.items() if key != "link_id"})
+
+        sender = OutboxSender(s.services.outbox, run_id="test-sender", deliver_part=deliver, eligibility=e.live.authority.delivery, jitter=lambda: 0)
+        e.request.enqueue("sendMessage", result={"message_id": 900, "date": 1_893_456_000, "chat": {"id": e.link.chat_id, "type": "private"}, "text": "x"})
+        for _ in range(2):
+            await sender.tick()
+            await sender.drain()
+        async with s.db.sessions() as session:
+            row = await session.get(TelegramOutboxRow, answer)
+            assert (row.state, row.skip_reason) == ("skipped", "source-gone")
+        sent = [call.parameters["text"] for call in e.request.calls if call.endpoint == "sendMessage"]
+        assert sent == ["A message could not be shown here, and it cannot be sent again. If its conversation still exists, it is on the web."]
+        assert (await mark(s, 11021)).route_complete
+        await sender.stop()
+    finally:
+        await s.close()
 
 
 def test_the_live_preview_of_a_growing_table_does_not_step_back():

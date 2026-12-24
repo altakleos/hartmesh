@@ -13,6 +13,7 @@ from deerflow.mcp.service_credentials import tell_operator
 from deerflow.persistence.service_connections.sql import ServiceConnectionRepository
 from deerflow.tools.builtins.suggest_connection_tool import suggestion_source
 from deerflow.utils.file_io import await_drained
+from deerflow.utils.task_end import end_tasks
 
 logger = logging.getLogger("app.connections")
 FORGET_SECONDS = 60
@@ -46,7 +47,7 @@ async def _forget_accounts(service):
 def watch_sign_in_service(service):
     """Begin to ask the sign-in service, once the tables are there. Nobody waits for it, and the lifetime ends it."""
     if service.store.sessions is not None and service.provider_apps():
-        service.tasks.append(asyncio.create_task(service_status.poll(service)))
+        service.tasks.append(asyncio.create_task(service_status.poll(service), name="sign-in-service-status"))
 
 
 @asynccontextmanager
@@ -56,14 +57,12 @@ async def connection_service_lifetime(app, config):
     previous_catalogue = set_current_service_catalog(service.catalog)
     app.state.connection_service = service
     if service.store.sessions is not None:
-        service.tasks.append(asyncio.create_task(_forget_accounts(service)))
+        service.tasks.append(asyncio.create_task(_forget_accounts(service), name="refused-account-names"))
     try:
         with suggestion_source(service.suggestible_entries):
             yield service
     finally:
-        for task in service.tasks:
-            task.cancel()
-        await asyncio.gather(*service.tasks, return_exceptions=True)
+        await end_tasks(service.tasks)
         service.tasks.clear()
         app.state.connection_service = None
         set_connection_store(previous)

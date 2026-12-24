@@ -62,6 +62,14 @@ async def test_the_default_model_answers(capture_environment, monkeypatch, tmp_p
     assert facts.sent == [("sendMessage", "Four.")]
 
 
+@pytest.mark.asyncio
+async def test_a_nul_on_either_side_leaves_the_chat_open(capture_environment, monkeypatch, tmp_path):
+    replies = [responses_stream(text_value="Fo\x00ur."), responses_stream(text_value="Five.", identity="resp_2")]
+    facts = await turn(capture_environment, monkeypatch, tmp_path, keys=OPENAI, replies=replies, auxiliary=gpt6_auxiliary(), prompts=("What is two\x00 plus two?", "And plus one?"))
+    assert facts.sent == [("sendMessage", "Four."), ("sendMessage", "Five.")]
+    assert "What is two plus two?" in str(json.loads(facts.lead_bodies[0]))
+
+
 # Each bundled file whose model was replaced, alone: its first row is the
 # default, and a turn is answered by it. The stand-in speaks each company's wire.
 ALONE = [

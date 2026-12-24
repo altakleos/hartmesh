@@ -14,6 +14,7 @@ from deerflow_extension_api import (
     ExtensionPrincipal,
 )
 from fastapi import FastAPI, Request, Response
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.gateway.auth_disabled import AUTH_SOURCE_INTERNAL, AUTH_SOURCE_PAT, warn_if_auth_disabled_enabled
@@ -99,6 +100,7 @@ from deerflow.sandbox.sandbox_provider import get_sandbox_provider, hold_sandbox
 from deerflow.tracing.monocle import setup_monocle_tracing_if_enabled
 from deerflow.uploads.manager import cleanup_stale_upload_staging_files
 from deerflow.utils.file_io import await_drained
+from deerflow.utils.task_end import end_tasks
 
 AppConfig = deerflow_app_config.AppConfig
 get_app_config = deerflow_app_config.get_app_config
@@ -996,7 +998,7 @@ async def _gateway_lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     from app.gateway.mcp_oauth_tokens import mcp_oauth_token_persistence
     from app.gateway.personal_mcp_access import personal_mcp_authority
     from app.gateway.pool_runtime import managed_pool_runtime
-    from app.gateway.run_input_cleanup import queued_upload_cleanup_lifetime
+    from app.gateway.run_input_cleanup import begin_queued_upload_cleanup
     from app.gateway.storage_spaces import storage_spaces_lifecycle
 
     async with (
@@ -1265,17 +1267,21 @@ async def _gateway_lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
             if app.state.account_work is not None:
                 await app.state.account_work.start()
 
+            from app.gateway.routers import company_model_keys
+
+            upload_cleanup = begin_queued_upload_cleanup(app)
             try:
-                async with queued_upload_cleanup_lifetime(app):
+                try:
                     yield
+                finally:
+                    # All in one call, as its time limit is part of the stop grace period. What a
+                    # company key's tests have not saved by now is not saved.
+                    await end_tasks([upload_cleanup, app.state.left_sessions_task, *company_model_keys.running(), *connection_service.tasks])
+                    connection_service.tasks.clear()
             finally:
-                # First: it reaches the stores and services that stop after it.
+                # Next: it reaches the stores and services that stop after it.
                 if app.state.account_work is not None:
                     await app.state.account_work.stop()
-                # Before the database closes: a company key's tests not yet saved are not saved.
-                from app.gateway.routers import company_model_keys
-
-                await company_model_keys.stop()
                 if app.state.account_export is not None:
                     await app.state.account_export.close()
 
@@ -1307,10 +1313,6 @@ async def _gateway_lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         set_mcp_task_config_snapshot(None)
 
         await _shutdown_subagent_batch_service(app)
-
-        if (left_sessions := getattr(app.state, "left_sessions_task", None)) is not None:
-            left_sessions.cancel()
-            await asyncio.gather(left_sessions, return_exceptions=True)
 
         # Browser sessions have their own bounded teardown. MCP sessions close
         # after the runtime drains runs, since those runs may still call tools.
@@ -1493,13 +1495,18 @@ This gateway provides runtime endpoints for agent runs plus custom endpoints for
     )
 
     # Auth: reject unauthenticated requests to non-public paths (fail-closed safety net)
+    from sqlalchemy.exc import DBAPIError
+
     from app.gateway.refusals import SynthUnavailable, off_handler, refusal_handler, unavailable_handler
+    from app.gateway.storable_text import NamesNothing, invalid_handler, unstorable_handler
     from deerflow.agent_instances.contract import Refusal
     from deerflow.persistence.user.access import AccountIsOff
 
     app.add_exception_handler(Refusal, refusal_handler)
     app.add_exception_handler(SynthUnavailable, unavailable_handler)
     app.add_exception_handler(AccountIsOff, off_handler)
+    app.add_exception_handler(DBAPIError, unstorable_handler)
+    app.add_exception_handler(RequestValidationError, invalid_handler)
 
     @app.middleware("http")
     async def bind_customer_policy(request: Request, call_next):
@@ -1587,6 +1594,8 @@ This gateway provides runtime endpoints for agent runs plus custom endpoints for
     from app.gateway.routers import ai_models, company_model_keys, model_states
 
     app.add_middleware(company_model_keys.PrivateResponses)
+    # Outside of everything that asks a database, so strangers get its answer too.
+    app.add_middleware(NamesNothing)
     app.include_router(company_model_keys.router)
     app.include_router(model_states.router)
     app.include_router(ai_models.router)

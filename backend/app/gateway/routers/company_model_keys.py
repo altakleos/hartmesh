@@ -288,7 +288,7 @@ def _lines(work):
     *work* gets the function each model's line goes to and returns the last
     line. The job outlives the HTTP connection so a disconnect cannot
     interrupt testing or saving. Gateway shutdown
-    cancels it (``stop``), and nothing is saved.
+    cancels it (``running``), and nothing is saved.
     """
     queue = asyncio.Queue()
     job = asyncio.create_task(_finish(work, queue.put_nowait))
@@ -328,12 +328,9 @@ async def _stored(answer, store):
     return {**answer, "code": code, "message": ERRORS[code]}
 
 
-async def stop():
-    """Cancel the tests and saves under way, as the Gateway stops: what has not been saved is not."""
-    running = list(_RUNNING)
-    for job in running:
-        job.cancel()
-    await asyncio.gather(*running, return_exceptions=True)
+def running():
+    """The tests and saves under way, for the Gateway to cancel as it stops: what has not been saved is not."""
+    return tuple(_RUNNING)
 
 
 @router.get("")

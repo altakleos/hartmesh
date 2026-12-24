@@ -23,6 +23,7 @@ from app.gateway.routers import company_model_keys as api
 from deerflow.config.model_provider_catalog import Provider, load_providers
 from deerflow.persistence.company_models import CompanyModelKey
 from deerflow.persistence.engine import get_session_factory
+from deerflow.utils.task_end import end_tasks
 
 # The fixtures of the company keys' route tests.
 gateway = provider_routes.gateway
@@ -521,7 +522,7 @@ async def test_shutdown_discards_unfinished_batch(gateway, admin, monkeypatch):
 
     def stop_after_two(got):
         if len(got) >= 2 and not stopped:
-            stopped.append(asyncio.ensure_future(api.stop()))
+            stopped.append(asyncio.ensure_future(end_tasks(api.running())))
         return False
 
     await _call(gateway, admin, ROOT, dict(ADD, models=names), until=stop_after_two)

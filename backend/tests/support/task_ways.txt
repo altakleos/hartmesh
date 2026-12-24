@@ -140,7 +140,7 @@ app/gateway/routers/features.py: _scheduled_tasks_feature
 app/gateway/search_corpus.py: available_message_search_provider
 app/gateway/left_sessions.py: end_left_sessions
 app/gateway/resident_runtime.py: ResidentRuntime._close_for_file_settlement ResidentRuntime._close_incomplete_resident ResidentRuntime._inventory_runs ResidentRuntime._reconcile_rows ResidentRuntime.drain_workers ResidentRuntime.inventory_runs ResidentRuntime.recover_originals ResidentRuntime.seal ResidentRuntime.settle_pending install_resident_runtime
-app/gateway/run_input_cleanup.py: queued_upload_cleanup_lifetime
+app/gateway/run_input_cleanup.py: begin_queued_upload_cleanup
 app/gateway/run_inputs.py: _queued_child_succeeded _recover_unpublished_input _recover_unstarted_input dispatch_one_input dispatch_queued_inputs
 app/gateway/search_storage.py: can_list_sql shared_journal
 app/gateway/storage_spaces.py: initialize_storage_spaces

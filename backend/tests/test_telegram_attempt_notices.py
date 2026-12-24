@@ -202,7 +202,7 @@ async def test_step_limit_notice_names_no_button_it_does_not_carry(work_delivery
     assert not e.dispatch_errors, e.dispatch_errors
     call = [call for call in e.channel.bot.request.calls if call.endpoint == "sendMessage"][0]
     buttons = [button for row in call.parameters["reply_markup"]["inline_keyboard"] for button in row]
-    assert not {"Resume", "恢复执行"} & {button["text"] for button in buttons}
+    assert not {"Resume", "继续"} & {button["text"] for button in buttons}
     end = {"en-US": "What it did so far is in its files.", "zh-CN": "已完成的内容保留在它的文件中。"}[locale]
     assert call.parameters["text"].replace("&#x27;", "'").endswith(end), call.parameters["text"]
 
@@ -218,8 +218,8 @@ def test_a_step_limit_notice_stored_before_the_sentence_keeps_its_wording(locale
 @pytest.mark.parametrize(
     "manager,sentence",
     [
-        (True, "Hazel 尚未完成就停止了：它已用完一项工作允许的步骤数。已完成的内容保留在它的文件中。点击“恢复执行”以继续，或编辑任务以减少工作内容。"),
-        (False, "Hazel 尚未完成就停止了：它已用完一项工作允许的步骤数。已完成的内容保留在它的文件中。点击“恢复执行”以继续。"),
+        (True, "Hazel 尚未完成就停止了：它已用完一项工作允许的步骤数。已完成的内容保留在它的文件中。点击“继续”继续，或编辑任务以减少工作内容。"),
+        (False, "Hazel 尚未完成就停止了：它已用完一项工作允许的步骤数。已完成的内容保留在它的文件中。点击“继续”继续。"),
     ],
 )
 def test_step_limit_notice_in_chinese(manager, sentence):

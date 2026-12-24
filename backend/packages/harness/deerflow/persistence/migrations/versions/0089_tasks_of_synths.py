@@ -16,8 +16,8 @@ from alembic import op
 
 from deerflow.persistence.migrations._helpers import safe_add_column
 
-revision = "0088_tasks_of_synths"
-down_revision = "0087_administrator_sources"
+revision = "0089_tasks_of_synths"
+down_revision = "0088_stored_nul"
 branch_labels = None
 depends_on = None
 

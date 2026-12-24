@@ -36,6 +36,7 @@ import json
 import os
 import time
 import uuid
+from datetime import UTC, datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -45,6 +46,8 @@ import pytest
 if os.environ.get("GITHUB_ACTIONS") != "true" or os.environ.get("HARTMESH_VERIFY_UPGRADE_REHEARSAL") != "1":
     pytest.skip("requires the hosted upgrade rehearsal", allow_module_level=True)
 
+from _compose_administrators_fixture import compare_return as compare_administrators_return
+from _compose_administrators_fixture import compare_upgrade as compare_administrators_upgrade
 from _compose_connection_fixture import compare_candidate_write, compare_restore, compare_upgrade
 from _compose_gateway_restart import start_gateway, stop_gateway
 from _compose_search_key_fixture import compare_return as compare_search_key_return
@@ -101,6 +104,7 @@ from _compose_upgrade_rehearsal import (
     release_product,
     removed_keys_warning,
     scenario_env,
+    schedule_problems,
     stored_agents,
     surplus_line,
     telegram_thread_sql,
@@ -371,6 +375,12 @@ def search_key_fixture(r, bundle, action):
     program = Path(__file__).with_name("_compose_search_key_fixture.py").read_text(encoding="utf-8")
     output = bundle.gateway("python", "-c", program, action, r.user_ids["admin"], required("HARTMESH_BUNDLE_ADMIN_EMAIL"))
     return json.loads(output.splitlines()[-1])
+
+
+def administrators_fixture(bundle, action):
+    """The same for who has the administrator role."""
+    program = Path(__file__).with_name("_compose_administrators_fixture.py").read_text(encoding="utf-8")
+    return json.loads(bundle.gateway("python", "-c", program, action).splitlines()[-1])
 
 
 CANDIDATE_PRODUCT = Path("/srv/hartmesh/operator/product")
@@ -751,7 +761,8 @@ def seed_no_agents(r, phase):
 
 
 def schedule(person, title):
-    body = {"title": title, "prompt": "Say hello", "schedule_type": "cron", "schedule_spec": {"cron": "0 9 1 1 *"}, "timezone": "UTC"}
+    # The scripted model answers this prompt in one step; one it does not know fails the run.
+    body = {"title": title, "prompt": "acceptance:timing", "schedule_type": "cron", "schedule_spec": {"cron": "0 9 1 1 *"}, "timezone": "UTC"}
     return person.request("POST", "/api/scheduled-tasks", json=body).json()["id"]
 
 
@@ -759,8 +770,12 @@ def read_with_token(bundle, token, thread):
     return httpx.get(f"{bundle.url}/api/threads/{thread}", headers={"Authorization": f"Bearer {token}"}, trust_env=False, timeout=60).status_code
 
 
+def conversations_of(account):
+    return f"SELECT count(*) FROM threads_meta WHERE user_id = {literal(account['id'])}"
+
+
 def seed_accounts(r, phase):
-    """An account turned off, one whose seat was released, an access token and a schedule left "running", as the older release leaves them."""
+    """An account turned off, one whose seat was released and an access token, as the older release leaves them."""
     bundle, member = r.older, r.person("member")
     left = {}
     for label in ("leaver", "departed"):
@@ -773,6 +788,11 @@ def seed_accounts(r, phase):
         assert code == 0 and document["verdict"] == "disabled", document
     code, document = bundle.accounts("release-seat", account_id=left["departed"]["id"])
     assert code == 0 and document["released"] == left["departed"]["id"], document
+    # A release that remembers what an account leaves to do deletes the conversations itself; an earlier one keeps them.
+    deletes = bundle.psql("SELECT count(*) FROM information_schema.tables WHERE table_name = 'account_work'") != "0"
+    left["departed"]["conversations_kept"] = "0" if deletes else "1"
+    if deletes:
+        eventually(lambda: bundle.psql(conversations_of(left["departed"])) == "0", timeout=180, interval=3)
     # The released person's Space is emptied by a later pass, which the saved pending operations must not catch.
     eventually(lambda: not pending_operations(bundle), timeout=300, interval=5)
 
@@ -781,14 +801,8 @@ def seed_accounts(r, phase):
     # Assigned first: a failed assertion would write the arguments, and so the token, into the log and the evidence.
     status = read_with_token(bundle, token, thread)
     assert status == 200
-    # What a manual start that failed left of a due run: running, without the lease by which it would be found again.
-    stuck = schedule(member, "Rehearsal stuck")
-    changed = bundle.psql(
-        f"WITH stuck AS (UPDATE scheduled_tasks SET status = 'running', next_run_at = now() - interval '1 hour', lease_owner = NULL, lease_expires_at = NULL WHERE id = {literal(stuck)} RETURNING id) SELECT count(*) FROM stuck"
-    )
-    assert changed == "1", changed
-    r.saved["accounts"] = {**left, "token": token, "token_thread": thread, "stuck": stuck}
-    phase["accounts"] = {**left, "stuck": stuck}
+    r.saved["accounts"] = {**left, "token": token, "token_thread": thread}
+    phase["accounts"] = left
 
 
 SEEDS = {"agents": seed_old_agents, "synths": seed_synths, "no-agents": seed_no_agents}
@@ -1044,6 +1058,31 @@ def settle(bundle, space, operation):
     return [document["verdict"], discarded["verdict"]]
 
 
+def left_unfinished(r):
+    """Leave in the candidate's database, while its Gateway is stopped, what earlier releases left unfinished; once.
+
+    The older release may finish such things itself, so left there they would not show what the candidate does.
+    """
+    if "unfinished" in r.saved:
+        return r.saved["unfinished"]
+    bundle, member, departed = r.candidate, r.person("member"), r.saved["accounts"]["departed"]
+    found = bundle.psql(conversations_of(departed))
+    stuck, thread = schedule(member, "Rehearsal stuck"), member.thread()
+    stop_gateway(bundle)
+    try:
+        # What a manual start that failed left of a due run: running, without the lease by which it would be found again.
+        due = f"UPDATE scheduled_tasks SET status = 'running', next_run_at = now() - interval '1 hour', lease_owner = NULL, lease_expires_at = NULL WHERE id = {literal(stuck)} RETURNING id"
+        # What releasing a seat kept: a conversation whose person has no account any more.
+        kept = f"UPDATE threads_meta SET user_id = {literal(departed['id'])} WHERE thread_id = {literal(thread)} RETURNING thread_id"
+        changed = bundle.psql(f"WITH due AS ({due}), kept AS ({kept}) SELECT (SELECT count(*) FROM due) || ':' || (SELECT count(*) FROM kept)")
+        assert changed == "1:1", changed
+    finally:
+        start_gateway(bundle, r.person("admin"))
+    agents_ready(r)
+    r.saved["unfinished"] = {"stuck": stuck, "thread": thread, "found": found}
+    return r.saved["unfinished"]
+
+
 def check_accounts(r):
     """What the older release did to accounts is known, can be undone where it could, and is finished where it was not."""
     saved, bundle, admin = r.saved["accounts"], r.candidate, r.person("admin")
@@ -1069,24 +1108,72 @@ def check_accounts(r):
 
     code, document = bundle.accounts("enable", account_id=departed["id"])
     assert code == 1 and document["error"] == "released", document
-    kept = f"SELECT count(*) FROM threads_meta WHERE user_id = {literal(departed['id'])}"
+    kept, found = conversations_of(departed), left_unfinished(r)["found"]
+    assert found == departed["conversations_kept"], f"the upgraded database has {found} conversations of the released account, not {departed['conversations_kept']}"
     before = bundle.psql(kept)
-    assert before == "1", f"the older release kept {before} conversations of the released account, not the one planted"
+    assert before == str(int(found) + 1), f"{before} conversations of the released account, with the one left there"
     # Repeated for an account an earlier release let go, the command deletes what was kept then.
     code, document = bundle.accounts("release-seat", account_id=departed["id"])
     assert code == 0 and document["released"] == departed["id"], document
     eventually(lambda: bundle.psql(kept) == "0", timeout=180, interval=3)
-    return {"conversations_kept_by_the_older_release": before}
+    return {"conversations_kept_by_the_older_release": found, "conversations_deleted_here": before}
+
+
+def check_administrators_made_here(r):
+    """Give and end the role on the page, give it with the command, and see the migration refuse to forget that."""
+    admin, member, bundle = r.person("admin"), r.person("member"), r.candidate
+    people = "/api/v1/people"
+
+    def ask(what):
+        body = {"act_id": str(uuid.uuid4()), "own_password": required("HARTMESH_BUNDLE_ADMIN_PASSWORD")}
+        return admin.request("POST", f"{people}/{r.user_ids['member']}/{what}", json=body).json()["person"]["administrator"]
+
+    def said(label):
+        listed = admin.request("GET", people).json()["people"]
+        return next(person["administrator"] for person in listed if person["id"] == r.user_ids[label])
+
+    def member_is(role):
+        assert member.request("GET", "/api/v1/auth/me").json()["system_role"] == role
+        member.request("GET", people, expected=200 if role == "admin" else 403)
+
+    first = said("admin")
+    assert first["set_by"] == "start" and first["by"] is None and said("member") is None, first
+    member_is("user")
+    made = ask("make-administrator")
+    assert made["set_by"] == "here" and made["by"]["kind"] == "you" and made["at"], made
+    member_is("admin")
+    assert ask("no-longer-administrator") is None
+    member_is("user")
+    free = administrators_fixture(bundle, "try-removal")["refusal"]
+    assert free is None, free
+
+    code, document = bundle.accounts("make-administrator", PERSON_EMAILS["member"])
+    assert code == 0 and document["verdict"] == "made", document
+    by_operator = said("member")
+    assert by_operator["set_by"] == "here" and by_operator["by"]["kind"] == "provider", by_operator
+    member_is("admin")
+    refusal = administrators_fixture(bundle, "try-removal")["refusal"]
+    assert refusal is not None, "a decision made here would be forgotten without a word"
+    assert ask("no-longer-administrator") is None
+    member_is("user")
+    return {"since_the_start": first, "on_the_page": made, "by_the_operator": by_operator, "refused_removal": refusal}
 
 
 def check_stuck_schedule(r):
-    """Running without a lease, it was never due again on the older release; the candidate runs it and sets its next date."""
+    """Running without a lease, it runs once, to its end, and gets its next date; nothing runs it again."""
+    url = f"/api/scheduled-tasks/{left_unfinished(r)['stuck']}"
 
-    def ran():
-        task = r.person("member").request("GET", f"/api/scheduled-tasks/{r.saved['accounts']['stuck']}").json()
-        return task if task["status"] == "enabled" and task["run_count"] == 1 else None
+    def look():
+        member = r.person("member")
+        return member.request("GET", url).json(), member.request("GET", url + "/runs").json()
 
-    return {"last_run_id": eventually(ran, timeout=300, interval=5)["last_run_id"]}
+    eventually(lambda: any(run["finished_at"] for run in look()[1]), timeout=300, interval=5)
+    # The scheduler looks for due schedules every few seconds; a second run would have begun by then.
+    time.sleep(30)
+    task, runs = look()
+    problems = schedule_problems(task, runs, datetime.now(UTC))
+    assert not problems, problems
+    return {"run_id": runs[0]["run_id"], "next_run_at": task["next_run_at"]}
 
 
 def finish_waiting_moves(r):
@@ -1291,6 +1378,7 @@ def test_phase_1_install_the_older_release_and_create_its_data(rehearsal):
         if r.data == "synths":
             seed_accounts(r, phase)
     r.saved["search_key"] = phase["search_key"] = search_key_fixture(r, r.older, "seed")
+    r.saved["administrators"] = phase["administrators"] = administrators_fixture(r.older, "inspect")
 
     def older_is_what_its_bundle_says():
         assert columns == {"agents": "custody", "synths": "sharing"}[r.pair.older], f"the older database has the agent columns {columns!r}"
@@ -1372,6 +1460,7 @@ def test_phase_3_existing_data_works_on_the_candidate(rehearsal):
     r.write("homes-after-upgrade.json", current)
     r.checks.run("database-head-log-line", lambda: check_database_head_log_line(r, logs))
     r.checks.run("search-key-through-upgrade", lambda: compare_search_key_upgrade(r.saved["search_key"], search_key_fixture(r, r.candidate, "inspect")))
+    r.checks.run("administrators-through-upgrade", lambda: compare_administrators_upgrade(r.saved["administrators"], administrators_fixture(r.candidate, "inspect")))
     # Before any new run: a new run rewrites the files these checks look at.
     r.checks.run("existing-data-unchanged", lambda: _existing_data_unchanged(r, current))
     if r.upgrades_agents:
@@ -1406,10 +1495,14 @@ def test_phase_3_existing_data_works_on_the_candidate(rehearsal):
 
     r.checks.run("new-runs-work", runs_work)
     if r.data == "synths":
-        r.checks.run("stuck-schedule-runs-again", lambda: check_stuck_schedule(r))
         r.checks.run("accounts-through-upgrade", lambda: check_accounts(r))
+    r.checks.run("administrators-made-here", lambda: check_administrators_made_here(r))
+    if r.data == "synths":
+        # Last, so that a second run had the time of the checks before it to begin.
+        r.checks.run("stuck-schedule-runs-again", lambda: check_stuck_schedule(r))
     if r.way_back == "bundle":
         # Saved for the way back only: a restored disk is compared with phase 1 instead.
+        r.saved["administrators"] = administrators_fixture(r.candidate, "inspect")
         close_workspaces(r, r.candidate)
         os.sync()
         r.saved["phase_3"] = observe(r, homes=False)
@@ -1451,6 +1544,7 @@ def test_phase_4_the_way_back_restores_the_older_release(rehearsal):
     phase["images"] = running_images(older)
     phase["fstab"] = fstab()
     r.checks.run("search-key-after-the-way-back", lambda: compare_search_key_return(r.saved["search_key"], search_key_fixture(r, older, "inspect")))
+    r.checks.run("administrators-after-the-way-back", lambda: compare_administrators_return(r.saved["administrators"], administrators_fixture(older, "inspect")))
     # Use the older release again where nothing was left paused.
     agents_ready(r)
     phase["runs"] = {}

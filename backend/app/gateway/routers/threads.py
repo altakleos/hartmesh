@@ -62,7 +62,7 @@ from app.gateway.services import (
     reserve_checkpoint_write,
     strip_server_owned_state_metadata,
 )
-from app.gateway.storable_text import storable_text
+from app.gateway.storable_text import holds_unstorable, is_unstorable, refuse_unstorable, storable_text
 from app.gateway.utils import sanitize_log_param
 from deerflow.agent_instances.contract import AgentDenied
 from deerflow.agents.human_input import extract_unanswered_human_input_request
@@ -604,6 +604,8 @@ class ThreadStateUpdateRequest(BaseModel):
         # cannot compile as a 422 instead of an unhandled 500. An empty value
         # keeps falling back to the default node in the route.
         if value:
+            if holds_unstorable(value):
+                raise ValueError("The node name holds a character that cannot be stored")
             validate_state_mutation_node(value)
         return value
 
@@ -1280,7 +1282,9 @@ async def _get_or_create_thread_record(
         # A duplicate-key error with no surviving row is a real failure.
         logger.exception("Failed to write thread_meta for %s", sanitize_log_param(thread_id))
         raise HTTPException(status_code=500, detail="Failed to create thread")
-    except Exception:
+    except Exception as exc:
+        if is_unstorable(exc):
+            raise
         # Any non-race failure must surface, not be silently swallowed as a 200.
         logger.exception("Failed to write thread_meta for %s", sanitize_log_param(thread_id))
         raise HTTPException(status_code=500, detail="Failed to create thread")
@@ -1677,7 +1681,7 @@ async def _materialize_branch_rows(
     )
 
 
-@router.post("/search", response_model=list[ThreadResponse])
+@router.post("/search", response_model=list[ThreadResponse], dependencies=[Depends(storable_text("query"))])
 @require_permission("threads", "read")
 async def search_threads(body: ThreadSearchRequest, request: Request) -> list[ThreadResponse]:
     """Search and list threads.
@@ -2256,7 +2260,7 @@ async def get_thread_state(thread_id: ThreadId, request: Request) -> ThreadState
     )
 
 
-@router.post("/{thread_id}/state", response_model=ThreadStateResponse)
+@router.post("/{thread_id}/state", response_model=ThreadStateResponse, dependencies=[Depends(storable_text("values"))])
 @require_permission("threads", "write", owner_check=True, require_existing=True)
 async def update_thread_state(thread_id: ThreadId, body: ThreadStateUpdateRequest, request: Request) -> ThreadStateResponse:
     """Replace selected state fields of an ordinary thread through its graph."""
@@ -2289,6 +2293,7 @@ async def _write_thread_state(thread_id: str, body: ThreadStateUpdateRequest, re
     if checkpoint_id is not None or checkpoint_ns:
         if checkpoint_id is not None and not checkpoint_id:
             raise HTTPException(status_code=404, detail="Checkpoint not found")
+        refuse_unstorable([checkpoint_id, checkpoint_ns])
         selected_config = {
             "configurable": {
                 "thread_id": thread_id,

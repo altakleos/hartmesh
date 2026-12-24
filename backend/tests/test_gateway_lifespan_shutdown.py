@@ -927,6 +927,47 @@ def test_lifespan_lets_an_app_leave_its_workspaces_only_once_the_key_is_there():
     asyncio.run(scenario())
 
 
+@pytest.mark.asyncio
+async def test_all_long_running_tasks_that_do_not_end_take_one_time_limit_together(caplog):
+    """The stop grace period covers that limit once, and the Gateway goes on without them."""
+    from app.gateway import run_input_cleanup
+    from app.gateway.app import lifespan
+    from app.gateway.routers import company_model_keys
+    from deerflow.utils.task_end import END_SECONDS
+
+    over = asyncio.Event()
+
+    async def stay(*_args):
+        while not over.is_set():
+            try:
+                await over.wait()
+            except asyncio.CancelledError:
+                pass
+
+    app = FastAPI()
+    app.state.run_store = None
+    startup_config = MagicMock(tenant_bundle=TenantBundleConfig(), ui=UiConfig(), storage_spaces=StorageSpacesConfig(), log_level="INFO")
+    startup_config.memory.enabled = False
+    loop, key_test = asyncio.get_running_loop(), asyncio.create_task(stay(), name="key-test")
+    left_sessions, asking = (asyncio.create_task(stay(), name=name) for name in ("left-sessions", "asks-again-and-again"))
+    with ExitStack() as stack:
+        for patcher in _gateway_lifespan_patches(startup_config):
+            stack.enter_context(patcher)
+        stack.enter_context(patch.object(run_input_cleanup, "cleanup_abandoned_queued_uploads", stay))
+        stack.enter_context(patch.object(company_model_keys, "_RUNNING", {key_test}))
+        async with lifespan(app):
+            app.state.left_sessions_task = left_sessions
+            app.state.connection_service.tasks.append(asking)
+            await asyncio.sleep(0)
+            began = loop.time()
+        took = loop.time() - began
+    named = {name for name in ("queued-upload-cleanup", "key-test", "left-sessions", "asks-again-and-again") if any(record.getMessage().startswith(name + " did not end") for record in caplog.records)}
+    over.set()
+    await asyncio.gather(key_test, left_sessions, asking)
+    assert len(named) == 4
+    assert END_SECONDS - 0.5 <= took < 2 * END_SECONDS
+
+
 def test_lifespan_continues_when_mcp_close_fails():
     """A failing MCP close must not abort the remaining shutdown hooks.
 
