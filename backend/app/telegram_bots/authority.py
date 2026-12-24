@@ -495,7 +495,9 @@ class TelegramAuthority:
                 try:
                     proof = await await_drained(asyncio.to_thread(validate_model))
                 except ValueError:
-                    # A saved reply that does not validate will not validate later. Waiting would keep it, unseen, for ever.
+                    if not uses_model_source(item):
+                        raise  # A Work or command answer is saved before its parts are written, so it may still become valid.
+                    # A model's reply is saved whole. One that does not validate will not later, and waiting would keep it unseen for ever.
                     raise SourceGone from None
                 if proof.kind == "network_denials":
                     from app.telegram_bots.network_notices import notice_eligibility
