@@ -172,7 +172,9 @@ export function FileRecoveryNotice({
         {selected && (
           <DialogContent showCloseButton={!busy}>
             <DialogTitle>{copy.accept}</DialogTitle>
-            <DialogDescription>{copy.confirm(instance.name)}</DialogDescription>
+            <DialogDescription>
+              {copy.confirm(instance.name, selected.place === "other-task")}
+            </DialogDescription>
             <p className="break-words">{describe(selected, copy)}</p>
             <label className="flex items-center gap-2">
               <input

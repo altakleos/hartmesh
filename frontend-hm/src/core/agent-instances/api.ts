@@ -279,6 +279,8 @@ export interface WorkRecord extends Omit<WorkAssignment, "sources"> {
   task?: { id: string; time: string | null };
   /** False while it is its giver's alone; null where the synth is private. */
   open_to_everyone?: boolean | null;
+  /** Why it is in the reader's hands; null where it is not. */
+  mine?: "giver" | "account-off" | "account-deleted" | null;
   id: string;
   instance_id: string;
   creator_id: string;

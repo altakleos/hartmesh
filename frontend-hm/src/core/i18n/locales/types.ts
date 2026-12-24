@@ -426,7 +426,8 @@ export interface Translations {
         remove: (path: string) => string;
         copy: (path: string) => string;
         accept: string;
-        confirm: (name: string) => string;
+        /** `closed`: of a task that the reader cannot open. */
+        confirm: (name: string, closed?: boolean) => string;
         acknowledge: string;
         settled: string;
         unknown: string;

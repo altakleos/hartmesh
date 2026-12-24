@@ -140,6 +140,110 @@ test.each([
   },
 );
 
+const SWITCH = "/api/synth-tasks/count/open-to-everyone";
+const own = (open_to_everyone: boolean): Basis => ({
+  kind: "timed",
+  task: synthTaskDetail({ open_to_everyone, mine: "giver" }),
+});
+const control = () => screen.getByRole("switch");
+const isOn = () => control().getAttribute("aria-checked");
+const paths = () => server.sent.map(({ path }) => path);
+
+test("somebody else's task has no switch", async () => {
+  await edit({
+    kind: "timed",
+    task: synthTaskDetail({ open_to_everyone: true, mine: null }),
+  });
+  expect(screen.queryByRole("switch")).toBeNull();
+});
+
+test("opening it asks first and is done only by saving", async () => {
+  const { given } = await edit(own(false));
+  fireEvent.click(control());
+  expect(
+    screen.getByRole("dialog", { name: "Open to everyone?" }),
+  ).toBeTruthy();
+  press("Cancel");
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(isOn()).toBe("false");
+  fireEvent.click(control());
+  press("Open to everyone");
+  await waitFor(() => expect(isOn()).toBe("true"));
+  expect(
+    screen
+      .getAllByRole("status")
+      .some(({ textContent }) =>
+        textContent?.startsWith("Everyone who can use Nova"),
+      ),
+  ).toBe(true);
+  expect(server.sent).toEqual([]);
+  press("Save");
+  await waitFor(() => expect(given).toHaveBeenCalledTimes(1));
+  expect(server.sent).toEqual([{ path: SWITCH, body: { open: true } }]);
+});
+
+test("turned on again, a task that was open asks nothing and sends nothing", async () => {
+  const { given } = await edit(own(true));
+  fireEvent.click(control());
+  expect(isOn()).toBe("false");
+  fireEvent.click(control());
+  expect(screen.queryByRole("dialog")).toBeNull();
+  press("Save");
+  await waitFor(() => expect(given).toHaveBeenCalledTimes(1));
+  expect(server.sent).toEqual([]);
+});
+
+test("it is closed before its new words are saved", async () => {
+  const { given } = await edit(own(true));
+  type(words(), "Count the boxes.");
+  fireEvent.click(control());
+  press("Save");
+  await waitFor(() => expect(given).toHaveBeenCalledTimes(1));
+  expect(paths()).toEqual([SWITCH, "/api/synth-tasks/count"]);
+});
+
+test("it is not opened when its new words are refused", async () => {
+  server.answers = [json({ detail: "x" }, 404)];
+  await edit(own(false));
+  type(words(), "Count the boxes.");
+  fireEvent.click(control());
+  press("Open to everyone");
+  press("Save");
+  await screen.findByRole("alert");
+  expect(paths()).toEqual(["/api/synth-tasks/count"]);
+});
+
+test("words that were saved are not sent again when only opening it failed", async () => {
+  server.answers = [
+    json({ ...synthTaskDetail(), objective: "Count the boxes." }),
+    json({ detail: "x" }, 409),
+  ];
+  const { given } = await edit(own(false));
+  type(words(), "Count the boxes.");
+  fireEvent.click(control());
+  press("Open to everyone");
+  press("Save");
+  await screen.findByRole("alert");
+  expect(given).not.toHaveBeenCalled();
+  press("Save");
+  await waitFor(() => expect(given).toHaveBeenCalledTimes(1));
+  expect(paths()).toEqual(["/api/synth-tasks/count", SWITCH, SWITCH]);
+});
+
+test("work without a time has the switch, too", async () => {
+  const record = work({ open_to_everyone: true, mine: "giver" });
+  const { given } = await edit({ kind: "work", record });
+  fireEvent.click(control());
+  press("Save");
+  await waitFor(() => expect(given).toHaveBeenCalledTimes(1));
+  expect(server.sent).toEqual([
+    {
+      path: `/api/agent-instances/${record.instance_id}/work/${record.id}/open-to-everyone`,
+      body: { open: false },
+    },
+  ]);
+});
+
 test("without a synth nothing is said about who", async () => {
   server.synths = [];
   await edit({ kind: "own", task: ownTask() });

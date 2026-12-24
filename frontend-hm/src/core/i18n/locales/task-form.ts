@@ -29,7 +29,6 @@ const taskFormEnglish = {
   deadline: (day: string) => `Deadline: ${day}.`,
   seenByYou:
     "Only you see this task and its results. It cannot ask you anything.",
-  open: "Open to everyone",
   onlyYouOpen:
     "Only you can open this task. Questions and the result come to you.",
   everyoneOpens: (name: string) =>
@@ -97,7 +96,6 @@ const taskFormChinese: TaskFormTexts = {
   noDue: "移除截止时间",
   deadline: (day) => `截止时间：${day}。`,
   seenByYou: "只有你能看到此任务及其结果。它无法向你提问。",
-  open: "对所有人开放",
   onlyYouOpen: "只有你能打开此任务。问题和结果都会发给你。",
   everyoneOpens: (name) =>
     `所有能使用 ${name} 的人，无论现在还是以后，都能打开此任务并回答它的问题。结果会发给你。`,

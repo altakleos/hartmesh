@@ -449,8 +449,8 @@ export function createEnUS(product: string): Translations {
           remove: (path) => `Unfinished: deleting ${path}`,
           copy: (path) => `Unfinished: copying a file to ${path}`,
           accept: "Accept the files as they are",
-          confirm: (name) =>
-            `${product} cannot confirm whether this change happened. Accepting stops what ${name} is doing now and keeps the files as they are. A running program stops and may leave a file unfinished. A reply already in progress may still arrive. For a task, check its status before continuing.`,
+          confirm: (name, closed) =>
+            `${product} cannot confirm whether this change happened. Accepting stops what ${name} is doing now and keeps the files as they are. A running program stops and may leave a file unfinished. A reply already in progress may still arrive.${closed ? "" : " For a task, check its status before continuing."}`,
           acknowledge: "I understand that the file change may be unfinished.",
           settled:
             "The service settled this file change. Check the files before continuing.",

@@ -426,8 +426,8 @@ export function createZhCN(product: string): Translations {
           remove: (path) => `尚未完成：删除 ${path}`,
           copy: (path) => `尚未完成：将文件复制到 ${path}`,
           accept: "接受文件现状",
-          confirm: (name) =>
-            `${product} 无法确认这项变更是否已完成。接受后会停止 ${name} 当前的工作，文件将保持现状。正在运行的程序会停止，文件可能不完整。已经开始的回复仍可能送达。如果涉及任务，请先检查任务状态，再继续。`,
+          confirm: (name, closed) =>
+            `${product} 无法确认这项变更是否已完成。接受后会停止 ${name} 当前的工作，文件将保持现状。正在运行的程序会停止，文件可能不完整。已经开始的回复仍可能送达。${closed ? "" : "如果涉及任务，请先检查任务状态，再继续。"}`,
           acknowledge: "我了解这项文件变更可能尚未完成。",
           settled: "服务已处理这项文件变更。请先检查文件，再继续。",
           unknown: "无法确认这项变更的结果。",

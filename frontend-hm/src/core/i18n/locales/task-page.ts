@@ -4,7 +4,21 @@ import type { Locale } from "../locale";
 type Told = [string, string?];
 
 const taskPageEnglish = {
-  shared: "Shared",
+  /** Who can open it, beneath its name. */
+  opens: { onlyYou: "Only you", everyone: "Open to everyone" },
+  open: {
+    switch: "Open to everyone",
+    onlyYou: "Only you can open this task.",
+    everyone: (name: string) =>
+      `Everyone who can use ${name}, now or later, can open this task and answer its questions.`,
+    title: "Open to everyone?",
+    meaning: (name: string) =>
+      `Everyone who can use ${name}, now or later, can then open this whole task, with its results and files, and is asked its questions.`,
+    names: (names: string) => `Today that is ${names}.`,
+    people: (count: number) =>
+      `Today that is ${count} ${count === 1 ? "person" : "people"}.`,
+    nobody: "Today nobody else can use it.",
+  },
   theTask: "The task",
   made: (day: string) => `Made ${day}`,
   withdrawn: (person: string, day: string): Told => [
@@ -118,7 +132,19 @@ const taskPageEnglish = {
 export type TaskPageTexts = typeof taskPageEnglish;
 
 const taskPageChinese: TaskPageTexts = {
-  shared: "已共享",
+  opens: { onlyYou: "仅限你", everyone: "对所有人开放" },
+  open: {
+    switch: "对所有人开放",
+    onlyYou: "只有你能打开此任务。",
+    everyone: (name) =>
+      `所有能使用 ${name} 的人，无论现在还是以后，都能打开此任务并回答它的问题。`,
+    title: "对所有人开放？",
+    meaning: (name) =>
+      `此后，所有能使用 ${name} 的人，无论现在还是以后，都能打开整个任务，包括结果和文件，并会收到它的问题。`,
+    names: (names) => `目前是 ${names}。`,
+    people: (count) => `目前有 ${count} 人。`,
+    nobody: "目前没有其他人能使用它。",
+  },
   theTask: "任务",
   made: (day) => `${day}创建`,
   withdrawn: (person, day) => [

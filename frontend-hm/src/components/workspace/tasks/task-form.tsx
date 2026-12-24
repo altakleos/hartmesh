@@ -56,7 +56,13 @@ import { assignmentPagesTranslations } from "@/core/i18n/locales/assignment-page
 import { scheduledTaskOverviewTranslations } from "@/core/i18n/locales/scheduled-task-overview";
 import { taskFormTranslations } from "@/core/i18n/locales/task-form";
 import { useSpaceActionSignal } from "@/core/spaces/lifetime";
-import { getSynthTask, giveTask, type Given } from "@/core/synth-tasks/api";
+import {
+  getSynthTask,
+  giveTask,
+  turnSwitch,
+  type Given,
+  type SwitchOf,
+} from "@/core/synth-tasks/api";
 import {
   blankTask,
   changeOf,
@@ -85,10 +91,21 @@ import { cn } from "@/lib/utils";
 
 import { FieldError } from "./field-error";
 import { TaskDetailsFields } from "./task-details-fields";
+import { AskToOpen } from "./task-open";
 import { TaskWhen } from "./task-when";
 import { TaskWho } from "./task-who";
 
 const NOBODY = { name: "", access: "owner", owner_id: "" } as const;
+
+/** Whose switch the reader may turn, of a task that exists. */
+function switchOf(basis?: Basis): SwitchOf | null {
+  if (!basis || basis.kind === "own") return null;
+  const task = basis.kind === "timed" ? basis.task : basis.record;
+  if (!task.mine || typeof task.open_to_everyone !== "boolean") return null;
+  return basis.kind === "timed"
+    ? { task: task.id }
+    : { instance: basis.record.instance_id, work: task.id };
+}
 
 async function revisionsOf(
   basis: Basis,
@@ -244,9 +261,14 @@ export function TaskForm({
   const [refused, setRefused] = useState<InstanceApiError>();
   // Its answer was lost. Only this one is sent again, and nothing changes it meanwhile.
   const [lost, setLost] = useState<{
-    request: TaskRequest;
+    /** Null when only the switch of a task was turned. */
+    request: TaskRequest | null;
     operation: string;
+    open?: boolean;
   }>();
+  const [asking, setAsking] = useState(false);
+  const control = useRef<HTMLButtonElement>(null);
+  const theSwitch = switchOf(basis);
   const [leave, setLeave] = useState<{
     destination?: string;
     action?: () => void;
@@ -359,6 +381,29 @@ export function TaskForm({
     operations.current.set(key, operation);
     return operation;
   }
+  // What is stored already when only the switch behind it was refused.
+  const saved = useRef<{ operation: string; given: Given }>(undefined);
+  /** It is closed before anything new is in it, and opened only when all is. */
+  async function store(job: NonNullable<typeof lost>, signal: AbortSignal) {
+    if (theSwitch && job.open === false)
+      await turnSwitch(theSwitch, false, signal);
+    if (job.request && saved.current?.operation !== job.operation)
+      saved.current = {
+        operation: job.operation,
+        given: await giveTask(job.request, job.operation, signal),
+      };
+    if (theSwitch && job.open) await turnSwitch(theSwitch, true, signal);
+    return job.request ? saved.current!.given : asItWas(basis!);
+  }
+  function readAgain() {
+    for (const key of [
+      "scheduled-tasks",
+      "synth-tasks",
+      "agent-work",
+      "attention",
+    ])
+      void client.invalidateQueries({ queryKey: [key] });
+  }
   const sending = useRef(false);
   async function send(job: NonNullable<typeof lost>) {
     if (sending.current) return;
@@ -367,21 +412,22 @@ export function TaskForm({
     setBusy(true);
     setRefused(undefined);
     try {
-      const given = await giveTask(job.request, job.operation, signal);
+      const given = await store(job, signal);
       if (signal.aborted) return;
       rememberWhy(given);
-      for (const key of ["scheduled-tasks", "synth-tasks", "agent-work"])
-        void client.invalidateQueries({ queryKey: [key] });
+      readAgain();
       exit(() => onGiven(given));
     } catch (error) {
       if (signal.aborted) return;
+      // One half can be stored though the other was not.
+      if (job.open !== undefined) readAgain();
       if (!isRefused(error)) {
         setLost(job);
         return;
       }
       setLost(undefined);
       // Who can do it may have changed, and the sentence says how it is now.
-      if (!["own", "change-own"].includes(job.request.kind))
+      if (!["own", "change-own"].includes(job.request?.kind ?? ""))
         await query.refetch();
       if (basis && CHANGED.has(error.reason ?? ""))
         newer.current = await revisionsOf(basis, signal).catch(
@@ -414,10 +460,14 @@ export function TaskForm({
     const request = basis
       ? changeOf(draft, basis, timed)
       : requestOf(draft, doer, policy);
+    const turned =
+      theSwitch && draft.open !== initial.open ? draft.open : undefined;
     if (request) {
       Object.assign(request.body, newer.current);
-      void send({ request, operation: operationOf(request) });
-    } else if (basis) exit(() => onGiven(asItWas(basis)));
+      void send({ request, operation: operationOf(request), open: turned });
+    } else if (turned !== undefined)
+      void send({ request: null, operation: "", open: turned });
+    else if (basis) exit(() => onGiven(asItWas(basis)));
   });
   const shown = lost ?? refused;
   useLayoutEffect(() => {
@@ -637,7 +687,16 @@ export function TaskForm({
           open={basis ? draft.open : !!draft.open}
           // With another synth it would be opened to other people.
           choose={(who) => change({ who, open: false })}
-          turn={basis ? undefined : (open) => change({ open })}
+          // One that others can open already asks nothing when it stays so.
+          turn={
+            basis && !theSwitch
+              ? undefined
+              : (open) =>
+                  basis && open && !initial.open
+                    ? setAsking(true)
+                    : change({ open })
+          }
+          control={control}
         />
         {!record && (
           <TaskWhen
@@ -739,6 +798,17 @@ export function TaskForm({
                   : editor.schedule}
         </Button>
       </div>
+      {asking && doer && (
+        <AskToOpen
+          synth={doer}
+          returnFocus={control}
+          close={() => setAsking(false)}
+          confirm={() => {
+            setAsking(false);
+            change({ open: true });
+          }}
+        />
+      )}
       {leave && (
         <Dialog
           open

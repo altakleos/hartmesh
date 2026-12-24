@@ -214,7 +214,7 @@ describe("the page of a synth's task", () => {
     expect(follows(first, result)).toBeTruthy();
     expect(follows(result, task)).toBeTruthy();
     expect(heading.parentElement!.textContent).toContain(
-      "Nova · Shared · Given by you, Dec 1",
+      "Nova · Given by you, Dec 1",
     );
     expect(box()).toMatch(/Runs next .+Last time: .+, done\./);
     for (const said of ["Count the shelves", "All of them", "Stock"])
@@ -229,6 +229,69 @@ describe("the page of a synth's task", () => {
     expect(server.sent.map(({ path }) => path)).toEqual([
       "/api/synth-tasks/count/opened",
     ]);
+  });
+
+  test.each<[string, Partial<SynthTaskDetail>, string, boolean]>([
+    ["closed", { open_to_everyone: false, mine: "giver" }, "Only you · ", true],
+    [
+      "open",
+      { open_to_everyone: true, mine: "giver" },
+      "Open to everyone · ",
+      true,
+    ],
+    [
+      "open, of somebody else",
+      { open_to_everyone: true, mine: null },
+      "Open to everyone · ",
+      false,
+    ],
+    // Whoever has it is somebody else, so it is not the reader's alone.
+    [
+      "closed, of somebody else",
+      { open_to_everyone: false, mine: null },
+      "",
+      false,
+    ],
+    [
+      "of a private synth",
+      { open_to_everyone: null, mine: "giver" },
+      "",
+      false,
+    ],
+  ])(
+    "who can open it is under its name: %s",
+    async (_name, task, line, turns) => {
+      given(task);
+      const heading = await open();
+      expect(heading.parentElement!.textContent).toContain(
+        `Nova · ${line}Given by you, Dec 1`,
+      );
+      expect(screen.queryAllByRole("switch")).toHaveLength(turns ? 1 : 0);
+    },
+  );
+
+  test("closing it is sent for the task, and its page says so", async () => {
+    given({ open_to_everyone: true, mine: "giver" });
+    const heading = await open();
+    const card = screen
+      .getByRole("heading", { name: "The task" })
+      .closest("section")!;
+    server.timed = { ...server.timed!, open_to_everyone: false };
+    fireEvent.click(within(card).getByRole("switch"));
+    await waitFor(() =>
+      expect(acted()).toEqual([
+        {
+          path: "/api/synth-tasks/count/open-to-everyone",
+          body: { open: false },
+        },
+      ]),
+    );
+    await waitFor(() =>
+      expect(heading.parentElement!.textContent).toContain("Nova · Only you"),
+    );
+    expect(within(card).getByRole("switch").getAttribute("aria-checked")).toBe(
+      "false",
+    );
   });
 
   test("a colleague reads the same without anything to press", async () => {

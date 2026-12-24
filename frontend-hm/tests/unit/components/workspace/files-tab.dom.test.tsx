@@ -786,6 +786,17 @@ test("an acceptance without an answer stays unconfirmed", async () => {
   fireEvent.click(dialog.getByRole("button", { name: words.recovery.accept }));
   await screen.findByText(words.recovery.unknown);
 });
+test("nobody is sent to look at a task they cannot open", async () => {
+  routes[RECOVERY] = recovery(pending({ place: "other-task", path: null }));
+  show();
+  fireEvent.click(
+    await screen.findByRole("button", { name: words.recovery.accept }),
+  );
+  const dialog = within(screen.getByRole("dialog"));
+  expect(dialog.getByText(/^HartMesh cannot confirm/).textContent).toMatch(
+    /A reply already in progress may still arrive\.$/,
+  );
+});
 test("each screen shows the changes of its own place", async () => {
   routes[RECOVERY] = recovery(
     pending({ operation_id: "1", path: "library/a.md" }),
