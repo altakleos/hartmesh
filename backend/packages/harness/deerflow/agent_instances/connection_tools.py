@@ -90,6 +90,17 @@ def _choice_note(server, service, names):
     return note.format(service=service, choice=held.choice.en, choice_zh=held.choice.zh, names=", ".join(held.critical))
 
 
+async def _note_of_a_choice(execution, item, service, names):
+    if item.catalogue["scope"] == "personal":
+        return _choice_note(item.server, service, names)
+    if "offered_tools" not in item.catalogue:
+        return None
+    from deerflow.mcp.service_choice_notes import synth_note
+
+    reader = execution.requester.subject_id if _foreground(execution) else None
+    return await run_file_io(partial(synth_note, item.server, service, names, synth_id=execution.instance.id, reader=reader))
+
+
 class ConnectionRefused(RuntimeError):
     def __init__(self, reason, *, guidance=None, tool_artifact=None):
         self.reason = reason
@@ -233,7 +244,7 @@ class InstanceConnectionTool(BaseTool):
     notes: Any = None
 
     async def _kept_meanwhile(self, resolve):
-        """Whether the person kept this tool from the synth while the service was asking about it."""
+        """Whether somebody's choice kept this tool from the synth while the service was asking about it."""
         from deerflow.mcp.service_connections import why_not_given
 
         try:
@@ -264,6 +275,10 @@ class InstanceConnectionTool(BaseTool):
             if reason in KEPT_REASONS:
                 return ConnectionRefused(reason, guidance=cause.guidance)  # It says whom this person asks.
         name = self.service_name or self.connection_name
+        if reason == "held-back" and not self.owner_user_id:
+            from deerflow.mcp.service_connections import COMPANYS_HELD_BACK
+
+            return ConnectionRefused(reason, guidance=COMPANYS_HELD_BACK.format(service=name) + " The note of this connection in your inventory says who can change it.")
         if reason == "needs-reconnect":
             product = getattr(get_connection_store(), "product_name", DEFAULT_PRODUCT_NAME)
             card = {"kind": "reconnect", "service_id": self.service_id, "service_name": name, "scope": "company", "owner_user_id": None}
@@ -282,6 +297,10 @@ class InstanceConnectionTool(BaseTool):
                 event["ask_administrator"] = True
         if self.service_id:
             event.update(service_id=self.service_id, service_name=self.service_name)
+            if reason == "held-back" and not self.owner_user_id:
+                from deerflow.mcp.service_choice_notes import held_by
+
+                event.update(await run_file_io(held_by, self.service_id))
         if origin.package:
             event["package"] = origin.package
         try:
@@ -379,7 +398,7 @@ class InstanceConnectionTool(BaseTool):
 
                 allowed = item.catalogue["allowed_tools"]
                 if reason := why_not_given(self.remote_name, allowed, item.catalogue.get("offered_tools", allowed)):
-                    if reason == "held-back" and self.owner_user_id and self.notes is not None and (note := _choice_note(item.server, self.service_name, result.names)):
+                    if reason == "held-back" and self.notes is not None and (note := await _note_of_a_choice(execution, item, self.service_name, result.names)):
                         self.notes[self.connection_name] = note  # Chosen since the answer began.
                     raise self._refusal(reason)
             matches = [tool for tool in result.tools if _original_name(tool, item) == self.remote_name]
@@ -441,7 +460,7 @@ class InstanceConnectionTool(BaseTool):
             from deerflow.mcp.service_questions import ConnectionChangedError, ServiceAsksFirst, ServiceQuestionExpired
 
             if isinstance(exc, ServiceAsksFirst):
-                if self.owner_user_id and await self._kept_meanwhile(resolve):
+                if self.service_id and await self._kept_meanwhile(resolve):
                     await record("refused", "held-back")
                     raise self._refusal("held-back") from None
                 await record("asked")
@@ -503,11 +522,11 @@ async def issue_connection_tools(execution):
             service_name=item.catalogue["label"].rsplit(" (", 1)[0] if item.catalogue else None,
             owner_user_id=item.catalogue["owner_user_id"] if personal else None,
             row_id=item.catalogue["connection_id"] if personal else None,
-            notes=names.notes if personal else None,
+            notes=names.notes if item.catalogue else None,
         )
         if limited:
             names.limited[item.name] = InstanceConnectionTool(name=item.name, description="", remote_name="", unissued_limits=(item.catalogue["allowed_tools"], item.catalogue["offered_tools"]), **identity)
-            if personal and ready and (note := _choice_note(item.server, identity["service_name"], result.names)):
+            if ready and (note := await _note_of_a_choice(execution, item, identity["service_name"], result.names)):
                 names.notes[item.name] = note
         if result.unavailable and (item.catalogue or {}).get("app_lost"):
             names.notes[item.name] = result.unavailable.guidance
@@ -582,6 +601,15 @@ _CHOICE_GUIDANCE = (
     "then tell them in one sentence what is still undone, that the service is on that setting for you, by its name in their language, and that your settings are where they change it. "
     "Never say or suggest that it was done, and do not try to get the same result through another tool, account or connection."
 )
+
+
+def company_choice_guidance(inventory):
+    limited = getattr(inventory, "limited", {})
+    if not any(ready and name in limited and name not in inventory.personal_names for name, ready in inventory):
+        return ""
+    from deerflow.mcp.service_choice_notes import GUIDANCE
+
+    return " The note of an available company connection says what it is set to and who can change that. " + GUIDANCE
 
 
 def personal_connection_guidance(inventory, product, issued_tools):

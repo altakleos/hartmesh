@@ -161,16 +161,24 @@ apply the row's, so do not build a definition elsewhere. `_read` also reads the 
 again for the synth in `calling_synth`; a definition holds the limit but never whose it
 is, so that synths share a list of tools. `save_connection` needs a `first_choice`,
 which only a new company connection gets. Only an administrator changes the company's
-(`company_choice.py`), only the synth's owner the synth's (`choose_for_grant`), which is
+(`company_choice.py`), only the synth's owner the synth's (`choose_for_grant`, or named while switching on), which is
 never `with` while the company's is not. Closed, neither address exists and the file gets
 no choice (`test_company_service_choice.py`, `test_company_choice_saved.py`).
+Connecting may name the choice, in the sign-in's body or, as a service names its own
+key fields, as `?choice=` with a key; it is saved with the new access, and without one a
+connection in place keeps its own (`test_company_choice_connecting.py`). Whoever saves
+one ends the waiting questions it keeps back, with `ending_for_company` in the same
+transaction (`test_company_choice_ends_questions.py`).
 
 A model may call a tool it was not given. Where the name stands under a connection
 whose choice limits it, `InstanceAuthorityMiddleware` refuses that one step, before
 anything that would ask for approval, and the model writes on. A made-up name from
 anywhere else still stops the run. The synth learns the choice's name and the tools it lacks from
-the inventory note, which only the model is sent; the company's connection has none yet. Never put the choice into a stored
-refusal or event: others in the conversation read those. The log names each tool once
+the inventory note, which only the model is sent. Never put the choice into a stored
+refusal or event: others in the conversation read those. For the company's connection
+`service_choice_notes.py` writes the note, which names who can change it, and the
+block in an ordinary chat's prompt; the event says `held_by`
+(`test_company_choice_told.py`). The log names each tool once
 per start that the pack does not sort or that an account's list lacks; the check in
 verification mode returns both, and tools whose own marks do not fit their list. The
 marks decide nothing (`test_synth_refused_step.py`).

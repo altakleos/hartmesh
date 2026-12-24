@@ -14,6 +14,7 @@ from sqlalchemy import delete, select
 
 from app.connections import service_status
 from app.connections.authority import hold_person, lock_company_administrator
+from app.connections.company_choice import end_waiting
 from app.connections.store import ConnectionRefusal, unavailable
 from deerflow.mcp.service_catalog import ServiceEntry
 from deerflow.mcp.service_connections import first_choice, whom_to_ask
@@ -166,7 +167,7 @@ def _registered_connection_moved(session, entry, row, scope, user):
     return connection is not None and hosts_changed(connection.issued_hosts, connection_hosts(entry))
 
 
-def _start(service, service_id, scope, user, administrator, return_to, registration, asked=False):
+def _start(service, service_id, scope, user, administrator, return_to, choice, registration, asked=False):
     if service.reason is not None:
         raise unavailable(service.reason)
     with service.store.transaction(write=True) as session:
@@ -209,6 +210,7 @@ def _start(service, service_id, scope, user, administrator, return_to, registrat
                 return_to=_return_path(return_to),
                 created_at=now,
                 expires_at=now + timedelta(minutes=15),
+                choice=choice,
             )
         )
         params = {"response_type": "code", "client_id": client.client_id, "redirect_uri": service.return_address}
@@ -220,8 +222,9 @@ def _start(service, service_id, scope, user, administrator, return_to, registrat
         return entry.authorization_endpoint + ("&" if "?" in entry.authorization_endpoint else "?") + urlencode(params | entry.authorize_params)
 
 
-async def start(service, service_id, *, scope, user, administrator, return_to, product):
-    args = service, service_id, scope, user, administrator, return_to
+async def start(service, service_id, *, scope, user, administrator, return_to, product, choice=None):
+    """``choice``: what everybody may do with the company's account, saved once it is connected."""
+    args = service, service_id, scope, user, administrator, return_to, choice
     result = await _write(_start, *args, None)
     if isinstance(result, NeedWord):
         if not await service_status.ask(service):
@@ -387,8 +390,10 @@ def _finish(service, hashed, user, administrator, exchange, outcome, detail, inv
                     scopes_granted=granted.split() if isinstance(granted, str) else list(entry.scopes),
                     access_expires_at=access_expiry(now.timestamp(), seconds),
                     first_choice=first_choice(entry) if pending.scope == "company" else None,
+                    choice=pending.choice,
                     wrap_for_id=wrap,
                 )
+                end_waiting(session, entry, pending.choice)
                 outcome = "reconnected" if reconnected else "connected"
         repo.record_outcome(hashed, user, outcome=outcome, detail=detail, now=now, account=account)
 

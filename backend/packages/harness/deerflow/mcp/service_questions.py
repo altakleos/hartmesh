@@ -57,6 +57,12 @@ UNKNOWN = (
     "The person's answer was sent to {vendor}, but no result came back, so nobody knows whether this was done. Say so plainly, ask them to check in {vendor}, "
     "do not try again and do not look for another way. They have since changed what you may do with their {vendor} account."
 )
+# The same for the company's account, which somebody else may have changed.
+HELD_BACK_COMPANYS = "This was not done: what you may do with the company's {vendor} account has changed. Say so plainly, do not try again and do not look for another way."
+UNKNOWN_COMPANYS = (
+    "The person's answer was sent to {vendor}, but no result came back, so nobody knows whether this was done. Say so plainly, ask them to check in {vendor}, "
+    "do not try again and do not look for another way. What you may do with the company's {vendor} account has changed since."
+)
 REFUSED_IN_RUN = "This call was not made: the person declined an earlier call in this conversation, so no further calls run until they make a new request."
 ANSWER_TEXT = "The requester replied to the service's approval request."
 """The hidden answer message's text, whatever the browser sent; it carries neither the picked value nor its label."""

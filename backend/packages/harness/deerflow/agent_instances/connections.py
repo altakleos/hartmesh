@@ -345,8 +345,10 @@ def _first_choice(target):
     return WITH if target.server._choice == WITH and _entry_with_choice(target) is None else WITHOUT
 
 
-def _change(selector, edit):
+def _change(instance, selector, edit):
     """Under the lock of the file. ``edit`` gets its content and the connection, or None, and says whether to save.
+
+    Returns the company's service and what the owner now leaves of it, or None where the switch is off or has no choice.
 
     The connection is judged without this synth's own choice, which may be what has to be repaired.
     """
@@ -376,6 +378,14 @@ def _change(selector, edit):
         if edit(raw, target):
             validate_raw_extensions_config(raw)
             atomic_write_extensions_config(file, raw)
+        if not synth_start.SYNTH_START_READY or target is None or not target.catalogue:
+            return None
+        from deerflow.mcp.service_connections import get_connection_store
+
+        record = _grants(raw, instance).get(target.binding)
+        store = get_connection_store()
+        entry = store and store.catalog.entry(target.catalogue["service_id"], "own")
+        return (entry, record.get("choice", WITH)) if entry and record else None
 
 
 def change_grant(instance, selector, actor_id, *, give, choice=None):
@@ -417,7 +427,7 @@ def change_grant(instance, selector, actor_id, *, give, choice=None):
             entries[key]["choice"] = named or _first_choice(target)
         return True
 
-    _change(selector, edit)
+    return _change(instance, selector, edit)
 
 
 def choose_for_grant(instance, selector, choice, *, synth_name):
@@ -435,7 +445,7 @@ def choose_for_grant(instance, selector, choice, *, synth_name):
         record["choice"] = choice
         return True
 
-    _change(selector, edit)
+    return _change(instance, selector, edit)
 
 
 def current_grant(instance, binding):

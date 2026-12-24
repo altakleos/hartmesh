@@ -6,6 +6,7 @@ from datetime import UTC, datetime
 from sqlalchemy import select
 
 from app.connections.authority import lock_company_administrator
+from app.connections.company_choice import end_waiting
 from app.connections.store import ConnectionRefusal, unavailable
 from app.gateway.persistent_writes import run_drained_write
 from deerflow.mcp.service_connections import ServiceConnectionUnavailable, first_choice, probe_connection, probe_service_key
@@ -54,7 +55,7 @@ def _key_name(service, service_id):
         return _key_target(service, db, service_id).name
 
 
-def _save_key(service, service_id, actor, values):
+def _save_key(service, service_id, actor, values, choice):
     with service.store.transaction(write=True) as db:
         if not lock_company_administrator(db, actor):
             raise ConnectionRefusal("not-administrator", "Only an administrator can do this.", status=403)
@@ -72,12 +73,15 @@ def _save_key(service, service_id, actor, values):
             scopes_granted=[],
             access_expires_at=None,
             first_choice=first_choice(entry),
+            choice=choice,
             wrap_for_id=lambda row_id: (service.store.cipher.wrap(f"service-connection:{row_id}:key", json.dumps(values, ensure_ascii=False)), None),
         )
+        end_waiting(db, entry, choice)
     return service.service_view(service_id, actor, True)["company"]
 
 
-async def put_key(service, service_id, actor, values):
+async def put_key(service, service_id, actor, values, *, choice=None):
+    """``choice``: what everybody may do with it. Without one, a connection in place keeps its own."""
     if service.reason in {"no-secret", "no-database"}:
         raise unavailable(service.reason)
     name = await run_file_io(_key_name, service, service_id)
@@ -87,7 +91,7 @@ async def put_key(service, service_id, actor, values):
         raise InvalidConnectionFields("Invalid connection fields.") from None
     except ServiceConnectionUnavailable as exc:
         raise _refusal(exc.reason, name) from None
-    return await run_drained_write("save checked company key", _save_key, (ConnectionRefusal,), service, service_id, actor, values)
+    return await run_drained_write("save checked company key", _save_key, (ConnectionRefusal,), service, service_id, actor, values, choice)
 
 
 def _check_target(service, service_id, scope, owner):
