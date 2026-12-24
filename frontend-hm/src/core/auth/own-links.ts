@@ -3,6 +3,7 @@ import { z } from "zod";
 
 import { fetch } from "@/core/api/fetcher";
 import { getBackendBaseURL } from "@/core/config";
+import { wholeDay } from "@/core/i18n/unbroken";
 
 import { useAuth } from "./AuthProvider";
 
@@ -71,11 +72,13 @@ export function useOwnLinks(enabled = true) {
 export function linkDay(value: string, locale: string) {
   const day = new Date(value);
   const far = Math.abs(Date.now() - day.getTime()) > 200 * 86_400_000;
-  return new Intl.DateTimeFormat(locale, {
-    month: "long",
-    day: "numeric",
-    ...(far && { year: "numeric" }),
-  }).format(day);
+  return wholeDay(
+    new Intl.DateTimeFormat(locale, {
+      month: "long",
+      day: "numeric",
+      ...(far && { year: "numeric" }),
+    }).format(day),
+  );
 }
 
 export function linkTime(value: string, locale: string) {

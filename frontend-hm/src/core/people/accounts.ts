@@ -1,6 +1,7 @@
 import { awaitAbortable } from "@/core/api/abort";
 import { fetch } from "@/core/api/fetcher";
 import { getBackendBaseURL } from "@/core/config";
+import { wholeDay } from "@/core/i18n/unbroken";
 
 /** Who did something: the reader, another administrator, or the provider. */
 export interface Who {
@@ -352,11 +353,13 @@ export function inOrder(people: Account[], locale: string) {
 export function dayText(value: string, locale: string, now = new Date()) {
   const day = new Date(value);
   const far = Math.abs(now.getTime() - day.getTime()) > 200 * 86_400_000;
-  return new Intl.DateTimeFormat(locale, {
-    month: "long",
-    day: "numeric",
-    ...(far && { year: "numeric" }),
-  }).format(day);
+  return wholeDay(
+    new Intl.DateTimeFormat(locale, {
+      month: "long",
+      day: "numeric",
+      ...(far && { year: "numeric" }),
+    }).format(day),
+  );
 }
 
 /** A plain day: midday here, so that no time zone moves it. */

@@ -55,7 +55,8 @@ export const peopleEn = {
     /** It ended before its day. */
     linkOver: "The link no longer works. Make a new one.",
     linkBy: (who: string, date: string) => `New link made by ${who}, ${date}.`,
-    barred: "Can't sign in.",
+    barred: (seats: boolean) =>
+      `Can't sign in. People here use their company account now, and this account has only a password.${seats ? " It still takes a seat." : ""}`,
     lastSignIn: (when: string) => `Last signed in ${when}.`,
     synths: (shared: number, own: number) =>
       shared && own

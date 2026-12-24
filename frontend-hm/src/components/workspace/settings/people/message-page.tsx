@@ -2,10 +2,12 @@ import { type ReactNode, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { writeTextToClipboard } from "@/core/clipboard";
+import { plain } from "@/core/i18n/unbroken";
 import { firstName, lastDayText } from "@/core/people/accounts";
 import type { MadeLink } from "@/core/people/links";
 
 import { backFromChatApp } from "../settings-dialog-store";
+import { WholeName } from "../whole-name";
 
 import { usePeopleCopy } from "./copy";
 
@@ -23,14 +25,17 @@ export function MessagePage({
 }) {
   const { copy, t } = usePeopleCopy();
   const product = t.pages.appName;
+  const text = (name: string | null) =>
+    copy.message.text(
+      product,
+      window.location.origin,
+      name && t.login.continueWith(name),
+    );
   return (
     <Message
       explains={copy.message.explains(product)}
-      text={copy.message.text(
-        product,
-        window.location.origin,
-        signIn && t.login.continueWith(signIn),
-      )}
+      text={text(signIn)}
+      shown={signIn && <WholeName name={signIn} text={text} />}
     />
   );
 }
@@ -65,13 +70,17 @@ export function LinkMessage({ link }: { link: MadeLink }) {
 function Message({
   explains,
   text,
+  shown,
   children,
 }: {
   explains: string;
   text: string;
+  /** The same words, where the page breaks their lines in its own way. */
+  shown?: ReactNode;
   children?: ReactNode;
 }) {
   const { copy, t } = usePeopleCopy();
+  const sent = plain(text);
   const [sends, setSends] = useState(canSend);
   const [copied, setCopied] = useState<boolean | null>(null);
   const copyButton = useRef<HTMLButtonElement>(null);
@@ -79,7 +88,7 @@ function Message({
     <div className="flex flex-1 flex-col gap-4 text-sm">
       <p>{explains}</p>
       <p className="bg-accent max-w-xl rounded-[var(--card-radius)] p-4 whitespace-pre-wrap">
-        {text}
+        {shown ?? text}
       </p>
       {children}
       <div className="mt-auto grid gap-3 md:max-w-60 [&>button]:h-auto [&>button]:whitespace-normal">
@@ -91,7 +100,7 @@ function Message({
         {sends && (
           <Button
             onClick={() =>
-              void navigator.share({ text }).catch((error: unknown) => {
+              void navigator.share({ text: sent }).catch((error: unknown) => {
                 // Closed without choosing an app, or pressed twice while the
                 // sheet opens: nothing went wrong.
                 const name = (error as Error | null)?.name;
@@ -108,7 +117,7 @@ function Message({
         <Button
           ref={copyButton}
           variant={sends ? "outline" : "default"}
-          onClick={() => void writeTextToClipboard(text).then(setCopied)}
+          onClick={() => void writeTextToClipboard(sent).then(setCopied)}
         >
           {copied ? copy.message.copied : copy.message.copy}
         </Button>

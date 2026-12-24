@@ -24,6 +24,7 @@ import { PeoplePage } from "@/components/workspace/settings/people/people-page";
 import { I18nContext } from "@/core/i18n/context";
 import { enUS } from "@/core/i18n/locales/en-US";
 import { zhCN } from "@/core/i18n/locales/zh-CN";
+import { plain, wholeDay } from "@/core/i18n/unbroken";
 import type { Account, Accounts, Deleted, Who } from "@/core/people/accounts";
 
 import {
@@ -376,7 +377,9 @@ const STATES: [
     }),
     {
       row: "Can't sign in",
-      says: ["Can't sign in."],
+      says: [
+        "Can't sign in. People here use their company account now, and this account has only a password. It still takes a seat.",
+      ],
       acts: ["Done", "Delete account"],
     },
   ],
@@ -400,7 +403,7 @@ describe("each state", () => {
     const item = await row(name);
     const words = item.querySelector(".min-w-0")!;
     // What the row says, without the picture's letters.
-    expect(words.textContent).toBe(
+    expect(plain(words.textContent)).toBe(
       name + (expected.mark ? "Administrator" : "") + expected.row + "Details",
     );
     const window = await open(name);
@@ -427,20 +430,89 @@ describe("each state", () => {
       true,
     );
     expect((await row("Blake Rivers")).textContent).toContain(
-      "已停用 · 正在停止其工作",
+      "已停用 · 正在停止运行中的工作",
     );
     const window = await open("Blake Rivers", true);
     for (const sentence of [
-      "正在停止 Blake 的工作…",
+      "正在停止为 Blake 运行的工作…",
+      "已共享的同事仍可继续使用它们。",
       "Blake 已无法登录。你可以关闭此窗口。",
-      "由你于 12月15日 停用。",
+      "由你于 12月15日停用。",
       "所有内容都会保留，席位仍被占用。",
       "上次登录：12月14日。",
       "拥有 1 个共享 Synth 和 2 个私有 Synth。",
       "2 个共享 Synth 需要新的所有者。",
     ])
-      expect(within(window).getByText(sentence)).toBeTruthy();
+      expect(within(window).getByText(wholeDay(sentence))).toBeTruthy();
   });
+
+  it("puts no space after a day in Chinese", async () => {
+    const at = "2026-12-15T12:00:00Z";
+    const ben = by("person", "Ben Berg");
+    const link = { state: "over", by: ben, at } as const;
+    for (const [person, sentences] of [
+      [
+        account({
+          came: { how: "added", by: ben, at },
+          last_change: { act: "turned_on", by: ben, at },
+        }),
+        ["由 Ben Berg 于 12月15日添加。", "由 Ben Berg 于 12月15日重新启用。"],
+      ],
+      [
+        account({
+          came: { how: "let_in", by: by("you"), at },
+          link: { ...link, kind: "new", last_day: "2026-12-19" },
+        }),
+        [
+          "由你于 12月15日重新允许登录。",
+          "Ben Berg 于 12月15日生成了新链接。",
+          "新链接已于 12月19日过期。旧密码已失效。",
+        ],
+      ],
+      [
+        account({
+          came: { how: "here", by: null, at },
+          not_signed_in_yet: true,
+          link: { ...link, kind: "first", last_day: "2026-12-19" },
+        }),
+        ["12月15日加入。", "尚未登录。链接已于 12月19日过期。"],
+      ],
+    ] as const) {
+      show(accounts([person]), true);
+      const window = await open("Blake Rivers", true);
+      for (const sentence of sentences)
+        expect(within(window).getByText(wholeDay(sentence))).toBeTruthy();
+      cleanup();
+    }
+  });
+
+  it.each([
+    [
+      true,
+      true,
+      "无法登录。这里现在使用公司账号登录，而此账号只有密码。它仍占用一个席位。",
+    ],
+    [true, false, "无法登录。这里现在使用公司账号登录，而此账号只有密码。"],
+    [
+      false,
+      false,
+      "Can't sign in. People here use their company account now, and this account has only a password.",
+    ],
+  ])(
+    "says why an account cannot sign in: Chinese %s, seats %s",
+    async (zh, seats, sentence) => {
+      show(
+        accounts(
+          [account({ state: "cannot_sign_in", may: ["delete"] })],
+          seats ? {} : { seats: null },
+        ),
+        zh,
+      );
+      expect(
+        within(await open("Blake Rivers", zh)).getByText(sentence),
+      ).toBeTruthy();
+    },
+  );
 });
 
 describe("above the list", () => {
@@ -540,6 +612,15 @@ describe("above the list", () => {
       );
     });
   });
+  it.each([
+    [enUS, 8, 6, "8 accounts, 6 seats"],
+    [enUS, 2, 1, "2 accounts, 1 seat"],
+    [enUS, 6, 6, "6 of 6 seats in use"],
+    [zhCN, 8, 6, "8 个账号，6 个席位"],
+    [zhCN, 6, 6, "已使用 6 个席位，共 6 个"],
+  ])("counts on the row in Settings: %#", (t, accounts, seats, words) => {
+    expect(t.settings.navigation.seats(accounts, seats)).toBe(words);
+  });
   it("says in Chinese who adds seats and who deletes, and how a seat becomes free", async () => {
     const seats = { in_use: 2, allowed: 2, state: "full" as const };
     show(accounts([reader(), account()], { seats, begin: COMPANY }), true);
@@ -550,6 +631,11 @@ describe("above the list", () => {
     ).toBeTruthy();
     await open("Blake Rivers", true);
     fireEvent.click(button("停用账号"));
+    expect(
+      await screen.findByText(
+        "Blake 会在所有设备上退出登录，且无法再登录。为 Blake 运行的工作会停止。",
+      ),
+    ).toBeTruthy();
     expect(
       await screen.findByText(
         "所有内容都会保留，席位仍被占用。你可以随时重新启用。如需释放席位，请之后再删除该账号。",
@@ -598,6 +684,15 @@ describe("finding somebody", () => {
     fireEvent.change(field, { target: { value: "nobody" } });
     expect(screen.getByRole("status").textContent).toBe(
       "No one by that name or address.",
+    );
+    cleanup();
+    show(accounts(crowd(20)), true);
+    await row("Person 000");
+    fireEvent.change(screen.getByRole("searchbox"), {
+      target: { value: "nobody" },
+    });
+    expect(screen.getByRole("status").textContent).toBe(
+      "没有匹配的姓名或邮箱地址。",
     );
   });
 });
@@ -784,7 +879,8 @@ describe("turning off and on", () => {
     show(accounts([account({ sign_in: "company" })], { begin }));
     await open("Blake Rivers");
     fireEvent.click(button("Turn off account"));
-    expect(await screen.findByText(sentence)).toBeTruthy();
+    const said = await screen.findByText(/^If Blake has left/);
+    expect(said.textContent).toBe(sentence);
   });
 
   it("shows Details as they are then, with the focus on the name, and reads the list again", async () => {
@@ -1323,7 +1419,7 @@ describe("who was deleted", () => {
     await row("Iris Vale");
     expect(screen.queryByText("Blake Rivers")).toBeNull();
     await group();
-    expect((await row("Blake Rivers")).textContent).toContain(
+    expect(plain((await row("Blake Rivers")).textContent)).toContain(
       "Deleted December 15",
     );
     expect(button("Deleted (1)").getAttribute("aria-expanded")).toBe("true");
@@ -1597,7 +1693,7 @@ describe("the message for a new person", () => {
     "and press “Continue with Example ID”. Use your work account, not your private one.";
   const block = async () => {
     const found = await screen.findByText(/is our AI assistant|我们工作用的/);
-    return found.textContent;
+    return plain(found.textContent);
   };
   const touch = (coarse: boolean) =>
     rs.spyOn(window, "matchMedia").mockImplementation(
@@ -1646,6 +1742,8 @@ describe("the message for a new person", () => {
     touch(true);
     page();
     expect(await block()).toBe(MESSAGE);
+    // No mark stands alone at the start of a line.
+    expect(screen.getByText(/^Example ID/).textContent).toBe("Example ID”.");
     expect(
       screen.getAllByRole("button").map(({ textContent }) => textContent),
     ).toEqual(["Send…", "Copy message", "Done"]);

@@ -90,6 +90,7 @@ export function NewLinkQuestion({
       title={copy.link.title(fullName(person))}
       confirm={copy.link.confirm}
       cancelBelow
+      narrow
       busy={busy}
       disabled={withPassword && !password}
       returnFocus={returnFocus}
@@ -108,7 +109,7 @@ export function NewLinkQuestion({
         <>
           <p>{copy.link.administrator(name)}</p>
           <div className="space-y-1.5">
-            <label htmlFor={id} className="text-sm font-semibold">
+            <label htmlFor={id} className="block text-sm font-semibold">
               {copy.link.ownPassword}
             </label>
             <div className="flex flex-wrap items-start gap-2">

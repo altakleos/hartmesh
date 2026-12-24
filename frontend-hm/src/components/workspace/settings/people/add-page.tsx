@@ -96,7 +96,7 @@ export function AddPage({
     >
       <div className="max-w-xl space-y-4">
         <div className="space-y-1.5">
-          <label htmlFor={`${id}-email`} className="font-semibold">
+          <label htmlFor={`${id}-email`} className="block font-semibold">
             {copy.add.email}
           </label>
           <Input
@@ -118,7 +118,7 @@ export function AddPage({
           )}
         </div>
         <div className="space-y-1.5">
-          <label htmlFor={`${id}-name`} className="font-semibold">
+          <label htmlFor={`${id}-name`} className="block font-semibold">
             {copy.name.label}
           </label>
           <Input

@@ -32,6 +32,7 @@ import {
   leaveSettingsThen,
   selectSettingsSection,
 } from "../settings-dialog-store";
+import { WholeName } from "../whole-name";
 
 import { ChangeName } from "./change-name";
 import { TIGHT, usePeopleCopy } from "./copy";
@@ -51,7 +52,7 @@ function useFacts(person: Account, seats: boolean) {
   const lines: string[] = [];
   const day = (at: string) => dayText(at, locale);
   const link = person.state === "on" ? person.link : null;
-  if (person.state === "cannot_sign_in") lines.push(facts.barred);
+  if (person.state === "cannot_sign_in") lines.push(facts.barred(seats));
   if (link?.last_day) {
     const first = link.kind === "first" || person.not_signed_in_yet;
     const until = lastDayText(link.last_day, locale);
@@ -267,6 +268,7 @@ export function PersonDetails({
     busy,
     destructive: true,
     cancelBelow: true,
+    narrow: true,
     returnFocus: askedFrom,
     onClose: () => {
       setAsking(null);
@@ -447,6 +449,7 @@ export function PersonDetails({
                 ? copy.refused.nameIsAddress
                 : copy.refused.name,
             )}
+            refused={problem?.kind === "not_understood"}
             returnFocus={askedFrom}
             onTyped={acts.forget}
             onClose={() => {
@@ -472,9 +475,14 @@ export function PersonDetails({
             {shared > 0 && <p>{copy.off.synths(name, shared)}</p>}
             {person.sign_in === "company" && (
               <p>
-                {begin.company?.name
-                  ? copy.off.closeAt(name, begin.company.name)
-                  : copy.off.closeCompany(name)}
+                {begin.company?.name ? (
+                  <WholeName
+                    name={begin.company.name}
+                    text={(signIn) => copy.off.closeAt(name, signIn)}
+                  />
+                ) : (
+                  copy.off.closeCompany(name)
+                )}
               </p>
             )}
             {problem && (

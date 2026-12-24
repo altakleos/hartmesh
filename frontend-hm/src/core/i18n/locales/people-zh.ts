@@ -19,7 +19,7 @@ export const peopleZh: PeopleCopy = {
   overOne: (n) =>
     `${n} 个账号，1 个席位。每个账号占用一个席位，超过席位数的账号可以继续对话，但无法使用文件。`,
   find: "查找人员",
-  nobody: "没有匹配的姓名或地址。",
+  nobody: "没有匹配的姓名或邮箱地址。",
   alone: "目前只有你。",
   failed: "无法加载人员列表。",
   stillFailed: "仍然无法加载人员列表。",
@@ -35,7 +35,7 @@ export const peopleZh: PeopleCopy = {
     you: "你",
     silent: (date) => `上次登录：${date}`,
     off: "已停用",
-    stopping: "已停用 · 正在停止其工作",
+    stopping: "已停用 · 正在停止运行中的工作",
     unconfirmed: "已停用 · 可能仍有工作在运行",
     barred: "无法登录",
   },
@@ -43,13 +43,14 @@ export const peopleZh: PeopleCopy = {
   facts: {
     waiting: "尚未登录。",
     firstOpen: (date) => `尚未登录。链接有效期至 ${date}。`,
-    firstOver: (date) => `尚未登录。链接已于 ${date} 过期。`,
+    // A day ends in 日 and stands close to what follows it.
+    firstOver: (date) => `尚未登录。链接已于 ${date}过期。`,
     newOpen: (date) => `新链接尚未使用，有效期至 ${date}。`,
-    newOver: (date) => `新链接已于 ${date} 过期。旧密码已失效。`,
+    newOver: (date) => `新链接已于 ${date}过期。旧密码已失效。`,
     linkOver: "该链接已失效，请生成新链接。",
-    linkBy: (who, date) =>
-      `${spaced(who).trimStart()}于 ${date} 生成了新链接。`,
-    barred: "无法登录。",
+    linkBy: (who, date) => `${spaced(who).trimStart()}于 ${date}生成了新链接。`,
+    barred: (seats) =>
+      `无法登录。这里现在使用公司账号登录，而此账号只有密码。${seats ? "它仍占用一个席位。" : ""}`,
     lastSignIn: (when) => `上次登录：${when}。`,
     synths: (shared, own) =>
       shared && own
@@ -58,18 +59,18 @@ export const peopleZh: PeopleCopy = {
           ? `拥有 ${shared} 个共享 Synth。`
           : `拥有 ${own} 个私有 Synth。`,
     firstSignIn: (date) => `首次登录：${date}。`,
-    added: (who, date) => `由${spaced(who)}于 ${date} 添加。`,
-    here: (date) => `${date} 加入。`,
-    letIn: (who, date) => `由${spaced(who)}于 ${date} 重新允许登录。`,
-    turnedOff: (who, date) => `由${spaced(who)}于 ${date} 停用。`,
-    turnedOn: (who, date) => `由${spaced(who)}于 ${date} 重新启用。`,
+    added: (who, date) => `由${spaced(who)}于 ${date}添加。`,
+    here: (date) => `${date}加入。`,
+    letIn: (who, date) => `由${spaced(who)}于 ${date}重新允许登录。`,
+    turnedOff: (who, date) => `由${spaced(who)}于 ${date}停用。`,
+    turnedOn: (who, date) => `由${spaced(who)}于 ${date}重新启用。`,
     kept: (seats) => `所有内容都会保留${staysTaken(seats)}。`,
     stillFull: (m) => `${all(m)}仍在使用中。`,
     byProvider: (provider) =>
       `管理员，由 ${provider} 设定。只有 ${provider} 可以更改。`,
   },
   work: {
-    stopping: (name) => `正在停止 ${name} 的工作…`,
+    stopping: (name) => `正在停止为 ${name} 运行的工作…`,
     canClose: (name) => `${name} 已无法登录。你可以关闭此窗口。`,
     unconfirmed: "可能仍有工作在运行。",
     didNotStop: (name) => `${name} 已无法登录，但其启动的某项工作没有停止。`,
@@ -77,7 +78,7 @@ export const peopleZh: PeopleCopy = {
   },
   owners: {
     needed: (n) => `${n} 个共享 Synth 需要新的所有者。`,
-    keepWorking: () => "共享对象仍可继续使用它们。",
+    keepWorking: () => "已共享的同事仍可继续使用它们。",
     choose: "选择",
   },
   self: {
@@ -89,7 +90,7 @@ export const peopleZh: PeopleCopy = {
     button: "停用账号",
     title: (full) => `停用 ${full} 的账号？`,
     signedOut: (name) =>
-      `${name} 会被退出登录，且无法再登录。为 ${name} 运行的工作会停止。`,
+      `${name} 会在所有设备上退出登录，且无法再登录。为 ${name} 运行的工作会停止。`,
     kept: (seats) =>
       `所有内容都会保留${staysTaken(seats)}。你可以随时重新启用。${seats ? "如需释放席位，请之后再删除该账号。" : ""}`,
     synths: (name, n) =>
