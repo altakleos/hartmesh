@@ -24,6 +24,7 @@ import tarfile
 import xml.etree.ElementTree as ET
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 
 PHASE_TESTS = (
@@ -450,6 +451,18 @@ def owner_over_limit_line(account_id: str, owned: int, per_user: int) -> str:
 
 def ownerless_line(count: int) -> str:
     return f"agents: {count} synths have no owner; an administrator assigns their owners in the product, or the provider runs ai assign-owner when no administrator can sign in"
+
+
+def schedule_problems(task: Mapping, runs: Sequence[Mapping], now: datetime) -> list[str]:
+    """What is wrong with a recurring schedule that was due once: one run that succeeded, and its next date to come."""
+    problems = []
+    if [run["status"] for run in runs] != ["success"] or task["run_count"] != 1:
+        problems.append(f"its runs are {[(run['status'], run.get('error')) for run in runs]}, counted as {task['run_count']}; expected one that succeeded")
+    if task["status"] != "enabled":
+        problems.append(f"it is {task['status']}")
+    if not task["next_run_at"] or datetime.fromisoformat(task["next_run_at"]) <= now:
+        problems.append(f"its next date is {task['next_run_at']}")
+    return problems
 
 
 def owners_over(agents: Mapping[str, Agent], per_user: int) -> dict[str, int]:
@@ -1147,7 +1160,7 @@ CHECKS = {
     "agents-keep-their-identity": CheckSpec(SAME, EVERY_SCENARIO, "ai list names each synth, its owner and its Space as before"),
     "connection-data-through-upgrade": CheckSpec(SAME, EVERY_SCENARIO, "old connections work, encrypted rows survive, new tables start empty and the default Gateway only offers dated services"),
     "accounts-through-upgrade": CheckSpec(SAME, AGENTS_ONLY, "an account the older release turned off is off and comes back with its schedule, one it released is deleted for good, an access token works, the last administrator stays"),
-    "stuck-schedule-runs-again": CheckSpec(SAME, AGENTS_ONLY, "a schedule left running without a lease runs once and gets its next date, on the candidate if the older release did not find it"),
+    "stuck-schedule-runs-again": CheckSpec(SAME, AGENTS_ONLY, "a schedule left running without a lease in the upgraded database runs once, to its end, and gets its next date"),
     "connection-data-after-restore": CheckSpec(SAME, EVERY_SCENARIO, "the restored older image has its exact saved connection data and no candidate-only changes", frozenset({"snapshot"})),
     "existing-data-unchanged": CheckSpec(ALL_PAIRS, EVERY_SCENARIO, "conversations and the files their runs presented open unchanged before any new run; Homes the upgrade does not move are unchanged"),
     "administrators-through-upgrade": CheckSpec(ALL_PAIRS, EVERY_SCENARIO, "every account has the role and the sessions it had, and each administrator one source without a person or a date"),
