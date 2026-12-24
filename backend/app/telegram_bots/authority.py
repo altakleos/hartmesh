@@ -433,7 +433,7 @@ class TelegramAuthority:
             raise AuthorityUnavailable from None
 
     async def delivery(self, link: BotLink, item: OutboxItem, part: dict | None = None) -> DeliveryEligibility:
-        from app.telegram_bots.producer import DeliveryEligibility, uses_model_source
+        from app.telegram_bots.producer import DeliveryEligibility, SourceGone, uses_model_source
 
         try:
             await require(link.owner_user_id)
@@ -492,7 +492,13 @@ class TelegramAuthority:
 
                     return validate_model_reply_basis(item, part)
 
-                proof = await await_drained(asyncio.to_thread(validate_model))
+                try:
+                    proof = await await_drained(asyncio.to_thread(validate_model))
+                except ValueError:
+                    if not uses_model_source(item):
+                        raise  # A Work or command answer is saved before its parts are written, so it may still become valid.
+                    # A model's reply is saved whole. One that does not validate will not later, and waiting would keep it unseen for ever.
+                    raise SourceGone from None
                 if proof.kind == "network_denials":
                     from app.telegram_bots.network_notices import notice_eligibility
 
@@ -543,6 +549,8 @@ class TelegramAuthority:
             return DeliveryEligibility.skip("disabled")
         except CeilingRefused:
             return DeliveryEligibility.skip("no-access")
+        except SourceGone:
+            raise
         except Exception:
             return DeliveryEligibility.wait()
 
