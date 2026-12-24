@@ -154,6 +154,17 @@ test("a name that was not stored is said so, and the next press is the same one"
   expect(screen.queryByRole("dialog")).toBeNull();
 });
 
+test("the button and its window ask the server nothing", async () => {
+  account();
+  const settled = () =>
+    act(() => new Promise<void>((resolve) => setTimeout(resolve, 60)));
+  await settled();
+  const asked = rs.mocked(globalThis.fetch).mock.calls.length;
+  fireEvent.click(button("Add a name"));
+  await settled();
+  expect(rs.mocked(globalThis.fetch).mock.calls.length).toBe(asked);
+});
+
 test("a company sign-in offers no way to edit the name", () => {
   account({ ...toni, name: "Toni Example", oauth_provider: "company" });
   expect(screen.queryByRole("button", { name: /name/i })).toBeNull();

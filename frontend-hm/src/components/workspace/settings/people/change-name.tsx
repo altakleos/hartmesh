@@ -4,7 +4,7 @@ import { Input } from "@/components/ui/input";
 import { ActionDialog } from "@/components/workspace/connections/parts";
 import type { Account } from "@/core/people/accounts";
 
-import { usePeopleCopy } from "./copy";
+import { usePeopleWords } from "./copy";
 import { Refusal } from "./refusal";
 
 /** What the Gateway keeps of a name. */
@@ -31,7 +31,7 @@ export function ChangeName({
   onClose: () => void;
   onSave: (name: string | null) => void;
 }) {
-  const { copy } = usePeopleCopy();
+  const copy = usePeopleWords();
   const id = useId();
   const [name, setName] = useState(person.name ?? "");
   const field = useRef<HTMLInputElement>(null);

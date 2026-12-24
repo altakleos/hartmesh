@@ -6,7 +6,7 @@ import type { User } from "@/core/auth/types";
 import { type Outcome, saveOwnName } from "@/core/people/accounts";
 
 import { ChangeName } from "./people/change-name";
-import { usePeopleCopy } from "./people/copy";
+import { usePeopleWords } from "./people/copy";
 
 /**
  * Lets the signed-in person set or clear the name they are shown by. Not for a
@@ -15,7 +15,7 @@ import { usePeopleCopy } from "./people/copy";
 export function OwnName({ user }: { user: User }) {
   const { applyUser, refreshUser } = useAuth();
   const client = useQueryClient();
-  const { copy } = usePeopleCopy();
+  const copy = usePeopleWords();
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<Exclude<
