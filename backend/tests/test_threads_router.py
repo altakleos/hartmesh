@@ -4,7 +4,7 @@ import re
 import threading
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, Mock, patch
 
 import anyio
 import pytest
@@ -594,7 +594,7 @@ def test_delete_thread_route_closes_browser_session(tmp_path):
             response = client.delete("/api/threads/thread-browser")
 
     assert response.status_code == 200
-    manager.close_session.assert_awaited_once_with("thread-browser")
+    manager.close_session.assert_awaited_with("thread-browser")
 
 
 def test_delete_thread_route_closes_mcp_sessions(tmp_path):
@@ -619,7 +619,7 @@ def test_delete_thread_route_closes_mcp_sessions(tmp_path):
             response = client.delete("/api/threads/thread-mcp")
 
     assert response.status_code == 200
-    pool.close_thread_scope.assert_awaited_once_with(
+    pool.close_thread_scope.assert_awaited_with(
         user_id=str(owner.id),
         thread_id="thread-mcp",
     )
@@ -648,13 +648,13 @@ def test_delete_thread_route_isolates_failing_mcp_cleanup(tmp_path):
 
     assert response.status_code == 200
     assert response.json() == {"success": True, "message": "Deleted local thread data for thread-mcp-fail"}
-    pool.close_thread_scope.assert_awaited_once()
+    pool.close_thread_scope.assert_awaited()
 
 
 @pytest.mark.parametrize("ending", ["ends", "hangs", "cancelled"])
-@pytest.mark.parametrize("kind", ["browser", "tool"])
+@pytest.mark.parametrize("kind", ["browser", "tool", "sandbox"])
 def test_what_a_session_writes_until_it_has_ended_goes_with_the_thread(tmp_path, monkeypatch, kind, ending):
-    """A browser or a tool's server works in the thread's folder, and may still write there as it ends."""
+    """A browser, a tool's server or a command in the sandbox works in the thread's folder, and may still write there as it ends."""
     from app.gateway import left_sessions
 
     monkeypatch.setattr(left_sessions, "DELETION_SECONDS", 0.05)
@@ -662,8 +662,10 @@ def test_what_a_session_writes_until_it_has_ended_goes_with_the_thread(tmp_path,
     owner = User(email="writer@example.com", password_hash="x")
     folder = paths.sandbox_work_dir("thread-writes", user_id=str(owner.id))
     folder.mkdir(parents=True)
+    first = []
 
     async def close(*_args, **_kwargs):
+        first.append(folder.exists())
         folder.mkdir(parents=True, exist_ok=True)
         (folder / "last-words.txt").write_text("private", encoding="utf-8")
         if ending == "hangs":
@@ -681,12 +683,71 @@ def test_what_a_session_writes_until_it_has_ended_goes_with_the_thread(tmp_path,
     monkeypatch.setattr(threads, "get_paths", lambda: paths)
     monkeypatch.setattr("deerflow.community.browser_automation.get_browser_session_manager", lambda: browsers)
     monkeypatch.setattr("deerflow.mcp.session_pool.get_session_pool", lambda: tools)
+    ended = []
+
+    @asynccontextmanager
+    async def conversation_cleanup_scope(chat_paths, thread_id, *, user_id, helpers):
+        ended.append((chat_paths, thread_id, user_id, helpers))
+        await (close if kind == "sandbox" else quiet)()
+        yield
+
+    monkeypatch.setattr("deerflow.sandbox.sandbox_provider.get_sandbox_provider", lambda: SimpleNamespace(conversation_cleanup_scope=conversation_cleanup_scope))
     with TestClient(app) as client:
         response = client.delete("/api/threads/thread-writes")
 
     assert response.status_code == 200
     assert not paths.thread_dir("thread-writes", user_id=str(owner.id)).exists()
-    quiet.assert_awaited_once()
+    quiet.assert_awaited()
+    assert first[0], "it ends before its files go"
+    assert ended[0] == (None, "thread-writes", str(owner.id), True)
+
+
+def test_a_page_opened_while_the_thread_goes_is_closed_and_its_picture_removed(tmp_path, monkeypatch):
+    """The browser's route asks only for the thread's row, so until that is gone it can open a page again."""
+    paths = Paths(tmp_path)
+    owner = User(email="page@example.com", password_hash="x")
+    app = make_authed_test_app(user_factory=lambda: owner, bind_current_user=True)
+    app.state.run_manager = _ThreadTestRunManager()
+    app.state.run_event_store = MemoryRunEventStore()
+    app.include_router(threads.router)
+    pages = {"thread-page"}
+    folder = paths.sandbox_outputs_dir("thread-page", user_id=str(owner.id))
+    delete_row = app.state.thread_store.delete
+
+    async def close_session(thread_id):
+        pages.discard(thread_id)
+
+    async def opened_until_then(thread_id, **kwargs):
+        assert not pages
+        pages.add(thread_id)
+        folder.mkdir(parents=True)
+        (folder / "picture.png").write_bytes(b"private")
+        await delete_row(thread_id, **kwargs)
+
+    monkeypatch.setattr(app.state.thread_store, "delete", opened_until_then)
+    monkeypatch.setattr(threads, "get_paths", lambda: paths)
+    monkeypatch.setattr("deerflow.community.browser_automation.get_browser_session_manager", lambda: SimpleNamespace(close_session=close_session))
+    with TestClient(app) as client:
+        response = client.delete("/api/threads/thread-page")
+
+    assert response.status_code == 200
+    assert not pages
+    assert not paths.thread_dir("thread-page", user_id=str(owner.id)).exists()
+
+
+def test_a_synths_conversation_does_not_stop_the_container_others_use(monkeypatch):
+    """Its container is the synth's, where other conversations and people work."""
+    app = make_authed_test_app()
+    app.state.run_manager = _ThreadTestRunManager()
+    app.state.run_event_store = MemoryRunEventStore()
+    asked = Mock(side_effect=AssertionError("no sandbox is asked for"))
+    monkeypatch.setattr("deerflow.sandbox.sandbox_provider.get_sandbox_provider", asked)
+    pool = SimpleNamespace(close_thread_scope=AsyncMock(return_value=None))
+    monkeypatch.setattr("deerflow.mcp.session_pool.get_session_pool", lambda: pool)
+
+    assert asyncio.run(threads.delete_thread_remains(SimpleNamespace(app=app), "thread-synth")).success
+    pool.close_thread_scope.assert_awaited_once_with(user_id=None, thread_id="thread-synth")
+    asked.assert_not_called()
 
 
 def _persistence_cleanup_app(tmp_path, *, run_store, event_store, feedback_repo):

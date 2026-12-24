@@ -876,7 +876,12 @@ async def _delete_thread_data_with_reservation(thread_id: str, request: Request)
                     async with provider.conversation_cleanup_scope(cleanup.paths, thread_id, user_id=cleanup._actor.subject_id):
                         removed = await cleanup.remove_files()
                         response = ThreadDeleteResponse(success=True, message=f"Deleted conversation files for {thread_id}" if removed else f"No conversation files for {thread_id}")
-                        return await _delete_thread_data_impl(thread_id, request, native_response=response, cleanup_owner=cleanup._actor.subject_id)
+                        response = await _delete_thread_data_impl(thread_id, request, native_response=response, cleanup_owner=cleanup._actor.subject_id)
+                        try:
+                            await cleanup.remove_files()  # What came until the row was gone.
+                        except Exception as error:
+                            logger.warning("Late files of deleted conversation %s could not be removed (%s)", sanitize_log_param(thread_id), type(error).__name__)
+                        return response
                 except InvalidPrincipal:
                     raise HTTPException(401, "Conversation owner is unavailable") from None
                 except (BackingUnavailable, FilesystemUnavailable, UnsafeSpacePath, OSError, RuntimeError):
@@ -935,8 +940,9 @@ async def delete_thread_remains(request: Request, thread_id: str, *, user_id: st
         await batch_repo.suppress_thread_continuations(thread_id, teardown=True)
 
     # Native files are gone by now, and the sessions with them.
+    has_folder = False
     if native_response is None:
-        await end_sessions_of(thread_id, user_id=user_id)
+        await end_sessions_of(thread_id, user_id=user_id, sandbox=not instance_conversation)
 
     # Legacy IDs may predate the canonical filesystem-safe contract. They can
     # still be removed from metadata/checkpoint stores, but must never be
@@ -951,6 +957,7 @@ async def delete_thread_remains(request: Request, thread_id: str, *, user_id: st
         except ValueError:
             response = ThreadDeleteResponse(success=True, message="Skipped local data cleanup for legacy thread ID")
         else:
+            has_folder = True
             # rmtree over a large workspace must not stall the loop. Drained, not
             # bare-awaited: cancelling the await abandons the worker, not the
             # removal, so the reservation would release while files are still
@@ -1067,6 +1074,16 @@ async def delete_thread_remains(request: Request, thread_id: str, *, user_id: st
                 await remove_for_thread(agents, thread_id, reserved_by_caller=True)
             except Exception as error:
                 logger.warning("Could not remove the folder of deleted conversation %s yet (%s)", sanitize_log_param(thread_id), type(error).__name__)
+        return response
+
+    # Opening a page and warming up a sandbox ask only for the row, so both could
+    # begin again until it was gone. Now that ends for good, and what it left goes.
+    await end_sessions_of(thread_id, user_id=user_id, sandbox=native_response is None, again=True)
+    if has_folder:
+        try:
+            await await_drained(run_file_io(_delete_thread_data, thread_id, user_id=user_id))
+        except HTTPException:
+            logger.warning("Late files of deleted conversation %s could not be removed", sanitize_log_param(thread_id))
 
     return response
 

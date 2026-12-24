@@ -97,7 +97,8 @@ async def test_native_delete_retains_creation_fence_through_metadata_cleanup(tmp
     monkeypatch.setattr(threads, "_delete_thread_data_impl", logical)
     result = await threads._delete_thread_data_with_reservation("chat-a", SimpleNamespace())
     assert result.success
-    assert calls == ["sessions-ended", "containers-absent", "files-removed", "metadata-removed", "fence-closed"]
+    # What the browser's route began before the row was gone is removed as well.
+    assert calls == ["sessions-ended", "containers-absent", "files-removed", "metadata-removed", "files-removed", "fence-closed"]
 
 
 @pytest.mark.parametrize("failure", ["list", "inspect", "missing-inspection"])
