@@ -256,8 +256,11 @@ class AgentConversations:
             ).one_or_none()
         return BoundConversation(*found) if found is not None else None
 
-    async def allowed(self, *, actor, thread_id):
-        """The read rule, for one thread."""
+    async def allowed(self, *, actor, thread_id, work=None):
+        """The read rule, for one thread, or for the attempt ``work`` what ``_may_go_on`` asks. A synth whose record is damaged is nobody's."""
+        rule = self._read_rule(actor.subject_id)
+        if work is not None:
+            rule = or_(rule, and_(AgentConversationRow.work_id == work.work_id, agent_access.has_access(actor.subject_id)))
         if self.instances is None:
             return False
         try:
@@ -269,7 +272,7 @@ class AgentConversations:
                 select(AgentInstanceRow)
                 .join(AgentConversationRow, AgentConversationRow.instance_id == AgentInstanceRow.id)
                 .join(ThreadMetaRow, ThreadMetaRow.thread_id == AgentConversationRow.thread_id)
-                .where(AgentConversationRow.thread_id == thread_id, self._read_rule(actor.subject_id))
+                .where(AgentConversationRow.thread_id == thread_id, rule)
             )
         try:
             return row is not None and InstanceIdentity.from_row(row) is not None
@@ -406,12 +409,9 @@ class AgentConversations:
     async def execution(self, *, actor, thread_id, require_ready=False, work=None):
         """What a run in this conversation may do for ``actor``. ``work`` is the attempt it runs for, already reserved."""
         instance_id = await self.binding(thread_id)
-        if instance_id is None or self.instances is None:
+        if instance_id is None or not await self.allowed(actor=actor, thread_id=thread_id, work=work):
             raise AgentDenied("Agent conversation is unavailable")
         view = await self.instances.get(actor=actor, instance_id=instance_id)
-        async with self._sf() as session:
-            if not await self._may_go_on(session, thread_id, actor.subject_id, work):
-                raise AgentDenied("Agent conversation is unavailable")
         if view.status != "active":
             raise AgentDenied("Agent instance is not active")
         if require_ready and self.instances.execution_probe is not None:
