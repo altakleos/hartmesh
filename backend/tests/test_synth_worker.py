@@ -66,6 +66,9 @@ class Killed(BaseException):
 class Company:
     """One installation whose Gateway can be ended and started again."""
 
+    # A task is its owner's alone, as a new one is, unless a test or its file (``open_tasks``) says otherwise.
+    opens = False
+
     def __init__(self, execution, monkeypatch) -> None:
         self.service, self.admitted, self.other, self.sf = execution
         self.instance = self.admitted.instance
@@ -116,8 +119,7 @@ class Company:
         )
         given = None
         if changes.get("context_mode", SYNTH_CONTEXT_MODE) == SYNTH_CONTEXT_MODE:
-            # The owner's alone, as a new one is, unless a test opens it.
-            given = NewTaskDetails(**{"given_by": "alice", "instance_id": (instance or self.instance).id, "own_name": False, "open_to_everyone": False, **(details or {})})
+            given = NewTaskDetails(**{"given_by": "alice", "instance_id": (instance or self.instance).id, "own_name": False, "open_to_everyone": self.opens, **(details or {})})
         return await self.tasks.create(task_id=task_id, details=given, **values | changes)
 
     async def once(self, task_id="once", **changes):
@@ -200,6 +202,12 @@ async def company(execution, monkeypatch):
 
     monkeypatch.setattr(module, "require", allowed)
     return Company(execution, monkeypatch)
+
+
+@pytest.fixture
+def open_tasks(company):
+    """For what a colleague is shown, or told that only the owner may."""
+    company.opens = True
 
 
 # ── Ended between any two commits ─────────────────────────────────────────

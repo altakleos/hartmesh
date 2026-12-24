@@ -22,6 +22,7 @@ from test_agent_instances import request_app
 from test_agent_work_records import work as work
 from test_synth_worker import CUTS, WEEKLY, Killed, _before, _no_room
 from test_synth_worker import company as company
+from test_synth_worker import open_tasks as open_tasks
 from test_timed_piece_ends import QUESTION, RESULT, ended
 from test_timed_piece_ends import works as works
 from test_timed_piece_skips import answer, folder_of, question_of, resume, source, status_of
@@ -44,7 +45,7 @@ from deerflow.runtime.run_origin import make_origin
 from deerflow.runtime.runs.store.memory import MemoryRunStore
 from deerflow.spaces.contract import PrincipalRef
 
-pytestmark = pytest.mark.asyncio
+pytestmark = [pytest.mark.asyncio, pytest.mark.usefixtures("open_tasks")]
 STRANGER = PrincipalRef("human", "casey")
 RIGHTS = ("agents:read", "agents:write", "runs:create", "threads:read")
 UNKNOWN = "task-" + "0" * 32

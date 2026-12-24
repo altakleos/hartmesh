@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import httpx
 import pytest
 import pytest_asyncio
-from _storage_spaces_test_support import ALICE, operation
+from _storage_spaces_test_support import ALICE, BOB, operation
 from fastapi import HTTPException
 from sqlalchemy import select
 from test_agent_instances import instances as instances
@@ -19,6 +19,7 @@ from test_work_internal_caller import app_for, install_launcher
 
 from deerflow.agent_instances import timed_tasks
 from deerflow.agent_instances.contract import AgentConflict, ResidentWorkLimit
+from deerflow.agent_instances.work_contract import DelegateWork
 from deerflow.persistence.agent_instances.model import AgentInstanceRow
 from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkRow
 from deerflow.persistence.run.model import RunChangeClockRow, RunRow
@@ -296,6 +297,32 @@ async def test_what_is_refused_before_it_is_made_leaves_nothing(door):
     answer = await door.press(given())
     assert answer.status_code == 409 and "work" not in answer.json()
     assert await door.made() == [] == await door.attempts()
+
+
+@pytest.mark.asyncio
+async def test_whoever_started_a_colleagues_task_is_told_so_although_it_closes_right_after(door, monkeypatch):
+    from app.gateway import work_execution
+
+    words = DelegateWork(operation_id=operation(), objective=WORDS, success_criteria="")
+    task = await door.service.work.delegate(actor=BOB, instance_id=door.instance.id, request=words, open_to_everyone=True)
+    start = work_execution.activate_work_run
+
+    async def closing(*args, **kwargs):
+        scope = await start(*args, **kwargs)
+        async with door.sf() as session, session.begin():
+            (await session.get(AgentWorkRow, task["id"])).open_to_everyone = False
+        return scope
+
+    monkeypatch.setattr(work_execution, "activate_work_run", closing)
+    answer = await door.press({"operation_id": operation(), "expected_revision": 1, "expected_assignment_revision": 1}, path=f"/{task['id']}/activate")
+    (attempt,) = await door.attempts()
+    assert attempt.requester_id == ALICE.subject_id and attempt.run_id is not None
+    assert answer.status_code == 200, answer.text
+    said = answer.json()
+    assert (said["id"], said["objective"], said["attempt"]["id"]) == (task["id"], WORDS, attempt.id)
+    # It is the answer to that one start. Asked for afterwards, the task is closed.
+    async with door.client() as client:
+        assert (await client.get(f"{door.path}/{task['id']}")).status_code == 404
 
 
 @pytest.mark.asyncio

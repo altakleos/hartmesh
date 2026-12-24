@@ -47,7 +47,7 @@ async def activate_work(request, *, instance_id, work_id, body, admission=None):
     if execution is None or execution.instance.id != instance_id:
         raise AgentDenied("Activation requires this synth's bound conversation")
     scope = await activate_work_run(request, service, execution, work_id, body, admission=admission)
-    record = await work.get(actor=execution.requester, instance_id=instance_id, work_id=work_id)
+    record = await work.get(actor=execution.requester, instance_id=instance_id, work_id=work_id, started=scope.attempt_id)
     return {**record, "thread_id": thread_id, "activation_receipt": {"operation_id": body.operation_id, "attempt_id": scope.attempt_id}}
 
 

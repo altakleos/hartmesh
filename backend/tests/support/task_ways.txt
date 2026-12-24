@@ -14,13 +14,21 @@ app/gateway/extension_agent_runs.py: _BoundAgentRuns._request _BoundAgentRuns._s
 app/gateway/native_file_sources.py: prepare_feature_source
 app/gateway/routers/agent_work.py: _work_capacity
 app/gateway/routers/console.py: _own_runs _own_threads _visible_batch_usage console_runs console_stats console_usage
+app/gateway/routers/conversation_files.py: list_presented_files
+app/gateway/routers/feedback.py: create_feedback upsert_feedback
+app/gateway/routers/mcp_tasks.py: cancel_mcp_task get_mcp_task
 app/gateway/routers/project_documents.py: promote_thread_file_to_shelf
 app/gateway/routers/project_thread_files.py: list_project_thread_files
 app/gateway/routers/projects.py: list_project_threads
+app/gateway/routers/run_delivery.py: get_run_delivery
+app/gateway/routers/run_output.py: _read_owned
 app/gateway/routers/runs.py: _resolve_run run_messages
+app/gateway/routers/search.py: message_context
 app/gateway/routers/shared.py: _publish
+app/gateway/routers/subagent_batches.py: export_batch_results list_batch_items
 app/gateway/routers/synth_files.py: assignment_file_content assignment_files save_assignment_file
 app/gateway/routers/thread_activity.py: list_thread_activity
+app/gateway/routers/thread_runs.py: cancel_run create_run_artifact_archive get_run get_run_artifact_archive_manifest get_run_workspace_changes join_existing_run_stream join_run list_run_events list_run_messages list_runs_page stream_existing_run
 app/gateway/routers/threads.py: search_threads
 app/gateway/search_corpus.py: GatewaySearchCorpus._page GatewaySearchCorpus.admitted_row GatewaySearchCorpus.latest_rows GatewaySearchCorpus.listed_threads GatewaySearchCorpus.revision GatewaySearchCorpus.seed_legacy_history GatewaySearchCorpus.thread
 app/gateway/search_storage.py: admit_index_write index_heads sql_threads
@@ -39,11 +47,13 @@ h/agent_instances/timed_task_views.py: TimedTaskViews._visible TimedTaskViews.ea
 h/agent_instances/work.py: AgentWork._can_read_source AgentWork._command AgentWork._count_active AgentWork._can_be_given AgentWork._receipt AgentWork.attempt_for_stop AgentWork.command AgentWork.delegate AgentWork.get AgentWork.history AgentWork.list AgentWork.list_page AgentWork.list_state AgentWork.parent_of_task
 h/agent_instances/work_execution.py: WorkExecution.activation_receipt WorkExecution.reserve
 h/agent_instances/work_states.py: read_state
+h/extensions/completed_run_evidence.py: HostCompletedRunEvidenceReader._owned HostCompletedRunEvidenceReader._resolve_snapshot HostCompletedRunEvidenceReader._run HostCompletedRunEvidenceReader.get_snapshot HostCompletedRunEvidenceReader.list_changed_runs HostCompletedRunEvidenceReader.read_events
 h/extensions/run_evidence.py: StoreRunEvidenceReader.get_run_status StoreRunEvidenceReader.list_changed_runs StoreRunEvidenceReader.list_run_events
 
 [own]
 # Chosen by the person's own id: what a store keeps under somebody else's is not found.
-app/gateway/routers/scheduled_tasks.py: _ensure_task_mutable _task_response _with_run_state create_scheduled_task list_scheduled_task_notices list_scheduled_task_runs list_scheduled_tasks update_scheduled_task
+app/gateway/routers/scheduled_tasks.py: _ensure_task_mutable _task_response _with_run_state acknowledge_scheduled_task_notice create_scheduled_task delete_scheduled_task get_scheduled_task list_scheduled_task_notices list_scheduled_task_runs list_scheduled_tasks pause_scheduled_task resume_scheduled_task trigger_scheduled_task update_scheduled_task
+app/gateway/routers/subagent_batches.py: _owned_batch
 app/gateway/routers/synth_tasks.py: list_scheduled_tasks_of_a_person
 app/gateway/run_inputs.py: _own_run _store list_thread_inputs
 app/gateway/scheduled_task_access.py: _SchedulerCapability _SchedulerCapability._create _SchedulerCapability._ensure_mutable _SchedulerCapability._list _SchedulerCapability._note _SchedulerCapability._pause_or_delete _SchedulerCapability._require _SchedulerCapability._resume _SchedulerCapability._task _SchedulerCapability._update _SchedulerCapability._view _SchedulerCapability.stop_current_schedule prepare_scheduler_capability
@@ -74,7 +84,7 @@ app/gateway/routers/runs.py: stateless_stream stateless_wait
 app/gateway/routers/search.py: _corpus search_workspace
 app/gateway/routers/thread_activity.py: thread_activity_available
 app/gateway/routers/thread_runs.py: _add_batch_item_usage _archive_presented_paths _enrich_thread_message_page _find_interrupted_target_run_id _find_target_run_id _legacy_replay_source _prepare_edit_regenerate_payload _regenerate_target _reject_multi_input_replay _require_run_visible_to_scope _require_single_replay_source _require_successful_source_run _run_responses _run_scope_user_id _scan_thread_message_page _scoped_run_record _source_record _stream_existing_run _thread_ownership_established replayed_turn
-app/gateway/routers/threads.py: _branch_sibling_records _branch_thread_with_reservation _empty_bound_conversation _ensure_thread_for_goal _fetch_raw_pending_writes _get_or_create_thread_record _load_run_durations _materialize_branch _materialize_branch_rows _persist_run_history_metadata_background _resolve_existing_thread _write_thread_state delete_thread_remains
+app/gateway/routers/threads.py: _branch_sibling_records _branch_thread_with_reservation _empty_bound_conversation _ensure_thread_for_goal _fetch_raw_pending_writes _get_or_create_thread_record _load_run_durations _materialize_branch _materialize_branch_rows _optional_run_event_store _persist_run_history_metadata_background _resolve_existing_thread _write_thread_state delete_thread_remains
 app/gateway/search_corpus.py: GatewaySearchCorpus.__init__
 app/gateway/services.py: _RawCheckpointReadAccessor.__init__ _RawCheckpointReadAccessor.aget _RawCheckpointReadAccessor.ahistory _consume_until_terminal _ensure_thread_metadata _ensure_thread_metadata_locked _network_answer_was_admitted _orphan_recovery_observed_after_heartbeat _output_capture_preflight _read_wait_checkpoint _start_run _validate_scope_thread_binding abuild_checkpoint_state_accessor apply_checkpoint_to_run_config build_checkpoint_state_accessor build_checkpoint_state_mutation_accessor build_thread_checkpoint_state_accessor build_thread_checkpoint_state_mutation_accessor ensure_checkpoint_history_seeded read_wait_run_result reserve_checkpoint_write resolve_thread_assistant_id sse_consumer start_run_reporting_reuse wait_for_run_completion
 app/gateway/snapshot_publication.py: publish_snapshot
@@ -105,7 +115,7 @@ h/agent_instances/timed_pieces.py: TimedPieces._allowed TimedPieces._locked Time
 h/agent_instances/timed_task_views.py: _Piece _Piece.state _at _came_last _came_to_something _newest _pieces _rows _started
 h/agent_instances/timed_tasks.py: _in_an_act _naming _not_begun _of_synths _stands end_what_waits forget_person goes_without_review gone_on holds_back last_made listed made_by made_for_a_time note_end owner_away owner_back pass_on require_newest use_up_date
 h/agent_instances/work.py: AgentWork._apply AgentWork._event AgentWork._is_its_own AgentWork._parent AgentWork._project AgentWork._row AgentWork._validate_snapshot AgentWork._with_attempt
-h/agent_instances/work_execution.py: WorkExecution._assess WorkExecution._current WorkExecution._event WorkExecution._followup WorkExecution._locked WorkExecution._request WorkExecution._sources WorkExecution.activation_exists WorkExecution.settle_contained
+h/agent_instances/work_execution.py: WorkExecution._assess WorkExecution._current WorkExecution._event WorkExecution._followup WorkExecution._locked WorkExecution._request WorkExecution._sources WorkExecution.activation_exists WorkExecution.observe_run WorkExecution.settle_contained
 h/agent_instances/work_files.py: copy_conversation_files
 h/agent_instances/work_states.py: _add_facts _before
 h/persistence/scheduled_task_details/sql.py: ScheduledTaskDetailsRepository.get_time ScheduledTaskDetailsRepository.list_waiting ScheduledTaskDetailsRepository.words_beside first_answer keep_act
@@ -113,16 +123,21 @@ h/persistence/scheduled_task_runs/notices.py: time_ended
 
 [owner]
 # What the owner alone does to a scheduled task.
+app/gateway/routers/synth_tasks.py: _tasks
 h/agent_instances/timed_acts.py: TimedTasks._act TimedTasks.change TimedTasks.make TimedTasks.pause TimedTasks.run_now TimedTasks.withdraw
 
 [host]
 # The host's own work: no person asked, and what comes out holds no word of a task.
 # The name is one that others have as well, so that its users can't be told by it.
 app/gateway/account_ends.py: HereEnds.look
-app/gateway/agent_sharing.py: stop_work_of
-app/gateway/app.py: _gateway_lifespan _start_scheduled_task_notification_delivery
+app/gateway/agent_sharing.py: _runs stop_work_of
+app/gateway/app.py: _channel_services_lifetime _gateway_lifespan _start_scheduled_task_notification_delivery
 app/gateway/checkpoint_retention.py: enforce_completed_run_retention enforce_thread_retention enforce_trailing_duration_retention
 app/gateway/deps.py: <module> _cleanup_recovered_scheduled_goals _drain_inflight_runs _mark_latest_startup_recovered_threads_error _run_admission_hook get_run_context
+# Whoever takes a store from one of these is found by the store's name.
+app/gateway/deps.py: get_scheduled_task_repo get_scheduled_task_run_repo get_subagent_batch_repo get_thread_store
+app/gateway/routers/features.py: _scheduled_tasks_feature
+app/gateway/search_corpus.py: available_message_search_provider
 app/gateway/left_sessions.py: end_left_sessions
 app/gateway/resident_runtime.py: ResidentRuntime._close_for_file_settlement ResidentRuntime._close_incomplete_resident ResidentRuntime._inventory_runs ResidentRuntime._reconcile_rows ResidentRuntime.drain_workers ResidentRuntime.inventory_runs ResidentRuntime.recover_originals ResidentRuntime.seal ResidentRuntime.settle_pending install_resident_runtime
 app/gateway/run_input_cleanup.py: queued_upload_cleanup_lifetime
@@ -143,7 +158,7 @@ h/agent_instances/runtime.py: complete_environment
 h/agent_instances/timed_acts.py: TimedTasks.__init__
 h/agent_instances/timed_pieces.py: TimedPieces.discard TimedPieces.make TimedPieces.read TimedPieces.recover
 h/agent_instances/timed_tasks.py: forget newest settles
-h/agent_instances/work_execution.py: WorkExecution.context WorkExecution.finish WorkExecution.observe_run WorkExecution.report
+h/agent_instances/work_execution.py: WorkExecution.context WorkExecution.finish WorkExecution.report
 h/persistence/scheduled_task_details/model.py: NewTaskDetails.row
 h/persistence/scheduled_task_details/sql.py: ScheduledTaskDetailsRepository.get
 h/extensions/host_capabilities.py: HostCapabilities.__init__ HostCapabilities.start
@@ -154,7 +169,7 @@ h/runtime/events/producer.py: run_producer_context
 h/runtime/events/terminal.py: RecoveryTerminalPublisher.__init__ RecoveryTerminalPublisher.lifecycle_guard _RecoveryRunLifecycleGuard _RecoveryRunLifecycleGuard.__call__ _RecoveryRunLifecycleGuard.check_in_session confirm_terminal_event
 h/subagents/checkpoints.py: subagent_checkpoint_runtime
 h/workspace_changes/recorder.py: record_workspace_changes
-h/extensions/completed_run_evidence.py: HostCompletedRunEvidenceReader.__init__ HostCompletedRunEvidenceReader._content_bytes HostCompletedRunEvidenceReader._content_hash HostCompletedRunEvidenceReader._event_conditions HostCompletedRunEvidenceReader._owned HostCompletedRunEvidenceReader._resolve_snapshot HostCompletedRunEvidenceReader._run HostCompletedRunEvidenceReader.get_snapshot HostCompletedRunEvidenceReader.list_changed_runs HostCompletedRunEvidenceReader.read_events
+h/extensions/completed_run_evidence.py: HostCompletedRunEvidenceReader.__init__ HostCompletedRunEvidenceReader._content_bytes HostCompletedRunEvidenceReader._content_hash HostCompletedRunEvidenceReader._event_conditions
 h/skills/mutations/service.py: HostSkillMutationService._sources_locked
 
 [operator]
@@ -168,7 +183,7 @@ h/tui/saved_threads.py: SavedThreads._require_empty SavedThreads._roots
 
 [account]
 # A person's deletion, export and access: what is theirs is chosen by the rules, nothing is shown.
-app/gateway/account_data/chats.py: _Chat.unfinished _decide _delete _left _may_still_write _names_go _reserved _runs_in_memory _streams _works whose
+app/gateway/account_data/chats.py: _Chat.unfinished _checkpoints _follow_up_work _history _decide _delete _left _may_still_write _names_go _reserved _runs_in_memory _streams _works whose
 app/gateway/account_data/register.py: <module>
 app/gateway/account_ends.py: account_work_of
 app/gateway/account_data/delete.py: _purge_search_rows with_data
@@ -374,4 +389,4 @@ h/agent_instances/ownership.py: accounts_turned_off seat_released set_owner
 h/agent_instances/timed_pieces.py: TimedPieces._bring TimedPieces._claimed TimedPieces.goes_on_admission
 h/agent_instances/timed_task_views.py: _time state_of
 h/agent_instances/work.py: AgentWork._admit_sources AgentWork._redact
-h/agent_instances/work_execution.py: WorkExecution.bind WorkExecution.validate WorkExecution.workspace_ready
+h/agent_instances/work_execution.py: WorkAttempt.observe_run WorkExecution.bind WorkExecution.validate WorkExecution.workspace_ready

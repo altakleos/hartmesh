@@ -75,6 +75,12 @@ NEW = {
     "a store under another name": "async def said(kept, thread_id, run_id):\n    return await kept.list_messages_by_run(thread_id, run_id)\n",
     "a store handed to a class": "class Notice:\n    def __init__(self, app):\n        self.runs = app.state.run_store\n",
     "a route that asks for no conversation": "@require_permission('threads', 'read')\nasync def said(request, run_id):\n    return await get_run_store(request).get(run_id, user_id=None)\n",
+    "a task for no reader": "async def words(work, session, synth, work_id):\n    return await work._row(session, synth, work_id, reader=None)\n",
+    "a store by its name": "async def said(app, run_id):\n    return await getattr(app.state, 'run_store').get(run_id, user_id=None)\n",
+    "a store by its name, if there is one": "async def said(app, run_id):\n    return await getattr(app.state, 'run_store', None).get(run_id, user_id=None)\n",
+    "batches from the request": "async def batch(request, batch_id):\n    return await get_subagent_batch_repo(request).get(batch_id)\n",
+    "set times from the request": "async def title(request, task_id):\n    return await get_scheduled_task_repo(request).get(task_id)\n",
+    "a route that is given a run as well": "@require_permission('threads', 'read', owner_check=True)\nasync def said(request, thread_id, run_id):\n    return await get_run_store(request).get(run_id, user_id=None)\n",
 }
 
 
@@ -112,3 +118,10 @@ def test_a_new_user_of_a_step_is_noticed():
     helper = "packages/harness/deerflow/agent_instances/conversations.py::AgentConversations.described"
     found = functions() | read("async def whose(authority, thread_id):\n    return (await authority.described(thread_id)).work_id\n", "app/new.py")
     assert users(found, helper) - KNOWN == {"app/new.py::whose"}
+
+
+def test_a_new_place_that_watches_a_tasks_run_is_noticed():
+    helper = "packages/harness/deerflow/agent_instances/work_execution.py::WorkExecution.observe_run"
+    assert helper in GROUPS["step"]
+    found = functions() | read("async def watch(service, execution, scope, run):\n    await service.observe_run(execution, scope, run)\n", "app/new.py")
+    assert users(found, helper) - KNOWN == {"app/new.py::watch"}

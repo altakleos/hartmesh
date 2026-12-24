@@ -11,6 +11,7 @@ from test_agent_instances import instances as instances
 from test_agent_work_records import work as work
 from test_synth_worker import _no_room
 from test_synth_worker import company as company
+from test_synth_worker import open_tasks as open_tasks
 from test_timed_piece_ends import QUESTION, RESULT
 from test_timed_piece_ends import works as works
 from test_timed_piece_skips import answer, resume, source, status_of
@@ -29,7 +30,7 @@ from deerflow.persistence.scheduled_task_runs.model import ScheduledTaskRunRow
 from deerflow.persistence.scheduled_tasks.model import ScheduledTaskRow
 from deerflow.runtime.runs.store.memory import MemoryRunStore
 
-pytestmark = pytest.mark.asyncio
+pytestmark = [pytest.mark.asyncio, pytest.mark.usefixtures("open_tasks")]
 
 
 @pytest.fixture

@@ -3,9 +3,21 @@
 A function is found when it names a table with a task's words, notes, questions,
 answers or results, also under an alias or in plain SQL; when it names the
 folder a task's files lie in; when it looks at which task a conversation belongs
-to; when it asks who may use a synth, which is how a conversation is reached; or
+to; when it asks who may use a synth, which is how a conversation is reached;
+when it fetches an assignment and says that nobody reads it (``reader=None``); or
 when it takes up one of the stores that hand out a conversation's runs, events,
-title, batches, set times or state by an id alone.
+title, batches, set times or state by an id alone: as a name or an attribute,
+with ``getattr`` and the name written out, or from a ``get_...`` function.
+
+It goes by names, and so it does not see
+
+- a store that is handed over under a name of its own and read by a method that
+  other things have too, such as ``get``;
+- a name that is put together while the program runs;
+- a reader who is a variable and happens to be None;
+- who calls a method of a step or of the host whose name is a common one, such as
+  ``context``, ``finish`` or ``report``;
+- whether a check that is there is the right one, or comes first.
 """
 
 import ast
@@ -69,11 +81,10 @@ STORES = tuple(
         "runtime/runs/",
     )
 )
-# What the stores are called where somebody takes them up.
+# What the stores are called where somebody takes them up, also with ``get_`` or ``_`` before it.
 KEEPERS = frozenset(
     """
     RunRepository DbRunEventStore SubagentBatchRepository ThreadMetaRepository ScheduledTaskRepository ScheduledTaskRunRepository
-    get_run_store get_run_event_store get_thread_store get_checkpointer get_run_manager
     RunManager run_manager run_store run_event_store event_store thread_store checkpointer
     subagent_batch_repo batch_repo scheduled_task_repo scheduled_task_run_repo task_repo task_run_repo
     """.split()
@@ -135,10 +146,23 @@ def _reaches(node, known):
 
 def _keeps(node):
     name = node.id if isinstance(node, ast.Name) else node.attr if isinstance(node, ast.Attribute) else ""
-    return {KEPT} if name.lstrip("_") in KEEPERS else set()
+    if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "getattr" and isinstance(node.args[1], ast.Constant):
+        name = node.args[1].value
+    return {KEPT} if name.lstrip("_").removeprefix("get_") in KEEPERS else set()
+
+
+def _for_nobody(node):
+    """Whether an assignment is fetched here without a person who must be able to read it."""
+    if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "_row"):
+        return set()
+    return {MODELS["AgentWorkRow"]} if any(given.arg == "reader" and isinstance(given.value, ast.Constant) and given.value.value is None for given in node.keywords) else set()
 
 
 def _is_door(node):
+    """The check looks at the conversation. What else the route is given the id of, a run or a batch, may be of another one."""
+    arguments = getattr(node, "args", None)
+    if isinstance(arguments, ast.arguments) and any(given.arg.endswith("_id") and given.arg != "thread_id" for given in arguments.args + arguments.kwonlyargs):
+        return False
     asked = [call for call in getattr(node, "decorator_list", []) if isinstance(call, ast.Call) and isinstance(call.func, ast.Name) and call.func.id == "require_permission"]
     return any(given.arg == "owner_check" and isinstance(given.value, ast.Constant) and given.value.value is True for call in asked for given in call.keywords)
 
@@ -171,7 +195,7 @@ class _Reader(ast.NodeVisitor):
 
     def generic_visit(self, node):
         here = self._here()
-        here.reaches |= _reaches(node, self.known) | _keeps(node)
+        here.reaches |= _reaches(node, self.known) | _keeps(node) | _for_nobody(node)
         # A function handed over without being called is used all the same.
         if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name):
             owner = node.value.id

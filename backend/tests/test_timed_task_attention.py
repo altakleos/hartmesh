@@ -11,6 +11,7 @@ from test_agent_instances import instances as instances
 from test_agent_work_records import work as work
 from test_synth_worker import _no_room
 from test_synth_worker import company as company
+from test_synth_worker import open_tasks as open_tasks
 from test_timed_piece_ends import LIMIT, QUESTION, RESULT, began, limited
 from test_timed_piece_ends import works as works
 from test_timed_piece_skips import answer, resume, source, status_of
@@ -28,7 +29,7 @@ from deerflow.persistence.agent_instances.human_input import HumanInputRequestRo
 from deerflow.persistence.agent_instances.work import AgentWorkRow
 from deerflow.persistence.scheduled_task_details.model import ScheduledTaskDetailsRow
 
-pytestmark = pytest.mark.asyncio
+pytestmark = [pytest.mark.asyncio, pytest.mark.usefixtures("open_tasks")]
 ATTENTION = "/api/attention"
 
 
