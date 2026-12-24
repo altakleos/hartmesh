@@ -361,8 +361,6 @@ async def _persist_terminal(manager, record, status, *, error=None, stop_reason=
             deadline = manager._parse_lease_deadline(record.lease_expires_at)
             unconfirmed = unconfirmed and deadline is not None and deadline > datetime.now(UTC)
         await manager._mark_ownership_lost(record, reason=UNCONFIRMED_ERROR, require_active=False, terminal_write_unconfirmed=unconfirmed)
-        if unconfirmed:
-            manager.schedule_end_of_unconfirmed_runs()
         return StatusFinalization(finalized=False)
 
 

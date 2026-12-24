@@ -70,6 +70,7 @@ from deerflow.utils.assembly_io import run_assembly
 from deerflow.utils.bash_exit import BASH_TOOL_NAMES, bash_exit_status
 from deerflow.utils.file_io import await_drained
 from deerflow.utils.messages import message_content_to_text
+from deerflow.utils.storable_text import error_text
 
 if TYPE_CHECKING:
     from deerflow.models.reasoning import ResolvedReasoning
@@ -2022,7 +2023,7 @@ class SubagentExecutor:
                             self.authz_attributes = normalize_authz_attributes(principal.attributes)
                             self._skill_authorization = None
                         except Exception as exc:
-                            result.try_set_terminal(SubagentStatus.FAILED, error=str(exc))
+                            result.try_set_terminal(SubagentStatus.FAILED, error=error_text(exc))
                             return result
                     with result._state_lock:
                         if result.status.is_terminal:
@@ -2031,14 +2032,14 @@ class SubagentExecutor:
                         result.started_at = _utcnow()
                     return await self._aexecute_admitted(task, result)
             except SubagentCheckpointError as exc:
-                result.try_set_terminal(SubagentStatus.FAILED, error=str(exc), admission_failure=True)
+                result.try_set_terminal(SubagentStatus.FAILED, error=error_text(exc), admission_failure=True)
                 return result
             except SubagentCapacityError as exc:
                 result.try_set_terminal(
                     SubagentStatus.FAILED,
                     error="No worker slot is available while previous subagents are paused. Complete the priority work in the main Agent or resume the previous subagents first."
                     if self.input_gate is not None and not self.input_gate.can_queue
-                    else str(exc),
+                    else error_text(exc),
                     admission_failure=True,
                 )
                 return result
@@ -2518,7 +2519,7 @@ class SubagentExecutor:
             logger.exception(f"[trace={self.trace_id}] Subagent {self.config.name} async execution failed")
             result.try_set_terminal(
                 SubagentStatus.FAILED,
-                error=str(e),
+                error=error_text(e),
                 stop_reason=self._consume_guard_stop_reason(interrupted_only=True),
                 token_usage_records=collector.snapshot_records() if collector is not None else None,
                 tool_receipts=terminal_receipts(),
@@ -2714,7 +2715,7 @@ class SubagentExecutor:
         except FuturesTimeoutError as exc:
             # Publish the synchronous API's failure before cancellation can
             # reach task-stop observers or win the terminal-state race.
-            result_holder.try_set_terminal(SubagentStatus.FAILED, error=str(exc))
+            result_holder.try_set_terminal(SubagentStatus.FAILED, error=error_text(exc))
             result_holder.cancel_event.set()
             if future is not None:
                 future.cancel()
@@ -2764,7 +2765,7 @@ class SubagentExecutor:
             return self._execute_in_isolated_loop(task, result)
         except Exception as e:
             logger.exception(f"[trace={self.trace_id}] Subagent {self.config.name} execution failed")
-            result.try_set_terminal(SubagentStatus.FAILED, error=str(e))
+            result.try_set_terminal(SubagentStatus.FAILED, error=error_text(e))
             return result
 
     def execute_async(self, task: str, task_id: str | None = None) -> str:
@@ -2881,7 +2882,7 @@ class SubagentExecutor:
                         execution_task,
                     )
                     execution_detached = True
-                result.try_set_terminal(SubagentStatus.FAILED, error=str(exc))
+                result.try_set_terminal(SubagentStatus.FAILED, error=error_text(exc))
                 return result
             finally:
                 result._execution_timeout = None

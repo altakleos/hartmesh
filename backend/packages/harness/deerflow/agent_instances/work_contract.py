@@ -3,15 +3,17 @@
 from datetime import UTC, datetime
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StrictBool, StringConstraints, WrapValidator, field_validator, model_validator
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, StrictBool, StringConstraints, WrapValidator, field_validator, model_validator
 
 from deerflow.agent_instances import timed_tasks
 from deerflow.config.work_policy import WorkPriority
+from deerflow.utils.storable_text import without_nul
 from deerflow.utils.thread_id import validate_thread_id
 
 Key = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{32}$")]
 Revision = Annotated[int, Field(strict=True, ge=1, le=2147483647)]
-Statement = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=4096)]
+# A synth's own report comes through no route that could clean it.
+Statement = Annotated[str, BeforeValidator(lambda said: without_nul(said) if isinstance(said, str) else said), StringConstraints(strip_whitespace=True, min_length=1, max_length=4096)]
 
 
 def _may_be_empty(value, handler):

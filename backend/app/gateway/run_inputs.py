@@ -18,6 +18,7 @@ from starlette.formparsers import MultiPartException, MultiPartParser
 
 from app.gateway.authz import require_permission
 from app.gateway.deps import get_agent_runs, get_config, get_current_user, get_run_manager
+from app.gateway.storable_text import holds_unstorable
 from deerflow.config.app_config import AppConfig
 from deerflow.runtime.runs.inputs import MAX_VISIBLE_INPUTS, InputCancelled, InputConflict, RunInputs, input_sender
 from deerflow.runtime.runs.manager import RunManager
@@ -99,6 +100,8 @@ class RunInputRequest(BaseModel):
 
     @model_validator(mode="after")
     def bounded_context(self):
+        if holds_unstorable(self.context):
+            raise ValueError("Input context holds a character that cannot be stored")
         if len(json.dumps(self.context, ensure_ascii=True, allow_nan=False).encode()) > 32 * 1024:
             raise ValueError("Input context exceeds 32 KiB")
         return self

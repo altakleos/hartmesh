@@ -50,7 +50,7 @@ from app.gateway.open_streams import OpenStream
 from app.gateway.refusals import SynthUnavailable
 from app.gateway.run_models import RunCreateRequest
 from app.gateway.run_origin import INTERFACE_REQUEST, REPLY_DESTINATION, resolve_request_origin, stamp_reply_destination
-from app.gateway.storable_text import make_storable, refuse_nul
+from app.gateway.storable_text import make_storable, refuse_unstorable
 from app.gateway.utils import sanitize_log_param
 from app.mcp_tasks.errors import PermanentNotificationError
 from deerflow.agent_instances.contract import AgentDenied
@@ -2149,7 +2149,7 @@ async def abuild_checkpoint_state_accessor(
     identity changed while it waited rebuilds instead of reusing the
     winner's graph.
     """
-    refuse_nul(checkpoint_id)
+    refuse_unstorable(checkpoint_id)
     inspection_for_read = await run_assembly(_load_checkpoint_read_inspection)
     inspection = await inspection_for_read(request, thread_id)
     kwargs: dict[str, Any] = {
@@ -2277,8 +2277,7 @@ async def apply_checkpoint_to_run_config(
 
     if not checkpoint_id:
         return
-    refuse_nul(checkpoint_id)
-    refuse_nul(checkpoint_ns)
+    refuse_unstorable([checkpoint_id, checkpoint_ns])
 
     read_config: dict[str, Any] = {
         "configurable": {
@@ -3018,8 +3017,13 @@ async def _start_run(
 
     # Every way to start a run comes through here: the web, the chat apps and
     # what the Gateway starts itself, such as a schedule with older words.
-    sent = {name: getattr(body, name, None) for name in ("input", "command", "metadata")}
+    # A person writes the first four freely. All the rest names or sets something,
+    # and a run that has started with such a name could only fail.
+    config = getattr(body, "config", None) or {}
+    sent = {name: getattr(body, name, None) for name in ("input", "command", "metadata")} | {"config": config.get("metadata")}
     make_storable(sent, frozenset(sent))
+    named = ("assistant_id", "context", "checkpoint", "checkpoint_id", "interrupt_before", "interrupt_after", "conversation_references")
+    refuse_unstorable([{key: value for key, value in config.items() if key != "metadata"}, *(getattr(body, name, None) for name in named)])
 
     capture_intent = None
     if capture_requested:

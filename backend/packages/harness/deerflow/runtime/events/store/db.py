@@ -275,7 +275,7 @@ class DbRunEventStore(RunEventStore):
             if row.producer_epoch != authority.producer_epoch or row.producer_state not in states or row.owner_worker_id != authority.owner_worker_id:
                 raise RunEventProducerRejected("Run producer was closed or revoked")
         elif authority.source == "takeover":
-            if row.status != "error" or row.producer_state != "revoked":
+            if row.status not in ("error", "interrupted") or row.producer_state != "revoked":
                 raise RunEventProducerRejected("Takeover publisher no longer matches the committed Run")
         elif authority.source != "audit":
             raise RunEventProducerRejected("Unsupported host event authority")

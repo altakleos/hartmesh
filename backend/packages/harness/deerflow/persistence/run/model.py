@@ -15,8 +15,9 @@ from deerflow.utils.storable_text import without_nul
 class SpokenText(TypeDecorator):
     """What a person, a model or an error said, without what a database cannot hold.
 
-    These columns are written together with the end of a run. One character in
-    them must not keep the run from ending, or its conversation stays busy.
+    These columns are written together with the end of a run or of a batch item.
+    One character in them must not keep it from ending: a conversation would stay
+    busy, and an item would run, and be paid for, again.
     """
 
     impl = Text

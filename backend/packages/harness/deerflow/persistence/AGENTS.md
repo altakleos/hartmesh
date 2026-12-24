@@ -30,8 +30,8 @@ A NUL never reaches the `runs` table. PostgreSQL refuses one in text, and keeps 
 in JSON but then refuses each query that reads a field of it. Either left a run
 unended and its conversation busy. Use `SpokenText` for a new text column that is
 written with the end of a run, and `_safe_json` for JSON.
-Without run leases, `RunManager` itself keeps trying to end a run whose end the
-store refused (`_end_unconfirmed_runs`), with a plain error of its own.
+Without run leases, `RunManager` itself keeps trying to end each run it had to
+fence (`_end_unended_runs`), with plain words of its own.
 
 RunRepository's private `_borrowed_inflight` requires the caller's active
 same-engine transaction, reads every pending/running row under a strict bound,

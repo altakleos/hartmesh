@@ -74,8 +74,8 @@ class RecoveryTerminalTarget:
             raise TypeError("RecoveryTerminalTarget must be issued by RecoveryTerminalPublisher")
         if operation_kind != "run":
             raise ValueError("Recovery terminal evidence is limited to ordinary runs")
-        if committed_status != "error":
-            raise ValueError("Takeover recovery terminal evidence must be error")
+        if committed_status not in ("error", "interrupted"):
+            raise ValueError("Takeover recovery terminal evidence must be error or, after a Stop, interrupted")
         if not thread_id or not run_id:
             raise ValueError("Recovery terminal target requires thread_id and run_id")
         if user_id is not None and not isinstance(user_id, str):
@@ -122,9 +122,10 @@ class _RecoveryRunLifecycleGuard(SessionAwareRunEventLifecycleGuard):
     thread_id: str
     run_id: str
     user_id: str | None
+    status: str = "error"
 
     def _matches(self, row: dict | None) -> bool:
-        return row is not None and row.get("run_id") == self.run_id and row.get("thread_id") == self.thread_id and row.get("operation_kind", "run") == "run" and row.get("status") == "error"
+        return row is not None and row.get("run_id") == self.run_id and row.get("thread_id") == self.thread_id and row.get("operation_kind", "run") == "run" and row.get("status") == self.status
 
     async def __call__(self) -> bool:
         return self._matches(await self.run_store.get(self.run_id, user_id=self.user_id))
@@ -141,7 +142,8 @@ class _RecoveryRunLifecycleGuard(SessionAwareRunEventLifecycleGuard):
 class RecoveryTerminalPublisher:
     """Publish one confirmed error terminal for each successful takeover claim.
 
-    ``RunStore.claim_for_takeover()`` atomically commits ``status=error``. The
+    ``RunStore.claim_for_takeover()`` atomically commits ``status=error``, or
+    ``interrupted`` for a stopped run that its own worker ends so. The
     target therefore pins that known outcome rather than deriving authority
     from a later RunRow read.
     """
@@ -150,10 +152,10 @@ class RecoveryTerminalPublisher:
         self._store = store
         self._run_store = run_store
 
-    def lifecycle_guard(self, *, thread_id: str, run_id: str, user_id: str | None) -> Callable[[], Awaitable[bool]]:
+    def lifecycle_guard(self, *, thread_id: str, run_id: str, user_id: str | None, status: str = "error") -> Callable[[], Awaitable[bool]]:
         """Return a guard that rejects publication after Run deletion or identity drift."""
 
-        return _RecoveryRunLifecycleGuard(self._run_store, thread_id, run_id, user_id)
+        return _RecoveryRunLifecycleGuard(self._run_store, thread_id, run_id, user_id, status)
 
     def authorize_takeover(
         self,
@@ -165,6 +167,7 @@ class RecoveryTerminalPublisher:
         operation_kind: str,
         run_incarnation: str | None = None,
         retention_revision: int = 0,
+        status: str = "error",
     ) -> RecoveryTerminalTarget | None:
         """Issue one-shot publication authority only for a committed run takeover."""
         if claimed is not True or operation_kind != "run":
@@ -174,7 +177,7 @@ class RecoveryTerminalPublisher:
             run_id=run_id,
             user_id=user_id,
             operation_kind=operation_kind,
-            committed_status="error",
+            committed_status=status,
             _issuer=_RECOVERY_TARGET_ISSUER,
             run_incarnation=run_incarnation,
             retention_revision=retention_revision,
@@ -190,7 +193,7 @@ class RecoveryTerminalPublisher:
             return await self._publish_identity(identity)
 
     async def _publish_identity(self, identity: _RecoveryTargetIdentity) -> TerminalEventConfirmation:
-        guard = self.lifecycle_guard(thread_id=identity.thread_id, run_id=identity.run_id, user_id=identity.user_id)
+        guard = self.lifecycle_guard(thread_id=identity.thread_id, run_id=identity.run_id, user_id=identity.user_id, status=identity.committed_status)
         await self._ensure_delivery_receipt(identity, guard)
         try:
             confirmation = await confirm_terminal_event(

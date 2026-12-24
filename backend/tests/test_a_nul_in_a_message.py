@@ -70,15 +70,58 @@ def test_what_the_model_says_cannot_keep_a_run_from_ending(real_gateway, monkeyp
     _goes_on(real_gateway, thread, ended)
 
 
-def test_a_run_that_cannot_be_stored_leaves_the_conversation_free(real_gateway):  # noqa: F811
+@pytest.mark.parametrize("sent", ["a\x00b", "a\ud83d"], ids=["nul", "half a surrogate"])
+def test_what_names_something_in_a_run_is_refused_before_it_starts(real_gateway, sent):  # noqa: F811
     thread = _conversation(real_gateway)
-    for body in ({"context": {"note": "a\x00b"}}, {"config": {"configurable": {"note": "a\x00b"}}}, {"assistant_id": "lead\x00agent"}):
-        _say(real_gateway, thread, "one", **body)
+    for more in (
+        {"config": {"configurable": {"checkpoint_id": sent}}},
+        {"config": {"configurable": {"checkpoint_ns": sent}}},
+        {"config": {"configurable": {"note": [{"one": sent}]}}},
+        {"config": {"configurable": {sent: "one"}}},
+        {"config": {"tags": [sent]}},
+        {"context": {"model_name": sent}},
+        {"context": {"note": sent}},
+        {"checkpoint": {"checkpoint_id": sent}},
+        {"checkpoint_id": sent},
+        {"interrupt_before": [sent]},
+        {"interrupt_after": [sent]},
+        {"conversation_references": [sent]},
+        {"assistant_id": sent},
+    ):
+        body = {**_LEAD, "input": {"messages": [{"role": "user", "content": "one"}]}, **more}
+        said = real_gateway.post(f"/api/threads/{thread}/runs/wait", content=json.dumps(body), headers={"content-type": "application/json"})
+        assert (said.status_code, "cannot be stored" in said.text) == (422, True), (more, said.text)
 
-    said = _say(real_gateway, thread, "and now?")
+    # What a person notes about a run is free text here too.
+    assert _say(real_gateway, thread, "one", config={"metadata": {"note": "a\x00b"}}).status_code == 200
+    _goes_on(real_gateway, thread, "success")
 
-    assert said.status_code == 200, said.text
-    assert not {"pending", "running"} & {run["status"] for run in real_gateway.get(f"/api/threads/{thread}/runs").json()}
+
+def test_a_run_that_fails_on_such_a_name_leaves_the_conversation_free(real_gateway, monkeypatch):  # noqa: F811
+    """Should one get past the rule, the run ends all the same."""
+    monkeypatch.setattr("app.gateway.services.refuse_unstorable", lambda sent: None)
+    for name in ("checkpoint_id", "checkpoint_ns"):
+        thread = _conversation(real_gateway)
+        _say(real_gateway, thread, "one", config={"configurable": {name: "a\x00b"}})
+
+        said = _say(real_gateway, thread, "and now?")
+
+        assert said.status_code == 200, said.text
+        assert not {"pending", "running"} & {run["status"] for run in real_gateway.get(f"/api/threads/{thread}/runs").json()}
+
+
+def test_a_change_of_the_state_keeps_the_title_without_it(real_gateway):  # noqa: F811
+    thread = _conversation(real_gateway)
+
+    def change(**body):
+        return real_gateway.post(f"/api/threads/{thread}/state", json=body)
+
+    changed = change(values={"title": "one\x00two"})
+    assert (changed.status_code, changed.json()["values"]["title"]) == (200, "onetwo"), changed.text
+    assert real_gateway.get(f"/api/threads/{thread}").json()["values"]["title"] == "onetwo"
+    assert change(values={"title": "three"}, as_node="a\x00b").status_code == 422
+    assert real_gateway.get(f"/api/threads/{thread}/state").json()["values"]["title"] == "onetwo"
+    assert change(values={"title": "three"}, as_node="a_node").status_code == 200
 
 
 def test_a_schedule_with_older_words_runs(real_gateway):  # noqa: F811
@@ -100,6 +143,9 @@ def test_a_message_for_a_run_that_works_already_loses_it_too():
     assert _parse_input(RunInputRequest, json.dumps(sent)).text == "onetwo"
     with pytest.raises(HTTPException):
         _parse_input(RunInputRequest, json.dumps({**sent, "text": "\x00"}))
+    # The run it starts later would be refused, so this is told at once.
+    with pytest.raises(HTTPException):
+        _parse_input(RunInputRequest, json.dumps({**sent, "context": {"note": "a\x00b"}}))
 
 
 def test_a_conversation_that_is_blocked_already_is_free_after_the_next_start(real_gateway):  # noqa: F811

@@ -582,6 +582,7 @@ class MemoryRunStore(RunStore):
         error: str,
         stop_reason: str | None = None,
         target: CancelTarget | None = None,
+        status: str = "error",
     ) -> bool:
         from deerflow.utils.time import is_lease_expired
 
@@ -593,7 +594,7 @@ class MemoryRunStore(RunStore):
         lease = run.get("lease_expires_at")
         if not is_lease_expired(lease, grace_seconds=grace_seconds):
             return False
-        run["status"] = "error"
+        run["status"] = status
         run["error"] = error
         if stop_reason is not None:
             run["stop_reason"] = stop_reason

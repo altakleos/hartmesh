@@ -1447,10 +1447,11 @@ class RunRepository(RunStore):
         error: str,
         stop_reason: str | None = None,
         target: CancelTarget | None = None,
+        status: str = "error",
     ) -> bool:
         # Scope includes the actual SQL operation, commit response and session
         # exit. Cancellation cannot detach a cursor/commit from its owner.
-        return await await_drained(self._claim_for_takeover_owned(run_id, grace_seconds=grace_seconds, error=error, stop_reason=stop_reason, target=target))
+        return await await_drained(self._claim_for_takeover_owned(run_id, grace_seconds=grace_seconds, error=error, stop_reason=stop_reason, target=target, status=status))
 
     @staticmethod
     def _failed_capture_kwargs(row: RunRow, *, inventory_reason: str) -> dict[str, Any] | None:
@@ -1480,9 +1481,9 @@ class RunRepository(RunStore):
         except Exception:
             raise OutputEvidenceError() from None
 
-    async def _claim_for_takeover_owned(self, run_id, *, grace_seconds, error, stop_reason, target):
+    async def _claim_for_takeover_owned(self, run_id, *, grace_seconds, error, stop_reason, target, status):
         values: dict[str, Any] = {
-            "status": "error",
+            "status": status,
             "producer_state": "revoked",
             "producer_epoch": uuid4().hex,
             "error": error,
