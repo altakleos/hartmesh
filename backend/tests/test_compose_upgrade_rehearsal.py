@@ -76,6 +76,7 @@ from _compose_upgrade_rehearsal import (
     fstab_block,
     listed_product,
     listing_problems,
+    literal,
     live,
     log_lines,
     message_observation,
@@ -749,6 +750,45 @@ def seed_no_agents(r, phase):
     r.saved["phase_1"] = observe(r)
 
 
+def schedule(person, title):
+    body = {"title": title, "prompt": "Say hello", "schedule_type": "cron", "schedule_spec": {"cron": "0 9 1 1 *"}, "timezone": "UTC"}
+    return person.request("POST", "/api/scheduled-tasks", json=body).json()["id"]
+
+
+def read_with_token(bundle, token, thread):
+    return httpx.get(f"{bundle.url}/api/threads/{thread}", headers={"Authorization": f"Bearer {token}"}, trust_env=False, timeout=60).status_code
+
+
+def seed_accounts(r, phase):
+    """An account turned off, one whose seat was released, an access token and a schedule left "running", as the older release leaves them."""
+    bundle, member = r.older, r.person("member")
+    left = {}
+    for label in ("leaver", "departed"):
+        person = sign_in(bundle, PERSON_EMAILS[label], PERSON_PASSWORD, how="register")
+        thread = person.thread()
+        person.upload(thread, GIVEN)
+        left[label] = {"id": person.user["id"], "thread": thread, "schedule": schedule(person, f"Rehearsal {label}")}
+        person.client.close()
+        code, document = bundle.accounts("disable", PERSON_EMAILS[label])
+        assert code == 0 and document["verdict"] == "disabled", document
+    code, document = bundle.accounts("release-seat", account_id=left["departed"]["id"])
+    assert code == 0 and document["released"] == left["departed"]["id"], document
+    # The released person's Space is emptied by a later pass, which the saved pending operations must not catch.
+    eventually(lambda: not pending_operations(bundle), timeout=300, interval=5)
+
+    thread = member.thread()
+    token = member.request("POST", "/api/v1/auth/pats", json={"name": "rehearsal", "scopes": ["threads:read"]}, expected=201).json()["token"]
+    assert read_with_token(bundle, token, thread) == 200
+    # What a manual start that failed left of a due run: running, without the lease by which it would be found again.
+    stuck = schedule(member, "Rehearsal stuck")
+    changed = bundle.psql(
+        f"WITH stuck AS (UPDATE scheduled_tasks SET status = 'running', next_run_at = now() - interval '1 hour', lease_owner = NULL, lease_expires_at = NULL WHERE id = {literal(stuck)} RETURNING id) SELECT count(*) FROM stuck"
+    )
+    assert changed == "1", changed
+    r.saved["accounts"] = {**left, "token": token, "token_thread": thread, "stuck": stuck}
+    phase["accounts"] = {**left, "stuck": stuck}
+
+
 SEEDS = {"agents": seed_old_agents, "synths": seed_synths, "no-agents": seed_no_agents}
 
 
@@ -1002,6 +1042,48 @@ def settle(bundle, space, operation):
     return [document["verdict"], discarded["verdict"]]
 
 
+def check_accounts(r):
+    """What the older release did to accounts is known, can be undone where it could, and is finished where it was not."""
+    saved, bundle, admin = r.saved["accounts"], r.candidate, r.person("admin")
+    leaver, departed = saved["leaver"], saved["departed"]
+    assert read_with_token(bundle, saved["token"], saved["token_thread"]) == 200, "an access token of before the upgrade no longer works"
+    listed = admin.request("GET", "/api/v1/people").json()
+    states = {person["id"]: person["state"] for person in listed["people"]}
+    assert states == {r.user_ids["admin"]: "on", r.user_ids["member"]: "on", leaver["id"]: "off"} and listed["seats"]["in_use"] == 3, listed
+    code, document = bundle.accounts("disable", required("HARTMESH_BUNDLE_ADMIN_EMAIL"))
+    assert code == 1 and document["error"] == "last_administrator", document
+
+    refused = Person(bundle)
+    refused.request("POST", "/api/v1/auth/login/local", data={"username": PERSON_EMAILS["leaver"], "password": PERSON_PASSWORD}, expected=(401, 403))
+    refused.client.close()
+    answer = admin.request("POST", f"/api/v1/people/{leaver['id']}/turn-on", json={"act_id": str(uuid.uuid4())}).json()
+    assert answer["person"]["state"] == "on", answer
+    person = sign_in(bundle, PERSON_EMAILS["leaver"], PERSON_PASSWORD)
+    person.request("GET", f"/api/langgraph/threads/{leaver['thread']}/state")
+    assert person.request("GET", f"/api/scheduled-tasks/{leaver['schedule']}").json()["status"] == "enabled", "the schedule the older release paused did not come back"
+    person.client.close()
+
+    code, document = bundle.accounts("enable", account_id=departed["id"])
+    assert code == 1 and document["error"] == "released", document
+    kept = f"SELECT count(*) FROM threads_meta WHERE user_id = {literal(departed['id'])}"
+    before = bundle.psql(kept)
+    # Repeated for an account an earlier release let go, the command deletes what was kept then.
+    code, document = bundle.accounts("release-seat", account_id=departed["id"])
+    assert code == 0 and document["released"] == departed["id"], document
+    eventually(lambda: bundle.psql(kept) == "0", timeout=180, interval=3)
+    return {"conversations_kept_by_the_older_release": before}
+
+
+def check_stuck_schedule(r):
+    """Running without a lease, it was never due again on the older release; the candidate runs it and sets its next date."""
+
+    def ran():
+        task = r.person("member").request("GET", f"/api/scheduled-tasks/{r.saved['accounts']['stuck']}").json()
+        return task if task["status"] == "enabled" and task["run_count"] == 1 else None
+
+    return {"last_run_id": eventually(ran, timeout=300, interval=5)["last_run_id"]}
+
+
 def finish_waiting_moves(r):
     """Settle each pending operation, grow each full Home offline, and see every move finish."""
     outcome, problems = {}, []
@@ -1201,6 +1283,8 @@ def test_phase_1_install_the_older_release_and_create_its_data(rehearsal):
     SEEDS[r.data](r, phase)
     if r.pair.kind == "synths-to-synths":
         r.saved["connections"] = phase["connections"] = connection_fixture(r, r.older, "seed")
+        if r.data == "synths":
+            seed_accounts(r, phase)
     r.saved["search_key"] = phase["search_key"] = search_key_fixture(r, r.older, "seed")
 
     def older_is_what_its_bundle_says():
@@ -1316,6 +1400,9 @@ def test_phase_3_existing_data_works_on_the_candidate(rehearsal):
         return phase["runs"]
 
     r.checks.run("new-runs-work", runs_work)
+    if r.data == "synths":
+        r.checks.run("stuck-schedule-runs-again", lambda: check_stuck_schedule(r))
+        r.checks.run("accounts-through-upgrade", lambda: check_accounts(r))
     if r.way_back == "bundle":
         # Saved for the way back only: a restored disk is compared with phase 1 instead.
         close_workspaces(r, r.candidate)
