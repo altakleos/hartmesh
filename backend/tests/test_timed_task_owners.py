@@ -425,6 +425,26 @@ async def test_the_download_names_the_synth_of_each_task(accounts):
     assert "user_id" not in task
 
 
+async def test_the_download_has_all_a_person_gave_with_a_task_of_the_assistant(accounts):
+    owner = accounts.world.owner
+    await accounts.tasks.create(
+        task_id="weekly",
+        user_id=owner,
+        thread_id=None,
+        context_mode="fresh_thread_per_run",
+        assistant_id=None,
+        title="weekly",
+        prompt="Write the weekly report",
+        schedule_type="cron",
+        schedule_spec=WEEKLY,
+        timezone="UTC",
+        next_run_at=datetime.now(UTC) + timedelta(days=1),
+        details=NewTaskDetails(given_by=owner, done_when="One page", sources=[FILE]),
+    )
+    (task,) = await accounts.tasks.list_by_user_with_synths(owner)
+    assert (task["done_when"], task["sources"]) == ("One page", [FILE]) and "synth" not in task
+
+
 # ── Closed again after somebody made a task ───────────────────────────────
 
 
