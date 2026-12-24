@@ -24,6 +24,7 @@ from typing import TYPE_CHECKING, Any
 import anyio
 
 from deerflow.sandbox.acquire_serialization import AcquireSerializer
+from deerflow.sandbox.acquisition_stop import stoppable_acquisition
 from deerflow.sandbox.exceptions import SandboxCapacityExceededError, SandboxNotFoundError
 from deerflow.sandbox.sandbox import SANDBOX_COMMAND_CALL
 
@@ -705,13 +706,16 @@ class SandboxLeaseManager:
             sandbox_id = await self._acquire_with_capacity_result(thread_id, user_id, key, group)
             return sandbox_id, self._cleanup_client(sandbox_id) if self._uses_exact_clients() else None
 
-        acquire_task = asyncio.create_task(acquire_candidate())
+        with stoppable_acquisition() as stop:
+            acquire_task = asyncio.create_task(acquire_candidate())
         try:
             sandbox_id, client = await asyncio.shield(acquire_task)
         except asyncio.CancelledError as cancellation:
             # Provider implementations commonly offload container startup to a
             # worker thread, which cannot be stopped by cancelling the awaiter.
-            # Reconcile the result before relinquishing the serializer.
+            # Reconcile the result before relinquishing the serializer. A wait
+            # for a free slot has started nothing and ends at this signal.
+            stop()
             try:
                 sandbox_id, client = await _drain_task_after_cancellation(acquire_task)
             except Exception:

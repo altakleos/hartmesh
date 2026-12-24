@@ -200,6 +200,32 @@ async def test_repeated_cancellation_drains_attach_and_preserves_returned_client
 
 
 @pytest.mark.anyio
+async def test_stop_ends_the_wait_for_a_place_and_leaves_the_home_free(tmp_path, monkeypatch):
+    parts = setup(tmp_path, monkeypatch)
+    execution, _environment, registry, mounts, *_ = parts
+    provider = registry.provider
+    provider._config["capacity_wait_timeout"] = 60
+    held = [provider.acquire("holder-a", user_id="other"), provider.acquire("holder-b", user_id="other")]
+    task = asyncio.create_task(prepare(parts))
+    deadline = asyncio.get_running_loop().time() + 15
+    while not getattr(provider, "_capacity_async_waiters", None):
+        assert asyncio.get_running_loop().time() < deadline and not task.done()
+        await asyncio.sleep(0.005)
+    task.cancel()
+    done, _pending = await asyncio.wait({task}, timeout=15)
+    assert done and task.cancelled(), "Stop did not end the wait"
+    entry = registry.entry(execution.instance)
+    assert entry.preparation is None and not entry.lock.locked() and not registry.slots
+    assert provider._capacity_async_waiters == []
+    mounts.attach.assert_not_awaited()
+
+    # The next conversation of the same synth starts as soon as a place is free.
+    provider.destroy(held[0])
+    assert await asyncio.wait_for(prepare(parts), 15) is parts[-1]
+    assert registry.slots == {execution.instance.home_id}
+
+
+@pytest.mark.anyio
 async def test_authority_revoked_during_capacity_wait_is_rechecked_before_attach(tmp_path, monkeypatch):
     parts = setup(tmp_path, monkeypatch)
     execution, _environment, registry, mounts, *_ = parts
