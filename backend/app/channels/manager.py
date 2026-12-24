@@ -82,7 +82,7 @@ from deerflow.trace_context import ensure_trace_context
 from deerflow.uploads.manager import apply_upload_sandbox_permits
 from deerflow.utils.file_io import await_drained
 from deerflow.utils.http_policy import control_plane_trust_env
-from deerflow.utils.messages import ORIGINAL_USER_CONTENT_KEY
+from deerflow.utils.messages import ORIGINAL_USER_CONTENT_KEY, strip_injected_user_message_id_suffix
 
 logger = logging.getLogger(__name__)
 
@@ -157,17 +157,25 @@ _ADMITTED_RUN_CONFLICT_DETAILS = ("Idempotency-Key already used", "is not active
 
 _ADMITTED_TEMPLATE = "This message is already being processed. Its answer will appear in this conversation in {product}."
 ALREADY_ADMITTED_MESSAGE = _ADMITTED_TEMPLATE.format(product=DEFAULT_PRODUCT_NAME)
-# The Gateway stopped while this message's run was going on.
+# The Gateway stops while this message's run is going on. The run has a few more
+# seconds then and may still end well, after the chat apps are gone: say no more.
 _RESTARTING_TEMPLATES = {
-    "en-US": "{product} is restarting, and your request was interrupted. Check what was already done before you send it again.",
-    "zh-CN": "{product} 正在重启，你的请求已中断。再次发送前，请先查看哪些内容已经完成。",
+    "en-US": "{product} is restarting, and your request may have been interrupted. Check what was already done before you send it again.",
+    "zh-CN": "{product} 正在重启，你的请求可能已中断。再次发送前，请先查看哪些内容已经完成。",
 }
 # The same run, asked for again once the Gateway is back.
 _CUT_BY_RESTART_TEMPLATES = {
     "en-US": "Your request was interrupted when {product} restarted. Check what was already done, then send it again.",
     "zh-CN": "{product} 重启时，你的请求被中断了。请先查看哪些内容已经完成，然后重新发送。",
 }
+# A run that had finished keeps its answer, whatever reason is stored beside it.
 _CUT_BY_RESTART_REASONS = frozenset({GATEWAY_STOP_REASON, ORPHAN_RECOVERY_STOP_REASON})
+_CUT_RUN_STATUSES = frozenset({"interrupted", "error"})
+# Under the text of a stream that ended before its end was announced. Why it did is not known then.
+_BROKEN_OFF_TEXTS = {
+    "en-US": "The answer broke off here and may be incomplete.",
+    "zh-CN": "回答在这里中断，可能不完整。",
+}
 _LIVE_RUN_STATUSES = frozenset({"pending", "running"})
 
 
@@ -708,7 +716,8 @@ def _turn_of_message(values: Any, message_id: str, *, thread_id: str | None = No
     if not isinstance(values, dict) or not isinstance(messages := values.get("messages"), list):
         return None
     for index, message in enumerate(messages):
-        if isinstance(message, dict) and message.get("type") == "human" and message.get("id") == message_id:
+        # A chat's first message, and the first after midnight, are stored under a marked id.
+        if isinstance(message, dict) and message.get("type") == "human" and strip_injected_user_message_id_suffix(message.get("id")) == message_id:
             end = next(
                 (later for later in range(index + 1, len(messages)) if isinstance(messages[later], dict) and messages[later].get("type") == "human" and not _is_hidden_human_control_message(messages[later], thread_id=thread_id)),
                 len(messages),
@@ -4082,7 +4091,7 @@ class ChannelManager:
         last_publish_at = 0.0
         stream_error: BaseException | None = None
         step_limit_text: str | None = None
-        replay_gap = False
+        replay_gap = ended = text_is_newer = False
         refusal_text: str | None = None
         stream_kwargs: dict[str, Any] = {
             "input": {"messages": [human_message]},
@@ -4114,7 +4123,7 @@ class ChannelManager:
                 if event in MESSAGE_STREAM_EVENTS:
                     accumulated_text, current_message_id = _accumulate_stream_text(streamed_buffers, current_message_id, data)
                     if accumulated_text:
-                        latest_text = accumulated_text
+                        latest_text, text_is_newer = accumulated_text, True
                 elif event == "custom" and (ids := withdrawals(data)):
                     for removed in ids:
                         streamed_buffers.pop(removed, None)
@@ -4132,11 +4141,13 @@ class ChannelManager:
                     # Keep draining the stream and use the existing failure path.
                     stream_error = _RunFailedFrame("Agent run failed.")
                     step_limit_text = _step_limit_text(error_data)
+                elif event == "end":
+                    ended = True
                 elif event == "gap":
                     # A reused run whose events are no longer replayable.
                     replay_gap = True
                 elif event == "values" and isinstance(data, (dict, list)):
-                    last_values = data
+                    last_values, text_is_newer = data, False
                     # Clarification text is only in the values snapshot;
                     # publish it so the user sees the question mid-stream.
                     if _has_current_turn_clarification(data):
@@ -4207,9 +4218,14 @@ class ChannelManager:
                 # The last text is mid-task narration: say the run stopped, in
                 # place of the generic failure, so the user knows to continue.
                 response_text = f"{response_text}\n\n{step_limit_text}" if response_text else step_limit_text
-            elif stream_error is None and (replay_gap or not (response_text or attachments or latest_text)):
-                if cut_text := await self._cut_by_restart_reply(msg, client, thread_id, receipt):
-                    response_text = f"{response_text}\n\n{cut_text}" if response_text else cut_text
+            else:
+                # A repeated message may get the kept stream of a run that was cut off, so text alone proves no answer.
+                cut_text = await self._cut_by_restart_reply(msg, client, thread_id, receipt) if stream_error is None else None
+                shown = latest_text if latest_text not in response_text and (text_is_newer or not response_text) else response_text
+                if cut_text is None and shown and not (ended or replay_gap):
+                    cut_text = _BROKEN_OFF_TEXTS[supported_locale(await self._reply_locale.locale_for(_effective_owner_user_id(msg)))]
+                if cut_text:
+                    response_text = f"{shown}\n\n{cut_text}" if shown else cut_text
 
             if not response_text:
                 if attachments:
@@ -4290,7 +4306,7 @@ class ChannelManager:
         return _RESTARTING_TEMPLATES[supported_locale(locale)].format(product=channel_product())
 
     async def _cut_by_restart_reply(self, msg, client, thread_id, receipt) -> str | None:
-        """The sentence for a run that a stop or loss of the Gateway ended, going by the run's stored reason, else None."""
+        """The sentence for a run that a stop or loss of the Gateway ended, going by the run's stored status and reason, else None."""
         if receipt.get("thread_id") != thread_id or not (run_id := receipt.get("run_id")):
             return None
         try:
@@ -4298,7 +4314,7 @@ class ChannelManager:
         except Exception:
             logger.warning("[Manager] could not read how a run ended: thread_id=%s, run_id=%s", thread_id, run_id, exc_info=True)
             return None
-        if not isinstance(run, dict) or run.get("stop_reason") not in _CUT_BY_RESTART_REASONS:
+        if not isinstance(run, dict) or run.get("status") not in _CUT_RUN_STATUSES or run.get("stop_reason") not in _CUT_BY_RESTART_REASONS:
             return None
         from app.channels.brand import channel_product
 

@@ -13,6 +13,13 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 #: In the ``detail`` of the 503. Callers go by this code, never by the text.
 GATEWAY_STOPPING = "gateway_stopping"
+#: For the ``responses`` of a route whose request ``waits_for`` a run.
+CUT_WAIT_RESPONSE = {
+    503: {
+        "description": f"With `detail.code` `{GATEWAY_STOPPING}` the Gateway is stopping and the run was already started; `detail.run_id` and `Content-Location` name it. "
+        "Read that run instead of repeating the request: without the same `Idempotency-Key` on a route that takes one, a repetition starts a second run."
+    }
+}
 _STATE_KEY = "run_waited_for"
 
 

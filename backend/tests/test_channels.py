@@ -692,9 +692,12 @@ def _ok_stream_events():
 
 
 def _make_async_iterator(items):
+    """A run's whole stream: the Gateway ends every one with this event."""
+
     async def iterator():
         for item in items:
             yield item
+        yield _make_stream_part("end", None)
 
     return iterator()
 
@@ -2619,6 +2622,58 @@ class TestChannelManager:
             final_msgs = [m for m in outbound_received if m.is_final]
             assert len(final_msgs) == 1
             assert final_msgs[0].thread_ts == "om-source-1"
+            assert final_msgs[0].text == "Partial\n\nThe answer broke off here and may be incomplete."
+
+        _run(go())
+
+    @pytest.mark.parametrize(
+        ("end", "ended_as", "said_below"),
+        [
+            # The kept stream of a run that was cut off is played again whole, its end included.
+            ("end", ("interrupted", "gateway_stopped"), "Your request was interrupted when HartMesh restarted. Check what was already done, then send it again."),
+            ("end", ("error", "orphan_recovered"), "Your request was interrupted when HartMesh restarted. Check what was already done, then send it again."),
+            ("end", ("success", "gateway_stopped"), None),
+            ("end", ("interrupted", None), None),
+            ("end", None, None),
+            (None, ("running", None), "The answer broke off here and may be incomplete."),
+            (ConnectionError("stream broken"), ("running", None), "The answer broke off here and may be incomplete."),
+        ],
+    )
+    def test_text_of_a_stream_is_an_answer_only_when_its_run_came_to_an_end(self, end, ended_as, said_below):
+        from app.channels.manager import ChannelManager
+
+        async def stream(thread_id, assistant_id, *, on_run_created=None, **kwargs):  # noqa: ARG001
+            on_run_created({"thread_id": thread_id, "run_id": "run-1"})
+            # The state of an earlier step, and newer text that no state holds yet.
+            yield _make_stream_part("values", {"messages": [{"type": "human", "content": "hi"}, {"type": "ai", "content": "I look first."}], "artifacts": []})
+            yield _make_stream_part("messages", [{"id": "ai-2", "content": "The first part", "type": "AIMessageChunk"}, {"langgraph_node": "agent"}])
+            if isinstance(end, Exception):
+                raise end
+            if end is not None:
+                yield _make_stream_part(end, None)
+
+        async def go():
+            bus = MessageBus()
+            manager = ChannelManager(bus=bus, store=JsonChannelStore(path=Path(tempfile.mkdtemp()) / "store.json"))
+            said = []
+
+            async def capture_outbound(msg):
+                if msg.is_final:
+                    said.append(msg.text)
+
+            bus.subscribe_outbound(capture_outbound)
+            manager._client = client = _make_mock_langgraph_client()
+            client.runs.stream = stream
+            client.http.get = AsyncMock(return_value=[])
+            client.runs.get = AsyncMock(side_effect=OSError("away")) if ended_as is None else AsyncMock(return_value=dict(zip(("status", "stop_reason"), ended_as)))
+            await manager.start()
+            await bus.publish_inbound(InboundMessage(channel_name="feishu", chat_id="chat1", user_id="user1", text="hi", thread_ts="om-source-1"))
+            await _wait_for(lambda: said)
+            await manager.stop()
+            if said_below is None:
+                assert said == ["I look first."]
+            else:
+                assert said == [f"The first part\n\n{said_below}"]
 
         _run(go())
 
@@ -2712,6 +2767,7 @@ class TestChannelManager:
                             "artifacts": [],
                         },
                     )
+                    yield _make_stream_part("end", None)
                     return
 
                 second_started.set()
@@ -2725,6 +2781,7 @@ class TestChannelManager:
                         "artifacts": [],
                     },
                 )
+                yield _make_stream_part("end", None)
 
             mock_client = _make_mock_langgraph_client(thread_id="feishu-thread-1")
             mock_client.runs.stream = MagicMock(side_effect=_stream)

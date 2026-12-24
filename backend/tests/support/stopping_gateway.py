@@ -1,6 +1,8 @@
 """The product's Gateway as a process of its own that a test stops in the middle of a request.
 
-Its model never answers a message with ``slowly`` in it. With a file named in
+Its model never answers a message with ``slowly`` in it, says a few words of an
+answer to one with ``Begin``, and keeps one with ``patiently`` waiting until the
+file ``may answer`` is there. With a file named in
 ``HOLD_BEFORE_ADMISSION``, it writes that file and holds every start of a run just
 before the run would exist.
 """
@@ -17,10 +19,11 @@ import httpx
 import uvicorn
 from _replay_fixture import build_config_yaml, prepare_hermetic_extras
 from langchain_core.language_models import BaseChatModel
-from langchain_core.messages import AIMessage
-from langchain_core.outputs import ChatGeneration, ChatResult
+from langchain_core.messages import AIMessage, AIMessageChunk
+from langchain_core.outputs import ChatGeneration, ChatGenerationChunk, ChatResult
 
 ANSWER = "It is noted."
+BEGINNING = "The first part"
 
 
 class Slow(BaseChatModel):
@@ -37,7 +40,15 @@ class Slow(BaseChatModel):
     async def _agenerate(self, messages, stop=None, run_manager=None, **kwargs):
         if any("slowly" in str(message.content) for message in messages):
             await asyncio.sleep(600)
+        if "patiently" in str(messages[-1].content):
+            await _may_answer()
         return self._generate(messages)
+
+    async def _astream(self, messages, stop=None, run_manager=None, **kwargs):
+        if any("Begin" in str(message.content) for message in messages):
+            yield ChatGenerationChunk(message=AIMessageChunk(content=BEGINNING))
+        answer = await self._agenerate(messages)
+        yield ChatGenerationChunk(message=AIMessageChunk(content=answer.generations[0].message.content))
 
 
 class StoppingGateway:
@@ -102,6 +113,22 @@ def _hold(marker: str):
         await asyncio.sleep(600)
 
     runs.start_run_reporting_reuse = thread_runs.start_run_reporting_reuse = held
+
+
+async def _may_answer():
+    """Waits for the test's word. A stop that closes the chat apps meanwhile lasts until the answer is saved."""
+    from app.gateway import app as gateway
+
+    async def closed_after_the_answers(app, supervisor, close=gateway._shutdown_channel_services):
+        await asyncio.wait([record.task for record in app.state.run_manager._runs.values()], timeout=60)
+        await close(app, supervisor)
+
+    gateway._shutdown_channel_services = closed_after_the_answers
+    home = Path(os.environ["DEER_FLOW_HOME"])
+    with (home / "waits").open("a") as waits:
+        waits.write("x")
+    while not (home / "may answer").exists():
+        await asyncio.sleep(0.05)
 
 
 if __name__ == "__main__":

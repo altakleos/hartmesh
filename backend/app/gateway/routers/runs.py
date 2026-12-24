@@ -12,7 +12,7 @@ from fastapi.responses import StreamingResponse
 
 from app.gateway.agent_conversations import admit_run, offers_synths, require_conversation
 from app.gateway.authz import require_permission
-from app.gateway.cut_waits import waits_for
+from app.gateway.cut_waits import CUT_WAIT_RESPONSE, waits_for
 from app.gateway.deps import get_feedback_repo, get_run_event_store, get_run_manager, get_run_store, get_stream_bridge
 from app.gateway.hidden_context import hide_context
 from app.gateway.pagination import trim_run_message_page
@@ -59,7 +59,7 @@ async def stateless_stream(body: RunCreateRequest, request: Request) -> Streamin
     )
 
 
-@router.post("/wait", response_model=dict)
+@router.post("/wait", response_model=dict, responses=CUT_WAIT_RESPONSE)
 @require_permission("runs", "create")
 async def stateless_wait(body: RunCreateRequest, request: Request) -> dict:
     """Create a run and block until completion.
