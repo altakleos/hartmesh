@@ -5,6 +5,7 @@ import {
   useQueries,
   useQueryClient,
 } from "@tanstack/react-query";
+import { useEffect, useRef } from "react";
 
 import { awaitAbortable } from "@/core/api/abort";
 import { useAuth } from "@/core/auth/AuthProvider";
@@ -14,6 +15,10 @@ import { getPeople, type Person } from "./api";
 export interface PersonState {
   status: "loading" | "ready" | "error";
   person: Person | null;
+  /** Set while a kept answer is read again. */
+  reading?: boolean;
+  /** Set while a kept answer stands because it could not be read again. */
+  failed?: boolean;
 }
 
 interface Lookup {
@@ -88,8 +93,15 @@ function lookup(
   return awaitAbortable(result, signal);
 }
 
-/** Resolve each id once per page lifetime and current account/role. */
-export function usePeople(ids: readonly string[]): Map<string, PersonState> {
+/**
+ * Resolve each id once per page lifetime and current account/role. With
+ * `anew` they are read again on mount and whenever its value changes, for
+ * every place that shows them.
+ */
+export function usePeople(
+  ids: readonly string[],
+  { anew }: { anew?: string } = {},
+): Map<string, PersonState> {
   const { user } = useAuth();
   const client = useQueryClient();
   const unique = [...new Set(ids.filter(Boolean))];
@@ -103,24 +115,33 @@ export function usePeople(ids: readonly string[]): Map<string, PersonState> {
       staleTime: Infinity,
       gcTime: Infinity,
       retry: false,
-      retryOnMount: false,
-      refetchOnMount: false,
+      retryOnMount: anew !== undefined,
+      refetchOnMount: anew !== undefined && ("always" as const),
       refetchOnWindowFocus: false,
       refetchOnReconnect: false,
     })),
   });
+  const asked = useRef(anew);
+  useEffect(() => {
+    if (asked.current === anew) return;
+    asked.current = anew;
+    if (anew !== undefined) queries.forEach((query) => void query.refetch());
+  }, [anew, queries]);
   return new Map(
     unique.map((id, index) => {
       const query = queries[index]!;
       return [
         id,
         {
-          status: query.isError
-            ? "error"
-            : query.isSuccess
+          status:
+            query.data !== undefined
               ? "ready"
-              : "loading",
+              : query.isError
+                ? "error"
+                : "loading",
           person: query.data ?? null,
+          ...(query.isRefetching ? { reading: true } : {}),
+          ...(query.isRefetchError ? { failed: true } : {}),
         },
       ];
     }),

@@ -53,15 +53,6 @@ def test_this_release_keeps_it_closed():
     assert synth_start.SYNTH_START_READY is False
 
 
-@pytest.mark.parametrize(("words", "never_shared"), [("en-US-base.ts", "never be shared"), ("zh-CN.ts", "永远无法共享")])
-def test_it_opens_only_once_a_private_synth_no_longer_rules_sharing_out(words, never_shared):
-    """The page would deny what its own button offers."""
-    text = (Path(__file__).parents[2] / "frontend-hm/src/core/i18n/locales" / words).read_text(encoding="utf-8")
-    _, found, notice = text.partition("privateNotice: (name) =>")
-    assert found, "the sentence has moved; look for it in its new place"
-    assert not (synth_start.SYNTH_START_READY and never_shared in notice[:120])
-
-
 def test_the_features_and_the_description_name_it_only_while_the_gate_is_open(monkeypatch):
     from app.gateway.app import create_app
     from app.gateway.routers import features

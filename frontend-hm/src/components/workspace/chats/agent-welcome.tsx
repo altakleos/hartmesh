@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button";
 import { StatusBlock } from "@/components/ui/status-block";
 import { AgentAvatar } from "@/components/workspace/instances/agent-avatar";
 import { ShareDialog } from "@/components/workspace/instances/share-dialog";
+import { usePersonName } from "@/components/workspace/person-name";
 import { TelegramInstanceTip } from "@/components/workspace/telegram/instance-controls";
 import { synthURL } from "@/core/agent-instances/addresses";
 import { hasCeiling } from "@/core/agent-instances/presentation";
@@ -78,6 +79,13 @@ export function AgentWelcome({
     detail.sharing === "shared" &&
     (detail.status === "active" || detail.status === "suspended") &&
     hasCeiling(user?.permissions, "agents:write");
+  const colleagues =
+    detail !== null && detail.sharing === "shared" && !isOwner(detail);
+  const ownerName = usePersonName(
+    colleagues ? (detail.owner_id ?? "") : "",
+    "sentence",
+  );
+  const owner = colleagues && detail.owner_id === null ? "" : ownerName;
   const showInvitation =
     mayShare && (detail.shared_count === 0 || sharedHere > 0);
   useEffect(() => {
@@ -93,6 +101,15 @@ export function AgentWelcome({
           {first ? copy.title(binding.name) : binding.name}
         </h2>
       </div>
+      {colleagues && owner !== null && (
+        <p className="wrap-anywhere">
+          {detail.owner_id
+            ? copy.sharedBy(owner)
+            : detail.memory_enabled === false
+              ? t.synths.memoryOffOwnerless(binding.name)
+              : t.synths.memoryNoticeOwnerless(binding.name)}
+        </p>
+      )}
       {first && (
         <>
           {showInvitation &&

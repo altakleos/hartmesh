@@ -25,9 +25,11 @@ rs.mock("@/components/workspace/person-name", () => ({
   usePersonNames: (ids: string[]) =>
     new Map(ids.map((id) => [id, names.get(id) ?? null])),
 }));
+const directory = rs.hoisted(() => ({ asked: rs.fn() }));
 rs.mock("@/core/people/hooks", () => ({
-  usePeople: (ids: string[]) =>
-    new Map(
+  usePeople: (ids: string[], options?: unknown) => {
+    directory.asked(ids, options);
+    return new Map(
       ids.map((id) => [
         id,
         {
@@ -40,7 +42,8 @@ rs.mock("@/core/people/hooks", () => ({
           },
         },
       ]),
-    ),
+    );
+  },
 }));
 const picker = rs.hoisted(() => ({ choices: ["kim", "lee"] }));
 rs.mock("@/components/workspace/people-picker", () => ({
@@ -115,7 +118,41 @@ function openShare(
 const apply = () =>
   fireEvent.click(screen.getByRole("button", { name: copy.share.apply }));
 
-test("the share dialog says what people get and what the synth remembers, every time it opens", async () => {
+test("the share dialog says what people get, and leaves out what a synth without memory cannot tell", () => {
+  const list = (...memory: boolean[]) =>
+    memory.map((memory_enabled, index) => ({
+      id: index ? OTHER : SYNTH_ID,
+      name: index ? "Orion" : "Nova",
+      memory_enabled,
+    }));
+  const one =
+    "The people you add can use it, open its library, see its assignments and read its instructions. They can't open your conversations";
+  const several =
+    "The people you add can use them, open their libraries and read their instructions. They can't open your conversations";
+  for (const [synthsShared, sentence] of [
+    [list(true), `${one}, but it may tell them things you told it.`],
+    [list(false), `${one}.`],
+    [
+      list(true, false),
+      `${several}, but the synths may tell them things you told them.`,
+    ],
+    [list(false, false), `${several}.`],
+  ] as const) {
+    const view = openShare(synthsShared);
+    expect(screen.getByText(sentence)).toBeDefined();
+    expect(document.body.textContent).not.toMatch(/memory/i);
+    view.unmount();
+  }
+});
+test("the share dialog of several synths reads anew whose accounts are on", async () => {
+  openShare([
+    { id: SYNTH_ID, name: "Nova", memory_enabled: true },
+    { id: OTHER, name: "Orion", memory_enabled: true },
+  ]);
+  await screen.findByRole("checkbox", { name: "Kim" });
+  expect(directory.asked).toHaveBeenCalledWith(["kim"], { anew: "opened" });
+});
+test("the share dialog says it every time it opens", async () => {
   for (const people of [[], [{ user_id: "kim" }]]) {
     rs.mocked(synths.getSharing).mockResolvedValue({
       owner_id: "owner-1",
@@ -123,10 +160,9 @@ test("the share dialog says what people get and what the synth remembers, every 
     });
     const view = openShare();
     expect(screen.getByText(copy.share.titleOne("Nova"))).toBeDefined();
-    expect(screen.getByText(copy.share.givesOne("Nova"))).toBeDefined();
+    expect(screen.getByText(copy.share.givesOne(true))).toBeDefined();
     expect(screen.queryByRole("checkbox")).toBeNull();
     expect(screen.queryByRole("button", { name: copy.share.apply })).toBeNull();
-    expect(screen.getByText(copy.memoryNoticeForOwner("Nova"))).toBeDefined();
     expect(document.body.textContent).not.toMatch(/connection/i);
     view.unmount();
   }
@@ -394,12 +430,25 @@ test("removing a person from the page asks first and says what they lose", async
   ).toBeDefined();
   expect(dialog.getByText(words.removeImpact("Nova"))).toBeDefined();
   expect(dialog.getByText(words.removeCanShareAgain("Nova"))).toBeDefined();
+  expect(dialog.getByText("It keeps what Kim told it.")).toBeDefined();
   expect(synths.removeFromSharing).not.toHaveBeenCalled();
   fireEvent.click(dialog.getByRole("button", { name: copy.people.remove }));
   await waitFor(() => expect(changed).toHaveBeenCalledOnce());
   expect(
     rs.mocked(synths.removeFromSharing).mock.calls[0]!.slice(0, 2),
   ).toEqual([SYNTH_ID, "kim"]);
+});
+test("removing a person says nothing of what it keeps with memory switched off", async () => {
+  renderSynth(
+    <PeopleSection
+      instance={synthView({ memory_enabled: false })}
+      changed={changed}
+    />,
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "Remove Kim" }));
+  const dialog = within(screen.getByRole("dialog"));
+  expect(dialog.getByText(words.removeImpact("Nova"))).toBeDefined();
+  expect(dialog.queryByText(/It keeps what/)).toBeNull();
 });
 test("a person it is shared with is offered no way to remove anyone's access, their own included", async () => {
   rs.mocked(synths.getSharing).mockResolvedValue({

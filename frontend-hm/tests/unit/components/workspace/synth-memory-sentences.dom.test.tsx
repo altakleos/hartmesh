@@ -182,7 +182,7 @@ for (const [locale, words] of Object.entries(locales) as [
         locale,
       );
       expect(
-        screen.getByText(memory_enabled === false ? words.owner : usual.owner),
+        screen.getByText(words.copy.share.givesOne(memory_enabled !== false)),
       ).toBeDefined();
       view.unmount();
     }
