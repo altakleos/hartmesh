@@ -252,7 +252,10 @@ async def test_what_no_restart_cut_off_is_answered_as_ever(gateway, apps):
     for side in (slack, discord):
         await side.write("Good morning.")
         assert await side.says(2) == ANSWER
-    assert [status for _, status in gateway.runs()] == ["success"] * 2
+    await streams.begin()
+    await streams.write("Good morning.")
+    assert await streams.says(1) == ANSWER
+    assert [status for _, status in gateway.runs()] == ["success"] * 3
 
     for side in (discord, streams):
         await side.begin()
