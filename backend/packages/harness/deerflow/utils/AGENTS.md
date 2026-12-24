@@ -275,5 +275,8 @@ Importing `ChannelManager` must not pull in `deerflow.community.aio_sandbox`.
 
 End a task that lives as long as the Gateway with `task_end.end_tasks`, never with
 one `cancel()` and an unbounded wait: the HTTP client can swallow a cancellation
-that comes while it connects, and a loop then goes on for ever. It cancels again,
-gives up after 5 seconds and names what is left. Tests: `tests/test_task_end.py`.
+that comes while it connects, and a loop then goes on for ever. It cancels again
+after 2 seconds, gives up after 3 and names what is left. The Gateway's shutdown
+ends all of them in one call: a second would add to the time every stop grace
+period has to cover. What may not be cut off waits with `wait_and_tell`, which
+logs what takes longer than 5 seconds. Tests: `tests/test_task_end.py`.
