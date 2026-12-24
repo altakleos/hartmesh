@@ -28,6 +28,7 @@ import { awaitAbortable } from "@/core/api/abort";
 import { useAuth } from "@/core/auth/AuthProvider";
 import { useI18n } from "@/core/i18n/hooks";
 import { synthSettingsTranslations } from "@/core/i18n/locales/synth-settings";
+import { firstName } from "@/core/people/first-name";
 import { usePeople } from "@/core/people/hooks";
 import { useSpaceActionSignal } from "@/core/spaces/lifetime";
 
@@ -113,11 +114,18 @@ function PeopleList({
         ? stored
         : { email: nameOf(person) };
   }
+  function firstNameOf(person: string): string | null {
+    const stored = directory.get(person)?.person;
+    const name = stored?.name?.trim();
+    return name?.length ? firstName(name) : (stored?.email ?? null);
+  }
 
   const [removing, setRemoving] = useState<{
     id: string;
     title: string;
     identity: { email: string; name?: string | null };
+    /** What to call them, where they still have an account. */
+    first: string | null;
   } | null>(null);
   const [adding, setAdding] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -242,6 +250,7 @@ function PeopleList({
                       id: person,
                       title: names.get(person, "sentence") ?? "…",
                       identity: identityOf(person),
+                      first: firstNameOf(person),
                     });
                   }}
                 >
@@ -326,6 +335,9 @@ function PeopleList({
             <DialogDescription>
               {words.removeImpact(instance.name)}
             </DialogDescription>
+            {removing?.first && instance.memory_enabled !== false && (
+              <p>{words.removeKeeps(removing.first)}</p>
+            )}
             <p>{words.removeCanShareAgain(instance.name)}</p>
             {error && <p role="alert">{error}</p>}
           </div>

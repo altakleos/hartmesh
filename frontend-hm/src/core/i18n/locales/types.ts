@@ -373,6 +373,7 @@ export interface Translations {
       bodyMemoryOff: string;
       onlyYouOwn: string;
       shareLater: string;
+      sharedBy: (owner: string) => string;
       sharedHere: (count: number) => string;
       addHereHelp: string;
       prefilled: string;
@@ -618,14 +619,14 @@ export interface Translations {
       shareOnePerson: string;
       sharePeople: (count: number) => string;
       takeOff: (person: string) => string;
-      givesOne: (name: string) => string;
+      givesOne: (remembers: boolean) => string;
       failedOne: (name: string) => string;
       failedMany: string;
       sharedTitle: string;
       changedTitle: string;
       sharedCount: (name: string, count: number) => string;
       tooManyPeople: string;
-      gives: string;
+      gives: (remember: boolean) => string;
       removes: string;
       apply: string;
       done: string;
@@ -777,6 +778,11 @@ export interface Translations {
       removeBodyLast: string;
       removeBusy: string;
       privacy: (name: string) => string;
+      hearLater: (name: string) => string;
+      hearOne: (person: string, name: string, first: string) => string;
+      hearSome: (people: string[], name: string) => string;
+      hearMany: (count: number, name: string) => string;
+      hearAll: (name: string) => string;
       privacyMemoryOff: (name: string) => string;
       unavailable: string;
       assignment: string;
