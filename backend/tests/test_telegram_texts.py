@@ -268,6 +268,16 @@ def test_file_recovery_reports_the_observed_interruption(key, en, zh):
     assert catalog("zh-CN")[key] == zh
 
 
+# Two of these are about something else than a piece of work, one asks for that piece by a sentence of its own.
+OTHER_RESUMING = {"agent.paused", "scheduled.paused", "task.newer.unfinished"}
+
+
+def test_resuming_has_one_name_in_chinese_and_it_is_the_one_in_the_browser():
+    named = {key for key, text in catalog("en").items() if re.search(r"\bresume\b", text, re.IGNORECASE)} - OTHER_RESUMING
+    assert {"label.resume", "label.confirm_resume", "label.save_resume", "summary.button.resume"} <= named
+    assert {key: catalog("zh-CN")[key] for key in named if "恢复执行" not in catalog("zh-CN")[key]} == {}
+
+
 def test_localized_templates_keep_the_same_placeholders_and_current_commands():
     def placeholders(text):
         return {name for _, name, _, _ in Formatter().parse(text) if name}

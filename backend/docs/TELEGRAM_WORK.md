@@ -1347,9 +1347,6 @@ A missing edit target is superseded without sending a new summary.
 
 ## Times of a synth's task
 
-Not released: while `timed_tasks.SYNTH_TASKS_READY` is false no synth has such a task,
-and nothing of this section is sent.
-
 News about an attempt a task's time caused is `attempt.failed`, `result.done` and the
 like as always; `AttemptNotice` and `ResultNoticeProjection` join the time by its
 Work and use the task's title. Questions and reviews keep the assignment's own words.

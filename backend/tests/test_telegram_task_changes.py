@@ -207,7 +207,7 @@ async def test_press_type_confirm_send(work_delivery, monkeypatch, locale):
         assert (event.request["note"], event.actor_id) == (NOTE, e.link.owner_user_id)
     saved = (await chat.deliver())[-1]
     assert saved.parameters["text"].startswith("Changes requested: " if english else "已请求修改：")
-    assert [button["text"] for button in buttons(saved)] == (["Resume", "Open in HartMesh"] if english else ["继续", "在 HartMesh 中打开"])
+    assert [button["text"] for button in buttons(saved)] == (["Resume", "Open in HartMesh"] if english else ["恢复执行", "在 HartMesh 中打开"])
 
 
 @pytest.mark.asyncio

@@ -20,7 +20,7 @@
 # ============================================================================
 # Bump this number when the config schema changes.
 # Run `make config-upgrade` to merge new fields into your local config.yaml.
-config_version: 71
+config_version: 72
 
 # Generic storage requires persistent SQLite/PostgreSQL and provider-prepared
 # fixed ext4 filesystems; see docs/STORAGE_SPACES.md. Restart after changes.
@@ -3175,7 +3175,8 @@ agent_storage:
 # Background scheduler for one-time, cron, and interval agent runs.
 # Poller fields (enabled, multi_instance, poll_interval_seconds, lease_seconds,
 # max_concurrent_runs, max_concurrent_runs_per_user, queue_timeout_seconds,
-# min_once_delay_seconds, max_run_seconds) are restart-required.
+# min_once_delay_seconds, max_run_seconds, synth_max_run_seconds) are
+# restart-required.
 # recursion_limit is read at dispatch and applies to the next scheduled run or
 # assignment without a Gateway restart; assignments (work a person starts on a
 # synth) use it too, whether or not the scheduler is enabled. The default (1000)
@@ -3219,6 +3220,7 @@ agent_storage:
 #   min_once_delay_seconds: 60   # Floor for one-time run_at offset and interval every_seconds
 #   recursion_limit: 1000        # LangGraph super-step cap for scheduled runs and assignments
 #   max_run_seconds: 900         # Wall-clock bound on one occurrence; unset means no bound (300 to 86400)
+#   synth_max_run_seconds: 3600  # The same for scheduled work of a synth; nothing uses it yet
 scheduler:
   enabled: false
   tool_enabled: false          # Offer schedule tools to authorized Gateway conversations
