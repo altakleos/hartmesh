@@ -11,6 +11,7 @@ RECORDED = {
     "definition": "gone gone gone gone gone 200 200 200 200 200 200 200 gone gone 200 200",
     "connections": "gone gone gone gone gone 200 200 200 200 200 200 200 gone gone 200 200",
     "my-connections": "gone gone gone gone gone 200 200 200 200 200 200 200 gone gone 200 200",
+    "needed-services": "gone gone gone gone gone 200 200 200 200 200 200 200 gone gone 200 200",
     "give-my-connection": "gone gone gone gone gone not-connected not-connected not-connected not-connected not-connected not-connected not-connected gone gone not-connected not-connected",
     "remove-my-connection": "gone gone gone gone gone 204 204 204 204 204 204 204 gone gone 204 204",
     "choose-for-my-connection": "gone gone gone gone gone not-connected not-connected not-connected not-connected not-connected not-connected not-connected gone gone not-connected not-connected",

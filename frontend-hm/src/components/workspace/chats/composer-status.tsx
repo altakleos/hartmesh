@@ -40,17 +40,16 @@ export function ComposerStatus({
   const { t, locale } = useI18n();
   const product = useProductName();
   const copy = t.composer;
-  const signedOut = failure === "signed-out" || failure === "access-off";
+  const signedOut =
+    failure === "signed-out" ||
+    failure === "access-off" ||
+    failure === "new-link";
   useEffect(() => {
     // A way out of the account that no redirect passes.
     if (signedOut) void forgetKeptDrafts();
   }, [signedOut]);
   // The composer's own place says why nothing can be sent with no model.
   if (failure === "no-model") failure = null;
-  const signedOut =
-    failure === "signed-out" ||
-    failure === "access-off" ||
-    failure === "new-link";
   if (!failure && !violations.length && !nearlyFull) return null;
 
   const failureDetails =

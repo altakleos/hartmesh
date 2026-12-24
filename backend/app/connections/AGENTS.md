@@ -151,6 +151,9 @@ limit out from the locked row before every call and after a renewed sign-in; nev
 trust the definition's list there. Switching on names no choice: `without` where the
 tools are sorted, else `with`, so closed it is always `with`. Only the person reads
 their choice (`test_synth_service_choice.py`).
+`needed_services.py` answers with one code per asked service, for the reader and one
+synth. Its codes and reasons are a contract with the page; which account works is
+always `_state`'s word (`test_needed_services.py`).
 
 The company's connection keeps its own `choice` in its row, for everybody and
 everything that uses it, and the synth's switch for it another one in the extensions
