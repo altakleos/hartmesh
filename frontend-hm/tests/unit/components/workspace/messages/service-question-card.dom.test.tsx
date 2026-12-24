@@ -523,6 +523,7 @@ describe("ServiceQuestionCard", () => {
 
     beforeEach(() => {
       rs.useFakeTimers({ shouldAdvanceTime: true });
+      mock.load.mockResolvedValue(choosing());
     });
     afterEach(() => {
       rs.useRealTimers();
@@ -702,15 +703,18 @@ describe("ServiceQuestionCard", () => {
       expect(asked()).toBeLessThanOrEqual(33);
     });
 
-    it("leaves the company's open cards alone where nobody chooses yet", async () => {
-      mock.load.mockResolvedValue(catalogue());
-      await openCards(2, "company");
-      await wait(120_000);
-      focusManager.setFocused(false);
-      focusManager.setFocused(true);
-      await wait(3_000);
-      expect(asked()).toBe(0);
-    });
+    it.each(["personal", "company"])(
+      "leaves open cards alone where nobody chooses yet: %s",
+      async (scope) => {
+        mock.load.mockResolvedValue(catalogue());
+        await openCards(2, scope);
+        await wait(120_000);
+        focusManager.setFocused(false);
+        focusManager.setFocused(true);
+        await wait(3_000);
+        expect(asked()).toBe(0);
+      },
+    );
 
     it("spreads what is overdue when the tab comes back", async () => {
       await openCards(20, "company");
