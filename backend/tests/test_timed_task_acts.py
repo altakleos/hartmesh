@@ -7,6 +7,7 @@ else the task and an unknown one are the same.
 import asyncio
 import json
 import re
+from contextlib import nullcontext
 from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
@@ -19,7 +20,7 @@ from _storage_spaces_test_support import ALICE, BOB, operation
 from test_agent_instances import instances as instances
 from test_agent_instances import request_app
 from test_agent_work_records import work as work
-from test_synth_worker import WEEKLY, _no_room
+from test_synth_worker import WEEKLY, Killed, _no_room
 from test_synth_worker import company as company
 from test_timed_piece_ends import QUESTION, RESULT, ended
 from test_timed_piece_ends import works as works
@@ -31,6 +32,7 @@ from app.gateway.routers.agent_work import router as assignments
 from deerflow.agent_instances import timed_tasks
 from deerflow.agent_instances.contract import ResidentBusy
 from deerflow.agent_instances.sharing import change_person
+from deerflow.agent_instances.work_execution import WorkExecution
 from deerflow.config.scheduler_config import SchedulerConfig
 from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkRow
 from deerflow.persistence.scheduled_task_details.model import ScheduledTaskActRow
@@ -494,6 +496,53 @@ async def test_a_new_owner_resumes_what_came_to_them_within_their_twenty(company
     assert (resumed["status"], details["off_reason"], details["off_at"], details["given_by"]) == ("enabled", None, None, "alice")
     assert datetime.fromisoformat(resumed["next_run_at"]) > datetime.now(UTC)
     assert (await act("resume", by=BOB)).json() == resumed
+
+
+@pytest.mark.parametrize("way", ["on its date", "by hand", "the process ended there"])
+async def test_a_one_time_task_whose_start_the_change_took_back_is_off_and_can_still_run(company, act, monkeypatch, way):
+    """The synth goes to somebody else once the assignment is made and before its attempt is written."""
+    await (tomorrow if way == "by hand" else type(company).once)(company)
+    if way == "by hand":
+        await act("run", "once")
+    whole = WorkExecution.reserve
+
+    async def cut(self, **kwargs):
+        monkeypatch.setattr(WorkExecution, "reserve", whole)
+        assert (await company.task("once")).status == "completed" and len(await company.made()) == 1
+        if way == "the process ended there":
+            raise Killed
+        await give_to(company, company.instance, "bob")
+        return await whole(self, **kwargs)
+
+    monkeypatch.setattr(WorkExecution, "reserve", cut)
+    with pytest.raises(Killed) if way == "the process ended there" else nullcontext():
+        await company.poll()
+    if way == "the process ended there":
+        await give_to(company, company.instance, "bob")
+
+    ((time, piece),) = await company.history("once")
+    assert (time.status, time.error, piece.outcome) == ("interrupted", "owner-changed", "stopped")
+    task, details = await company.task("once"), await company.details.get("once")
+    assert (task.user_id, task.status, task.next_run_at, details["off_reason"], details["previous_owner"]) == ("bob", "paused", None, "new_owner", "alice")
+    company.start_gateway()
+    await company.poll(2)
+    assert company.launched == [] and await company.made() == []
+
+    assert (await act("change", "once", by=BOB, **when(ahead(days=1)))).json()["status"] == "paused"
+    assert (await act("resume", "once", by=BOB)).json()["status"] == "enabled"
+
+
+async def test_a_finished_task_stays_finished_when_the_change_ends_another_go_at_it(company, works, act):
+    await company.once()
+    await company.poll()
+    await works[0].report(**RESULT)
+    await works[0].end()
+    await company.poll()
+    assert (await act("run", "once")).status_code == 200
+    await give_to(company, company.instance, "bob")
+    assert [time.status for time, _piece in await company.history("once")] == ["success", "interrupted"]
+    task, details = await company.task("once"), await company.details.get("once")
+    assert (task.user_id, task.status, details["off_reason"]) == ("bob", "completed", None)
 
 
 async def test_a_finished_task_is_not_paused(company, act):
