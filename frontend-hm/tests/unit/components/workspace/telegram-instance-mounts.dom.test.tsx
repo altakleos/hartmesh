@@ -163,13 +163,17 @@ it("a colleague reads the brief in Settings", () => {
     <SettingsTab brief="Read the reports." />,
     synthDetail({ access: "shared" }),
   );
-  expect(screen.getByRole("heading", { name: "Brief" })).toBeDefined();
   expect(
-    within(screen.getByRole("region", { name: "Brief" })).getByText(
+    screen.getByRole("heading", { name: "Its instructions" }),
+  ).toBeDefined();
+  expect(
+    within(screen.getByRole("region", { name: "Its instructions" })).getByText(
       "Read the reports.",
     ),
   ).toBeDefined();
-  expect(screen.queryByRole("link", { name: /change the brief/i })).toBeNull();
+  expect(
+    screen.queryByRole("link", { name: /change the instructions/i }),
+  ).toBeNull();
 });
 it.each([
   ["user", false, null],

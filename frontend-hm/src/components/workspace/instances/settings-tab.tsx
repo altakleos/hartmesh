@@ -525,7 +525,7 @@ export function SettingsTab({
           </p>
         </div>
         <div className={cn("min-w-0", !selected && "max-lg:hidden")}>
-          <Section id="brief" title={briefName} current={current}>
+          <Section id="brief" title={copy.briefHeading} current={current}>
             {owner && instance.status === "active" ? (
               <BriefSettings
                 disabled={!actions.canManage || actions.busy || !!block}

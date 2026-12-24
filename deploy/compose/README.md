@@ -1069,7 +1069,7 @@ The layout is the skill's contract, and every file is optional:
 │                        "support_url": "https://support.example.com/help"}
 ├── starters.json       [{"id": "business-review", "title": "...", "prompt": "..."}]
 │                       -- optional compatibility data for `ui.starters`
-├── roles.json          optional role briefs (§ "Roles and the provider’s name")
+├── roles.json          optional synth roles (§ "Roles and the provider’s name")
 └── report-profiles/    <name>.json, loaded by the skill by name ahead of its
                         own `profiles/` (a `services-generic.json` here replaces
                         the built-in one)
@@ -2567,8 +2567,8 @@ shared-mount and disk preflight before the first start or upgrade.
 A **Space** is a fixed-capacity ext4 filesystem inside a fully allocated image
 on the data disk. A **slot** is a prepared filesystem, assigned or free, with
 kind `user`, `synth` or `company`. The **pool** holds the slots at
-`/srv/hartmesh/spaces`. A **synth** is a persistent AI agent with a name, a
-brief, one memory and a Space of its own. Anybody at the customer can create
+`/srv/hartmesh/spaces`. A **synth** is a persistent AI agent with a name,
+instructions, one memory and a Space of its own. Anybody at the customer can create
 one and becomes its owner. When creating it, the person chooses between a
 private synth, which only they can ever use, and a shared synth, which they
 share with colleagues; the choice cannot be changed later. Its Space holds its
@@ -4001,7 +4001,7 @@ files: it records host/operator failure and replays no write. An ambiguous publi
 
 Two things in the tenant bundle (§ "Tenant bundle") shape what a person sees when adding a synth. Both are optional, and both are read live: an edit reaches the next page load, with no restart.
 
-**Roles.** When a person adds a synth, the product offers a short list of roles and, always, a blank brief. A role is a starting point: a name, a description, the standing instructions the synth begins with and the skills it may use. The release ships three roles that name no industry, in `ui.roles` of the template: a reporting analyst, a researcher and a newsletter writer. The operator replaces the list for one tenant with `/srv/hartmesh/operator/tenant/roles.json`:
+**Roles.** When a person adds a synth, the product offers a short list of roles and, always, the choice to write the instructions oneself. A role is a starting point: a name, a description, the standing instructions the synth begins with and the skills it may use. The release ships three roles that name no industry, in `ui.roles` of the template: a reporting analyst, a researcher and a newsletter writer. The operator replaces the list for one tenant with `/srv/hartmesh/operator/tenant/roles.json`:
 
 ```json
 [
@@ -4026,17 +4026,17 @@ Two things in the tenant bundle (§ "Tenant bundle") shape what a person sees wh
 ]
 ```
 
-The example is the first of the release's three roles, written as this file: installed as it stands, it offers that one role and the blank brief. Start from it and change the texts.
+The example is the first of the release's three roles, written as this file: installed as it stands, it offers that one role and the choice to write the instructions oneself. Start from it and change the texts.
 
 The file is a JSON list of at most 8 roles. `id` is 1 to 40 characters of `a` to `z`, `0` to `9` and `-`, and distinct. `name` is one plain line of at most 60 characters. `description` is one plain line of at most 200. `soul` is plain text of at most 16,000 characters. `skills` is optional: at most 16 names from the public skill library (§ "Public skills"); a name the library does not carry is dropped and named in the journal. `work_policy` is optional and has the fields shown; `default_priority` is `low`, `normal`, `high` or `urgent`, and `max_derived_per_activation` is 1 to 20. `work_policy.enabled` is accepted and ignored, because every synth takes assignments. An unknown key refuses the file.
 
-The file follows the rule of `starters.json`. A missing file leaves the release's three roles. A malformed one leaves them too and is named in the journal as `tenant bundle: roles.json: <rule>`, never with the value. `[]` is a deliberate choice: only the blank brief is offered. Install it as the other bundle files are installed, readable by uid 1000:
+The file follows the rule of `starters.json`. A missing file leaves the release's three roles. A malformed one leaves them too and is named in the journal as `tenant bundle: roles.json: <rule>`, never with the value. `[]` is a deliberate choice: no role is offered, and people write the instructions themselves. Install it as the other bundle files are installed, readable by uid 1000:
 
 ```bash
 install -o 1000 -g 1000 -m 0640 roles.json /srv/hartmesh/operator/tenant/roles.json
 ```
 
-A role is used once, when the synth is added: the instructions become that synth's brief and are edited by its owner afterwards. Changing or removing a role changes no existing synth.
+A role is used once, when the synth is added: its instructions become the synth's own and are edited by its owner afterwards. Changing or removing a role changes no existing synth.
 
 **The provider's name.** Several sentences tell a person to ask the provider: when storage is unavailable, when files are full, when no seat is free, when the number of synths allowed is reached, when a workspace does not start. They take the name and the link from `provider.json` in the tenant bundle, the same file that already names the provider in About (§ "Tenant bundle"):
 

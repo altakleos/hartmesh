@@ -171,7 +171,7 @@ test("after a brief was applied, Resume is absent with its sentence until the ow
   ).toHaveCount(0);
   await expect(
     page.getByText(
-      /Researcher's brief changed after this assignment was saved/,
+      /Researcher's instructions changed after this assignment was saved/,
     ),
   ).toBeVisible();
   await page

@@ -160,12 +160,12 @@ export function createEnUS(product: string): Translations {
       cancel: "Withdraw assignment",
       reopen: "Reopen assignment",
       changes_requested: "Request changes",
-      reconcile_mandate: "Confirm for the updated brief",
+      reconcile_mandate: "Confirm for the updated instructions",
       accept: "Accept outcome statement",
       reconcileNeeded: (name, owner) =>
-        `${name}'s brief changed after this assignment was saved. ${owner} has to confirm that the assignment still fits before it can be worked on.`,
+        `${name}'s instructions changed after this assignment was saved. ${owner} has to confirm that the assignment still fits before it can be worked on.`,
       reconcileNeededOwnerless: (name) =>
-        `${name}'s brief changed after this assignment was saved. Its next owner has to confirm that the assignment still fits before it can be worked on.`,
+        `${name}'s instructions changed after this assignment was saved. Its next owner has to confirm that the assignment still fits before it can be worked on.`,
       note: "Note or response",
       input: "Supply factual input",
       decide: "Record the owner's decision",
@@ -267,7 +267,7 @@ export function createEnUS(product: string): Translations {
         cancel: "Assignment withdrawn",
         reopen: "Assignment reopened",
         changes_requested: "Changes requested",
-        reconcile_mandate: "Checked against the updated brief",
+        reconcile_mandate: "Checked against the updated instructions",
         reconcile_attempt: "Closed by hand",
         stop: "Stop requested",
         attempt_settled: "Work ended",
@@ -289,7 +289,7 @@ export function createEnUS(product: string): Translations {
         idle: (name) =>
           `${name} did not finish this, and its workspace closed after a period without activity.`,
         lifecycle: (name) =>
-          `${name}'s owner paused it or changed its brief while it was working on this, which stopped this work.`,
+          `${name}'s owner paused it or changed its instructions while it was working on this, which stopped this work.`,
         storageRecovery: (name) =>
           `${name}'s workspace closed during this assignment. Check the files before continuing.`,
         operator: (name, provider) =>
@@ -340,7 +340,7 @@ export function createEnUS(product: string): Translations {
         giveAccount:
           "The service sees the account configured for the connection, whoever asked. An administrator can change the service or account at any time.",
         brief: (name) =>
-          `Use the brief to guide ${name}. The brief cannot enforce which actions the connection takes.`,
+          `Use its instructions to guide ${name}. They cannot enforce which actions the connection takes.`,
         members: (count, name) =>
           `${count} ${count === 1 ? "person" : "people"} can talk to ${name} and ask it to use this connection.`,
         give: "Switch on",
@@ -491,9 +491,10 @@ export function createEnUS(product: string): Translations {
         useRoleBrief: "Use the example's brief",
         briefPlaceholder:
           "Describe the role in a few sentences: what to do, what to keep, and when to ask a person.",
-        briefTooLong: "The brief is too long. Keep it to 65,536 characters.",
+        briefTooLong:
+          "The instructions are too long. Keep them to 65,536 characters.",
         slow: "This is taking longer than usual. Keep this page open.",
-        briefFailed: "The brief could not be saved. Try again.",
+        briefFailed: "The instructions could not be saved. Try again.",
       },
       filesBusy: (name) =>
         `${name}'s files are being changed right now and cannot be used. Try again in a few minutes.`,
@@ -526,7 +527,7 @@ export function createEnUS(product: string): Translations {
           `${change} restarts ${name}'s workspace, which would stop what ${name} is doing now: ${list}. Files already saved in ${name}'s files are kept.`,
         bodyUnknown: (change, name) =>
           `${change} restarts ${name}'s workspace, which would stop what ${name} is doing now. Files already saved in ${name}'s files are kept.`,
-        adopt: "Saving the brief",
+        adopt: "Saving the instructions",
         memory: "Changing the memory setting",
         work: (objective) => `the assignment “${objective}”`,
         wait: (name) => `Apply when ${name} is idle`,
@@ -538,7 +539,7 @@ export function createEnUS(product: string): Translations {
         suspend: "Pause",
         restore: "Resume",
         delete: "Delete",
-        adopt: "Brief applied",
+        adopt: "Instructions applied",
       },
       conversations: {
         with: (person) => `with ${person}`,
@@ -568,8 +569,8 @@ export function createEnUS(product: string): Translations {
       settings: {
         renamed: "Renamed.",
         briefNote: (name) =>
-          `Saving the brief stops what ${name} is doing now; the next message starts it again. Open assignments then wait until you confirm them on the Assignments tab.`,
-        briefApplied: "The brief was saved.",
+          `Saving the instructions stops what ${name} is doing now; the next message starts it again. Open assignments then wait until you confirm them on the Assignments tab.`,
+        briefApplied: "The instructions were saved.",
         runningNow: (name) => `${name} is working right now. That work stops.`,
         deleteUnverified: (name, provider) =>
           `${name}'s files could not be checked, so they cannot be removed now; ${provider ? `${provider} can remove them later` : "they can be removed later"}. ${name} will be deleted and will no longer count toward the number allowed.`,
@@ -664,14 +665,14 @@ export function createEnUS(product: string): Translations {
       firstOffer: {
         question: "Do you ask for this kind of thing often?",
         description:
-          "A synth is an AI colleague with a name, a brief, a memory and its own files. It remembers from one conversation to the next.",
+          "A synth is an AI colleague with a name, instructions, a memory and its own files. It remembers from one conversation to the next.",
         create: "Create a synth",
         dismiss: "Not now",
       },
       list: {
         title: "Synths",
         description:
-          "A synth is an AI colleague with a name, a brief, a memory and its own files. When you create one, you choose whether only you will use it or you will share it with colleagues.",
+          "A synth is an AI colleague with a name, instructions, a memory and its own files. When you create one, you choose whether only you will use it or you will share it with colleagues.",
         new: "New synth",
         mine: "Mine",
         shared: "Shared with me",
@@ -775,7 +776,7 @@ export function createEnUS(product: string): Translations {
         name: "Name",
         namePlaceholder: "For example: Reporting analyst",
         nameHelp: "The name people see wherever this synth appears.",
-        brief: "Brief",
+        brief: "Instructions",
         introduction:
           "A synth is an AI colleague with a name, a brief, a memory and its own files.",
         briefOptional: "(you can leave it empty)",
@@ -866,9 +867,9 @@ export function createEnUS(product: string): Translations {
         memorySwitch: (name) => `${name} remembers between conversations`,
         memorySwitchHelp: (name) =>
           `When this is off, ${name} neither learns nor uses what it remembered. What it remembered is kept until you clear it. Changing this stops what ${name} is doing now; the next message starts it again.`,
-        saveBrief: "Save brief",
+        saveBrief: "Save instructions",
         briefKeepHelp: (name) =>
-          `${name} follows what this brief says about what to keep to itself. It is an instruction, not a lock.`,
+          `${name} follows what its instructions say about what to keep to itself, but it can still slip.`,
       },
       private: {
         note: "This is a private synth. Only you can use it. It cannot be shared or handed to someone else.",
@@ -1124,7 +1125,7 @@ export function createEnUS(product: string): Translations {
             ? "Assign an owner to 1 synth"
             : `Assign an owner to ${count} synths`,
         assignGets:
-          "The person you choose becomes the owner at once, without being asked. They get each synth's brief, memory, library, assignments, settings, the people it is shared with and any files it kept from before the upgrade, but no conversation they are not in.",
+          "The person you choose becomes the owner at once, without being asked. They get each synth's instructions, memory, library, assignments, settings, the people it is shared with and any files it kept from before the upgrade, but no conversation they are not in.",
         assignPreviousKeeps:
           "A previous owner whose account is turned off keeps access as a person the synth is shared with.",
         sharedTitle: "Shared synths",
