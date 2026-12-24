@@ -89,6 +89,10 @@ class StoppingGateway:
         with closing(sqlite3.connect(self.home / "db" / "deerflow.db", timeout=30)) as database:
             return database.execute("SELECT run_id, status FROM runs ORDER BY created_at").fetchall()
 
+    def thread_of(self, run_id: str) -> str:
+        with closing(sqlite3.connect(self.home / "db" / "deerflow.db", timeout=30)) as database:
+            return database.execute("SELECT thread_id FROM runs WHERE run_id = ?", (run_id,)).fetchone()[0]
+
 
 def _hold(marker: str):
     from app.gateway.routers import runs, thread_runs

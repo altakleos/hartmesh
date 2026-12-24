@@ -18,7 +18,7 @@ from app.channels import manager as manager_module
 from app.channels.dedupe_store import MemoryInboundDedupeStore
 from app.channels.discord import DiscordChannel
 from app.channels.manager import ChannelManager
-from app.channels.message_bus import MessageBus
+from app.channels.message_bus import InboundMessage, MessageBus
 from app.channels.reply_locale import ReplyLocaleResolver
 from app.channels.slack import SlackChannel
 from app.channels.store import JsonChannelStore
@@ -29,6 +29,7 @@ from app.gateway.cut_waits import GATEWAY_STOPPING
 pytestmark = pytest.mark.asyncio
 FAILED = "An internal error occurred. Please try again."
 RESTARTING = {locale: text.format(product="HartMesh") for locale, text in manager_module._RESTARTING_TEMPLATES.items()}
+CUT = {locale: text.format(product="HartMesh") for locale, text in manager_module._CUT_BY_RESTART_TEMPLATES.items()}
 
 
 async def _until(condition, what, seconds=60):
@@ -74,7 +75,26 @@ class _Discord:
         await self.channel._on_message(SimpleNamespace(id=111, content=text, author=author, guild=SimpleNamespace(id=321), channel=self.place))
 
 
-APPS = {"slack": _Slack, "discord": _Discord}
+class _Streams:
+    """An app that shows an answer while it is written. The manager treats all of these alike."""
+
+    def __init__(self, bus, said):
+        async def hear(message):
+            if message.is_final:
+                said.append(message.text)
+
+        self.bus, self.channel = bus, SimpleNamespace(_on_outbound=hear)
+
+    async def write(self, text):
+        await self.bus.publish_inbound(InboundMessage(channel_name="feishu", chat_id="C1", user_id="U1", text=text, workspace_id="W1", metadata={"message_id": "M1"}))
+
+
+APPS = {"slack": _Slack, "discord": _Discord, "streams": _Streams}
+
+
+def _signed_in(gateway):
+    headers = internal_auth.create_internal_auth_headers() | {CSRF_HEADER_NAME: "made-up"}
+    return httpx.AsyncClient(base_url=gateway.url, headers=headers, cookies={CSRF_COOKIE_NAME: "made-up"}, trust_env=False, timeout=60)
 
 
 class _Chats:
@@ -149,11 +169,50 @@ async def test_a_run_that_was_cut_off_is_named_as_such_and_never_begun_twice(gat
     await chats.begin(app, locale)
     await chats.app.write("Tell me slowly.")
     await _until(lambda: len(chats.said) == 2, "the message was answered from its run")
+    assert chats.said[1] == CUT[locale]
+    assert gateway.runs() == [(run, "interrupted")]
+
+
+@pytest.mark.parametrize(("app", "kill"), [("slack", True), ("streams", True), ("streams", False)])
+async def test_the_reason_is_told_after_a_crash_and_by_an_app_that_streams(gateway, chats, app, kill):
+    await gateway.start()
+    await chats.begin(app)
+    await chats.app.write("Tell me slowly.")
+    await _until(lambda: [status for _, status in gateway.runs()] == ["running"], "the run began")
+    [(run, _)] = gateway.runs()
+    await gateway.stop(kill=kill)
+    await chats.handled()
+    chats.said.clear()
+
+    await gateway.start()
+    await chats.begin(app)
+    await chats.app.write("Tell me slowly.")
+    await _until(lambda: chats.said, "the message was answered from its run")
+    assert chats.said == [CUT["en-US"]]
+    assert gateway.runs() == [(run, "error" if kill else "interrupted")]
+
+
+@pytest.mark.parametrize("app", ["discord", "streams"])
+async def test_a_run_that_somebody_stopped_is_not_blamed_on_a_restart(gateway, chats, app):
+    await gateway.start()
+    await chats.begin(app)
+    await chats.app.write("Tell me slowly.")
+    await _until(lambda: [status for _, status in gateway.runs()] == ["running"], "the run began")
+    [(run, _)] = gateway.runs()
+    async with _signed_in(gateway) as client:
+        thread = gateway.thread_of(run)
+        (await client.post(f"/api/threads/{thread}/runs/{run}/cancel", params={"wait": "true"})).raise_for_status()
+    await chats.handled()
+    assert chats.said == ["(No response from agent)"]
+
+    await chats.begin(app)
+    await chats.app.write("Tell me slowly.")
+    await _until(lambda: len(chats.said) == 2, "the message was answered from its run")
     assert chats.said[1] == "(No response from agent)"
     assert gateway.runs() == [(run, "interrupted")]
 
 
-@pytest.mark.parametrize("app", list(APPS))
+@pytest.mark.parametrize("app", ["slack", "discord"])
 async def test_a_message_cut_off_before_its_run_can_be_delivered_again(gateway, chats, app):
     await gateway.start(hold=True)
     await chats.begin(app)
@@ -174,8 +233,7 @@ async def test_a_message_cut_off_before_its_run_can_be_delivered_again(gateway, 
 async def test_the_answer_to_a_cut_wait_names_the_run(gateway):
     """On both routes, whether or not the run ends with its request."""
     await gateway.start()
-    headers = internal_auth.create_internal_auth_headers() | {CSRF_HEADER_NAME: "made-up"}
-    async with httpx.AsyncClient(base_url=gateway.url, headers=headers, cookies={CSRF_COOKIE_NAME: "made-up"}, trust_env=False, timeout=60) as client:
+    async with _signed_in(gateway) as client:
         thread = (await client.post("/api/threads", json={})).raise_for_status().json()["thread_id"]
         body = {"assistant_id": "lead_agent", "input": {"messages": [{"role": "user", "content": "Tell me slowly."}]}}
         waiting = [

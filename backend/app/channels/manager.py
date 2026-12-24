@@ -72,6 +72,7 @@ from deerflow.runtime import END_SENTINEL, StreamBridge
 from deerflow.runtime.goal import parse_goal_command
 from deerflow.runtime.keyed_lock import AsyncKeyedLockTable
 from deerflow.runtime.run_origin import DEERFLOW_ORIGIN_KEY, make_origin
+from deerflow.runtime.runs.manager import GATEWAY_STOP_REASON, ORPHAN_RECOVERY_STOP_REASON
 from deerflow.runtime.runs.terminal import failure_chain
 from deerflow.runtime.user_context import get_effective_user_id
 from deerflow.skills.slash import parse_slash_skill_reference
@@ -161,6 +162,12 @@ _RESTARTING_TEMPLATES = {
     "en-US": "{product} is restarting, and your request was interrupted. Check what was already done before you send it again.",
     "zh-CN": "{product} 正在重启，你的请求已中断。再次发送前，请先查看哪些内容已经完成。",
 }
+# The same run, asked for again once the Gateway is back.
+_CUT_BY_RESTART_TEMPLATES = {
+    "en-US": "Your request was interrupted when {product} restarted. Check what was already done, then send it again.",
+    "zh-CN": "{product} 重启时，你的请求被中断了。请先查看哪些内容已经完成，然后重新发送。",
+}
+_CUT_BY_RESTART_REASONS = frozenset({GATEWAY_STOP_REASON, ORPHAN_RECOVERY_STOP_REASON})
 _LIVE_RUN_STATUSES = frozenset({"pending", "running"})
 
 
@@ -3966,22 +3973,28 @@ class ChannelManager:
                 # The run ended, as after a terminal error frame: release the key.
                 await self._send_error_then_release_dedupe(msg, step_limit_text)
                 return
+            if cut_text := await self._cut_by_restart_reply(msg, client, thread_id, receipt):
+                _note_run_confirmed()
+                await self._send_error(msg, cut_text)
+                return
             raise
         _note_run_confirmed()
 
+        cut_text = None
         if _is_run_status_result(result):
             # A redelivery attached to the run admitted for the first delivery.
             if result["status"] in _LIVE_RUN_STATUSES:
                 logger.info("[Manager] run already admitted for this message is still %s: thread_id=%s", result["status"], thread_id)
                 await self._send_error(msg, await self._admitted_reply(msg))
                 return
+            cut_text = await self._cut_by_restart_reply(msg, client, thread_id, receipt)
             result = await self._admitted_turn(client, msg, thread_id) or result
 
         response_text = _extract_response_text(result, thread_id=thread_id)
         pending_clarification = _has_current_turn_clarification(result)
         artifacts = _extract_artifacts(result, thread_id=thread_id)
         # Text or files of the agent's own: not a question back, nor a stand-in.
-        answered = bool(response_text or artifacts) and not pending_clarification and not _ends_in_error_fallback(result)
+        answered = bool(response_text or artifacts) and cut_text is None and not pending_clarification and not _ends_in_error_fallback(result)
 
         logger.info(
             "[Manager] agent response received: thread_id=%s, response_len=%d, artifacts=%d",
@@ -3994,6 +4007,9 @@ class ChannelManager:
         # artifact delivery always resolve to the same bucket, even if a future
         # channel.receive_file returns a rewritten InboundMessage.
         response_text, attachments = await asyncio.to_thread(_prepare_artifact_delivery, thread_id, response_text, artifacts, user_id=storage_user_id)
+        if cut_text:
+            # What the run had said until then is no answer: the reason goes with it.
+            response_text = f"{response_text}\n\n{cut_text}" if response_text else cut_text
 
         if not response_text:
             if attachments:
@@ -4191,6 +4207,9 @@ class ChannelManager:
                 # The last text is mid-task narration: say the run stopped, in
                 # place of the generic failure, so the user knows to continue.
                 response_text = f"{response_text}\n\n{step_limit_text}" if response_text else step_limit_text
+            elif stream_error is None and (replay_gap or not (response_text or attachments or latest_text)):
+                if cut_text := await self._cut_by_restart_reply(msg, client, thread_id, receipt):
+                    response_text = f"{response_text}\n\n{cut_text}" if response_text else cut_text
 
             if not response_text:
                 if attachments:
@@ -4269,6 +4288,22 @@ class ChannelManager:
 
         locale = await self._reply_locale.locale_for(_effective_owner_user_id(msg))
         return _RESTARTING_TEMPLATES[supported_locale(locale)].format(product=channel_product())
+
+    async def _cut_by_restart_reply(self, msg, client, thread_id, receipt) -> str | None:
+        """The sentence for a run that a stop or loss of the Gateway ended, going by the run's stored reason, else None."""
+        if receipt.get("thread_id") != thread_id or not (run_id := receipt.get("run_id")):
+            return None
+        try:
+            run = await client.runs.get(thread_id, run_id, headers=_owner_headers(msg))
+        except Exception:
+            logger.warning("[Manager] could not read how a run ended: thread_id=%s, run_id=%s", thread_id, run_id, exc_info=True)
+            return None
+        if not isinstance(run, dict) or run.get("stop_reason") not in _CUT_BY_RESTART_REASONS:
+            return None
+        from app.channels.brand import channel_product
+
+        locale = await self._reply_locale.locale_for(_effective_owner_user_id(msg))
+        return _CUT_BY_RESTART_TEMPLATES[supported_locale(locale)].format(product=channel_product())
 
     async def _handle_command(self, msg: InboundMessage) -> None:
         if _capture_execution(msg) is not None:
