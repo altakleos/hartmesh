@@ -1,5 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  focusManager,
+  QueryClient,
+  QueryClientProvider,
+} from "@tanstack/react-query";
 import {
   act,
   cleanup,
@@ -115,6 +119,12 @@ function catalogue(): Connections {
   };
 }
 
+/** An installation where people choose what a service may be used for. */
+const choosing = (): Connections => ({
+  ...catalogue(),
+  services: [{ ...exampleService("sample-mail"), choices: null }],
+});
+
 function mount({
   locale = "en-US" as Locale,
   busy = false,
@@ -122,6 +132,7 @@ function mount({
     ...args: unknown[]
   ) => Promise<boolean>,
   answerable = true,
+  cards = [card],
 } = {}) {
   setLocaleInCookie(locale);
   const client = new QueryClient({
@@ -130,12 +141,15 @@ function mount({
   const tree = (isBusy: boolean) => (
     <I18nProvider initialLocale={locale} productName="Workbench">
       <QueryClientProvider client={client}>
-        <ServiceQuestionCard
-          threadId="thread-1"
-          card={card}
-          busy={isBusy}
-          onAnswer={answerable ? onAnswer : undefined}
-        />
+        {cards.map((each) => (
+          <ServiceQuestionCard
+            key={each.request_id}
+            threadId="thread-1"
+            card={each}
+            busy={isBusy}
+            onAnswer={answerable ? onAnswer : undefined}
+          />
+        ))}
       </QueryClientProvider>
     </I18nProvider>
   );
@@ -616,6 +630,7 @@ describe("ServiceQuestionCard", () => {
     "asks again on an open page, so a choice saved elsewhere takes the buttons away: %s",
     async (scope, synth) => {
       rs.useFakeTimers({ shouldAdvanceTime: true });
+      mock.load.mockResolvedValue(choosing());
       try {
         mock.question.mockResolvedValue(open({ scope }));
         mount();
@@ -636,6 +651,91 @@ describe("ServiceQuestionCard", () => {
       }
     },
   );
+
+  describe("how often a page asks", () => {
+    beforeEach(() => {
+      rs.useFakeTimers({ shouldAdvanceTime: true });
+      mock.load.mockResolvedValue(choosing());
+    });
+    afterEach(() => {
+      focusManager.setFocused(undefined);
+      rs.useRealTimers();
+    });
+
+    async function openCards(count: number, scope: string) {
+      mock.question.mockImplementation(async (_thread, id: string) =>
+        open({ request_id: id, scope }),
+      );
+      mount({
+        cards: Array.from({ length: count }, (_, at) => ({
+          ...card,
+          request_id: `q${at}`,
+        })),
+      });
+      expect(await screen.findAllByText("Allow this once")).toHaveLength(count);
+      await act(() => rs.advanceTimersByTimeAsync(0));
+      mock.question.mockClear();
+    }
+    const wait = (ms: number) => act(() => rs.advanceTimersByTimeAsync(ms));
+    const asked = () => mock.question.mock.calls.length;
+
+    it.each(["personal", "company"])(
+      "asks for each of twenty open cards once a minute: %s",
+      async (scope) => {
+        await openCards(20, scope);
+        await wait(60_500);
+        const ids = mock.question.mock.calls.map(([, id]) => id as string);
+        expect(new Set(ids).size).toBe(20);
+        // While the cards arrive, the first ones still ask as if they were few.
+        expect(asked()).toBeLessThanOrEqual(25);
+        mock.question.mockClear();
+        await wait(300_000);
+        expect(asked()).toBeGreaterThanOrEqual(95);
+        expect(asked()).toBeLessThanOrEqual(105);
+      },
+    );
+
+    it("lets three open cards share one question every ten seconds", async () => {
+      await openCards(3, "company");
+      await wait(300_000);
+      expect(asked()).toBeGreaterThanOrEqual(27);
+      expect(asked()).toBeLessThanOrEqual(33);
+    });
+
+    it("leaves the company's open cards alone where nobody chooses yet", async () => {
+      mock.load.mockResolvedValue(catalogue());
+      await openCards(2, "company");
+      await wait(120_000);
+      focusManager.setFocused(false);
+      focusManager.setFocused(true);
+      await wait(3_000);
+      expect(asked()).toBe(0);
+    });
+
+    it("spreads what is overdue when the tab comes back", async () => {
+      await openCards(20, "company");
+      focusManager.setFocused(false);
+      await wait(120_000);
+      expect(asked()).toBe(0);
+      focusManager.setFocused(true);
+      await wait(50);
+      expect(asked()).toBe(1);
+      await wait(950);
+      expect(asked()).toBeGreaterThanOrEqual(8);
+      expect(asked()).toBeLessThanOrEqual(12);
+      await wait(1_000);
+      expect(asked()).toBe(20);
+    });
+
+    it("does not ask again for a card that is not overdue", async () => {
+      await openCards(1, "company");
+      focusManager.setFocused(false);
+      await wait(3_000);
+      focusManager.setFocused(true);
+      await wait(3_000);
+      expect(asked()).toBe(0);
+    });
+  });
 
   for (const [view, line] of lines) {
     it(`closes with “${line}” for ${view.state} ${view.outcome?.kind ?? ""}`, async () => {

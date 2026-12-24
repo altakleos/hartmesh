@@ -1,10 +1,11 @@
 "use client";
 
-import { useQuery } from "@tanstack/react-query";
+import { focusManager, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Loader2Icon } from "lucide-react";
 import {
   useCallback,
   useEffect,
+  useEffectEvent,
   useId,
   useLayoutEffect,
   useRef,
@@ -94,6 +95,29 @@ export function ServiceQuestionCard({
   const { copy, fmt, language } = useConnectionCopy();
   const titleId = useId();
   const moreId = useId();
+  const services = useConnections().data?.services;
+  const row = services?.find(
+    (service) => service.service_id === card.service_id,
+  );
+  // A choice saved elsewhere ends an open question. The company's has one only
+  // where this installation asks for choices.
+  const companyChooses = !!services?.some(
+    (service) => service.choices !== undefined,
+  );
+  const canEnd = (view?: ServiceQuestionView) =>
+    view?.state === "open" &&
+    (view.scope === "personal" || (view.scope === "company" && companyChooses));
+  const client = useQueryClient();
+  const openCards = () =>
+    client.getQueryCache().findAll({
+      queryKey: ["service-question"],
+      type: "active",
+      predicate: (query) =>
+        canEnd(query.state.data as ServiceQuestionView | undefined),
+    });
+  // The page's open cards share one question every ten seconds, but no card
+  // waits longer than a minute.
+  const pause = () => Math.min(10_000 * openCards().length, 60_000);
   const question = useQuery({
     queryKey: [
       "service-question",
@@ -107,18 +131,14 @@ export function ServiceQuestionCard({
       loadServiceQuestion(threadId, card.request_id, signal),
     retry: false,
     refetchOnWindowFocus: false,
-    // Another participant's answer may arrive without a run on this page, and
-    // a choice saved elsewhere ends a question.
+    // Another participant's answer may arrive without a run on this page.
     refetchInterval: (query) => {
       if (unavailable(query.state.error)) return false;
       const state = query.state.data?.state;
       if (state === "sending" || state === "waiting") return 2000;
-      return state === "open" ? 10000 : false;
+      return canEnd(query.state.data) && pause();
     },
   });
-  const row = useConnections().data?.services.find(
-    (service) => service.service_id === card.service_id,
-  );
   const [pressed, setPressed] = useState<string | null>(null);
   const [awaiting, setAwaiting] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -140,6 +160,33 @@ export function ServiceQuestionCard({
     if (wasBusy.current && !busy) void refetch();
     wasBusy.current = busy;
   }, [busy, refetch]);
+
+  // A hidden tab doesn't ask. When it comes back, the overdue cards do, one
+  // after the other within two seconds.
+  const comeBack = useEffectEvent((later: (wait: number) => void) => {
+    const cards = openCards();
+    const place = cards.findIndex(
+      (query) =>
+        query.queryKey.at(-1) === card.request_id &&
+        Date.now() - query.state.dataUpdatedAt >= pause(),
+    );
+    if (place >= 0) later((place * 2000) / cards.length);
+  });
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const stop = focusManager.subscribe((focused) => {
+      clearTimeout(timer);
+      if (focused)
+        comeBack((wait) => {
+          timer = setTimeout(() => void refetch(), wait);
+        });
+    });
+    return () => {
+      clearTimeout(timer);
+      stop();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- an effect event is no dependency
+  }, [refetch]);
 
   const view = question.data;
 
