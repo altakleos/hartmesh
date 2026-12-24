@@ -1115,7 +1115,8 @@ export default function ChatPage() {
                               )}
                             {binding && instance && (
                               <ConversationPrivacy
-                                key={threadId}
+                                // Unlike its neighbour's: two alike keys repeat both.
+                                key={`hear:${threadId}`}
                                 synth={instance}
                                 kind={people.kind}
                                 here={people.people}
