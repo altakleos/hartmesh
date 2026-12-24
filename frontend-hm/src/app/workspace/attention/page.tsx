@@ -16,6 +16,7 @@ import {
 import { TaskTimeNotice } from "@/components/workspace/attention/task-time";
 import { AssignmentRefresh } from "@/components/workspace/instances/assignment-refresh";
 import { WorkPanel } from "@/components/workspace/instances/work-panel";
+import { useKept } from "@/components/workspace/tasks/use-kept";
 import {
   WorkspaceBody,
   WorkspaceContainer,
@@ -167,6 +168,21 @@ export default function AttentionPage() {
       ? action
       : null;
   const href = addressOf(selected);
+  const found = useDestination(selected, enabled);
+  // An open form stays as it was opened, also when its synth or task cannot be read any more.
+  const opened = useKept(
+    tasks && view === "edit" ? href : null,
+    found.ready && found.instance && !found.missing
+      ? {
+          row: found.row,
+          place: found.place,
+          instance: found.instance,
+          ready: true,
+          missing: false,
+          failure: undefined,
+        }
+      : null,
+  );
   const {
     missing,
     row,
@@ -178,7 +194,7 @@ export default function AttentionPage() {
     policy,
     failure,
     refresh,
-  } = useDestination(selected, enabled);
+  } = { ...found, ...opened };
   const list = useRef<HTMLDivElement>(null);
   const bar = useRef<HTMLElement>(null);
   const unavailable = useRef<HTMLHeadingElement>(null);
