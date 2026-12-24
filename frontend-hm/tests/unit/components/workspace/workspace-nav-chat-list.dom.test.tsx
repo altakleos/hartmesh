@@ -7,6 +7,8 @@ const state = rs.hoisted(() => ({
   path: "/workspace/chats",
   notices: { newForMe: 0, ownerless: 0 },
   taskNotices: [] as ScheduledTaskNotice[],
+  tasks: false,
+  waiting: 5,
 }));
 rs.mock("@/core/features", () => ({
   useAgentInstances: () => state.agents,
@@ -14,7 +16,7 @@ rs.mock("@/core/features", () => ({
 }));
 rs.mock("@/core/features/hooks", () => ({
   useAgentInstances: () => state.agents,
-  useSynthTasks: () => false,
+  useSynthTasks: () => state.tasks,
 }));
 rs.mock("@/core/agent-instances/notices", () => ({
   useSynthNotices: () => state.notices,
@@ -23,7 +25,9 @@ rs.mock("@/core/attention/hooks", () => ({
   useAttention: () => ({ data: { counts: { pending: 3, routing: 0 } } }),
 }));
 rs.mock("@/core/attention/entries", () => ({
-  useAttentionEntries: () => ({ data: undefined }),
+  useAttentionEntries: () => ({
+    data: { pages: [{ counts: { pending: state.waiting, answered: 0 } }] },
+  }),
 }));
 rs.mock("@/core/scheduled-tasks/hooks", () => ({
   useScheduledTaskNotices: () => ({ data: state.taskNotices }),
@@ -60,6 +64,8 @@ beforeEach(() => {
   state.path = "/workspace/chats";
   state.notices = { newForMe: 0, ownerless: 0 };
   state.taskNotices = [];
+  state.tasks = false;
+  state.waiting = 5;
 });
 afterEach(cleanup);
 
@@ -138,6 +144,31 @@ test("marks Synths with what is new for the person, and for an administrator wit
     "1",
   );
 });
+test.each([
+  [false, "3 waiting for your reply", "3"],
+  [true, "5 waiting for you", "5"],
+])(
+  "counts what waits in Attention, tasks switched on: %s",
+  (on, label, count) => {
+    state.tasks = on;
+    show();
+    const link = screen.getByRole("link", { name: /Attention/ });
+    expect(within(link).getByLabelText(label).textContent).toBe(count);
+    expect(within(link).getAllByText(/^\d+$/)).toHaveLength(1);
+  },
+);
+test.each(["nothing waits", "synths are switched off"])(
+  "counts nothing in Attention with tasks switched on while %s",
+  (why) => {
+    state.tasks = true;
+    if (why === "nothing waits") state.waiting = 0;
+    else state.agents.enabled = false;
+    show();
+    expect(screen.getByRole("link", { name: "Attention" }).textContent).toBe(
+      "Attention",
+    );
+  },
+);
 test("has no mark when there is nothing to tell", () => {
   show();
   expect(screen.queryByLabelText(/new/)).toBeNull();
