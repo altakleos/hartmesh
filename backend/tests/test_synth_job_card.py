@@ -2,8 +2,10 @@
 
 from types import SimpleNamespace
 
+import httpx
 import pytest
 from _storage_spaces_test_support import ALICE, BOB, operation
+from test_agent_conversation_http import app_for
 from test_agent_conversations import conversations
 from test_agent_instances import instances as instances
 from test_agent_instances import share
@@ -60,6 +62,34 @@ async def test_only_a_conversation_of_one_s_own_with_this_synth_counts(listed, i
             answer = await client.put(f"{PATH}/{synth.id}/job/conversation", json={"thread_id": thread_id})
             assert answer.status_code == 404, (thread_id, answer.text)
     assert (await kept(sf, synth.id)).first_thread_id is None
+
+
+@pytest.mark.parametrize("thread_id", ["a\x00b", "a\nb"])
+async def test_what_is_no_conversation_s_id_is_refused(listed, instances, thread_id):
+    agents, _authority, sf, synth = await a_synth(instances)
+    async with browser(agents) as client:
+        assert (await client.put(f"{PATH}/{synth.id}/job/conversation", json={"thread_id": thread_id})).status_code == 422
+    assert (await kept(sf, synth.id)).first_thread_id is None
+
+
+async def test_after_the_first_conversation_is_deleted_the_next_one_takes_its_place(listed, instances, monkeypatch):
+    agents, authority, threads, sf = await conversations(instances)
+    synth = await made(agents)
+    first = await talk(authority, synth.id)
+    async with browser(agents) as client:
+        where = f"{PATH}/{synth.id}/job/conversation"
+        await client.put(where, json={"thread_id": first})
+        assert (await client.put(f"{PATH}/{synth.id}/job/files/0", json={"name": "plan.pdf"})).status_code == 204
+        app = app_for(agents, authority, threads, monkeypatch, actor=ALICE)
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test", cookies={"access_token": "fixture"}) as deleting:
+            assert (await deleting.delete(f"/api/threads/{first}")).status_code == 200
+        shown = await card(client, synth.id)
+        assert (shown["conversation"], shown["given"]) == (None, {"0": "plan.pdf"})
+        assert (await client.put(where, json={"thread_id": first})).status_code == 404
+        second = await talk(authority, synth.id)
+        assert (await client.put(where, json={"thread_id": second})).json() == {"conversation": second}
+        shown = await card(client, synth.id)
+        assert (shown["conversation"], shown["given"]) == (second, {"0": "plan.pdf"})
 
 
 async def test_a_file_is_noted_and_taken_back(listed, instances):
@@ -139,4 +169,9 @@ async def test_closed_the_addresses_are_unknown(listed, instances, monkeypatch):
         for method, where, sent in (*saves(synth.id, thread_id), ("PUT", f"{PATH}/{synth.id}/job/files/0", {"json": {}})):
             answer = await client.request(method, where, **sent)
             assert (answer.status_code, answer.json()) == (404, {"detail": "Not Found"}), where
+        # Nothing about them shows: not the method they take, nor how they read a body.
+        for method, where, _sent in saves(synth.id, thread_id):
+            for asked, sent in (("GET", {}), (method, {"content": "{", "headers": {"content-type": "application/json"}})):
+                answer = await client.request(asked, where, **sent)
+                assert (answer.status_code, answer.json()) == (404, {"detail": "Not Found"}), (asked, where)
     assert untouched(await kept(sf, synth.id))

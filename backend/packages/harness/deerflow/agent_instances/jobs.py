@@ -20,6 +20,7 @@ from deerflow.agent_instances.roles import listed_job, public_skills
 from deerflow.config.job_catalog import digest_of
 from deerflow.config.pack_list import both
 from deerflow.persistence.agent_instances.model import AgentConversationRow, AgentInstanceJobRow, AgentInstanceRow
+from deerflow.persistence.thread_meta.model import ThreadMetaRow
 from deerflow.utils.file_io import run_file_io
 
 
@@ -98,6 +99,11 @@ async def _owned(session, instance_id, person_id) -> AgentInstanceJobRow | None:
     return await session.scalar(select(AgentInstanceJobRow).where(AgentInstanceJobRow.instance_id == instance_id, owner == person_id))
 
 
+async def _stands(session, thread_id) -> bool:
+    """A deleted chat keeps its binding but not its own row: it counts no more."""
+    return thread_id is not None and await session.get(ThreadMetaRow, thread_id) is not None
+
+
 async def for_owner(session, instance_id, person_id, offered: Collection[str]) -> dict | None:
     """Without the services that are not offered now; their needs stay in the row.
 
@@ -109,7 +115,7 @@ async def for_owner(session, instance_id, person_id, offered: Collection[str]) -
     return {
         "needs": [need for need in row.needs if need.get("service") is None or need["service"] in offered],
         "first": row.first,
-        "conversation": row.first_thread_id,
+        "conversation": row.first_thread_id if await _stands(session, row.first_thread_id) else None,
         "given": row.given or {},
         "hidden": row.hidden_at is not None,
     }
@@ -126,12 +132,15 @@ async def _card(session, instance_id, person_id) -> AgentInstanceJobRow:
 
 
 async def claim_conversation(session, instance_id, person_id, thread_id) -> str:
-    """The first conversation is the first that is named: one the person began with this synth."""
+    """The first conversation is the first that is named: one the person began with this synth.
+
+    Once that one is deleted, the next to be named takes its place.
+    """
     row = await _card(session, instance_id, person_id)
     bound = await session.get(AgentConversationRow, thread_id)
-    if bound is None or (bound.instance_id, bound.requester_id, bound.kind) != (instance_id, person_id, "conversation"):
+    if bound is None or (bound.instance_id, bound.requester_id, bound.kind) != (instance_id, person_id, "conversation") or not await _stands(session, thread_id):
         raise AgentDenied("Conversation is unavailable")
-    if row.first_thread_id is None:
+    if not await _stands(session, row.first_thread_id):
         row.first_thread_id = thread_id
     return row.first_thread_id
 
