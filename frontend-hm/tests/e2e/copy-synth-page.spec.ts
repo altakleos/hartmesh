@@ -59,6 +59,9 @@ async function arrange(page: Page, { start = true, name = "Researcher" } = {}) {
           { file: { en: "A map", zh: "一张地图" }, for: "message" },
         ],
         first: null,
+        conversation: null,
+        given: {},
+        hidden: false,
       },
     },
   });

@@ -1,5 +1,11 @@
 import { afterEach, beforeEach, expect, rs, test } from "@rstest/core";
-import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  renderHook,
+  waitFor,
+} from "@testing-library/react";
 
 rs.mock("@/core/features/hooks", () => ({
   useAgentInstances: () => ({ start: true }),
@@ -88,4 +94,24 @@ test("staying drops what was kept in part", async () => {
   act(() => view.result.current.answer(false));
   expect(await left).toBe(false);
   expect(store.forgetKeptDraft).toHaveBeenCalledWith("box");
+});
+
+test("Cancel goes back to what was pressed, though the press moved no focus", async () => {
+  document.body.innerHTML =
+    "<textarea></textarea><button><span>Connect</span></button>";
+  const box = document.querySelector("textarea")!;
+  const button = document.querySelector("button")!;
+  const view = show({ ...nothing, files: [new File(["x"], "a.txt")] });
+  box.focus();
+  // Safari leaves the focus in the box when a button is clicked.
+  fireEvent.click(document.querySelector("span")!);
+  let left: Promise<boolean> | undefined;
+  act(() => {
+    left = keeper!();
+  });
+  await waitFor(() => expect(view.result.current.ask).toBe(true));
+  act(() => view.result.current.answer(false));
+  view.result.current.back(new Event("closeautofocus", { cancelable: true }));
+  expect(document.activeElement).toBe(button);
+  await left;
 });

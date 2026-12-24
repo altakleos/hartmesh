@@ -425,6 +425,9 @@ browser's database (`core/threads/kept-draft.ts`): taken once, by the same
 account, within the attempt's time; dropped on send and every way out of the
 account, and swept in every open page. A page that finds its session gone
 leaves through `core/auth/session-lost.ts`.
+In a synth's first conversation its owner gets `instances/job-card.tsx`: the
+conversation is claimed before an attached file is noted, a noted library file
+is looked for again, and uploads are held by the page.
 
 Browser mocks use `tests/fixtures/product-gateway.mjs` for identity and legacy
 selection (other routes 503). [Keep real outage tests](../docs/RUNTIME_PRODUCT_IDENTITY.md).
