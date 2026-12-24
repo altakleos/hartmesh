@@ -188,7 +188,7 @@ export function AssignmentAction({
               )}
             </>
           )}
-          <div className="flex flex-wrap justify-end gap-2 border-t pt-4 [&>button]:h-auto [&>button]:max-w-full [&>button]:whitespace-normal max-md:[&>button]:flex-1">
+          <div className="flex flex-wrap justify-end gap-2 border-t pt-4 [&>button]:h-auto [&>button]:max-w-full [&>button]:min-w-min [&>button]:whitespace-normal max-md:[&>button]:flex-1">
             <Button
               type="button"
               variant="outline"
