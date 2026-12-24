@@ -95,6 +95,18 @@ async def test_one_press_makes_it_and_starts_it(door):
 
 
 @pytest.mark.asyncio
+async def test_a_nul_in_its_words_is_dropped_and_in_an_id_refused(door):
+    for field in ({"operation_id": "\x00" + operation()[1:]}, {"responsibility": "bil\x00ling"}, {"objective": "\x00"}):
+        assert (await door.press(given(**field))).status_code == 422
+    assert await door.made() == []
+    body = given(objective="Read the\x00 guide", success_criteria="One\x00 page")
+    await door.press(body)
+    await once(door, await door.press(body))
+    (row,) = await door.made()
+    assert (row.objective, row.success_criteria) == ("Read the guide", "One page")
+
+
+@pytest.mark.asyncio
 async def test_the_answer_was_lost_and_it_is_pressed_again(door):
     body = given()
     await door.press(body)

@@ -4,7 +4,7 @@ import asyncio
 from functools import partial
 from typing import Literal
 
-from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
 from starlette.routing import Match
 
@@ -16,6 +16,7 @@ from app.gateway.routers.scheduled_tasks import _with_run_state
 from app.gateway.routers.spaces import _actor
 from app.gateway.scheduled_task_errors import scheduler_error
 from app.gateway.scheduled_task_validation import _validate_schedule, prepare_resume_updates, validate_scheduled_task_update
+from app.gateway.storable_text import storable_text
 from app.gateway.stored_sources import with_sources
 from app.gateway.work_execution import make_and_start
 from deerflow.agent_instances import timed_tasks
@@ -53,8 +54,9 @@ class SynthTaskRoute(InstanceRoute):
         return answered
 
 
-router = APIRouter(prefix="/api/synth-tasks", tags=["synth-tasks"], route_class=SynthTaskRoute)
-lists = APIRouter(tags=["synth-tasks"], route_class=SynthTaskRoute)
+_text = Depends(storable_text("objective", "success_criteria", "name"))
+router = APIRouter(prefix="/api/synth-tasks", tags=["synth-tasks"], route_class=SynthTaskRoute, dependencies=[_text])
+lists = APIRouter(tags=["synth-tasks"], route_class=SynthTaskRoute, dependencies=[_text])
 
 
 async def _tasks(request: Request) -> TimedTasks:

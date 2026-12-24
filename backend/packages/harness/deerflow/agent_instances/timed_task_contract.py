@@ -59,7 +59,7 @@ class TaskAct(StrictModel):
     @model_validator(mode="before")
     @classmethod
     def only_text(cls, sent):
-        """The one check of characters for all that is sent, names of fields included, however deep it stands."""
+        """For all that is sent, names of fields included, however deep it stands. The routes have dropped a NUL from free text before."""
         rest = [sent]
         while rest:
             value = rest.pop()

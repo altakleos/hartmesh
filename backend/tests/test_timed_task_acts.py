@@ -181,13 +181,39 @@ async def test_what_no_piece_could_take_is_refused_on_saving(company, make, act)
     assert (await company.details.get("weekly"))["revision"] == 1
 
 
+FREE = ["objective", "success_criteria", "name"]
+
+
+@pytest.mark.parametrize("field", FREE)
+async def test_a_nul_in_what_a_person_writes_is_dropped(company, make, act, field):
+    """As everywhere else. The act is kept without it too, so the same request again is the same act."""
+    await company.give()
+    same = {"operation_id": operation(), field: "Look\x00 here"}
+    made = [await make(**same) for _ in range(2)]
+    change = same | {"operation_id": operation(), "revision": 1}
+    changed = [await act("change", **change) for _ in range(2)]
+    assert [answered.status_code for answered in made + changed] == [201, 201, 200, 200], [answered.text for answered in made + changed]
+    (new,) = {answered.json()["id"] for answered in made}
+    assert {row.id for row in await company.rows(ScheduledTaskRow)} == {"weekly", new}
+    for task_id, revision in ((new, 1), ("weekly", 2)):
+        row, details = await company.task(task_id), await company.details.get(task_id)
+        assert {"objective": row.prompt, "success_criteria": details["done_when"], "name": row.title}[field] == "Look here"
+        assert details["revision"] == revision
+    assert (await make(objective="\x00")).status_code == (await make(name="\x00")).status_code == 422
+
+
+@pytest.mark.parametrize("field", FREE)
+async def test_half_a_surrogate_is_refused_with_the_field_it_is_in(make, act, company, field):
+    await company.give()
+    for answered in (await make(**{field: "Look \ud800"}), await act("change", **{field: "Look \ud800"})):
+        assert (answered.status_code, answered.json()["detail"]) == (422, f'The text in "{field}" holds a character that cannot be stored. Remove it and try again.')
+    assert (await company.details.get("weekly"))["revision"] == 1
+
+
 @pytest.mark.parametrize("bad", ["\x00", "\ud800"], ids=["nul", "half a surrogate"])
 @pytest.mark.parametrize(
     "sent",
     [
-        lambda bad: {"objective": f"Look {bad}"},
-        lambda bad: {"success_criteria": f"Look {bad}"},
-        lambda bad: {"name": f"Look {bad}"},
         lambda bad: {"responsibility": f"look{bad}"},
         lambda bad: {"timezone": f"UTC{bad}"},
         lambda bad: {"schedule_spec": {"cron": f"0 9 * * {bad}"}},
@@ -195,9 +221,9 @@ async def test_what_no_piece_could_take_is_refused_on_saving(company, make, act)
         lambda bad: {"sources": [source(operation(), f"library/{bad}.txt")]},
         lambda bad: {bad: 1},
     ],
-    ids=["words", "finish line", "name", "responsibility", "zone", "times", "unknown time", "file", "unknown field"],
+    ids=["responsibility", "zone", "times", "unknown time", "file", "unknown field"],
 )
-async def test_text_the_database_cannot_hold_is_refused_in_every_field(company, make, act, sent, bad):
+async def test_text_the_database_cannot_hold_is_refused_in_every_other_field(company, make, act, sent, bad):
     await company.give()
     for answered in (await make(**sent(bad)), await act("change", **sent(bad))):
         assert answered.status_code == 422, answered.text
