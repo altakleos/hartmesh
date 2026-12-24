@@ -86,6 +86,10 @@ class DbRunEventStore(RunEventStore):
         # process ever wrote would then hold one until it was deleted.
         self._write_locks: weakref.WeakValueDictionary[str, asyncio.Lock] = weakref.WeakValueDictionary()
 
+    def _on_postgres(self) -> bool:
+        bind = getattr(self._sf, "kw", {}).get("bind")
+        return bind is not None and bind.dialect.name == "postgresql"
+
     def _get_write_lock(self, thread_id: str) -> asyncio.Lock:
         """Return (creating if needed) the per-thread seq-assignment lock."""
         lock = self._write_locks.get(thread_id)
@@ -131,10 +135,11 @@ class DbRunEventStore(RunEventStore):
                 metadata = {**(metadata or {}), "content_truncated": True, "original_byte_length": len(encoded)}
         return content, metadata or {}
 
-    @staticmethod
-    def _content_to_db(content: Any, metadata: dict | None) -> tuple[str, dict]:
+    def _content_to_db(self, content: Any, metadata: dict | None) -> tuple[str, dict]:
         metadata = metadata or {}
-        if isinstance(content, str):
+        # PostgreSQL cannot hold a NUL in bare text. JSON escapes it, so there it is
+        # kept as well, and like all JSON its digest is that of what is stored.
+        if isinstance(content, str) and not ("\x00" in content and self._on_postgres()):
             return content, metadata
 
         db_content = json.dumps(content, default=str, ensure_ascii=False)
@@ -273,7 +278,7 @@ class DbRunEventStore(RunEventStore):
             if row.producer_epoch != authority.producer_epoch or row.producer_state not in states or row.owner_worker_id != authority.owner_worker_id:
                 raise RunEventProducerRejected("Run producer was closed or revoked")
         elif authority.source == "takeover":
-            if row.status != "error" or row.producer_state != "revoked":
+            if row.status not in ("error", "interrupted") or row.producer_state != "revoked":
                 raise RunEventProducerRejected("Takeover publisher no longer matches the committed Run")
         elif authority.source != "audit":
             raise RunEventProducerRejected("Unsupported host event authority")

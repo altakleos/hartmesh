@@ -50,7 +50,7 @@ from app.gateway.open_streams import OpenStream
 from app.gateway.refusals import SynthUnavailable
 from app.gateway.run_models import RunCreateRequest
 from app.gateway.run_origin import INTERFACE_REQUEST, REPLY_DESTINATION, resolve_request_origin, stamp_reply_destination
-from app.gateway.storable_text import refuse_nul
+from app.gateway.storable_text import make_storable, refuse_unstorable
 from app.gateway.utils import sanitize_log_param
 from app.mcp_tasks.errors import PermanentNotificationError
 from deerflow.agent_instances.contract import AgentDenied
@@ -2159,7 +2159,7 @@ async def abuild_checkpoint_state_accessor(
     identity changed while it waited rebuilds instead of reusing the
     winner's graph.
     """
-    refuse_nul(checkpoint_id)
+    refuse_unstorable(checkpoint_id)
     inspection_for_read = await run_assembly(_load_checkpoint_read_inspection)
     inspection = await inspection_for_read(request, thread_id)
     kwargs: dict[str, Any] = {
@@ -2287,8 +2287,7 @@ async def apply_checkpoint_to_run_config(
 
     if not checkpoint_id:
         return
-    refuse_nul(checkpoint_id)
-    refuse_nul(checkpoint_ns)
+    refuse_unstorable([checkpoint_id, checkpoint_ns])
 
     read_config: dict[str, Any] = {
         "configurable": {
@@ -2952,6 +2951,9 @@ NO_MODEL_DETAIL = {"message": "No AI model is set up here yet. Ask an administra
 NOT_OFFERED_DETAIL = {"message": "The model you chose is not available here. Choose another one.", "code": "not_offered"}
 # Bound the saved selection before it can appear in run events.
 MAX_MODEL_NAME = 255
+# What a run's body names and a rule below refuses in its own words, before the run
+# starts. So do the assistant and the conversations it refers to.
+_REFUSED_BY_THEIR_OWN_RULE = frozenset({"model_name", "model_selection_requested", "agent_name", "thread_id"})
 
 
 def _admit_model_choice(app_config: AppConfig, model_name: str | None, express: Any) -> None:
@@ -2973,7 +2975,7 @@ def _admit_model_choice(app_config: AppConfig, model_name: str | None, express: 
     if row is not None:
         return
     entry = app_config.row_of(model_name) not in (None, model_name)
-    if entry or len(model_name) > MAX_MODEL_NAME or any(ord(char) < 32 or 127 <= ord(char) < 160 for char in model_name):
+    if entry or len(model_name) > MAX_MODEL_NAME or any(ord(char) < 32 or 127 <= ord(char) < 160 or 0xD800 <= ord(char) < 0xE000 for char in model_name):
         raise HTTPException(status_code=400, detail=f"Model {model_name[:MAX_MODEL_NAME]!r} is not in the configured model allowlist")
 
 
@@ -3025,6 +3027,19 @@ async def _start_run(
     # that private result, while retaining the original presence so mutation
     # during copying cannot silently downgrade a requested capture.
     capture_requested = capture_requested or getattr(body, OUTPUT_CAPTURE_KEY, None) is not None
+
+    # Every way to start a run comes through here: the web, the chat apps and
+    # what the Gateway starts itself, such as a schedule with older words.
+    # A person writes the first four freely. All the rest names or sets something,
+    # and a run that has started with such a name could only fail.
+    config = getattr(body, "config", None) or {}
+    sent = {name: getattr(body, name, None) for name in ("input", "command", "metadata")} | {"config": config.get("metadata")}
+    make_storable(sent, frozenset(sent))
+    named = [getattr(body, name, None) for name in ("checkpoint_id", "interrupt_before", "interrupt_after")]
+    named += [value for key, value in config.items() if key not in ("metadata", "configurable", "context")]
+    for part in (config.get("configurable"), config.get("context"), getattr(body, "context", None), getattr(body, "checkpoint", None)):
+        named.append({key: value for key, value in part.items() if key not in _REFUSED_BY_THEIR_OWN_RULE} if isinstance(part, dict) else part)
+    refuse_unstorable(named)
 
     capture_intent = None
     if capture_requested:

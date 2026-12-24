@@ -2513,7 +2513,10 @@ class OutboxSender:
                     binding, row = await self._snapshot(link_id, candidate.id)
                     if row is None:
                         continue
-                    decision = await self._eligibility(binding, row, None)
+                    try:
+                        decision = await self._eligibility(binding, row, None)
+                    except SourceGone:
+                        decision = DeliveryEligibility.allow()  # Only a claimed row can end, and there it meets the same answer.
                     if decision.decision == "wait":
                         continue  # A blocked bot's rows come back every second, with nothing to write.
                     claim = uuid4().hex
@@ -2579,7 +2582,12 @@ class OutboxSender:
                 return
             version = row.payload.get("presentation_version", 0)
             part = next((part for part in row.parts if part["presentation_version"] == version and part["state"] not in _FINAL_PARTS), None)
-            decision = await self._eligibility(binding, row, part)
+            try:
+                decision = await self._eligibility(binding, row, part)
+            except SourceGone:
+                logger.warning("telegram_bots delivery_source_gone link=%s delivery=%s", link_id, row_id)
+                await self._source_gone(link_id, row_id, generation, claim)
+                return
             if self._stopping:
                 return
             if decision.decision == "allow" and row.payload.get("caption_cleanup", {}).get("state") == "pending":

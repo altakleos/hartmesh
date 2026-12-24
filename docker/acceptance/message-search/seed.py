@@ -50,6 +50,7 @@ async def populate(conn, indices, ids, *, controls=False):
     from deerflow.persistence.thread_meta.model import ThreadMetaRow
     from deerflow.runtime.events.store.db import DbRunEventStore
 
+    store = DbRunEventStore(None)  # Only its encoding of a message is used.
     started = datetime(2024, 1, 1, tzinfo=UTC)
     batch = []
     total_bytes = rows = 0
@@ -76,7 +77,7 @@ async def populate(conn, indices, ids, *, controls=False):
         )
         for seq in range(1, size + 1):
             msg = message(index, seq)
-            content, metadata = DbRunEventStore._content_to_db(msg, None)
+            content, metadata = store._content_to_db(msg, None)
             event = "llm.human.input" if msg["type"] == "human" else "llm.ai.response"
             batch.append(
                 (

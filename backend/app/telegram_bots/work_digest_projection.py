@@ -6,6 +6,7 @@ from types import SimpleNamespace
 from sqlalchemy import JSON, Boolean, Date, DateTime, Float, Integer, String, and_, inspect, literal, select, true
 from sqlalchemy.ext.compiler import compiles
 from sqlalchemy.sql.functions import FunctionElement
+from sqlalchemy.types import TypeDecorator
 
 from app.telegram_bots.producer import ProductSourceRetired
 from deerflow.agent_instances import agent_access
@@ -75,6 +76,13 @@ def _entity_decoder(properties):
     return decode
 
 
+def _reads_plainly(kind):
+    """Whether the database's own value is the one the row has. A type of ours that only cleans what is written still does."""
+    if isinstance(kind, TypeDecorator):
+        return type(kind).process_result_value is TypeDecorator.process_result_value and _reads_plainly(kind.impl_instance)
+    return isinstance(kind, (JSON, Boolean, DateTime, Date, String, Integer, Float))
+
+
 def _source_columns(query, subquery):
     """Preserve ORM entities, scalar positions and distinct aliased source roles."""
     columns, decoders, offset = [], [], 0
@@ -84,7 +92,7 @@ def _source_columns(query, subquery):
         if inspected is not None and (getattr(inspected, "is_mapper", False) or getattr(inspected, "is_aliased_class", False)):
             mapper = inspected.mapper if getattr(inspected, "is_aliased_class", False) else inspected
             properties = list(mapper.column_attrs)
-            if len(properties) > 100 or any(len(prop.columns) != 1 or not isinstance(prop.columns[0].type, (JSON, Boolean, DateTime, Date, String, Integer, Float)) for prop in properties):
+            if len(properties) > 100 or any(len(prop.columns) != 1 or not _reads_plainly(prop.columns[0].type) for prop in properties):
                 raise ValueError("unsupported-digest-source-entity")
             # One SQL result column per entity avoids PostgreSQL's 1,664-column
             # limit at ten complex members. Positions preserve distinct aliases.

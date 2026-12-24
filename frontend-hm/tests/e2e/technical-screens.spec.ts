@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 
 import { AUTH_DISABLED_USER } from "../../src/core/auth/auth-disabled-user";
 import { enUS } from "../../src/core/i18n/locales/en-US";
@@ -27,6 +27,7 @@ const AGENT = 543;
 
 type Reader = "admin" | "user";
 type Answer = { shown: boolean; how: "at once" | "held" | "failed" };
+type Held = "features" | "models";
 
 /**
  * A server with chats that carry counts, storage that has a page Spaces, and
@@ -41,16 +42,17 @@ async function serve(
   }: { shown?: boolean; reader?: Reader; provider?: string | null } = {},
 ) {
   const answer: Answer = { shown, how: "at once" };
-  let release = () => undefined as void;
-  const settled = async () => {
-    if (answer.how === "held")
-      await new Promise<void>((resolve) => {
-        const before = release;
-        release = () => {
-          before();
-          resolve();
-        };
-      });
+  // The held requests, and the kinds of request that are held no longer.
+  let waiting: [Held, () => void][] = [];
+  const freed = new Set<Held>();
+  const settled = async (kind: Held) => {
+    if (answer.how === "held" && !freed.has(kind))
+      await new Promise<void>((resolve) => waiting.push([kind, resolve]));
+  };
+  const release = (only?: Held) => {
+    for (const [kind, resolve] of waiting)
+      if (!only || kind === only) resolve();
+    waiting = waiting.filter(([kind]) => only && kind !== only);
   };
   mockLangGraphAPI(page, {
     agents: [{ name: "ledger", description: "Reads the ledger" }],
@@ -133,7 +135,7 @@ async function serve(
     route.fulfill({ json: { ...AUTH_DISABLED_USER, system_role: reader } }),
   );
   await page.route("**/api/features", async (route) => {
-    await settled();
+    await settled("features");
     if (answer.how === "failed")
       return route.fulfill({ status: 503, json: { detail: "Unavailable" } });
     return route.fulfill({
@@ -159,7 +161,7 @@ async function serve(
     });
   });
   await page.route("**/api/models", async (route) => {
-    await settled();
+    await settled("models");
     if (answer.how === "failed")
       return route.fulfill({ status: 503, json: { detail: "Unavailable" } });
     return route.fulfill({
@@ -171,9 +173,16 @@ async function serve(
   });
   return {
     answer,
-    release: () => {
-      answer.how = "at once";
-      release();
+    /** Holds what is asked for from now on, until it is released. */
+    hold: () => {
+      answer.how = "held";
+      freed.clear();
+    },
+    /** Answers everything from now on, or only the one kind of request. */
+    release: (only?: Held) => {
+      if (only) freed.add(only);
+      else answer.how = "at once";
+      release(only);
     },
   };
 }
@@ -204,7 +213,9 @@ async function watch(page: Page) {
     const seen = new Set<string>();
     Object.assign(window, { seenTechnical: seen });
     new MutationObserver(() => {
-      for (const element of document.querySelectorAll("a, button, span, p")) {
+      for (const element of document.querySelectorAll(
+        "a, button, span, p, label",
+      )) {
         const text = element.textContent.trim();
         if (names.includes(text) || /^Total: \d|\d Tokens$/.test(text))
           seen.add(text);
@@ -408,55 +419,152 @@ test("the old address of Integrations opens Connections @phone", async ({
   ).toHaveCount(0);
 });
 
-for (const how of ["held", "failed"] as const) {
-  test(`nothing technical is seen while the answer is ${how} @phone`, async ({
-    page,
-  }) => {
-    // Each load that fails waits until the client has given up asking.
-    test.slow();
-    const seen = await watch(page);
-    const server = await serve(page);
-    const answered = new Map<string, number>();
-    page.on("response", (response) => {
-      const { pathname } = new URL(response.url());
-      answered.set(pathname, (answered.get(pathname) ?? 0) + 1);
-    });
-    for (const path of [
-      chat,
-      `${chat}?settings=list`,
-      `${chat}?settings=appearance`,
-    ]) {
+const chatAnswer = (page: Page) =>
+  page.getByText("One receipt matched the ledger.");
+
+/**
+ * The places that are watched. `there` is on the page with no answer at all,
+ * `answered` once the server's features are known, and `gaveUp` once the
+ * client has stopped asking. A chat alone is the one behind Appearance.
+ */
+const watched: {
+  name: string;
+  path: string;
+  there: (page: Page) => Locator[];
+  answered?: (page: Page) => Locator;
+  gaveUp?: (page: Page) => Locator;
+}[] = [
+  {
+    name: "the list of Settings",
+    path: `${chat}?settings=list`,
+    there: (page) => [rows(page).filter({ hasText: "Account" })],
+  },
+  {
+    name: "Appearance",
+    path: `${chat}?settings=appearance`,
+    there: (page) => [
+      settings(page).getByRole("combobox", { name: "Language" }),
+      chatAnswer(page),
+    ],
+  },
+  {
+    name: "About",
+    path: `${chat}?settings=about`,
+    // Its page's code may still be loading, which reads the same. What its own
+    // page shows without an answer is watched where the answer fails.
+    there: (page) => [
+      settings(page).getByRole("status").getByText(enUS.common.loading),
+    ],
+    answered: (page) =>
+      settings(page).getByRole("heading", { name: "Version" }),
+    gaveUp: (page) => settings(page).getByRole("alert"),
+  },
+  {
+    name: "a custom agent's chat",
+    path: agentChat,
+    there: (page) => [page.getByText(enUS.common.loading, { exact: true })],
+    answered: (page) => page.getByText("The ledger is right."),
+  },
+];
+
+/** Lets the page draw what it has been told. */
+const drawn = (page: Page) =>
+  page.evaluate(
+    () =>
+      new Promise<void>((done) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => done())),
+      ),
+  );
+
+for (const reader of ["admin", "user"] as const) {
+  for (const { name, path, there, answered, gaveUp } of watched) {
+    test(`nothing technical is seen on ${name} by ${reader} while the answer is held @phone`, async ({
+      page,
+    }) => {
+      const seen = await watch(page);
+      const server = await serve(page, { reader });
       for (const again of [false, true]) {
-        server.answer.how = how;
-        answered.clear();
+        server.hold();
+        const features = page.waitForResponse("**/api/features");
+        const asked = page.waitForRequest("**/api/features");
         if (again) await page.reload();
         else await page.goto(path);
-        await expect(
-          page.getByText("One receipt matched the ledger."),
-        ).toBeAttached();
-        if (how === "held") server.release();
-        for (const [name, times] of [
-          ["/api/features", how === "failed" ? 3 : 1],
-          ["/api/models", how === "failed" ? 2 : 1],
+        await asked;
+        // The first thing a load shows, which a slow machine is long about.
+        for (const part of there(page))
+          await expect(part).toBeAttached({ timeout: 15_000 });
+        await drawn(page);
+        expect(await seen(), "with no answer").toEqual([]);
+
+        // The features first, so that a chat is drawn before its counts
+        // are known.
+        server.release("features");
+        await features;
+        if (answered)
+          await expect(answered(page)).toBeAttached({ timeout: 15_000 });
+        await drawn(page);
+        expect(await seen(), "with no models").toEqual([]);
+
+        const models = page.waitForResponse("**/api/models");
+        server.release("models");
+        await models;
+        await drawn(page);
+        expect(await seen(), "once answered").toEqual([]);
+      }
+    });
+
+    // What a failure leaves to be seen is the same for a colleague, and a
+    // custom agent's chat isn't drawn at all.
+    if (reader !== "admin" || path === agentChat) continue;
+
+    test(`nothing technical is seen on ${name} by ${reader} while the answer is failed @phone`, async ({
+      page,
+    }) => {
+      // Each load waits until the client has given up asking.
+      test.slow();
+      const seen = await watch(page);
+      const server = await serve(page, { reader });
+      server.answer.how = "failed";
+      const responses = new Map<string, number>();
+      page.on("response", (response) => {
+        const { pathname } = new URL(response.url());
+        responses.set(pathname, (responses.get(pathname) ?? 0) + 1);
+      });
+      for (const again of [false, true]) {
+        responses.clear();
+        if (again) await page.reload();
+        else await page.goto(path);
+        for (const [kind, times] of [
+          ["/api/features", 3],
+          ["/api/models", 2],
         ] as const)
           await expect
-            .poll(() => answered.get(name) ?? 0, { timeout: 15_000 })
+            .poll(() => responses.get(kind) ?? 0, { timeout: 15_000 })
             .toBeGreaterThanOrEqual(times);
-        await page.evaluate(() => new Promise((done) => setTimeout(done, 100)));
+        await expect(chatAnswer(page)).toBeAttached();
+        await expect(
+          page.getByText(enUS.inputBox.modelsLoadFailed),
+        ).toBeAttached();
+        if (gaveUp) await expect(gaveUp(page)).toBeAttached();
+        await drawn(page);
         expect(await seen()).toEqual([]);
       }
-    }
-    // The same watch does see them once the server says so.
-    server.answer.how = "at once";
-    server.answer.shown = true;
-    await page.goto(`${chat}?settings=list`);
-    await expect(rows(page).getByText("Subagents")).toBeVisible();
-    await expect(total(page, MAIN).first()).toBeAttached();
-    expect(await seen()).toEqual(
-      expect.arrayContaining(["Subagents", "Custom agents"]),
-    );
-  });
+    });
+  }
 }
+
+test("the watch sees the technical screens once the server says so @phone", async ({
+  page,
+}) => {
+  const seen = await watch(page);
+  await serve(page, { shown: true });
+  await page.goto(`${chat}?settings=list`);
+  await expect(rows(page).getByText("Subagents")).toBeVisible();
+  await expect(total(page, MAIN).first()).toBeAttached();
+  expect(await seen()).toEqual(
+    expect.arrayContaining(["Subagents", "Custom agents"]),
+  );
+});
 
 test("the rows that wait for the answer move no other row", async ({
   page,

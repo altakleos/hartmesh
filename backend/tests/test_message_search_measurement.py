@@ -1,6 +1,8 @@
 """Contracts for the disposable PostgreSQL message-search qualification."""
 
+import hashlib
 import importlib.util
+import json
 from pathlib import Path
 
 import pytest
@@ -49,6 +51,25 @@ def test_corpus_size_visibility_and_distribution():
     assert "saffron ledger witness" in probes[0]["content"]
     assert "saffron ledger witness" not in probes[1]["content"]
     assert len({p["id"] for p in probes}) == 3
+
+
+@pytest.mark.asyncio
+async def test_seed_writes_messages_the_way_the_event_store_does():
+    corpus = load(FIXTURE / "seed.py")
+    written = []
+
+    class Connection:
+        async def copy_records_to_table(self, table, *, columns, records):
+            written.extend((table, dict(zip(columns, record, strict=True))) for record in records)
+
+    result = await corpus.populate(Connection(), range(1), [str(i) for i in range(20)])
+
+    events = [row for table, row in written if table == "run_events"]
+    assert result["rows"] == len(events) == corpus.message_count(0)
+    first = events[0]
+    assert json.loads(first["content"]) == corpus.message(0, 1)
+    assert first["content_sha256"] == hashlib.sha256(first["content"].encode()).hexdigest()
+    assert json.loads(first["event_metadata"])["content_is_dict"] is True
 
 
 def test_missing_or_incomplete_measurements_cannot_enable_default():

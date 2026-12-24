@@ -11,6 +11,7 @@ from app.gateway import run_input_cleanup as cleanup
 from app.gateway import run_input_files as files
 from deerflow.config.paths import Paths
 from deerflow.runtime.runs.store.memory import MemoryRunStore
+from deerflow.utils.task_end import end_tasks
 
 
 @pytest.mark.asyncio
@@ -33,9 +34,12 @@ async def test_recent_orphan_expires_after_restart_without_a_second_restart(tmp_
         await swept.put(await sweep(store, app))
 
     monkeypatch.setattr(cleanup, "cleanup_abandoned_queued_uploads", observe)
-    async with cleanup.queued_upload_cleanup_lifetime(app, interval_seconds=0.03):
+    task = cleanup.begin_queued_upload_cleanup(app, interval_seconds=0.03)
+    try:
         assert await asyncio.wait_for(swept.get(), timeout=5) == 0
         assert payload.is_file() and marker.is_file()
         os.utime(marker, (1, 1))
         assert await asyncio.wait_for(swept.get(), timeout=5) == 1
         assert not payload.exists() and not marker.exists()
+    finally:
+        await end_tasks([task])
