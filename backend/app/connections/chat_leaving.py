@@ -168,4 +168,4 @@ async def keep_leaving(service, open_store):
 def watch_leaving(service, open_store):
     """Begin once the tables are there; the service's lifetime ends it. Without a service to ask, nothing can leave."""
     if service.store.sessions is not None and _can_ask(service):
-        service.tasks.append(asyncio.create_task(keep_leaving(service, open_store)))
+        service.tasks.append(asyncio.create_task(keep_leaving(service, open_store), name="slack-app-leaving"))

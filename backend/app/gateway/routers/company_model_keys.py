@@ -22,6 +22,7 @@ from deerflow.config.app_config import get_app_config
 from deerflow.config.model_provider_catalog import ProviderCatalog, canonical, load_providers, logo_of
 from deerflow.persistence.engine import get_session_factory
 from deerflow.utils.file_io import await_drained
+from deerflow.utils.task_end import end_tasks
 
 logger = logging.getLogger(__name__)
 
@@ -330,10 +331,7 @@ async def _stored(answer, store):
 
 async def stop():
     """Cancel the tests and saves under way, as the Gateway stops: what has not been saved is not."""
-    running = list(_RUNNING)
-    for job in running:
-        job.cancel()
-    await asyncio.gather(*running, return_exceptions=True)
+    await end_tasks(_RUNNING)
 
 
 @router.get("")

@@ -4,7 +4,7 @@ import asyncio
 import gzip
 import logging
 import time
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from types import SimpleNamespace
 
 import httpx
@@ -349,6 +349,27 @@ async def test_the_end_of_the_gateway_ends_the_question(company, monkeypatch, mo
         await _until(lambda: _questions(here) == 1 and (moment == "while it is asked" or here.word() == "open"), "It is asked.")
         began = time.monotonic()
     assert time.monotonic() - began < 2
+    assert asyncio.all_tasks() == tasks
+
+
+async def test_the_gateway_ends_although_the_http_client_lost_the_cancellation(company, monkeypatch):
+    """It cancels its own attempts to connect, and can take a stop's cancellation for one of those."""
+    here = company()
+    asked, get = asyncio.Event(), service_status.get_service_json
+
+    async def loses_one(*args, **options):
+        if not asked.is_set():
+            asked.set()
+            with suppress(asyncio.CancelledError):
+                await asyncio.sleep(60)
+        return await get(*args, **options)
+
+    monkeypatch.setattr(service_status, "get_service_json", loses_one)
+    tasks = asyncio.all_tasks()
+    async with asyncio.timeout(20), _running(here, monkeypatch):
+        await asked.wait()
+        began = time.monotonic()
+    assert time.monotonic() - began < 4
     assert asyncio.all_tasks() == tasks
 
 
