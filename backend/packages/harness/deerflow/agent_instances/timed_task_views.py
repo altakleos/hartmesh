@@ -7,6 +7,7 @@ a synth, so that the reader sees their name as it is today.
 """
 
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 
 from sqlalchemy import and_, func, or_, select
 
@@ -154,6 +155,22 @@ def _time(row, beside, pieces) -> dict:
     }
 
 
+def _utc(moment: datetime) -> datetime:
+    return moment.replace(tzinfo=UTC) if moment.tzinfo is None else moment.astimezone(UTC)
+
+
+def unopened(details, time: dict, beside, pieces) -> bool:
+    """Whether the task's owner has yet to open what this time came to. What began for another owner does not count."""
+    piece = pieces.get(beside.work_id)
+    began = piece.attempt.created_at if piece is not None and piece.attempt is not None else beside.ended_at
+    return time["key"] != details.opened_key and _utc(began) >= _utc(details.results_from)
+
+
+def is_result(time: dict, beside, pieces) -> bool:
+    """A reviewed one is a question to its owner before, and settled afterwards."""
+    return time["state"] == "result" and not pieces[beside.work_id].work.review_required
+
+
 def _acts(task, synth, state) -> list[str]:
     """What the owner can do now."""
     if task.status == "cancelled":
@@ -196,6 +213,7 @@ def _row(task, details, synth, newest, started, came, pieces, reader: str) -> di
         "last": last,
         # What Attention names for this task, so that opening the page ends that waiting.
         "key": ended["key"] if ended is not None else None,
+        "new_result": synth.owner_id == reader and ended is not None and is_result(ended, came[1], pieces) and unopened(details, ended, came[1], pieces),
         "work_id": started[1].work_id if started is not None else None,
         "acts": _acts(task, synth, state) if synth.owner_id == reader else [],
     }

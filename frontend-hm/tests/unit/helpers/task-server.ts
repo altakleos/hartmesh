@@ -3,7 +3,7 @@ import type { Mock } from "@rstest/core";
 import type { WorkRecord } from "@/core/agent-instances/api";
 import type { SynthView } from "@/core/agent-instances/synths";
 import type { ScheduledTask } from "@/core/scheduled-tasks/types";
-import type { SynthTaskDetail } from "@/core/synth-tasks/api";
+import type { SynthTask, SynthTaskDetail } from "@/core/synth-tasks/api";
 
 import { synthView } from "../../fixtures/synth";
 
@@ -35,7 +35,13 @@ export const server = {
   policy: undefined as unknown,
   own: [] as ScheduledTask[],
   timed: null as SynthTaskDetail | null,
+  tasks: [] as SynthTask[],
   work: null as WorkRecord | null,
+  /** More without a time, the newest first. */
+  works: [] as WorkRecord[],
+  /** How many synths the person has, and how many tasks they may have. */
+  mine: 0,
+  limit: undefined as number | undefined,
   answers: [] as Answer[],
   sent: [] as { path: string; body: Record<string, unknown> }[],
 };
@@ -47,7 +53,11 @@ export function serve(fetch: Mock) {
     policy: { review_required: true },
     own: [],
     timed: null,
+    tasks: [],
     work: null,
+    works: [],
+    mine: 0,
+    limit: undefined,
     answers: [],
     sent: [],
   });
@@ -71,20 +81,47 @@ export function serve(fetch: Mock) {
           enabled: true,
           execution: "ready",
           reason: null,
-          synths: { allowed: 8, in_use: 0, per_user: 3, mine: 0 },
+          synths: { allowed: 8, in_use: 0, per_user: 3, mine: server.mine },
         },
+        scheduled_tasks: { max_active_tasks_per_user: server.limit },
         synth_tasks: true,
       });
     if (pathname === "/api/agent-instances")
       return json({ instances: server.synths });
     if (pathname === "/api/scheduled-tasks") return json(server.own);
+    if (pathname === "/api/tasks/scheduled")
+      return json({
+        tasks: [
+          ...server.own.map((task) => ({
+            ...task,
+            synth: null,
+            shared: false,
+          })),
+          ...server.tasks,
+        ],
+      });
     if (pathname.startsWith("/api/synth-tasks/"))
       return server.timed ? json(server.timed) : json({ detail: "x" }, 404);
     if (/\/work\/\w+$/.test(pathname))
       return server.work ? json(server.work) : json({ detail: "x" }, 404);
     if (pathname.endsWith("/work"))
       return json({ work: server.work ? [server.work] : [] });
-    if (pathname.endsWith("/tasks")) return json({ tasks: [] });
+    if (pathname.endsWith("/tasks")) {
+      const query = new URL(url, "http://web.example.com").searchParams;
+      const ended = query.get("state") === "finished";
+      const all = [...(server.work ? [server.work] : []), ...server.works];
+      const work = all.filter(
+        ({ status }) => ["completed", "cancelled"].includes(status) === ended,
+      );
+      const from = Number(query.get("cursor") ?? 0);
+      const to = from + Number(query.get("limit"));
+      return json({
+        work: work.slice(from, to),
+        total: work.length,
+        next_cursor: to < work.length ? String(to) : null,
+        ...(from ? {} : { tasks: server.tasks }),
+      });
+    }
     const [, id, part] =
       /^\/api\/agent-instances\/(\w+)(?:\/(\w+))?$/.exec(pathname) ?? [];
     if (id && !part) {

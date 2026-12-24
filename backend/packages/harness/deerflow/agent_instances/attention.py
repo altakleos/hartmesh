@@ -17,7 +17,7 @@ from sqlalchemy.orm import aliased
 
 from deerflow.agent_instances.contract import AgentDenied
 from deerflow.agent_instances.human_input import HumanInput
-from deerflow.agent_instances.timed_task_views import _came_last, _pieces, _time
+from deerflow.agent_instances.timed_task_views import _came_last, _pieces, _time, _utc, is_result, unopened
 from deerflow.agent_instances.work import AgentWork, _date
 from deerflow.agent_instances.work_states import InvalidPosition, _sign
 from deerflow.persistence.agent_instances.human_input import HumanInputRequestRow
@@ -29,10 +29,6 @@ from deerflow.persistence.scheduled_tasks.model import ACTIVE_RUN_STATUSES, SYNT
 UNFINISHED = frozenset({"error", "time_limit", "no_report", "paused", "could_not_start", "waited_too_long", "synth_paused"})
 _REQUEST, _TIME = "request", "time"
 _BATCH = 100
-
-
-def _utc(moment: datetime) -> datetime:
-    return moment.replace(tzinfo=UTC) if moment.tzinfo is None else moment.astimezone(UTC)
 
 
 @dataclass
@@ -74,12 +70,12 @@ class _Position:
         return or_(at < self.at, and_(at == self.at, same))
 
 
-def _entry(task, synth, time, beside, pieces) -> tuple[_Entry, datetime] | None:
-    """The entry of a time and when what it tells of began, if it makes one."""
+def _entry(task, synth, time, beside, pieces) -> _Entry | None:
+    """The entry of a time, if it makes one."""
     seen, piece = _time(time, beside, pieces), pieces.get(beside.work_id)
     if seen["state"] in UNFINISHED:
         kind = "unfinished"
-    elif seen["state"] == "result" and not piece.work.review_required:
+    elif is_result(seen, beside, pieces):
         kind = "result"
     else:
         # A question or a review is a request, which stands for itself.
@@ -87,7 +83,6 @@ def _entry(task, synth, time, beside, pieces) -> tuple[_Entry, datetime] | None:
     if time.status == "skipped" or (time.status in ACTIVE_RUN_STATUSES and (piece is None or piece.work.outcome_id is None)):
         # Its end is not read yet: only a report is certain already.
         return None
-    attempt = piece.attempt if piece is not None else None
     at = _utc(beside.ended_at)
     value = {
         "kind": kind,
@@ -101,7 +96,7 @@ def _entry(task, synth, time, beside, pieces) -> tuple[_Entry, datetime] | None:
         "detail": seen["detail"],
         "result": seen["result"],
     }
-    return _Entry(_TIME, time.id, at, value), _utc(attempt.created_at) if attempt is not None else at
+    return _Entry(_TIME, time.id, at, value)
 
 
 def _owned(user_id: str, *columns):
@@ -120,8 +115,8 @@ async def _waiting_times(session, user_id: str, *where) -> list[_Entry]:
     entries = []
     for task_id, (time, beside) in came.items():
         task, details, synth = found[task_id]
-        entry, began = _entry(task, synth, time, beside, pieces) or (None, None)
-        if entry is not None and entry.value["key"] != details.opened_key and began >= _utc(details.results_from):
+        entry = _entry(task, synth, time, beside, pieces)
+        if entry is not None and unopened(details, entry.value, beside, pieces):
             entries.append(entry)
     return entries
 
@@ -197,7 +192,7 @@ class Attention:
             times = {row.id: row for row in await session.scalars(select(time).where(time.id.in_([piece.occurrence_id for *_rest, piece in rows])))}
             pieces = await _pieces(session, [piece.work_id for *_rest, piece in rows])
             made = (_entry(task, synth, times[piece.occurrence_id], piece, pieces) for task, _details, synth, piece in rows)
-            entries += [entry for entry, _began in filter(None, made)]
+            entries += filter(None, made)
             if len(rows) < batch:
                 break
             position = _Position(_utc(rows[-1][-1].ended_at), _TIME, rows[-1][-1].occurrence_id)
