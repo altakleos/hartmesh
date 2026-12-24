@@ -58,6 +58,7 @@ export function CreationForm({
   submitButton,
   onCancel,
   because,
+  explained,
   children,
 }: {
   creation: ReturnType<typeof useSynthCreation>;
@@ -65,6 +66,8 @@ export function CreationForm({
   onCancel: (opener: HTMLElement) => void;
   /** What the page itself knows to be in the way. */
   because: (failure: CreationFailure) => string | null;
+  /** What the notice speaks of. It may be long, so it follows the notice, which stays in view. */
+  explained?: ReactNode;
   children: ReactNode;
 }) {
   const { user } = useAuth();
@@ -82,6 +85,10 @@ export function CreationForm({
     if (failure?.type === "refused" && isFinalRefusal(failure.error))
       refusal.current?.focus({ preventScroll: true });
   }, [busy, failure]);
+  const explains = !!explained;
+  useLayoutEffect(() => {
+    if (explains) outcome.current?.scrollIntoView?.({ block: "start" });
+  }, [explains]);
 
   return (
     <form
@@ -111,6 +118,7 @@ export function CreationForm({
               />
             )}
           </div>
+          {explained}
         </div>
       </div>
       <div className="w-full shrink-0 border-t">

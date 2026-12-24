@@ -243,6 +243,23 @@ export function NewSynth() {
           because={({ error }) =>
             error?.reason === "job-changed" ? start.jobChanged : null
           }
+          explained={
+            jobChanged &&
+            synth.job &&
+            hasNewText(synth) && (
+              <section
+                aria-labelledby={`${id}-new`}
+                className="border-primary space-y-1 border-l-2 pl-3 text-sm wrap-anywhere"
+              >
+                <h2 id={`${id}-new`} className="font-semibold">
+                  {inLocale(synth.job.title, locale)}
+                </h2>
+                <p className="whitespace-pre-line">
+                  {inLocale(synth.job.instructions, locale)}
+                </p>
+              </section>
+            )
+          }
           onCancel={(pressed) => {
             if (!intercept(LIST, pressed)) router.push(LIST);
           }}
@@ -306,19 +323,6 @@ export function NewSynth() {
             />
           )}
           <WhatItCannotSee needs={synth.job?.needs ?? []} />
-          {jobChanged && synth.job && hasNewText(synth) && (
-            <section
-              aria-labelledby={`${id}-new`}
-              className="border-primary space-y-1 border-l-2 pl-3 text-sm wrap-anywhere"
-            >
-              <h2 id={`${id}-new`} className="font-semibold">
-                {inLocale(synth.job.title, locale)}
-              </h2>
-              <p className="whitespace-pre-line">
-                {inLocale(synth.job.instructions, locale)}
-              </p>
-            </section>
-          )}
         </CreationForm>
       )}
       {question}

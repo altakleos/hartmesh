@@ -82,6 +82,7 @@ const words = {
     replaceTitle: "Replace its instructions?",
     keepMine: "Keep mine",
     replace: "Replace it",
+    changed: "This job has changed.",
   },
   zh: {
     locale: "zh-CN",
@@ -103,6 +104,7 @@ const words = {
     replaceTitle: "替换它的职责说明？",
     keepMine: "保留我的",
     replace: "替换",
+    changed: "此工作已更改。",
   },
 };
 
@@ -274,7 +276,8 @@ for (const [language, copy] of Object.entries(words))
     await page
       .context()
       .addCookies([{ name: "locale", value: copy.locale, url: baseURL! }]);
-    await arrange(page);
+    const listed = [...jobs];
+    await arrange(page, listed);
     await page.goto(NEW);
     const fits = async () => {
       expect(
@@ -346,6 +349,50 @@ for (const [language, copy] of Object.entries(words))
     await button(page, copy.change).click();
     await row(page, copy.otherJob).click();
     await question(copy.replaceTitle, [copy.keepMine, copy.replace]);
+
+    await row(page, copy.job).click();
+    await expect(field(page, copy.instructions)).toHaveValue("Own words.");
+    const long = `${"Sort by colour.\n".repeat(39)}Sort by colour.`;
+    listed[0] = {
+      ...jobs[0]!,
+      digest: "c".repeat(64),
+      instructions: { en: long, zh: long },
+    };
+    await page.route("**/api/agent-instances", (route) =>
+      route.request().method() === "POST"
+        ? route.fulfill({
+            status: 409,
+            json: { detail: "private diagnostic", reason: "job-changed" },
+          })
+        : route.fallback(),
+    );
+    const notice = page.getByRole("alert").filter({ hasText: copy.changed });
+    const now = page.getByRole("region", { name: copy.job });
+    await atEverySize(page, async () => {
+      await heading(page).scrollIntoViewIfNeeded();
+      await button(page, copy.create).click();
+      await expect(now).toBeVisible();
+      // Large text can make the notice higher than the room it has: then it fills that room.
+      await expect
+        .poll(() =>
+          notice.evaluate((part) => {
+            const room = part.closest("form > div")!.getBoundingClientRect();
+            const { top, bottom, height } = part.getBoundingClientRect();
+            const shown =
+              Math.min(bottom, room.bottom) - Math.max(top, room.top);
+            return top >= room.top - 1
+              ? Math.min(height, room.height) - shown
+              : Infinity;
+          }),
+        )
+        .toBeLessThanOrEqual(1);
+      await fits();
+      const [end, begin] = await Promise.all([
+        notice.evaluate((part) => part.getBoundingClientRect().bottom),
+        now.evaluate((part) => part.getBoundingClientRect().top),
+      ]);
+      expect(begin).toBeGreaterThanOrEqual(end);
+    });
   });
 
 test("the box for the instructions grows with them, up to a part of the window", async ({
