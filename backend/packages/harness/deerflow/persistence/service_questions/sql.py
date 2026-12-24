@@ -209,8 +209,10 @@ class ServiceQuestionRepository:
             return result.rowcount
 
     async def states(self, thread_id: str) -> dict[str, str]:
+        """Each question's state, or ``refusing`` while the only answer that was ever on its way is a refusal."""
+        refusing = and_(Row.state.in_(CLAIMED), _REFUSES, Row.answered_at.is_(None))
         async with self._sf() as session:
-            return dict((await session.execute(select(Row.id, Row.state).where(Row.thread_id == thread_id))).all())
+            return dict((await session.execute(select(Row.id, case((refusing, "refusing"), else_=Row.state)).where(Row.thread_id == thread_id))).all())
 
     async def delete_by_thread(self, thread_id: str) -> None:
         async with self._sf.begin() as session:

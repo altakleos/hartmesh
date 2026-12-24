@@ -282,6 +282,44 @@ async def test_a_copied_conversation_remembers_a_lost_answer(store, service):
     assert "no effect" not in _text(SEEN[-1])
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("lost_first", [False, True])
+async def test_a_copied_conversation_remembers_an_approval_that_was_carried_out(store, service, lost_first):
+    service.tool_answers["echo"] = AskingService(TWO, then=["drop", "complete"] if lost_first else "complete")
+    tool = await _tool(service)
+    chat = Conversation([tool], [_call(tool), AIMessage(content="Sent.")])
+    if lost_first:
+        request_id = await _lost(store, chat)
+    else:
+        _, request_id = _card(await chat.turn(HumanMessage("Send the reply."), "run-1"))
+    await _answer(store, request_id, "ALLOW_THIS_TIME", "run-3")
+    await chat.turn(_answer_message(request_id), "run-3")
+    await store.questions.delete_by_thread(THREAD)
+    chat.rebuild([tool], [AIMessage(content="It was sent.")])
+    await chat.turn(HumanMessage("What about it?"), "run-4")
+    told = _text(SEEN[-1])
+    assert "done:ALLOW_THIS_TIME" in told and "no effect" not in told and "nobody knows" not in told
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("lost_first", [False, True])
+async def test_a_refusal_on_its_way_did_nothing_unless_an_earlier_answer_may_have(store, service, lost_first):
+    """Another run of the conversation reads the card while the refusal's own run is going."""
+    service.tool_answers["echo"] = AskingService(TWO, then="drop")
+    tool = await _tool(service)
+    chat = Conversation([tool], [_call(tool)])
+    if lost_first:
+        request_id = await _lost(store, chat)
+    else:
+        _, request_id = _card(await chat.turn(HumanMessage("Send the reply."), "run-1"))
+    await _answer(store, request_id, "DENY_REQUEST", "run-3", kind="decline")
+    chat.rebuild([tool], [AIMessage(content="Please look.")])
+    await chat.turn(HumanMessage("What about it?"), "run-4")
+    seen_card = next(message for message in SEEN[-1] if isinstance(message, ToolMessage))
+    notices = {words.DECLINED, words.UNKNOWN.replace("{vendor}", "records"), words.NOT_ANSWERED.replace("{vendor}", "records")}
+    assert {notice for notice in notices if notice in seen_card.text} == {words.UNKNOWN.replace("{vendor}", "records") if lost_first else words.DECLINED}
+
+
 async def _lost(store, chat, value="ALLOW_THIS_TIME", kind="once"):
     """A question whose answer the service was given without a reply."""
     _, request_id = _card(await chat.turn(HumanMessage("Send the reply."), "run-1"))

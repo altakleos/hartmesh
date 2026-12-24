@@ -69,7 +69,7 @@ _STATES = "_service_question_states"
 _ENDED = {"held_back": words.HELD_BACK, "unknown": words.UNKNOWN_SINCE}
 # What the model reads beside a card. One still ``sending`` in another run's model step has an answer on its way; ``stopping`` is the same after
 # the person's choice. ``unknown`` does not say whether a choice or a later message ended it.
-_NOTICES = {"not_answered": words.NOT_ANSWERED, "unknown": words.UNKNOWN, "sending": words.UNKNOWN, "held_back": words.HELD_BACK, "stopping": words.UNKNOWN_SINCE}
+_NOTICES = {"not_answered": words.NOT_ANSWERED, "refusing": words.DECLINED, "unknown": words.UNKNOWN, "sending": words.UNKNOWN, "held_back": words.HELD_BACK, "stopping": words.UNKNOWN_SINCE}
 SERVER_OWNED_CONTEXT_KEYS = frozenset({ASKER_KEY, VENDOR_KEY, _CARDS, _REPLAY, _DECLINED, _REFUSED, _STATES})
 """Run context keys no caller may supply: the Gateway stamps the first, this middleware the rest."""
 
@@ -133,8 +133,12 @@ def _is_card(message: Any) -> str | None:
     return None
 
 
+def _has(message: Any, artifact: str) -> bool:
+    return isinstance(message, ToolMessage) and isinstance(message.artifact, Mapping) and artifact in message.artifact
+
+
 def _failed_attempt(message: Any) -> bool:
-    return isinstance(message, ToolMessage) and isinstance(message.artifact, Mapping) and "service_question_attempt" in message.artifact
+    return _has(message, "service_question_attempt")
 
 
 def _without_failed_attempts(messages: list) -> list:
@@ -327,12 +331,14 @@ class ServiceQuestionMiddleware(AgentMiddleware[AgentState]):
             if _STATES not in context:
                 repository = _repository()
                 context[_STATES] = await repository.states(str(context.get("thread_id") or "")) if repository is not None else {}
-            # A copied conversation has the messages without the rows.
+            # A copied conversation has the messages without the rows. The message with an answer's outcome says itself what was done.
             attempts = [message.artifact["service_question_attempt"] for message in request.messages if _failed_attempt(message)]
             lost = {attempt["request_id"]: "unknown" for attempt in attempts if attempt.get("lost", True)}
+            told = {message.artifact["service_question_outcome"]["request_id"]: "answered" for message in messages if _has(message, "service_question_outcome")}
+            states = {**lost, **told, **context[_STATES]}
             for index in cards:
                 card = messages[index]
-                notice = _NOTICES.get({**lost, **context[_STATES]}.get(_is_card(card), "not_answered"))
+                notice = _NOTICES.get(states.get(_is_card(card), "not_answered"))
                 if notice:
                     vendor = card.artifact["human_input"].get("vendor") or ""
                     messages[index] = append_notice_for_model(card, _message_for(card, notice.replace("{vendor}", vendor)))
