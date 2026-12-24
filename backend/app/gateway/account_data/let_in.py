@@ -1,7 +1,7 @@
 """Undoes the lasting refusal of somebody whose company account was deleted.
 
-Nothing returns: they begin with another account, which has only their sign-in and
-their former address. The row that was deleted cannot keep the same sign-in beside
+Nothing returns: they begin with another account, which has only their sign-in,
+their former address and the name they were listed with. The row that was deleted cannot keep the same sign-in beside
 it, so it gets a subject with which nobody signs in, and a refusal for that. Whoever
 reads it finds it as off and as deleted as before.
 """
@@ -83,7 +83,7 @@ async def let_in_again(
             raise _not_found()
         # One without an issuer has only the subject in common, and is perhaps somebody else's.
         leaving = [row for row in covered if row.oauth_issuer or row.id == found.id]
-        now, address = datetime.now(UTC), found.email_released_from
+        now, address, name = datetime.now(UTC), found.email_released_from, found.released_name
         if refusal is not None:
             await session.delete(refusal)
         for row in leaving:
@@ -92,7 +92,7 @@ async def let_in_again(
             session.add(DisabledIdentityRow(issuer=identity[0], subject=row.oauth_id, disabled_at=refusal.disabled_at if refusal is not None else now))
         # The identity is unique, so the old rows let go of it first.
         await session.flush()
-        new = User(email=address, oauth_provider=found.oauth_provider, oauth_id=identity[1], oauth_issuer=found.oauth_issuer or identity[0])
+        new = User(email=address, display_name=name, oauth_provider=found.oauth_provider, oauth_id=identity[1], oauth_issuer=found.oauth_issuer or identity[0])
         try:
             await users._insert_user(session, new)
         except NoSeatLeft as full:
@@ -104,6 +104,8 @@ async def let_in_again(
         for row in leaving:
             account_acts.record(session, account_acts.LET_IN, account_id=row.id, act_id=asked.id_for(row.id) if asked is not None else None, **said)
         account_acts.record(session, account_acts.LET_IN, account_id=new.id, detail=_NEW, **said)
+        # What can't be stored fails here, where it is still certain that nothing changed.
+        await session.flush()
         await session.commit()
         return LetIn(str(new.id), now)
 

@@ -1013,7 +1013,8 @@ class SQLiteUserRepository(UserRepository):
             # new session version refuses one that is being issued at this moment.
             codes = await forget_unused_codes(session, people, of_bots=False)
             await ownership.hold_people(session, people)
-            covered = await self._covered_rows(session, key, subject, lock=True)
+            # A deleted account has nothing left to turn off, and its removal must go on.
+            covered = [row for row in await self._covered_rows(session, key, subject, lock=True) if row.released_at is None]
             ids = [row.id for row in covered]
             if actor.id in ids:
                 raise account_rules.OwnAccount()
@@ -1037,6 +1038,7 @@ class SQLiteUserRepository(UserRepository):
             # A first sign-in that would add an account takes the identity's lock too.
             lost = await ownership.accounts_turned_off(session, ids, now=now, identity=(key, subject))
             held = await account_holds.hold(session, key, subject, ids, now=now, connect_codes=codes)
+            await account_holds.nothing_came_back(session, ids)
             tokens_revoked = 0
             for account_id in ids:
                 tokens_revoked += await revoke_all(session, account_id, now=now)
@@ -1062,12 +1064,12 @@ class SQLiteUserRepository(UserRepository):
 
     @asynccontextmanager
     async def while_on(self, issuer: str, subject: str, user_id: str) -> AsyncIterator[AsyncSession | None]:
-        """A transaction in which this account can't be turned off, to turn on again what was held; None when it is off."""
+        """A transaction in which this account can't be turned off, to turn on again what was held; None when it is off. A deleted one is neither: the caller looks."""
         async with self._sf() as session:
             await self.serialize_accounts(session)
             await self._hold_identity(session, issuer_key(issuer), subject)
             account = await session.get(UserRow, user_id, with_for_update={"read": True})
-            if account is not None and await disabled_at(session, account) is not None:
+            if account is not None and account.released_at is None and await disabled_at(session, account) is not None:
                 yield None
                 return
             yield session
@@ -1106,11 +1108,12 @@ class SQLiteUserRepository(UserRepository):
             targets = [row for row in covered if account_id is None or row.id == account_id]
             if account_id is not None and not targets:
                 raise UserNotFoundError("The selected account no longer belongs to this identity")
-            # Disablement and holds cover the whole identity, including its
-            # accounts under other configured providers.
-            for row in covered:
-                if row.released_at is not None:
-                    raise ReleasedAccount(row.id)
+            if targets and all(row.released_at is not None for row in targets):
+                raise ReleasedAccount(targets[0].id)
+            # Disablement and holds cover the whole identity, including its accounts
+            # under other configured providers. A deleted one stays shut without the
+            # refusal, so it keeps nobody else out and takes no part in this.
+            covered = [row for row in covered if row.released_at is None]
             if existing is not None:
                 await session.delete(existing)
                 for covered_id in [row.id for row in covered] or [None]:
@@ -1127,12 +1130,12 @@ class SQLiteUserRepository(UserRepository):
             synths = await ownership.accounts_turned_on(session, on, now=datetime.now(UTC), also=waited_for)
             grants = await account_holds.return_grants(session, on) if waited_for else {}
             for account in on:
-                await account_holds.came_back(session, account, {account_holds.SYNTHS: synths.get(account, 0), account_holds.CONNECTIONS: grants.get(account, 0)})
+                await account_holds.came_back(session, account, account_holds.CONNECTIONS, grants.get(account, []))
             waiting = set(await session.scalars(select(IdentityHoldRow.user_id).where(IdentityHoldRow.issuer == key, IdentityHoldRow.subject == subject, IdentityHoldRow.user_id.in_(on)))) if restore_held else set()
             await account_work.nothing_left(session, [account for account in on if account not in waiting])
             work = await account_work.begin(session, sorted(waiting), account_work.RESTORING, holder=holder)
             await session.commit()
-            return IdentityChange(existing is not None, owner_again=sum(synths.values()), grants_again=sum(grants.values()), work=work)
+            return IdentityChange(existing is not None, owner_again=sum(synths.values()), grants_again=sum(map(len, grants.values())), work=work)
 
     async def list_refused_user_ids(self) -> set[str]:
         """Every account a recorded refusal covers, in one read.

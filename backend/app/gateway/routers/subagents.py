@@ -5,11 +5,12 @@ from __future__ import annotations
 import asyncio
 from typing import Any, Literal
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field, ValidationError
 
 from app.gateway.deps import is_admin_user, require_admin_user
 from app.gateway.persistent_writes import run_drained_write
+from app.gateway.storable_text import storable_text
 from deerflow.config.app_config import get_app_config
 from deerflow.persistence.managed_subagents import (
     ManagedSubagentDefinition,
@@ -22,7 +23,7 @@ from deerflow.persistence.managed_subagents.base import (
 )
 from deerflow.subagents.builtins import BUILTIN_SUBAGENTS
 
-router = APIRouter(prefix="/api/subagents", tags=["subagents"])
+router = APIRouter(prefix="/api/subagents", tags=["subagents"], dependencies=[Depends(storable_text("display_name", "description", "system_prompt"))])
 _ADMIN_REQUIRED_DETAIL = "Admin privileges are required to manage subagents."
 
 

@@ -20,7 +20,14 @@ import {
   settled,
   sideways,
 } from "./utils/low-rows";
-import { drawn, KEY, names, openPeople, people } from "./utils/people";
+import {
+  drawn,
+  KEY,
+  LONG_NAME,
+  names,
+  openPeople,
+  people,
+} from "./utils/people";
 import {
   expectPressableTarget,
   pressConfirm,
@@ -300,7 +307,6 @@ for (const { size, scale, name, code, words } of [
     }
   });
 
-const LONG = "Maximiliane-Charlotte Wolfeschlegelsteinhausenbergerdorff-Ng";
 const EMAIL = `${"m".repeat(48)}@example.com`;
 for (const zh of [false, true]) {
   const say = (english: string, chinese: string) => (zh ? chinese : english);
@@ -312,7 +318,7 @@ for (const zh of [false, true]) {
         reader(),
         linked(
           { state: "over", last_day: "2026-12-19" },
-          { id: "over", name: LONG, email: EMAIL },
+          { id: "over", name: LONG_NAME, email: EMAIL },
         ),
         {
           ...on(),
@@ -385,7 +391,7 @@ for (const zh of [false, true]) {
     await atEverySize(page, async (small) => {
       await drawn(page);
       expect(await sideways(dialog)).toBeLessThanOrEqual(1);
-      await expectLowRow(lowRow(dialog, page, LONG), small && !!isMobile);
+      await expectLowRow(lowRow(dialog, page, LONG_NAME), small && !!isMobile);
     });
   });
 
@@ -408,7 +414,7 @@ for (const zh of [false, true]) {
     await pressControl(page, button(page, say("Add person", "添加")));
     await expect(alert(page)).toBeVisible();
     await look(page, isMobile, page.getByRole("dialog"), [
-      say(`Details: ${LONG}`, `详情：${LONG}`),
+      say(`Details: ${LONG_NAME}`, `详情：${LONG_NAME}`),
       say("Add person", "添加"),
     ]);
   });
@@ -420,7 +426,10 @@ for (const zh of [false, true]) {
     await openLong(page);
     await pressControl(
       page,
-      button(page, say(`New link for ${LONG}`, `为 ${LONG} 生成新链接`)),
+      button(
+        page,
+        say(`New link for ${LONG_NAME}`, `为 ${LONG_NAME} 生成新链接`),
+      ),
     );
     await expect(page.getByText(KEY)).toBeVisible();
     await look(page, isMobile, page.getByRole("dialog"), [
@@ -437,7 +446,7 @@ for (const zh of [false, true]) {
     await opened(
       page,
       isMobile,
-      say("New link", "新链接"),
+      say("New link", "生成新链接"),
       say("Your own password", "你自己的密码"),
       [
         say("Show", "显示"),
