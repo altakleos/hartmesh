@@ -1,6 +1,10 @@
 import { expect, it } from "@rstest/core";
 
-import { selectPeoplePage, type FeaturesResponse } from "@/core/features/api";
+import {
+  selectPeoplePage,
+  selectReturnedWork,
+  type FeaturesResponse,
+} from "@/core/features/api";
 
 it.each([
   [undefined, false],
@@ -14,6 +18,12 @@ it.each([
     selectPeoplePage({
       agents_api: { enabled: true },
       people,
+    } as FeaturesResponse),
+  ).toBe(open);
+  expect(
+    selectReturnedWork({
+      agents_api: { enabled: true },
+      returned_work: people,
     } as FeaturesResponse),
   ).toBe(open);
 });

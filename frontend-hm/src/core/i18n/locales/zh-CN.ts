@@ -5,13 +5,19 @@ import { connectionsZh } from "./connections-zh";
 import type { synthSettingsEnUS, workspaceFilesEnUS } from "./en-US";
 import { interruptedReplyZh } from "./interrupted-reply";
 import { modelSummaryZh } from "./model-summary-zh";
-import type { Translations } from "./types";
+import type { LinkMaker, Translations } from "./types";
 
 const smallSize = "小于 1 KB";
 
 const sharedHaveIt = (n: number) => `目前有 ${n} 个共享 Synth 在使用它。`;
 
 export function createZhCN(product: string): Translations {
+  const linkMaker = ({ kind, name }: LinkMaker): string =>
+    kind === "provider"
+      ? `为你所在公司运行 ${product} 的人员`
+      : kind === "person" && name
+        ? ` ${name} `
+        : "一位管理员";
   const storageWait = (provider: string | null) =>
     provider
       ? `在 ${provider} 修复前，对话可以继续，但无法使用文件。`
@@ -2824,6 +2830,7 @@ export function createZhCN(product: string): Translations {
         about: "关于",
         people: "人员和席位",
         peopleList: "人员",
+        peopleMessage: "发给新同事的消息",
       },
       navigation: {
         sectionsLabel: "设置分类",
@@ -3237,6 +3244,7 @@ export function createZhCN(product: string): Translations {
       continueWith: (name: string) => (name ? `使用 ${name} 继续` : "继续"),
       opening: (name: string) => (name ? `正在打开 ${name}…` : "正在打开…"),
       troubleSigningIn: "无法登录？请联系你所在公司的管理员。",
+      forgotPassword: "忘记密码？请联系管理员获取新链接。",
       signedOut: "你已退出登录。",
       noAccountSignUp: "还没有账号？立即注册",
       haveAccountSignIn: "已有账号？立即登录",
@@ -3260,6 +3268,10 @@ export function createZhCN(product: string): Translations {
       accessOff: [
         `你使用 ${product} 的权限已被关闭。`,
         "如需恢复，请联系你所在公司的管理员。",
+      ],
+      newLink: [
+        "已为你生成新链接，因此你已被退出登录。",
+        "请使用新链接设置密码。",
       ],
       noAccess: [
         `你没有使用 ${product} 的权限。`,
@@ -3289,6 +3301,27 @@ export function createZhCN(product: string): Translations {
         `${product} 目前没有可用的登录方式。`,
         "请联系你所在公司的管理员。",
       ],
+    },
+    ownLinks: {
+      title: "管理员可以做什么",
+      cannot:
+        "管理员使用自己的账号时，无法打开你的私有 Synth，也无法打开你未共享的对话和文件。",
+      about:
+        "管理员可以为你生成新链接，例如在你忘记密码时。使用该链接的人会以你的身份登录。最近 90 天内为你生成的链接会列在这里。",
+      none: "最近 90 天内没有为你生成过链接。",
+      notLoaded: "无法加载这些链接。",
+      madeBy: (by, when) =>
+        `由${linkMaker(by)}${when ? `于 ${when} ` : ""}生成。`,
+      usedAt: (when) => (when ? `已于 ${when} 使用。` : "已使用。"),
+      notUsed: "尚未使用。",
+      over: "未使用，已失效。",
+      today: (time) => `今天 ${time}`,
+      yesterday: (time) => `昨天 ${time}`,
+      failed: "操作未成功，请重试。",
+      used: (at, by, made) =>
+        `有人${at ? `于 ${at.day} ${at.time} ` : ""}使用${by.kind === "provider" ? "由" : ""}${linkMaker(by)}${made ? `于 ${made} ` : ""}生成的链接，为你的账号设置了新密码。`,
+      notYou: "如果不是你本人操作，请告知管理员，并获取新链接。",
+      ok: "知道了",
     },
     passwordLink: {
       setUpTitle: "设置你的账号",

@@ -641,7 +641,7 @@ def _account_document(user: User) -> dict[str, Any]:
         "last_sign_in_at": _iso(user.last_sign_in_at),
         # Released is a column, not the shape of the address: nothing here
         # parses an email to decide what an account is.
-        "released": user.email_released_from is not None,
+        "released": user.released_at is not None or user.email_released_from is not None,
         "released_from": user.email_released_from,
         "released_at": _iso(user.released_at),
         "role_limit": user.role_limit,
@@ -1970,7 +1970,7 @@ class AccountsCommand:
                 "verdict": "already_released",
                 "released": refreshed.email_released_from,
                 "account": _account_document(refreshed),
-                "note": "this account gave up its address already; the address it held is in `released`",
+                "note": f"this account gave up its address already; {'the address it held is in `released`' if refreshed.email_released_from else 'which one is no longer recorded'}",
             }
         return {
             "command": "release-email",

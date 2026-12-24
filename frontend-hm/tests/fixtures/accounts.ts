@@ -1,4 +1,4 @@
-import type { Account, Accounts } from "@/core/people/accounts";
+import type { Account, Accounts, Deleted } from "@/core/people/accounts";
 
 /** Somebody who is on and signs in with a password. */
 export function account(changes: Partial<Account> = {}): Account {
@@ -20,6 +20,8 @@ export function account(changes: Partial<Account> = {}): Account {
     came: null,
     synths: null,
     work: null,
+    link: null,
+    own_password: false,
     may: ["turn_off"],
     why_not: {},
     delete_loses: null,
@@ -51,6 +53,46 @@ export const turnedOff = (changes: Partial<Account> = {}) =>
     },
     ...changes,
   });
+
+/** Somebody with a link that was not used, and so without a password. */
+export const linked = (
+  link: Partial<NonNullable<Account["link"]>> = {},
+  changes: Partial<Account> = {},
+) =>
+  account({
+    group: "waiting",
+    may: ["turn_off", "new_link", "change_name"],
+    link: {
+      kind: "new",
+      state: "open",
+      last_day: "2026-12-29",
+      by: { kind: "you", name: null },
+      at: "2026-12-22T10:00:00Z",
+      ...link,
+    },
+    ...changes,
+  });
+
+/** The same from a Gateway that knows no links yet. */
+export function fromOlderGateway(person: Account): Account {
+  const older: Partial<Account> = { ...person };
+  delete older.link;
+  delete older.own_password;
+  return older as Account;
+}
+
+/** Somebody whose company account is shut out since the deletion. */
+export function deleted(changes: Partial<Deleted> = {}): Deleted {
+  return {
+    id: "old-blake",
+    name: "Blake Rivers",
+    email: "blake.rivers@example.com",
+    deleted_at: "2026-12-15T10:00:00Z",
+    may: ["let_in"],
+    why_not: {},
+    ...changes,
+  };
+}
 
 export function accounts(
   people: Account[],

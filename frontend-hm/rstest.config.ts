@@ -37,6 +37,7 @@ export default defineConfig({
       ...shared,
       name: "dom",
       testEnvironment: "happy-dom",
+      setupFiles: ["./tests/unit/helpers/effects-have-run.ts"],
       include: ["tests/unit/**/*.dom.test.ts", "tests/unit/**/*.dom.test.tsx"],
     },
   ],

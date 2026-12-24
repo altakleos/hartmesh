@@ -8,11 +8,12 @@ import { cn } from "@/lib/utils";
 import { LowRow } from "../low-row";
 
 import { usePeopleCopy } from "./copy";
+import { type LinkActs, useLinkProblem } from "./new-link";
 
 /** What differs about somebody, the first that applies. */
 function useQuietLine(person: Account) {
   const { copy, locale } = usePeopleCopy();
-  const { state, work } = person;
+  const { state, work, link } = person;
   if (state === "off")
     return work?.state === "stopping"
       ? copy.row.stopping
@@ -20,6 +21,8 @@ function useQuietLine(person: Account) {
         ? copy.row.unconfirmed
         : copy.row.off;
   if (state === "cannot_sign_in") return copy.row.barred;
+  if (link?.state === "over") return copy.row.linkOver;
+  if (link?.kind === "new") return copy.row.linkOpen;
   if (person.not_signed_in_yet) return copy.row.waiting;
   if (person.you) return copy.row.you;
   if (person.long_silent && person.last_sign_in_at)
@@ -27,34 +30,55 @@ function useQuietLine(person: Account) {
   return person.name ? person.email : "";
 }
 
+/** The initials, drawn weaker for whoever cannot come in. */
+export function PersonPicture({
+  person,
+  out,
+}: {
+  person: Pick<Account, "name" | "email">;
+  out: boolean;
+}) {
+  return (
+    <span
+      aria-hidden="true"
+      className={cn(
+        "grid size-8 shrink-0 place-items-center rounded-full border text-xs font-semibold",
+        out ? "border-input text-muted-foreground" : "bg-accent text-primary",
+      )}
+    >
+      {personInitials(person.name ?? person.email.slice(0, 1))}
+    </span>
+  );
+}
+
 export function PersonRow({
   person,
   open,
   buttonRef,
+  acts,
+  making,
+  newLink,
+  linkRef,
 }: {
   person: Account;
   open: () => void;
   buttonRef: Ref<HTMLButtonElement>;
+  acts: LinkActs;
+  /** Its link is on the way. */
+  making: boolean;
+  newLink: () => void;
+  linkRef: Ref<HTMLButtonElement>;
 }) {
-  const { copy } = usePeopleCopy();
+  const { copy, t } = usePeopleCopy();
   const line = useQuietLine(person);
   const name = fullName(person);
+  const warns =
+    person.work?.state === "unconfirmed" ||
+    (person.state === "on" && person.link?.state === "over");
   return (
     <LowRow
       name={name}
-      picture={
-        <span
-          aria-hidden="true"
-          className={cn(
-            "grid size-8 shrink-0 place-items-center rounded-full border text-xs font-semibold",
-            person.state === "off"
-              ? "border-input text-muted-foreground"
-              : "bg-accent text-primary",
-          )}
-        >
-          {personInitials(person.name ?? person.email.slice(0, 1))}
-        </span>
-      }
+      picture={<PersonPicture person={person} out={person.state === "off"} />}
       mark={
         person.administrator && (
           <Badge variant="outline" className="bg-accent text-primary">
@@ -62,16 +86,24 @@ export function PersonRow({
           </Badge>
         )
       }
-      state={
-        person.work?.state === "unconfirmed" ? (
-          <span className="text-warn">{line}</span>
-        ) : (
-          line
-        )
-      }
+      state={warns ? <span className="text-warn">{line}</span> : line}
+      refusal={useLinkProblem(person, acts)}
       linkSubject={name}
       links={[
+        ...(person.link && person.may.includes("new_link")
+          ? [
+              {
+                id: "link",
+                label: making ? t.common.loading : copy.link.button,
+                spoken: copy.link.spoken(name),
+                held: acts.busy,
+                onClick: newLink,
+                buttonRef: linkRef,
+              },
+            ]
+          : []),
         {
+          id: "details",
           label: copy.details,
           spoken: copy.detailsOf(name),
           onClick: open,

@@ -131,6 +131,13 @@ browser or a tool session that never closes is only asked again and logged; the 
 statement can't see it, so the row may go while one is still open in its process.
 `account_acts.changed` is false for a request that changed nothing; `last` skips it.
 
+Whoever had a company account that was deleted is refused at the sign-in until
+`app/gateway/account_data/let_in.py` makes them another. The deleted row then has
+`given_up_subject` and a refusal for it; whoever lists the deleted leaves it out.
+Where a row without an issuer could be one of several people, nothing is done. The
+new account is checked at its first sign-in like a new person, and stays as it was
+when that is refused, also when somebody else takes the address at that moment.
+
 The page "People" calls the same functions with `asked` (`account_acts.Asked`): the
 press is kept under its id, also when it changed nothing, and is answered again
 instead of done again. Its list (`app/gateway/auth/people_list.py`) is one read

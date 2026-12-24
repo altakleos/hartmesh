@@ -14,7 +14,7 @@ import {
   settled,
   sideways,
 } from "./utils/low-rows";
-import { PEOPLE, people } from "./utils/people";
+import { drawn, names, openPeople, PEOPLE, people } from "./utils/people";
 import {
   expectPressableTarget,
   pressConfirm,
@@ -38,29 +38,6 @@ const details = (page: Page, name = "Blake Rivers") =>
   page.getByRole("dialog", { name, exact: true });
 const question = (page: Page) =>
   page.getByRole("dialog", { name: "Turn off the account of Blake Rivers?" });
-const names = (page: Page) => page.getByRole("listitem").locator("bdi");
-
-/**
- * WebKit draws a page that was just loaded or resized only a few times a
- * second, too seldom to measure it. This waits for ten frames in half a second.
- */
-const drawn = (page: Page) =>
-  page.evaluate(async () => {
-    for (let took = Infinity; took > 500; ) {
-      const start = performance.now();
-      for (let frame = 0; frame < 10; frame++)
-        await new Promise(requestAnimationFrame);
-      took = performance.now() - start;
-    }
-  });
-
-/** Loads the list from its address, until its window stands still. */
-async function openPeople(page: Page) {
-  await page.goto(PEOPLE);
-  await expect(names(page).first()).toBeVisible();
-  await settled(page.getByRole("dialog"));
-  await drawn(page);
-}
 
 async function openDetails(page: Page) {
   await openPeople(page);

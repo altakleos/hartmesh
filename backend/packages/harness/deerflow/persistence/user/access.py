@@ -41,6 +41,11 @@ def local_account(user) -> bool:
     return not (user.oauth_provider and user.oauth_id)
 
 
+def given_up_subject(account_id: object) -> str:
+    """The subject of a deleted account whose person has another account by now. Not empty: ``local_account`` goes by that."""
+    return f"released:{account_id}"
+
+
 def identity_lock_key(issuer: str, subject: str) -> str:
     """What serialises every write of one identity's role on PostgreSQL (a transaction-scoped advisory lock)."""
     return f"hartmesh.identity-role\n{issuer_key(issuer)}\n{subject}"

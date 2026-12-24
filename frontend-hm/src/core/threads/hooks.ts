@@ -2012,6 +2012,8 @@ export type ComposerSendFailure =
   | "signed-out"
   // Signed out because access was turned off: the sign-in link says so.
   | "access-off"
+  // The same for a new link, which ends every session.
+  | "new-link"
   | "offline"
   | "no-model"
   | "other";
@@ -2024,9 +2026,9 @@ function refusedSendFailure(error: unknown): ComposerSendFailure {
   } catch {
     // No reason to carry.
   }
-  return parseAuthError(body).code === "account_disabled"
-    ? "access-off"
-    : "signed-out";
+  const { code } = parseAuthError(body);
+  if (code === "new_link") return "new-link";
+  return code === "account_disabled" ? "access-off" : "signed-out";
 }
 
 export function classifyComposerSendFailure(

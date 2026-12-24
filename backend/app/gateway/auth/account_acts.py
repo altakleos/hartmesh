@@ -23,13 +23,14 @@ ADDED = "added"
 TURNED_OFF = "turned_off"
 TURNED_ON = "turned_on"
 DELETED = "deleted"
+LET_IN = "let_in"
 LINK_MADE = "link_made"
 LINK_USED = "link_used"
 LINK_ENDED = "link_ended"
 RENAMED = "renamed"
 MADE_ADMINISTRATOR = "made_administrator"
 NO_LONGER_ADMINISTRATOR = "no_longer_administrator"
-ACTS = frozenset({ADDED, TURNED_OFF, TURNED_ON, DELETED, LINK_MADE, LINK_USED, LINK_ENDED, RENAMED, MADE_ADMINISTRATOR, NO_LONGER_ADMINISTRATOR})
+ACTS = frozenset({ADDED, TURNED_OFF, TURNED_ON, DELETED, LET_IN, LINK_MADE, LINK_USED, LINK_ENDED, RENAMED, MADE_ADMINISTRATOR, NO_LONGER_ADMINISTRATOR})
 
 _DETAIL_KEY = re.compile(r"[a-z][a-z_]{0,31}")
 

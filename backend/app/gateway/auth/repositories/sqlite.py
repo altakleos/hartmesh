@@ -773,11 +773,13 @@ class SQLiteUserRepository(UserRepository):
         display_name: str | None = None,
         role_of_email: bool = False,
         listed: Collection[str] | None = None,
+        only_with_email: bool = False,
     ) -> bool:
         """What a provider sign-in writes to an existing account, and nothing else.
 
         Returns whether the address followed: ``False`` when none was offered,
         and when one was but another account holds it by the time of the write.
+        ``only_with_email`` then writes nothing at all.
 
         A targeted update rather than ``update_user``: the sign-in must not
         carry a ``token_version`` it read a moment ago back over an
@@ -863,6 +865,8 @@ class SQLiteUserRepository(UserRepository):
                     # optional, and the address not following is the same
                     # outcome the caller already has a path for.
                     await session.rollback()
+                    if only_with_email:
+                        return False
                     says = await hold(session, follows=False)
             await store(session, says)
             return False
@@ -942,7 +946,7 @@ class SQLiteUserRepository(UserRepository):
         async with self._sf() as session:
             await self.serialize_accounts(session)
             row = await session.get(UserRow, user_id)
-            if row is None or row.email_released_from is not None:
+            if row is None or row.released_at is not None or row.email_released_from is not None:
                 return None
             held = row.email
             result = await session.execute(

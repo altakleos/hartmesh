@@ -192,7 +192,16 @@ class LocalAuthProvider(AuthProvider):
         """Get user by email."""
         return await self._repo.get_user_by_email(email)
 
-    async def record_sign_in(self, user: User, *, says: str | None = None, email: str | None = None, role_of_email: bool = False, listed: Collection[str] | None = None) -> bool:
+    async def record_sign_in(
+        self,
+        user: User,
+        *,
+        says: str | None = None,
+        email: str | None = None,
+        role_of_email: bool = False,
+        listed: Collection[str] | None = None,
+        only_with_email: bool = False,
+    ) -> bool:
         """Write what a provider sign-in changed on an existing account (role, issuer, the stamp, and the address when it follows).
 
         Returns whether the address followed; ``False`` also when another
@@ -209,6 +218,7 @@ class LocalAuthProvider(AuthProvider):
             display_name=user.display_name,
             role_of_email=role_of_email,
             listed=listed,
+            only_with_email=only_with_email,
         )
 
     async def release_email(self, user_id: str, *, replacement: str) -> str | None:

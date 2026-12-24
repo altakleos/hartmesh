@@ -42,12 +42,14 @@ export function assertNever(x: never): never {
 /**
  * The sign-in address a page leaves for. ``refused`` is the body of the
  * gateway's 401, when there was one: this is the one place where the reason
- * travels on to the address, and only "access turned off" does.
+ * travels on to the address: access was turned off, or an administrator made
+ * a new link, which ends every session.
  */
 export function buildLoginUrl(returnPath: string, refused?: unknown): string {
   const url = `/login?next=${encodeURIComponent(returnPath)}`;
-  return parseAuthError(refused).code === "account_disabled"
-    ? `${url}&error=account_disabled`
+  const { code } = parseAuthError(refused);
+  return code === "account_disabled" || code === "new_link"
+    ? `${url}&error=${code}`
     : url;
 }
 
@@ -65,6 +67,7 @@ const AUTH_ERROR_CODES = [
   "registration_disabled",
   "sign_on_required",
   "account_disabled",
+  "new_link",
   "setup_required",
   "no_seats_left",
 ] as const;

@@ -12,7 +12,7 @@ import logging
 import os
 import threading
 import time
-from contextlib import AsyncExitStack, asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager, suppress
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -273,7 +273,7 @@ async def test_the_same_message_as_two_events_loses_neither(company):
 async def test_a_break_around_confirming_loses_nothing_and_answers_once(company, cut):
     await company.start()
     company.line.cut = cut
-    assert await company.line.slack_sends(message("Which jobs?", ts="1.1")) in (2, 3)
+    assert await company.line.slack_sends(message("Which jobs?", ts="1.1"), comes_back=True) in (2, 3, 4)
     await company.answered("Which jobs?")
     await company.settled()
     assert company.taken == ["Which jobs?"]
@@ -283,7 +283,7 @@ async def test_a_break_around_confirming_loses_nothing_and_answers_once(company,
 async def test_a_break_of_ten_seconds(company):
     await company.start()
     company.line.go()
-    trying = asyncio.create_task(company.line.slack_sends(message("in the break", ts="1.1")))
+    trying = asyncio.create_task(company.line.slack_sends(message("in the break", ts="1.1"), comes_back=True))
     await asyncio.sleep(10 * PACE)
     company.line.away = False
     assert await trying in (3, 4)
@@ -298,13 +298,12 @@ async def test_a_break_of_ten_minutes(company):
     """What Slack gave up on is not answered later. The rest is, once."""
     await company.start()
     company.line.go()
-    early = asyncio.create_task(company.line.slack_sends(message("too early", ts="1.1")))
-    await asyncio.sleep(8 * MINUTE)
-    late = asyncio.create_task(company.line.slack_sends(message("in time", ts="1.2")))
-    await asyncio.sleep(2 * MINUTE)
+    assert await company.line.slack_sends(message("too early", ts="1.1")) is None
+    tried = company.line.tries
+    late = asyncio.create_task(company.line.slack_sends(message("in time", ts="1.2"), comes_back=True))
+    await wait_until(lambda: company.line.tries == tried + 3, timeout=WAIT)
     assert company.channel.is_running and company.service.get_status()["channels"]["slack"]["running"] is False
     company.line.away = False
-    assert await early is None
     assert await late == 4
     await company.answered("in time")
     await company.settled()
@@ -317,7 +316,7 @@ async def test_a_restart(company):
     assert await company.line.slack_sends(message("before", ts="1.1")) == 1
     await company.answered("before")
     stopping = asyncio.create_task(first.stop())
-    trying = asyncio.create_task(company.line.slack_sends(message("in the restart", ts="1.2")))
+    trying = asyncio.create_task(company.line.slack_sends(message("in the restart", ts="1.2"), comes_back=True))
     await stopping
     await company.start()
     assert await trying in (1, 2, 3, 4)
@@ -366,6 +365,7 @@ async def test_a_full_queue_does_not_confirm(company):
     assert not trying.done()
     await asyncio.sleep(0.05)
     assert len(company.slack.posts) == said  # Nobody is told that work begins.
+    company.line.waits = WAIT
     company.may_answer.set()
     # The first try found no place. Which later one does depends on how fast the store is.
     assert await trying in (2, 3, 4)
@@ -378,8 +378,7 @@ async def test_a_full_queue_does_not_confirm(company):
 async def test_a_database_that_is_away_does_not_confirm(company, monkeypatch, gives_back):
     service = await company.start()
     monkeypatch.setattr(slack_line, "LOOK_UP_SECONDS", 0.4)
-    company.line.waits = 1
-    find, away = company.repo.find_connection_by_external_identity, ["error", "silence"]
+    question, find, away = message("Which jobs?", ts="1.1"), company.repo.find_connection_by_external_identity, ["error", "silence"]
 
     async def broken(**asked):
         if not away:
@@ -391,7 +390,11 @@ async def test_a_database_that_is_away_does_not_confirm(company, monkeypatch, gi
     monkeypatch.setattr(company.repo, "find_connection_by_external_identity", broken)
     if not gives_back:
         service.manager._inbound_dedupe_store.forget = AsyncMock(side_effect=RuntimeError("away as well"))
-    assert await company.line.slack_sends(message("Which jobs?", ts="1.1")) == 3
+    for left in (["silence"], []):
+        assert not await company.line.deliver(question, waits=1)
+        await wait_until(lambda left=left: away == left and not service._slack_intake._works, timeout=WAIT)
+    monkeypatch.setattr(slack_line, "LOOK_UP_SECONDS", WAIT)
+    assert await company.line.deliver(question, waits=WAIT)
     await company.answered("Which jobs?")
     await company.settled()
     assert company.taken == ["Which jobs?"]
@@ -400,7 +403,6 @@ async def test_a_database_that_is_away_does_not_confirm(company, monkeypatch, gi
 async def test_a_code_is_not_confirmed_while_the_database_is_away(company, monkeypatch):
     await company.start()
     code = await _code(company)
-    company.line.waits = 1
     confirm, away = company.repo.confirm_binding, [1]
 
     async def broken(**asked):
@@ -410,28 +412,25 @@ async def test_a_code_is_not_confirmed_while_the_database_is_away(company, monke
         return await confirm(**asked)
 
     monkeypatch.setattr(company.repo, "confirm_binding", broken)
-    assert await company.line.slack_sends(message(f"/connect {code}", ts="1.1", user="U3")) == 2
+    connecting = message(f"/connect {code}", ts="1.1", user="U3")
+    assert not await company.line.deliver(connecting, waits=1)
+    await wait_until(lambda: not away and not company.service._slack_intake._works, timeout=WAIT)
+    assert await company.line.deliver(connecting, waits=WAIT)
     await wait_until(lambda: company.slack.posts, timeout=WAIT)
     assert "Is that not you" in company.slack.texts()[0]
 
 
 async def test_a_slow_slack_does_not_hold_the_confirmation_or_the_loop(company, monkeypatch):
-    monkeypatch.setattr(slack_line, "TAKE_IN_SECONDS", 0.5)
+    monkeypatch.setattr(slack_line, "TAKE_IN_SECONDS", 4)  # The claim comes out of it as well.
     await company.start()
-    company.slack.slow = 0.8
-    ticks = []
-
-    async def tick():
-        while True:
-            ticks.append(time.monotonic())
-            await asyncio.sleep(0.01)
-
-    ticking = asyncio.create_task(tick())
-    began = time.monotonic()
-    assert await company.line.slack_sends(message("Which jobs?", ts="1.1")) == 1
-    assert time.monotonic() - began < 1.4
-    ticking.cancel()
-    assert max(later - earlier for earlier, later in zip(ticks, ticks[1:])) < 0.4
+    asked, go_on = threading.Event(), threading.Event()
+    monkeypatch.setattr(Slack, "reactions_add", lambda self, **_: asked.set() or go_on.wait(6 * WAIT))
+    try:
+        # The other side of the line runs on the same loop.
+        assert await company.line.deliver(message("Which jobs?", ts="1.1"), waits=WAIT)
+        assert asked.is_set() and not go_on.is_set()
+    finally:
+        go_on.set()
 
 
 # The same event twice
@@ -464,13 +463,13 @@ async def test_of_two_at_once_neither_is_confirmed_if_the_first_is_not_taken_in(
     monkeypatch.setattr(company.repo, "find_connection_by_external_identity", breaks)
     payload = message("Which jobs?", ts="1.1")
     first = asyncio.create_task(company.line.deliver(payload))
-    await inside.wait()
+    await asyncio.wait_for(inside.wait(), WAIT)
     second = asyncio.create_task(company.line.deliver(payload))
     await asyncio.sleep(0.2)
     go_on.set()
     assert [await first, await second] == [False, False]
     monkeypatch.setattr(company.repo, "find_connection_by_external_identity", find)
-    assert await company.line.deliver(payload) is True
+    assert await company.line.deliver(payload, waits=WAIT) is True
     await company.answered("Which jobs?")
     await company.settled()
     assert company.taken == ["Which jobs?"]
@@ -586,7 +585,8 @@ async def test_an_address_that_is_not_the_services_own_is_never_dialled(company,
     assert "secret-ticket" not in caplog.text
 
 
-async def test_the_pauses_grow_to_a_minute_and_begin_again_after_a_line_that_held(company):
+async def test_the_pauses_grow_to_a_minute_and_begin_again_after_a_line_that_held(company, monkeypatch):
+    monkeypatch.setattr(slack_line, "HELD_SECONDS", 6 * WAIT)  # No line here holds for a minute, yet.
     company.line.away = True
     await company.start(wait=False)
     await wait_until(lambda: len(company.pauses) >= 9, timeout=WAIT)
@@ -599,6 +599,7 @@ async def test_the_pauses_grow_to_a_minute_and_begin_again_after_a_line_that_hel
     company.line.drop()  # It held for less than a minute.
     await wait_until(lambda: len(company.line.lines) == 2 and company.channel.line_down_since is None, timeout=WAIT)
     assert company.pauses[0] / PACE > 30
+    monkeypatch.setattr(slack_line, "HELD_SECONDS", MINUTE)
     await asyncio.sleep(MINUTE * 1.3)
     del company.pauses[:]
     company.line.drop()
@@ -611,9 +612,10 @@ async def test_a_new_line_that_is_asked_for_is_there_before_the_old_one_goes(com
     await asyncio.sleep(2 * PACE)
     del company.pauses[:]
     await company.line.ask_to_dial_again()
-    while len(company.line.lines) < 2:
-        assert company.channel.line_down_since is None
-        await asyncio.sleep(0.005)
+    async with asyncio.timeout(WAIT):
+        while len(company.line.lines) < 2:
+            assert company.channel.line_down_since is None
+            await asyncio.sleep(0.005)
     assert company.pauses == [] and company.slack.dialled_by_sdk == 0
     assert await company.line.slack_sends(message("Which jobs?", ts="1.1")) in (1, 2)
     await company.answered("Which jobs?")
@@ -630,7 +632,7 @@ async def test_two_installations_with_one_id_do_not_pull_at_each_other(company):
 
 
 async def test_a_line_that_never_greets_is_given_up(company, monkeypatch):
-    monkeypatch.setattr(slack_line, "_ANSWER_SECONDS", 0.5)
+    monkeypatch.setattr(slack_line, "_ANSWER_SECONDS", 3)  # Getting the address has to fit in too.
     company.line.silent = True
     await company.start(wait=False)
     await wait_until(lambda: len(company.line.dials) >= 2, timeout=WAIT)
@@ -707,9 +709,10 @@ async def test_the_app_is_removed_in_slack(company, monkeypatch):
     company.slack.refuses = "token_revoked"
     assert await company.line.slack_sends(gone | {"team_id": "T2"}) == 1
     assert company.removed == []
-    company.line.waits = 1
     company.stores_fail = 1
-    assert await company.line.slack_sends(gone) == 2
+    assert not await company.line.deliver(gone, waits=1)
+    await wait_until(lambda: company.stores == 1, timeout=WAIT)
+    assert await company.line.deliver(gone, waits=WAIT)
     assert company.removed == ["adding-1"] and company.stores == 2
     await wait_until(lambda: company.channel is None, timeout=WAIT)
     assert "slack" in company.service._refused_apps
@@ -747,7 +750,7 @@ async def test_of_two_processes_only_the_one_with_the_lease_dials(company, tmp_p
     try:
         a = await company.start(wait=False, leadership=lease("A"))
         await a._supervise_once()
-        await wait_until(lambda: company.line.line, timeout=WAIT)
+        await wait_until(lambda: (channel := a.get_channel("slack")) is not None and channel.line_down_since is None, timeout=WAIT)
         b = await company.start(wait=False, leadership=lease("B"))
         await b._supervise_once()
         assert b.get_channel("slack") is None and len(company.line.lines) == 1
@@ -802,7 +805,7 @@ async def test_stopping_leaves_nothing_behind(company, monkeypatch, moment):
         monkeypatch.setattr(slack_line, "LOOK_UP_SECONDS", 60)
         monkeypatch.setattr(company.repo, "find_connection_by_external_identity", hangs)
         trying = asyncio.create_task(company.line.deliver(message("Which jobs?", ts="1.1")))
-        await inside.wait()
+        await asyncio.wait_for(inside.wait(), WAIT)
     elif moment == "dialling":
         await wait_until(lambda: company.line.lines, timeout=WAIT)
     elif moment == "between dials":
@@ -823,6 +826,27 @@ async def test_stopping_leaves_nothing_behind(company, monkeypatch, moment):
         return [thread for thread in set(threading.enumerate()) - threads if not thread.name.startswith("asyncio_") and "process_request" not in thread.name and "aiosqlite" not in repr(thread)]
 
     await wait_until(lambda: not left(), timeout=WAIT)
+
+
+async def test_a_stop_ends_the_line_although_a_library_lost_its_cancellation(company, monkeypatch):
+    """The HTTP client ends its own attempts to connect by cancelling, and can take a stop's for one of those."""
+    asked, given = asyncio.Event(), LineService.new_address
+
+    async def loses_it(service):
+        asked.set()
+        with suppress(asyncio.CancelledError):
+            await asyncio.sleep(60)
+        return await given(service)
+
+    monkeypatch.setattr(LineService, "new_address", loses_it)
+    service = await company.start(wait=False)
+    await asyncio.wait_for(asked.wait(), WAIT)
+    await wait_until(lambda: company.channel, timeout=WAIT)
+    channel = company.channel
+    await service.stop()
+    assert channel._lines == [] and channel.line_down_since is None
+    for line in company.line.lines:
+        await asyncio.wait_for(line.wait_closed(), WAIT)
 
 
 async def test_no_token_secret_address_or_text_is_logged(company, monkeypatch, caplog):

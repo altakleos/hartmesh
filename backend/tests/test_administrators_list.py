@@ -11,6 +11,7 @@ from support.account_installation import account_databases as account_databases
 from support.account_installation import database_options as database_options
 from support.account_installation import installation as installation
 
+from app.gateway.account_data.let_in import let_in_again
 from app.gateway.auth import accounts, administrators, people_page
 from app.gateway.auth.account_acts import OPERATOR, administrator
 from app.gateway.auth.account_rules import SignInWays
@@ -198,6 +199,19 @@ async def test_a_sign_in_that_finds_the_account_just_created_still_gives_the_rol
     monkeypatch.setattr(installation.provider, "create_oauth_user", second)
     user = await _sign_in(installation, **configured)
     assert user.system_role == "admin" and await _kept(installation, str(user.id)) == ("admin", {"provider"})
+
+
+@pytest.mark.parametrize("listed", [[TONI], [OTHER], []], ids=["names toni", "names kim", "no entry"])
+async def test_the_account_after_a_deleted_one_does_not_inherit_a_role_given_here(installation, listed):
+    ana, old = await _ana(installation), await _toni(installation)
+    await _change(installation, old, ana, make=True)
+    await installation.write("UPDATE users SET released_at = created_at, email_released_from = email, email = 'released@released.example' WHERE id = :old", old=old)
+    new = (await let_in_again(installation.users, old, actor=OPERATOR)).account_id
+    assert await _kept(installation, new) == ("user", set())
+    expected = "admin" if listed == [TONI] else "user"
+    user = await _sign_in(installation, admin_emails=listed)
+    assert (str(user.id), user.system_role) == (new, expected)
+    assert await _kept(installation, new) == (expected, {"provider"} if listed == [TONI] else set())
 
 
 #: How somebody comes in who is not on any list, and what the company said of the role: nothing, or that they have none.

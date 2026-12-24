@@ -38,6 +38,7 @@ const refused = (code: string) =>
 // What the server says, and the address each kind of 401 leads to.
 const CASES = [
   ["account_disabled", told],
+  ["new_link", `${signIn}&error=new_link`],
   ["token_invalid", signIn],
   ["sign_on_required", signIn],
 ] as const;

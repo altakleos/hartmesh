@@ -1,5 +1,7 @@
 """A role goes with the address or the claim the account has after the sign-in, whatever happens meanwhile."""
 
+from datetime import UTC, datetime
+
 import pytest
 from support.account_installation import ISSUER, PASSWORD
 from support.account_installation import account_databases as account_databases
@@ -47,10 +49,22 @@ def before_the_write(installation, monkeypatch):
     return arrange
 
 
+async def _toni_came_before(installation, role="user"):
+    """Whoever has a company account signed in when it was made; without that time it would wait for somebody let in again."""
+    await installation.users.create_user(User(email=OLD, system_role=role, oauth_provider="sso", oauth_id="sub-toni", oauth_issuer=ISSUER, last_sign_in_at=datetime.now(UTC)))
+
+
 async def _created(installation, role):
     # Ana is there so that nobody here is the last administrator.
     await installation.provider.create_user("ana@example.com", PASSWORD, system_role="admin")
-    await installation.users.create_user(User(email=OLD, system_role=role, oauth_provider="sso", oauth_id="sub-toni", oauth_issuer=ISSUER))
+    await _toni_came_before(installation, role)
+
+
+async def test_who_came_once_keeps_the_address_when_the_new_one_is_taken(installation):
+    """The first sign-in makes the account and is stored with it, so the next one is an ordinary one."""
+    await _company_sign_in(installation, email=OLD)
+    await installation.provider.create_user(NEW, PASSWORD)
+    assert (await _company_sign_in(installation)).email == OLD
 
 
 @pytest.mark.parametrize("moment", ["noticed in time", "at the last moment"])
@@ -74,7 +88,7 @@ async def test_the_role_stays_when_somebody_else_has_the_new_address(installatio
 
 
 async def test_an_address_that_was_lost_makes_nobody_an_administrator_who_existed(installation, before_the_write):
-    await installation.users.create_user(User(email=OLD, oauth_provider="sso", oauth_id="sub-toni", oauth_issuer=ISSUER))
+    await _toni_came_before(installation)
     before_the_write(lambda: installation.provider.create_user(NEW, PASSWORD))
     await _company_sign_in(installation, admin_emails=[NEW])
     assert await installation.rows("installation_facts") == []
