@@ -628,9 +628,8 @@ def test_delete_thread_route_closes_mcp_sessions(tmp_path):
 def test_delete_thread_route_isolates_failing_mcp_cleanup(tmp_path):
     """A failing MCP teardown must stay best-effort like every other cleanup step.
 
-    The delete has already removed the thread's filesystem data, checkpoints and
-    metadata by the time MCP sessions are closed, so an exception here must not
-    turn a successful deletion into a 500.
+    The sessions are closed first, so an exception here must not keep the
+    thread's data from being deleted.
     """
     paths = Paths(tmp_path)
 
@@ -650,6 +649,44 @@ def test_delete_thread_route_isolates_failing_mcp_cleanup(tmp_path):
     assert response.status_code == 200
     assert response.json() == {"success": True, "message": "Deleted local thread data for thread-mcp-fail"}
     pool.close_thread_scope.assert_awaited_once()
+
+
+@pytest.mark.parametrize("ending", ["ends", "hangs", "cancelled"])
+@pytest.mark.parametrize("kind", ["browser", "tool"])
+def test_what_a_session_writes_until_it_has_ended_goes_with_the_thread(tmp_path, monkeypatch, kind, ending):
+    """A browser or a tool's server works in the thread's folder, and may still write there as it ends."""
+    from app.gateway import left_sessions
+
+    monkeypatch.setattr(left_sessions, "DELETION_SECONDS", 0.05)
+    paths = Paths(tmp_path)
+    owner = User(email="writer@example.com", password_hash="x")
+    folder = paths.sandbox_work_dir("thread-writes", user_id=str(owner.id))
+    folder.mkdir(parents=True)
+
+    async def close(*_args, **_kwargs):
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "last-words.txt").write_text("private", encoding="utf-8")
+        if ending == "hangs":
+            await asyncio.Event().wait()
+        if ending == "cancelled":
+            raise asyncio.CancelledError
+
+    app = make_authed_test_app(user_factory=lambda: owner, bind_current_user=True)
+    app.state.run_manager = _ThreadTestRunManager()
+    app.state.run_event_store = MemoryRunEventStore()
+    app.include_router(threads.router)
+    quiet = AsyncMock(return_value=None)
+    browsers = SimpleNamespace(close_session=close if kind == "browser" else quiet)
+    tools = SimpleNamespace(close_thread_scope=close if kind == "tool" else quiet)
+    monkeypatch.setattr(threads, "get_paths", lambda: paths)
+    monkeypatch.setattr("deerflow.community.browser_automation.get_browser_session_manager", lambda: browsers)
+    monkeypatch.setattr("deerflow.mcp.session_pool.get_session_pool", lambda: tools)
+    with TestClient(app) as client:
+        response = client.delete("/api/threads/thread-writes")
+
+    assert response.status_code == 200
+    assert not paths.thread_dir("thread-writes", user_id=str(owner.id)).exists()
+    quiet.assert_awaited_once()
 
 
 def _persistence_cleanup_app(tmp_path, *, run_store, event_store, feedback_repo):
