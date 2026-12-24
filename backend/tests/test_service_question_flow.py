@@ -314,7 +314,7 @@ async def _asked_again(store, service, *, lost_first, then):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("lost_first", [False, True])
 async def test_a_question_that_is_kept_back_before_it_is_shown_is_not_called_undone_after_a_lost_answer(store, service, lost_first, monkeypatch):
-    """The service asks again, and the person has meanwhile kept the tool from the synth."""
+    """The service asks again, and a choice has meanwhile kept back the tool of the company's account."""
     chat, _tool_, first = await _asked_again(store, service, lost_first=lost_first, then="complete")
     kept = iter([None, {"held_by": None}])
 
@@ -324,7 +324,7 @@ async def test_a_question_that_is_kept_back_before_it_is_shown_is_not_called_und
     monkeypatch.setattr("deerflow.persistence.service_questions.sql._held_back", held_back)
     messages = await chat.turn(_answer_message(first), "run-3")
     told = next(message for message in reversed(messages) if isinstance(message, ToolMessage))
-    assert told.text == (words.UNKNOWN_SINCE if lost_first else words.HELD_BACK).replace("{vendor}", "records")
+    assert told.text == (words.UNKNOWN_COMPANYS if lost_first else words.HELD_BACK_COMPANYS).replace("{vendor}", "records")
     assert told.artifact == {"service_question_outcome": {"request_id": first}}
 
 
