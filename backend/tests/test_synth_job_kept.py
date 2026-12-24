@@ -135,6 +135,8 @@ def private_part(row):
 
 
 NEW_OWNER_S = ([FILE], None, None, None, None)
+UNTOUCHED = {"conversation": None, "given": {}, "hidden": False}
+NOTHING_GIVEN = {"first_conversation": None, "files_given": None, "card_hidden_at": None}
 
 
 # --- creating ---------------------------------------------------------------
@@ -279,7 +281,7 @@ async def test_the_needs_of_own_words_are_kept_without_a_job(listed, instances):
         assert (await client.post(PATH, json=by_hand(needs=[]))).status_code == 201
     (row,) = await kept(sf)
     assert (row.job_id, row.title, row.text, row.first, row.skills, row.work_policy) == (None,) * 6
-    assert shown == {"needs": [{"file": {"en": f"The {NEED} list", "zh": f"The {NEED} list"}, "for": "library"}, {"service": OFFERED}, {"time": f"every {TIME}"}], "first": None}
+    assert shown == {"needs": [{"file": {"en": f"The {NEED} list", "zh": f"The {NEED} list"}, "for": "library"}, {"service": OFFERED}, {"time": f"every {TIME}"}], "first": None, **UNTOUCHED}
 
 
 @pytest.mark.parametrize(
@@ -318,7 +320,7 @@ async def test_only_the_owner_reads_needs_and_first_message(listed, instances, m
         hand_made = (await client.post(PATH, json=by_hand())).json()["id"]
         detail = (await client.get(f"{PATH}/{synth.id}")).json()
         # A service that is not offered here is not shown, and is kept.
-        assert detail["job"] == {"needs": FULL["needs"][:2], "first": FULL["first"]}
+        assert detail["job"] == {"needs": FULL["needs"][:2], "first": FULL["first"], **UNTOUCHED}
         assert (await client.get(f"{PATH}/{hand_made}")).json()["job"] is None
     for instance_id in (synth.id, own):
         await share(agents, SimpleNamespace(id=instance_id, owner_id="alice"), BOB)
@@ -345,7 +347,7 @@ async def test_only_the_owner_reads_needs_and_first_message(listed, instances, m
     assert found(await read(BOB), FIRST, NEED, TIME) == {(detail, NEED), (of_own_words, NEED)}
     assert found(await read(ALICE), FIRST, NEED, TIME) == set()
     async with browser(agents, BOB) as client:
-        assert (await client.get(detail)).json()["job"] == {"needs": FULL["needs"][:2], "first": None}
+        assert (await client.get(detail)).json()["job"] == {"needs": FULL["needs"][:2], "first": None, **UNTOUCHED}
 
 
 async def test_a_hand_over_while_the_synth_is_read_ends_what_the_former_owner_reads(listed, instances, monkeypatch):
@@ -485,7 +487,7 @@ async def test_the_owner_s_export_holds_it_and_nobody_else_s_does(listed, instan
     assert await account_export.synth_jobs_export_document("alice") is None
     synth = await made(agents)
     await share(agents, SimpleNamespace(id=synth.id, owner_id="alice"), BOB)
-    assert await account_export.synth_jobs_export_document("alice") == [{"synth_id": synth.id, "synth_name": "Orchard helper", "title": FULL["title"], "text": FULL["text"], "needs": FULL["needs"], "first": FULL["first"]}]
+    assert await account_export.synth_jobs_export_document("alice") == [{"synth_id": synth.id, "synth_name": "Orchard helper", "title": FULL["title"], "text": FULL["text"], "needs": FULL["needs"], "first": FULL["first"], **NOTHING_GIVEN}]
     assert await account_export.synth_jobs_export_document("bob") is None
 
 

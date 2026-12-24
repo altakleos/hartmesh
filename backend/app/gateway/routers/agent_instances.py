@@ -4,12 +4,13 @@ import logging
 from datetime import UTC, datetime
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, Response
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
 from pydantic import AfterValidator, AwareDatetime, Field, model_validator
 from pydantic_core import PydanticKnownError, core_schema
+from starlette.routing import Match
 
 from app.gateway.agent_discovery import view, views
 from app.gateway.agent_sharing import stop_work_of
@@ -20,7 +21,7 @@ from app.gateway.refusals import SynthUnavailable, unavailable_response
 from app.gateway.routers.features import DescribedOnceOpen
 from app.gateway.routers.spaces import StrictRequest, _actor, _http_error
 from app.gateway.storable_text import storable_text
-from deerflow.agent_instances import agent_access
+from deerflow.agent_instances import agent_access, jobs
 from deerflow.agent_instances.brief import BRIEF_MAX, brief_revision, document_of, validated_settings
 from deerflow.agent_instances.contract import AgentConflict, AgentDenied, Refusal
 from deerflow.agent_instances.service import AgentInstances
@@ -447,6 +448,75 @@ async def give_instance_connection(instance_id: str, connection_id: str, request
 @require_permission("agents", "write")
 async def remove_instance_connection(instance_id: str, connection_id: str, request: Request):
     return await _change_instance_connection(request, instance_id, connection_id, give=False)
+
+
+class _CardRoute(InstanceRoute):
+    """While ``synth_start`` is closed there is no route: no method is named and no body read."""
+
+    def matches(self, scope):
+        return super().matches(scope) if synth_start.SYNTH_START_READY else (Match.NONE, {})
+
+
+def _card_route(method: str, path: str, **options):
+    """The card of a synth's first conversation, saved by its owner and read with the synth."""
+
+    def add(endpoint):
+        router.add_api_route(f"/{{instance_id}}/job/{path}", endpoint, methods=[method], route_class_override=_CardRoute, include_in_schema=False, **options)
+        return endpoint
+
+    return add
+
+
+#: A file's name or its path in the library: no control character and none that reorders the text.
+GivenName = Annotated[str, Field(min_length=1, max_length=255, pattern=r"^[^\x00-\x1f\x7f-\x9f\x{202a}-\x{202e}\x{2066}-\x{2069}]+$")]
+FileNumber = Annotated[int, Path(ge=0, lt=MAX_NEEDS)]
+
+
+class FirstConversation(StrictRequest):
+    thread_id: str = Field(min_length=1, max_length=64, pattern=r"^[^\x00-\x1f\x7f-\x9f]+$")
+
+
+class GivenFile(StrictRequest):
+    name: GivenName
+
+
+async def _save_on_card(request, instance_id, save, *arguments):
+    from deerflow.agent_instances.owner_gate import require_owner
+
+    service = await _service(request)
+    actor = await _actor(request)
+    async with service._sf() as session, session.begin():
+        await service._reserve_writer(session)
+        await service._human(actor, session=session)
+        await require_owner(session, instance_id, actor.subject_id, directory=service.directory)
+        return await save(session, instance_id, actor.subject_id, *arguments)
+
+
+@_card_route("PUT", "conversation")
+@require_permission("agents", "write")
+async def keep_first_conversation(instance_id: str, body: FirstConversation, request: Request):
+    return {"conversation": await _save_on_card(request, instance_id, jobs.claim_conversation, body.thread_id)}
+
+
+@_card_route("PUT", "files/{number}", status_code=204)
+@require_permission("agents", "write")
+async def note_given_file(instance_id: str, number: FileNumber, body: GivenFile, request: Request):
+    await _save_on_card(request, instance_id, jobs.note_file, number, body.name)
+    return Response(status_code=204)
+
+
+@_card_route("DELETE", "files/{number}", status_code=204)
+@require_permission("agents", "write")
+async def forget_given_file(instance_id: str, number: FileNumber, request: Request):
+    await _save_on_card(request, instance_id, jobs.note_file, number, None)
+    return Response(status_code=204)
+
+
+@_card_route("PUT", "hidden", status_code=204)
+@require_permission("agents", "write")
+async def hide_card(instance_id: str, request: Request):
+    await _save_on_card(request, instance_id, jobs.hide)
+    return Response(status_code=204)
 
 
 @router.get("/{instance_id}/my-connections")

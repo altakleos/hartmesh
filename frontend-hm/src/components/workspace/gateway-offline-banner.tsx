@@ -10,6 +10,7 @@ import { fetchSetupStatus, type SetupStatusResponse } from "@/core/auth/setup";
 import { userSchema, type User } from "@/core/auth/types";
 import { useI18n } from "@/core/i18n/hooks";
 import { useProductIdentity } from "@/core/product/context";
+import { forgetKeptDrafts } from "@/core/threads/kept-draft";
 
 import {
   OFFLINE_BANNER_RETRY_INTERVAL_MS,
@@ -242,7 +243,11 @@ export function GatewayOfflineBanner({
                 {t.workspace.offlineTryNow}
               </Button>
             </div>
-            <form action="/auth/logout-local" method="post">
+            <form
+              action="/auth/logout-local"
+              method="post"
+              onSubmit={() => void forgetKeptDrafts()}
+            >
               <Button type="submit" variant="ghost">
                 {t.workspace.logout}
               </Button>
@@ -264,7 +269,11 @@ export function GatewayOfflineBanner({
           {t.workspace.gatewayUnavailable}{" "}
           {t.workspace.gatewayUnavailableRetrying}
         </span>
-        <form action="/auth/logout-local" method="post">
+        <form
+          action="/auth/logout-local"
+          method="post"
+          onSubmit={() => void forgetKeptDrafts()}
+        >
           <button
             data-theme-part="plain"
             type="submit"

@@ -77,5 +77,11 @@ export const synthStartEn = {
     named: (name: string) => `${name} (shared)`,
     onlyPrivate: "Only a private synth can be copied.",
   },
+  /** Before leaving for a sign-in, where the browser can't keep the files. */
+  notKept: {
+    title: "Your attached files can't be kept while you are away.",
+    again: "Attach them again afterwards.",
+    go: "Continue",
+  },
 };
 export type SynthStartCopy = typeof synthStartEn;

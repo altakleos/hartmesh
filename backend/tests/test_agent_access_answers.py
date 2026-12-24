@@ -71,6 +71,10 @@ ROUTES = {
     "choose-for-my-connection": ("PUT", AGENT + "/my-connections/sample-mail/choice", {"json": {"choice": "without"}}),
     "give-my-connection": ("PUT", AGENT + "/my-connections/sample-mail", {}),
     "remove-my-connection": ("DELETE", AGENT + "/my-connections/sample-mail", {}),
+    "keep-first-conversation": ("PUT", AGENT + "/job/conversation", {"json": {"thread_id": "other"}}),
+    "note-given-file": ("PUT", AGENT + "/job/files/0", {"json": {"name": "note.txt"}}),
+    "forget-given-file": ("DELETE", AGENT + "/job/files/0", {}),
+    "hide-card": ("PUT", AGENT + "/job/hidden", {}),
     "people": ("GET", AGENT + "/sharing", {}),
     "lifecycle": ("GET", AGENT + "/lifecycle", {}),
     "memory": ("GET", AGENT + "/memory", {}),
@@ -160,7 +164,7 @@ ROUTES = {
 }
 
 # These are there only behind the gate; every other route is asked as released.
-ONCE_OPEN = {"choose-for-my-connection", "choose-for-connection"}
+ONCE_OPEN = {"choose-for-my-connection", "choose-for-connection", "keep-first-conversation", "note-given-file", "forget-given-file", "hide-card"}
 
 ANSWERS = {
     "gone": (404, {"detail": "This synth is not available.", "reason": "unavailable"}),
@@ -451,6 +455,7 @@ def _recorded_routes():
             .replace(OPERATION, "{operation_id}")
             .replace("/notices", "/{connection_id}")
             .replace("/sample-mail", "/{service_id}")
+            .replace("/job/files/0", "/job/files/{number}")
             .replace("/facts/missing", "/facts/{fact_id}")
             .replace("/sharing/carol", "/sharing/{user_id}"),
         )

@@ -11,6 +11,7 @@ Written only while ``synth_start`` is open; what removes it does not ask.
 
 from collections.abc import Collection
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 
 from sqlalchemy import delete, select
 
@@ -18,7 +19,8 @@ from deerflow.agent_instances.contract import PRIVATE, AgentDenied, JobChanged, 
 from deerflow.agent_instances.roles import listed_job, public_skills
 from deerflow.config.job_catalog import digest_of
 from deerflow.config.pack_list import both
-from deerflow.persistence.agent_instances.model import AgentInstanceJobRow, AgentInstanceRow
+from deerflow.persistence.agent_instances.model import AgentConversationRow, AgentInstanceJobRow, AgentInstanceRow
+from deerflow.persistence.thread_meta.model import ThreadMetaRow
 from deerflow.utils.file_io import run_file_io
 
 
@@ -97,12 +99,64 @@ async def _owned(session, instance_id, person_id) -> AgentInstanceJobRow | None:
     return await session.scalar(select(AgentInstanceJobRow).where(AgentInstanceJobRow.instance_id == instance_id, owner == person_id))
 
 
+async def _stands(session, thread_id) -> bool:
+    """A deleted chat keeps its binding but not its own row: it counts no more."""
+    return thread_id is not None and await session.get(ThreadMetaRow, thread_id) is not None
+
+
 async def for_owner(session, instance_id, person_id, offered: Collection[str]) -> dict | None:
-    """Without the services that are not offered now; their needs stay in the row."""
+    """Without the services that are not offered now; their needs stay in the row.
+
+    ``given`` counts the files the job asks for, from 0, in the order of ``needs``.
+    """
     row = await _owned(session, instance_id, person_id)
     if row is None:
         return None
-    return {"needs": [need for need in row.needs if need.get("service") is None or need["service"] in offered], "first": row.first}
+    return {
+        "needs": [need for need in row.needs if need.get("service") is None or need["service"] in offered],
+        "first": row.first,
+        "conversation": row.first_thread_id if await _stands(session, row.first_thread_id) else None,
+        "given": row.given or {},
+        "hidden": row.hidden_at is not None,
+    }
+
+
+# What the owner saves on the card. The caller holds the synth's row lock and has checked that the person owns it.
+
+
+async def _card(session, instance_id, person_id) -> AgentInstanceJobRow:
+    row = await _owned(session, instance_id, person_id)
+    if row is None:
+        raise AgentDenied("Agent instance is unavailable")
+    return row
+
+
+async def claim_conversation(session, instance_id, person_id, thread_id) -> str:
+    """The first conversation is the first that is named: one the person began with this synth.
+
+    Once that one is deleted, the next to be named takes its place.
+    """
+    row = await _card(session, instance_id, person_id)
+    bound = await session.get(AgentConversationRow, thread_id)
+    if bound is None or (bound.instance_id, bound.requester_id, bound.kind) != (instance_id, person_id, "conversation") or not await _stands(session, thread_id):
+        raise AgentDenied("Conversation is unavailable")
+    if not await _stands(session, row.first_thread_id):
+        row.first_thread_id = thread_id
+    return row.first_thread_id
+
+
+async def note_file(session, instance_id, person_id, number: int, name: str | None) -> None:
+    """``name`` is what the file the job asks for was given as; None takes that back."""
+    row = await _card(session, instance_id, person_id)
+    if number >= sum("file" in need for need in row.needs):
+        raise AgentDenied("Agent instance is unavailable")
+    given = {key: value for key, value in (row.given or {}).items() if key != str(number)}
+    row.given = given if name is None else {**given, str(number): name}
+
+
+async def hide(session, instance_id, person_id) -> None:
+    row = await _card(session, instance_id, person_id)
+    row.hidden_at = row.hidden_at or datetime.now(UTC)
 
 
 async def leave_owner(session, instance_ids) -> None:
