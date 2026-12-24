@@ -51,7 +51,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Wrong tries at "Change password" are counted. After too many, the page says to wait.
 - A company sign-in gives a role only for an address the person really has.
 - A memory service that refuses to delete is no longer taken for one that has.
-- In forms, such as notes, names and instructions, pasted text with characters that can't be stored no longer ends in an error. A NUL is dropped from free text; half a character is refused with a sentence that says so. Messages in a chat aren't covered yet: on PostgreSQL, a NUL in one still blocks that chat until the server restarts.
+- In forms, such as notes, names and instructions, pasted text with characters that can't be stored no longer ends in an error. A NUL is dropped from free text; half a character is refused with a sentence that says so. Chats aren't covered yet: on PostgreSQL, a NUL in a message or in the reply can still block that chat until the server restarts.
 - The Chinese page "Account" addresses its reader the same way throughout.
 
 ### Operators
