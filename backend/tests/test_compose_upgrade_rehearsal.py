@@ -778,7 +778,9 @@ def seed_accounts(r, phase):
 
     thread = member.thread()
     token = member.request("POST", "/api/v1/auth/pats", json={"name": "rehearsal", "scopes": ["threads:read"]}, expected=201).json()["token"]
-    assert read_with_token(bundle, token, thread) == 200
+    # Assigned first: a failed assertion would write the arguments, and so the token, into the log and the evidence.
+    status = read_with_token(bundle, token, thread)
+    assert status == 200
     # What a manual start that failed left of a due run: running, without the lease by which it would be found again.
     stuck = schedule(member, "Rehearsal stuck")
     changed = bundle.psql(
@@ -1046,7 +1048,8 @@ def check_accounts(r):
     """What the older release did to accounts is known, can be undone where it could, and is finished where it was not."""
     saved, bundle, admin = r.saved["accounts"], r.candidate, r.person("admin")
     leaver, departed = saved["leaver"], saved["departed"]
-    assert read_with_token(bundle, saved["token"], saved["token_thread"]) == 200, "an access token of before the upgrade no longer works"
+    status = read_with_token(bundle, saved["token"], saved["token_thread"])
+    assert status == 200, "an access token of before the upgrade no longer works"
     listed = admin.request("GET", "/api/v1/people").json()
     states = {person["id"]: person["state"] for person in listed["people"]}
     assert states == {r.user_ids["admin"]: "on", r.user_ids["member"]: "on", leaver["id"]: "off"} and listed["seats"]["in_use"] == 3, listed
