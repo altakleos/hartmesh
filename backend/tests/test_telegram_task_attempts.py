@@ -259,7 +259,7 @@ async def test_a_changed_brief_is_not_told_as_a_pause(work_delivery, monkeypatch
     await prepare(e, item=item)
     (text,) = await sent(e)
     name = e.instance.name
-    assert text.splitlines()[1] == (f"{name}'s owner paused {name} or changed its brief, which stopped this work." if changed else f"{name} was paused while it was working.")
+    assert text.splitlines()[1] == (f"{name}'s owner paused {name} or changed its instructions, which stopped this work." if changed else f"{name} was paused while it was working.")
 
 
 @pytest.mark.asyncio

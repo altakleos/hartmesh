@@ -301,7 +301,7 @@ test("an owner confirms the actual local day of the brief change, once @phone", 
   await open.click();
   const dialog = page.getByRole("dialog");
   await expect(dialog).toContainText(
-    `Inventory clerk's brief changed on ${date}.`,
+    `Inventory clerk's instructions changed on ${date}.`,
   );
   const confirm = dialog.getByRole("button", { name: "Confirm it still fits" });
   await confirm.click();
@@ -335,7 +335,7 @@ test("an unknown brief change day never uses the assignment date @phone", async 
   const open = page.getByRole("button", { name: "Confirm it still fits" });
   await open.click();
   await expect(page.getByRole("dialog")).toContainText(
-    "Inventory clerk's brief changed after this task was saved. Read the task again.",
+    "Inventory clerk's instructions changed after this task was saved. Read the task again.",
   );
   await page.keyboard.press("Escape");
   await expect(open).toBeFocused();

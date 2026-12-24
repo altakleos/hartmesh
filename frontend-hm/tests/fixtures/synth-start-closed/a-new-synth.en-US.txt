@@ -32,10 +32,10 @@
     - text: Only me A private synth. Only you can ever use it. It can never be shared or handed to someone else.
     - radio "Me and colleagues"
     - text: Me and colleagues A shared synth. You choose the colleagues once it is created, and can change them at any time. It remembers what it learns from everyone and may use it with any of them. An administrator sees its name and owner and can change its owner. It can never be made private.
-  - text: Brief (you can leave it empty)
+  - text: Instructions (you can leave it empty)
   - paragraph: "Its standing instructions: what it is responsible for and how it works."
   - button "Start from an example"
-  - textbox "Brief":
+  - textbox "Instructions":
     - /placeholder: "Describe the role in a few sentences: what to do, what to keep, and when to ask a person."
   - paragraph: The brief also guides what the synth remembers. A line that only says not to pass something on does not keep the synth from remembering it. If you want something not remembered, say so in the brief. You can change the brief later.
   - paragraph: A new synth gets none of your files. You attach the ones it needs.

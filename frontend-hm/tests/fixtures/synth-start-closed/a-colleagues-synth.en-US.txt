@@ -58,7 +58,7 @@
     - tab "Tasks"
     - tab "Settings" [selected]
   - tabpanel "Settings":
-    - link "Brief Research carefully and explain evidence.":
+    - link "Instructions Research carefully and explain evidence.":
       - /url: /workspace/instances?instance=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&tab=settings&section=brief
     - link "Shared with Nobody yet":
       - /url: /workspace/instances?instance=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&tab=settings&section=people
@@ -67,8 +67,8 @@
     - link "Your connections 1 switched on":
       - /url: /workspace/instances?instance=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&tab=settings&section=my-connections
     - paragraph: Nothing starts Researcher on a schedule. It works when someone sends a message or starts a task.
-    - region "Brief":
-      - heading "Brief" [level=2]
+    - region "Its instructions":
+      - heading "Its instructions" [level=2]
       - paragraph: The standing instructions Alex Rivera gave Researcher. Only its owner can change them.
       - paragraph: Research carefully and explain evidence.
 

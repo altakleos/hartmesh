@@ -71,7 +71,7 @@
       - heading "职责说明" [level=2]
       - text: 职责说明
       - textbox "职责说明": Research carefully and explain evidence.
-      - paragraph: 这份说明也会指导 Researcher 记住什么。仅写明不得转述，并不能阻止它记住内容。如果不想让它记住某些内容，请在说明中写明。
+      - paragraph: 如果不想让它记住某些内容，请在这里写明。
       - group: 高级设置
       - paragraph: 保存职责说明会停止 Researcher 当前的工作，下一条消息会让它重新开始。之后，未完成的任务需要你在任务标签页确认后才能继续。
       - button "保存职责说明"

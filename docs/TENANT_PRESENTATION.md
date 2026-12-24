@@ -1,7 +1,7 @@
 # Tenant bundle
 
 A deployment can use one operator-owned directory for its customer's name,
-picture, report colors, new-chat rows and role briefs. The Gateway reads the
+picture, report colors, new-chat rows and the jobs a new synth may begin with. The Gateway reads the
 directory for authenticated workspace content. Sandboxes can mount the same
 directory read-only at `/mnt/tenant` for skills to use in reports. Product
 branding and browser titles come from the

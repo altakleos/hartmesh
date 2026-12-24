@@ -159,14 +159,14 @@ host restores or finishes the removal from its journal and publication record.
 For a legacy Shared directory, preserve its private `.shared-state` folder
 together with Shared storage and the publication database when backing up or restoring.
 
-[Synths](docs/AGENT_EXECUTION.md) have their own persistent storage and a brief.
+[Synths](docs/AGENT_EXECUTION.md) have their own persistent storage and instructions.
 English sentences capitalize unnamed providers and colleagues while preserving the spelling of real names.
 The pause notice in Settings clears when the synth resumes.
 In synth Settings, heavier labels distinguish rows from their values.
 A synth card opens the synth from anywhere on the card. Open **Share several**
 under **Mine** to add or remove people on several shared synths at once.
-Open **New synth** from the Synths list to choose a name, who can use it, and an
-optional brief. The form keeps what you entered if creation fails and opens the
+Open **New synth** from the Synths list to choose a name, who can use it, and
+optional instructions. The form keeps what you entered if creation fails and opens the
 first conversation when it succeeds. The first finished reply in an ordinary
 chat can also offer to create a synth. Either answer is saved with the person's
 preferences.
@@ -175,8 +175,8 @@ the tabs. Open a conversation from anywhere on its card. An owner can resume a
 paused synth from the notice above the tabs.
 Open **Settings** to see the current values and choose a section. On narrow
 screens a section opens on its own page. On wider screens it opens beside the
-rows. Owners can edit the brief, manage sharing, and pause, hand over or delete
-the synth from this tab. Colleagues can read the brief and see who has access.
+rows. Owners can edit the instructions, manage sharing, and pause, hand over or delete
+the synth from this tab. Colleagues can read the instructions and see who has access.
 A private synth is for its owner. The owner of a shared synth can give colleagues
 access. A shared synth can keep working for those colleagues while it has no owner. The opt-in management
 API supports inspection, generation-checked rename and instance conversations.
@@ -192,7 +192,7 @@ Synths can still propose and report work in Telegram with no company connections
 DeerMem facts and summaries use a
 separate instance scope, with current audience checks and stale-write fencing.
 A synth has one memory, used for everyone it answers; only its owner reads or
-changes it. The step that writes it is told the synth's brief and the name of
+changes it. The step that writes it is told the synth's instructions and the name of
 the person each message came from.
 The synth's Files tab and direct Home file APIs accept uploads up to 64 MiB
 before or during a run, reuse identical files and preserve different files under
@@ -202,7 +202,7 @@ attribution and recheck current access.
 After an operator closes a workspace, the next message confirms its original
 containment before preparing a replacement; uncertain cleanup keeps it unavailable.
 See [the file API](docs/AGENT_EXECUTION.md#direct-agent-file-writes). Open **Synths**
-for Conversations, Files and Tasks. The owner also has Settings for its brief,
+for Conversations, Files and Tasks. The owner also has Settings for its instructions,
 people, connections, memory and Telegram. In a synth's **Files** tab, choose **Library** or **My conversations**.
 Open a file to read it, download it or choose **More** for copies and other actions.
 Owners can use **Add** to upload files or create a folder, and **More → Edit** to
@@ -221,8 +221,8 @@ to a synth asks for confirmation. The copy stays in the receiving conversation�
 folder. Only its participants can open it. Save to library makes a copy available
 to everyone with access to the synth. If the library is unavailable, the save
 button reports which file could not be saved. If the owner enables a company
-connection, the synth can send files it reads to that service. The owner can update the brief
-and sharing, pause, resume or delete the synth.
+connection, the synth can send files it reads to that service. The owner can update the
+instructions and sharing, pause, resume or delete the synth.
 Messages that supply a valid time zone give the model the person's current local
 date and UTC offset without adding that context to the saved conversation.
 Synth conversations can offer a web-page link when
@@ -309,7 +309,7 @@ finished ones. Even an old task stays in view while it is unfinished.
 to see more. Choose **New task**, describe the work and how to check
 the result, then choose **Save task**. **Add a file** lets you pick a file
 from the synth's library. To change a task, open its page and choose
-**Edit…**, then **Save changes**. If the synth's brief has changed, the owner
+**Edit…**, then **Save changes**. If the synth's instructions have changed, the owner
 can check whether the task still fits. The confirmation shows the local
 date of the change when the service recorded it.
 
@@ -1356,7 +1356,7 @@ Configuration version 67 accepts optional `storage_spaces.plan` counts and GiB
 capacities, synth limits under `agents_api`, and deployment-owned starting points
 under `ui.roles`. The Compose bundle enables managed storage and synth provisioning
 at the defaults. Other deployments configure their backing explicitly. A starting
-point supplies brief text and settings for the owner to edit. See `config.example.yaml` for the fields and
+point supplies instructions and settings for the owner to edit. See `config.example.yaml` for the fields and
 [the changelog](CHANGELOG.md#unreleased) for the accompanying database schema changes.
 
 The backend image includes an operator CLI for preparing and maintaining
@@ -6003,7 +6003,7 @@ In the task form, switching an hourly, daily, weekly, or monthly schedule to **C
 
 A scheduled task can also be done by one of your synths. In **New scheduled
 task**, choose who does it, then **Once** or **Repeats**, at most once a day.
-The synth works on its own, with its brief, memory, files and connections, and
+The synth works on its own, with its instructions, memory, files and connections, and
 only its owner sets its times. Each result of a repeating task waits in
 **Attention** until you open it.
 
