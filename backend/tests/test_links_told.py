@@ -165,6 +165,15 @@ async def test_nobody_is_told_of_the_link_they_came_in_with(installation, ana):
 
 
 @pytest.mark.asyncio
+async def test_whoever_set_the_account_up_with_a_second_link_is_not_told_of_a_new_password(installation, ana):
+    await _link(installation, ana, kind=FIRST, made=4, ended=3)
+    await _link(installation, ana, made=3, used=2)
+    later = await _link(installation, ana, made=2, used=1)
+    # There was no password before the second link. The third one did replace a password.
+    assert await _notices(installation, await _signed_in(installation)) == {later}
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("kind", [NEW, FIRST])
 async def test_a_stranger_who_used_one_and_pressed_ok_hides_nothing(installation, ana, kind):
     theirs, _ = await _use(installation, ana, "The-Strangers-1!", kind=kind)

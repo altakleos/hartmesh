@@ -11,7 +11,7 @@ from support.account_installation import account_databases as account_databases
 from support.account_installation import database_options as database_options
 from support.account_installation import installation as installation
 
-from app.gateway.auth import account_acts, account_rules, accounts, password_links
+from app.gateway.auth import account_acts, account_rules, accounts, local_accounts, password_links
 from app.gateway.auth.accounts import AccountsCommand, CommandError
 from app.gateway.auth.models import User
 
@@ -214,7 +214,7 @@ async def test_an_administrator_who_lost_the_right_a_moment_ago_adds_nobody(inst
         await set_up(browser)
         owner = await installation.users.get_user_by_email("owner@example.com")
         await provider.create_user("other@example.com", PASSWORD, system_role="admin")
-        create = provider.create_user
+        add = local_accounts.add_with_link
 
         async def meanwhile(*args, **values):
             if change == "turned off":
@@ -223,11 +223,11 @@ async def test_an_administrator_who_lost_the_right_a_moment_ago_adds_nobody(inst
                 await installation.write("UPDATE users SET system_role = 'user' WHERE id = :id", id=str(owner.id))
             else:
                 await installation.users.end_sessions(str(owner.id))
-            return await create(*args, **values)
+            return await add(*args, **values)
 
-        monkeypatch.setattr(provider, "create_user", meanwhile)
+        monkeypatch.setattr(local_accounts, "add_with_link", meanwhile)
         await browser.get("/api/v1/auth/me")
-        answer = await browser.post("/api/v1/auth/users", json={"email": "new@example.com"}, headers={"X-CSRF-Token": browser.cookies["csrf_token"]})
+        answer = await browser.post("/api/v1/auth/users", json={"email": "new@example.com", "today": str(datetime.now(UTC).date())}, headers={"X-CSRF-Token": browser.cookies["csrf_token"]})
     assert answer.status_code == (403 if change == "limited" else 401), answer.text
     assert await installation.users.get_user_by_email("new@example.com") is None
 

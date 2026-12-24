@@ -91,3 +91,20 @@ def test_stream_existing_run_exposes_method_specific_query_parameters(openapi_sp
     assert ("query", "wait") not in get_parameters
     assert ("query", "action") in post_parameters
     assert ("query", "wait") in post_parameters
+
+
+def test_the_page_for_people_is_described(openapi_spec: dict) -> None:
+    paths = openapi_spec["paths"]
+    described = {(method, path) for path, item in paths.items() for method in item}
+    acts = {("post", f"/api/v1/people/{{account_id}}/{act}") for act in ("turn-off", "turn-on", "delete", "let-in", "name", "new-link")}
+    links = {("post", "/api/v1/auth/links/check"), ("post", "/api/v1/auth/links/choose")}
+    returned = {("get", "/api/v1/auth/returned-work"), ("post", "/api/v1/auth/returned-work")}
+    assert {("get", "/api/v1/people"), *acts, *links, *returned} <= described
+
+
+def test_adding_a_person_is_described_as_it_is_answered(openapi_spec: dict) -> None:
+    """Two routes have this address, and only the first one ever answers."""
+    body = openapi_spec["paths"]["/api/v1/auth/users"]["post"]["requestBody"]["content"]["application/json"]["schema"]
+    asked = openapi_spec["components"]["schemas"][body["$ref"].rsplit("/", 1)[1]]
+    assert set(asked["properties"]) == {"email", "name", "today"}
+    assert "one_time_password" not in str(openapi_spec)

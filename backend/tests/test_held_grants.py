@@ -61,7 +61,7 @@ async def test_a_private_and_a_shared_synth_get_their_connections_back_with_the_
     assert [await _grants(world, synth) for synth in (private, shared)] == [[THEN], [THEN]]
     assert await _all(world, HeldConnectionGrantRow) == []
     (work,) = await _all(world, AccountReturnedWorkRow)
-    assert work.items == {"synths": 1, "connections": 2}
+    assert work.items == {"connections": sorted({row.connection_id for row in held})}, "one connection for two synths"
 
 
 @pytest.mark.parametrize("shared", [True, False], ids=["and is shared with them", "and is not"])
@@ -156,7 +156,9 @@ async def test_a_deleted_account_leaves_neither_behind(world):
     await world.disable()
     await _back(world)
     await world.disable()
-    assert await _all(world, HeldConnectionGrantRow) and await _all(world, AccountReturnedWorkRow)
+    async with world.sf.begin() as session:
+        session.add(AccountReturnedWorkRow(account_id=world.owner, act_id="1", items={}))
+    assert await _all(world, HeldConnectionGrantRow)
     await world.release()
     assert await _all(world, HeldConnectionGrantRow) == [] and await _all(world, AccountReturnedWorkRow) == []
 

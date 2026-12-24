@@ -745,7 +745,7 @@ def test_released_account_proof_uses_authenticated_allowlist_chats_and_actual_pa
     attributes = {node.func.attr for node in calls if isinstance(node.func, ast.Attribute)}
     assert {"thread", "upload", "run", "sandbox", "invoke"} <= attributes
     constants = {node.value for node in ast.walk(release) if isinstance(node, ast.Constant) and isinstance(node.value, str)}
-    assert {"/api/v1/auth/login/local", "/api/v1/auth/change-password", "allowlist", "NetworkSettings", "Networks", "Containers", "network-proxy", "resource_members"} <= constants
+    assert {"/api/v1/auth/links/choose", "allowlist", "NetworkSettings", "Networks", "Containers", "network-proxy", "resource_members"} <= constants
     source = ast.unparse(release)
     assert source.index("person.run(") < source.index("compose.accounts('disable'")
     assert "paired_absent" in source and "paired_resources" in source

@@ -199,8 +199,8 @@ async def test_a_restore_that_meets_a_new_refusal_brings_nothing_back_and_loses_
     assert await pat.recorded() == {("schedule", weekly), ("channel_binding", chat)}
 
 
-async def test_what_came_back_is_counted_once_for_the_act_that_brought_it(installation, pat):
-    await pat.schedule(), await pat.schedule(), await pat.chat()
+async def test_what_came_back_is_kept_for_the_act_that_brought_it_until_the_next_refusal(installation, pat):
+    schedules, chat = sorted([await pat.schedule(), await pat.schedule()]), await pat.chat()
     gone = await pat.schedule()
     await pat.off()
     await installation.write("DELETE FROM scheduled_tasks WHERE id = :id", id=gone)
@@ -208,11 +208,11 @@ async def test_what_came_back_is_counted_once_for_the_act_that_brought_it(instal
     (work,) = await installation.rows("account_returned_work")
     act = next(row for row in await installation.rows("account_acts") if row["act"] == "turned_on")
     assert (work["account_id"], work["act_id"], work["told_at"]) == (pat.id, act["id"], None)
-    assert work["items"] == {"schedules": 2, "chat_apps": 1}
+    assert work["items"] == {"schedules": schedules, "chat_apps": [chat]}
 
     await pat.off()
     await pat.on(discard_holds=True)
-    assert len(await installation.rows("account_returned_work")) == 1, "nothing came back, and nothing is said"
+    assert await installation.rows("account_returned_work") == [], "it stopped again, and nothing came back after that"
 
 
 # -- A restore that ended early, and what the person did since ----------------

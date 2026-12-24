@@ -207,7 +207,7 @@ async def test_press_type_confirm_send(work_delivery, monkeypatch, locale):
         assert (event.request["note"], event.actor_id) == (NOTE, e.link.owner_user_id)
     saved = (await chat.deliver())[-1]
     assert saved.parameters["text"].startswith("Changes requested: " if english else "已请求修改：")
-    assert [button["text"] for button in buttons(saved)] == (["Open in HartMesh"] if english else ["在 HartMesh 中打开"])
+    assert [button["text"] for button in buttons(saved)] == (["Resume", "Open in HartMesh"] if english else ["继续", "在 HartMesh 中打开"])
 
 
 @pytest.mark.asyncio
@@ -257,19 +257,19 @@ async def test_a_second_press_on_the_result_asks_again_and_takes_one_answer(chat
 
 SINCE = [
     ("succeeded", "A newer result has come since. Ask for changes to that one.", "之后已有更新的结果。请对最新的结果提出修改。"),
-    ("running", "The task has started again since and is being worked on. Wait for the new result.", "任务之后又执行了，目前正在处理。请等待新的结果。"),
+    ("running", "The task has run again since and is being worked on. Wait for the new result.", "任务之后又执行了，目前正在处理。请等待新的结果。"),
 ]
 
 
 def test_the_words_for_an_earlier_result_and_for_what_is_not_typed():
-    """In English a chat says "start" where the page says "run"."""
+    """A chat and the page use the same words for a task that made something newer."""
     said = {
         "newer.done": ("A newer result has come since. Reopen that one if it has to change.", "之后已有更新的结果。如需修改，请重新打开最新的结果。"),
-        "newer.question": ("The task has started again since and asks a question. Answer that one first.", "任务之后又执行了，并提出了一个问题。请先回答那个问题。"),
-        "newer.resume": ("The task has started again since and waits for “Resume”. Go on with the newer one.", "任务之后又执行了，正在等待“恢复执行”。请从较新的一次继续。"),
-        "newer.unfinished": ("The task has started again since and did not finish. Resume that one, or start the task again.", "任务之后又执行了，但未完成。请恢复那一次，或重新执行任务。"),
-        "newer.stopped": ("The task has started again since and was stopped. Start it again if you still need a result.", "任务之后又执行了，但已停止。如果仍需要结果，请重新执行。"),
-        "newer.coming": ("The task is about to start again. Wait for the new result.", "任务即将再次执行。请等待新的结果。"),
+        "newer.question": ("The task has run again since and asks a question. Answer that one first.", "任务之后又执行了，并提出了一个问题。请先回答那个问题。"),
+        "newer.resume": ("The task has run again since and waits for “Resume”. Go on with the newer one.", "任务之后又执行了，正在等待“恢复执行”。请从较新的一次继续。"),
+        "newer.unfinished": ("The task has run again since and did not finish. Resume that one, or run the task again.", "任务之后又执行了，但未完成。请恢复那一次，或重新执行任务。"),
+        "newer.stopped": ("The task has run again since and was stopped. Run it again if you still need a result.", "任务之后又执行了，但已停止。如果仍需要结果，请重新执行。"),
+        "newer.coming": ("The task is about to run again. Wait for the new result.", "任务即将再次执行。请等待新的结果。"),
         "changes_typed": ("Type what should change, or open the result in Example.", "请输入需要修改的内容，或在 Example 中打开结果。"),
     }
     for key, words in said.items():
@@ -323,6 +323,34 @@ async def test_only_the_synths_owner_asks_for_changes(chat, step):
         await chat.press(await chat.button("changes_confirm"))
     assert await chat.changes() == 0
     assert (await chat.texts())[-1] == f"Only {e.instance.name}'s owner can ask for changes."
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("step", ["press", "confirm", "sending"])
+async def test_a_paused_synth_says_so_while_it_is_paused(chat, monkeypatch, step):
+    """Other messages of its bot wait until it is resumed. What somebody types is answered by the chat itself."""
+    e, whole = chat.e, chat.services.acts.work.command
+
+    async def pause():
+        async with e.db.sessions.begin() as writer:
+            (await writer.get(AgentInstanceRow, e.instance.id)).status = "suspended"
+
+    async def paused_meanwhile(**kwargs):
+        await pause()
+        return await whole(**kwargs)
+
+    if step == "press":
+        await pause()
+        await chat.press(await chat.button("changes_open"))
+    else:
+        await chat.written()
+        if step == "confirm":
+            await pause()
+        else:
+            monkeypatch.setattr(chat.services.acts.work, "command", paused_meanwhile)
+        await chat.press(await chat.button("changes_confirm"))
+    assert await chat.changes() == 0
+    assert await chat.texts() == [f"{e.instance.name} is paused. {e.instance.name}'s owner can resume it on the web."]
 
 
 @pytest.mark.asyncio

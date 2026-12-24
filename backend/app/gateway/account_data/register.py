@@ -227,7 +227,7 @@ TABLES: tuple[Table, ...] = (
         plain="instance_id connection_id granted_at",
         after=("synth_connection_grants",),
     ),
-    Table("account_returned_work", GOES, "How much came back when the account was turned on, told to this person.", found={"account_id": PERSON}, people="account_id", plain="act_id items told_at", after=_BEFORE_HELD),
+    Table("account_returned_work", GOES, "What came back when the account was turned on, told to this person.", found={"account_id": PERSON}, people="account_id", plain="act_id items told_at", after=_BEFORE_HELD),
     Table(
         "password_links",
         GOES,

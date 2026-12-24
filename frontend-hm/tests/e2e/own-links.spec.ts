@@ -104,9 +104,11 @@ test(
     await expect(
       dialog.getByRole("button", { name: "Sign out" }),
     ).toBeVisible();
+    // What stays private is true for everybody, with links or without.
     await expect(
-      dialog.getByText(/What administrators can do|new link/),
-    ).toHaveCount(0);
+      dialog.getByRole("heading", { name: "What administrators can do" }),
+    ).toBeVisible();
+    await expect(dialog.getByText(/new link|Links made/)).toHaveCount(0);
     await page.waitForTimeout(500);
     expect(asked).toEqual([]);
   },
@@ -131,8 +133,16 @@ const screens: Record<string, { address: string; links: Link[] | null }> = {
 const lost = "told-but-ok-failed";
 screens[lost] = screens["44-told-of-a-used-link"]!;
 const titles = {
-  "en-US": { part: "What administrators can do", ok: "OK" },
-  "zh-CN": { part: "管理员可以做什么", ok: "知道了" },
+  "en-US": {
+    part: "What administrators can do",
+    none: "No link was made for you in the last 90 days.",
+    ok: "OK",
+  },
+  "zh-CN": {
+    part: "管理员可以做什么",
+    none: "最近 90 天内没有为你生成过链接。",
+    ok: "知道了",
+  },
 };
 
 for (const [name, { address, links }] of Object.entries(screens)) {
@@ -174,11 +184,16 @@ for (const [name, { address, links }] of Object.entries(screens)) {
             : page
                 .getByRole("status")
                 .filter({ has: page.getByRole("button") });
-          await expect(part).toBeVisible();
-          if (inSettings && links === null)
-            await expect(part.getByRole("button")).toBeVisible({
-              timeout: 15_000,
-            });
+          await expect(part).toBeVisible({ timeout: 15_000 });
+          // The last line is another one until the server has answered.
+          if (inSettings)
+            await expect(
+              links === null
+                ? part.getByRole("button")
+                : links.length > 0
+                  ? part.getByRole("listitem").last()
+                  : part.getByText(titles[locale].none),
+            ).toBeVisible({ timeout: 15_000 });
           const last = inSettings
             ? part.locator("p").last()
             : part.getByRole("button", { name: titles[locale].ok });

@@ -103,6 +103,7 @@ async def test_the_sign_in_opens_the_new_account_and_the_deleted_row_stays_as_it
     new = await _row(installation, done.account_id)
     assert (new["oauth_provider"], new["oauth_id"], new["oauth_issuer"], new["email"], new["system_role"]) == ("sso", SUBJECT, ISSUER, ADDRESS, "user")
     assert new["sign_ins_recorded"] and new["last_sign_in_at"] is None and new["released_at"] is None and new["password_hash"] is None
+    assert (new["display_name"], new["display_name_search"]) == ("Toni Example", "toni example"), "as the list of the deleted named them"
     before = await _row(installation, old)
     assert before["oauth_id"] == given_up_subject(old) == f"released:{old}"
     assert before["released_at"] is not None and before["email"] == released_email_for(old)
@@ -372,6 +373,54 @@ async def test_a_deleted_account_that_may_be_somebody_elses_keeps_its_identity(i
     assert (await installation.users.get_user_by_id(str(other.id))).disabled_at is not None
     done = await _let_in(installation, other.id)
     assert (await _row(installation, done.account_id))["oauth_issuer"] == OTHER
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("address", ["the account", "the identity"])
+async def test_a_deleted_account_with_the_same_subject_stands_in_nobodys_way(installation, address):
+    old = await _deleted(installation)
+    other = await installation.users.create_user(User(email="sam@example.com", oauth_provider="second", oauth_id=SUBJECT, oauth_issuer=OTHER))
+    await _delete(installation, other.id)
+    await installation.write("UPDATE users SET oauth_issuer = NULL WHERE id = :id", id=str(other.id))
+    new = (await _let_in(installation, old)).account_id
+    async with installation.sf.begin() as session:
+        await account_work.begin(session, [str(other.id)], account_work.DELETING)
+
+    async def of_the_other():
+        return [[row for row in await installation.rows(table) if str(other.id) in (row.get("id"), row.get("account_id"))] for table in ("users", "account_acts", "account_work")]
+
+    before, command = await of_the_other(), _command(installation)
+    selected = {"account_id": new} if address == "the account" else {"issuer": ISSUER, "subject": SUBJECT}
+    for act, verdict in (("disable", "disabled"), ("enable", "enabled")):
+        document = await command.run(act, **selected)
+        assert (document.get("verdict"), document.get("error")) == (verdict, None)
+        assert document["account"]["id"] == new
+        assert ((await installation.users.get_user_by_id(new)).disabled_at is None) == (act == "enable")
+        assert await of_the_other() == before, "its removal goes on, and nobody turned it off or on"
+    assert str((await _sign_in(installation)).id) == new
+
+    await command.run("disable", **selected)
+    for _ in range(2):
+        assert (await command.run("release-seat", **selected))["released"] == new, "also when it is repeated"
+    assert (await command.run("enable", **selected))["error"] == "released"
+    assert await of_the_other() == before
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("address", ["the account", "the identity"])
+async def test_the_command_says_plainly_that_somebody_was_let_in_meanwhile(installation, monkeypatch, address):
+    old, let_in = await _deleted(installation), []
+    selected = {"account_id": old} if address == "the account" else {"issuer": ISSUER, "subject": SUBJECT}
+    holds = installation.users.list_holds
+
+    async def meanwhile(*identity):
+        let_in.append((await _let_in(installation, old)).account_id)
+        return await holds(*identity)
+
+    monkeypatch.setattr(installation.users, "list_holds", meanwhile)
+    with pytest.raises(CommandError, match="accounts of this person changed"):
+        await _command(installation).run("enable", **selected)
+    assert let_in and not [row for row in await installation.rows("account_acts") if row["act"] == account_acts.TURNED_ON]
 
 
 @pytest.mark.asyncio

@@ -23,6 +23,7 @@ from deerflow.projects.rules import MATCHED_RULE_IDS, RULE_VERSIONS, RuleEvidenc
 from deerflow.runtime.events.message_identity import message_identity
 from deerflow.utils.assembly_io import run_assembly
 from deerflow.utils.messages import IMPORTED_HISTORY_KEY, ORIGINAL_USER_CONTENT_KEY, SENDER_ID_KEY, SHARED_HISTORY_KEY, message_to_text, strip_injected_user_message_id_suffix
+from deerflow.utils.storable_text import without_nul
 
 logger = logging.getLogger(__name__)
 
@@ -81,8 +82,13 @@ class ProjectRuleSources:
     async def bind(self, thread_id: str, seq: int, quote: str) -> RuleEvidence | None:
         version = await self.version(thread_id)
         content = await self.message(thread_id, seq)
-        if not version or not content or (offset := content.find(quote)) < 0:
+        quote = without_nul(quote)
+        if not version or not content or (start := without_nul(content).find(quote)) < 0:
             return None
+        # The evidence names the message as it is stored, a NUL within the quote included.
+        places = [place for place, character in enumerate(content) if character != "\x00"]
+        offset = places[start]
+        quote = content[offset : places[start + len(quote) - 1] + 1]
         return {
             "thread_id": thread_id,
             "thread_version": version,

@@ -1047,16 +1047,15 @@ export function createZhCN(product: string): Translations {
           `此处最多允许 ${allowed} 个 Synth，已使用 ${inUse} 个。`,
         over: (inUse, allowed) =>
           `公司现有 ${inUse} 个 Synth，允许 ${allowed} 个。在少于 ${allowed} 个之前，无法新建 Synth。`,
-        providerOnly:
-          "只有你的服务提供方可以停用某人的账号或释放其席位。有人离开时，请告知你的服务提供方。",
+        providerOnly: "有人离开时，请在“设置 > 人员”中停用其账号。",
         perPerson: "每人拥有的 Synth",
         person: "人员",
         owned: "拥有的 Synth 数量",
         perPersonNote:
           "这些数量包括私有 Synth，只有其所有者能看到它们。共享 Synth 的名称列在下方。",
         accountOff: "（账号已停用）",
-        accountOffNote:
-          "账号已停用者的私有 Synth 会在其账号恢复后一并恢复，或在你的服务提供方释放其席位时被删除。你的服务提供方也可以删除这些 Synth，这样无需释放席位即可空出名额。",
+        accountOffNote: (provider) =>
+          `账号已停用者的私有 Synth 会在账号重新启用后恢复；如果删除账号，它们也会一并删除。${provider ? `${provider} ` : "你的服务提供方"}也可以只删除这些 Synth，这样会空出 Synth 名额，但席位仍被占用。`,
         ownerless: "无所有者的 Synth",
         ownerlessNote:
           "这些 Synth 的所有者已离开。它们仍可供共享对象使用，但在有所有者之前无法更改任何设置。未与任何人共享的 Synth 在此之前无人可用。",
@@ -1064,7 +1063,7 @@ export function createZhCN(product: string): Translations {
         previous: (person) => `原所有者：${person}`,
         since: (date) => `自 ${date} 起无所有者`,
         reasonOff: "账号已停用",
-        reasonLeft: "席位已释放",
+        reasonLeft: "账号已删除",
         none: "每个 Synth 都有所有者。",
         assign: "指定所有者",
         assignTitle: (count) => `为 ${count} 个 Synth 指定所有者`,
@@ -3201,24 +3200,24 @@ export function createZhCN(product: string): Translations {
         noSeatsSignOn: (max, provider) =>
           `全部 ${max.toLocaleString()} 个席位都已使用，新用户无法登录。请联系 ${provider} 增加席位，或告知 ${provider} 哪些人的账号已不再需要。`,
         companySignInNamed: (name) =>
-          `您使用公司账号（${name}）登录。您的姓名和密码保存在该账号中，不在 ${product} 中。`,
-        companySignIn: `您使用公司账号登录。您的姓名和密码保存在该账号中，不在 ${product} 中。`,
-        passwordSignIn: "您使用此邮箱地址和密码登录。",
-        administrator: "您是公司的管理员。",
-        downloadHint: `您在 ${product} 中的数据副本`,
+          `你使用公司账号（${name}）登录。你的姓名和密码保存在该账号中，不在 ${product} 中。`,
+        companySignIn: `你使用公司账号登录。你的姓名和密码保存在该账号中，不在 ${product} 中。`,
+        passwordSignIn: "你使用此邮箱地址和密码登录。",
+        administrator: "你是公司的管理员。",
+        downloadHint: `你在 ${product} 中的数据副本`,
         changePasswordTitle: "更改密码",
         currentPassword: "当前密码",
         newPassword: "新密码",
         passwordHint: "至少 8 个字符。",
         showPasswords: "显示密码",
-        passwordSessions: "更改密码会让您在所有其他浏览器中退出登录。",
+        passwordSessions: "更改密码会让你在所有其他浏览器中退出登录。",
         passwordCurrentRequired: "请输入当前密码。",
         passwordTooShort: "请使用至少 8 个字符。",
-        passwordCurrentWrong: "这不是您的当前密码。",
+        passwordCurrentWrong: "这不是你的当前密码。",
         passwordTooCommon: "此密码过于常见，请另选一个。",
         passwordFailed: "无法更改密码，请重试。",
         passwordChangedSuccess:
-          "密码已更改。您已在其他登录过的浏览器中退出登录。",
+          "密码已更改。你已在其他登录过的浏览器中退出登录。",
         networkError: "网络错误，请重试。",
         signOut: "退出登录",
         signOutHint: "仅在此浏览器中退出登录。其他浏览器和设备仍保持登录。",
@@ -3330,6 +3329,8 @@ export function createZhCN(product: string): Translations {
       title: "管理员可以做什么",
       cannot:
         "管理员使用自己的账号时，无法打开你的私有 Synth，也无法打开你未共享的对话和文件。",
+      company:
+        "管理公司账号的人可以重置你的账号并以你的身份登录。这不会在此处显示。",
       about:
         "管理员可以为你生成新链接，例如在你忘记密码时。使用该链接的人会以你的身份登录。最近 90 天内为你生成的链接会列在这里。",
       none: "最近 90 天内没有为你生成过链接。",
