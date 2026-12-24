@@ -99,6 +99,13 @@ export function setConnection(
   );
 }
 
+/** Whether a synth may also use what the provider's list holds back. */
+export type ServiceChoice = "with" | "without";
+export type ServiceChoices = Record<
+  ServiceChoice,
+  { name: Localized; text: Localized }
+>;
+
 export interface PersonalGrant extends ServiceMark {
   service_id: string;
   name: string;
@@ -106,6 +113,10 @@ export interface PersonalGrant extends ServiceMark {
   state: ConnectionState;
   granted: boolean;
   granted_at: string | null;
+  /** What was saved, or null where nothing readable is. Absent from a Gateway without choices. */
+  choice?: ServiceChoice | null;
+  /** The words for both, where this service has a choice. */
+  choices?: ServiceChoices | null;
   limited: boolean;
   limit_note?: Localized | null;
 }
@@ -115,8 +126,9 @@ export interface PersonalGrantList {
 }
 
 export function usePersonalGrants(
-  instance: { id: string; generation: number; access?: string },
+  instance: { id: string; generation?: number; access?: string },
   refreshWhileVisible = false,
+  enabled = true,
 ) {
   const { user } = useAuth();
   const key = [
@@ -130,7 +142,7 @@ export function usePersonalGrants(
   ] as const;
   const query = useQuery({
     queryKey: key,
-    enabled: !!user && hasCeiling(user.permissions, "agents:read"),
+    enabled: enabled && !!user && hasCeiling(user.permissions, "agents:read"),
     queryFn: ({ signal }) =>
       request<PersonalGrantList>(
         instanceBaseURL(instance.id) + "/my-connections",
@@ -157,5 +169,21 @@ export function changePersonalGrant(
       "/my-connections/" +
       encodeURIComponent(service),
     { method: granted ? "PUT" : "DELETE", signal },
+  );
+}
+
+/** For an account that is switched on; it never switches one on. */
+export function choosePersonalGrant(
+  instance: string,
+  service: string,
+  choice: ServiceChoice,
+  signal: AbortSignal,
+) {
+  return request<void>(
+    instanceBaseURL(instance) +
+      "/my-connections/" +
+      encodeURIComponent(service) +
+      "/choice",
+    { method: "PUT", body: JSON.stringify({ choice }), signal },
   );
 }

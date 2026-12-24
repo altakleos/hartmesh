@@ -13,6 +13,7 @@ export interface ConnectionCall {
   reason: string | null;
   owner?: string;
   askAdministrator?: boolean;
+  service?: string;
 }
 
 const field = (value: unknown, key: string): unknown =>
@@ -33,6 +34,7 @@ export function connectionCallsOf(
     const outcome = field(changes, "outcome");
     const reason = field(changes, "reason");
     const owner = field(changes, "owner_user_id");
+    const serviceId = field(changes, "service_id");
     if (
       typeof id === "string" &&
       typeof connection === "string" &&
@@ -44,6 +46,7 @@ export function connectionCallsOf(
           ? {
               owner,
               askAdministrator: field(changes, "ask_administrator") === true,
+              ...(typeof serviceId === "string" && { service: serviceId }),
             }
           : {}),
         outcome,
@@ -166,6 +169,8 @@ export function connectionCallText(
     vendor?: string;
     /** Whether another account can be connected at the service now. */
     canSignIn?: boolean;
+    /** What the reader's limiting choice for this service is called. */
+    choice?: string;
   },
 ): string {
   const kept = keptText(t, call, reader);
@@ -179,6 +184,7 @@ export function connectionCallText(
       service: call.connection,
       name,
       product: reader.product,
+      choice: reader.choice ?? copy.choice.limited,
     };
     if (call.outcome !== "refused" && call.outcome !== "failed")
       return fill(own ? copy.usedOwn : copy.usedOther, args);

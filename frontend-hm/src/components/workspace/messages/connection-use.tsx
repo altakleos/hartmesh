@@ -5,9 +5,14 @@ import {
   connectionCallText,
   useConnectionCall,
 } from "@/core/agent-instances/connection-calls";
+import { usePersonalGrants } from "@/core/agent-instances/connections";
 import { useAuth } from "@/core/auth/AuthProvider";
 import { useConnections } from "@/core/connections/hooks";
-import { signInOpen, vendorOf } from "@/core/connections/presentation";
+import {
+  entryText,
+  signInOpen,
+  vendorOf,
+} from "@/core/connections/presentation";
 import { useBranding } from "@/core/features/hooks";
 import { useProductName } from "@/core/i18n/context";
 import { useI18n } from "@/core/i18n/hooks";
@@ -17,14 +22,16 @@ export function ConnectionUse({
   threadId,
   runId,
   callId,
+  instanceId,
   name,
 }: {
   threadId: string;
   runId: string;
   callId: string;
+  instanceId: string;
   name: string;
 }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const call = useConnectionCall(threadId, runId, callId);
   const { user } = useAuth();
   const product = useProductName();
@@ -33,6 +40,13 @@ export function ConnectionUse({
   // The record says why it was refused then, not whether signing in works now.
   const { data } = useConnections(call?.reason === "private-not-allowed");
   const service = data?.services.find((row) => row.name === call?.connection);
+  // Only the person's own list names their choice, and only they are told it.
+  const heldBack =
+    call?.reason === "held-back" && !!user && call.owner === user.id;
+  const own = usePersonalGrants({ id: instanceId }, false, heldBack);
+  if (own.query.isLoading) return null;
+  const limiting = own.rows.find((row) => row.service_id === call?.service)
+    ?.choices?.without.name;
   if (!call || (call.owner && (!user || !person))) return null;
   return connectionCallText(t, call, name, {
     viewer: user?.id ?? "",
@@ -42,5 +56,6 @@ export function ConnectionUse({
     provider: providerLabel ?? undefined,
     vendor: service && vendorOf(service),
     canSignIn: service?.status === "on" && !data?.reason && signInOpen(service),
+    choice: entryText(limiting, locale === "zh-CN" ? "zh" : "en"),
   });
 }

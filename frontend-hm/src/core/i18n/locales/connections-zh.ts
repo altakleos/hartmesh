@@ -6,6 +6,9 @@ import {
 const companyActs =
   "所有者为其开启此连接的每个 Synth 都会以此账号行事，即使无人在场也是如此。";
 
+const heldBack =
+  "有一个步骤没有使用你的 {service}：当时你为 {name} 设置的是“{choice}”。";
+
 export const connectionsZh = {
   synth: {
     heading: "你的连接",
@@ -25,7 +28,20 @@ export const connectionsZh = {
       "{person} 的 {service} 需要重新连接，因此未被使用。只有 {person} 可以重新连接。",
     otherAskAdministrator:
       "{person} 的 {service} 需要重新连接，因此未被使用。需要管理员先处理。",
+    choice: {
+      question: "它可以用你的 {service} 做什么？",
+      change: "更改它可以做什么",
+      title: "{name} 使用的 {service}",
+      counts: "从你的下一条消息开始生效。",
+      refused: {
+        "not-switched-on": "{service} 已对 {name} 关闭。请先开启。",
+        "no-choice": "{service} 目前没有可选择的内容。",
+      },
+      limited: "受限",
+    },
     callRefused: {
+      "held-back":
+        "有一个步骤没有使用 {person} 的 {service}：{name} 无权用它执行此操作。",
       "not-granted": "未使用 {person} 的 {service}：它已对 {name} 关闭。",
       "not-requester":
         "未使用 {person} 的 {service}：只有当本人发送消息时，{name} 才会使用其个人连接。",
@@ -40,6 +56,7 @@ export const connectionsZh = {
         "{person} 的 {service} 没有返回 {name} 可用的结果。请先检查该服务，再重试。",
     },
     ownCallRefused: {
+      "held-back": heldBack,
       "not-granted": "未使用 你的 {service}：它已对 {name} 关闭。",
       "not-requester":
         "未使用 你的 {service}：只有当本人发送消息时，{name} 才会使用其个人连接。",
@@ -432,8 +449,7 @@ export const connectionsZh = {
     allowedAlways: "你已允许，并选择了“{choice}”。{vendor} 不会再为此询问你。",
     declined: "你没有允许，因此没有执行任何操作。",
     chose: "你选择了“{choice}”。",
-    heldBack:
-      "有一个步骤没有使用你的 {service}：当时你为 {name} 设置的是“{choice}”。",
+    heldBack,
     expired:
       "{vendor} 的问题已过期，因此没有执行任何操作。如仍需要，请重新提出。",
     companyMember:

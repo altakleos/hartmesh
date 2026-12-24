@@ -2,7 +2,9 @@ import { afterEach, beforeEach, expect, test, rs } from "@rstest/core";
 import { screen, waitFor } from "@testing-library/react";
 
 rs.mock("@/core/auth/AuthProvider", () => ({
-  useAuth: () => ({ user: { id: "reader", permissions: ["*"] } }),
+  useAuth: () => ({
+    user: { id: "reader", permissions: ["agents:read"] },
+  }),
 }));
 rs.mock("@/core/features", () => ({
   useBranding: () => ({}),
@@ -111,7 +113,13 @@ test("a step that went through a company connection names it, and any other step
     },
   ]);
   const step = (callId: string) => (
-    <ConnectionUse threadId="thread" runId="run" callId={callId} name="Nova" />
+    <ConnectionUse
+      threadId="thread"
+      runId="run"
+      callId={callId}
+      instanceId={SYNTH_ID}
+      name="Nova"
+    />
   );
   const view = renderSynth(step("call"));
   await screen.findByText(copy.conversation.usedCompany("Calendar"));
@@ -157,7 +165,13 @@ test("a private account's step sends its owner to connect a work account only wh
       }) as never;
     });
     const view = renderSynth(
-      <ConnectionUse threadId="thread" runId="run" callId="call" name="Nova" />,
+      <ConnectionUse
+        threadId="thread"
+        runId="run"
+        callId="call"
+        instanceId={SYNTH_ID}
+        name="Nova"
+      />,
     );
     await waitFor(() =>
       expect(
@@ -169,5 +183,82 @@ test("a private account's step sends its owner to connect a work account only wh
     await waitFor(() => expect(document.body.textContent).toBe(text));
     view.unmount();
     rs.mocked(api.request).mockReset();
+  }
+});
+
+test("a step that was held back names the choice to its owner, and to nobody else", async () => {
+  const name = { en: "Look only", zh: "仅查看" };
+  const text = { en: "Reads.", zh: "读取。" };
+  const other = { name: { en: "May order", zh: "可以下单" }, text };
+  const row = { service_id: "sample-mail", choice: "with" };
+  for (const [owner, own, told] of [
+    // It says what was set then, although it is set otherwise now.
+    [
+      "reader",
+      { ...row, choices: { without: { name, text }, with: other } },
+      "Your Sample Mail was not used for one step: it was set to “Look only” for Nova.",
+    ],
+    [
+      "reader",
+      { ...row, choices: null },
+      "Your Sample Mail was not used for one step: it was set to “Limited” for Nova.",
+    ],
+    // The person's list cannot be read.
+    [
+      "reader",
+      null,
+      "Your Sample Mail was not used for one step: it was set to “Limited” for Nova.",
+    ],
+    [
+      "ana",
+      { ...row, choices: { without: { name, text }, with: other } },
+      "Ana's Sample Mail was not used for one step: Nova may not do that with it.",
+    ],
+  ] as const) {
+    rs.mocked(api.request).mockReset();
+    rs.mocked(api.request).mockImplementation(async (url) => {
+      const path = String(url);
+      if (path.endsWith("/my-connections")) {
+        if (!own) throw new Error("offline");
+        return { connections: [own] } as never;
+      }
+      if (path.includes("/events"))
+        return [
+          {
+            content: {
+              changes: {
+                call_id: "call",
+                service_id: "sample-mail",
+                service_name: "Sample Mail",
+                outcome: "refused",
+                reason: "held-back",
+                scope: "personal",
+                owner_user_id: owner,
+              },
+            },
+          },
+        ] as never;
+      return {
+        users: [
+          { id: "ana", name: "Ana", email: "ana@example.com", active: true },
+        ],
+      } as never;
+    });
+    const view = renderSynth(
+      <ConnectionUse
+        threadId="thread"
+        runId="run"
+        callId="call"
+        instanceId={SYNTH_ID}
+        name="Nova"
+      />,
+    );
+    await waitFor(() => expect(document.body.textContent).toBe(told));
+    expect(
+      rs
+        .mocked(api.request)
+        .mock.calls.some(([url]) => String(url).endsWith("/my-connections")),
+    ).toBe(owner === "reader");
+    view.unmount();
   }
 });

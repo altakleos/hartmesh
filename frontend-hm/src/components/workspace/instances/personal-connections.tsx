@@ -10,6 +10,7 @@ import { InstanceApiError } from "@/core/agent-instances/api";
 import {
   changePersonalGrant,
   usePersonalGrants,
+  type PersonalGrant,
   type PersonalGrantList,
 } from "@/core/agent-instances/connections";
 import type { SynthView } from "@/core/agent-instances/synths";
@@ -22,6 +23,8 @@ import {
   stateText,
 } from "@/core/connections/presentation";
 import { useAgentInstances } from "@/core/features";
+
+import { ChangeServiceChoice } from "./service-choice";
 
 type Synth = Pick<
   SynthView,
@@ -45,13 +48,16 @@ function Controls({
   instance: Synth;
   grants: ReturnType<typeof usePersonalGrants>;
 }) {
-  const { t, fmt, language } = useConnectionCopy();
+  const { t, fmt, language, locale } = useConnectionCopy();
   const { user } = useAuth();
   const feature = useAgentInstances();
   const client = useQueryClient();
   const copy = t.connections.synth;
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [choosing, setChoosing] = useState<PersonalGrant | null>(null);
+  const opener = useRef<HTMLElement | null>(null);
+  const item = useRef<HTMLElement | null>(null);
   const live = useRef<AbortController | null>(null);
   useEffect(() => () => live.current?.abort(), []);
   async function change(service: string, name: string, enable: boolean) {
@@ -125,6 +131,15 @@ function Controls({
                 (instance.sharing === "shared"
                   ? t.connections.limit.sharedSynth
                   : t.connections.limit.personal));
+            const chosen =
+              row.granted &&
+              row.choice &&
+              entryText(row.choices?.[row.choice].name, language);
+            // A saved choice that nothing can honour any more can still be taken back.
+            const unavailable =
+              row.state === "switched-off" ||
+              (row.state === "no-longer-offered" &&
+                !(row.granted && row.choice !== undefined));
             return (
               <LowRow
                 key={row.service_id}
@@ -136,9 +151,37 @@ function Controls({
                     glyph={row.glyph}
                   />
                 }
-                state={[row.account_label, stateText(t.connections, row.state)]
-                  .filter(Boolean)
-                  .join(" · ")}
+                state={
+                  <>
+                    {chosen && (
+                      <>
+                        <strong>{fillEntry(chosen, values)}</strong>
+                        {" · "}
+                      </>
+                    )}
+                    {[row.account_label, stateText(t.connections, row.state)]
+                      .filter(Boolean)
+                      .join(" · ")}
+                  </>
+                }
+                linksBelow
+                linkSubject={row.name}
+                separator={locale === "zh-CN" ? "：" : ": "}
+                links={
+                  row.granted && row.choices
+                    ? [
+                        {
+                          label: copy.choice.change,
+                          onClick: (button) => {
+                            if (live.current) return;
+                            opener.current = button;
+                            item.current = button.closest("li");
+                            setChoosing(row);
+                          },
+                        },
+                      ]
+                    : []
+                }
                 control={
                   <Switch
                     aria-label={fill(copy.switchLabel, {
@@ -147,9 +190,7 @@ function Controls({
                     })}
                     checked={row.granted}
                     disabled={
-                      row.state === "switched-off" ||
-                      row.state === "no-longer-offered" ||
-                      (!feature.connections && !row.granted)
+                      unavailable || (!feature.connections && !row.granted)
                     }
                     aria-disabled={pending}
                     onClick={(event) =>
@@ -167,6 +208,23 @@ function Controls({
             );
           })}
         </ul>
+      )}
+      {choosing?.choices && (
+        <ChangeServiceChoice
+          instance={instance}
+          row={choosing}
+          words={choosing.choices}
+          listKey={grants.key}
+          returnFocus={opener}
+          onClose={() => {
+            // Without its switch the link is gone, and the switch is what is left.
+            if (!opener.current?.isConnected)
+              opener.current =
+                item.current?.querySelector<HTMLElement>("[role=switch]") ??
+                null;
+            setChoosing(null);
+          }}
+        />
       )}
       {error && <p role="alert">{error}</p>}
       <p className="text-muted-foreground text-sm">

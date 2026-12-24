@@ -6,6 +6,9 @@ import {
 const companyActs =
   "Every synth whose owner switches it on acts as this account, also when nobody is watching.";
 
+const heldBack =
+  "Your {service} was not used for one step: it was set to “{choice}” for {name}.";
+
 export const connectionsEn = {
   synth: {
     heading: "Your connections",
@@ -25,7 +28,22 @@ export const connectionsEn = {
       "{person}'s {service} needs reconnecting, so it was not used. Only {person} can reconnect it.",
     otherAskAdministrator:
       "{person}'s {service} needs reconnecting, so it was not used. An administrator must act first.",
+    choice: {
+      question: "What may it do with your {service}?",
+      change: "Change what it may do",
+      title: "{service} for {name}",
+      counts: "It counts from your next message on.",
+      refused: {
+        "not-switched-on":
+          "{service} is switched off for {name}. Switch it on first.",
+        "no-choice": "There is nothing to choose for {service} right now.",
+      },
+      /** Where the service has no words of its own any more. */
+      limited: "Limited",
+    },
     callRefused: {
+      "held-back":
+        "{person}'s {service} was not used for one step: {name} may not do that with it.",
       "not-granted":
         "{person}'s {service} was not used: it is switched off for {name}.",
       "not-requester":
@@ -42,6 +60,7 @@ export const connectionsEn = {
         "{person}'s {service} did not give a result {name} could use. Check the service before trying again.",
     },
     ownCallRefused: {
+      "held-back": heldBack,
       "not-granted":
         "Your {service} was not used: it is switched off for {name}.",
       "not-requester":
@@ -456,8 +475,7 @@ export const connectionsEn = {
       "You allowed it, and chose “{choice}”. {vendor} will not ask you again for it.",
     declined: "You did not allow it, so nothing was done.",
     chose: "You chose “{choice}”.",
-    heldBack:
-      "Your {service} was not used for one step: it was set to “{choice}” for {name}.",
+    heldBack,
     expired:
       "{vendor}'s question expired, so nothing was done. Ask again if you still want it.",
     companyMember:
