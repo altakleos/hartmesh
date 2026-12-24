@@ -13,7 +13,6 @@ import logging
 from collections.abc import Callable
 
 from fastapi import HTTPException, Request, Response
-from sqlalchemy.exc import DBAPIError
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp
@@ -238,7 +237,6 @@ class AuthMiddleware(BaseHTTPMiddleware):
                 with storage_credential_scope(supports_storage_credentials(request)):
                     from app.gateway.agent_conversations import admit_request
                     from app.gateway.refusals import SynthUnavailable, refusal_handler, unavailable_response
-                    from app.gateway.storable_text import unstorable_handler
                     from deerflow.agent_instances.contract import Refusal
 
                     try:
@@ -249,9 +247,6 @@ class AuthMiddleware(BaseHTTPMiddleware):
                         return await refusal_handler(request, refusal)
                     except HTTPException as exc:
                         return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail})
-                    except DBAPIError as exc:
-                        # The handlers of the app see only what its routes raise.
-                        return await unstorable_handler(request, exc)
                     from app.gateway.agent_conversations import guard_response
 
                     return guard_response(request, await call_next(request))

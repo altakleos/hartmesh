@@ -515,7 +515,6 @@ async def test_refusals_change_nothing(page, casey):
         (gone, "turn-on", 404, "not_found"),
         (str(uuid4()), "turn-off", 404, "not_found"),
         ("nobody", "turn-on", 404, "not_found"),
-        ("%00", "turn-on", 404, "not_found"),
     ):
         refused = await page.act(casey, account, what)
         assert (refused.status_code, refused.json()["detail"]["code"], refused.headers["cache-control"]) == (status, code, "no-store")

@@ -491,17 +491,14 @@ async def delete_memory_fact_endpoint(fact_id: str, request: Request, agent_name
         memory_data = await run_drained_write(
             "Delete memory fact",
             manager.delete_fact,
-            (NotImplementedError, ValueError, KeyError, MemoryConflictError, MemoryCorruptionError, OSError),
+            (NotImplementedError, KeyError, MemoryConflictError, MemoryCorruptionError, OSError),
             fact_id,
             user_id=_resolve_memory_user_id(request),
             **scope_kwargs,
         )
     except NotImplementedError:
         raise _unsupported_501(manager, "delete fact") from None
-    except (KeyError, ValueError) as exc:
-        if isinstance(exc, ValueError) and exc.args and exc.args[0] == "agent_name":
-            raise _map_memory_fact_value_error(exc) from exc
-        # The store refuses an ID that no fact can have.
+    except KeyError as exc:
         raise HTTPException(status_code=404, detail=f"Memory fact '{fact_id}' not found.") from exc
     except (MemoryConflictError, MemoryCorruptionError) as exc:
         raise _map_memory_manager_error(exc) from exc

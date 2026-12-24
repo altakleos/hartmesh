@@ -56,13 +56,29 @@ def _database(kind: str, home: Path):
         admin.dispose()
 
 
+def _started():
+    from starlette.testclient import TestClient
+
+    from app.gateway.app import create_app
+
+    return TestClient(create_app(), raise_server_exceptions=False)
+
+
+@contextmanager
+def started_again(browser):
+    """The same person at the Gateway after a restart. The first one has to be left alone from now on."""
+    cookies, headers = dict(browser.cookies), {"X-CSRF-Token": browser.headers["X-CSRF-Token"]}
+    browser.__exit__(None, None, None)
+    with _started() as again:
+        again.cookies.update(cookies)
+        again.headers.update(headers)
+        yield again
+
+
 @pytest.fixture(params=["sqlite", "postgres"])
 def real_gateway(request, tmp_path, monkeypatch):
     """A signed-in browser at a started Gateway."""
-    from starlette.testclient import TestClient
-
     from app.gateway import deps
-    from app.gateway.app import create_app
     from app.gateway.auth import config as auth_config
     from deerflow.config import app_config, paths
     from deerflow.persistence import engine
@@ -107,7 +123,7 @@ database:
             monkeypatch.setattr(module, name, None)
         app_config.reset_app_config()
         try:
-            with TestClient(create_app(), raise_server_exceptions=False) as browser:
+            with _started() as browser:
                 joined = browser.post("/api/v1/auth/register", json={"email": "person@example.com", "password": PASSWORD})
                 assert joined.status_code == 201, joined.text
                 browser.headers["X-CSRF-Token"] = browser.cookies["csrf_token"]

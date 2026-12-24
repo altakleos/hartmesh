@@ -9,13 +9,18 @@ import re
 
 from fastapi import HTTPException, Request
 from fastapi.responses import JSONResponse
-from sqlalchemy.exc import DBAPIError
+from sqlalchemy.exc import DataError, DBAPIError
+from starlette.types import ASGIApp, Receive, Scope, Send
+from starlette.websockets import WebSocketClose
 
 from deerflow.utils.storable_text import without_nul
 
 _HALF_A_SURROGATE = re.compile("[\ud800-\udfff]")
 # "character not in repertoire", and the same for text within JSON.
 _CHARACTER_REFUSED = ("22021", "22P05")
+_NUL_IN_A_QUERY = re.compile(rb"%00|\x00")
+_SEARCH_WORDS = (b"query", b"search")
+_REFUSED = "The text holds a character that cannot be stored. Remove it and try again."
 
 logger = logging.getLogger(__name__)
 
@@ -68,24 +73,53 @@ def storable_text(*free_fields: str):
     return dependency
 
 
+class NamesNothing:
+    """Answers an address with a NUL in it. No such name or ID can exist, on any database.
+
+    The answer is the same for everybody and for every address, so it tells nothing.
+    What a person searches for is free text and only loses it.
+    """
+
+    def __init__(self, app: ASGIApp):
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] not in ("http", "websocket"):
+            return await self.app(scope, receive, send)
+        in_path = "\x00" in scope["path"]
+        if not in_path:
+            parts = scope.get("query_string", b"").split(b"&")
+            parts = [_NUL_IN_A_QUERY.sub(b"", part) if part.partition(b"=")[0] in _SEARCH_WORDS else part for part in parts]
+            if not any(map(_NUL_IN_A_QUERY.search, parts)):
+                scope["query_string"] = b"&".join(parts)
+                return await self.app(scope, receive, send)
+        if scope["type"] == "websocket":
+            return await WebSocketClose()(scope, receive, send)
+        answer = JSONResponse({"detail": "Not found"}, 404) if in_path else JSONResponse({"detail": _REFUSED}, 422)
+        await answer(scope, receive, send)
+
+
 def is_unstorable(exc: Exception) -> bool:
     """Whether PostgreSQL refused a text it cannot hold. A route that answers every failure itself lets this one through."""
-    return isinstance(exc, DBAPIError) and getattr(exc.orig, "sqlstate", None) in _CHARACTER_REFUSED
+    if not isinstance(exc, DBAPIError):
+        return False
+    if (state := getattr(exc.orig, "sqlstate", None)) is not None:
+        return state in _CHARACTER_REFUSED
+    # A synchronous connection refuses a NUL itself, before it sends anything.
+    values = exc.params.values() if isinstance(exc.params, dict) else exc.params or ()
+    return isinstance(exc, DataError) and any(isinstance(value, str) and "\x00" in value for value in values)
 
 
 async def unstorable_handler(request: Request, exc: DBAPIError) -> JSONResponse:
-    """The answer to a text or an ID that PostgreSQL cannot even look for, where the route had no rule for it.
+    """The answer to an ID or a text of the body that PostgreSQL cannot hold, where the route had no rule for it.
 
-    A route's own rules have run by now and keep their answers. What cannot be stored
-    does not exist: naming it in the path finds nothing, nor does looking up an ID of
-    the body. In the query, or in what is to be stored, it is a mistake of the request.
-    Every other failure goes on as it was.
+    A route's own rules have run by now and keep their answers. Looking up what cannot
+    be stored finds nothing. To store it is a mistake of the request. Every other
+    failure goes on as it was.
     """
-    if request.scope["type"] != "http" or not is_unstorable(exc):
+    if not is_unstorable(exc):
         raise exc
     logger.warning("The database was asked for a text that cannot be stored")
-    in_query = any("\x00" in text for text in request.query_params.values())
-    looked_up = (exc.statement or "").lstrip().upper().startswith("SELECT")
-    if "\x00" in request.scope["path"] or (looked_up and not in_query):
+    if (exc.statement or "").lstrip().upper().startswith("SELECT"):
         return JSONResponse(status_code=404, content={"detail": "Not found"})
-    return JSONResponse(status_code=422, content={"detail": "The text holds a character that cannot be stored. Remove it and try again."})
+    return JSONResponse(status_code=422, content={"detail": _REFUSED})

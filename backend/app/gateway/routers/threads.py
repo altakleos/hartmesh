@@ -1679,7 +1679,7 @@ async def _materialize_branch_rows(
     )
 
 
-@router.post("/search", response_model=list[ThreadResponse])
+@router.post("/search", response_model=list[ThreadResponse], dependencies=[Depends(storable_text("query"))])
 @require_permission("threads", "read")
 async def search_threads(body: ThreadSearchRequest, request: Request) -> list[ThreadResponse]:
     """Search and list threads.

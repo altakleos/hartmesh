@@ -2,8 +2,8 @@
 
 `Depends(storable_text("title", ...))` names free-text fields to drop NUL from, never
 IDs; half a surrogate is 422 anywhere. Read older rows via `without_nul`.
-Any other NUL that PostgreSQL refuses is 404 in a path, 422 in a query; a route's broad
-`except` re-raises when `is_unstorable(exc)`.
+`NamesNothing` answers a NUL in any address before a route. Elsewhere in a body
+`unstorable_handler` does; a route's broad `except` re-raises when `is_unstorable(exc)`.
 
 Scan admitted directories. Virtual groups need a visible file. Report truncation.
 Shared loads proof and attribution under its read lock. A selected personal
