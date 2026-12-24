@@ -104,19 +104,27 @@ async def _stands(session, thread_id) -> bool:
     return thread_id is not None and await session.get(ThreadMetaRow, thread_id) is not None
 
 
+def _in_library(needs, given) -> dict:
+    """What was given without the files attached to a message, which go with their conversation."""
+    files = [need for need in needs if "file" in need]
+    return {number: name for number, name in (given or {}).items() if files[int(number)]["for"] != "message"}
+
+
 async def for_owner(session, instance_id, person_id, offered: Collection[str]) -> dict | None:
     """Without the services that are not offered now; their needs stay in the row.
 
-    ``given`` counts the files the job asks for, from 0, in the order of ``needs``.
+    ``given`` counts the files the job asks for, from 0, in the order of ``needs``. With no
+    conversation it lists only those in the library.
     """
     row = await _owned(session, instance_id, person_id)
     if row is None:
         return None
+    conversation = row.first_thread_id if await _stands(session, row.first_thread_id) else None
     return {
         "needs": [need for need in row.needs if need.get("service") is None or need["service"] in offered],
         "first": row.first,
-        "conversation": row.first_thread_id if await _stands(session, row.first_thread_id) else None,
-        "given": row.given or {},
+        "conversation": conversation,
+        "given": _in_library(row.needs, row.given) if conversation is None else row.given or {},
         "hidden": row.hidden_at is not None,
     }
 
@@ -143,8 +151,7 @@ async def claim_conversation(session, instance_id, person_id, thread_id) -> str:
         raise AgentDenied("Conversation is unavailable")
     if not await _stands(session, row.first_thread_id):
         if row.first_thread_id is not None:
-            files = [need for need in row.needs if "file" in need]
-            row.given = {number: name for number, name in (row.given or {}).items() if files[int(number)]["for"] != "message"}
+            row.given = _in_library(row.needs, row.given)
         row.first_thread_id = thread_id
     return row.first_thread_id
 

@@ -86,8 +86,9 @@ async def test_after_the_first_conversation_is_deleted_the_next_one_takes_its_pl
         app = app_for(agents, authority, threads, monkeypatch, actor=ALICE)
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test", cookies={"access_token": "fixture"}) as deleting:
             assert (await deleting.delete(f"/api/threads/{first}")).status_code == 200
+        # Nobody has the message's file while no conversation does.
         shown = await card(client, synth.id)
-        assert (shown["conversation"], shown["given"]) == (None, {"0": "seeds.csv", "1": "plan.pdf"})
+        assert (shown["conversation"], shown["given"]) == (None, {"1": "plan.pdf"})
         assert (await client.put(where, json={"thread_id": first})).status_code == 404
         second = await talk(authority, synth.id)
         assert (await client.put(where, json={"thread_id": second})).json() == {"conversation": second}
@@ -97,8 +98,9 @@ async def test_after_the_first_conversation_is_deleted_the_next_one_takes_its_pl
 
 
 async def test_a_file_is_noted_and_taken_back(listed, instances):
-    agents, _authority, _sf, synth = await a_synth(instances)
+    agents, authority, _sf, synth = await a_synth(instances)
     async with browser(agents) as client:
+        await client.put(f"{PATH}/{synth.id}/job/conversation", json={"thread_id": await talk(authority, synth.id)})
         where = f"{PATH}/{synth.id}/job/files/0"
         assert (await client.put(where, json={"name": "plan.pdf"})).status_code == 204
         assert (await card(client, synth.id))["given"] == {"0": "plan.pdf"}
