@@ -32,6 +32,7 @@ import {
 } from "@/core/auth/remember-login";
 import { clearChatCodes } from "@/core/channels/code-store";
 import { useI18n } from "@/core/i18n/hooks";
+import { forgetKeptDrafts } from "@/core/threads/kept-draft";
 
 type Question = (signal: AbortSignal) => Promise<Outcome>;
 
@@ -207,6 +208,7 @@ export function StartPage({ signedIn }: { signedIn: string | null }) {
           <p>{copy.otherHint}</p>
           {primary(t.workspace.logout, () => {
             clearChatCodes();
+            void forgetKeptDrafts();
             void ask(async (signal) => ({
               look: (await signOut(signal))
                 ? await look(currentKey(), signal)

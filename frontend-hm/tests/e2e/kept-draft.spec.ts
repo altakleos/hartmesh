@@ -12,6 +12,15 @@ const threadId = "00000000-0000-0000-0000-000000000210";
 const path = "/workspace/chats/" + threadId;
 const VENDOR = "https://signin.example.test/authorize";
 
+const personal = {
+  path: "Estimate.pdf",
+  name: "Estimate.pdf",
+  size: 3584,
+  modified: 1730000000,
+  virtual_path: "/mnt/user-data/files/Estimate.pdf",
+  url: "/api/files/Estimate.pdf",
+};
+
 async function arrange(page: Page, { synthStart = true } = {}) {
   mockLangGraphAPI(page, {
     threads: [
@@ -61,6 +70,33 @@ async function arrange(page: Page, { synthStart = true } = {}) {
           synths: { allowed: 8, in_use: 0, per_user: 3, mine: 0 },
         },
         ...(synthStart ? { synth_start: true } : {}),
+        storage_spaces: {
+          enabled: false,
+          state: "off",
+          reason: null,
+          own: "ready",
+          user_spaces: false,
+        },
+        file_browser: {
+          versions: [1],
+          storage_mode: "ordinary",
+          operations: { personal: ["select"], shared: [], agent: [] },
+        },
+      },
+    }),
+  );
+  await page.route("**/api/files", (route) =>
+    route.fulfill({
+      json: { files: [personal], count: 1, truncated: false },
+    }),
+  );
+  await page.route("**/api/threads/*/uploads/from-conversation", (route) =>
+    route.fulfill({
+      json: {
+        filename: "Estimate.pdf",
+        virtual_path: "/mnt/user-data/uploads/Estimate.pdf",
+        sha256: "b".repeat(64),
+        size: 3584,
       },
     }),
   );
@@ -91,7 +127,14 @@ const box = (page: Page) => page.locator("textarea[name='message']");
 const attached = (page: Page, name: string) =>
   page.getByTitle(name, { exact: true });
 
-async function leave(page: Page) {
+const connect = (page: Page) =>
+  savedOffer(page, "Sample Mail")
+    .getByRole("button", { name: "Connect", exact: true })
+    .click();
+const away = (page: Page) =>
+  expect(page.getByText("Sign in there")).toBeVisible();
+
+async function fill(page: Page) {
   await page.goto(path);
   await expect(savedOffer(page, "Sample Mail")).toBeVisible();
   await box(page).fill("Here is the list, please go through it.");
@@ -111,10 +154,35 @@ async function leave(page: Page) {
       },
     ]);
   await expect(attached(page, "open-invoices.csv")).toBeVisible();
-  await savedOffer(page, "Sample Mail")
-    .getByRole("button", { name: "Connect", exact: true })
-    .click();
-  await expect(page.getByText("Sign in there")).toBeVisible();
+}
+
+async function leave(page: Page) {
+  await fill(page);
+  await connect(page);
+  await away(page);
+}
+
+/** What the database holds, read on a page that has no message box. */
+async function records(page: Page) {
+  return page.evaluate(
+    () =>
+      new Promise<number>((resolve, reject) => {
+        const open = indexedDB.open("deerflow:kept-draft");
+        open.onupgradeneeded = () =>
+          open.result.createObjectStore("drafts", { keyPath: "id" });
+        open.onerror = () => reject(new Error("not opened"));
+        open.onsuccess = () => {
+          const all = open.result
+            .transaction("drafts")
+            .objectStore("drafts")
+            .count();
+          all.onsuccess = () => {
+            open.result.close();
+            resolve(all.result);
+          };
+        };
+      }),
+  );
 }
 
 async function expectAllThere(page: Page) {
@@ -233,4 +301,185 @@ test("while the gate is closed nothing is kept", async ({ page }) => {
   await expect(savedOffer(page, "Sample Mail")).toBeVisible();
   await page.waitForTimeout(500);
   await expect(attached(page, "open-invoices.csv")).toHaveCount(0);
+});
+
+for (const synthStart of [true, false]) {
+  test(`what has run out is gone at the next start of any page, gate ${synthStart ? "open" : "closed again"}`, async ({
+    page,
+  }) => {
+    await arrange(page);
+    await page.clock.install();
+    await leave(page);
+    await page.clock.fastForward("16:00");
+    await arrange(page, { synthStart });
+    // A page without a message box.
+    await page.goto("/workspace/files");
+    await expect.poll(() => records(page)).toBe(0);
+  });
+}
+
+test("what has not run out stays for a page that loads without a session", async ({
+  page,
+}) => {
+  await arrange(page);
+  await leave(page);
+  await page.goto("/workspace/files");
+  await page.waitForTimeout(500);
+  expect(await records(page)).toBe(1);
+});
+
+test("losing the session drops what was kept", async ({ page }) => {
+  await arrange(page);
+  await page.clock.install();
+  await leave(page);
+  await page.goto("/workspace/chats/new");
+  await expect(box(page)).toBeEditable();
+  await page.route("**/api/v1/auth/me", (route) =>
+    route.fulfill({ status: 401, json: {} }),
+  );
+  // With sign-in off the sign-in page leads straight back, so it is the
+  // database that says what happened.
+  await expect
+    .poll(async () => {
+      await page.clock.fastForward("02:00");
+      await page.evaluate(() =>
+        document.dispatchEvent(new Event("visibilitychange")),
+      );
+      return records(page).catch(() => -1);
+    })
+    .toBe(0);
+});
+
+test("each of two tabs that sign in at once gets its own back", async ({
+  page,
+  context,
+}) => {
+  await arrange(page);
+  await fill(page);
+  const second = await context.newPage();
+  await arrange(second);
+  await second.goto(path);
+  await second
+    .locator("input[type='file']")
+    .first()
+    .setInputFiles({
+      name: "other.txt",
+      mimeType: "text/plain",
+      buffer: Buffer.from("Second tab."),
+    });
+  await expect(attached(second, "other.txt")).toBeVisible();
+  await connect(page);
+  await away(page);
+  await connect(second);
+  await away(second);
+  await page.goto(path + "?connection_return=1");
+  await expectAllThere(page);
+  await expect(attached(page, "other.txt")).toHaveCount(0);
+  await second.goto(path + "?connection_return=1");
+  await expect(attached(second, "other.txt")).toBeVisible();
+  await expect(attached(second, "open-invoices.csv")).toHaveCount(0);
+});
+
+test("a second tab gets a copy and takes nothing away", async ({
+  page,
+  context,
+}) => {
+  await arrange(page);
+  await leave(page);
+  const second = await context.newPage();
+  await arrange(second);
+  await second.goto(path);
+  await expectAllThere(second);
+  await page.goto(path + "?connection_return=1");
+  await expectAllThere(page);
+});
+
+const SENTENCE = "Your attached files can't be kept while you are away.";
+
+/** A browser that is full, or forbids it. */
+function full() {
+  IDBObjectStore.prototype.put = () => {
+    throw new DOMException("full", "QuotaExceededError");
+  };
+}
+
+/** A database that never answers. */
+function silent() {
+  // eslint-disable-next-line @typescript-eslint/unbound-method
+  const open = IDBFactory.prototype.open;
+  IDBFactory.prototype.open = function (name: string, version?: number) {
+    return name === "deerflow:kept-draft"
+      ? ({} as IDBOpenDBRequest)
+      : open.call(this, name, version);
+  };
+}
+
+for (const [how, broken] of [
+  ["a full or forbidding browser", full],
+  ["a database that does not answer", silent],
+] as const) {
+  test(`${how} is said before leaving, and leaving is the person's choice @phone`, async ({
+    page,
+  }) => {
+    await page.addInitScript(broken);
+    await arrange(page);
+    await fill(page);
+    await connect(page);
+    const question = page.getByRole("dialog", { name: SENTENCE });
+    await expect(question).toBeVisible({ timeout: 10_000 });
+    await expect(question).toContainText("Attach them again afterwards.");
+    await question.getByRole("button", { name: "Cancel" }).click();
+    await expect(question).toHaveCount(0);
+    await page.waitForTimeout(500);
+    await expect(attached(page, "open-invoices.csv")).toBeVisible();
+    expect(new URL(page.url()).pathname).toBe(path);
+    await connect(page);
+    await page
+      .getByRole("dialog", { name: SENTENCE })
+      .getByRole("button", { name: "Continue" })
+      .click({ timeout: 10_000 });
+    await away(page);
+  });
+}
+
+test("one file that can't be read is said, and the other is kept", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    // eslint-disable-next-line @typescript-eslint/unbound-method
+    const read = File.prototype.arrayBuffer;
+    File.prototype.arrayBuffer = function () {
+      return this.name === "notes.txt"
+        ? Promise.reject(new DOMException("gone", "NotReadableError"))
+        : read.call(this);
+    };
+  });
+  await arrange(page);
+  await fill(page);
+  await connect(page);
+  await page
+    .getByRole("dialog", { name: SENTENCE })
+    .getByRole("button", { name: "Continue" })
+    .click();
+  await away(page);
+  await page.goto(path + "?connection_return=1");
+  await expect(attached(page, "open-invoices.csv")).toBeVisible();
+  await expect(attached(page, "notes.txt")).toHaveCount(0);
+});
+
+test('a file picked from "Files" is still attached afterwards', async ({
+  page,
+}) => {
+  await arrange(page);
+  await page.goto(path);
+  await expect(savedOffer(page, "Sample Mail")).toBeVisible();
+  await page.getByTestId("add-attachments-button").click();
+  await page.getByRole("button", { name: "From My files" }).click();
+  await page.getByRole("button", { name: "Estimate.pdf" }).click();
+  const chip = page.getByRole("button", { name: "Remove Estimate.pdf" });
+  await expect(chip).toBeVisible();
+  await connect(page);
+  await away(page);
+  await page.goto(path + "?connection_return=1");
+  await expect(chip).toBeVisible();
 });

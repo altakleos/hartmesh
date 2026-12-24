@@ -14,7 +14,7 @@ import React, {
 } from "react";
 
 import { clearChatCodes } from "@/core/channels/code-store";
-import { forgetKeptDrafts } from "@/core/threads/kept-draft";
+import { forgetKeptDrafts, sweepKeptDrafts } from "@/core/threads/kept-draft";
 
 import { observeGatewayFailures } from "../api/gateway-reachability";
 import { isStaticWebsiteOnly } from "../static-mode";
@@ -74,6 +74,12 @@ export function AuthProvider({
   monitorConnection = false,
 }: AuthProviderProps) {
   const [user, setUser] = useState<User | null>(initialUser);
+  const signedIn = React.useRef(initialUser !== null);
+  React.useEffect(() => {
+    signedIn.current = user !== null;
+    // Another account at this browser: what the last one left is not theirs.
+    if (user) void sweepKeptDrafts(user.id);
+  }, [user]);
   const [isLoading, setIsLoading] = useState(false);
   const [isLoggingOut, setIsLoggingOut] = useState(false);
   const [connectionStatus, setConnectionStatus] =
@@ -149,6 +155,9 @@ export function AuthProvider({
       unauthorizedChecks.current = 0;
       if (next === null) {
         clearChatCodes();
+        // Only where there was somebody to lose: a page that loads without a
+        // session keeps what a sign-in at a service left.
+        if (signedIn.current) void forgetKeptDrafts();
         updateConnection("online");
       }
       setUser(next);
@@ -285,7 +294,6 @@ export function AuthProvider({
     // this account's data again with the still-valid cookie.
     setIsLoggingOut(true);
     applyUser(null);
-    void forgetKeptDrafts();
 
     let logoutFailed = false;
     try {

@@ -3,28 +3,46 @@
  * away signing in at a service. The session's storage keeps the text of a
  * draft, but no files, and nothing at all once the tab is closed.
  *
- * A kept draft is handed back once, to the person who left it, and is dropped
- * when the sign-in can no longer come back.
+ * One record for each time a tab leaves. The tab that left takes its own back.
+ * A tab that did not leave for this box, such as one opened after the first was
+ * closed, gets a copy and takes nothing away.
+ *
+ * A record goes when it is taken, when what it holds is sent, when the sign-in
+ * can no longer come back, and on every way out of the account. One way keeps
+ * it: a page that loads and finds no session, as after a sign-in at a service
+ * that outlasted the session. The same account then finds it within the time,
+ * and any other account that signs in drops it.
  */
+
+import type { FileInMessage } from "@/core/messages/utils";
+import type { SavedAttachment } from "@/core/threads/conversation-file-import";
 
 const DATABASE = "deerflow:kept-draft";
 const STORE = "drafts";
+/** In the session's storage: the record a tab left, and those it was copied. */
+const MARK = "deerflow:kept-draft:";
 
 /** As long as the server accepts the return of a sign-in. */
 const KEPT_FOR_MS = 15 * 60 * 1000;
+/** A database that does not answer must not hold the sign-in back for good. */
+const WAIT_MS = 5000;
 
 export type Draft = {
   text: string;
   skillName: string | null;
   files: File[];
+  /** Chosen from "Files": saved already, so only named here. */
+  chips: { file: SavedAttachment; sourceTitle: string }[];
+  /** The synth whose conversation holds ``saved``; null outside one. */
+  agent: string | null;
+  saved: FileInMessage[];
 };
 
-type KeptRecord = {
-  key: string;
+type KeptRecord = Omit<Draft, "files"> & {
+  id: string;
+  box: string;
   owner: string;
   until: number;
-  text: string;
-  skillName: string | null;
   files: {
     name: string;
     type: string;
@@ -37,7 +55,7 @@ function open() {
   return new Promise<IDBDatabase>((resolve, reject) => {
     const request = window.indexedDB.open(DATABASE, 1);
     request.onupgradeneeded = () =>
-      request.result.createObjectStore(STORE, { keyPath: "key" });
+      request.result.createObjectStore(STORE, { keyPath: "id" });
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(request.error ?? new Error("Not opened"));
     request.onblocked = () => reject(new Error("Not opened"));
@@ -60,62 +78,146 @@ async function change<T>(work: (store: IDBObjectStore) => () => T) {
   }
 }
 
-/** False where the browser can't keep it: full, or a private window. */
-export async function keepDraft(owner: string, key: string, draft: Draft) {
+/** Drops the records ``goes`` names; where nothing can be read, nothing is kept. */
+async function dropWhere(goes: (record: KeptRecord) => boolean) {
   try {
-    if (!draft.text && !draft.skillName && !draft.files.length) {
-      await forgetKeptDraft(key);
-      return true;
-    }
-    // Read first: a transaction closes itself while anything else is awaited.
-    const files = await Promise.all(
-      draft.files.map(async (file) => ({
-        name: file.name,
-        type: file.type,
-        lastModified: file.lastModified,
-        bytes: await file.arrayBuffer(),
-      })),
-    );
-    const record: KeptRecord = {
-      key,
-      owner,
-      until: Date.now() + KEPT_FOR_MS,
-      text: draft.text,
-      skillName: draft.skillName,
-      files,
-    };
     await change((store) => {
-      store.put(record);
+      const request = store.getAll();
+      request.onsuccess = () => {
+        for (const record of request.result as KeptRecord[])
+          if (goes(record)) store.delete(record.id);
+      };
       return () => undefined;
     });
-    return true;
   } catch {
-    return false;
+    // Nothing can have been kept where the database can't be used.
   }
 }
 
-/** The draft of this box, once. Drops what has run out or is another person's. */
+type Marks = { left?: string; copied: string[] };
+
+function marks(box: string): Marks {
+  try {
+    const kept = JSON.parse(
+      window.sessionStorage.getItem(MARK + box) ?? "",
+    ) as Partial<Marks>;
+    return {
+      left: typeof kept.left === "string" ? kept.left : undefined,
+      copied: Array.isArray(kept.copied) ? kept.copied : [],
+    };
+  } catch {
+    return { copied: [] };
+  }
+}
+
+function mark(box: string, value: Marks) {
+  try {
+    window.sessionStorage.setItem(MARK + box, JSON.stringify(value));
+  } catch {
+    // The tab then gets a copy like any other.
+  }
+}
+
+async function put(owner: string, box: string, draft: Draft) {
+  const { files: chosen, ...rest } = draft;
+  // Read first: a transaction closes itself while anything else is awaited.
+  const read = await Promise.allSettled(
+    chosen.map(async (file) => ({
+      name: file.name,
+      type: file.type,
+      lastModified: file.lastModified,
+      bytes: await file.arrayBuffer(),
+    })),
+  );
+  const files = read.flatMap((one) =>
+    one.status === "fulfilled" ? [one.value] : [],
+  );
+  const id = crypto.randomUUID();
+  const record: KeptRecord = {
+    ...rest,
+    id,
+    box,
+    owner,
+    until: Date.now() + KEPT_FOR_MS,
+    files,
+  };
+  const before = marks(box);
+  await change((store) => {
+    if (before.left) store.delete(before.left);
+    store.put(record);
+    return () => undefined;
+  });
+  mark(box, { ...before, left: id });
+  return files.length === chosen.length;
+}
+
+/**
+ * False where the browser can't keep all of it: full, a private window, a file
+ * it can't read, or a database that does not answer in time.
+ */
+export async function keepDraft(owner: string, box: string, draft: Draft) {
+  if (
+    !draft.text &&
+    !draft.skillName &&
+    !draft.files.length &&
+    !draft.chips.length &&
+    !draft.saved.length
+  ) {
+    await forgetKeptDraft(box);
+    return true;
+  }
+  let timer: number | undefined;
+  try {
+    return await Promise.race([
+      put(owner, box, draft),
+      new Promise<boolean>((resolve) => {
+        timer = window.setTimeout(() => resolve(false), WAIT_MS);
+      }),
+    ]);
+  } catch {
+    return false;
+  } finally {
+    window.clearTimeout(timer);
+  }
+}
+
+/** The draft of this box for this tab, once. Left alone while not ``usable``. */
 export async function takeKeptDraft(
   owner: string,
-  key: string,
+  box: string,
+  usable: (agent: string | null) => boolean,
 ): Promise<Draft | null> {
+  const { left, copied } = marks(box);
   try {
     const found = await change((store) => {
-      let mine: KeptRecord | undefined;
+      let taken: KeptRecord | undefined;
       const request = store.getAll();
       request.onsuccess = () => {
+        const here: KeptRecord[] = [];
         for (const record of request.result as KeptRecord[]) {
-          const stale = record.owner !== owner || record.until <= Date.now();
-          if (!stale && record.key === key) mine = record;
-          if (stale || record.key === key) store.delete(record.key);
+          if (record.owner !== owner || record.until <= Date.now())
+            store.delete(record.id);
+          else if (record.box === box) here.push(record);
         }
+        const one = left
+          ? here.find((record) => record.id === left)
+          : here
+              .filter((record) => !copied.includes(record.id))
+              .sort((a, b) => b.until - a.until)[0];
+        if (!one || !usable(one.agent)) return;
+        taken = one;
+        if (left) store.delete(one.id);
       };
-      return () => mine;
+      return () => taken;
     });
     if (!found) return null;
+    mark(box, left ? { copied } : { copied: [...copied, found.id] });
     return {
       text: found.text,
       skillName: found.skillName,
+      chips: found.chips,
+      agent: found.agent,
+      saved: found.saved,
       files: found.files.map(
         ({ name, type, lastModified, bytes }) =>
           new File([bytes], name, { type, lastModified }),
@@ -126,33 +228,37 @@ export async function takeKeptDraft(
   }
 }
 
-async function drop(work: (store: IDBObjectStore) => void) {
-  try {
-    await change((store) => {
-      work(store);
-      return () => undefined;
-    });
-  } catch {
-    // Nothing can have been kept where the database can't be used.
-  }
+/** What this tab left or was copied for this box has been sent. */
+export async function forgetKeptDraft(box: string) {
+  const { left, copied } = marks(box);
+  if (!left && !copied.length) return;
+  mark(box, { copied: [] });
+  await dropWhere((record) => record.id === left || copied.includes(record.id));
 }
 
-export function forgetKeptDraft(key: string) {
-  return drop((store) => store.delete(key));
-}
-
+/** A way out of the account. */
 export function forgetKeptDrafts() {
-  return drop((store) => store.clear());
+  return dropWhere(() => true);
 }
 
-const keepers = new Set<() => Promise<unknown>>();
+/** What has run out, and, where the account is known, what is another's. */
+export function sweepKeptDrafts(owner?: string) {
+  return dropWhere(
+    (record) =>
+      record.until <= Date.now() || (!!owner && record.owner !== owner),
+  );
+}
+
+const keepers = new Set<() => Promise<boolean>>();
 
 /** ``keep`` runs before the page is left for a sign-in. Returns its removal. */
-export function beforeLeaving(keep: () => Promise<unknown>) {
+export function beforeLeaving(keep: () => Promise<boolean>) {
   keepers.add(keep);
   return () => void keepers.delete(keep);
 }
 
+/** False where the person, told that something can't be kept, stays. */
 export async function leaving() {
-  await Promise.allSettled([...keepers].map((keep) => keep()));
+  const answers = await Promise.all([...keepers].map((keep) => keep()));
+  return answers.every(Boolean);
 }

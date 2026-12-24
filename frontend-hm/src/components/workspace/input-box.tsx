@@ -189,6 +189,7 @@ import {
   readGoalResponseError,
   type SlashSuggestion,
 } from "./input-box-helpers";
+import { useSynthStartCopy } from "./instances/use-synth-start-copy";
 import { useThread } from "./messages/context";
 import { useMaybeSidecar } from "./sidecar/context";
 import { ReferenceAttachmentSummary } from "./sidecar/reference-attachments";
@@ -376,6 +377,9 @@ export function InputBox({
     restoredBytes?: number;
     pendingPartIds: readonly string[];
     restoreFiles: (files: FileInMessage[]) => void;
+    /** What the conversation holds already, and what it does not yet. */
+    saved?: FileInMessage[];
+    unsavedPartIds?: readonly string[];
   };
   allowStop?: boolean;
   stopDisabled?: boolean;
@@ -1257,23 +1261,34 @@ export function InputBox({
     textInput.value,
   ]);
 
-  useKeptDraft({
+  const kept = useKeptDraft({
     owner: user?.id,
     draftKey,
+    agent: agentFiles?.id ?? null,
     ready: !earlyComposer && hydratedDraftKey === draftKey,
     current: () => ({
       text: textInput.value,
       skillName:
         selectedSlashSkill?.kind === "skill" ? selectedSlashSkill.name : null,
-      files: attachmentParts.flatMap(({ file }) => file ?? []),
+      // What a synth's conversation holds is named, not sent up a second time.
+      files: attachmentParts.flatMap(({ id, file }) =>
+        file && (agentFiles?.unsavedPartIds?.includes(id) ?? true)
+          ? [file]
+          : [],
+      ),
+      chips: localImports.chips,
+      agent: agentFiles?.id ?? null,
+      saved: agentFiles?.saved ?? [],
     }),
-    restore: (kept) => {
-      attachments.add(kept.files);
+    restore: (draft) => {
+      attachments.add(draft.files);
+      for (const chip of draft.chips) imports.add(chip.file, chip.sourceTitle);
+      if (draft.saved.length) agentFiles?.restoreFiles(draft.saved);
       // The session's storage has the text unless the tab was closed.
       if (textInput.value || selectedSlashSkill) return;
-      const draft = resolveComposerDraft(kept, enabledSkillNames);
-      const skill = skills.find((item) => item.name === draft.skillName);
-      setTextInput(draft.text);
+      const resolved = resolveComposerDraft(draft, enabledSkillNames);
+      const skill = skills.find((item) => item.name === resolved.skillName);
+      setTextInput(resolved.text);
       if (skill)
         setSelectedSlashSkill({
           name: skill.name,
@@ -1282,6 +1297,7 @@ export function InputBox({
         });
     },
   });
+  const keptCopy = useSynthStartCopy().notKept;
 
   useEffect(() => {
     const goalRequestState = goalRequestStateRef.current;
@@ -3100,6 +3116,20 @@ export function InputBox({
       ) : (
         header
       )}
+      <Dialog open={kept.ask} onOpenChange={() => kept.answer(false)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>{keptCopy.title}</DialogTitle>
+            <DialogDescription>{keptCopy.again}</DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => kept.answer(false)}>
+              {t.common.cancel}
+            </Button>
+            <Button onClick={() => kept.answer(true)}>{keptCopy.go}</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
       {manageModels && !earlyComposer && <ModelNoticeLine />}
       <ComposerStatus
         failure={sendFailure}

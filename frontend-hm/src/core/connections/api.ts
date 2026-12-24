@@ -60,8 +60,7 @@ export async function signIn(
   );
   const target = signInTarget(authorize_url);
   if (signal.aborted) return;
-  await leaving();
-  if (!signal.aborted) navigate(target);
+  if ((await leaving()) && !signal.aborted) navigate(target);
 }
 export function checkConnection(id: string, scope: Scope, signal: AbortSignal) {
   return request<{

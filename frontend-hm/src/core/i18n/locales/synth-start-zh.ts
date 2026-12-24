@@ -46,4 +46,10 @@ export const synthStartZh: SynthStartCopy = {
     named: (name) => `${name}（共享）`,
     onlyPrivate: "只能复制私有 Synth。",
   },
+  /** Before leaving for a sign-in, where the browser can't keep the files. */
+  notKept: {
+    title: "你离开期间无法保留附加的文件。",
+    again: "请在返回后重新附加。",
+    go: "继续",
+  },
 };

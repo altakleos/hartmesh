@@ -1026,6 +1026,9 @@ export default function ChatPage() {
                                       pendingPartIds:
                                         attachedFiles.pendingPartIds,
                                       restoreFiles: attachedFiles.restoreFiles,
+                                      saved: attachedFiles.saved,
+                                      unsavedPartIds:
+                                        attachedFiles.unsavedPartIds,
                                       content: (
                                         <ConversationAttachmentChips
                                           reader={reader}
