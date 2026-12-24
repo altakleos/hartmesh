@@ -294,6 +294,63 @@ describe("the page of a synth's task", () => {
     );
   });
 
+  /** From now on nothing can be read any more, only sent. */
+  function unread() {
+    const answer = nav.fetch.getMockImplementation()!;
+    nav.fetch.mockImplementation(async (url: string, init?: RequestInit) => {
+      if (!init?.method || init.method === "GET") throw new Error("offline");
+      return (await answer(url, init)) as Response;
+    });
+  }
+  const turned = () =>
+    screen.getAllByRole("switch")[0]!.getAttribute("aria-checked");
+
+  test("it is somebody's alone only once the server has stored that", async () => {
+    given({ open_to_everyone: true, mine: "giver" });
+    const heading = await open();
+    let stored!: (answer: Response) => void;
+    server.answers = [new Promise((resolve) => (stored = resolve))];
+    unread();
+    fireEvent.click(screen.getByRole("switch"));
+    await waitFor(() => expect(acted()).toHaveLength(1));
+    expect(heading.parentElement!.textContent).toContain("Open to everyone");
+    expect(turned()).toBe("true");
+    expect(screen.queryByText(/^Only you/)).toBeNull();
+    await act(async () => stored(json({})));
+    await waitFor(() => expect(turned()).toBe("false"));
+  });
+
+  test.each([
+    ["stored", () => json({})],
+    ["with its answer lost", () => new Error("offline")],
+  ])(
+    "opened, %s, and not read again, nothing says that only the giver has it",
+    async (_name, answer) => {
+      given({ open_to_everyone: false, mine: "giver" });
+      const heading = await open();
+      server.answers = [answer()];
+      unread();
+      fireEvent.click(screen.getByRole("switch"));
+      fireEvent.click(screen.getByRole("button", { name: "Open to everyone" }));
+      await waitFor(() => expect(acted()).toHaveLength(1));
+      await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+      expect(turned()).toBe("true");
+      expect(heading.parentElement!.textContent).toContain("Open to everyone");
+      expect(document.body.textContent).not.toContain("Only you");
+    },
+  );
+
+  test("read before and not any more, it is not said to be the giver's alone", async () => {
+    given({ open_to_everyone: false, mine: "giver" });
+    const heading = await open();
+    unread();
+    await news();
+    await waitFor(() =>
+      expect(heading.parentElement!.textContent).not.toContain("Only you"),
+    );
+    expect(screen.queryByText(/^Only you/)).toBeNull();
+  });
+
   test("a colleague reads the same without anything to press", async () => {
     given({}, { owner: "casey" });
     await open();

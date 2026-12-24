@@ -32,17 +32,23 @@ afterEach(() => {
   rs.clearAllMocks();
 });
 
-async function edit(basis: Basis, locale: "en-US" | "zh-CN" = "en-US") {
+async function edit(
+  basis: Basis,
+  locale: "en-US" | "zh-CN" = "en-US",
+  cancel: () => void = rs.fn(),
+) {
   const given = rs.fn();
   const showCurrent = rs.fn();
   const showAll = rs.fn();
+  if (basis.kind === "timed") server.timed ??= basis.task;
+  if (basis.kind === "work") server.work ??= basis.record;
   await act(
     async () =>
       void renderSynth(
         <TaskForm
           editing={basis}
           synth={basis.kind === "own" ? undefined : nova}
-          cancel={rs.fn()}
+          cancel={cancel}
           backRef={createRef()}
           onGiven={given}
           showCurrent={showCurrent}
@@ -228,6 +234,119 @@ test("words that were saved are not sent again when only opening it failed", asy
   press("Save");
   await waitFor(() => expect(given).toHaveBeenCalledTimes(1));
   expect(paths()).toEqual(["/api/synth-tasks/count", SWITCH, SWITCH]);
+});
+
+const UNOPENED = "Your changes are saved. It isn't open to everyone yet.";
+/** The words are taken, and the switch behind them is not. */
+async function savedNotOpened(locale?: "en-US" | "zh-CN") {
+  const cancel = rs.fn();
+  const stored = synthTaskDetail({
+    objective: "Count the boxes.",
+    revision: 5,
+    open_to_everyone: false,
+    mine: "giver",
+  });
+  server.answers = [json(stored), json({ detail: "x" }, 409)];
+  const { given } = await edit(own(false), locale, cancel);
+  type(document.querySelector("textarea")!, "Count the boxes.");
+  fireEvent.click(control());
+  press(locale === "zh-CN" ? "对所有人开放" : "Open to everyone");
+  server.timed = stored;
+  press(locale === "zh-CN" ? "保存" : "Save");
+  const alert = await screen.findByRole("alert");
+  return { given, cancel, alert };
+}
+
+test("words saved without the opening are told as saved, and leaving asks nothing", async () => {
+  const { cancel, alert } = await savedNotOpened();
+  expect(alert.textContent).toBe(UNOPENED);
+  await waitFor(() =>
+    expect(screen.getByRole("button", { name: "Save" })).toBeTruthy(),
+  );
+  press("Cancel");
+  await waitFor(() => expect(cancel).toHaveBeenCalledTimes(1));
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+test("the same in Chinese", async () => {
+  const { alert } = await savedNotOpened("zh-CN");
+  expect(alert.textContent).toBe("你的更改已保存，但尚未对所有人开放。");
+});
+
+test("after that, the words of before can be put back", async () => {
+  const { given } = await savedNotOpened();
+  type(words(), synthTaskDetail().objective);
+  press("Save");
+  await waitFor(() => expect(given).toHaveBeenCalledTimes(1));
+  expect(server.sent[2]).toMatchObject({
+    path: "/api/synth-tasks/count",
+    body: { objective: synthTaskDetail().objective, revision: 5 },
+  });
+  expect(paths()[3]).toBe(SWITCH);
+});
+
+test("closed, refused and turned on again, it is opened again", async () => {
+  server.answers = [
+    json({}),
+    json({ detail: "x", reason: "task-changed" }, 409),
+  ];
+  const { given } = await edit(own(true));
+  type(words(), "Count the boxes.");
+  fireEvent.click(control());
+  press("Save");
+  await screen.findByText(/^This task changed while/);
+  server.timed = synthTaskDetail({ open_to_everyone: false, mine: "giver" });
+  fireEvent.click(control());
+  // It is closed by now, so this asks.
+  press("Open to everyone");
+  press("Save");
+  await waitFor(() => expect(given).toHaveBeenCalledTimes(1));
+  expect(server.sent.at(-1)).toEqual({ path: SWITCH, body: { open: true } });
+});
+
+test("leaving after only the closing was stored says that it was", async () => {
+  server.answers = [json({}), json({ detail: "x" }, 422)];
+  await edit(own(true));
+  type(words(), "Count the boxes.");
+  fireEvent.click(control());
+  press("Save");
+  await screen.findByRole("alert");
+  press("Cancel");
+  expect((await screen.findByRole("dialog")).textContent).toContain(
+    "This task is no longer open to everyone; that is saved. What else you changed is not kept.",
+  );
+});
+
+test("opened elsewhere meanwhile, new words wait until the person knows", async () => {
+  const { given } = await edit(own(false));
+  type(words(), "Count the boxes.");
+  server.timed = synthTaskDetail({ open_to_everyone: true, mine: "giver" });
+  press("Save");
+  expect((await screen.findByRole("alert")).textContent).toBe(
+    "This task was opened to everyone in the meantime. Save again if they may see your changes, or turn that off first.",
+  );
+  expect(server.sent).toEqual([]);
+  expect(isOn()).toBe("true");
+  expect(words().value).toBe("Count the boxes.");
+  fireEvent.click(control());
+  press("Save");
+  await waitFor(() => expect(given).toHaveBeenCalledTimes(1));
+  expect(paths()).toEqual([SWITCH, "/api/synth-tasks/count"]);
+});
+
+test("closed elsewhere meanwhile, it is told before saving, for work without a time, too", async () => {
+  const record = work({ open_to_everyone: true, mine: "giver" });
+  const { given } = await edit({ kind: "work", record });
+  type(words(), "Count the boxes.");
+  server.work = { ...record, open_to_everyone: false };
+  press("Save");
+  expect((await screen.findByRole("alert")).textContent).toBe(
+    "This task was closed to others in the meantime. Save again to keep your changes.",
+  );
+  expect(isOn()).toBe("false");
+  press("Save");
+  await waitFor(() => expect(given).toHaveBeenCalledTimes(1));
+  expect(paths()).toHaveLength(1);
 });
 
 test("work without a time has the switch, too", async () => {

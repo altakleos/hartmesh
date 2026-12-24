@@ -34,6 +34,7 @@ const show = (
           target={target}
           synth={nova}
           task={{ open_to_everyone: open, mine: "giver" }}
+          stale={false}
         />,
         locale,
       ),
@@ -130,11 +131,26 @@ test("closing it goes without a question, for work without a time, too", async (
   );
 });
 
+test("whoever got an account since is counted when it is asked again", async () => {
+  server.people = [casey, { ...bo, active: false }];
+  await show(false);
+  fireEvent.click(control());
+  await screen.findByText(/Today that is Casey Hall\.$/);
+  confirm("Cancel");
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  server.people = [casey, bo];
+  fireEvent.click(control());
+  expect(
+    await screen.findByText(/Today that is Casey Hall and Bo Lind\.$/),
+  ).toBeTruthy();
+});
+
 test("a change that failed is told, and the switch stands as the task does", async () => {
   server.answers = [json({ detail: "x" }, 500)];
   await show(true);
   fireEvent.click(control());
-  expect(isOn()).toBe("false");
+  // It is open as long as the server did not say otherwise.
+  expect(isOn()).toBe("true");
   expect((await screen.findByRole("alert")).textContent).toBe(
     "That did not work. Refresh the page, then try again.",
   );

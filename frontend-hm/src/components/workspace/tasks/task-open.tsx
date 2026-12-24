@@ -19,13 +19,14 @@ import { useAuth } from "@/core/auth/AuthProvider";
 import type { Locale } from "@/core/i18n";
 import { useI18n } from "@/core/i18n/hooks";
 import { taskPageTranslations } from "@/core/i18n/locales/task-page";
-import { usePeople } from "@/core/people/hooks";
+import { getPeople, type Person } from "@/core/people/api";
 import { useSpaceActionSignal } from "@/core/spaces/lifetime";
 import {
   turnSwitch,
   type SwitchOf,
   type SynthTask,
 } from "@/core/synth-tasks/api";
+import { isRefused } from "@/core/synth-tasks/refusals";
 
 /** The switch with its title and what it means now; without `turn` only the latter. */
 export function SwitchRow({
@@ -85,12 +86,11 @@ function useToday(synth: Pick<SynthView, "id">) {
   const { user } = useAuth();
   const { locale } = useI18n();
   const copy = taskPageTranslations(locale).open;
+  const read = { retry: false, staleTime: 0, gcTime: 0 } as const;
   const sharing = useQuery({
+    ...read,
     queryKey: ["agent-instances", user?.id, synth.id, "who-can-open"],
     queryFn: ({ signal }) => getSharing(synth.id, signal),
-    retry: false,
-    staleTime: 0,
-    gcTime: 0,
   });
   const ids = sharing.data
     ? [
@@ -98,19 +98,30 @@ function useToday(synth: Pick<SynthView, "id">) {
         ...sharing.data.people.map((entry) => entry.user_id),
       ].filter((id) => id && id !== user?.id)
     : [];
-  const people = [...usePeople(ids).values()];
-  if (!sharing.data || people.some(({ status }) => status === "loading"))
-    return null;
-  // Whoever could not be looked up is counted, and somebody whose account is off is not.
-  const there = people.filter(
-    ({ status, person }) => status === "error" || person?.active,
-  );
+  // Read anew each time: accounts are turned off and on while a page is open.
+  const people = useQuery({
+    ...read,
+    queryKey: ["people", user?.id, "who-can-open", ids],
+    queryFn: async ({ signal }) => {
+      const found: Person[] = [];
+      for (let from = 0; from < ids.length; from += 50)
+        found.push(
+          ...(await getPeople(ids.slice(from, from + 50), signal)).users,
+        );
+      return found;
+    },
+    enabled: ids.length > 0,
+  });
+  if (!sharing.data) return null;
+  if (!ids.length) return copy.nobody;
+  if (people.isFetching) return null;
+  if (!people.data) return copy.people(ids.length);
+  const there = people.data.filter(({ active }) => active);
   if (!there.length) return copy.nobody;
-  if (there.length > 3 || there.some(({ person }) => !person))
-    return copy.people(there.length);
-  const names = there.map(({ person }) => {
-    const name = person!.name?.trim();
-    return name?.length ? name : person!.email;
+  if (there.length > 3) return copy.people(there.length);
+  const names = there.map((person) => {
+    const name = person.name?.trim();
+    return name?.length ? name : person.email;
   });
   return copy.names(new Intl.ListFormat(locale).format(names));
 }
@@ -169,12 +180,16 @@ export function AskToOpen({
 /** What the server says about who can open a task. */
 type Openness = Pick<SynthTask, "open_to_everyone" | "mine">;
 
-/** For the line under a task's name; nothing where it is not known or goes without saying. */
-export function openness(task: Openness, locale: Locale) {
+/**
+ * For the line under a task's name; nothing where it is not known or goes
+ * without saying. It is `stale` while the server cannot be asked: somebody may
+ * have opened it since.
+ */
+export function openness(task: Openness, locale: Locale, stale: boolean) {
   const { opens } = taskPageTranslations(locale);
   return task.open_to_everyone
     ? opens.everyone
-    : task.open_to_everyone === false && task.mine
+    : task.open_to_everyone === false && task.mine && !stale
       ? opens.onlyYou
       : null;
 }
@@ -187,6 +202,7 @@ export function TaskSwitch({
   target: SwitchOf;
   synth: Pick<SynthView, "id" | "name">;
   task: Openness;
+  stale: boolean;
 }) {
   const { user } = useAuth();
   return typeof task.open_to_everyone === "boolean" &&
@@ -200,10 +216,12 @@ function SavedSwitch({
   target,
   synth,
   open,
+  stale,
 }: {
   target: SwitchOf;
   synth: Pick<SynthView, "id" | "name">;
   open: boolean;
+  stale: boolean;
 }) {
   const { t, locale } = useI18n();
   const copy = taskPageTranslations(locale).open;
@@ -215,9 +233,9 @@ function SavedSwitch({
   const [asking, setAsking] = useState(false);
   const [failed, setFailed] = useState(false);
   const [heard, setHeard] = useState("");
-  // Until the task was read again it stands as it was sent.
+  // Open from the moment that is sent, and closed only when that is stored.
   const [sent, setSent] = useState<boolean>();
-  const now = sent ?? open;
+  const now = sent === true || open;
   const line = (on: boolean) => (on ? copy.everyone(synth.name) : copy.onlyYou);
   async function send(next: boolean) {
     if (busy.current) return;
@@ -226,27 +244,41 @@ function SavedSwitch({
     setFailed(false);
     setHeard("");
     setSent(next);
-    const done = await turnSwitch(target, next, signal).then(
-      () => true,
-      () => false,
+    const error: unknown = await turnSwitch(target, next, signal).then(
+      () => null,
+      (reason: unknown) => reason,
     );
-    if (!signal.aborted)
+    if (!signal.aborted) {
+      // What is stored now; without an answer it may be open. Reading it again
+      // corrects this, and where that fails it goes on standing.
+      const known = !error ? next : isRefused(error) ? open : true;
+      const [key, its] =
+        "task" in target
+          ? ["synth-tasks", target.task]
+          : ["agent-work", target.work];
+      await client.cancelQueries({ queryKey: [key] });
+      client.setQueriesData<unknown>({ queryKey: [key] }, (task: unknown) =>
+        (task as { id?: string } | null | undefined)?.id === its
+          ? { ...(task as object), open_to_everyone: known }
+          : task,
+      );
       await Promise.all(
         ["synth-tasks", "scheduled-tasks", "agent-work", "attention"].map(
           (key) => client.invalidateQueries({ queryKey: [key] }),
         ),
       );
+    }
     busy.current = false;
     if (signal.aborted) return;
     setSent(undefined);
-    setFailed(!done);
-    if (done) setHeard(line(next));
+    setFailed(!!error);
+    if (!error) setHeard(line(next));
   }
   return (
-    <div className="border-t pt-4">
+    <div className="border-t pt-4" aria-busy={sent !== undefined}>
       <SwitchRow
         id={id}
-        lines={[line(now)]}
+        lines={now || !stale ? [line(now)] : []}
         open={now}
         turn={(next) => (next ? setAsking(true) : void send(false))}
         control={control}

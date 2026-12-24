@@ -249,7 +249,7 @@ function Page({
   const agents = useAgentInstances();
   const reader = useRefusalReader(synth);
   const giver = usePersonName(task.given_by ?? "", true);
-  const opens = openness(task, locale);
+  const opens = openness(task, locale, !!stale);
   const mine = task.synth.owner_id === user?.id;
   const { when, place } = taskTimeFormat(task, locale, copy);
   // While an earlier time is read, the page waits behind it with what was typed on it.
@@ -614,6 +614,7 @@ function Page({
                   target={{ task: task.id }}
                   synth={synth}
                   task={task}
+                  stale={!!stale}
                 />
               </section>
             )}

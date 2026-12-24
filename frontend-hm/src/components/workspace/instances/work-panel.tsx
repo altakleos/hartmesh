@@ -893,6 +893,7 @@ function WorkControls({
                         : undefined
                     }
                     repeats={repeats}
+                    stale={detail.isRefetchError}
                     key={`${selected}:${formVersion}`}
                     recovery={
                       <RecoveryLink
@@ -1415,6 +1416,7 @@ function WorkDetail({
   recovery,
   actionError,
   record: liveRecord,
+  stale,
   row,
   instance,
   lifecyclePending,
@@ -1444,6 +1446,8 @@ function WorkDetail({
   recovery: React.ReactNode;
   actionError: string | null;
   record: api.WorkRecord;
+  /** It could not be read again. */
+  stale: boolean;
   instance: SynthDetail;
   lifecyclePending: boolean;
   unavailable?: AgentBlock | null;
@@ -1481,7 +1485,7 @@ function WorkDetail({
     request: InputRequest | undefined;
   }>();
   const record = held?.record ?? liveRecord;
-  const opens = openness(record, locale);
+  const opens = openness(liveRecord, locale, stale);
   const recent = useQuery({
     queryKey: [...queryKey, "recent-events", record.id, record.revision],
     queryFn: ({ signal }) => api.workHistory(instance.id, record.id, 0, signal),
@@ -2115,7 +2119,8 @@ function WorkDetail({
             <TaskSwitch
               target={{ instance: instance.id, work: record.id }}
               synth={instance}
-              task={record}
+              task={liveRecord}
+              stale={stale}
             />
           )}
         </section>

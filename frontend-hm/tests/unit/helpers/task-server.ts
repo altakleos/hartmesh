@@ -92,6 +92,13 @@ export function serve(fetch: Mock) {
       });
       const answer = server.answers.shift();
       if (answer instanceof Error) throw answer;
+      if (!answer && pathname.endsWith("/open-to-everyone")) {
+        const { open } = server.sent.at(-1)!.body as { open: boolean };
+        if (server.timed)
+          server.timed = { ...server.timed, open_to_everyone: open };
+        if (server.work)
+          server.work = { ...server.work, open_to_everyone: open };
+      }
       return answer ?? json({ id: "task-1", instance_id: NOVA }, 201);
     }
     if (pathname === "/api/features")
@@ -182,7 +189,8 @@ export function serve(fetch: Mock) {
         owner_id: "toni",
         people: server.people.map(({ id }) => ({ user_id: id })),
       });
-    if (pathname === "/api/v1/auth/users") return json({ users: server.people });
+    if (pathname === "/api/v1/auth/users")
+      return json({ users: server.people });
     throw new Error(`Unexpected ${pathname}`);
   });
   sessionStorage.clear();
