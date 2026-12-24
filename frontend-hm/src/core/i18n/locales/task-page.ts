@@ -54,6 +54,9 @@ const taskPageEnglish = {
   },
   answerBelow: "Answer below, and it goes on with that.",
   resumeBelow: "Press Resume below, and it goes on with that.",
+  /** What the two buttons called Resume are to a screen reader. */
+  resumeTimes: "Resume the scheduled times",
+  resumeWork: "Resume the unfinished work",
   nextTime: (next: string) => `The next time is ${next}.`,
   runsAgain: (next: string) => `It runs again ${next}.`,
   first: (next: string) => `Scheduled. It runs first ${next}.`,
@@ -64,7 +67,8 @@ const taskPageEnglish = {
   didNotStart: (when: string) => `It did not start ${when}.`,
   didNotFinish: (when: string) => `It did not finish ${when}.`,
   fileGone: (file: string, name: string) =>
-    `"${file}" is no longer in ${name}'s files. Edit the task and choose another file, or remove it.`,
+    `"${file}" is no longer in ${name}'s files.`,
+  otherFile: "Edit the task and choose another file, or remove it.",
   error: (name: string): Told => [
     `${name} stopped because of an error.`,
     `What ${name} had done is kept in its files.`,
@@ -83,6 +87,8 @@ const taskPageEnglish = {
   task: "Task",
   itsConversation: "The task’s conversation",
   earlier: "Earlier",
+  freshEach:
+    "In a new conversation each time. The answers before the last one are listed under Earlier.",
   /** How a time before ended; `.` closes each where more follows it. */
   row: {
     done: "Done",
@@ -155,6 +161,8 @@ const taskPageChinese: TaskPageTexts = {
   },
   answerBelow: "在下方回答后，它会继续。",
   resumeBelow: "在下方按“恢复执行”后，它会继续。",
+  resumeTimes: "恢复定时执行",
+  resumeWork: "恢复执行未完成的工作",
   nextTime: (next) => `下次执行时间为 ${next}。`,
   runsAgain: (next) => `将在 ${next} 再次执行。`,
   first: (next) => `已安排。首次执行时间为 ${next}。`,
@@ -163,8 +171,8 @@ const taskPageChinese: TaskPageTexts = {
   didNotRun: (when, name) => `${when} 未执行，因为 ${name} 当时处于暂停状态。`,
   didNotStart: (when) => `${when} 未能开始。`,
   didNotFinish: (when) => `${when} 未完成。`,
-  fileGone: (file, name) =>
-    `“${file}”已不在 ${name} 的文件中。请编辑任务，选择其他文件或移除它。`,
+  fileGone: (file, name) => `“${file}”已不在 ${name} 的文件中。`,
+  otherFile: "请编辑任务，选择其他文件或移除它。",
   error: (name) => [`${name} 因出错而停止。`, "已完成的内容保留在它的文件中。"],
   tooLong: "用时过长。",
   limit: (name, limit) =>
@@ -177,6 +185,7 @@ const taskPageChinese: TaskPageTexts = {
   task: "任务",
   itsConversation: "任务对话",
   earlier: "更早",
+  freshEach: "每次都在新对话中答复。最近一次之前的答复列在“更早”中。",
   row: {
     done: "已完成",
     didNotFinish: "未完成",

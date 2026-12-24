@@ -72,7 +72,7 @@ export function createEnUS(product: string): Translations {
       emptyHelp:
         "When a synth needs a file, a fact or a decision from you, the question appears here.",
       answeredHelp:
-        "Your answers that a synth has not read yet. It reads an answer when someone presses Resume on the assignment.",
+        "Your answers that a synth has not read yet. It reads an answer when someone presses Resume on the task.",
       emptyAnswered: "None of your answers is waiting to be read.",
       allHelp: "Every question, decision and result of the synths you can use.",
       ownerless: "Waits for the next owner",
@@ -99,14 +99,14 @@ export function createEnUS(product: string): Translations {
       working: (name) => `Answered · ${name} is working`,
     },
     assignmentCard: {
-      title: (name) => `Assignment proposed by ${name}`,
+      title: (name) => `Task proposed by ${name}`,
       deadline: "Deadline mentioned",
       note: (name) =>
-        `This proposal was made in the Telegram chat with ${name} and is confirmed or discarded there. This message saved and started nothing. A confirmed assignment is on the Assignments tab.`,
+        `This proposal was made in the Telegram chat with ${name} and is confirmed or discarded there. This message saved and started nothing. A confirmed task is on the Tasks tab.`,
       audience: (name) =>
-        `Everyone ${name} is shared with will see this assignment, its notes and its results. Files of this conversation named here are copied to the assignment.`,
+        `Everyone ${name} is shared with will see this task, its notes and its results. Files of this conversation named here are copied to the task.`,
       audiencePrivate:
-        "Files of this conversation named here are copied to the assignment.",
+        "Files of this conversation named here are copied to the task.",
     },
     agentWork: {
       stopPending: (name) => `Stopping ${name}. This can take up to a minute.`,
@@ -126,7 +126,7 @@ export function createEnUS(product: string): Translations {
       resume: "Resume",
       recoverActivation: "Try starting again",
       execution: (name) => `${name}'s work`,
-      openConversation: "Open the assignment's conversation",
+      openConversation: "Open the task's conversation",
       candidate:
         "Completion report awaiting confirmation; not submitted for review.",
       uncertain: (name) =>
@@ -148,19 +148,17 @@ export function createEnUS(product: string): Translations {
       resetResponse: "Reset response for current record",
       replaceUnavailable:
         "Replace the reference list, including removal of unavailable references.",
-      title: "Assignments",
-      recordsOnly: (name) =>
-        `Saving an assignment starts nothing. ${name} starts when someone presses Work on this or Resume.`,
+      title: "Tasks",
       reviewRequired: "Require human review",
       responsibility: "Responsibility",
       objective: "Objective",
       criteria: "Success criteria",
       priority: "Priority",
       due: "Due (local time; nothing starts by itself)",
-      delegate: "Add assignment",
+      delegate: "Add task",
       sharedNotice: (name) =>
-        `Everyone ${name} is shared with can see every assignment, with its notes, questions, answers, results and files. Write only what you mean to share.`,
-      empty: "No assignments yet.",
+        `Everyone ${name} is shared with can see every task, with its notes, questions, answers, results and files. Write only what you mean to share.`,
+      empty: "No tasks yet.",
       open: "Open",
       blocked: "Blocked",
       submitted: "Ready for review",
@@ -170,18 +168,18 @@ export function createEnUS(product: string): Translations {
       normal: "Normal",
       high: "High",
       urgent: "Urgent",
-      edit: "Edit assignment",
-      save: "Save assignment",
+      edit: "Edit task",
+      save: "Save task",
       cancelEdit: "Discard draft",
-      cancel: "Withdraw assignment",
-      reopen: "Reopen assignment",
+      cancel: "Withdraw task",
+      reopen: "Reopen task",
       changes_requested: "Request changes",
       reconcile_mandate: "Confirm for the updated brief",
       accept: "Accept outcome statement",
       reconcileNeeded: (name, owner) =>
-        `${name}'s brief changed after this assignment was saved. ${owner} has to confirm that the assignment still fits before it can be worked on.`,
+        `${name}'s brief changed after this task was saved. ${owner} has to confirm that the task still fits before it can be worked on.`,
       reconcileNeededOwnerless: (name) =>
-        `${name}'s brief changed after this assignment was saved. Its next owner has to confirm that the assignment still fits before it can be worked on.`,
+        `${name}'s brief changed after this task was saved. Its next owner has to confirm that the task still fits before it can be worked on.`,
       note: "Note or response",
       input: "Supply factual input",
       decide: "Record the owner's decision",
@@ -200,7 +198,7 @@ export function createEnUS(product: string): Translations {
       history: "History",
       previous: "Previous page",
       next: "Next page",
-      refresh: "Refresh assignments",
+      refresh: "Refresh tasks",
       retry: "Retry same request",
       unconfirmed:
         "The request outcome is unconfirmed. Retry the same request to recover its recorded result.",
@@ -212,24 +210,26 @@ export function createEnUS(product: string): Translations {
       creator: "Delegated by",
       stop: "Stop",
       stopConfirm: (name) =>
-        `Stop ${name} working on this? What ${name} has done so far stays in ${name}'s files, and the assignment stays open so you can press Resume later.`,
+        `Stop ${name} working on this? What ${name} has done so far stays in ${name}'s files, and the task stays open so you can press Resume later.`,
       stopNow: "Stop now",
       keepWorking: "Keep working",
       stopped: (person, time) =>
         `Stopped by ${person} at ${time}. Press Resume to continue.`,
       stoppedByEdit: (person) =>
-        `Stopped because ${person} edited the assignment. Press Resume to continue with the new version.`,
+        `Stopped because ${person} edited the task. Press Resume to continue with the new version.`,
       stoppedByWithdraw: (person) =>
-        `Stopped because ${person} withdrew the assignment.`,
+        `Stopped because ${person} withdrew the task.`,
       stoppedByService: (name) =>
         `Stopped because the service was restarted or maintained. What ${name} had done is kept in its files. Press Resume to continue.`,
       stoppedPlain: "Stopped. Press Resume to continue.",
       uncertainWaiting: (name) =>
-        `${name}'s last step did not report back. ${name}'s workspace will be closed when ${name}'s other work finishes; this assignment can be resumed after that.`,
+        `${name}'s last step did not report back. ${name}'s workspace will be closed when ${name}'s other work finishes; this task can be resumed after that.`,
       attemptFailed: (name, support) =>
         `${name} stopped working on this because of an error. Press Resume to try again; if this keeps happening, ask ${support}.`,
-      endedWithoutReport: (name) =>
-        `${name} stopped without reporting a result or asking a question. What it wrote last is in the assignment’s conversation. If it asked something there, edit the assignment to say so. Then press Resume.`,
+      endedWithoutReport: (name, mayEdit) =>
+        `${name} stopped without reporting a result or asking a question. What it wrote last is in the task’s conversation. ${mayEdit ? "If it asked something there, edit the task to say so. Then press Resume." : "Press Resume to go on."}`,
+      endedWithoutReportReader: (name, owner) =>
+        `${name} stopped without reporting a result or asking a question.${owner ? ` It goes on when ${owner} resumes it.` : ""}`,
       recoverActivationNote: "This does not start the work a second time.",
       advanced: "Advanced",
       latest: "(latest)",
@@ -251,19 +251,19 @@ export function createEnUS(product: string): Translations {
         startFailed: (name, action, support) =>
           `${name}'s workspace could not start, so no work was done. Press ${action} to try again; if this keeps happening, ask ${support}.`,
         stepLimit: (name, action, mayEdit) =>
-          `${name} stopped before it finished: it used up the steps one piece of work may take. What it did so far is in its files. Press ${action} to go on${mayEdit ? ", or edit the assignment to ask for less" : ""}.`,
+          `${name} stopped before it finished: it used up the steps one piece of work may take. What it did so far is in its files. Press ${action} to go on${mayEdit ? ", or edit the task to ask for less" : ""}.`,
       },
       workLimit: {
-        one: "Another assignment is running, and only one can run at a time here. You can start this one when the other finishes.",
+        one: "Another synth's task is running, and only one can run at a time here. You can start this one when the other finishes.",
         many: (count) =>
-          `${count} assignments are running, the most that can run at once here. You can start this one when one of them finishes.`,
+          `${count} tasks of synths are running, the most that can run at once here. You can start this one when one of them finishes.`,
         which: (agent, objective, time, person) =>
           `${agent} is working on “${objective}”, started at ${time} by ${person}.`,
-        starting: (agent) => `${agent} is starting an assignment.`,
+        starting: (agent) => `${agent} is starting a task.`,
         free: (name) => `A place is free. ${name} can start now.`,
       },
       event: {
-        delegate: "Assignment saved",
+        delegate: "Task saved",
         activate: "Work started",
         progress: "Progress reported",
         outcome: "Completion reported",
@@ -271,17 +271,17 @@ export function createEnUS(product: string): Translations {
         revise_input: "Question changed",
         assess_input: "Reply checked",
         suggest: "Follow-up suggested",
-        derive: "Follow-up assignment created",
-        derived: "Created from another assignment",
+        derive: "Follow-up task created",
+        derived: "Created from another task",
         human_response: "Reply given",
         request_route: "Question sent to someone else",
         request_withdraw: "Question withdrawn",
         input: "Information given",
         decide: "Decision recorded",
         accept: "Outcome accepted",
-        edit: "Assignment edited",
-        cancel: "Assignment withdrawn",
-        reopen: "Assignment reopened",
+        edit: "Task edited",
+        cancel: "Task withdrawn",
+        reopen: "Task reopened",
         changes_requested: "Changes requested",
         reconcile_mandate: "Checked against the updated brief",
         reconcile_attempt: "Closed by hand",
@@ -307,7 +307,7 @@ export function createEnUS(product: string): Translations {
         lifecycle: (name) =>
           `${name}'s owner paused it or changed its brief while it was working on this, which stopped this work.`,
         storageRecovery: (name) =>
-          `${name}'s workspace closed during this assignment. Check the files before continuing.`,
+          `${name}'s workspace closed during this task. Check the files before continuing.`,
         operator: (name, provider) =>
           `${name}'s workspace was closed for maintenance${provider ? ` by ${provider}` : ""} while it was working on this.`,
         hostReplaced: (name) =>
@@ -321,13 +321,13 @@ export function createEnUS(product: string): Translations {
     sandboxNetwork: {
       title: "A site is blocked",
       blocked: (name, host, minutes, provider) =>
-        `${name} tried to reach ${host}, which is not on the list of sites allowed here. Allow ${host} for ${minutes} minutes for all of ${name}'s conversations and assignments, or keep ${host} blocked. ${provider ? `The permanent list is set by ${provider}.` : "To have a site allowed for good, ask an administrator."}`,
+        `${name} tried to reach ${host}, which is not on the list of sites allowed here. Allow ${host} for ${minutes} minutes for all of ${name}'s conversations and tasks, or keep ${host} blocked. ${provider ? `The permanent list is set by ${provider}.` : "To have a site allowed for good, ask an administrator."}`,
       neverAllowed:
         "Addresses inside the company network can never be allowed.",
       allow: (minutes) => `Allow for ${minutes} minutes`,
       keepBlocked: "Keep blocked",
       allowed: (host, minutes, name) =>
-        `${host} is allowed for ${minutes} minutes. Ask ${name} to try again, or press Resume on an assignment that needed ${host}.`,
+        `${host} is allowed for ${minutes} minutes. Ask ${name} to try again, or press Resume on a task that needed ${host}.`,
       kept: (host) => `${host} stays blocked.`,
       managersOnly: (name) => `Only ${name}'s owner can allow a site.`,
       deniedAsk: (name, host, owner, support) =>
@@ -335,13 +335,13 @@ export function createEnUS(product: string): Translations {
       deniedAskOwnerless: (name, host, support) =>
         `${name} could not reach ${host}, which is not on the list of sites allowed here. Ask an administrator to assign an owner to ${name}, or ${support ? `ask ${support} ` : ""}to have ${host} added to the list.`,
       denied: (name, host, provider) =>
-        `${name} could not reach ${host}, which is not on the list of sites allowed here. To allow ${host} for a short time, ask ${name} to reach ${host} in a conversation of your own and allow the site when asked. Then ask ${name} to try again, or, for an assignment that has ended, press Resume. ${provider ? `The permanent list is set by ${provider}.` : "To have a site allowed for good, ask an administrator."}`,
+        `${name} could not reach ${host}, which is not on the list of sites allowed here. To allow ${host} for a short time, ask ${name} to reach ${host} in a conversation of your own and allow the site when asked. Then ask ${name} to try again, or, for a task that has ended, press Resume. ${provider ? `The permanent list is set by ${provider}.` : "To have a site allowed for good, ask an administrator."}`,
     },
     agentInstances: {
       connections: {
         heading: "Company connections",
         intro: (name) =>
-          `Switch on a company connection to let ${name} use it in every conversation and assignment. It acts with the company's account.`,
+          `Switch on a company connection to let ${name} use it in every conversation and task. It acts with the company's account.`,
         off: "Switched off",
         empty:
           "Your company has no connections yet. An administrator can add one in Settings under Connections.",
@@ -350,7 +350,7 @@ export function createEnUS(product: string): Translations {
           "Could not confirm the change. Check the current connection before trying again.",
         giveTitle: (name, connection) => `Switch on ${connection} for ${name}?`,
         giveScope: (name) =>
-          `${name} can use this connection without asking anyone first in conversations, assignments and work started by an approved package. It can also use the connection to prepare the final reply for an unattended large job.`,
+          `${name} can use this connection without asking anyone first in conversations, tasks and work started by an approved package. It can also use the connection to prepare the final reply for an unattended large job.`,
         giveData: (name) =>
           `Anything ${name} can read can be sent to the service, including its conversations, attachments, files and the Company shared folder. It can act on someone’s request or on what it reads, including information returned by people outside your company. You choose who it is shared with and which connections it has. The outside service controls what it returns.`,
         giveAccount:
@@ -388,7 +388,7 @@ export function createEnUS(product: string): Translations {
           "agent-credential":
             "Cannot be switched on because your provider reserved it for one synth.",
           "long-running":
-            "Cannot be switched on because it runs long tasks in the background.",
+            "Cannot be switched on because its work goes on in the background for a long time.",
           ambiguous:
             "This connection shares an identity with another. An administrator needs to remove one and add it again.",
         },
@@ -411,7 +411,7 @@ export function createEnUS(product: string): Translations {
         firstMessage: (name) =>
           `Hello ${name}. Please give a short introduction: the role, the kind of work to ask for, and how to hand over files.`,
         tipFiles: (name) => `Attach a file to give it to ${name}.`,
-        tipWork: "Give it an assignment on its Assignments tab.",
+        tipWork: "Give it a task on its Tasks tab.",
       },
       chat: { alsoWorking: "Also working on something else" },
       busy: (name) =>
@@ -440,6 +440,8 @@ export function createEnUS(product: string): Translations {
             `${name}'s files are waiting for a change to be settled. If this does not clear, ask an administrator to assign an owner to ${name}.`,
           otherConversation:
             "A file change in a conversation you are not in did not finish. You can accept the files as they are.",
+          otherTask:
+            "A file change in somebody else's task did not finish. You can accept the files as they are.",
           pending: (name) =>
             `A change to ${name}'s files is still pending. New work that needs these files may have to wait.`,
           save: (path) => `Unfinished: saving ${path}`,
@@ -448,7 +450,7 @@ export function createEnUS(product: string): Translations {
           copy: (path) => `Unfinished: copying a file to ${path}`,
           accept: "Accept the files as they are",
           confirm: (name) =>
-            `${product} cannot confirm whether this change happened. Accepting stops what ${name} is doing now and keeps the files as they are. A running program stops and may leave a file unfinished. A reply already in progress may still arrive. For an assignment, check its status before continuing.`,
+            `${product} cannot confirm whether this change happened. Accepting stops what ${name} is doing now and keeps the files as they are. A running program stops and may leave a file unfinished. A reply already in progress may still arrive. For a task, check its status before continuing.`,
           acknowledge: "I understand that the file change may be unfinished.",
           settled:
             "The service settled this file change. Check the files before continuing.",
@@ -544,7 +546,7 @@ export function createEnUS(product: string): Translations {
           `${change} restarts ${name}'s workspace, which would stop what ${name} is doing now. Files already saved in ${name}'s files are kept.`,
         adopt: "Saving the brief",
         memory: "Changing the memory setting",
-        work: (objective) => `the assignment “${objective}”`,
+        work: (objective) => `the task “${objective}”`,
         wait: (name) => `Apply when ${name} is idle`,
         now: "Stop the work and apply now",
         pending: (name) =>
@@ -578,13 +580,13 @@ export function createEnUS(product: string): Translations {
       tabs: {
         conversations: "Conversations",
         files: "Files",
-        work: "Assignments",
+        work: "Tasks",
         settings: "Settings",
       },
       settings: {
         renamed: "Renamed.",
         briefNote: (name) =>
-          `Saving the brief stops what ${name} is doing now; the next message starts it again. Open assignments then wait until you confirm them on the Assignments tab.`,
+          `Saving the brief stops what ${name} is doing now; the next message starts it again. After that, unfinished tasks wait until you confirm them on the Tasks tab.`,
         briefApplied: "The brief was saved.",
         runningNow: (name) => `${name} is working right now. That work stops.`,
         deleteUnverified: (name, provider) =>
@@ -640,7 +642,7 @@ export function createEnUS(product: string): Translations {
       more: "Load more",
       memory: (name) => `What ${name} remembers`,
       memoryNotice: (name) =>
-        `What ${name} has learned from all its conversations and assignments. Only you see it. ${name} may use it in any conversation or assignment.`,
+        `What ${name} has learned from all its conversations and tasks. Only you see it. ${name} may use it in any conversation or task.`,
       fact: "New fact",
       addFact: "Add fact",
       removeFact: "Remove fact",
@@ -658,11 +660,11 @@ export function createEnUS(product: string): Translations {
       privateNotice: (name) =>
         `Only you can use ${name}. It can never be shared.`,
       memoryNotice: (name, owner) =>
-        `${name} remembers what it learns in every conversation and assignment, and may use it with anyone it is shared with, now or later. ${owner} can see and change what it remembers.`,
+        `${name} remembers what it learns in every conversation and task, and may use it with anyone it is shared with, now or later. ${owner} can see and change what it remembers.`,
       memoryNoticeForOwner: (name) =>
-        `${name} remembers what it learns in every conversation and assignment, and may use it with anyone it is shared with, now or later. You can see and change what it remembers.`,
+        `${name} remembers what it learns in every conversation and task, and may use it with anyone it is shared with, now or later. You can see and change what it remembers.`,
       memoryNoticeOwnerless: (name) =>
-        `${name} remembers what it learns in every conversation and assignment, and may use it with anyone it is shared with, now or later. Its next owner will be able to see what it remembers.`,
+        `${name} remembers what it learns in every conversation and task, and may use it with anyone it is shared with, now or later. Its next owner will be able to see what it remembers.`,
       memoryOff: (name) =>
         `${name}'s memory is switched off: it neither learns nor uses what it remembered. Its owner can switch it on.`,
       memoryOffForOwner: (name) =>
@@ -706,9 +708,9 @@ export function createEnUS(product: string): Translations {
           "No synth can be created right now: the storage for a new synth is not ready. If a synth was deleted a moment ago, try again in a few minutes. Otherwise ask an administrator.",
         paused: "Synths are paused.",
         pausedHelp: (provider) =>
-          `Your synths and their files are kept. Nobody can send a synth a message or start an assignment until ${provider} resumes them.`,
+          `Your synths and their files are kept. Nobody can send a synth a message or start a task until ${provider} resumes them.`,
         pausedHelpMember:
-          "Your synths and their files are kept. Nobody can send a synth a message or start an assignment until they are resumed. Ask an administrator.",
+          "Your synths and their files are kept. Nobody can send a synth a message or start a task until they are resumed. Ask an administrator.",
         deleted: (name) => `${name} was deleted.`,
         filesClearing:
           " Its files are still being cleared; this takes a few minutes and needs nothing from you.",
@@ -758,7 +760,7 @@ export function createEnUS(product: string): Translations {
         sharePeople: (count) => `Share with ${count} people`,
         takeOff: (person) => `Take ${person} off the list`,
         givesOne: (name) =>
-          `The people you add can talk to ${name}, open its library and see its assignments. They cannot read your conversations, and you cannot read theirs. Sharing gives ${name} none of their files.`,
+          `The people you add can talk to ${name}, open its library and see its tasks. They cannot read your conversations, and you cannot read theirs. Sharing gives ${name} none of their files.`,
         failedOne: (name) => `${name} could not be shared. Try again.`,
         failedMany: "The sharing could not be changed. Try again.",
         sharedTitle: "Shared",
@@ -769,7 +771,7 @@ export function createEnUS(product: string): Translations {
             : `${name} is now shared with ${count} more people.`,
         tooManyPeople: "You can add or remove at most 50 people at once.",
         gives:
-          "The people you add can talk to these synths, open their library and see their assignments. They cannot read your conversations, and you cannot read theirs. Sharing gives the synths none of their files.",
+          "The people you add can talk to these synths, open their library and see their tasks. They cannot read your conversations, and you cannot read theirs. Sharing gives the synths none of their files.",
         removes:
           "People you remove can no longer open these synths, their conversations with them, or the files of those conversations. A reply running for them stops. If you share again later, their conversations come back.",
         apply: "Apply",
@@ -836,9 +838,9 @@ export function createEnUS(product: string): Translations {
         youOwn: "You own this synth",
         pausedTitle: (name) => `${name} is paused.`,
         pausedOwnerHelp:
-          "Nobody can talk to it or start its assignments until you resume it.",
+          "Nobody can talk to it or start its tasks until you resume it.",
         pausedReaderHelp: (owner) =>
-          `You can read your conversations, the library and the assignments, but nobody can send messages until ${owner} resumes it.`,
+          `You can read your conversations, the library and the tasks, but nobody can send messages until ${owner} resumes it.`,
         resumed: (name) => `${name} is working again.`,
         created: (name) => `${name} was created.`,
         createdHelp:
@@ -846,7 +848,7 @@ export function createEnUS(product: string): Translations {
         pausedNotice: (name) =>
           `${name} is paused. Resume it on the Settings tab.`,
         pausedNoticeOther: (name, owner) =>
-          `${name} is paused. You can read your conversations, the library and the assignments, but nobody can send messages until ${owner} resumes it.`,
+          `${name} is paused. You can read your conversations, the library and the tasks, but nobody can send messages until ${owner} resumes it.`,
         pausedNoticeOtherOwnerless: (name) =>
           `${name} is paused and has no owner. It stays paused until an administrator assigns an owner who resumes it.`,
       },
@@ -934,7 +936,7 @@ export function createEnUS(product: string): Translations {
       ownerless: {
         title: (name, date) => `${name} has had no owner since ${date}.`,
         detail:
-          "You can keep talking to it and using its library. Nothing about it can change, and its assignments' questions wait, until an administrator assigns an owner.",
+          "You can keep talking to it and using its library. Nothing about it can change, and its tasks' questions wait, until an administrator assigns an owner.",
       },
       handOver: {
         button: "Hand over",
@@ -949,9 +951,9 @@ export function createEnUS(product: string): Translations {
         paused: (name) => `${name} is paused.`,
         pausedWithoutOwner: (name) => `${name} is paused and has no owner.`,
         pausedOwnerHelp:
-          "Nobody can talk to it or start its assignments until you resume it.",
+          "Nobody can talk to it or start its tasks until you resume it.",
         pausedReaderHelp: (owner) =>
-          `You can read your conversations, the library and the assignments, but nobody can send messages until ${owner} resumes it.`,
+          `You can read your conversations, the library and the tasks, but nobody can send messages until ${owner} resumes it.`,
         pausedWithoutOwnerHelp:
           "It stays paused until an administrator assigns an owner who resumes it.",
         removeFromList: "Remove from my list",
@@ -968,7 +970,7 @@ export function createEnUS(product: string): Translations {
           `Only the people in this conversation can read it. ${name}'s memory is switched off: while it is, ${name} learns nothing here.`,
         unavailable: "This conversation is not available to you any more.",
         assignment:
-          "This is the record of an assignment, and nobody writes here. To work on the assignment, use the Assignments tab.",
+          "This is the record of a task, and nobody writes here. To work on the task, use the Tasks tab.",
         usedCompany: (connection) => `Used ${connection}, a company connection`,
       },
       files: {
@@ -1059,7 +1061,7 @@ export function createEnUS(product: string): Translations {
       },
       work: {
         privateAttempt:
-          "This work was done in a conversation before assignments had their own. Only the people in that conversation can open it.",
+          "This work was done in a conversation before tasks had their own. Only the people in that conversation can open it.",
         sourceBeforeUpgrade: (owner) =>
           `This file is from before the upgrade. Ask ${owner} to save it to the library.`,
         sourceBeforeUpgradeOwnerless: (name) =>
@@ -1134,7 +1136,7 @@ export function createEnUS(product: string): Translations {
             ? "Assign an owner to 1 synth"
             : `Assign an owner to ${count} synths`,
         assignGets:
-          "The person you choose becomes the owner at once, without being asked. They get each synth's brief, memory, library, assignments, settings, the people it is shared with and any files it kept from before the upgrade, but no conversation they are not in.",
+          "The person you choose becomes the owner at once, without being asked. They get each synth's brief, memory, library, tasks, settings, the people it is shared with and any files it kept from before the upgrade, but no conversation they are not in.",
         assignPreviousKeeps:
           "A previous owner whose account is turned off keeps access as a person the synth is shared with.",
         sharedTitle: "Shared synths",
@@ -1196,9 +1198,9 @@ export function createEnUS(product: string): Translations {
         "synth-pausedOwnerless": (name) =>
           `${name} is paused and has no owner. Nobody can send messages or change files until an administrator assigns an owner who resumes it.`,
         "agent-not-active": (name, owner) =>
-          `${name} is paused, so its assignments cannot start or change until ${owner} resumes it.`,
+          `${name} is paused, so its tasks cannot start or change until ${owner} resumes it.`,
         "agent-not-activeOwnerless": (name) =>
-          `${name} is paused and has no owner, so its assignments cannot start or change until an administrator assigns an owner who resumes it.`,
+          `${name} is paused and has no owner, so its tasks cannot start or change until an administrator assigns an owner who resumes it.`,
         "not-your-message":
           "Only the person who sent that message can change or repeat it.",
         "not-participant": "You are not in this conversation.",
@@ -1207,7 +1209,7 @@ export function createEnUS(product: string): Translations {
         "telegram-conversation":
           "Nobody can be added to a conversation held on Telegram.",
         "assignment-conversation":
-          "This conversation belongs to an assignment. Nobody can be added to it or write in it.",
+          "This conversation belongs to a task. Nobody can be added to it or write in it.",
         "not-alone":
           "Someone else is in this conversation now, so it was not deleted. Press Remove from my list again to take it off your list only.",
         "newer-piece": {
@@ -1240,7 +1242,7 @@ export function createEnUS(product: string): Translations {
             `${name}'s files are full, so nothing new can start. Delete files of a conversation you are in or a conversation only you are in.`,
         },
         "source-not-shared": (name, file) =>
-          `Only files in ${name}'s library, in its assignments or in Company shared can be given to an assignment. Save ${file} to the library first, then choose it from there.`,
+          `Only files in ${name}'s library, in its tasks or in Company shared can be given to a task. Save ${file} to the library first, then choose it from there.`,
         "same-owner": (person, name) =>
           `${person} already owns ${name}, so nothing was changed.`,
         "not-yours":
@@ -1411,7 +1413,7 @@ export function createEnUS(product: string): Translations {
       working: "Working…",
       completedIn: (duration) => `Completed in ${duration}`,
       description:
-        "Total task time, including model reasoning, tool calls, and waiting.",
+        "Total time, including model reasoning, tool calls, and waiting.",
       lessThanSecond: "<1s",
       hours: (value) => `${value}h`,
       minutes: (value) => `${value}m`,
@@ -1861,13 +1863,14 @@ export function createEnUS(product: string): Translations {
       runInputMode: "Send while working",
       queueMode: "Queue",
       steerMode: "Steer",
-      queueModeHelp: "Send a message or files after the current task finishes",
-      steerModeHelp: "Adjust the current task with text only",
+      queueModeHelp:
+        "Send a message or files after the current response finishes",
+      steerModeHelp: "Adjust the current response with text only",
       runInputSend: "Send update",
       runInputSteerTextOnly:
         "Steer accepts text only. Use Queue to send files.",
       runInputUnsupported:
-        "Send linked files, quotes, and slash commands after the current task finishes.",
+        "Send linked files, quotes, and slash commands after the current response finishes.",
       runInputFilesNotReady:
         "The selected files are unavailable. Your draft was kept.",
       runInputFilesQueued: "Message with attachments queued.",
@@ -1876,9 +1879,9 @@ export function createEnUS(product: string): Translations {
       runInputFilesFull:
         "There is not enough space to queue these files. Your draft was kept.",
       runInputUnavailable:
-        "The message was not confirmed. Check the task status and try again; your draft is kept.",
+        "The message was not confirmed. Check the status and try again; your draft is kept.",
       send: "Send",
-      stopRun: "Stop current task",
+      stopRun: "Stop",
       runInputQueued: "Queued",
       runInputSteering: "Waiting to apply",
       runInputUnapplied: "Not applied in this run",
@@ -2047,19 +2050,19 @@ export function createEnUS(product: string): Translations {
     },
 
     backgroundTasks: {
-      label: "Background tasks",
-      title: "Background tasks",
+      label: "Background work",
+      title: "Background work",
       description: "Long-running work of connections in this chat.",
       active: "Active",
       recent: "Recent",
-      empty: "No background tasks yet",
+      empty: "No background work yet",
       emptyHint:
         "Long-running work started through a connection in this chat appears here.",
-      loadFailed: "Couldn't load background tasks",
+      loadFailed: "Couldn't load the background work",
       retry: "Try again",
-      cancel: "Cancel task",
+      cancel: "Cancel",
       cancelling: "Cancelling…",
-      cancelFailed: "Failed to cancel task",
+      cancelFailed: "Failed to cancel",
       cancellationRetrying: (attempt) =>
         `Cancellation attempt ${attempt} failed; ${product} will keep retrying.`,
       notificationRetrying: (attempt) =>
@@ -2069,12 +2072,12 @@ export function createEnUS(product: string): Translations {
       trackingDegraded: `Status checks are delayed; ${product} is still retrying.`,
       viewDetails: "View details",
       hideDetails: "Hide details",
-      detailsFailed: "Couldn't load task details",
+      detailsFailed: "Couldn't load the details",
       result: "Result",
       resultArtifact: "Result artifact",
       inputRequired: "Input required",
       inputUnavailable:
-        "This integration cannot send your response back to the remote task yet.",
+        "This integration cannot send your response back to the remote work yet.",
       lastPollError: "Latest status error",
       created: (time) => `Started ${time}`,
       updated: (time) => `Updated ${time}`,
@@ -2776,8 +2779,7 @@ export function createEnUS(product: string): Translations {
       scheduledTime: (when) => `It ran ${when}.`,
       taskFailed: (why) => `It did not finish. ${why}`,
       active: "Running",
-      activeCount: (n) =>
-        n === 1 ? "1 task is running" : `${n} tasks are running`,
+      activeCount: (n) => (n === 1 ? "1 running" : `${n} running`),
       rename: "Rename this conversation",
       name: "Name",
       emptyName: "Type a name for this conversation.",
@@ -2992,7 +2994,7 @@ export function createEnUS(product: string): Translations {
       executeCommand: "Ran a command",
       presentFiles: "Present files",
       showWebPage: "Offer a link to a page",
-      proposeAssignment: "Propose an assignment",
+      proposeAssignment: "Propose a task",
       needYourHelp: "Need your help",
       useTool: (toolName: string) => `Use "${toolName}" tool`,
       searchFor: (query: string) => `Search for "${query}"`,
@@ -3337,7 +3339,7 @@ export function createEnUS(product: string): Translations {
         description:
           "Personal chats, custom agents and schedules use their configured connections.",
         agentGrantScope:
-          "A synth's owner switches company connections on for that synth on its Settings tab. A connection switched on works in every conversation and assignment of that synth.",
+          "A synth's owner switches company connections on for that synth on its Settings tab. A connection switched on works in every conversation and task of that synth.",
         adminRequired: "Admin privileges are required to manage MCP tools.",
         empty: "Nothing has been added by address.",
         addServer: "Add server",
@@ -3939,7 +3941,7 @@ export function createEnUS(product: string): Translations {
         conflictWebhook: `This bot is connected to another service, so nothing reaches ${product}.`,
         afterConflict: {
           agent: ({ time }) =>
-            `Another program began using this bot's token at ${time}. That has stopped, and the bot answers again. Deciding, accepting, allowing a blocked site, and changing or withdrawing an assignment stay paused on this bot until you press That was me or replace the token.`,
+            `Another program began using this bot's token at ${time}. That has stopped, and the bot answers again. Deciding, accepting, allowing a blocked site, and changing or withdrawing a task stay paused on this bot until you press That was me or replace the token.`,
           chat: ({ time }) =>
             `Another program began using this bot's token at ${time}. That has stopped, and the bot answers again. Allowing a blocked site stays paused on this bot until you press That was me or replace the token.`,
           custom_agent: ({ time }) =>
@@ -4118,7 +4120,7 @@ export function createEnUS(product: string): Translations {
           `Voice notes are not switched on here. They can be switched on by ${provider} when one of the AI models set up here comes directly from OpenAI or Google.`,
       },
       webPage: {
-        work: "Assignments",
+        work: "Tasks",
         memory: "Open Memory",
         conversations: "Open conversations",
         addSynth: "New synth",

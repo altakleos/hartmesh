@@ -1721,6 +1721,8 @@ function WorkDetail({
       !!settlement.record.outcome ||
       (!!settlement.record.blocker && !settlement.record.blocker.resolution));
   const line = statusLine();
+  // On a task's page its set times can be resumed, too.
+  const resumeName = task && taskPageTranslations(locale).resumeWork;
   const canContinue =
     canActivate &&
     reader.owner !== null &&
@@ -1959,6 +1961,7 @@ function WorkDetail({
                     ? "activate"
                     : "resume"
                 }
+                resumeName={resumeName}
                 reasonFirst={!!startFailure}
               />
             </div>
@@ -1992,6 +1995,7 @@ function WorkDetail({
                   instance={instance}
                   record={record}
                   allowed={canContinue}
+                  resumeName={resumeName}
                   reader={reader}
                   pending={lifecyclePending}
                   unavailable={unavailable}

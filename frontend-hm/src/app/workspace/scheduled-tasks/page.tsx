@@ -53,6 +53,7 @@ import { TASK_FOOT } from "@/components/workspace/tasks/task-menu";
 import { useKept } from "@/components/workspace/tasks/use-kept";
 import { WorkspaceContainer } from "@/components/workspace/workspace-container";
 import { synthURL } from "@/core/agent-instances/addresses";
+import type { SynthView } from "@/core/agent-instances/synths";
 import { GatewayApiError } from "@/core/api/errors";
 import { useAuth } from "@/core/auth/AuthProvider";
 import { useBranding, useDocumentTitle, useFeatures } from "@/core/features";
@@ -245,7 +246,10 @@ export default function ScheduledTasksPage() {
   const [menu, setMenu] = useState<"more" | "delete" | null>(null);
   const [formSource, setFormSource] = useState<ScheduledTask | null>(null);
   // What the form for a new task starts with, coming from a synth's one.
-  const [formStart, setFormStart] = useState<TaskFormStart | null>(null);
+  const [formStart, setFormStart] = useState<{
+    start: TaskFormStart;
+    synth: SynthView;
+  } | null>(null);
   const [outcome, setOutcome] = useState<PageResult | null>(null);
   const [refusal, setRefusal] = useState<{
     taskId: string;
@@ -528,7 +532,7 @@ export default function ScheduledTasksPage() {
   function startForm(
     form: "new" | "edit",
     source?: ScheduledTask,
-    start?: TaskFormStart,
+    start?: typeof formStart,
   ) {
     setReviewing(undefined);
     setFormSource(source ?? null);
@@ -1000,11 +1004,12 @@ export default function ScheduledTasksPage() {
                   ? {
                       start: formSource
                         ? copyOf({ kind: "own", task: formSource })
-                        : (formStart ?? {
+                        : (formStart?.start ?? {
                             who: null,
                             when: "repeats",
                             conversation: conversation ?? undefined,
                           }),
+                      synth: formSource ? undefined : formStart?.synth,
                     }
                   : {
                       editing: { kind: "own", task: edited },
@@ -1084,7 +1089,9 @@ export default function ScheduledTasksPage() {
                   missing={missingTask}
                   back={back}
                   edit={() => startForm("edit")}
-                  startNew={(start) => startForm("new", undefined, start)}
+                  startNew={(start, synth) =>
+                    startForm("new", undefined, { start, synth })
+                  }
                   schedulerNotice={
                     off && <SchedulerNotice details state={scheduler.data} />
                   }

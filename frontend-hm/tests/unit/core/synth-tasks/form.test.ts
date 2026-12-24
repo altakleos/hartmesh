@@ -125,6 +125,7 @@ describe("what is sent", () => {
         success_criteria: "",
         responsibility: "stock",
         sources: [file],
+        open_to_everyone: false,
         review_required: true,
       },
     });
@@ -133,6 +134,7 @@ describe("what is sent", () => {
       success_criteria: "",
       responsibility: null,
       sources: [file],
+      open_to_everyone: false,
     });
   });
 
@@ -146,6 +148,7 @@ describe("what is sent", () => {
         success_criteria: "",
         responsibility: null,
         sources: [],
+        open_to_everyone: false,
       },
     });
   });
@@ -160,12 +163,24 @@ describe("what is sent", () => {
         success_criteria: "All forty.",
         responsibility: null,
         sources: [],
+        open_to_everyone: false,
         ...schedule,
       },
     });
     expect(
       requestOf({ ...weekly, when: "once" }, mine, open).body,
     ).toMatchObject({ review_required: false });
+  });
+
+  it("says whether it is open only for a synth that others can use", () => {
+    for (const when of ["now", "repeats"] as const) {
+      const opened = draft({ who: SYNTH_ID, when, open: true });
+      const body = (doer: typeof mine | null) =>
+        requestOf(opened, doer, open).body;
+      expect(body(mine)).toMatchObject({ open_to_everyone: true });
+      for (const doer of [synthView({ sharing: "private" }), null])
+        expect(body(doer)).not.toHaveProperty("open_to_everyone");
+    }
   });
 
   it("never holds the files or the responsibility of another synth", () => {

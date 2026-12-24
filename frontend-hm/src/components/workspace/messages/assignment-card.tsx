@@ -121,11 +121,7 @@ export function AssignmentCard({
             )}
           </dl>
           {synth && (
-            <p className="text-muted-foreground text-sm">
-              {synth.sharing === "shared"
-                ? t.assignmentCard.audience(target.name)
-                : t.assignmentCard.audiencePrivate}
-            </p>
+            <Audience shared={synth.sharing === "shared"} name={target.name} />
           )}
           {offered && (
             <Button
@@ -167,6 +163,19 @@ export function AssignmentCard({
         />
       )}
     </section>
+  );
+}
+
+function Audience({ shared, name }: { shared: boolean; name: string }) {
+  const { t } = useI18n();
+  // Where the form asks who can open the task, the card promises nothing.
+  const chosenInForm = useSynthTasks();
+  return (
+    <p className="text-muted-foreground text-sm">
+      {shared && !chosenInForm
+        ? t.assignmentCard.audience(name)
+        : t.assignmentCard.audiencePrivate}
+    </p>
   );
 }
 

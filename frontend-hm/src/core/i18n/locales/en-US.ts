@@ -18,12 +18,12 @@ export const synthSettingsEnUS = {
   deleteRow: "Delete…",
   deleteHint: "Removes it, its memory and all its files",
   automatic: (name: string) =>
-    `Nothing starts ${name} on a schedule. It works when someone sends a message or starts an assignment.`,
+    `Nothing starts ${name} on a schedule. It works when someone sends a message or starts a task.`,
   renameTitle: "Rename this synth",
   renameHelp: "The name people see wherever this synth appears.",
   nameMissing: "Type a name for this synth.",
   pauseImpact: (name: string) =>
-    `Nobody can talk to ${name} or start its assignments while it is paused. Conversations, the library and the memory stay readable to the people who can read them now.`,
+    `Nobody can talk to ${name} or start its tasks while it is paused. Conversations, the library and the memory stay readable to the people who can read them now.`,
   pauseHelp: "You can resume it at any time.",
   paused: (name: string) => `${name} is paused.`,
   briefMemory: (name: string) =>
@@ -59,7 +59,7 @@ export const synthSettingsEnUS = {
   someoneElse: "Someone else",
   chooseOwner: "Choose who will own it first.",
   handOverGets: (person: string, name: string) =>
-    `${person} gets ${name}: its brief, memory, library, assignments, settings and the people it is shared with. They do not get any conversation they are not in.`,
+    `${person} gets ${name}: its brief, memory, library, tasks, settings and the people it is shared with. They do not get any conversation they are not in.`,
   handOverImmediate: "It happens at once, and they are not asked.",
   handOverBack: "Only they can hand it back.",
   handOverStays:

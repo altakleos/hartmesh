@@ -41,7 +41,8 @@ rs.mock("@/components/workspace/person-name", () => {
     ["toni", "you"],
   ]);
   return {
-    usePersonName: (id: string) => people.get(id) ?? null,
+    usePersonName: (id: string, position?: boolean | "sentence") =>
+      id === "toni" && position !== true ? "You" : (people.get(id) ?? null),
     usePersonNames: () => people,
     PersonName: () => null,
   };
@@ -379,6 +380,19 @@ describe("the page of a synth's task", () => {
       ["Run now"],
     ],
     [
+      "a file is gone, for a colleague",
+      {
+        state: "could_not_start",
+        last: taskTime({
+          at: AT,
+          state: "could_not_start",
+          detail: { code: "source-missing", file: "stock.csv" },
+        }),
+      },
+      { owner: "casey", piece: null },
+      /^It did not start [^.]+\. ?"stock\.csv" is no longer in Nova's files\. It runs again [^.]+\.$/,
+    ],
+    [
       "its only time came while the synth was paused",
       {
         ...once,
@@ -458,6 +472,18 @@ describe("the page of a synth's task", () => {
       { owner: "casey", piece: unfinished({}) },
       /Nova stopped because of an error\. ?What Nova had done is kept in its files\. It runs again .+\.$/,
     ],
+    [
+      "for a colleague, who can neither edit nor resume it",
+      failure("no_report"),
+      { owner: "casey", piece: unfinished({ status: "succeeded" }) },
+      /It did not finish [^.]+\. ?Nova stopped without reporting a result or asking a question\. It goes on when Casey Hall resumes it\. ?It runs again [^.]+\.(Open the conversation)?$/,
+    ],
+    [
+      "for a colleague, who cannot give it less",
+      failure("time_limit", { limit_seconds: 900 }),
+      { owner: "casey", piece: unfinished({}) },
+      /It took too long\. ?Nova was still working after 15 minutes, the longest a scheduled task may take\. It runs again [^.]+\.$/,
+    ],
   ])(
     "what did not finish says so at the work: %s",
     async (_name, task, more, says) => {
@@ -480,8 +506,8 @@ describe("the page of a synth's task", () => {
         ).toMatch(says),
       );
       expect(box()).toBeUndefined();
-      expect(!!screen.queryByRole("button", { name: "Resume" })).toBe(
-        _name !== "for a colleague",
+      expect(!!screen.queryByRole("button", { name: /^Resume/ })).toBe(
+        !_name.startsWith("for a colleague"),
       );
     },
   );
@@ -518,12 +544,89 @@ describe("what its owner does with it", () => {
     ];
     await open();
     await waitFor(() => expect(server.sent).toHaveLength(1));
-    press("Resume");
+    press(/^Resume/);
     const alert = await screen.findByRole("alert");
     expect(alert.textContent).toContain("20");
     expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
     await waitFor(() => expect(document.activeElement).toBe(alert));
+    // Resumed in another tab, it stands no longer as the refusal found it.
+    server.timed = {
+      ...server.timed!,
+      status: "enabled",
+      acts: ["change", "withdraw", "pause", "run"],
+    };
+    await news();
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+    await waitFor(() =>
+      expect(document.activeElement?.textContent).toMatch(/^Runs next/),
+    );
   });
+
+  test("what another tab did first is not told as a failure", async () => {
+    given();
+    server.answers = [
+      json({}),
+      json({ detail: "x", reason: "task-withdrawn" }, 409),
+    ];
+    await open();
+    await waitFor(() => expect(server.sent).toHaveLength(1));
+    server.timed = {
+      ...server.timed!,
+      withdrawn: { by: "toni", at: AT },
+      acts: [],
+    };
+    await more("Withdraw…");
+    fireEvent.click(await screen.findByRole("button", { name: "Withdraw" }));
+    await waitFor(() => expect(box()).toMatch(/^Withdrawn by you, /));
+    await waitFor(() => expect(acted()).toHaveLength(1));
+    await act(async () => new Promise((done) => setTimeout(done, 50)));
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  test("a refusal does not come back when the work it met has ended", async () => {
+    given();
+    const { acts } = server.timed!;
+    server.answers = [
+      json({}),
+      json({ detail: "x", reason: "piece-waits" }, 409),
+    ];
+    await open();
+    await waitFor(() => expect(server.sent).toHaveLength(1));
+    server.timed = {
+      ...server.timed!,
+      state: "waiting",
+      acts: ["change", "withdraw", "pause"],
+    };
+    await more(/^Run now/);
+    await waitFor(() => expect(acted()).toHaveLength(1));
+    await act(async () => new Promise((done) => setTimeout(done, 50)));
+    expect(screen.queryByRole("alert")).toBeNull();
+    server.timed = { ...server.timed, state: "result", acts };
+    await news();
+    await waitFor(() => expect(box()).toMatch(/^Runs next/));
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  test.each([
+    [undefined, "Resume the scheduled times", "Resume the unfinished work"],
+    ["zh-CN" as const, "恢复定时执行", "恢复执行未完成的工作"],
+  ])(
+    "each of two buttons says what it resumes (%s)",
+    async (locale, times, work) => {
+      given(
+        {
+          status: "paused",
+          state: "error",
+          last: taskTime({ at: AT, state: "error" }),
+          acts: ["change", "withdraw", "resume"],
+        },
+        { piece: unfinished({}) },
+      );
+      await open(undefined, locale);
+      expect(await screen.findByRole("button", { name: work })).toBeTruthy();
+      expect(screen.getByRole("button", { name: times })).toBeTruthy();
+    },
+  );
 
   test("withdraws it only after a question", async () => {
     given({ state: "working" }, { piece: unfinished({ status: "running" }) });
@@ -553,6 +656,34 @@ describe("what its owner does with it", () => {
     expect(screen.getByDisplayValue("Count the shelves")).toBeTruthy();
     expect(location.search).toBe("?new=1");
   });
+
+  test.each([
+    ["goes on", () => new Promise<Response>(() => undefined)],
+    ["fails", () => Promise.resolve(json({ detail: "x" }, 500))],
+  ])(
+    "a copy stays with its synth while reading the list of them %s",
+    async (_how, list) => {
+      const answer = nav.fetch.getMockImplementation()!;
+      nav.fetch.mockImplementation((url: string, init?: RequestInit) =>
+        new URL(url, "http://web.example.com").pathname ===
+        "/api/agent-instances"
+          ? list()
+          : (answer(url, init) as Promise<Response>),
+      );
+      given();
+      await open();
+      await more(/^Make a copy/);
+      const who =
+        await screen.findByLabelText<HTMLSelectElement>("Who does it?");
+      expect(who.selectedOptions[0]!.textContent).toBe("Nova · Shared");
+      press("Schedule");
+      await waitFor(() =>
+        expect(acted()).toMatchObject([
+          { path: "/api/synth-tasks", body: { instance_id: NOVA } },
+        ]),
+      );
+    },
+  );
 
   test("offers only what can be done now", async () => {
     given(

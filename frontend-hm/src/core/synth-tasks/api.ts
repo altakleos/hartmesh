@@ -23,6 +23,8 @@ export interface SynthTask extends Pick<
   synth: { id: string; name: string; status: string; owner_id: string | null };
   /** Whether others see the synth. */
   shared: boolean;
+  /** False while it is its giver's alone; null where the synth is private. */
+  open_to_everyone?: boolean | null;
   /** It runs again when the owner resumes it: the synth has a new one, or had none. */
   off: { reason: string; at: string; previous_owner: string | null } | null;
   withdrawn: { by: string | null; at: string | null } | null;

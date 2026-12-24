@@ -229,6 +229,16 @@ describe("a copy", () => {
     expect(copy.due).toBeUndefined();
     expect(requestOf(blankTask(copy), mine).kind).toBe("start");
   });
+
+  it("is not open because the task it was made from is", () => {
+    for (const basis of [
+      timed({ open_to_everyone: true }),
+      work({ open_to_everyone: true }),
+    ])
+      expect(requestOf(blankTask(copyOf(basis)), mine).body).toMatchObject({
+        open_to_everyone: false,
+      });
+  });
 });
 
 describe("files of a conversation", () => {

@@ -68,7 +68,8 @@ async function open(
         locale,
       ),
   );
-  if (server.synths.length) await screen.findByRole("option", { name: "Nova" });
+  if (server.synths.length)
+    await screen.findAllByRole("option", { name: / · / });
   return { given, cancel };
 }
 const words = () => screen.getByLabelText<HTMLTextAreaElement>(/^What should/);
@@ -160,7 +161,13 @@ test("somebody it is shared with can only start it at once", async () => {
   expect(once().body).not.toHaveProperty("review_required");
 });
 
-test("the lines say who sees it and what can be used", async () => {
+const heard = () =>
+  screen.getAllByRole("status").find((node) => node.matches(".sr-only"))!
+    .textContent;
+const everyone = () =>
+  screen.queryByRole("switch", { name: "Open to everyone" });
+
+test("the box says who can open it and what can be used", async () => {
   const given = { given: true, reason: null, host: "x", can_give: true };
   server.connections = {
     [NOVA]: [
@@ -174,8 +181,11 @@ test("the lines say who sees it and what can be used", async () => {
   };
   await open();
   const lines = () =>
-    document.getElementById(who().getAttribute("aria-describedby")!)!
-      .textContent;
+    who()
+      .getAttribute("aria-describedby")!
+      .split(" ")
+      .map((id) => document.getElementById(id)?.textContent)
+      .join("");
   expect(lines()).toBe(
     "Only you see this task and its results. It cannot ask you anything." +
       "HartMesh can use what your chats use: your files, the web and your company's connections.",
@@ -183,56 +193,104 @@ test("the lines say who sees it and what can be used", async () => {
   type(who(), NOVA);
   await waitFor(() =>
     expect(lines()).toBe(
-      "Everyone Nova is shared with, now or later, sees this task, its questions and its results. Questions come to you." +
+      "Only you can open this task. Questions and the result come to you." +
+        "Nova remembers what it learns, and may use it with anyone it is shared with." +
         "Nova can use Asana, Gmail, and QuickBooks.",
     ),
   );
-  const heard = () =>
-    screen.getAllByRole("status").find((node) => node.matches(".sr-only"))!
-      .textContent;
   await waitFor(() =>
-    expect(heard()).toMatch(/^Everyone Nova .+QuickBooks\.$/),
+    expect(heard()).toMatch(/^Only you can open .+QuickBooks\.$/),
   );
+  expect(everyone()!.getAttribute("aria-checked")).toBe("false");
   type(who(), RIGEL);
   await waitFor(() =>
     expect(heard()).toBe(
-      "Only you see this task and its results. Questions come to you.",
+      "Only you can open this task. Questions and the result come to you. " +
+        "Rigel remembers what it learns, and uses it only with you.",
     ),
   );
-  expect(lines()).toBe(heard());
+  // Nobody else can use a private one, so there is nothing to open.
+  expect(everyone()).toBeNull();
   type(who(), VEGA);
   await waitFor(() =>
     expect(lines()).toBe(
-      "Everyone Vega is shared with, now or later, sees this task, its questions and its results. Questions go to Casey Hall, who reviews the result." +
+      "Only you can open this task. Questions and the result come to you." +
+        "Vega remembers what it learns, and may use it with anyone it is shared with." +
         "Vega can use Gmail.",
     ),
   );
+  type(who(), "");
+  expect(everyone()).toBeNull();
 });
 
-test("a brief that says nothing about it asks for a review", async () => {
-  server.policy = undefined;
-  await open({ who: VEGA, when: "now" });
+test("a colleague opens their task to everyone, and it is sent so", async () => {
+  const { given } = await open({ who: VEGA, when: "now" });
+  type(words(), "Count the shelves.");
+  fireEvent.click(everyone()!);
+  const said =
+    "Everyone who can use Vega, now or later, can open this task and answer its questions. The result comes to you.";
+  expect(screen.getAllByText(said)).toHaveLength(2);
+  expect(heard()).toBe(said);
+  expect(everyone()!.getAttribute("aria-checked")).toBe("true");
+  press("Start");
+  await waitFor(() => expect(given).toHaveBeenCalled());
+  expect(once().body).toMatchObject({ open_to_everyone: true });
+});
+
+test("a synth that nobody knows here never turns into the assistant", async () => {
+  server.synths = [rigel];
+  const start = { who: NOVA, when: "repeats", words: "Count." } as const;
+  await act(
+    async () =>
+      void renderSynth(
+        <TaskForm
+          start={start}
+          cancel={rs.fn()}
+          backRef={createRef()}
+          onGiven={rs.fn()}
+        />,
+      ),
+  );
+  press("Schedule");
   expect(
-    await screen.findByText(/Casey Hall, who reviews the result\.$/),
+    await screen.findByText("This synth is not available to you."),
   ).toBeTruthy();
+  expect(screen.queryByText(/^Only you see this task/)).toBeNull();
+  expect(server.sent).toEqual([]);
+  // Somebody else can still do it.
+  type(who(), RIGEL);
+  expect(screen.queryByText(/not available to you/)).toBeNull();
 });
 
-test.each([
-  ["en-US", /Questions go to Casey Hall\.$/, /reviews/],
-  ["zh-CN", /它会向 Casey Hall 提问。$/, /审核/],
-] as const)(
-  "no owner is said to review what the brief leaves unreviewed, in %s",
-  async (locale, ending, review) => {
-    server.policy = { review_required: false };
-    await open(undefined, locale);
-    type(screen.getAllByRole("combobox")[0]!, VEGA);
-    const heard = () =>
-      screen.getAllByRole("status").find((node) => node.matches(".sr-only"))!
-        .textContent;
-    await waitFor(() => expect(heard()).toMatch(ending));
-    expect(screen.queryByText(review)).toBeNull();
+test.each([nova, rigel])(
+  "of $name, whose memory is off, the box says nothing about remembering",
+  async (synth) => {
+    server.synths = [{ ...synth, memory_enabled: false }, vega];
+    await open({ who: synth.id, when: "now" });
+    expect(screen.getByText(/^Only you can open this task/)).toBeTruthy();
+    expect(screen.queryByText(/remembers/)).toBeNull();
   },
 );
+
+test("another synth means other people, so the switch is off again", async () => {
+  await open({ who: NOVA, when: "now" });
+  type(words(), "Count the shelves.");
+  fireEvent.click(everyone()!);
+  type(who(), VEGA);
+  expect(everyone()!.getAttribute("aria-checked")).toBe("false");
+  type(who(), NOVA);
+  expect(everyone()!.getAttribute("aria-checked")).toBe("false");
+  expect(words().value).toBe("Count the shelves.");
+});
+
+test("the box speaks Chinese", async () => {
+  await open({ who: NOVA, when: "now" }, "zh-CN");
+  expect(screen.getByRole("option", { name: "Nova · 共享" })).toBeTruthy();
+  fireEvent.click(screen.getByRole("switch", { name: "对所有人开放" }));
+  expect(heard()).toBe(
+    "所有能使用 Nova 的人，无论现在还是以后，都能打开此任务并回答它的问题。结果会发给你。",
+  );
+});
 
 test("choosing somebody else and going back loses nothing", async () => {
   await open();
@@ -277,9 +335,9 @@ test("synths that cannot take work stand there and cannot be chosen", async () =
   const options = within(who()).getAllByRole<HTMLOptionElement>("option");
   expect(options.map((item) => [item.textContent, item.disabled])).toEqual([
     ["HartMesh", false],
-    ["Nova", false],
-    ["Rigel (paused)", true],
-    ["Vega (no owner)", true],
+    ["Nova · Shared", false],
+    ["Rigel · Private (paused)", true],
+    ["Vega · Shared (no owner)", true],
   ]);
 });
 
@@ -289,6 +347,14 @@ test("without a synth nobody is asked who does it", async () => {
   await waitFor(() => expect(nav.fetch).toHaveBeenCalled());
   expect(screen.queryByLabelText("Who does it?")).toBeNull();
   expect(screen.getByText(/^Only you see this task/)).toBeTruthy();
+});
+
+test("where it answers names the heading of the page it will have", async () => {
+  await open({ who: null, when: "repeats", conversation: "chat-1" });
+  expect(document.body.textContent).toContain(
+    "lists those before it under Earlier.",
+  );
+  expect(document.body.textContent).not.toContain("History");
 });
 
 test("the field that is missing gets the focus and nothing is sent", async () => {

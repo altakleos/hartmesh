@@ -118,7 +118,6 @@ export interface Translations {
   agentWork: {
     execution: (name: string) => string;
     openConversation: string;
-    recordsOnly: (name: string) => string;
     reportedComplete: (name: string) => string;
     due: string;
     inputNotice: (name: string) => string;
@@ -137,7 +136,9 @@ export interface Translations {
     uncertain: (name: string) => string;
     uncertainWaiting: (name: string) => string;
     attemptFailed: (name: string, support: string) => string;
-    endedWithoutReport: (name: string) => string;
+    endedWithoutReport: (name: string, mayEdit: boolean) => string;
+    /** For somebody who can neither edit nor resume it; no `owner` where nobody can. */
+    endedWithoutReportReader: (name: string, owner: string | null) => string;
     recoverActivation: string;
     recoverActivationNote: string;
     cancel: string;
@@ -418,6 +419,7 @@ export interface Translations {
         reader: (name: string, owner: string) => string;
         readerOwnerless: (name: string) => string;
         otherConversation: string;
+        otherTask: string;
         pending: (name: string) => string;
         save: (path: string) => string;
         folder: (path: string) => string;

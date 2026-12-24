@@ -802,6 +802,7 @@ test("each screen shows the changes of its own place", async () => {
       path: "before-upgrade/d.md",
       action: "remove",
     }),
+    pending({ operation_id: "5", place: "other-task", path: null }),
   );
   routes[`GET ${CONVERSATION}`] = listing();
   routes[`GET ${EARLIER}`] = listing();
@@ -809,6 +810,7 @@ test("each screen shows the changes of its own place", async () => {
     library: words.recovery.save("library/a.md"),
     conversation: words.recovery.folder("conversations/thread/b.md"),
     other: words.recovery.otherConversation,
+    task: words.recovery.otherTask,
     earlier: words.recovery.remove("before-upgrade/d.md"),
   };
   const expectLines = async (...shown: (keyof typeof lines)[]) => {
@@ -818,7 +820,7 @@ test("each screen shows the changes of its own place", async () => {
         expect(screen.queryByText(text)).toBeNull();
   };
   let view = show({ before_upgrade: true });
-  await expectLines("library", "other");
+  await expectLines("library", "other", "task");
   view.unmount();
   view = await openPlanning();
   await expectLines("conversation");

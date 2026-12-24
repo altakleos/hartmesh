@@ -167,7 +167,7 @@ test("an external answer explains the change and takes focus @phone", async ({
   row.revision++;
   await refresh(page);
   await expect(
-    page.getByText("This assignment changed while you were reading it."),
+    page.getByText("This task changed while you were reading it."),
   ).toBeFocused();
   await expect(field(page)).toHaveCount(0);
   await expect

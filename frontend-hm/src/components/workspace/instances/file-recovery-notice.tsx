@@ -72,6 +72,7 @@ function describe(
   copy: ReturnType<typeof useI18n>["t"]["agentInstances"]["files"]["recovery"],
 ): string {
   const path = operation.path;
+  if (operation.place === "other-task") return copy.otherTask;
   if (path === null || operation.place === "other-conversation")
     return copy.otherConversation;
   switch (operation.action) {

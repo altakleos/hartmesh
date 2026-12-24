@@ -44,6 +44,8 @@ export interface TaskDraft {
   beside: Record<string, Beside>;
   same: boolean;
   conversation: string;
+  /** The switch below a shared synth. */
+  open?: boolean;
   /** Only for a task with a name that somebody typed. */
   name?: string;
   /** Only for work that has a due date, which can be taken away here. */
@@ -80,6 +82,7 @@ export function draftOf(basis: Basis): TaskDraft {
           review: record.review_required,
         },
       },
+      open: record.open_to_everyone ?? undefined,
       due: record.due_at ?? undefined,
     };
   }
@@ -104,6 +107,7 @@ export function draftOf(basis: Basis): TaskDraft {
           review: basis.task.review_required ?? undefined,
         },
       },
+      open: basis.task.open_to_everyone ?? undefined,
       name: basis.task.own_name ? basis.task.name : undefined,
     };
   return {
@@ -116,9 +120,10 @@ export function draftOf(basis: Basis): TaskDraft {
   };
 }
 
-/** What a new task starts with. It is named after its words, and nobody promised it for a day. */
+/** What a new task starts with. It is named after its words, is its giver's alone, and nobody promised it for a day. */
 export function copyOf(basis: Basis): TaskDraft {
   const draft = draftOf(basis);
+  delete draft.open;
   delete draft.name;
   delete draft.due;
   const files = draft.who ? draft.beside[draft.who]?.files : undefined;
@@ -356,6 +361,7 @@ export function requestOf(
     responsibility:
       duty && beside?.responsibility ? beside.responsibility : null,
     sources: sourcesOf(beside?.files),
+    ...(doer.sharing === "shared" ? { open_to_everyone: !!draft.open } : {}),
     // Left out, it is as the brief says.
     ...(reviewIsOpen(draft, doer, policy)
       ? { review_required: reviewed(draft, doer, policy) }

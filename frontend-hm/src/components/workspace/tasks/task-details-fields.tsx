@@ -284,7 +284,7 @@ function Destination({
   refusal?: ReactNode;
   change: (part: Partial<TaskDraft>) => void;
 }) {
-  const { t } = useI18n();
+  const { locale, t } = useI18n();
   const copy = t.scheduledTasks.editor;
   const id = useId();
   const opener = useRef<HTMLButtonElement>(null);
@@ -314,7 +314,9 @@ function Destination({
               id={`${id}-${reuse}`}
               className="text-muted-foreground block text-sm"
             >
-              {reuse ? copy.reuseHelp : copy.freshHelp}
+              {reuse
+                ? copy.reuseHelp
+                : taskFormTranslations(locale).answersAlone}
             </span>
           </span>
         </label>

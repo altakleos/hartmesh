@@ -56,9 +56,9 @@ const en = {
   changes: "Request changes",
   unticked: "Tick the box to accept.",
   meaning: (name: string) =>
-    `Accepting marks the assignment done. You accept what ${name} reported; open the files first if they matter.`,
+    `Accepting marks the task done. You accept what ${name} reported; open the files first if they matter.`,
   change: "What should change?",
-  changeHelp: (name: string) => `${name} gets this with the assignment.`,
+  changeHelp: (name: string) => `${name} gets this with the task.`,
   changeOnce: (day: string) =>
     `This changes the result of ${day} only. To change what it does every time, edit the task.`,
   changeEmpty: "Say what should change.",

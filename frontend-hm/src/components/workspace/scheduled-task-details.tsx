@@ -639,7 +639,11 @@ export function ScheduledTaskDetails({
             <section className="space-y-2 text-sm">
               <h3 className="text-base font-semibold">{copy.where}</h3>
               {task.context_mode === "fresh_thread_per_run" ? (
-                <p>{copy.fresh}</p>
+                <p>
+                  {arranged
+                    ? taskPageTranslations(locale).freshEach
+                    : copy.fresh}
+                </p>
               ) : task.thread_id && titleFailed ? (
                 <div>
                   <p>{copy.nameFailed}</p>

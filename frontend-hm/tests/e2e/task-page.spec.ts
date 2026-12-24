@@ -446,10 +446,8 @@ for (const own of [false, true])
     await expect(title).toBeFocused();
     await expect(seen(page, /All 38 shelves/)).toBeVisible();
     await expect(seen(page, /The third shelf/)).toHaveCount(0);
-    for (const name of ["Edit", "More", "Resume", "Request changes"])
-      await expect(page.getByRole("button", { name, exact: true })).toHaveCount(
-        0,
-      );
+    for (const name of [/^Edit$/, /^More$/, /^Resume/, /^Request changes$/])
+      await expect(page.getByRole("button", { name })).toHaveCount(0);
     // Its history is read there, too, and leads back to it.
     await page.getByRole("button", { name: "History" }).press("Enter");
     await expect(page.getByRole("heading", { name: "History" })).toBeFocused();
@@ -516,6 +514,25 @@ for (const zh of [false, true])
       expect(tops[0]!.slice(1)).toEqual([true, true]);
     }
   });
+
+test("@phone older times that do not come leave the focus on their button", async ({
+  page,
+}) => {
+  await serve(page, "done");
+  await page.route("**/api/synth-tasks/*/earlier*", (route) =>
+    route.request().url().includes("cursor=more")
+      ? route.fulfill({ status: 503, json: { detail: "x" } })
+      : route.fulfill({ json: { times: EARLIER, next_cursor: "more" } }),
+  );
+  await open(page);
+  const older = page.getByRole("button", { name: "Show older" });
+  await older.focus();
+  await page.keyboard.press("Enter");
+  const again = page
+    .getByRole("region", { name: "Earlier" })
+    .getByRole("button", { name: "Try again" });
+  await expect(again).toBeFocused();
+});
 
 test("@phone the settings of a synth say what its scheduled tasks do", async ({
   page,
@@ -635,7 +652,7 @@ test("@phone it is withdrawn after a question, by the keyboard alone", async ({
     acts: [],
   };
   await asks.getByRole("button", { name: "Withdraw" }).press("Enter");
-  await expect(page.getByText(/^Withdrawn by you, today\.$/i)).toBeVisible();
+  await expect(page.getByText(/^Withdrawn by you, today\.$/)).toBeVisible();
   await expect(more).toHaveCount(0);
   await expect(page.getByText(/All 40 shelves are counted/)).toBeVisible();
 });

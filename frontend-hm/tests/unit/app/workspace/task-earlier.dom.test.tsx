@@ -297,6 +297,38 @@ describe("the times before", () => {
     await waitFor(async () => expect(await rows()).toHaveLength(45));
     expect(screen.queryByRole("button", { name: "Show older" })).toBeNull();
   });
+
+  test("the focus stays on the button when the next ones do not come", async () => {
+    given(
+      Array.from({ length: 25 }, (_, index) =>
+        time(25 - index, { id: `n-${index}` }),
+      ),
+    );
+    let fail!: () => void;
+    let asked = 0;
+    const answer = nav.fetch.getMockImplementation()!;
+    nav.fetch.mockImplementation((url: string, init?: RequestInit) => {
+      if (!url.includes("cursor=")) return answer(url, init) as unknown;
+      asked++;
+      return new Promise((_, reject) => {
+        fail = () => reject(new TypeError("offline"));
+      });
+    });
+    await open();
+    const older = await screen.findByRole("button", { name: "Show older" });
+    older.focus();
+    fireEvent.click(older);
+    await waitFor(() =>
+      expect(older.getAttribute("aria-disabled")).toBe("true"),
+    );
+    // A disabled one would let go of the focus.
+    expect(older).toHaveProperty("disabled", false);
+    fireEvent.click(older);
+    expect(asked).toBe(1);
+    await act(async () => fail());
+    await waitFor(() => expect(older.textContent).toBe("Try again"));
+    expect(document.activeElement).toBe(older);
+  });
 });
 
 describe("one of them", () => {
@@ -359,7 +391,7 @@ describe("one of them", () => {
       await screen.findByText(/It did not finish Saturday, Nov 14/),
     ).toBeTruthy();
     expect(screen.queryByText(/runs again/)).toBeNull();
-    expect(screen.queryByRole("button", { name: "Resume" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Resume/ })).toBeNull();
   });
 
   test("that is the newest, or none, shows the task instead", async () => {

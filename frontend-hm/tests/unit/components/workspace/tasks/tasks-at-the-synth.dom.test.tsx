@@ -29,12 +29,15 @@ import { cleanSynth, renderSynth } from "../../../helpers/render-synth";
 import { json, NOVA, serve, server } from "../../../helpers/task-server";
 
 const withdrawn = { by: "toni", at: "2026-12-14T08:00:00Z" };
-/** Two that come again and two that do not. */
+const off = { reason: "hand-over", at: withdrawn.at, previous_owner: "bo" };
+/** Two that run, two that stand still already and two that are over. */
 const some: SynthTask[] = [
   synthTask({ id: "a" }),
-  synthTask({ id: "b", status: "paused" }),
-  synthTask({ id: "c", withdrawn }),
-  synthTask({ id: "d", schedule_type: "once", status: "completed" }),
+  synthTask({ id: "b" }),
+  synthTask({ id: "c", status: "paused" }),
+  synthTask({ id: "d", off }),
+  synthTask({ id: "e", withdrawn }),
+  synthTask({ id: "f", schedule_type: "once", status: "completed" }),
 ];
 
 beforeEach(() => {
@@ -77,7 +80,7 @@ const says = async (
   return said;
 };
 
-test("pausing a synth says how many of its scheduled tasks stand still", async () => {
+test("pausing a synth counts the scheduled tasks that this stops, and no other", async () => {
   expect(await says(some)).toBe("Its 2 scheduled tasks do not run either.");
   expect(await says(some.slice(0, 1))).toBe(
     "Its scheduled task does not run either.",
@@ -91,15 +94,15 @@ test("pausing a synth says how many of its scheduled tasks stand still", async (
   );
 });
 
-test("handing it over says who has to resume them", async () => {
+test("handing it over says who has to resume them, also those that stand still", async () => {
   expect(await says(some, "Casey Hall")).toBe(
-    "Its 2 scheduled tasks are off until Casey resumes them.",
+    "Its 4 scheduled tasks are off until Casey resumes them.",
   );
   expect(await says(some.slice(0, 1), "casey@example.com")).toBe(
     "Its scheduled task is off until casey@example.com resumes it.",
   );
   expect(await says(some, "Casey Hall", "zh-CN")).toBe(
-    "它的 2 个定时任务将关闭，直到 Casey 恢复。",
+    "它的 4 个定时任务将关闭，直到 Casey 恢复。",
   );
   expect(await says(some.slice(0, 1), "Casey Hall", "zh-CN")).toBe(
     "它的定时任务将关闭，直到 Casey 恢复。",

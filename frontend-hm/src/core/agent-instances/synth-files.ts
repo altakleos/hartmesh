@@ -126,7 +126,8 @@ export type RecoveryPlace =
   | "assignment"
   | "conversation"
   | "before-upgrade"
-  | "other-conversation";
+  | "other-conversation"
+  | "other-task";
 
 /** A file change that did not finish and that the caller may accept. */
 export interface PendingFileOperation {
@@ -177,7 +178,8 @@ export function changesOf(
       case "library":
         return (
           operation.place === "library" ||
-          (screen.owner && operation.place === "other-conversation") ||
+          (screen.owner &&
+            ["other-conversation", "other-task"].includes(operation.place)) ||
           // While the earlier files are being moved there is no such folder yet.
           (screen.owner &&
             screen.moving &&

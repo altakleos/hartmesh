@@ -205,7 +205,7 @@ test("shows, refreshes, and cancels current-chat background tasks", async ({
   await trigger.click();
 
   await expect(
-    page.getByRole("heading", { name: "Background tasks" }),
+    page.getByRole("heading", { name: "Background work" }),
   ).toBeVisible();
   await expect(page.getByText("Generate quarterly report")).toBeVisible();
   await expect(page.getByText("Export archive")).toBeVisible();
@@ -244,7 +244,7 @@ test("shows, refreshes, and cancels current-chat background tasks", async ({
   await expect(page.getByText("Approve the revised budget?")).toBeVisible();
   await expect(
     page.getByText(
-      "This integration cannot send your response back to the remote task yet.",
+      "This integration cannot send your response back to the remote work yet.",
     ),
   ).toBeVisible();
 
@@ -263,16 +263,19 @@ test("shows, refreshes, and cancels current-chat background tasks", async ({
 
   await page
     .getByTestId("background-task-task-report")
-    .getByRole("button", { name: "Cancel task" })
+    .getByRole("button", {
+      name: "Cancel Generate quarterly report",
+      exact: true,
+    })
     .click();
   await expect(
     page
       .getByTestId("background-task-task-report")
-      .getByRole("button", { name: "Cancelling…" }),
+      .getByRole("button", { name: "Cancelling… Generate quarterly report" }),
   ).toBeDisabled();
   await expect(
     page.getByTestId("background-task-task-report").getByRole("button", {
-      name: "Cancel task",
+      name: "Cancel Generate",
     }),
   ).toHaveCount(0);
 });
