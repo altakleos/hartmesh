@@ -37,6 +37,9 @@ Everybody with access sees title and text, in Telegram. A change to another owne
 a released seat call `leave_owner`; turning an account off and on does not. Every
 deletion of a synth calls `forget`. A shared copy of a private synth takes the needs
 without a time, skills and work policy; store, log and answer nothing that says it is one.
+`own_words.py` has a model write a new synth's name, instructions and needs from its
+creator's words. The answer's `kind` decides, never its text; the words go as data. A
+fault in the form is tried once more and quotes nothing (`test_synth_own_words.py`).
 
 Company grants and registry bindings share the locked extensions-config write.
 Edits, disablement and owner changes preserve the grant. Recreation requires a

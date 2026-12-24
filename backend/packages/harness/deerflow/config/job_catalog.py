@@ -28,16 +28,16 @@ from pydantic import TypeAdapter, ValidationError
 
 from deerflow.mcp.service_catalog import ServiceCatalog
 
-from .pack_list import Fault, PackList, Texts, both, read_icon, read_texts
+from .pack_list import Fault, PackList, Texts, both, read_icon, read_text, read_texts
 from .ui_config import MAX_ROLES, RoleConfig, RoleSkills
 from .work_policy import WorkPolicy, WorkResponsibility
 
 _ID = re.compile(r"[a-z0-9-]{1,40}")
 _PLACEHOLDER = re.compile(r"\{[^}]*\}")
-_LIMITS = {"title": 60, "text": 120, "name": 60, "instructions": 16_000, "first": 2000}
+LIMITS = {"title": 60, "text": 120, "name": 60, "instructions": 16_000, "first": 2000}
 _LINES = frozenset({"instructions", "first"})
 _NEEDED = ("title", "text", "name", "instructions")
-_FIELDS = frozenset({"id", *_LIMITS, "icon", "needs", "requires", "skills", "work_policy"})
+_FIELDS = frozenset({"id", *LIMITS, "icon", "needs", "requires", "skills", "work_policy"})
 MAX_NEEDS = MAX_REQUIRES = 4
 _SKILLS = TypeAdapter(RoleSkills)
 
@@ -128,13 +128,20 @@ def _known_services(catalogue: ServiceCatalog) -> frozenset[str] | None:
 
 
 def _texts(value: object, name: str, limit: int, *, lines: bool = False, open_end: bool = False) -> Texts:
-    texts = read_texts(value, name, limit, lines=lines, open_end=open_end)
-    for language, text in texts.items():
-        if any("\x80" <= char <= "\x9f" for char in text):
-            raise Fault(f"{name}.{language}: a control or reordering character")
-        if _PLACEHOLDER.search(text):
-            raise Fault(f"{name}.{language}: a placeholder")
-    return texts
+    return {language: _usable(text, f"{name}.{language}") for language, text in read_texts(value, name, limit, lines=lines, open_end=open_end).items()}
+
+
+def _usable(text: str, name: str, wished: str = "") -> str:
+    if any("\x80" <= char <= "\x9f" for char in text):
+        raise Fault(f"{name}: a control or reordering character")
+    if any(placeholder not in wished for placeholder in _PLACEHOLDER.findall(text)):
+        raise Fault(f"{name}: a placeholder")
+    return text
+
+
+def read_job_text(value: object, name: str, limit: int, *, wished: str = "") -> str:
+    """One line in one language, by the rules of the list. ``wished``: what a person wrote, whose braces are no placeholder."""
+    return _usable(read_text(value, name, limit), name, wished)
 
 
 class _Reader:
@@ -157,7 +164,7 @@ class _Reader:
                 raise Fault(f"{field}: missing")
         return Job(
             identifier,
-            **{field: _texts(entry[field], field, limit, lines=field in _LINES, open_end=field == "first") for field, limit in _LIMITS.items() if field in entry},
+            **{field: _texts(entry[field], field, limit, lines=field in _LINES, open_end=field == "first") for field, limit in LIMITS.items() if field in entry},
             icon=read_icon(entry),
             needs=self._needs(entry.get("needs", [])),
             requires=self._requires(entry.get("requires", [])),

@@ -16,7 +16,7 @@ import math
 import re
 import threading
 import uuid
-from collections.abc import AsyncIterator, Mapping
+from collections.abc import AsyncIterator, Coroutine, Mapping
 from contextlib import aclosing, asynccontextmanager, nullcontext
 from copy import deepcopy
 from dataclasses import dataclass, replace
@@ -4555,6 +4555,19 @@ async def _stop_helper_tasks(*tasks: asyncio.Future) -> None:
             task.exception()
     if caller_cancelled is not None:
         raise caller_cancelled
+
+
+async def until_client_leaves[T](request: Request, work: Coroutine[Any, Any, T]) -> T | None:
+    """What *work* returns or raises, or None once the client has gone; *work* is cancelled then. Nothing may still have to read the body."""
+    stop_watching = asyncio.Event()
+    working = asyncio.ensure_future(work)
+    watcher = asyncio.ensure_future(_wait_for_client_disconnect(request, stop_watching))
+    try:
+        await asyncio.wait({working, watcher}, return_when=asyncio.FIRST_COMPLETED)
+        return working.result() if working.done() else None
+    finally:
+        stop_watching.set()
+        await _stop_helper_tasks(working, watcher)
 
 
 async def _consume_until_terminal(bridge: StreamBridge, record: RunRecord, run_mgr: RunManager) -> bool:

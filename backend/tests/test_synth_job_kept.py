@@ -58,6 +58,7 @@ def listed(opened, pack, monkeypatch):
 
     config = AppConfig.model_validate({"sandbox": {"use": "test"}, "product_pack": {"path": str(pack)}, "ui": {"roles": [_role(id="analyst", skills=[])]}})
     monkeypatch.setattr(roles, "get_app_config", lambda: config)
+    monkeypatch.setattr("app.gateway.deps.get_config", lambda: config)
     monkeypatch.setattr(routes, "get_agents_api_config", lambda: SimpleNamespace(enabled=True))
     monkeypatch.setattr(service_catalog, "_current", load_service_pack(pack))
     monkeypatch.setattr(prompt, "get_enabled_skills_for_config", lambda config, user_id: [SimpleNamespace(name="data-analysis", category=SkillCategory.PUBLIC)])

@@ -205,7 +205,10 @@ async def list_roles(request: Request):
     if not (await run_file_io(get_agents_api_config)).enabled:
         raise HTTPException(403, "Agent management API is disabled")
     if synth_start.SYNTH_START_READY:
-        return await run_file_io(roles_and_jobs)
+        from app.gateway.deps import get_config
+        from app.gateway.routers.own_words import own_words_state
+
+        return {**await run_file_io(roles_and_jobs), "own_words": await own_words_state(request, await run_file_io(get_config))}
     return {"roles": await run_file_io(role_templates)}
 
 

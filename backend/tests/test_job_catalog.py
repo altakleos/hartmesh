@@ -411,12 +411,14 @@ async def test_open_the_route_gives_the_jobs_and_the_same_list_as_roles(opened, 
     write_list(pack, new(job("waits", requires=[UNTESTED]), job(needs=[service(UNTESTED), FILE], skills=["no-such-skill"]), job("broken", icon="rocket")))
     config = AppConfig.model_validate({"sandbox": {"use": "test"}, "product_pack": {"path": str(pack)}, "tenant_bundle": {"path": str(tmp_path)}, "ui": {"roles": [_role(skills=[])]}})
     monkeypatch.setattr(roles, "get_app_config", lambda: config)
+    monkeypatch.setattr("app.gateway.deps.get_config", lambda: config)
     monkeypatch.setattr(routes, "get_agents_api_config", lambda: type("Enabled", (), {"enabled": True}))
     monkeypatch.setattr(service_catalog, "_current", load_service_pack(pack))
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=request_app(instances[0])), base_url="http://test") as client:
         path = "/api/agent-instances/roles"
         answer = (await client.get(path)).json()
         assert (await client.get(path)).json() == answer
+        assert answer.keys() == {"roles", "jobs", "own_words"} and answer["own_words"] == {"state": "no-model"}
         (shown,) = answer["jobs"]
         assert len(shown.pop("digest")) == 64
         assert shown == {**job(), "icon": None, "needs": [FILE], "first": None}
