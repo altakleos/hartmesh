@@ -161,4 +161,6 @@ async def read_service_question(thread_id: ThreadId, request_id: str, request: R
         form = row["form"]
         offered = [choice for choice in form["choices"] if administrator or row["scope"] == "personal" or choice["kind"] != "always"]
         view.update(title=form["title"], message=form["message"], choices=offered, withheld=len(form["choices"]) - len(offered))
+    if row["state"] == "open" and row["answered_at"]:
+        view["answer_lost"] = True
     return view

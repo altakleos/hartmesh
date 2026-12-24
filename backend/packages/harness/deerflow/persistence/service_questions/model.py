@@ -17,9 +17,11 @@ class ServiceQuestionRow(Base):
     ``state``: ``open``, ``sending`` (an answer's run holds it: ``claim_run_id``),
     then one of ``answered`` (``choice_kind`` says how), ``expired``,
     ``not_done`` (the replay brought a question the product does not show) and
-    ``not_answered`` (the asker wrote on instead). Delivery is gated on this
-    row's state alone. ``form`` and ``request_state`` are the service's,
-    and are erased when the question ends.
+    ``not_answered`` (the asker wrote on instead), or ``unknown`` in place of all
+    but an accepted approval after an earlier answer that may have reached the
+    service: ``answered_at`` of an open question says when. Delivery is gated on this row's state alone.
+    ``form`` and ``request_state`` are the service's, and are erased when the
+    question ends.
     """
 
     __tablename__ = "service_questions"
