@@ -197,8 +197,8 @@ export function SettingsDialog({
     unread: presentationUnread,
   } = useWorkspacePresentation();
   const { providerName } = useBranding();
-  const listsPeople =
-    useFeatures(selectPeoplePage).data === true && administrator;
+  const { data: peopleListed } = useFeatures(selectPeoplePage);
+  const listsPeople = peopleListed === true && administrator;
   const channels = useSettingsChannels(
     defaultSection === "channels",
     defaultSection === "channels" ? app : undefined,
@@ -265,7 +265,11 @@ export function SettingsDialog({
   const additional = [
     {
       id: "people",
-      label: listsPeople ? labels.peopleList : labels.people,
+      // Seats are the administrators' business, also in what others read at this address.
+      label:
+        administrator && peopleListed === false
+          ? labels.people
+          : labels.peopleList,
       icon: UsersRoundIcon,
     },
     { id: "aiModels", label: t.aiModels.section, icon: CpuIcon },
@@ -287,6 +291,9 @@ export function SettingsDialog({
   const active = defaultSection === "list" ? "account" : defaultSection;
   // The address of a page that this person isn't offered says so.
   const notOffered = !allRows.some(({ id }) => id === active);
+  // Which of its two pages People is, only the server's answer says.
+  const waits =
+    notOffered || (active === "people" && peopleListed === undefined);
   // The lists of the company's connections, which are pages of Connections.
   const list =
     active === "connections" && administrator
@@ -640,9 +647,9 @@ export function SettingsDialog({
               <DialogHistory.Provider value={historyScope}>
                 {/* A page that is offered anyway doesn't wait: it would ask again
                     as it opens, and wait again, for as long as reads fail. */}
-                {notOffered && presentationLoading ? (
+                {waits && presentationLoading ? (
                   <SettingsPageLoading />
-                ) : notOffered && presentationUnread ? (
+                ) : waits && presentationUnread ? (
                   <SettingsPageUnread focusTitle={focusTitle} />
                 ) : notOffered ? (
                   <p role="status" className="text-sm">

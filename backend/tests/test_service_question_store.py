@@ -129,6 +129,51 @@ async def test_writing_on_closes_only_the_writers_open_questions(questions):
     assert (await questions.get(mine))["form"] is None
 
 
+async def _ended(questions, run_id):
+    async with questions.sessions.begin() as session:
+        (await session.get(RunRow, run_id)).status = "interrupted"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("how", ["no reply", "run gone and the card read", "run gone"])
+async def test_writing_on_after_an_answer_that_may_have_arrived_ends_as_unknown(questions, how):
+    question_id = await _open(questions)
+    await _claim(questions, question_id, "run-2")
+    if how == "no reply":
+        await questions.release(question_id, "run-2", sent=True)
+    else:
+        await _ended(questions, "run-2")
+        if how == "run gone and the card read":
+            await questions.reopen_if_stale(question_id)
+    if how != "run gone":
+        # The question is open, so the download names no time of an answer.
+        [mine] = await questions.for_requester("ana")
+        assert (mine["state"], mine["answered_at"]) == ("open", None)
+        # A later attempt that never left does not make the first one undone.
+        await _claim(questions, question_id, "run-3")
+        await questions.release(question_id, "run-3", sent=False)
+    assert await questions.close_unanswered("chat", "ana") == 1
+    row = await questions.get(question_id)
+    assert (row["state"], row["form"], row["request_state"]) == ("unknown", None, None) and row["answered_at"]
+
+
+@pytest.mark.asyncio
+async def test_writing_on_after_an_answer_that_never_left_ends_as_not_answered(questions):
+    question_id = await _open(questions)
+    await _claim(questions, question_id, "run-2")
+    await questions.release(question_id, "run-2", sent=False)
+    assert await questions.close_unanswered("chat", "ana") == 1
+    assert (await questions.get(question_id))["state"] == "not_answered"
+
+
+@pytest.mark.asyncio
+async def test_writing_on_leaves_an_answer_whose_run_is_active(questions):
+    question_id = await _open(questions)
+    await _claim(questions, question_id, "run-2")
+    assert await questions.close_unanswered("chat", "ana") == 0
+    assert (await questions.get(question_id))["state"] == "sending"
+
+
 @pytest.mark.asyncio
 async def test_rows_record_the_incarnation_and_are_deleted_by_thread(questions):
     question_id = await _open(questions)

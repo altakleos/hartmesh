@@ -53,7 +53,8 @@ DECLINED = "The person declined, so this call had no effect. Say so plainly, and
 EXPIRED = "{vendor} no longer accepts that approval, so the call had no effect. The person may request it again if they still want it."
 NOT_ANSWERED = "The person moved on without replying to {vendor}'s approval request, so the call had no effect."
 HELD_BACK = "This was not done: the person who was asked has changed what you may do with their {vendor} account. Say so plainly, do not try again and do not look for another way. They can change it in your settings."
-UNKNOWN = (
+UNKNOWN = "An earlier answer from the person was sent to {vendor}, but no result came back, so nobody knows whether this was done. Say so plainly, ask them to check in {vendor}, do not try again and do not look for another way."
+UNKNOWN_SINCE = (
     "The person's answer was sent to {vendor}, but no result came back, so nobody knows whether this was done. Say so plainly, ask them to check in {vendor}, "
     "do not try again and do not look for another way. They have since changed what you may do with their {vendor} account."
 )

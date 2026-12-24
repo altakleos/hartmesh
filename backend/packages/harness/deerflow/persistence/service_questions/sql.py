@@ -6,14 +6,17 @@ single gate on delivery: regenerating, editing or rolling back a conversation
 finds no ``open`` row and delivers nothing. A row a dead or stopped run left in
 ``sending`` is ``open`` again once that run is no longer active.
 
+An open question keeps in ``answered_at`` when an earlier answer other than a
+refusal may have reached the service. Only an approval that the service accepts
+settles what that one did. However else the question ends, it is ``unknown``:
+nobody can say that nothing was done.
+
 Where the person has kept the tool from the synth, the question is over and
 opens no more. Whoever saves that choice ends the waiting questions in the same
 transaction, after the grant row; ``create`` locks that row too, so a question
 arriving meanwhile is either ended or never stored. One whose answer is on its
-way is ``stopping`` until its run knows what became of it. ``held_back`` says that
-nothing was done, so an answer that may have reached the service, now or in an
-earlier attempt, ends as ``unknown``: an open question keeps the time of that
-attempt in ``answered_at``.
+way is ``stopping`` until its run knows what became of it: ``held_back`` where
+nothing was done, or ``unknown`` as above.
 """
 
 from __future__ import annotations
@@ -23,7 +26,7 @@ from collections.abc import Mapping
 from datetime import UTC, datetime
 from typing import Any, NamedTuple
 
-from sqlalchemy import case, delete, exists, null, select, update
+from sqlalchemy import and_, case, delete, exists, false, not_, null, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from deerflow.persistence.agent_instances.model import AgentConversationRow, AgentInstanceRow
@@ -34,6 +37,10 @@ from deerflow.persistence.thread_meta.model import ThreadMetaRow
 
 ENDED = {"form": None, "request_state": None}
 CLAIMED = ("sending", "stopping")
+APPROVALS = ("once", "always")
+_ANSWERING = exists().where(RunRow.run_id == Row.claim_run_id, RunRow.status.in_(("pending", "running")))
+# A refusal does nothing, whether it arrived or not.
+_REFUSES = Row.choice_kind == "decline"
 
 
 class ServiceQuestionClaim(NamedTuple):
@@ -48,8 +55,9 @@ class ServiceQuestionClaim(NamedTuple):
 
 
 def _over(sent: bool = False) -> dict[str, Any]:
-    """What a question becomes that the person's choice ends."""
-    return {"state": "unknown" if sent else case((Row.answered_at.is_not(None), "unknown"), else_="held_back"), "answered_at": datetime.now(UTC), **ENDED}
+    """What a question becomes that the person's choice ends. ``sent``: the service may have read the answer it holds."""
+    earlier = Row.answered_at.is_not(None)
+    return {"state": case((or_(earlier, not_(_REFUSES)) if sent else earlier, "unknown"), else_="held_back"), "answered_at": datetime.now(UTC), **ENDED}
 
 
 def _over_if(ends: Any, sent: bool = False, **others: Any) -> dict[str, Any]:
@@ -154,21 +162,29 @@ class ServiceQuestionRepository:
             return {**question, "state": "unknown" if question["answered_at"] else "held_back"}
 
     async def finish(self, question_id: str, run_id: str, state: str) -> bool:
-        """End a claimed question as the service replied; its text and state are erased. What did happen counts, whatever was saved meanwhile."""
-        ended = {**_over(), "state": case((Row.state == "stopping", _over()["state"]), else_=state) if state == "not_done" else state}
+        """End a claimed question as the service replied; its text and state are erased. What did happen counts, whatever was saved meanwhile.
+
+        After a lost answer, only an accepted approval ends it as anything but ``unknown``.
+        """
+        settled = Row.choice_kind.in_(APPROVALS) if state == "answered" else false()
+        lost = and_(Row.answered_at.is_not(None), not_(settled))
+        kept = and_(Row.state == "stopping", state == "not_done")
+        ended = case((lost, "unknown"), (kept, "held_back"), else_=state)
         async with self._sf.begin() as session:
-            result = await session.execute(update(Row).where(Row.id == question_id, Row.claim_run_id == run_id, Row.state.in_(CLAIMED)).values(**ended).execution_options(synchronize_session=False))
+            which = (Row.id == question_id, Row.claim_run_id == run_id, Row.state.in_(CLAIMED))
+            result = await session.execute(update(Row).where(*which).values(state=ended, answered_at=datetime.now(UTC), **ENDED).execution_options(synchronize_session=False))
             return result.rowcount == 1
 
     async def release(self, question_id: str, run_id: str, *, sent: bool) -> str | None:
         """No reply came, so the question is open again as it was, unless the person ended it meanwhile. ``sent``: the service may have read the answer."""
         async with self._sf.begin() as session:
-            await self._let_go(session, (Row.id == question_id, Row.claim_run_id == run_id), sent=sent)
+            await self._let_go(session, Row.id == question_id, Row.claim_run_id == run_id, sent=sent)
             return await session.scalar(select(Row.state).where(Row.id == question_id))
 
     @staticmethod
-    async def _let_go(session: AsyncSession, which: tuple, *, sent: bool) -> None:
-        again = {"state": "open", "claim_run_id": None, "choice": None, "choice_label": None, "choice_kind": None, **({"answered_at": datetime.now(UTC)} if sent else {})}
+    async def _let_go(session: AsyncSession, *which: Any, sent: bool) -> None:
+        earlier = {"answered_at": case((_REFUSES, Row.answered_at), else_=datetime.now(UTC))} if sent else {}
+        again = {"state": "open", "claim_run_id": None, "choice": None, "choice_label": None, "choice_kind": None, **earlier}
         await session.execute(update(Row).where(*which, Row.state.in_(CLAIMED)).values(**_over_if(Row.state == "stopping", sent, **again)).execution_options(synchronize_session=False))
 
     async def reopen_if_stale(self, question_id: str) -> None:
@@ -177,17 +193,19 @@ class ServiceQuestionRepository:
         The answer may have reached the service; a second attempt repeats the
         stored state, which the service ties to a single decision.
         """
-        active = exists().where(RunRow.run_id == Row.claim_run_id, RunRow.status.in_(("pending", "running")))
         async with self._sf() as session:
-            if not await session.scalar(select(Row.id).where(Row.id == question_id, Row.state.in_(CLAIMED), ~active)):
+            if not await session.scalar(select(Row.id).where(Row.id == question_id, Row.state.in_(CLAIMED), ~_ANSWERING)):
                 return
         async with self._sf.begin() as session:
-            await self._let_go(session, (Row.id == question_id, ~active), sent=True)
+            await self._let_go(session, Row.id == question_id, ~_ANSWERING, sent=True)
 
     async def close_unanswered(self, thread_id: str, requester_id: str) -> int:
         """The asker wrote on: their open questions in the thread end, and nothing is sent."""
+        theirs = (Row.thread_id == thread_id, Row.requester_id == requester_id)
+        ended = case((Row.answered_at.is_not(None), "unknown"), else_="not_answered")
         async with self._sf.begin() as session:
-            result = await session.execute(update(Row).where(Row.thread_id == thread_id, Row.requester_id == requester_id, Row.state == "open").values(state="not_answered", answered_at=datetime.now(UTC), **ENDED))
+            await self._let_go(session, *theirs, ~_ANSWERING, sent=True)
+            result = await session.execute(update(Row).where(*theirs, Row.state == "open").values(state=ended, answered_at=datetime.now(UTC), **ENDED))
             return result.rowcount
 
     async def states(self, thread_id: str) -> dict[str, str]:

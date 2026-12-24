@@ -91,8 +91,6 @@ const administratorStaticEntries = new Set([
   "settings.about.unnamedProviderVersionHint",
   "settings.providerEnablement",
   "settings.skills.installAdminRequired",
-  "synths.company.providerOnly",
-  "synths.company.accountOffNote",
 ]);
 
 function staticEntries(value: object, root = ""): Array<[string, string]> {

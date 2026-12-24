@@ -27,6 +27,7 @@ from sqlalchemy import select
 from app.gateway.auth_disabled import AUTH_SOURCE_AUTH_DISABLED, AUTH_SOURCE_SESSION
 from app.gateway.authz import require_permission
 from deerflow.agents.middlewares.service_question_middleware import ASKER_KEY, SOURCE
+from deerflow.config import synth_start
 from deerflow.mcp.service_catalog import GENERAL_CHOICES
 from deerflow.mcp.service_connections import get_connection_store, limiting_choice
 from deerflow.mcp.service_questions import ANSWER_TEXT
@@ -171,10 +172,13 @@ async def read_service_question(thread_id: ThreadId, request_id: str, request: R
         return {"state": "waiting", "vendor": row["vendor"], "waiting_for": name}
     administrator = await is_admin_user(request)
     view: dict[str, Any] = {"request_id": row["id"], "state": row["state"], "vendor": row["vendor"], "service_id": row["service_id"], "scope": row["scope"], "round": row["round"], "administrator": administrator, "outcome": _outcome(row)}
-    if row["state"] in {"held_back", "unknown"}:
+    # Nobody knows of an ``unknown`` one what ended it. Its line names the synth only for the person's own account.
+    if row["state"] == "held_back" or row["state"] == "unknown" and synth_start.SYNTH_START_READY and row["scope"] == "personal" and row["service_id"]:
         view["held_back"] = await _kept(row)
     if pending and row["form"]:
         form = row["form"]
         offered = [choice for choice in form["choices"] if administrator or row["scope"] == "personal" or choice["kind"] != "always"]
         view.update(title=form["title"], message=form["message"], choices=offered, withheld=len(form["choices"]) - len(offered))
+    if row["state"] == "open" and row["answered_at"]:
+        view["answer_lost"] = True
     return view

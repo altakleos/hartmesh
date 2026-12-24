@@ -4,7 +4,7 @@ import logging
 from datetime import UTC, datetime
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, HTTPException, Query, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
@@ -17,6 +17,7 @@ from app.gateway.auth.people import UserIdentifier
 from app.gateway.authz import require_permission
 from app.gateway.refusals import SynthUnavailable, unavailable_response
 from app.gateway.routers.spaces import StrictRequest, _actor, _http_error
+from app.gateway.storable_text import storable_text
 from deerflow.agent_instances import agent_access
 from deerflow.agent_instances.brief import BRIEF_MAX, brief_revision, document_of, validated_settings
 from deerflow.agent_instances.contract import AgentConflict, AgentDenied, Refusal
@@ -61,7 +62,7 @@ class InstanceRoute(APIRoute):
         return admitted
 
 
-router = APIRouter(prefix="/api/agent-instances", tags=["agent-instances"], route_class=InstanceRoute)
+router = APIRouter(prefix="/api/agent-instances", tags=["agent-instances"], route_class=InstanceRoute, dependencies=[Depends(storable_text("content", "summary", "category", "categoryExtension", "topics", "sourceError", "description"))])
 logger = logging.getLogger(__name__)
 
 

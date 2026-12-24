@@ -2000,7 +2000,7 @@ class MemoryUpdater:
         success = False
         attempted = False
         try:
-            self._storage.before_extraction()
+            self._storage.before_extraction(user_id)
             watermark_key = (thread_id, user_id, agent_name)
             if bypass_watermark:
                 # Emergency flush: extract the carried subset in full.

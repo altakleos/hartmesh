@@ -99,7 +99,9 @@ async def test_one_more_query_while_it_is_open_and_none_before(installation, ana
     monkeypatch.setattr(people_page, "PEOPLE_PAGE_READY", False)
     closed, without = await _asked(installation, FEATURES, cookies)
     about = [statement for statement in with_it if "password_links" in statement]
-    assert len(about) == 1 and [statement for statement in with_it if statement not in about] == without
+    # What works again for somebody turned on again is one query more, open and closed with the same page.
+    returned = [statement for statement in with_it if "account_returned_work" in statement]
+    assert len(about) == len(returned) == 1 and [statement for statement in with_it if statement not in about + returned] == without
     assert not any("password_links" in statement for statement in without)
     field = '"password_links":{"news":true},'
     assert opened.text.count(field) == 1 and opened.text.replace(field, "") == closed.text

@@ -91,7 +91,7 @@ export function ServiceQuestionCard({
   ) => HumanInputSubmitResult | Promise<HumanInputSubmitResult>;
 }) {
   const { user } = useAuth();
-  const { copy, fmt, language } = useConnectionCopy();
+  const { t, copy, fmt, language } = useConnectionCopy();
   const titleId = useId();
   const moreId = useId();
   const question = useQuery({
@@ -143,7 +143,7 @@ export function ServiceQuestionCard({
 
   const view = question.data;
 
-  // The answering run ended and the question is open again: nothing was sent.
+  // The answering run ended without a result, and the question is open again.
   useEffect(() => {
     if (view?.state === "sending") {
       // A reload can land here without a local button press.
@@ -279,11 +279,17 @@ export function ServiceQuestionCard({
     </Button>
   );
 
+  const noResult = t.synths.connections.callRefused.other(
+    service,
+    t.pages.appName,
+  );
   let body;
   if (closed) {
     body = (
       <p className="text-sm" aria-live="polite">
-        {outcomeLine(view, copy, fmt, service, language)}
+        {view.state === "unknown" && !view.held_back?.synth
+          ? noResult
+          : outcomeLine(view, copy, fmt, service, language)}
       </p>
     );
   } else {
@@ -319,9 +325,9 @@ export function ServiceQuestionCard({
             {fmt(company, { vendor, service })}
           </p>
         ) : null}
-        {failed ? (
+        {failed || view.answer_lost ? (
           <p className="text-destructive text-sm" role="alert">
-            {copy.actionFailed}
+            {view.answer_lost ? noResult : copy.actionFailed}
           </p>
         ) : null}
         <div ref={noteRemovedFocus} className="flex flex-wrap gap-2">

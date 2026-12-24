@@ -548,6 +548,10 @@ runs by default.
 
 Legacy fact normalization in DeerMem and `frontend/src/core/memory/import-memory.ts` uses neutral confidence `0.5` for missing or invalid values, clamps finite confidence to `[0, 1]`, trims content, and defaults blank or missing sources to `unknown`. Keep these compatibility defaults aligned.
 
+DeerMem takes `FileMemoryStorage._writing` for every write, never the file lock alone: it asks
+the host hook `may_write` under that lock, so nothing is written for a deleted account, and
+`clear_all` takes the same lock. A new write path asks too (`test_account_goes_completely.py`).
+
 #### Extraction cost gate and model hints (opt-in)
 
 `memory.prescreen` and `memory.signal_classification` are host slots wired into
