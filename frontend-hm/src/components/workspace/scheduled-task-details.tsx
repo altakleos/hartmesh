@@ -24,8 +24,11 @@ import {
   scheduleSentenceStart,
   taskTimeFormat,
 } from "@/components/workspace/scheduled-task-list";
+import { dayText } from "@/core/agent-instances/dates";
 import { useI18n } from "@/core/i18n/hooks";
+import { assignmentPagesTranslations } from "@/core/i18n/locales/assignment-pages";
 import { scheduledTaskOverviewTranslations } from "@/core/i18n/locales/scheduled-task-overview";
+import { taskPageTranslations } from "@/core/i18n/locales/task-page";
 import { parseCron } from "@/core/scheduled-tasks/cron";
 import { explainFailure } from "@/core/scheduled-tasks/failure";
 import {
@@ -49,8 +52,39 @@ type TaskAction =
   | "copy"
   | "delete";
 
+/** What the last time came to, if it came to an answer. One at work has none yet. */
+export function newestAnswer(history: ScheduledTaskRun[]) {
+  const last = history.find(
+    ({ status }) => !["queued", "launching", "running"].includes(status),
+  );
+  return last?.summary &&
+    last.thread_id &&
+    (last.status === "success" ||
+      // A reply that broke off is told as a failure.
+      (last.status === "unmet" && last.error !== "model_stream_interrupted"))
+    ? last
+    : null;
+}
+
+const inOrder = (runsFirst: boolean, task: ReactNode, runs: ReactNode) =>
+  runsFirst ? [runs, task] : [task, runs];
+
+function TheTask({ card, children }: { card: boolean; children: ReactNode }) {
+  return card ? (
+    <div
+      data-theme-part="card"
+      className="border-border bg-card space-y-5 rounded-xl border p-4"
+    >
+      {children}
+    </div>
+  ) : (
+    children
+  );
+}
+
 export function TaskOverviewActions({
   overview,
+  shownBelow,
   runId,
   schedulerAllows,
   resumeLimit,
@@ -60,6 +94,8 @@ export function TaskOverviewActions({
   focusResume,
 }: {
   overview: ReturnType<typeof taskOverview>;
+  /** The conversation that can be opened at the answer beneath. */
+  shownBelow?: string | null;
   runId: string | null;
   schedulerAllows: boolean;
   resumeLimit: string | null;
@@ -84,7 +120,7 @@ export function TaskOverviewActions({
   const edit = state === "goalPause" || state === "schedulePause";
   const resume =
     state === "paused" || state === "stoppedItself" || state === "goalPause";
-  const openConversation = open && threadId && (
+  const openConversation = open && threadId && threadId !== shownBelow && (
     <Button
       variant={review && (edit || resume) ? "default" : "outline"}
       asChild
@@ -167,7 +203,10 @@ export function ScheduledTaskDetails({
   retryHistory,
   administrator,
   provider,
+  arranged,
 }: {
+  /** In the order of a synth's task. Without it the page stays as released. */
+  arranged?: { focusOpen: RefObject<HTMLAnchorElement | null> };
   task: ScheduledTask;
   overview: ReturnType<typeof taskOverview>;
   history: ScheduledTaskRun[];
@@ -211,6 +250,7 @@ export function ScheduledTaskDetails({
   const newRowIndex = useRef<number | null>(null);
   const { latest, failureTime, failed, recovered, state, error, review } =
     overview;
+  const answer = arranged ? newestAnswer(history) : null;
   const lastTime = task.last_run_at ? when(task.last_run_at) : "";
   const resultTime = latest ? when(latest.time) : "";
   const nextTime = task.next_run_at ? when(task.next_run_at) : "";
@@ -403,6 +443,14 @@ export function ScheduledTaskDetails({
         >
           {task.title}
         </h2>
+        {arranged && (
+          <p className="text-muted-foreground -mt-3.5 text-sm">
+            {t.pages.appName} ·{" "}
+            {taskPageTranslations(locale).made(
+              dayText(task.created_at, locale),
+            )}
+          </p>
+        )}
         {schedulerNotice}
         {showState && (
           <div
@@ -475,228 +523,288 @@ export function ScheduledTaskDetails({
           </div>
         )}
         {refusal}
-        <section className="space-y-2">
-          <h3 className="font-semibold">{copy.what}</h3>
-          <p
-            ref={promptRef}
-            className={cn(
-              "text-sm wrap-anywhere whitespace-pre-wrap",
-              !showPrompt && "line-clamp-6",
-            )}
+        {answer && (
+          <section
+            data-theme-part="card"
+            className="border-input bg-card space-y-2 rounded-xl border p-3 wrap-anywhere"
           >
-            {task.prompt}
-          </p>
-          {!showPrompt && promptOverflow && (
-            <Button variant="outline" onClick={() => setShowPrompt(true)}>
-              {copy.showAllPrompt}
-            </Button>
-          )}
-        </section>
-        <section className="space-y-2 text-sm">
-          <h3 className="text-base font-semibold">{copy.when}</h3>
-          <p className="wrap-anywhere">
-            {describeTaskSchedule(task, locale, copy.schedule, when)}
-          </p>
-          <p className="text-muted-foreground">{copy.inZone(place)}</p>
-          {monthDay && monthDay > 28 && <p>{copy.shortestMonth(monthDay)}</p>}
-          {task.max_runs && (
-            <p>
-              {state === "finished" &&
-              (task.automatic_runs_used ?? 0) >= task.max_runs
-                ? copy.allRunsUsed(task.max_runs)
-                : copy.stopsAfter(task.max_runs, task.automatic_runs_used ?? 0)}
-            </p>
-          )}
-          {task.end_at && <p>{copy.stopsOn(day(task.end_at))}</p>}
-          {task.stop_condition && (
-            <p className="wrap-anywhere">
-              {copy.stopsWhen(task.stop_condition)}
-            </p>
-          )}
-          {task.goal_objective && (
-            <p className="wrap-anywhere">{copy.goal(task.goal_objective)}</p>
-          )}
-          {bounds && <p>{copy.conversationBounds(t.pages.appName)}</p>}
-        </section>
-        <section className="space-y-2 text-sm">
-          <h3 className="text-base font-semibold">{copy.where}</h3>
-          {task.context_mode === "fresh_thread_per_run" ? (
-            <p>{copy.fresh}</p>
-          ) : task.thread_id && titleFailed ? (
-            <div>
-              <p>{copy.nameFailed}</p>
+            <div className="text-muted-foreground flex flex-wrap justify-between gap-x-3 text-sm">
+              <h3 className="font-semibold">
+                {assignmentPagesTranslations(locale).reports(t.pages.appName)}
+              </h3>
+              <time dateTime={answer.finished_at ?? undefined}>
+                {dayText(answer.finished_at ?? answer.scheduled_for, locale)}
+              </time>
+            </div>
+            <p>{answer.summary}</p>
+            <Button
+              variant="outline"
+              className="h-auto max-w-full shrink text-center whitespace-normal"
+              asChild
+            >
               <Link
-                className="control-target inline-flex items-center underline"
-                href={pathOfThread(task.thread_id)}
+                ref={arranged?.focusOpen}
+                href={pathOfThread(answer.thread_id!)}
               >
                 {copy.openConversation}
               </Link>
-            </div>
-          ) : task.thread_id &&
-            conversationTitle === undefined ? null : task.thread_id &&
-            conversationTitle !== null ? (
-            <p className="wrap-anywhere">
-              {copy.reuseBefore}
-              <Link
-                className="control-target inline-flex min-h-11 items-center underline"
-                href={pathOfThread(task.thread_id)}
+            </Button>
+          </section>
+        )}
+        {inOrder(
+          !!arranged,
+          <TheTask key="task" card={!!arranged}>
+            <section className="space-y-2">
+              <h3 className="font-semibold">{copy.what}</h3>
+              <p
+                ref={promptRef}
+                className={cn(
+                  "text-sm wrap-anywhere whitespace-pre-wrap",
+                  !showPrompt && "line-clamp-6",
+                )}
               >
-                {conversationTitle === ""
-                  ? copy.openConversation
-                  : conversationTitle}
-              </Link>
-              {copy.reuseAfter}
-            </p>
-          ) : (
-            <p>{copy.reuseGone}</p>
-          )}
-        </section>
-        <section className="space-y-2" data-testid="scheduled-task-runs">
-          <h3 ref={historyHeading} tabIndex={-1} className="font-semibold">
-            {copy.history}
-          </h3>
-          {historyPending ? (
-            <p role="status">{t.common.loading}</p>
-          ) : retryHistory ? (
-            <div>
-              <p role="alert">{copy.historyFailed}</p>
+                {task.prompt}
+              </p>
+              {!showPrompt && promptOverflow && (
+                <Button variant="outline" onClick={() => setShowPrompt(true)}>
+                  {copy.showAllPrompt}
+                </Button>
+              )}
+            </section>
+            {arranged && task.done_when && (
+              <section className="space-y-2 text-sm">
+                <h3 className="text-base font-semibold">
+                  {assignmentPagesTranslations(locale).doneWhen}
+                </h3>
+                <p className="wrap-anywhere whitespace-pre-wrap">
+                  {task.done_when}
+                </p>
+              </section>
+            )}
+            <section className="space-y-2 text-sm">
+              <h3 className="text-base font-semibold">{copy.when}</h3>
+              <p className="wrap-anywhere">
+                {describeTaskSchedule(task, locale, copy.schedule, when)}
+              </p>
+              <p className="text-muted-foreground">{copy.inZone(place)}</p>
+              {monthDay && monthDay > 28 && (
+                <p>{copy.shortestMonth(monthDay)}</p>
+              )}
+              {task.max_runs && (
+                <p>
+                  {state === "finished" &&
+                  (task.automatic_runs_used ?? 0) >= task.max_runs
+                    ? copy.allRunsUsed(task.max_runs)
+                    : copy.stopsAfter(
+                        task.max_runs,
+                        task.automatic_runs_used ?? 0,
+                      )}
+                </p>
+              )}
+              {task.end_at && <p>{copy.stopsOn(day(task.end_at))}</p>}
+              {task.stop_condition && (
+                <p className="wrap-anywhere">
+                  {copy.stopsWhen(task.stop_condition)}
+                </p>
+              )}
+              {task.goal_objective && (
+                <p className="wrap-anywhere">
+                  {copy.goal(task.goal_objective)}
+                </p>
+              )}
+              {bounds && <p>{copy.conversationBounds(t.pages.appName)}</p>}
+            </section>
+            <section className="space-y-2 text-sm">
+              <h3 className="text-base font-semibold">{copy.where}</h3>
+              {task.context_mode === "fresh_thread_per_run" ? (
+                <p>{copy.fresh}</p>
+              ) : task.thread_id && titleFailed ? (
+                <div>
+                  <p>{copy.nameFailed}</p>
+                  <Link
+                    className="control-target inline-flex items-center underline"
+                    href={pathOfThread(task.thread_id)}
+                  >
+                    {copy.openConversation}
+                  </Link>
+                </div>
+              ) : task.thread_id &&
+                conversationTitle === undefined ? null : task.thread_id &&
+                conversationTitle !== null ? (
+                <p className="wrap-anywhere">
+                  {copy.reuseBefore}
+                  <Link
+                    className="control-target inline-flex min-h-11 items-center underline"
+                    href={pathOfThread(task.thread_id)}
+                  >
+                    {conversationTitle === ""
+                      ? copy.openConversation
+                      : conversationTitle}
+                  </Link>
+                  {copy.reuseAfter}
+                </p>
+              ) : (
+                <p>{copy.reuseGone}</p>
+              )}
+            </section>
+          </TheTask>,
+          <section
+            key="runs"
+            className="space-y-2"
+            data-testid="scheduled-task-runs"
+          >
+            <h3 ref={historyHeading} tabIndex={-1} className="font-semibold">
+              {copy.history}
+            </h3>
+            {historyPending ? (
+              <p role="status">{t.common.loading}</p>
+            ) : retryHistory ? (
+              <div>
+                <p role="alert">{copy.historyFailed}</p>
+                <Button
+                  variant="outline"
+                  onClick={() => {
+                    historyHeading.current?.focus({ preventScroll: true });
+                    retryHistory();
+                  }}
+                >
+                  {copy.retry}
+                </Button>
+              </div>
+            ) : (
+              !hasRun && (
+                <p className="text-muted-foreground text-sm">
+                  {copy.hasNotRun}
+                </p>
+              )
+            )}
+            <ul className="divide-y" data-testid="scheduled-task-run-list">
+              {history.map((run) => {
+                const label = scheduleSentenceStart(
+                  when(run.started_at ?? run.scheduled_for),
+                  locale,
+                );
+                const reason = explainFailure(
+                  run.error,
+                  copy,
+                  t,
+                  provider,
+                  locale,
+                );
+                const interruptedGoalRun =
+                  run.status === "unmet" && reason.interrupted;
+                const result = interruptedGoalRun
+                  ? copy.interruptedGoal
+                  : copy.ended[run.status];
+                const outcome =
+                  run.trigger === "manual"
+                    ? result + " " + copy.manual
+                    : result;
+                const body =
+                  run.status === "failed" ||
+                  run.status === "interrupted" ||
+                  run.status === "skipped" ||
+                  interruptedGoalRun
+                    ? reason.sentence
+                    : run.summary;
+                const partial = reason.interrupted
+                  ? interruptedResultText(run.summary)
+                  : null;
+                const Icon =
+                  run.status === "success"
+                    ? CheckIcon
+                    : run.status === "interrupted" || run.status === "skipped"
+                      ? OctagonIcon
+                      : run.status === "failed" || run.status === "unmet"
+                        ? CircleAlertIcon
+                        : ClockIcon;
+                const content = (
+                  <>
+                    <Icon aria-hidden className="mt-0.5 size-4 shrink-0" />
+                    <span className="min-w-0 wrap-anywhere">
+                      <span className="block font-medium">{label}</span>
+                      <span>{outcome}</span>
+                      {body && (
+                        <span
+                          id={
+                            reason.interrupted ? historyId + run.id : undefined
+                          }
+                          className={cn(
+                            "text-muted-foreground",
+                            reason.interrupted ? "block" : "line-clamp-2",
+                          )}
+                        >
+                          {body}
+                        </span>
+                      )}
+                      {partial && partial !== body && (
+                        <span className="text-muted-foreground line-clamp-2">
+                          {partial}
+                        </span>
+                      )}
+                      {administrator &&
+                        reason.detail &&
+                        body === reason.sentence && (
+                          <span className="text-muted-foreground block">
+                            {copy.detail(reason.detail)}
+                          </span>
+                        )}
+                    </span>
+                  </>
+                );
+                const className = cn(
+                  "flex min-h-11 gap-2 py-2 text-sm",
+                  run.status === "failed" && "text-bad",
+                );
+                return (
+                  <li key={run.id}>
+                    {run.thread_id && (run.started_at || run.run_id) ? (
+                      <Link
+                        ref={(node) => {
+                          if (node) rowRefs.current.set(run.id, node);
+                        }}
+                        className={className}
+                        aria-label={copy.openHistory(label, outcome)}
+                        aria-describedby={
+                          reason.interrupted ? historyId + run.id : undefined
+                        }
+                        href={pathOfThread(run.thread_id)}
+                      >
+                        {content}
+                        <ChevronRightIcon
+                          aria-hidden
+                          className="text-muted-foreground ml-auto size-4 shrink-0 self-center"
+                        />
+                      </Link>
+                    ) : (
+                      <div
+                        ref={(node) => {
+                          if (node) rowRefs.current.set(run.id, node);
+                        }}
+                        tabIndex={-1}
+                        className={className}
+                      >
+                        {content}
+                      </div>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+            {hasOlder && (
               <Button
                 variant="outline"
                 onClick={() => {
-                  historyHeading.current?.focus({ preventScroll: true });
-                  retryHistory();
+                  newRowIndex.current = history.length;
+                  showOlder();
                 }}
               >
-                {copy.retry}
+                {olderFailed ? copy.retry : copy.showOlder}
               </Button>
-            </div>
-          ) : (
-            !hasRun && (
-              <p className="text-muted-foreground text-sm">{copy.hasNotRun}</p>
-            )
-          )}
-          <ul className="divide-y" data-testid="scheduled-task-run-list">
-            {history.map((run) => {
-              const label = scheduleSentenceStart(
-                when(run.started_at ?? run.scheduled_for),
-                locale,
-              );
-              const reason = explainFailure(
-                run.error,
-                copy,
-                t,
-                provider,
-                locale,
-              );
-              const interruptedGoalRun =
-                run.status === "unmet" && reason.interrupted;
-              const result = interruptedGoalRun
-                ? copy.interruptedGoal
-                : copy.ended[run.status];
-              const outcome =
-                run.trigger === "manual" ? result + " " + copy.manual : result;
-              const body =
-                run.status === "failed" ||
-                run.status === "interrupted" ||
-                run.status === "skipped" ||
-                interruptedGoalRun
-                  ? reason.sentence
-                  : run.summary;
-              const partial = reason.interrupted
-                ? interruptedResultText(run.summary)
-                : null;
-              const Icon =
-                run.status === "success"
-                  ? CheckIcon
-                  : run.status === "interrupted" || run.status === "skipped"
-                    ? OctagonIcon
-                    : run.status === "failed" || run.status === "unmet"
-                      ? CircleAlertIcon
-                      : ClockIcon;
-              const content = (
-                <>
-                  <Icon aria-hidden className="mt-0.5 size-4 shrink-0" />
-                  <span className="min-w-0 wrap-anywhere">
-                    <span className="block font-medium">{label}</span>
-                    <span>{outcome}</span>
-                    {body && (
-                      <span
-                        id={reason.interrupted ? historyId + run.id : undefined}
-                        className={cn(
-                          "text-muted-foreground",
-                          reason.interrupted ? "block" : "line-clamp-2",
-                        )}
-                      >
-                        {body}
-                      </span>
-                    )}
-                    {partial && partial !== body && (
-                      <span className="text-muted-foreground line-clamp-2">
-                        {partial}
-                      </span>
-                    )}
-                    {administrator &&
-                      reason.detail &&
-                      body === reason.sentence && (
-                        <span className="text-muted-foreground block">
-                          {copy.detail(reason.detail)}
-                        </span>
-                      )}
-                  </span>
-                </>
-              );
-              const className = cn(
-                "flex min-h-11 gap-2 py-2 text-sm",
-                run.status === "failed" && "text-bad",
-              );
-              return (
-                <li key={run.id}>
-                  {run.thread_id && (run.started_at || run.run_id) ? (
-                    <Link
-                      ref={(node) => {
-                        if (node) rowRefs.current.set(run.id, node);
-                      }}
-                      className={className}
-                      aria-label={copy.openHistory(label, outcome)}
-                      aria-describedby={
-                        reason.interrupted ? historyId + run.id : undefined
-                      }
-                      href={pathOfThread(run.thread_id)}
-                    >
-                      {content}
-                      <ChevronRightIcon
-                        aria-hidden
-                        className="text-muted-foreground ml-auto size-4 shrink-0 self-center"
-                      />
-                    </Link>
-                  ) : (
-                    <div
-                      ref={(node) => {
-                        if (node) rowRefs.current.set(run.id, node);
-                      }}
-                      tabIndex={-1}
-                      className={className}
-                    >
-                      {content}
-                    </div>
-                  )}
-                </li>
-              );
-            })}
-          </ul>
-          {hasOlder && (
-            <Button
-              variant="outline"
-              onClick={() => {
-                newRowIndex.current = history.length;
-                showOlder();
-              }}
-            >
-              {olderFailed ? copy.retry : copy.showOlder}
-            </Button>
-          )}
-          {olderFailed && <p role="alert">{copy.historyFailed}</p>}
-        </section>
+            )}
+            {olderFailed && <p role="alert">{copy.historyFailed}</p>}
+          </section>,
+        )}
       </div>
       {footer}
     </div>

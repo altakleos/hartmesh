@@ -43,12 +43,15 @@ import { useFileActionLifetime } from "@/core/file-areas/file-action-lifetime";
 import { useI18n } from "@/core/i18n/hooks";
 import { assignmentPagesTranslations } from "@/core/i18n/locales/assignment-pages";
 import { assignmentResponses } from "@/core/i18n/locales/assignment-responses";
+import { scheduledTaskOverviewTranslations } from "@/core/i18n/locales/scheduled-task-overview";
 import { taskListsTranslations } from "@/core/i18n/locales/task-lists";
 import { useSpaceActionSignal } from "@/core/spaces/lifetime";
 import type { Given } from "@/core/synth-tasks/api";
+import { copyOf } from "@/core/synth-tasks/form";
 import { addressOf } from "@/core/synth-tasks/given";
 import { useTaskOf } from "@/core/synth-tasks/hooks";
 import { taskURL } from "@/core/tasks/state";
+import { takeRow } from "@/core/tasks/way-back";
 import { pathOfThread } from "@/core/threads/utils";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
@@ -77,11 +80,27 @@ import {
   WorkActivation,
   WorkActivationRefusal,
 } from "./work-activation";
-import { WorkAttemptBox } from "./work-attempt-box";
+import { WorkAttemptBox, type TimeOfTask } from "./work-attempt-box";
 import { WorkSources as Sources } from "./work-sources";
 
+/** The page of the task around its newest work: it says the words, and changes and withdraws the whole. */
+export interface AroundWork {
+  ended: TimeOfTask | null;
+  /** Comes again, so that the next time takes the place of this one. */
+  repeats: boolean;
+  withdrawn: boolean;
+  edit: () => void;
+  suggest: (words: string) => void;
+}
+
 interface Props {
-  attention?: { href: string; request?: InputRequest; notice?: string };
+  /** One assignment by itself, without the list. */
+  attention?: {
+    href: string;
+    request?: InputRequest;
+    notice?: string;
+    task?: AroundWork;
+  };
   instance: SynthDetail;
   unavailable?: AgentBlock | null;
   policy?: WorkPolicy | null;
@@ -160,11 +179,21 @@ function WorkControls({
   const collaborate = inspect && canWrite;
 
   const narrow = useIsMobile(1024);
+  const task = attention?.task;
   const taskForm = useSynthTasks();
   const formBack = useRef<((action?: () => void) => void) | null>(null);
   const container = useRef<HTMLElement>(null);
   const detailPane = useRef<HTMLDivElement>(null);
+  const returnTo = useRef<string | null>(null);
   const listPosition = useRef<{ id?: string; top: number } | null>(null);
+  const isList = !attention;
+  // The page of the task says so while it goes, which is after this is drawn.
+  useLayoutEffect(() => {
+    const id = isList ? takeRow() : null;
+    if (!id) return;
+    returnTo.current = id;
+    listPosition.current = { id, top: 0 };
+  }, [isList]);
   const focusedView = useRef<string | null>(null);
   const [pending, setPending] = useState<Pending | null>(null);
   // Back and Forward can revisit a form while a different action is unconfirmed.
@@ -208,10 +237,14 @@ function WorkControls({
     }
   }
 
-  function create(statement?: string) {
+  function create(statement?: string, copy?: api.WorkRecord) {
     if (pending?.kind !== "delegate")
       setSuggested(
-        statement && selected ? { statement, source: selected } : undefined,
+        copy
+          ? { statement: "", source: `copy:${copy.id}`, copy }
+          : statement && selected
+            ? { statement, source: selected }
+            : undefined,
       );
     if (!selected)
       listPosition.current = { top: scrollContainer()?.scrollTop ?? 0 };
@@ -236,6 +269,7 @@ function WorkControls({
   const [suggested, setSuggested] = useState<{
     statement: string;
     source: string;
+    copy?: api.WorkRecord;
   }>();
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
@@ -310,7 +344,8 @@ function WorkControls({
       void markRead(question.id, question.revision).catch(() => undefined);
     }
   }, [selected, detail.data, id, question, target]);
-  const repeats = useTaskOf(instance, view ? null : detail.data);
+  const ofTask = useTaskOf(instance, view || task ? null : detail.data);
+  const repeats = task ? task.repeats && !task.withdrawn : ofTask;
   const edited = useKept(taskForm && editing ? selected : null, detail.data);
   const editingRecord = editing ? (detail.data ?? edited) : undefined;
   const closing =
@@ -365,6 +400,7 @@ function WorkControls({
         row ??
         container.current?.querySelector<HTMLElement>("[data-assignment-list]")
       )?.focus({ preventScroll: true });
+      if (id === returnTo.current) row?.scrollIntoView?.({ block: "nearest" });
       listPosition.current = null;
       return;
     }
@@ -550,7 +586,11 @@ function WorkControls({
   function given(made: Given) {
     void client.invalidateQueries({ queryKey: ["attention"] });
     if (!("work" in made) || made.work.instance_id !== instance.id) {
-      router.replace(addressOf(made));
+      router.replace(
+        made.kind === "timed"
+          ? taskURL(made.task.id, instance.id)
+          : addressOf(made),
+      );
       return;
     }
     const { id } = made.work;
@@ -633,7 +673,7 @@ function WorkControls({
             <AssignmentList
               reader={reader}
               tasks={taskForm ? (records.data?.tasks ?? []) : undefined}
-              openTask={(task) => router.push(taskURL(task))}
+              openTask={(task) => router.push(taskURL(task.id, instance.id))}
               records={records.rows}
               loading={records.isPending}
               failed={!records.data}
@@ -672,7 +712,7 @@ function WorkControls({
               <span>{attention.notice}</span>
             </p>
           )}
-          {!!pageKey && !form && (
+          {!!pageKey && !form && !(task && !view) && (
             <DetailHeading
               data-assignment-heading
               tabIndex={-1}
@@ -690,11 +730,13 @@ function WorkControls({
                     missing: detail.data === null,
                   }
                 : {
-                    start: {
-                      who: instance.id,
-                      when: "now",
-                      words: suggested?.statement ?? "",
-                    },
+                    start: suggested?.copy
+                      ? copyOf({ kind: "work", record: suggested.copy })
+                      : {
+                          who: instance.id,
+                          when: "now",
+                          words: suggested?.statement ?? "",
+                        },
                   })}
               synth={instance}
               draftKey={editingRecord ? undefined : createKey}
@@ -829,6 +871,15 @@ function WorkControls({
                 <div>
                   <WorkDetail
                     linkSynth={!!attention}
+                    task={task}
+                    copy={
+                      taskForm &&
+                      !attention &&
+                      collaborate &&
+                      instance.status === "active"
+                        ? (record) => create(undefined, record)
+                        : undefined
+                    }
                     repeats={repeats}
                     key={`${selected}:${formVersion}`}
                     recovery={
@@ -857,6 +908,10 @@ function WorkControls({
                       void client.invalidateQueries({ queryKey: key })
                     }
                     edit={() => {
+                      if (task) {
+                        task.edit();
+                        return;
+                      }
                       window.history.pushState(
                         { assignmentParent: detailHref },
                         "",
@@ -905,6 +960,10 @@ function WorkControls({
                       })
                     }
                     suggest={(statement) => {
+                      if (task) {
+                        task.suggest(statement);
+                        return;
+                      }
                       setFormVersion((value) => value + 1);
                       create(statement);
                     }}
@@ -1337,6 +1396,8 @@ export function AssignmentForm({
 
 function WorkDetail({
   linkSynth,
+  task,
+  copy: makeCopy,
   repeats,
   startFailure,
   recovery,
@@ -1362,6 +1423,8 @@ function WorkDetail({
   suggest,
 }: {
   linkSynth: boolean;
+  task?: AroundWork;
+  copy?: (record: api.WorkRecord) => void;
   /** The newest piece of a task that comes again. */
   repeats: boolean;
   startFailure?: Refusal;
@@ -1724,25 +1787,27 @@ function WorkDetail({
   );
   return (
     <article className="flex min-w-0 flex-col gap-4 wrap-anywhere">
-      <p className="text-muted-foreground text-sm">
-        {linkSynth ? (
-          <Link
-            className="control-target text-primary inline-flex items-center underline"
-            href={synthURL(instance.id)}
-          >
-            {instance.name}
-          </Link>
-        ) : (
-          instance.name
-        )}{" "}
-        ·{" "}
-        {pages.given(
-          collaborators.get(record.creator_id) ?? "…",
-          day.format(new Date(record.created_at)),
-        )}
-        {record.due_at &&
-          ` · ${pages.dueBy(day.format(new Date(record.due_at)))}`}
-      </p>
+      {!task && (
+        <p className="text-muted-foreground text-sm">
+          {linkSynth ? (
+            <Link
+              className="control-target text-primary inline-flex items-center underline"
+              href={synthURL(instance.id)}
+            >
+              {instance.name}
+            </Link>
+          ) : (
+            instance.name
+          )}{" "}
+          ·{" "}
+          {pages.given(
+            collaborators.get(record.creator_id) ?? "…",
+            day.format(new Date(record.created_at)),
+          )}
+          {record.due_at &&
+            ` · ${pages.dueBy(day.format(new Date(record.due_at)))}`}
+        </p>
+      )}
       {question.isError && request && (
         <AssignmentRefresh retry={() => void question.refetch()} />
       )}
@@ -1757,7 +1822,7 @@ function WorkDetail({
         data-assignment-status
         aria-live="polite"
       >
-        {record.status === "cancelled" && cancelled && (
+        {!task?.withdrawn && record.status === "cancelled" && cancelled && (
           <p className="bg-accent flex gap-2 rounded-xl p-4">
             <Info aria-hidden className="text-primary size-5 shrink-0" />
             {pages.withdrawn(
@@ -1778,7 +1843,7 @@ function WorkDetail({
             )}
           </p>
         )}
-        {record.review_state === "reported" && completed && (
+        {!task?.repeats && record.review_state === "reported" && completed && (
           <p className="flex gap-2 rounded-xl bg-emerald-500/10 p-4">
             <Check
               className="size-5 shrink-0 text-emerald-700 dark:text-emerald-300"
@@ -1890,6 +1955,7 @@ function WorkDetail({
             <WorkAttemptBox
               recovery={recovery}
               uncertainEnding={uncertainEnding}
+              ofTask={task?.ended}
               readAnswer={request?.state === "answered"}
               instance={instance}
               reader={reader}
@@ -1952,9 +2018,14 @@ function WorkDetail({
           data-theme-part="card"
           className="border-input bg-card space-y-2 rounded-xl border p-3"
         >
-          <h2 className="text-muted-foreground text-sm font-semibold">
-            {pages.reports(instance.name)}
-          </h2>
+          <div className="text-muted-foreground flex flex-wrap justify-between gap-x-3 text-sm">
+            <h2 className="font-semibold">{pages.reports(instance.name)}</h2>
+            {task && completed && (
+              <time dateTime={completed.created_at}>
+                {dayText(completed.created_at, locale)}
+              </time>
+            )}
+          </div>
           <p className="whitespace-pre-wrap">{record.outcome.statement}</p>
           <Sources
             sources={record.outcome.sources}
@@ -1973,55 +2044,57 @@ function WorkDetail({
             controls}
         </section>
       )}
-      <section
-        data-theme-part="card"
-        className="border-border bg-card space-y-4 rounded-xl border p-4 [&_h3]:text-sm"
-      >
-        <h2 className="font-semibold">{pages.brief}</h2>
-        {assignmentTitle(record.objective) !== record.objective.trim() && (
-          <div>
-            <h3 className="font-medium">{pages.whatToDo}</h3>
-            <p className="whitespace-pre-wrap">{record.objective}</p>
-          </div>
-        )}
-        {record.success_criteria && (
-          <div>
-            <h3 className="font-medium">{pages.doneWhen}</h3>
-            <p className="whitespace-pre-wrap">{record.success_criteria}</p>
-          </div>
-        )}
-        {record.sources.length > 0 && (
-          <div className="space-y-2">
-            <h3 className="font-medium">{pages.filesToUse}</h3>
-            <Sources
-              sources={record.sources}
-              instance={instance}
-              reader={reader}
-            />
-          </div>
-        )}
-        {!!record.responsibility && (
-          <div>
-            <h3 className="font-medium">{copy.responsibility}</h3>
-            <p>{record.responsibility}</p>
-          </div>
-        )}
-        <div>
-          <h3 className="font-medium">{copy.priority}</h3>
-          <p>{copy[record.priority ?? "normal"]}</p>
-        </div>
-        {record.review_required &&
-          (reader.isOwner || reader.owner !== null) && (
+      {!task && (
+        <section
+          data-theme-part="card"
+          className="border-border bg-card space-y-4 rounded-xl border p-4 [&_h3]:text-sm"
+        >
+          <h2 className="font-semibold">{pages.brief}</h2>
+          {assignmentTitle(record.objective) !== record.objective.trim() && (
             <div>
-              <h3 className="font-medium">{pages.reviewLabel}</h3>
-              <p>
-                {reader.isOwner
-                  ? pages.review
-                  : pages.ownerReviews(reader.owner!)}
-              </p>
+              <h3 className="font-medium">{pages.whatToDo}</h3>
+              <p className="whitespace-pre-wrap">{record.objective}</p>
             </div>
           )}
-      </section>
+          {record.success_criteria && (
+            <div>
+              <h3 className="font-medium">{pages.doneWhen}</h3>
+              <p className="whitespace-pre-wrap">{record.success_criteria}</p>
+            </div>
+          )}
+          {record.sources.length > 0 && (
+            <div className="space-y-2">
+              <h3 className="font-medium">{pages.filesToUse}</h3>
+              <Sources
+                sources={record.sources}
+                instance={instance}
+                reader={reader}
+              />
+            </div>
+          )}
+          {!!record.responsibility && (
+            <div>
+              <h3 className="font-medium">{copy.responsibility}</h3>
+              <p>{record.responsibility}</p>
+            </div>
+          )}
+          <div>
+            <h3 className="font-medium">{copy.priority}</h3>
+            <p>{copy[record.priority ?? "normal"]}</p>
+          </div>
+          {record.review_required &&
+            (reader.isOwner || reader.owner !== null) && (
+              <div>
+                <h3 className="font-medium">{pages.reviewLabel}</h3>
+                <p>
+                  {reader.isOwner
+                    ? pages.review
+                    : pages.ownerReviews(reader.owner!)}
+                </p>
+              </div>
+            )}
+        </section>
+      )}
       {record.progress &&
         record.status !== "completed" &&
         record.status !== "cancelled" && (
@@ -2116,7 +2189,16 @@ function WorkDetail({
         <Button variant="ghost" onClick={history} className="justify-start">
           {copy.history}
         </Button>
-        {manager && editable && (!active || canStop) && (
+        {makeCopy && (
+          <Button
+            variant="ghost"
+            className="justify-start"
+            onClick={() => makeCopy(record)}
+          >
+            {scheduledTaskOverviewTranslations(locale).makeCopy}
+          </Button>
+        )}
+        {!task && manager && editable && (!active || canStop) && (
           <Button
             variant="ghost"
             className="justify-start"
@@ -2126,11 +2208,13 @@ function WorkDetail({
             {pages.actionEdit}
           </Button>
         )}
-        {manager &&
+        {!task &&
+          manager &&
           (!active || canStop) &&
           (editable || record.status === "submitted") &&
           actionButton("cancel")}
         {manager &&
+          !task?.withdrawn &&
           !active &&
           (record.status === "completed" || record.status === "cancelled") &&
           actionButton("reopen")}

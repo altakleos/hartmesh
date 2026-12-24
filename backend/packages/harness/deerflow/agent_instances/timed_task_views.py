@@ -148,6 +148,7 @@ def _time(row, beside, pieces) -> dict:
         "at": _date(beside.last_at or row.created_at),
         "state": state,
         "detail": beside.detail,
+        "limit_seconds": beside.limit_seconds,
         "skipped": skipped,
         "pressed_by": beside.pressed_by,
         "work_id": beside.work_id if piece is not None and piece.attempt is not None else None,

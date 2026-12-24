@@ -1,0 +1,547 @@
+import { expect, test, type Page } from "@playwright/test";
+
+import type { WorkRecord } from "../../src/core/agent-instances/api";
+import type { InputRequest } from "../../src/core/attention/api";
+import type { SynthTaskDetail, TaskTime } from "../../src/core/synth-tasks/api";
+import { workRecord } from "../fixtures/agent-work";
+import { inputRequest } from "../fixtures/attention";
+import { synthDetail } from "../fixtures/synth";
+import { ownTask, synthTaskDetail, taskTime } from "../fixtures/synth-tasks";
+
+import { mockLangGraphAPI } from "./utils/mock-api";
+
+const NOVA = "a".repeat(32);
+const PIECE = "c".repeat(32);
+const QUESTION = "f".repeat(32);
+const LIST = "/workspace/scheduled-tasks";
+const TAB = `/workspace/instances?instance=${NOVA}&tab=work`;
+// Pictures for looking at, only when somebody asks for them.
+const PICTURES = process.env.TASK_FORM_PICTURES;
+const zone = "America/Denver";
+const at = (day: number) => `2026-12-${day}T15:00:00Z`;
+const last = (state: string, rest: Partial<TaskTime> = {}) => ({
+  state,
+  last: taskTime({ at: at(24), state, ...rest }),
+});
+
+const piece = (overrides: Partial<WorkRecord> = {}): WorkRecord => ({
+  ...workRecord(),
+  id: PIECE,
+  instance_id: NOVA,
+  creator_id: "default",
+  objective: "Count the shelves",
+  review_required: false,
+  status: "completed",
+  review_state: "reported",
+  outcome: {
+    id: "e".repeat(32),
+    statement:
+      "All 40 shelves are counted. Two of them hold less than last week.\n\nThe list has every shelf with its number.",
+    evidence_revision: 1,
+    sources: [
+      {
+        kind: "space_file",
+        space_id: "9".repeat(32),
+        path: "library/shelves.csv",
+        before_upgrade: false,
+      } as unknown as WorkRecord["sources"][number],
+    ],
+  },
+  attempt: {
+    ...workRecord().attempt!,
+    status: "succeeded",
+    started_at: at(24),
+  },
+  ...overrides,
+});
+const unfinished = piece({
+  status: "open",
+  review_state: "none",
+  outcome: null,
+  attempt: { ...piece().attempt!, status: "failed" },
+});
+const asks = piece({
+  status: "open",
+  review_state: "none",
+  outcome: null,
+  human_input_request_id: QUESTION,
+  attempt: { ...piece().attempt!, started_at: at(23) },
+});
+
+const STATES: Record<
+  string,
+  { task: Partial<SynthTaskDetail>; work?: WorkRecord; paused?: boolean }
+> = {
+  done: { task: last("result") },
+  question: { task: last("question"), work: asks },
+  skipped: {
+    task: { ...last("skipped"), state: "question" },
+    work: asks,
+  },
+  failed: { task: last("error"), work: unfinished },
+  long: { task: last("time_limit", { limit_seconds: 900 }), work: unfinished },
+  paused: { task: last("result"), paused: true },
+  off: {
+    task: {
+      ...last("result"),
+      status: "paused",
+      given_by: "casey",
+      off: { reason: "new_owner", at: at(24), previous_owner: "casey" },
+      acts: ["change", "withdraw", "resume"],
+    },
+  },
+};
+
+interface Server {
+  task: SynthTaskDetail;
+  work: WorkRecord;
+  sent: { path: string; body: Record<string, unknown> }[];
+  /** What comes back for the next acts; null is a lost answer. */
+  answers: (null | { status: number; json: unknown })[];
+}
+
+async function serve(
+  page: Page,
+  state: keyof typeof STATES,
+  { zh = false, mine = true } = {},
+): Promise<Server> {
+  mockLangGraphAPI(page);
+  await page.clock.setFixedTime(new Date("2026-12-24T18:00:00Z"));
+  const owner = mine ? "default" : "casey";
+  const { task, work = piece(), paused } = STATES[state]!;
+  const status = paused ? "suspended" : "active";
+  const server: Server = {
+    work,
+    sent: [],
+    answers: [],
+    task: synthTaskDetail({
+      id: "count",
+      name: "Count the shelves in the back room",
+      objective:
+        "Count the shelves in the back room and compare them with last week.",
+      success_criteria: "Every shelf has a number.",
+      synth: { id: NOVA, name: "Nova", status, owner_id: owner },
+      shared: true,
+      given_by: owner,
+      timezone: zone,
+      next_run_at: at(28),
+      work_id: PIECE,
+      acts: mine ? ["change", "withdraw", "pause", "run"] : [],
+      ...task,
+    }),
+  };
+  const question: InputRequest = inputRequest({
+    id: QUESTION,
+    instance_id: NOVA,
+    work_id: PIECE,
+    question: "The third shelf is empty. Should it be counted, too?",
+    reason: "Last week it was counted.",
+    expected_response: "Yes or no.",
+    can_answer: mine,
+    can_decide: mine,
+  });
+  await page.route("**/api/features", (route) =>
+    route.fulfill({
+      json: {
+        agents_api: { enabled: true },
+        agent_instances: {
+          enabled: true,
+          execution: "ready",
+          reason: null,
+          synths: { allowed: 8, in_use: 1, per_user: 3, mine: 1 },
+        },
+        storage_spaces: { enabled: true },
+        scheduled_tasks: { max_active_tasks_per_user: 20 },
+        synth_tasks: true,
+      },
+    }),
+  );
+  await page.route("**/api/v1/auth/users**", (route) =>
+    route.fulfill({
+      json: {
+        users: [
+          {
+            id: "casey",
+            name: "Casey Hall",
+            email: "casey@example.com",
+            active: true,
+          },
+        ],
+      },
+    }),
+  );
+  await page.route("**/api/tasks/scheduled", (route) =>
+    route.fulfill({
+      json: {
+        tasks: [
+          {
+            ...ownTask({
+              id: "own-1",
+              title: "Summary of the open repairs",
+              timezone: zone,
+              next_run_at: at(25),
+            }),
+            synth: null,
+            shared: false,
+          },
+          ...(mine ? [server.task] : []),
+        ],
+      },
+    }),
+  );
+  await page.route("**/api/synth-tasks/**", (route) => {
+    const request = route.request();
+    if (request.method() === "GET") return route.fulfill({ json: server.task });
+    const { pathname } = new URL(request.url());
+    if (pathname.endsWith("/opened"))
+      return route.fulfill({ json: { id: "count", waits: false } });
+    server.sent.push({
+      path: pathname,
+      body: request.postDataJSON() as Record<string, unknown>,
+    });
+    const answer = server.answers.shift();
+    if (answer === null) return route.abort();
+    return route.fulfill(answer ?? { json: server.task });
+  });
+  await page.route("**/api/human-input/**", (route) =>
+    route.fulfill({
+      json: route.request().url().includes("/responses")
+        ? { responses: [], has_more: false }
+        : question,
+    }),
+  );
+  await page.route("**/api/agent-instances**", (route) => {
+    const { pathname: path } = new URL(route.request().url());
+    if (path.endsWith("/tasks"))
+      return route.fulfill({
+        json: { work: [], total: 0, next_cursor: null, tasks: [server.task] },
+      });
+    if (path.endsWith("/agent-instances"))
+      return route.fulfill({ json: { instances: [] } });
+    if (path.endsWith("/notices"))
+      return route.fulfill({ json: { new_for_me: 0, ownerless: null } });
+    if (path.endsWith("/lifecycle"))
+      return route.fulfill({ json: { operations: [] } });
+    if (path.endsWith("/history"))
+      return route.fulfill({
+        json: {
+          events: [
+            {
+              id: "1",
+              revision: 5,
+              action: "attempt_settled",
+              actor_id: "default",
+              created_at: at(24),
+              record: server.work,
+              report: { attempt_id: server.work.attempt!.id },
+            },
+          ],
+          has_more: false,
+        },
+      });
+    if (path.endsWith(NOVA))
+      return route.fulfill({
+        json: synthDetail({
+          id: NOVA,
+          name: "Nova",
+          owner_id: owner,
+          status,
+          access: mine ? "owner" : "shared",
+        }),
+      });
+    if (path.endsWith(`/work/${PIECE}`))
+      return route.fulfill({ json: server.work });
+    if (path.endsWith("/files"))
+      return route.fulfill({ json: { entries: [], files: [] } });
+    return route.fulfill({ status: 404, json: {} });
+  });
+  if (zh)
+    await page.addInitScript(() => {
+      document.cookie = "locale=zh-CN; path=/; SameSite=Lax";
+    });
+  return server;
+}
+const heading = (page: Page) =>
+  page.getByTestId("synth-task-page").getByRole("heading").first();
+async function open(page: Page, from = false) {
+  await page.goto(`${LIST}?task=count${from ? `&from=${NOVA}` : ""}`);
+  await expect(heading(page)).toHaveText("Count the shelves in the back room", {
+    timeout: 30_000,
+  });
+}
+
+const wide = (page: Page) =>
+  page.evaluate(
+    () =>
+      document.documentElement.scrollWidth -
+      document.documentElement.clientWidth,
+  );
+
+/** What is cut off at the side, where a scroll bar would not show it. */
+const sticksOut = (page: Page, id: string) =>
+  page.getByTestId(id).evaluate((root) =>
+    [...root.querySelectorAll("p, h2, h3, h4, button, a")]
+      .filter((element) => {
+        const { width, right } = element.getBoundingClientRect();
+        return width > 1 && right > window.innerWidth + 1;
+      })
+      .map((element) => element.textContent),
+  );
+
+/** The one without a synth, which ran once. */
+async function openOwn(page: Page) {
+  await page.route("**/api/scheduled-tasks/own-1/runs?*", (route) =>
+    route.fulfill({
+      json: [
+        {
+          id: "run-1",
+          task_id: "own-1",
+          thread_id: "chat-1",
+          run_id: "run-1",
+          summary: "Nine repairs are open. Two wait for a part.",
+          scheduled_for: at(24),
+          trigger: "scheduled",
+          status: "success",
+          error: null,
+          attempt_count: 1,
+          started_at: at(24),
+          finished_at: at(24),
+          created_at: at(24),
+        },
+      ],
+    }),
+  );
+  await page.goto(`${LIST}?task=own-1`);
+  await expect(page.getByText("Nine repairs are open.").first()).toBeVisible({
+    timeout: 30_000,
+  });
+}
+
+for (const zh of [false, true])
+  test(`@phone the page of one without a synth fits, too, Chinese ${zh}`, async ({
+    page,
+    isMobile,
+  }) => {
+    await serve(page, "done", { zh });
+    await openOwn(page);
+    const target = await page
+      .getByRole("link", {
+        name: zh ? "打开对话" : "Open the conversation",
+        exact: true,
+      })
+      .boundingBox();
+    expect(target!.height).toBeGreaterThanOrEqual(isMobile ? 43.5 : 35.5);
+    await page.addStyleTag({ content: "html{font-size:200%!important}" });
+    for (const width of isMobile ? [320, 360] : [768, 1024, 1280]) {
+      await page.setViewportSize({ width, height: 800 });
+      await expect.poll(() => wide(page)).toBeLessThanOrEqual(0);
+      expect(await sticksOut(page, "scheduled-task-detail")).toEqual([]);
+    }
+  });
+
+for (const zh of [false, true])
+  test(`@phone the page fits in every state, with large text, too, Chinese ${zh}`, async ({
+    page,
+    isMobile,
+  }) => {
+    for (const state of ["question", "failed", "off"]) {
+      await serve(page, state, { zh });
+      await page.setViewportSize({ width: isMobile ? 320 : 1280, height: 800 });
+      await open(page);
+      expect(await wide(page)).toBeLessThanOrEqual(0);
+      await page.addStyleTag({ content: "html{font-size:200%!important}" });
+      for (const width of isMobile ? [320, 360] : [768, 1024, 1280]) {
+        await page.setViewportSize({ width, height: 800 });
+        await expect.poll(() => wide(page)).toBeLessThanOrEqual(0);
+        expect(await sticksOut(page, "synth-task-page")).toEqual([]);
+      }
+      await page.unrouteAll({ behavior: "ignoreErrors" });
+    }
+  });
+
+test("@phone the keyboard opens it from the list, and Back leads to its row", async ({
+  page,
+  isMobile,
+}) => {
+  await serve(page, "done");
+  await page.goto(LIST);
+  const row = page.getByRole("button", { name: /^Count the shelves/ });
+  await expect(row).toBeVisible({ timeout: 30_000 });
+  await row.focus();
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(/\?task=count$/);
+  await expect(heading(page)).toBeFocused();
+  if (isMobile)
+    await page.getByRole("button", { name: "Scheduled tasks" }).click();
+  else await page.goBack();
+  await expect(row).toBeFocused();
+});
+
+for (const own of [false, true])
+  test(`@phone from the tab of its synth Back leads to its row there, the browser's one ${own}`, async ({
+    page,
+  }) => {
+    await serve(page, "done", { mine: false });
+    await page.goto(TAB);
+    const row = page.getByRole("button", { name: /^Count the shelves/ });
+    await expect(row).toBeVisible({ timeout: 30_000 });
+    await row.focus();
+    await page.keyboard.press("Enter");
+    await expect(heading(page)).toBeFocused();
+    expect(new URL(page.url()).search).toBe(`?task=count&from=${NOVA}`);
+    // A colleague has nothing to press.
+    await expect(
+      page.getByRole("button", { name: "More", exact: true }),
+    ).toHaveCount(0);
+    if (own) await page.goBack();
+    else
+      await page
+        .getByRole("button", { name: "Tasks", exact: true })
+        .press("Enter");
+    await expect(page).toHaveURL(new RegExp(`tab=work$`));
+    await expect(row).toBeFocused();
+  });
+
+test("@phone an answer half typed stays while the page follows what happens", async ({
+  page,
+}) => {
+  const server = await serve(page, "question");
+  await open(page);
+  const field = page.getByRole("textbox").first();
+  await field.fill("Yes, but only");
+  server.task = { ...server.task, ...STATES.skipped!.task };
+  await expect(page.getByText(/^Skipped today at/)).toBeVisible({
+    timeout: 15_000,
+  });
+  await expect(field).toHaveValue("Yes, but only");
+  await expect(field).toBeFocused();
+});
+
+test("@phone a lost answer is asked for again as the same act, and a refusal is said", async ({
+  page,
+}) => {
+  const server = await serve(page, "done");
+  server.answers = [
+    null,
+    { status: 409, json: { detail: "x", reason: "synth-paused" } },
+  ];
+  await open(page);
+  await page.getByRole("button", { name: "More", exact: true }).click();
+  await page.getByRole("button", { name: /^Run now/ }).click();
+  const alert = page.getByTestId("synth-task-page").getByRole("alert");
+  await expect(alert).toBeFocused();
+  await alert.getByRole("button", { name: "Try again" }).click();
+  await expect(alert).toContainText("Nova is paused");
+  await expect(alert).toBeFocused();
+  expect(server.sent).toHaveLength(2);
+  expect(server.sent[1]).toEqual(server.sent[0]);
+  expect(server.sent[0]!.path).toMatch(/\/synth-tasks\/count\/run$/);
+});
+
+test("@phone it is withdrawn after a question, by the keyboard alone", async ({
+  page,
+}) => {
+  const server = await serve(page, "done");
+  await open(page);
+  const more = page.getByRole("button", { name: "More", exact: true });
+  await more.press("Enter");
+  await page.getByRole("button", { name: "Withdraw…" }).press("Enter");
+  const asks = page.getByRole("dialog", { name: "Withdraw this task?" });
+  const cancel = asks.getByRole("button", { name: "Cancel" });
+  await expect(cancel).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(asks).toHaveCount(0);
+  await expect(more).toBeFocused();
+  expect(server.sent).toEqual([]);
+  await more.press("Enter");
+  await page.getByRole("button", { name: "Withdraw…" }).press("Enter");
+  server.task = {
+    ...server.task,
+    withdrawn: { by: "default", at: at(24) },
+    acts: [],
+  };
+  await asks.getByRole("button", { name: "Withdraw" }).press("Enter");
+  await expect(page.getByText(/^Withdrawn by you, today\.$/i)).toBeVisible();
+  await expect(more).toHaveCount(0);
+  await expect(page.getByText(/All 40 shelves are counted/)).toBeVisible();
+});
+
+test("@phone a copy opens the form with its words", async ({ page }) => {
+  await serve(page, "done");
+  await open(page);
+  await page.getByRole("button", { name: "More", exact: true }).click();
+  await page.getByRole("button", { name: /^Make a copy/ }).click();
+  await expect(page.getByRole("textbox").first()).toHaveValue(
+    /^Count the shelves in the back room and compare/,
+  );
+  await page.goBack();
+  await expect(heading(page)).toBeFocused();
+});
+
+test.describe("where the task is at home", () => {
+  test.use({ timezoneId: zone });
+  for (const zh of [false, true])
+    test(`@phone pictures of the page, Chinese ${zh}`, async ({
+      page,
+      isMobile,
+    }) => {
+      test.skip(!PICTURES, "Nobody asked for pictures");
+      test.setTimeout(150_000);
+      const sizes = isMobile
+        ? [["phone", 390, 844] as const]
+        : ([
+            ["desk", 1120, 760],
+            ["tablet", 820, 1100],
+          ] as const);
+      for (const [size, width, height] of sizes)
+        for (const [name, state, how] of [
+          ["26", "done", {}],
+          ["27", "done", { mine: false, from: true }],
+          ["28", "question", {}],
+          ["29", "skipped", {}],
+          ["30", "failed", {}],
+          ["31", "paused", {}],
+          ["32", "off", {}],
+          ["33", "long", {}],
+          ["34", "done", { menu: "more" }],
+          ["35", "done", { menu: "withdraw" }],
+          ["36", "done", { end: true }],
+        ] as [
+          string,
+          string,
+          { mine?: boolean; from?: boolean; menu?: string; end?: boolean },
+        ][]) {
+          await page.setViewportSize({ width, height });
+          await serve(page, state, { zh, mine: how.mine });
+          await open(page, how.from);
+          await page.waitForTimeout(600);
+          if (how.menu)
+            await page
+              .getByRole("button", { name: zh ? "更多" : "More", exact: true })
+              .click();
+          if (how.menu === "withdraw")
+            await page
+              .getByRole("button", { name: zh ? "撤回…" : "Withdraw…" })
+              .click();
+          if (how.end)
+            await page
+              .locator("[data-synth-detail-scroll]")
+              .evaluate((element) => element.scrollTo(0, 99_999));
+          await page.waitForTimeout(400);
+          await page.screenshot({
+            path: `${PICTURES}/${name}-${zh ? "zh" : "en"}-${size}.png`,
+          });
+          await page.unrouteAll({ behavior: "ignoreErrors" });
+        }
+      for (const [size, width, height] of sizes) {
+        await page.setViewportSize({ width, height });
+        await serve(page, "done", { zh });
+        await openOwn(page);
+        await page.waitForTimeout(600);
+        await page.screenshot({
+          path: `${PICTURES}/own-${zh ? "zh" : "en"}-${size}.png`,
+        });
+        await page.unrouteAll({ behavior: "ignoreErrors" });
+      }
+    });
+});

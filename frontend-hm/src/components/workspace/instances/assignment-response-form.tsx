@@ -406,7 +406,7 @@ export function AssignmentResponseForm({
           className={
             review
               ? "h-auto flex-auto px-2 whitespace-normal md:flex-none md:px-4"
-              : "text-primary"
+              : "text-primary h-auto shrink whitespace-normal"
           }
           variant={review ? "outline" : "ghost"}
           disabled={locked}

@@ -1,4 +1,3 @@
-import { synthURL } from "@/core/agent-instances/addresses";
 import { taskGroups, taskState } from "@/core/scheduled-tasks/task-overview";
 import type { ScheduledTask } from "@/core/scheduled-tasks/types";
 import {
@@ -40,9 +39,10 @@ const FAILED = {
   paused: "interrupted",
 } as const;
 
-const isUnderWay = ({ state }: SynthTask) => !!state && UNDER_WAY.has(state);
+export const isUnderWay = ({ state }: SynthTask) =>
+  !!state && UNDER_WAY.has(state);
 /** Only once, and that time has come. */
-const isPast = ({ schedule_type, status }: SynthTask) =>
+export const isPast = ({ schedule_type, status }: SynthTask) =>
   schedule_type === "once" && !["enabled", "paused"].includes(status);
 
 /** What a synth's task says of itself, in a list as on its page: the first of these that is so. */
@@ -88,11 +88,9 @@ export function waitsForOwner({ state, withdrawn }: SynthTask) {
 export const taskEnd = ({ withdrawn, ended_at }: SynthTask) =>
   Date.parse(withdrawn?.at ?? ended_at ?? "") || 0;
 
-/** Where its row leads: to its newest piece of work, and before the first one to what it says. */
-export const taskURL = ({ id, synth, work_id }: SynthTask) =>
-  work_id
-    ? synthURL(synth.id, { tab: "work", work: work_id })
-    : `/workspace/scheduled-tasks?${new URLSearchParams({ task: id, edit: "1" })}`;
+/** Its page, the same one for everybody. `from` is the synth on whose page it was chosen, for the way back. */
+export const taskURL = (id: string, from?: string) =>
+  `/workspace/scheduled-tasks?${new URLSearchParams({ task: id, ...(from && { from }) })}`;
 
 const soonest = (one: AnyTask, other: AnyTask) =>
   (one.next_run_at ?? "\uffff").localeCompare(other.next_run_at ?? "\uffff");

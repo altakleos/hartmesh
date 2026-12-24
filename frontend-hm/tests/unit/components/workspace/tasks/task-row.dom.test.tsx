@@ -4,7 +4,7 @@ import { act, screen } from "@testing-library/react";
 import { SynthTaskRow } from "@/components/workspace/tasks/task-row";
 import type { SynthTask } from "@/core/synth-tasks/api";
 
-import { synthTask } from "../../../../fixtures/synth-tasks";
+import { synthTask, taskTime } from "../../../../fixtures/synth-tasks";
 import { cleanSynth, renderSynth } from "../../../helpers/render-synth";
 
 beforeEach(() => {
@@ -55,7 +55,7 @@ async function row(
   return text;
 }
 
-const last = { id: "1", key: "1", at: "2026-12-14T18:20:00Z", state: "x" };
+const last = taskTime({ at: "2026-12-14T18:20:00Z" });
 const off = { reason: "new_owner", at: last.at, previous_owner: "bo" };
 const once = {
   schedule_type: "once",

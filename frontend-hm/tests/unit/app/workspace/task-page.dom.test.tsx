@@ -1,0 +1,713 @@
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  rs,
+  test,
+} from "@rstest/core";
+import {
+  act,
+  fireEvent,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import { useLayoutEffect, useState, type ReactNode } from "react";
+
+const nav = rs.hoisted(() => ({
+  push: rs.fn(),
+  replace: rs.fn(),
+  fetch: rs.fn(),
+}));
+rs.mock("next/navigation", () => ({
+  useRouter: () => ({ push: nav.push, replace: nav.replace }),
+  useSearchParams: () => new URLSearchParams(location.search),
+  usePathname: () => location.pathname,
+}));
+rs.mock("@/core/api/fetcher", () => ({ fetch: nav.fetch }));
+rs.mock("@/core/auth/AuthProvider", () => ({
+  useAuth: () => ({
+    user: {
+      id: "toni",
+      permissions: ["agents:read", "agents:write", "runs:create"],
+    },
+  }),
+}));
+rs.mock("@/components/workspace/person-name", () => {
+  const people = new Map([
+    ["casey", "Casey Hall"],
+    ["bo", "Bo Lind"],
+    ["toni", "you"],
+  ]);
+  return {
+    usePersonName: (id: string) => people.get(id) ?? null,
+    usePersonNames: () => people,
+    PersonName: () => null,
+  };
+});
+rs.mock("@/components/workspace/instances/area-files", () => ({
+  AreaFiles: () => null,
+}));
+rs.mock("@/core/threads/hooks", () => ({
+  useThreadMetadata: () => ({ data: null }),
+}));
+rs.mock("@/components/ui/sidebar", () => ({ SidebarTrigger: () => null }));
+rs.mock("@/components/workspace/scheduled-task-notices", () => ({
+  useScheduledTaskListHeading: () => undefined,
+}));
+rs.mock("@/components/workspace/workspace-container", () => ({
+  WorkspaceContainer: ({ children }: { children: ReactNode }) => children,
+  WorkspaceBody: ({ children }: { children: ReactNode }) => children,
+  WorkspaceHeader: () => null,
+}));
+
+import ScheduledTasksPage from "@/app/workspace/scheduled-tasks/page";
+import { WorkPanel } from "@/components/workspace/instances/work-panel";
+import type { WorkRecord } from "@/core/agent-instances/api";
+import type { SynthDetail } from "@/core/agent-instances/synths";
+import type { SynthTaskDetail, TaskTime } from "@/core/synth-tasks/api";
+import { takeRow } from "@/core/tasks/way-back";
+
+import { workRecord } from "../../../fixtures/agent-work";
+import { synthDetail } from "../../../fixtures/synth";
+import { synthTaskDetail, taskTime } from "../../../fixtures/synth-tasks";
+import { cleanSynth, renderSynth } from "../../helpers/render-synth";
+import { json, NOVA, serve, server } from "../../helpers/task-server";
+
+const PIECE = "c".repeat(32);
+const LATER = "9".repeat(32);
+const AT = "2026-12-14T08:20:00Z";
+const zone = { timezone: "UTC", next_run_at: "2035-01-01T15:00:00Z" };
+
+function reported(overrides: Partial<WorkRecord> = {}): WorkRecord {
+  return {
+    ...workRecord(),
+    id: PIECE,
+    instance_id: NOVA,
+    creator_id: "toni",
+    objective: "Count the shelves",
+    review_required: false,
+    status: "completed",
+    review_state: "reported",
+    outcome: {
+      id: "e".repeat(32),
+      statement: "All 40 shelves are counted.",
+      evidence_revision: 1,
+      sources: [],
+    },
+    attempt: {
+      ...workRecord().attempt!,
+      status: "succeeded",
+      started_at: AT,
+    },
+    ...overrides,
+  };
+}
+const unfinished = (attempt: Partial<NonNullable<WorkRecord["attempt"]>>) =>
+  reported({
+    status: "open",
+    review_state: "none",
+    outcome: null,
+    attempt: { ...reported().attempt!, status: "failed", ...attempt },
+  });
+
+/** The synth and its task on the server; `owner` is null while nobody has it. */
+function given(
+  overrides: Partial<SynthTaskDetail> = {},
+  {
+    owner = "toni",
+    synth = {},
+    piece = reported(),
+  }: {
+    owner?: string | null;
+    synth?: Partial<SynthDetail>;
+    piece?: WorkRecord | null;
+  } = {},
+) {
+  const nova = synthDetail({
+    id: NOVA,
+    name: "Nova",
+    owner_id: owner,
+    access: owner === "toni" ? "owner" : "shared",
+    ...synth,
+  });
+  server.synths = [nova];
+  server.work = piece;
+  server.timed = synthTaskDetail({
+    name: "Shelves",
+    synth: { id: NOVA, name: "Nova", status: nova.status, owner_id: owner },
+    shared: true,
+    ...zone,
+    state: "result",
+    last: taskTime({ at: AT }),
+    work_id: piece?.id ?? null,
+    piece,
+    acts: owner === "toni" ? ["change", "withdraw", "pause", "run"] : [],
+    ...overrides,
+  });
+}
+
+/** An address written to the history is shown, as Next does it. */
+function Follow({ children }: { children: () => ReactNode }) {
+  const [, again] = useState(0);
+  useLayoutEffect(() => {
+    const pushState = window.history.pushState.bind(window.history);
+    const replaceState = window.history.replaceState.bind(window.history);
+    const follow =
+      (write: History["pushState"]): History["pushState"] =>
+      (...call) => {
+        write(...call);
+        again((n) => n + 1);
+      };
+    window.history.pushState = follow(pushState);
+    window.history.replaceState = follow(replaceState);
+    const popped = () => again((n) => n + 1);
+    window.addEventListener("popstate", popped);
+    return () => {
+      window.history.pushState = pushState;
+      window.history.replaceState = replaceState;
+      window.removeEventListener("popstate", popped);
+    };
+  }, []);
+  return children();
+}
+async function start(query = "?task=count", locale?: "zh-CN") {
+  window.history.replaceState(null, "", `/workspace/scheduled-tasks${query}`);
+  await act(
+    async () =>
+      void renderSynth(<Follow>{() => <ScheduledTasksPage />}</Follow>, locale),
+  );
+}
+const open = async (query?: string, locale?: "zh-CN") => {
+  await start(query, locale);
+  return screen.findByRole("heading", { name: "Shelves" });
+};
+const box = () =>
+  document.querySelector<HTMLElement>("[data-task-box]")?.textContent;
+const news = () =>
+  act(async () => void window.dispatchEvent(new Event("visibilitychange")));
+const press = (name: string | RegExp) =>
+  fireEvent.click(screen.getByRole("button", { name }));
+const acted = () => server.sent.filter(({ path }) => !path.endsWith("/opened"));
+
+beforeEach(() => {
+  serve(nav.fetch);
+  nav.push.mockReset();
+  nav.replace.mockReset();
+  takeRow();
+});
+afterEach(cleanSynth);
+
+describe("the page of a synth's task", () => {
+  test("says when it runs, what came of it last and what it is, in this order", async () => {
+    given({ success_criteria: "All of them", responsibility: "Stock" });
+    const heading = await open();
+    await waitFor(() => expect(document.activeElement).toBe(heading));
+    const result = await screen.findByText("All 40 shelves are counted.");
+    const task = screen.getByRole("heading", { name: "The task" });
+    const first = document.querySelector("[data-task-box]")!;
+    const follows = (one: Element, other: Element) =>
+      one.compareDocumentPosition(other) & Node.DOCUMENT_POSITION_FOLLOWING;
+    expect(follows(heading, first)).toBeTruthy();
+    expect(follows(first, result)).toBeTruthy();
+    expect(follows(result, task)).toBeTruthy();
+    expect(heading.parentElement!.textContent).toContain(
+      "Nova · Shared · Given by you, Dec 1",
+    );
+    expect(box()).toMatch(/Runs next .+Last time: .+, done\./);
+    for (const said of ["Count the shelves", "All of them", "Stock"])
+      expect(screen.getByText(said)).toBeTruthy();
+    // It says neither twice, nor what holds for a single time only.
+    expect(screen.queryByText("Brief")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Accept" })).toBeNull();
+    expect(
+      screen.getByRole("button", { name: "Request changes" }),
+    ).toBeTruthy();
+    // Having seen it ends the waiting.
+    expect(server.sent.map(({ path }) => path)).toEqual([
+      "/api/synth-tasks/count/opened",
+    ]);
+  });
+
+  test("a colleague reads the same without anything to press", async () => {
+    given({}, { owner: "casey" });
+    await open();
+    await screen.findByText("All 40 shelves are counted.");
+    for (const name of ["Edit", "More", "Request changes", "Run now"])
+      expect(screen.queryByRole("button", { name })).toBeNull();
+    expect(server.sent).toEqual([]);
+  });
+
+  test("one nobody has is gone", async () => {
+    await start();
+    expect(
+      await screen.findByRole("heading", {
+        name: "This task no longer exists",
+      }),
+    ).toBeTruthy();
+  });
+
+  test("a question goes on waiting when it was only seen", async () => {
+    given({ state: "question" });
+    await open();
+    expect(server.sent).toEqual([]);
+  });
+
+  const paused = { status: "suspended" } as const;
+  const once = {
+    schedule_type: "once",
+    schedule_spec: { run_at: AT },
+    status: "failed",
+    next_run_at: null,
+  } as const;
+  const skipped = {
+    last: taskTime({ at: AT, state: "skipped" }),
+  };
+  const off = { reason: "new_owner", at: AT, previous_owner: "bo" };
+  type Told = [
+    string,
+    Partial<SynthTaskDetail>,
+    Parameters<typeof given>[1],
+    RegExp,
+    string[]?,
+  ];
+  test.each<Told>([
+    [
+      "withdrawn",
+      { withdrawn: { by: "bo", at: AT }, acts: [] },
+      {},
+      /^Withdrawn by Bo Lind, .+\. ?It does not run again\. Its results stay here\.$/,
+    ],
+    [
+      "handed over",
+      { off, status: "paused", acts: ["resume"] },
+      {},
+      /^Off\. Bo Lind gave you Nova, and with it this task\. ?It runs again when you resume it\. Read first what it does\./,
+      ["Resume"],
+    ],
+    [
+      "taken over",
+      { off: { ...off, previous_owner: null }, acts: ["resume"] },
+      {},
+      /^Off\. You own Nova now/,
+      ["Resume"],
+    ],
+    [
+      "off, for the one before",
+      { off },
+      { owner: "casey" },
+      /^Off\. Nova belongs to Casey Hall now\. ?It runs again when Casey Hall/,
+    ],
+    [
+      "off, without an owner",
+      { off },
+      { owner: null },
+      /^Off\. Nova has no owner/,
+    ],
+    [
+      "paused",
+      { status: "paused", acts: ["resume"] },
+      {},
+      /^Paused\. It will not run until you resume it\./,
+      ["Resume"],
+    ],
+    [
+      "paused, for a colleague",
+      { status: "paused" },
+      { owner: "casey" },
+      /^Paused\. It runs again when Casey Hall resumes it\.$/,
+    ],
+    [
+      "its synth is paused",
+      {},
+      { synth: paused },
+      /^Nova is paused, so this task does not run\. ?Resume Nova on its Settings tab\./,
+    ],
+    [
+      "its synth is paused, for a colleague",
+      {},
+      { owner: "casey", synth: paused },
+      /so this task does not run\. ?Only Casey Hall can resume it\.$/,
+    ],
+    [
+      "all synths are",
+      {},
+      {
+        synth: {
+          execution: { execution: "unavailable", reason: "operator-hold" },
+        },
+      },
+      /^Synths are paused.*, so this task does not run\. ?Times missed until then are not made up\.$/,
+    ],
+    [
+      "skipped for a question",
+      { ...skipped, state: "question" },
+      {},
+      /^Skipped .+\. Nova is still waiting for your answer from .+\. ?Answer below, and it goes on with that\. The next time is .+\.$/,
+    ],
+    [
+      "skipped for a question to somebody else",
+      { ...skipped, state: "question" },
+      { owner: "casey" },
+      /^Skipped .+\. Nova is still waiting for Casey Hall's answer from .+\. ?The next time is .+\.$/,
+    ],
+    [
+      "skipped, and only to be resumed",
+      { ...skipped, state: "answered" },
+      {},
+      /nobody pressed Resume\. ?Press Resume below, and it goes on with that\. The next time/,
+    ],
+    [
+      "the same, for a colleague",
+      { ...skipped, state: "changes" },
+      { owner: "casey" },
+      /has the changes asked for, but nobody pressed Resume\. ?The next time/,
+    ],
+    [
+      "a file is gone",
+      {
+        state: "could_not_start",
+        last: taskTime({
+          at: AT,
+          state: "could_not_start",
+          detail: { code: "source-missing", file: "stock.csv" },
+        }),
+      },
+      { piece: null },
+      /^It did not start .+\. ?"stock\.csv" is no longer in Nova's files\. .+ It runs again .+\./,
+      ["Run now"],
+    ],
+    [
+      "its only time came while the synth was paused",
+      {
+        ...once,
+        state: "synth_paused",
+        last: taskTime({ at: AT, state: "synth_paused" }),
+      },
+      { piece: null },
+      /^It did not run .+, because Nova was paused\./,
+      ["Run now", "Schedule it again"],
+    ],
+    [
+      "never ran",
+      { state: null, last: null },
+      { piece: null },
+      /^Scheduled\. It runs first .+\. ?To see what it does before then, run it once now\./,
+      ["Run now"],
+    ],
+  ])("the box: %s", async (name, task, more, says, buttons = []) => {
+    given(task, more);
+    await open();
+    await waitFor(() => expect(box()).toMatch(says));
+    const inside = document.querySelector<HTMLElement>("[data-task-box]")!;
+    expect(
+      within(inside)
+        .queryAllByRole("button")
+        .map((button) => button.textContent),
+    ).toEqual(buttons);
+    const settings = within(inside).queryByRole("link");
+    expect(settings?.getAttribute("href")).toBe(
+      name === "its synth is paused"
+        ? `/workspace/instances?instance=${NOVA}&tab=settings`
+        : undefined,
+    );
+  });
+
+  test("speaks Chinese", async () => {
+    given({ ...skipped, state: "question" });
+    await open(undefined, "zh-CN");
+    expect(box()).toMatch(
+      /^.+ 已跳过。Nova 仍在等待你回答.+的问题。在下方回答后，它会继续。下次执行时间为 .+。$/,
+    );
+    expect(screen.getByRole("heading", { name: "任务" })).toBeTruthy();
+  });
+
+  const failure = (state: TaskTime["state"], more: Partial<TaskTime> = {}) => ({
+    state,
+    last: taskTime({ at: AT, state, ...more }),
+  });
+  test.each<Told>([
+    [
+      "an error",
+      failure("error"),
+      { piece: unfinished({}) },
+      /It did not finish .+\. Nova stopped because of an error\. ?What Nova had done is kept in its files\. It runs again .+\./,
+    ],
+    [
+      "too long",
+      failure("time_limit", { limit_seconds: 900 }),
+      { piece: unfinished({}) },
+      /It did not finish .+\. It took too long\. ?Nova was still working after 15 minutes, the longest a scheduled task may take\. Give it less to do, or split it into two tasks\. It runs again/,
+    ],
+    [
+      "the synth was paused",
+      failure("paused"),
+      { piece: unfinished({ contained: { reason: "lifecycle", at: AT } }) },
+      /It did not finish .+\. Nova was paused while it was working\. ?It runs again/,
+    ],
+    [
+      "nothing was reported",
+      failure("no_report"),
+      { piece: unfinished({ status: "succeeded" }) },
+      /It did not finish .+\. ?.+ ?It runs again .+\./,
+    ],
+    [
+      "for a colleague",
+      failure("error"),
+      { owner: "casey", piece: unfinished({}) },
+      /Nova stopped because of an error\. ?What Nova had done is kept in its files\. It runs again .+\.$/,
+    ],
+  ])(
+    "what did not finish says so at the work: %s",
+    async (_name, task, more, says) => {
+      server.events = [
+        {
+          id: "1",
+          revision: 5,
+          action: "attempt_settled",
+          actor_id: "toni",
+          created_at: AT,
+          record: more!.piece,
+          report: { attempt_id: more!.piece!.attempt!.id },
+        },
+      ];
+      given(task, more);
+      await open();
+      await waitFor(() =>
+        expect(
+          document.querySelector("[data-assignment-status]")?.textContent,
+        ).toMatch(says),
+      );
+      expect(box()).toBeUndefined();
+      expect(!!screen.queryByRole("button", { name: "Resume" })).toBe(
+        _name !== "for a colleague",
+      );
+    },
+  );
+});
+
+describe("what its owner does with it", () => {
+  const more = async (name: string | RegExp) => {
+    press("More");
+    fireEvent.click(await screen.findByRole("button", { name }));
+  };
+
+  test("runs it now, and a lost answer is asked for again as the same act", async () => {
+    given();
+    server.answers = [json({}), new TypeError("offline"), json({})];
+    await open();
+    await waitFor(() => expect(server.sent).toHaveLength(1));
+    await more(/^Run now/);
+    const again = await screen.findByRole("button", { name: "Try again" });
+    expect(screen.getByRole("alert").textContent).toMatch(
+      /^It is not confirmed/,
+    );
+    fireEvent.click(again);
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+    const [one, other] = acted();
+    expect(one!.path).toBe("/api/synth-tasks/count/run");
+    expect(other).toEqual(one);
+  });
+
+  test("a refusal says why, and nothing is asked again", async () => {
+    given({ status: "paused", acts: ["change", "withdraw", "resume"] });
+    server.answers = [
+      json({}),
+      json({ detail: "x", reason: "limit-reached", limit: 20 }, 409),
+    ];
+    await open();
+    await waitFor(() => expect(server.sent).toHaveLength(1));
+    press("Resume");
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("20");
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+    await waitFor(() => expect(document.activeElement).toBe(alert));
+  });
+
+  test("withdraws it only after a question", async () => {
+    given({ state: "working" }, { piece: unfinished({ status: "running" }) });
+    await open();
+    await more("Withdraw…");
+    const asks = await screen.findByRole("dialog", {
+      name: "Withdraw this task?",
+    });
+    expect(asks.textContent).toContain("Its results stay on this page");
+    expect(asks.textContent).toContain("Nova stops working on it.");
+    expect(acted()).toEqual([]);
+    fireEvent.click(within(asks).getByRole("button", { name: "Withdraw" }));
+    await waitFor(() =>
+      expect(acted().map(({ path }) => path)).toEqual([
+        "/api/synth-tasks/count/withdraw",
+      ]),
+    );
+  });
+
+  test("a copy opens the form with the same words", async () => {
+    given();
+    await open();
+    await more(/^Make a copy/);
+    expect(
+      await screen.findByRole("heading", { name: "New scheduled task" }),
+    ).toBeTruthy();
+    expect(screen.getByDisplayValue("Count the shelves")).toBeTruthy();
+    expect(location.search).toBe("?new=1");
+  });
+
+  test("offers only what can be done now", async () => {
+    given(
+      { acts: ["change", "withdraw", "pause"] },
+      { synth: { status: "suspended" } },
+    );
+    await open();
+    press("More");
+    await screen.findByRole("button", { name: "Withdraw…" });
+    expect(screen.getByRole("button", { name: /^Pause/ })).toBeTruthy();
+    for (const name of [/^Run now/, /^Make a copy/, /^Resume/])
+      expect(screen.queryByRole("button", { name })).toBeNull();
+  });
+});
+
+describe("while it is open", () => {
+  const next = () => {
+    const piece = reported({
+      id: LATER,
+      outcome: { ...reported().outcome!, statement: "Now there are 41." },
+    });
+    given({ key: "f".repeat(32) }, { piece });
+    server.works = [reported()];
+  };
+
+  test("a newer result takes the place of the one before", async () => {
+    given();
+    await open();
+    await screen.findByText("All 40 shelves are counted.");
+    next();
+    await news();
+    expect(await screen.findByText("Now there are 41.")).toBeTruthy();
+    expect(screen.queryByText("All 40 shelves are counted.")).toBeNull();
+  });
+
+  test("but not of what is being typed", async () => {
+    given();
+    await open();
+    await screen.findByText("All 40 shelves are counted.");
+    press("Request changes");
+    const field = await screen.findByRole("textbox");
+    fireEvent.change(field, { target: { value: "Count them by hand" } });
+    const seen = server.sent.length;
+    next();
+    await news();
+    const newest = await screen.findByRole("button", {
+      name: "Show the newest",
+    });
+    expect((field as HTMLTextAreaElement).isConnected).toBe(true);
+    expect((field as HTMLTextAreaElement).value).toBe("Count them by hand");
+    // The newer one was not seen yet.
+    expect(server.sent).toHaveLength(seen);
+    fireEvent.click(newest);
+    expect(await screen.findByText("Now there are 41.")).toBeTruthy();
+  });
+});
+
+describe("the way back", () => {
+  test("gives the focus to the row it was opened from", async () => {
+    given();
+    server.tasks = [server.timed!];
+    await start("");
+    const row = await screen.findByRole("button", { name: /^Shelves/ });
+    fireEvent.click(row);
+    const heading = await screen.findByRole("heading", { name: "Shelves" });
+    await waitFor(() => expect(document.activeElement).toBe(heading));
+    press("Scheduled tasks");
+    await waitFor(() =>
+      expect(document.activeElement).toBe(
+        screen.getByRole("button", { name: /^Shelves/ }),
+      ),
+    );
+  });
+
+  test.each([false, true])(
+    "leads to the synth it was chosen at, and to its row there, the browser's own one %s",
+    async (own) => {
+      given();
+      server.tasks = [server.timed!];
+      await open(`?task=count&from=${NOVA}`);
+      const tab = `/workspace/instances?instance=${NOVA}&tab=work`;
+      if (!own) {
+        press("Tasks");
+        expect(nav.replace).toHaveBeenLastCalledWith(tab);
+        cleanSynth();
+      }
+      window.history.replaceState(null, "", tab);
+      if (own) cleanSynth();
+      server.tasks = [{ ...server.timed!, id: "count" }];
+      await act(
+        async () =>
+          void renderSynth(
+            <WorkPanel
+              instance={server.synths[0] as SynthDetail}
+              canRead
+              canActivate
+              canStop
+              canWrite
+              lifecyclePending={false}
+            />,
+          ),
+      );
+      const row = await screen.findByRole("button", { name: /^Shelves/ });
+      await waitFor(() => expect(document.activeElement).toBe(row));
+      fireEvent.click(row);
+      expect(nav.push).toHaveBeenLastCalledWith(
+        `/workspace/scheduled-tasks?task=count&from=${NOVA}`,
+      );
+    },
+  );
+
+  test("from its history leads to the page again", async () => {
+    given();
+    await open();
+    await screen.findByText("All 40 shelves are counted.");
+    press("History");
+    expect(location.search).toBe("?task=count&assignment=history");
+    expect(screen.queryByRole("heading", { name: "The task" })).toBeNull();
+    fireEvent.click(screen.getAllByRole("button", { name: "The task" })[0]!);
+    expect(
+      await screen.findByRole("heading", { name: "Shelves" }),
+    ).toBeTruthy();
+  });
+});
+
+test("work without a time can be copied, too", async () => {
+  given({}, { piece: null });
+  server.work = reported();
+  server.tasks = [];
+  const at = (rest: string) =>
+    `/workspace/instances?instance=${NOVA}&tab=work${rest}`;
+  window.history.replaceState(null, "", at(`&work=${PIECE}`));
+  await act(
+    async () =>
+      void renderSynth(
+        <Follow>
+          {() => {
+            const params = new URLSearchParams(location.search);
+            return (
+              <WorkPanel
+                instance={server.synths[0] as SynthDetail}
+                canRead
+                canActivate
+                canStop
+                canWrite
+                initialWork={params.get("work")}
+                view={params.get("assignment") as "new" | null}
+                lifecyclePending={false}
+              />
+            );
+          }}
+        </Follow>,
+      ),
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "Make a copy" }));
+  expect(await screen.findByRole("heading", { name: "New task" })).toBeTruthy();
+  expect(screen.getByDisplayValue("Count the shelves")).toBeTruthy();
+});

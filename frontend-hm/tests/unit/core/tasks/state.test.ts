@@ -8,12 +8,12 @@ import {
   waitsForOwner,
 } from "@/core/tasks/state";
 
-import { ownTask, synthTask } from "../../../fixtures/synth-tasks";
+import { ownTask, synthTask, taskTime } from "../../../fixtures/synth-tasks";
 
 const AT = "2026-12-14T08:20:00Z";
 // It was accepted days after its time.
 const END = "2026-12-18T09:00:00Z";
-const last = { id: "time-1", key: "time-1", at: AT, state: "x" };
+const last = taskTime({ at: AT });
 const off = { reason: "new_owner", at: AT, previous_owner: "bo" };
 const withdrawn = { by: "toni", at: AT };
 const paused = { ...synthTask().synth, status: "suspended" };

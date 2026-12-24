@@ -1,6 +1,7 @@
 import { synthURL } from "@/core/agent-instances/addresses";
 import { InstanceApiError } from "@/core/agent-instances/api";
 import { readRefusal, rememberRefusal } from "@/core/agent-instances/errors";
+import { taskURL } from "@/core/tasks/state";
 
 import type { Given } from "./api";
 
@@ -8,9 +9,8 @@ import type { Given } from "./api";
 export function addressOf(given: Given) {
   switch (given.kind) {
     case "own":
-      return `/workspace/scheduled-tasks?${new URLSearchParams({ task: given.task.id })}`;
     case "timed":
-      return synthURL(given.task.instance_id, { tab: "work" });
+      return taskURL(given.task.id);
     default:
       return synthURL(given.work.instance_id, {
         tab: "work",

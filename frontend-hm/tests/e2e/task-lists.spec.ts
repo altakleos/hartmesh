@@ -4,7 +4,7 @@ import type { WorkRecord } from "../../src/core/agent-instances/api";
 import type { SynthTask } from "../../src/core/synth-tasks/api";
 import { workRecord } from "../fixtures/agent-work";
 import { synthDetail } from "../fixtures/synth";
-import { ownTask, synthTask } from "../fixtures/synth-tasks";
+import { ownTask, synthTask, taskTime } from "../fixtures/synth-tasks";
 
 import { mockLangGraphAPI } from "./utils/mock-api";
 
@@ -16,12 +16,7 @@ const PICTURES = process.env.TASK_FORM_PICTURES;
 
 const nova = { id: NOVA, name: "Nova", status: "active", owner_id: "default" };
 const at = (day: number) => `2026-12-${day}T15:00:00Z`;
-const last = (day: number) => ({
-  id: `time-${day}`,
-  key: `time-${day}`,
-  at: at(day),
-  state: "result",
-});
+const last = (day: number) => taskTime({ at: at(day) });
 const zone = "America/Denver";
 const daily = { schedule_type: "cron", schedule_spec: { cron: "0 8 * * *" } };
 const own = [
@@ -246,12 +241,17 @@ for (const zh of [false, true])
       isMobile,
     }) => {
       await open(page, LIST, { zh, empty });
-      await page.addStyleTag({ content: "html{font-size:200%!important}" });
       const buttons = page
         .getByRole("button", {
           name: zh ? "新建定时任务" : "New scheduled task",
         })
         .filter({ visible: true });
+      // Large enough for a finger, before the text is.
+      await expect(buttons.first()).toBeVisible();
+      expect((await buttons.first().boundingBox())!.height).toBeGreaterThan(
+        isMobile ? 43.5 : 35.5,
+      );
+      await page.addStyleTag({ content: "html{font-size:200%!important}" });
       const heading = page.locator("header [data-theme-heading]");
       for (const width of isMobile ? [320, 360] : [1024, 1120, 1280]) {
         await page.setViewportSize({ width, height: 800 });
