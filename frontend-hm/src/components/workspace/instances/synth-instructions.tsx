@@ -26,19 +26,24 @@ export function SynthInstructions({
   onChange,
   help,
   field,
+  placeholder,
+  open = false,
   disabled = false,
 }: {
   value: string;
   onChange: (value: string) => void;
   help: string;
   field: RefObject<HTMLTextAreaElement | null>;
+  placeholder?: string;
+  /** Shows the whole box at once, on a phone too. */
+  open?: boolean;
   disabled?: boolean;
 }) {
   const { t } = useI18n();
   const copy = useSynthStartCopy();
   const id = useId();
   const phone = useIsMobile();
-  const [opened, setOpened] = useState(false);
+  const [opened, setOpened] = useState(open);
   const pressed = useRef(false);
   const beginning = useRef<HTMLParagraphElement>(null);
   const tooLong = Array.from(value).length > MAX_BRIEF;
@@ -107,8 +112,9 @@ export function SynthInstructions({
         ref={field}
         id={id}
         rows={6}
-        className="field-sizing-fixed min-h-40 resize-y disabled:opacity-100"
+        className="max-h-[60dvh] min-h-40 resize-y disabled:opacity-100"
         value={value}
+        placeholder={placeholder}
         disabled={disabled}
         aria-describedby={`${id}-help${tooLong ? ` ${id}-error` : ""}`}
         aria-invalid={tooLong}

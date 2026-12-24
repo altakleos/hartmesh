@@ -11,6 +11,13 @@ const creation = z
     sharing: z.enum(["private", "shared"]),
     brief: z.string().max(65_536),
     settings: z.record(z.string(), z.unknown()).optional(),
+    job: z
+      .object({
+        id: z.string().regex(/^[a-z0-9-]{1,40}$/),
+        digest: z.string().regex(/^[0-9a-f]{64}$/),
+      })
+      .strict()
+      .optional(),
     copy_of: z
       .string()
       .regex(/^[0-9a-f]{32}$/)

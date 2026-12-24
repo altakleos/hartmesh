@@ -72,6 +72,20 @@ export type SynthNeed =
   | { service: string }
   | { time: string };
 
+/** Something a new synth may be made for, from this installation's list. */
+export interface SynthJob {
+  id: string;
+  /** Sent back with the creation, so that nobody gets another job than the one they read. */
+  digest: string;
+  icon: string | null;
+  title: Localized;
+  text: Localized;
+  name: Localized;
+  instructions: Localized;
+  needs: SynthNeed[];
+  first: Localized | null;
+}
+
 export interface SynthCounts {
   allowed: number;
   in_use: number;
@@ -98,6 +112,8 @@ export interface CreateSynth {
   sharing: Sharing;
   brief: string;
   settings?: Record<string, unknown>;
+  /** The job it begins with, as it was read. */
+  job?: Pick<SynthJob, "id" | "digest">;
   /** The person's private synth this is a shared copy of. */
   copy_of?: string;
 }
@@ -129,6 +145,13 @@ export function listSynths(
 
 export function getSynth(id: string, signal?: AbortSignal) {
   return request<SynthDetail>(instanceBaseURL(id), { signal });
+}
+
+/** What a synth may begin with here. Answered only where creating begins with a job. */
+export function listSynthJobs(signal?: AbortSignal) {
+  return request<{ jobs: SynthJob[] }>(`${instanceBaseURL()}/roles`, {
+    signal,
+  });
 }
 
 export function createSynth(body: CreateSynth, signal?: AbortSignal) {

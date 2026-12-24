@@ -655,6 +655,12 @@ export function createEnUS(product: string): Translations {
         `${name}'s memory is switched off: it neither learns nor uses what it remembered. Its next owner can switch it on.`,
       avatar: { label: "Synth" },
       sharing: { private: "Private", shared: "Shared" },
+      begin: {
+        introduction:
+          "A synth is an AI colleague for one kind of work. It has a name and its own instructions, and it remembers.",
+        inList:
+          "A synth is an AI colleague for one kind of work. It has a name, its own instructions, a memory and its own files.",
+      },
       firstOffer: {
         question: "Do you ask for this kind of thing often?",
         description:

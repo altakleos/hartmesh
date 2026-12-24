@@ -616,6 +616,12 @@ export function createZhCN(product: string): Translations {
         `${name} 的记忆已关闭：它既不会学习新内容，也不会使用已记住的内容。它的下一位所有者可以开启。`,
       avatar: { label: "Synth" },
       sharing: { private: "私有", shared: "共享" },
+      begin: {
+        introduction:
+          "Synth 是负责某一类工作的 AI 同事。它有自己的名字和职责说明，并且会记住内容。",
+        inList:
+          "Synth 是负责某一类工作的 AI 同事。它有自己的名字、职责说明、记忆和文件。",
+      },
       firstOffer: {
         question: "你经常需要做这类事吗？",
         description:

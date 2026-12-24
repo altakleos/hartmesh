@@ -30,6 +30,7 @@ import {
   CreationProgress,
   useLeaveCreation,
 } from "./leave-creation";
+import { NewSynth } from "./new-synth";
 import { useSynthCreationPause } from "./synth-creation-pause";
 import { useSynthCreation } from "./use-synth-creation";
 
@@ -41,7 +42,8 @@ export function CreateSynthPage() {
   const feature = useAgentInstances();
   const router = useRouter();
   const { noRoom } = useSynthCreationPause();
-  const [admitted, setAdmitted] = useState(false);
+  // Decided once: what is typed must not go when the features are read again.
+  const [admitted, setAdmitted] = useState<"job" | "form">();
   useDocumentTitle(t.synths.list.new, t.pages.appName);
   const { allowed, inUse, perUser, mine } = feature.synths;
   const permitted =
@@ -57,14 +59,22 @@ export function CreateSynthPage() {
     !noRoom;
   useEffect(() => {
     if (admitted || feature.isLoading) return;
-    if (permitted && available) setAdmitted(true);
+    if (permitted && available) setAdmitted(feature.start ? "job" : "form");
     else router.replace(synthListPath);
-  }, [admitted, available, feature.isLoading, permitted, router]);
+  }, [
+    admitted,
+    available,
+    feature.isLoading,
+    feature.start,
+    permitted,
+    router,
+  ]);
   if (!admitted || !permitted) return null;
-  return (
-    <CreateSynthForm
-      key={`${user.id}:${user.system_role}:${user.permissions?.join(",")}`}
-    />
+  const account = `${user.id}:${user.system_role}:${user.permissions?.join(",")}`;
+  return admitted === "job" ? (
+    <NewSynth key={account} />
+  ) : (
+    <CreateSynthForm key={account} />
   );
 }
 

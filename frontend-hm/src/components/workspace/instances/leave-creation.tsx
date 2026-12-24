@@ -67,10 +67,10 @@ export function useLeaveCreation(dirty: boolean, busy: RefObject<boolean>) {
         }}
       >
         <DialogHeader className="border-b pb-3">
-          <DialogTitle>{copy.leaveTitle}</DialogTitle>
+          <DialogTitle className="wrap-anywhere">{copy.leaveTitle}</DialogTitle>
         </DialogHeader>
         <DialogDescription>{copy.leaveHelp}</DialogDescription>
-        <DialogFooter className="grid grid-cols-2 border-t pt-3 md:flex">
+        <DialogFooter className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,8rem),1fr))] border-t pt-3 md:flex [&>button]:h-auto [&>button]:whitespace-normal">
           <Button
             ref={keepEditing}
             type="button"
@@ -109,7 +109,11 @@ export function CreationBackLink({
   intercept?: Intercept;
 }) {
   return (
-    <Button asChild variant="ghost">
+    <Button
+      asChild
+      variant="ghost"
+      className="h-auto min-w-0 shrink text-left whitespace-normal"
+    >
       <Link
         href={href}
         onClick={(event) => {

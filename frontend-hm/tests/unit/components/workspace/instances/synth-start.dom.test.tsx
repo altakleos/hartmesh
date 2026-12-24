@@ -105,6 +105,23 @@ test("a phone shows the beginning, and one press opens the box for good", async 
   expect(box()!.value).toBe("Short.");
 });
 
+test("a person's own words are open on a phone too, however many they are", () => {
+  state.phone = true;
+  const field = { current: null };
+  renderSynth(
+    <SynthInstructions
+      value={OWN}
+      onChange={() => undefined}
+      help="What it reads first."
+      placeholder="In a few words."
+      field={field}
+      open
+    />,
+  );
+  expect(box()!.value).toBe(OWN);
+  expect(box()!.placeholder).toBe("In a few words.");
+});
+
 test("four lines or fewer need no press", () => {
   state.phone = true;
   state.lines = 4;

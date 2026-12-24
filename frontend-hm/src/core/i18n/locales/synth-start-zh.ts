@@ -15,6 +15,28 @@ export const synthStartZh: SynthStartCopy = {
   cannotSee: "它看不到你自己的文件或邮件，只能看到公司共享中的内容。",
   worksBest: (needs) => `这项工作最好配合：${needs}。`,
   keptOpen: "在此页面关闭之前，你输入的内容会保留在这里。",
+  jobs: "从以下工作开始",
+  byHand: "自己写职责说明",
+  purpose: "它要做什么",
+  change: "更改",
+  ownInstructions: "你自己写它的职责说明。",
+  fromJob: "请阅读，并修改不合适的地方。现在或以后都可以改。",
+  inOwnWords: "用几句话说明它做什么、怎么做。可以留空。",
+  namePlaceholder: "例如：报价助手",
+  jobChanged: "此工作已更改。请重新阅读后再创建。",
+  who: {
+    help: "不确定？请保留“只有我”。以后可以为同事创建一个副本。",
+    private: "无论现在还是以后，其他人都不能使用它。",
+    shared:
+      "创建后由你选择同事。他们无法打开你的对话，但它可能会把你告诉它的内容告诉他们。以后不能再改为只有你使用。",
+    administrator: "公司的管理员可以接管它，之后能看到它记住的内容。",
+  },
+  replace: {
+    title: "替换它的职责说明？",
+    help: "你修改过职责说明。如果继续，新的说明会取而代之，你的修改不会保留。",
+    keep: "保留我的",
+    replace: "替换",
+  },
   copy: {
     title: (name) => `${name} 的共享副本`,
     who: "你和你选择的同事可以使用这个副本。他们无法打开你的对话，但它可能会把你告诉它的内容告诉他们。",

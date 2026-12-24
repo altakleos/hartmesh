@@ -2,22 +2,9 @@
 
 import { useQuery } from "@tanstack/react-query";
 import { useRouter, useSearchParams } from "next/navigation";
-import {
-  useEffect,
-  useId,
-  useLayoutEffect,
-  useRef,
-  useState,
-  type ReactNode,
-} from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import {
-  WorkspaceBody,
-  WorkspaceContainer,
-  WorkspaceHeader,
-} from "@/components/workspace/workspace-container";
 import { withSentence } from "@/core/agent-instances/added-sentence";
 import { synthURL } from "@/core/agent-instances/addresses";
 import { mayCopy, suggestedName } from "@/core/agent-instances/copies";
@@ -29,25 +16,19 @@ import {
 } from "@/core/agent-instances/synths";
 import { readAccessible } from "@/core/attention/read";
 import { useAuth } from "@/core/auth/AuthProvider";
-import {
-  useAgentInstances,
-  useBranding,
-  useDocumentTitle,
-} from "@/core/features";
+import { useAgentInstances, useDocumentTitle } from "@/core/features";
 import { useI18n } from "@/core/i18n/hooks";
 
 import { AddedSentence } from "./added-sentence";
-import { FieldError, MAX_BRIEF } from "./brief-step";
+import { MAX_BRIEF } from "./brief-step";
+import type { CreationFailure } from "./creation-failure";
 import {
-  CreationFailureNotice,
-  isFinalRefusal,
-  type CreationFailure,
-} from "./creation-failure";
-import {
-  CreationBackLink,
-  CreationProgress,
-  useLeaveCreation,
-} from "./leave-creation";
+  CreationForm,
+  CreationFrame,
+  fitsAsName,
+  SynthNameField,
+} from "./creation-form";
+import { CreationBackLink, useLeaveCreation } from "./leave-creation";
 import { SynthInstructions } from "./synth-instructions";
 import { useSynthCreation } from "./use-synth-creation";
 import { useSynthStartCopy } from "./use-synth-start-copy";
@@ -114,7 +95,7 @@ function CopySource({ id, reader }: { id: string; reader: string }) {
       <CopySynthForm synth={source.data.synth} brief={source.data.brief} />
     );
   return (
-    <CopyFrame back={<BackToSynth id={id} />}>
+    <CreationFrame back={<BackToSynth id={id} />}>
       <div className="w-full max-w-[720px] space-y-3 px-4 pt-4 sm:p-6">
         {source.isError && !source.isFetching ? (
           <div className="space-y-3" role="alert">
@@ -131,22 +112,7 @@ function CopySource({ id, reader }: { id: string; reader: string }) {
           <p role="status">{t.agentInstances.loading}</p>
         )}
       </div>
-    </CopyFrame>
-  );
-}
-
-function CopyFrame({
-  back,
-  children,
-}: {
-  back: ReactNode;
-  children: ReactNode;
-}) {
-  return (
-    <WorkspaceContainer className="h-full min-h-0">
-      <WorkspaceHeader className="h-14" backLink={back} />
-      <WorkspaceBody>{children}</WorkspaceBody>
-    </WorkspaceContainer>
+    </CreationFrame>
   );
 }
 
@@ -173,11 +139,8 @@ function CopySynthForm({
   synth: SynthDetail;
   brief: string;
 }) {
-  const { user } = useAuth();
   const { t, locale } = useI18n();
-  const start = useSynthStartCopy();
-  const copy = start.copy;
-  const branding = useBranding();
+  const { copy } = useSynthStartCopy();
   const router = useRouter();
   const [suggested] = useState(() => ({
     name: suggestedName(synth.name, copy.named),
@@ -190,16 +153,6 @@ function CopySynthForm({
   const nameField = useRef<HTMLInputElement>(null);
   const briefField = useRef<HTMLTextAreaElement>(null);
   const submitButton = useRef<HTMLButtonElement>(null);
-  const outcome = useRef<HTMLDivElement>(null);
-  const refusal = useRef<HTMLDivElement>(null);
-  const id = useId();
-  const typed = name.trim();
-  const nameError =
-    Array.from(typed).length > 128
-      ? t.agentInstances.create.nameInvalid
-      : submitted && !typed
-        ? t.synths.create.nameRequired
-        : null;
   useDocumentTitle(copy.title(synth.name), t.pages.appName);
 
   function request() {
@@ -207,7 +160,7 @@ function CopySynthForm({
     const invalidField =
       Array.from(brief).length > MAX_BRIEF
         ? briefField
-        : !typed || Array.from(typed).length > 128
+        : !fitsAsName(name)
           ? nameField
           : null;
     if (invalidField) {
@@ -215,140 +168,66 @@ function CopySynthForm({
       return null;
     }
     return {
-      name: typed,
+      name: name.trim(),
       sharing: "shared" as const,
       brief,
       copy_of: synth.id,
     };
   }
-  const { submit, busy, busyRef, slow, failure, sentName } = useSynthCreation({
-    request,
-    submitButton,
-  });
+  const creation = useSynthCreation({ request, submitButton });
   const { intercept, question } = useLeaveCreation(
     name !== suggested.name || brief !== suggested.brief,
-    busyRef,
+    creation.busyRef,
   );
-  const unconfirmed = failure?.type === "unconfirmed";
-  const disabled = busy || unconfirmed;
-  const administrator = user?.system_role === "admin";
-  const progressId = `${id}-progress`;
+  const disabled = creation.busy || creation.failure?.type === "unconfirmed";
 
   useLayoutEffect(() => {
     heading.current?.focus({ preventScroll: true });
   }, []);
-  useLayoutEffect(() => {
-    if (busy || failure)
-      outcome.current?.scrollIntoView?.({ block: "nearest" });
-    if (failure?.type === "refused" && isFinalRefusal(failure.error))
-      refusal.current?.focus({ preventScroll: true });
-  }, [busy, failure]);
 
   return (
-    <CopyFrame back={<BackToSynth id={synth.id} intercept={intercept} />}>
-      <form
-        className="flex h-full min-h-0 w-full flex-col"
-        noValidate
-        onSubmit={(event) => {
-          event.preventDefault();
-          void submit();
+    <CreationFrame back={<BackToSynth id={synth.id} intercept={intercept} />}>
+      <CreationForm
+        creation={creation}
+        submitButton={submitButton}
+        because={reasonOf}
+        onCancel={(opener) => {
+          if (!intercept(synthURL(synth.id), opener))
+            router.push(synthURL(synth.id));
         }}
       >
-        <div className="min-h-0 w-full flex-1 overflow-y-auto">
-          <div className="mx-auto w-full max-w-[720px] space-y-5 px-4 pt-4 pb-6 sm:p-6">
-            <h1
-              ref={heading}
-              tabIndex={-1}
-              className="w-fit max-w-full rounded-sm text-[22px] leading-7 font-semibold wrap-anywhere"
-            >
-              {copy.title(synth.name)}
-            </h1>
-            <div className="bg-muted space-y-1 rounded-xl p-3.5 wrap-anywhere">
-              <p>{copy.who}</p>
-              <p className="text-muted-foreground text-[13px] leading-5">
-                {copy.what(synth.name)}
-              </p>
-            </div>
-            <SynthInstructions
-              value={brief}
-              onChange={setBrief}
-              help={copy.readable}
-              field={briefField}
-              disabled={disabled}
-            />
-            <AddedSentence
-              value={brief}
-              onChange={setBrief}
-              disabled={disabled}
-            />
-            <div className="space-y-2">
-              <label className="block font-semibold" htmlFor={`${id}-name`}>
-                {t.synths.create.name}
-              </label>
-              <Input
-                ref={nameField}
-                id={`${id}-name`}
-                className="control-target h-11 disabled:opacity-100"
-                value={name}
-                disabled={disabled}
-                aria-describedby={nameError ? `${id}-name-error` : undefined}
-                aria-invalid={!!nameError}
-                onChange={(event) => setName(event.target.value)}
-              />
-              {nameError && (
-                <FieldError id={`${id}-name-error`}>{nameError}</FieldError>
-              )}
-            </div>
-            <WhatItCannotSee needs={synth.job?.needs ?? []} />
-            <div ref={outcome}>
-              {busy && (
-                <CreationProgress id={progressId} name={sentName} slow={slow} />
-              )}
-              {failure && (
-                <CreationFailureNotice
-                  failure={failure}
-                  name={sentName}
-                  providerName={administrator ? branding.providerName : null}
-                  supportURL={administrator ? branding.supportURL : null}
-                  pageNotice={refusal}
-                  because={reasonOf(failure)}
-                  kept={start.keptOpen}
-                />
-              )}
-            </div>
-          </div>
+        <h1
+          ref={heading}
+          tabIndex={-1}
+          className="w-fit max-w-full rounded-sm text-[22px] leading-7 font-semibold wrap-anywhere"
+        >
+          {copy.title(synth.name)}
+        </h1>
+        <div className="bg-muted space-y-1 rounded-xl p-3.5 wrap-anywhere">
+          <p>{copy.who}</p>
+          <p className="text-muted-foreground text-[13px] leading-5">
+            {copy.what(synth.name)}
+          </p>
         </div>
-        <div className="w-full shrink-0 border-t">
-          <div className="grid auto-cols-fr grid-flow-col gap-2 px-4 py-2.5 sm:flex sm:justify-end sm:px-6">
-            <Button
-              type="button"
-              variant="outline"
-              className="h-auto min-w-0 whitespace-normal aria-disabled:opacity-50"
-              aria-disabled={busy || undefined}
-              aria-describedby={busy ? progressId : undefined}
-              onClick={(event) => {
-                if (busyRef.current) return;
-                if (!intercept(synthURL(synth.id), event.currentTarget))
-                  router.push(synthURL(synth.id));
-              }}
-            >
-              {t.common.cancel}
-            </Button>
-            {/* A refusal does not last: a place may be free by the next press. */}
-            <Button
-              ref={submitButton}
-              type="submit"
-              className="h-auto min-w-0 whitespace-normal aria-disabled:opacity-50"
-              aria-disabled={busy || undefined}
-              aria-describedby={busy ? progressId : undefined}
-            >
-              {unconfirmed ? t.agentInstances.retry : t.synths.create.submit}
-            </Button>
-          </div>
-        </div>
-      </form>
+        <SynthInstructions
+          value={brief}
+          onChange={setBrief}
+          help={copy.readable}
+          field={briefField}
+          disabled={disabled}
+        />
+        <AddedSentence value={brief} onChange={setBrief} disabled={disabled} />
+        <SynthNameField
+          value={name}
+          onChange={setName}
+          field={nameField}
+          submitted={submitted}
+          disabled={disabled}
+        />
+        <WhatItCannotSee needs={synth.job?.needs ?? []} />
+      </CreationForm>
       {question}
-    </CopyFrame>
+    </CreationFrame>
   );
 
   /** What stands in the way at the synth that is copied; null for every other refusal. */

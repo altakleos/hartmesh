@@ -540,6 +540,8 @@ export interface Translations {
     memoryOffOwnerless: (name: string) => string;
     avatar: { label: string };
     sharing: { private: string; shared: string };
+    /** What a synth is, where creating one begins with what it should do. */
+    begin: { introduction: string; inList: string };
     firstOffer: {
       question: string;
       description: string;

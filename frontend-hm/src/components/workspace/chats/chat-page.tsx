@@ -755,6 +755,7 @@ export default function ChatPage() {
                                 firstSynthOffer={
                                   lead.visible && (
                                     <FirstSynthOffer
+                                      start={feature.start}
                                       create={() => {
                                         if (lead.rememberAnswer())
                                           router.push("/workspace/synths/new");

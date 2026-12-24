@@ -31,6 +31,14 @@ test("remembers what a shared copy is made from", () => {
   rememberCreation("alice", { ...copy, copy_of: "Researcher" });
   expect(readCreation("alice")).toBeNull();
 });
+test("remembers the job a creation began with", () => {
+  const job = { id: "sort-seeds", digest: "c".repeat(64) };
+  const begun = { ...request, settings: undefined, job };
+  rememberCreation("alice", begun);
+  expect(readCreation("alice")).toEqual(begun);
+  rememberCreation("alice", { ...begun, job: { ...job, digest: "changed" } });
+  expect(readCreation("alice")).toBeNull();
+});
 test("matches the unfinished entry by name", () => {
   expect(matchesCreation(request, { name: "Researcher" })).toBe(true);
   expect(matchesCreation(request, { name: "Another" })).toBe(false);

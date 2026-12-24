@@ -1,6 +1,12 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
-import { useEffect, useRef, useState, type RefObject } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type RefObject,
+} from "react";
 
 import * as api from "@/core/agent-instances/api";
 import {
@@ -109,5 +115,11 @@ export function useSynthCreation({
       }
     }
   }
-  return { submit, busy, busyRef, slow, failure, sentName };
+  /** Takes a refusal off the page. A request whose outcome is unknown stays. */
+  const forget = useCallback(
+    () =>
+      setFailure((known) => (known?.type === "refused" ? undefined : known)),
+    [],
+  );
+  return { submit, busy, busyRef, slow, failure, forget, sentName };
 }

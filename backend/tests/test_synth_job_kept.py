@@ -162,6 +162,13 @@ async def test_what_the_person_chose_counts_before_what_the_job_brings(listed, i
     assert (await agents.definition(actor=ALICE, instance_id=synth.id)).config["skills"] == []
 
 
+async def test_a_name_that_another_synth_has_is_no_obstacle(listed, instances):
+    agents, *_rest = instances
+    first, second = await made(agents), await made(agents)
+    assert first.id != second.id
+    assert [json.loads(synth.text)["name"] for synth in (first, second)] == ["Orchard helper"] * 2
+
+
 @pytest.mark.parametrize("now", [[], [job("orchard", text=words("Says something else"))]], ids=["gone", "changed"])
 async def test_the_same_request_again_is_the_same_synth_whatever_the_list_says_now(listed, instances, now):
     agents, _files, sf, _catalog = instances

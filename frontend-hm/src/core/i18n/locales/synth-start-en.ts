@@ -16,6 +16,31 @@ export const synthStartEn = {
     "It can't see your own files or your mail, only what is in Company shared.",
   worksBest: (needs: string) => `This job works best with: ${needs}.`,
   keptOpen: "What you typed is kept here as long as this page is open.",
+  jobs: "Start from one of these",
+  byHand: "Write its instructions yourself",
+  purpose: "What it should do",
+  change: "Change",
+  ownInstructions: "You write its instructions yourself.",
+  fromJob: "Read them, and change what doesn't fit, now or later.",
+  inOwnWords:
+    "What it does and how, in a few sentences. You can leave this empty.",
+  namePlaceholder: "For example: Quote writer",
+  jobChanged:
+    "This job has changed. Read it again before you create the synth.",
+  who: {
+    help: 'Not sure? Keep "Only me". You can make a copy for colleagues later.',
+    private: "Nobody else can use it, now or later.",
+    shared:
+      "You choose them once it is created. They can't open your conversations, but it may tell them things you told it. It can't become yours alone later.",
+    administrator:
+      "An administrator of your company can take it over, and then sees what it remembers.",
+  },
+  replace: {
+    title: "Replace its instructions?",
+    help: "You changed them. If you go on, new ones take their place, and your changes are not kept.",
+    keep: "Keep mine",
+    replace: "Replace it",
+  },
   copy: {
     title: (name: string) => `A shared copy of ${name}`,
     who: "You and the colleagues you choose can use the copy. They can't open your conversations, but it may tell them things you told it.",
