@@ -67,6 +67,7 @@ export function synthTask(overrides: Partial<SynthTask> = {}): SynthTask {
     withdrawn: null,
     state: "result",
     last: null,
+    ended_at: null,
     new_result: false,
     key: "e".repeat(32),
     work_id: "c".repeat(32),

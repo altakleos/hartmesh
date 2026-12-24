@@ -29,6 +29,8 @@ export interface SynthTask extends Pick<
   /** How its newest piece of work stands, or why there is none; null before the first time. */
   state: string | null;
   last: TaskTime | null;
+  /** When what `state` says was over, which can be long after that time came; null while it goes on or waits. */
+  ended_at: string | null;
   /** For its owner, until they opened it. */
   new_result: boolean;
   /** What Attention names for this task; none before it came to something. */

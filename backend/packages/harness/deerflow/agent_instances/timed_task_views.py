@@ -185,15 +185,25 @@ def _acts(task, synth, state) -> list[str]:
     return acts
 
 
+def _end(beside, pieces) -> str | None:
+    """When a time was over, as the list of assignments has it: a reviewed one with its acceptance, a resumed one with its last attempt."""
+    piece = pieces.get(beside.work_id)
+    accepted = (piece.work.review or {}).get("accepted_at") if piece is not None else None
+    end = datetime.fromisoformat(accepted) if accepted else beside.ended_at
+    return _date(end) if end is not None else None
+
+
 def _row(task, details, synth, newest, started, came, pieces, reader: str) -> dict:
     last, piece, ended = (_time(*found, pieces) if found is not None else None for found in (newest, started, came))
+    shown = came or started
     if piece is not None and (piece["state"] in HOLD or piece["id"] == last["id"]):
         # Also when a later time could not start: the task waits for this piece.
-        state = piece["state"]
+        state, shown = piece["state"], started
     elif last is not None and last["state"] == "waiting":
         state = "waiting"
     else:
         state = (ended or piece or {}).get("state")
+    over = shown is not None and state not in HOLD | {"waiting", "review"}
     withdrawn = {"by": details.withdrawn_by, "at": _date(details.withdrawn_at)} if details.withdrawn_at is not None else None
     return {
         "id": task.id,
@@ -211,6 +221,7 @@ def _row(task, details, synth, newest, started, came, pieces, reader: str) -> di
         "state": state,
         "waits_for": synth.owner_id if state in WAITS and withdrawn is None else None,
         "last": last,
+        "ended_at": _end(shown[1], pieces) if over else None,
         # What Attention names for this task, so that opening the page ends that waiting.
         "key": ended["key"] if ended is not None else None,
         "new_result": synth.owner_id == reader and ended is not None and is_result(ended, came[1], pieces) and unopened(details, ended, came[1], pieces),

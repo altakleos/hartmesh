@@ -11,6 +11,8 @@ import {
 import { ownTask, synthTask } from "../../../fixtures/synth-tasks";
 
 const AT = "2026-12-14T08:20:00Z";
+// It was accepted days after its time.
+const END = "2026-12-18T09:00:00Z";
 const last = { id: "time-1", key: "time-1", at: AT, state: "x" };
 const off = { reason: "new_owner", at: AT, previous_owner: "bo" };
 const withdrawn = { by: "toni", at: AT };
@@ -21,6 +23,7 @@ const once = (overrides: Partial<SynthTask>) =>
     status: "completed",
     next_run_at: null,
     last,
+    ended_at: END,
     ...overrides,
   });
 
@@ -103,7 +106,7 @@ describe("how a task for one time stands", () => {
       { kind: "didNotFinish" },
     ],
     ["to review", once({ state: "review" }), { kind: "review" }],
-    ["done", once({ state: "result" }), { kind: "done", at: AT }],
+    ["done", once({ state: "result" }), { kind: "done", at: END }],
     ["failed", once({ state: "error" }), { kind: "failed" }],
     ["too long", once({ state: "time_limit" }), { kind: "failed" }],
     ["no report", once({ state: "no_report" }), { kind: "noResult" }],

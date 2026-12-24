@@ -576,7 +576,10 @@ export default function ScheduledTasksPage() {
   const start = (className?: string) =>
     synthTasks && atLimit ? null : (
       <Button
-        className={className}
+        className={cn(
+          synthTasks && "h-auto min-h-9 shrink whitespace-normal",
+          className,
+        )}
         disabled={off === true || atLimit === true}
         aria-describedby={
           off ? "scheduler-status" : quotaText ? "schedule-limit" : undefined
@@ -697,7 +700,10 @@ export default function ScheduledTasksPage() {
     <WorkspaceContainer className="h-full min-h-0">
       <header
         data-theme-part="bar"
-        className="flex min-h-14 shrink-0 items-center justify-between gap-2 border-b px-3"
+        className={cn(
+          "flex min-h-14 shrink-0 items-center justify-between gap-2 border-b px-3",
+          synthTasks && "flex-wrap py-1",
+        )}
       >
         <div className="flex min-w-0 items-center gap-2">
           <SidebarTrigger />

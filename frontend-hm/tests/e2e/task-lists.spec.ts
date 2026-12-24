@@ -65,6 +65,7 @@ const timed = (owner: string): SynthTask[] =>
       status: "completed" as const,
       state: "result",
       last: last(18),
+      ended_at: at(18),
     },
     {
       id: "6",
@@ -236,6 +237,55 @@ for (const zh of [false, true])
           ),
         ),
       ).toBe(true);
+    });
+
+for (const zh of [false, true])
+  for (const empty of [false, true])
+    test(`@phone the button for a new one holds its words in large text, empty ${empty}, Chinese ${zh}`, async ({
+      page,
+      isMobile,
+    }) => {
+      await open(page, LIST, { zh, empty });
+      await page.addStyleTag({ content: "html{font-size:200%!important}" });
+      const buttons = page
+        .getByRole("button", {
+          name: zh ? "新建定时任务" : "New scheduled task",
+        })
+        .filter({ visible: true });
+      const heading = page.locator("header [data-theme-heading]");
+      for (const width of isMobile ? [320, 360] : [1120, 1280]) {
+        await page.setViewportSize({ width, height: 800 });
+        await expect(buttons.first()).toBeVisible();
+        await expect.poll(() => wide(page)).toBeLessThanOrEqual(0);
+        const title = (await heading.boundingBox())!;
+        for (const button of await buttons.all()) {
+          await button.scrollIntoViewIfNeeded();
+          // The words themselves: a button too small for them lets them out.
+          const words = await button.evaluate((element) => {
+            const range = document.createRange();
+            range.selectNodeContents(element);
+            const { left, right, top, bottom } = range.getBoundingClientRect();
+            const box = element.getBoundingClientRect();
+            return {
+              left,
+              right,
+              top,
+              inside:
+                left >= box.left &&
+                right <= box.right &&
+                top >= box.top &&
+                bottom <= box.bottom,
+            };
+          });
+          expect(words.inside).toBe(true);
+          expect(words.left).toBeGreaterThanOrEqual(0);
+          expect(words.right).toBeLessThanOrEqual(width);
+          expect(
+            words.left >= title.x + title.width ||
+              words.top >= title.y + title.height,
+          ).toBe(true);
+        }
+      }
     });
 
 test("@phone the keyboard opens a synth's task, and Back leads to its row", async ({

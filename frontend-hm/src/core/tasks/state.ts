@@ -48,7 +48,6 @@ const isPast = ({ schedule_type, status }: SynthTask) =>
 /** What a synth's task says of itself, in a list as on its page: the first of these that is so. */
 export function taskStanding(task: SynthTask): TaskStanding {
   const { state } = task;
-  const at = task.last?.at ?? null;
   if (task.withdrawn) return { kind: "withdrawn", at: task.withdrawn.at };
   if (task.off) return { kind: "off" };
   if (task.status === "paused") return { kind: "paused" };
@@ -72,7 +71,10 @@ export function taskStanding(task: SynthTask): TaskStanding {
     case "paused":
       return { kind: past ? FAILED[state] : "didNotFinish" };
   }
-  if (past) return { kind: state === "result" ? "done" : "didNotRun", at };
+  if (past)
+    return state === "result"
+      ? { kind: "done", at: task.ended_at }
+      : { kind: "didNotRun", at: task.last?.at ?? null };
   if (state && NOT_RUN.has(state)) return { kind: "didNotFinish" };
   return { kind: "next", at: task.next_run_at, newResult: task.new_result };
 }
@@ -83,8 +85,8 @@ export function waitsForOwner({ state, withdrawn }: SynthTask) {
 }
 
 /** When what is over came to its end. */
-export const taskEnd = ({ withdrawn, last }: SynthTask) =>
-  Date.parse(withdrawn?.at ?? last?.at ?? "") || 0;
+export const taskEnd = ({ withdrawn, ended_at }: SynthTask) =>
+  Date.parse(withdrawn?.at ?? ended_at ?? "") || 0;
 
 /** Where its row leads: to its newest piece of work, and before the first one to what it says. */
 export const taskURL = ({ id, synth, work_id }: SynthTask) =>

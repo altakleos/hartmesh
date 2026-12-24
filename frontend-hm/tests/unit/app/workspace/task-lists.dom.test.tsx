@@ -250,7 +250,9 @@ describe("the tasks of a synth", () => {
         name: "Friday, done",
         ...once,
         status: "completed",
-        last: { id: "3", key: "3", at: "2026-12-12T08:00:00Z", state: "done" },
+        // Its time came before the other one ended, and it took longer.
+        last: { id: "3", key: "3", at: "2026-12-08T08:00:00Z", state: "done" },
+        ended_at: "2026-12-12T08:00:00Z",
       }),
     ];
     server.works = [
@@ -325,7 +327,8 @@ describe("the tasks of a synth", () => {
         schedule_type: "once",
         status: "completed",
         next_run_at: null,
-        last: { id: "x", key: "x", at: day(value), state: "done" },
+        last: { id: "x", key: "x", at: day(25 - value), state: "done" },
+        ended_at: day(value),
       }),
     );
     server.works = [2, 4, 5, 6, 8, 9, 10].map((value) =>

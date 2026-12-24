@@ -57,7 +57,12 @@ async function row(
 
 const last = { id: "1", key: "1", at: "2026-12-14T18:20:00Z", state: "x" };
 const off = { reason: "new_owner", at: last.at, previous_owner: "bo" };
-const once = { schedule_type: "once", next_run_at: null, last } as const;
+const once = {
+  schedule_type: "once",
+  next_run_at: null,
+  last,
+  ended_at: "2026-12-18T18:20:00Z",
+} as const;
 const paused = { ...synthTask().synth, name: "Nova", status: "suspended" };
 
 const states: [
@@ -138,8 +143,8 @@ const alike: [string, Partial<SynthTask>, string, string][] = [
   [
     "done",
     { ...once, status: "completed", state: "result" },
-    "Done Monday, Dec 14",
-    "12月14日星期一完成",
+    "Done Friday, Dec 18",
+    "12月18日星期五完成",
   ],
   [
     "it did not run",
