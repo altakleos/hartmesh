@@ -50,7 +50,7 @@ from app.gateway.open_streams import OpenStream
 from app.gateway.refusals import SynthUnavailable
 from app.gateway.run_models import RunCreateRequest
 from app.gateway.run_origin import INTERFACE_REQUEST, REPLY_DESTINATION, resolve_request_origin, stamp_reply_destination
-from app.gateway.storable_text import make_storable
+from app.gateway.storable_text import make_storable, refuse_nul
 from app.gateway.utils import sanitize_log_param
 from app.mcp_tasks.errors import PermanentNotificationError
 from deerflow.agent_instances.contract import AgentDenied
@@ -2149,6 +2149,7 @@ async def abuild_checkpoint_state_accessor(
     identity changed while it waited rebuilds instead of reusing the
     winner's graph.
     """
+    refuse_nul(checkpoint_id)
     inspection_for_read = await run_assembly(_load_checkpoint_read_inspection)
     inspection = await inspection_for_read(request, thread_id)
     kwargs: dict[str, Any] = {
@@ -2276,6 +2277,8 @@ async def apply_checkpoint_to_run_config(
 
     if not checkpoint_id:
         return
+    refuse_nul(checkpoint_id)
+    refuse_nul(checkpoint_ns)
 
     read_config: dict[str, Any] = {
         "configurable": {

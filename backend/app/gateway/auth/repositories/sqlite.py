@@ -519,6 +519,10 @@ class SQLiteUserRepository(UserRepository):
         # rows differing only in case, so the fix never turns a legacy duplicate
         # pair into a 500. ``id`` is a secondary tiebreaker so the choice stays
         # deterministic even if two legacy rows share the same ``created_at``.
+        if "\x00" in email:
+            # No account has such an address, and PostgreSQL would fail on it
+            # instead: signing in with one is a wrong try like any other.
+            return None
         stmt = select(UserRow).where(func.lower(UserRow.email) == _normalize_email(email)).order_by(UserRow.created_at, UserRow.id).limit(1)
         async with self._sf() as session:
             result = await session.execute(stmt)

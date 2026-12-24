@@ -515,11 +515,12 @@ async def test_refusals_change_nothing(page, casey):
         (gone, "turn-on", 404, "not_found"),
         (str(uuid4()), "turn-off", 404, "not_found"),
         ("nobody", "turn-on", 404, "not_found"),
-        ("%00", "turn-on", 404, "not_found"),
     ):
         refused = await page.act(casey, account, what)
         assert (refused.status_code, refused.json()["detail"]["code"], refused.headers["cache-control"]) == (status, code, "no-store")
         assert set(refused.json()["detail"]) == {"code", "message"}
+    refused = await page.act(casey, "%00", "turn-on")
+    assert (refused.status_code, refused.json(), refused.headers["cache-control"]) == (404, {"detail": "Not found"}, "no-store")
     for body in ({}, {"act_id": "1"}, {"act_id": str(uuid4()), "more": 1}):
         assert (await casey.post(f"{LIST}/{gone}/turn-off", json=body, headers={"X-CSRF-Token": casey.cookies["csrf_token"]})).status_code == 422
     assert await page.everything() == before
