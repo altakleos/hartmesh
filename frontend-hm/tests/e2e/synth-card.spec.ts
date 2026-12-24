@@ -382,6 +382,107 @@ for (const then of ["cancelled", "left open"] as const)
     expect(saves).toEqual(["PUT conversation"]);
   });
 
+test("what was in the message before is not taken up once it is sent", async ({
+  page,
+}) => {
+  const { saves } = await arrange(page, { job: { needs: TWO } });
+  await page.goto(path + "?welcome=1");
+  const chooser = page.waitForEvent("filechooser");
+  await add(page, "A seed list").click();
+  await (await chooser).element().dispatchEvent("cancel");
+  await box(page).evaluate((element) => {
+    const data = new DataTransfer();
+    data.items.add(new File(["x"], "private.png", { type: "image/png" }));
+    element.dispatchEvent(
+      new ClipboardEvent("paste", {
+        clipboardData: data,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+  });
+  await expect(page.getByTitle("private.png")).toBeVisible();
+  await choose(page, "A price list", "prices.txt");
+  await expect.poll(() => saves).toContain("PUT files/1");
+  await box(page).press("Enter");
+  // The card moves under the messages.
+  await expect(
+    page.getByRole("heading", { name: "Gardener is ready" }),
+  ).toHaveCount(0);
+  await page.waitForTimeout(1000);
+  expect(saves).not.toContain("PUT files/0");
+  await expect(add(page, "A seed list")).toBeVisible();
+});
+
+/** A file of the person's own, taken from the paper clip's "From My files". */
+async function fromMyFiles(page: Page) {
+  await page.route("**/api/files", (route) =>
+    route.fulfill({
+      json: {
+        files: [
+          {
+            path: "Estimate.pdf",
+            name: "Estimate.pdf",
+            size: 5,
+            modified: 1730000000,
+            virtual_path: "/mnt/user-data/files/Estimate.pdf",
+            url: "/api/files/Estimate.pdf",
+          },
+        ],
+        count: 1,
+        truncated: false,
+      },
+    }),
+  );
+  await page.route("**/files/from-conversation*", (route) =>
+    route.fulfill({
+      json: {
+        filename: "Estimate.pdf",
+        virtual_path: "/mnt/user-data/uploads/Estimate.pdf",
+        sha256: "b".repeat(64),
+        size: 5,
+      },
+    }),
+  );
+  await page.getByTestId("add-attachments-button").click();
+  await page.getByRole("button", { name: "From My files" }).click();
+  await page.getByRole("button", { name: "Estimate.pdf" }).click();
+  await page.getByRole("button", { name: "Give the file" }).click();
+  await expect(
+    page.getByRole("button", { name: "Remove Estimate.pdf" }),
+  ).toBeVisible();
+}
+
+test("with one row for the message, a file from My files is it", async ({
+  page,
+}) => {
+  const { saves } = await arrange(page);
+  await page.goto(path + "?welcome=1");
+  await expect(add(page, "A seed list")).toBeVisible();
+  await fromMyFiles(page);
+  await expect.poll(() => saves).toContain("PUT files/0");
+  await expect(card(page)).toContainText(
+    "Estimate.pdf is attached to your message below.",
+  );
+});
+
+test("with two rows, a file from My files is neither, also after the message is sent", async ({
+  page,
+}) => {
+  const { saves } = await arrange(page, { job: { needs: TWO } });
+  await page.goto(path + "?welcome=1");
+  await expect(add(page, "A seed list")).toBeVisible();
+  await fromMyFiles(page);
+  await choose(page, "A price list", "prices.txt");
+  await expect.poll(() => saves).toContain("PUT files/1");
+  await box(page).press("Enter");
+  await expect(
+    page.getByRole("heading", { name: "Gardener is ready" }),
+  ).toHaveCount(0);
+  await page.waitForTimeout(1000);
+  expect(saves).not.toContain("PUT files/0");
+});
+
 test("a refused Hide this says so and the card stays", async ({ page }) => {
   await arrange(page);
   await page.route("**/api/agent-instances/*/job/hidden", (route) =>

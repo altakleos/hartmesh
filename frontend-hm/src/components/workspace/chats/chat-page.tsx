@@ -398,20 +398,6 @@ export default function ChatPage() {
     missingIn.current = null;
   }, [threadId]);
   const cardUploads = useCardUploads(instance, () => void resident.refresh());
-  const jobCard = feature.start === true && binding && instance?.job && (
-    <JobCard
-      key={`${user?.id}:${threadId}:${instance.id}`}
-      synth={instance}
-      reader={reader}
-      threadId={threadId}
-      messages={thread.messages}
-      canAttach={mayAttachToSynth && !agentDisabled}
-      refresh={() => void resident.refresh()}
-      missingIn={missingIn}
-      hidden={focusComposer}
-      uploads={cardUploads}
-    />
-  );
   const attachedFiles = useConversationAttachments({
     instanceId: binding?.id ?? null,
     homeScope: instance?.home_id
@@ -424,6 +410,21 @@ export default function ChatPage() {
       void resident.refresh();
     },
   });
+  const jobCard = feature.start === true && binding && instance?.job && (
+    <JobCard
+      key={`${user?.id}:${threadId}:${instance.id}`}
+      synth={instance}
+      reader={reader}
+      threadId={threadId}
+      messages={thread.messages}
+      saved={attachedFiles.restored}
+      canAttach={mayAttachToSynth && !agentDisabled}
+      refresh={() => void resident.refresh()}
+      missingIn={missingIn}
+      hidden={focusComposer}
+      uploads={cardUploads}
+    />
+  );
   const withdrawn =
     !!binding && (resident.status === "not-found" || people.left);
   const fileSentence = withdrawn ? t.synths.conversation.unavailable : null;
