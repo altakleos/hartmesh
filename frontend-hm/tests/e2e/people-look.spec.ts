@@ -76,7 +76,8 @@ test("@workspace-smoke keeps the width and the gaps from Details to its question
         ),
       ).toBeCloseTo(6, 0);
     await page.keyboard.press("Escape");
-    await expect(button(question, confirm)).toHaveCount(0);
+    // Details, below it, can have a button of the same name.
+    await expect(button(details, "Done")).toBeVisible();
   }
   await page.keyboard.press("Escape");
   await pressControl(page, button(page, "Add a person"));

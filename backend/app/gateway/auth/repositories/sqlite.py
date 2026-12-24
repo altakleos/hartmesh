@@ -1244,7 +1244,8 @@ class SQLiteUserRepository(UserRepository):
             await account_acts.note_administrator(session)
         before = {row.id: row.system_role for row in await self._covered_rows(session, issuer, subject, lock=True)}
         for account_id, stored in before.items():
-            now = await account_rules.settle_role(session, account_id)
+            # A password account's role is not read under the limit, so every source has to go here.
+            now = await account_rules.settle_role(session, account_id, taken_back=True)
             if people_page.ADMINISTRATORS_READY:
                 self._note_role_change(session, account_id, (issuer, subject), stored, now)
         return sum(limited_role(stored, role) != stored for stored in before.values())

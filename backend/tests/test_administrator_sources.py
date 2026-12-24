@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 from sqlalchemy.exc import OperationalError
-from support.account_installation import ISSUER, set_up
+from support.account_installation import ISSUER, PASSWORD, set_up
 from support.account_installation import account_databases as account_databases
 from support.account_installation import database_options as database_options
 from support.account_installation import installation as installation
@@ -15,6 +15,7 @@ from support.account_installation import installation as installation
 from app.gateway.account_export import administrator_sources_export_document
 from app.gateway.auth import account_rules
 from app.gateway.auth.models import User
+from deerflow.config.auth_config import LOCAL_ACCOUNT_ISSUER
 
 BACKEND = Path(__file__).parents[1]
 NOW = datetime(2026, 12, 23, 9, tzinfo=UTC)
@@ -91,6 +92,16 @@ async def test_a_limit_ends_every_source_and_lifting_it_gives_none_back(installa
     assert (await _kept(installation))[casey] == ("user", [])
     await _sign_in(installation, casey, "admin")
     assert (await _kept(installation))[casey] == ("admin", ["provider"])
+
+
+@pytest.mark.asyncio
+async def test_a_limit_lowers_a_password_account_too(installation):
+    await _company(installation, "toni")
+    casey = str((await installation.provider.create_user("casey@example.com", PASSWORD, system_role="admin")).id)
+    assert (await _kept(installation))[casey] == ("admin", ["start"])
+    assert await installation.users.limit_role(LOCAL_ACCOUNT_ISSUER, casey, "user") == (True, 1, 1)
+    assert (await _kept(installation))[casey] == ("user", [])
+    assert await installation.users.limit_role(LOCAL_ACCOUNT_ISSUER, casey, "user") == (False, 0, 0)
 
 
 @pytest.mark.asyncio

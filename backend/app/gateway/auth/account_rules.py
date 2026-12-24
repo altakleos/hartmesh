@@ -209,7 +209,7 @@ async def settle_role(session: AsyncSession, account_id: str, *, says: str | Non
     company's sign-in, or the first set-up; None when it says nothing.
     ``by_claim`` says that nothing else counts beside it. ``made_by`` decided here that the
     account is an administrator; ``taken_back`` ends every source, after
-    ``administrators.why_not_take_back`` allowed it. An administrator is whoever has any source, and a limit ends
+    ``administrators.why_not_take_back`` allowed it or because a limit is set. An administrator is whoever has any source, and a limit ends
     them all: lifting it gives nothing back. The caller holds the
     installation's lock, on PostgreSQL also the identity's and the row.
     """

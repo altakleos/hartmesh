@@ -214,7 +214,7 @@ for (const zh of [false, true]) {
         const least = small && isMobile ? 44 : 24;
         await drawn(page);
         expect(await sideways(details)).toBeLessThanOrEqual(1);
-        for (const label of [say("New link", "新链接"), act])
+        for (const label of [say("New link", "生成新链接"), act])
           await expectPressableTarget(button(details, label), least);
         await button(details, act).press("Enter");
         const question = page.getByRole("dialog").last();

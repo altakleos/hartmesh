@@ -46,8 +46,11 @@ async def test_a_command_stops_at_the_last_one_and_changes_nothing(installation,
         await _run(installation, command, "bo")
     assert str(refused.value) == "last_administrator" and "--allow-no-administrator" in refused.value.note
     assert await _facts(installation) == before
+    sessions = (await installation.users.get_user_by_email("bo@example.com")).token_version
     done = await _run(installation, command, "bo", allow_no_administrator=True)
     assert done["returncode"] == 0 and done["verdict"] in ("disabled", "limited")
+    bo = await installation.users.get_user_by_email("bo@example.com")
+    assert bo.token_version > sessions and (bo.disabled_at is not None if command == "disable" else bo.system_role == "user")
 
 
 @pytest.mark.asyncio
