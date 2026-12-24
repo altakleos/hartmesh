@@ -9,8 +9,8 @@ from test_migration_0059_synths import template as template
 from deerflow.persistence import models  # noqa: F401 -- register the application schema
 from deerflow.persistence.base import Base
 
-PREVIOUS = "0090_connection_choice"
-REVISION = "0091_company_choice"
+PREVIOUS = "0091_connection_choice"
+REVISION = "0092_company_choice"
 TABLE = "service_connections"
 
 

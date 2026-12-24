@@ -1,11 +1,13 @@
 Decide new tables and columns in `app/gateway/account_data/register.py`.
 
-`0092_sign_in_choice`: a sign-in under way that named `without` blocks downgrade.
+`0093_sign_in_choice`: a sign-in under way that named `without` blocks downgrade.
 
-`0090_connection_choice`, `0091_company_choice`: switches and company connections in
+`0091_connection_choice`, `0092_company_choice`: switches and company connections in
 place get `with`; an empty choice gives nothing. Less than `with` blocks downgrade.
 
-`0089_agent_instance_jobs`: a row blocks downgrade.
+`0090_agent_instance_jobs`: a row blocks downgrade.
+
+`0089_tasks_of_synths`: 3 tables. Rows or synths' tasks block downgrade.
 
 `0088_stored_nul`: PostgreSQL only; removes stored NULs from the JSON columns that queries open.
 A new query on another free-text JSON column needs the same repair.

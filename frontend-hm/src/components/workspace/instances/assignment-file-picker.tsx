@@ -25,7 +25,7 @@ import {
   SheetTrigger,
 } from "@/components/ui/sheet";
 import type { WorkSource } from "@/core/agent-instances/api";
-import type { SynthDetail } from "@/core/agent-instances/synths";
+import type { SynthView } from "@/core/agent-instances/synths";
 import { useAuth } from "@/core/auth/AuthProvider";
 import { readAgentFolder } from "@/core/file-areas/browser-protocol";
 import { useI18n } from "@/core/i18n/hooks";
@@ -39,7 +39,7 @@ export function AssignmentFilePicker({
   add,
   device,
 }: {
-  instance: SynthDetail;
+  instance: SynthView;
   selected: readonly WorkSource[];
   add: (source: WorkSource) => void;
   device?: {

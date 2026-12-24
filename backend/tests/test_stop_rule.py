@@ -2,6 +2,7 @@
 
 import pytest
 
+from deerflow.agents.middlewares.input_sanitization_middleware import frame_untrusted_text
 from deerflow.scheduler.stop_rule import MAX_STOP_CONDITION_CHARS, STOP_RULE_NO_TOOL_PREFIX, STOP_RULE_PREFIX, launch_prompt, normalize_stop_condition
 
 
@@ -45,6 +46,14 @@ def test_launch_prompt_with_own_stop_names_the_tool():
     assert composed == "Check the checklist.\n\n" + STOP_RULE_PREFIX + "every item is checked"
     assert composed.endswith("\n\n" + STOP_RULE_PREFIX + "every item is checked")
     assert "stop_scheduled_task" in composed
+
+
+def test_when_the_work_is_done_reaches_the_model_as_the_users_words():
+    """A tag here would be escaped with the message around it, or could be imitated in it."""
+    composed = launch_prompt("Check the checklist.", None, can_stop=False, done_when="One page")
+    assert composed.startswith("Check the checklist.\n\n") and "One page" in composed
+    assert "<" not in composed
+    assert frame_untrusted_text(composed) == f"--- BEGIN USER INPUT ---\n{composed}\n--- END USER INPUT ---"
 
 
 def test_launch_prompt_without_own_stop_never_mentions_the_tool():

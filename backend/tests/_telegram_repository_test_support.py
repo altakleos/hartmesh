@@ -22,6 +22,7 @@ from app.telegram_bots.links import BotLinkRepository
 from app.telegram_bots.settings import SettingsRepository
 from deerflow.agent_instances.contract import DefinitionSnapshot
 from deerflow.persistence.agent_instances.model import AgentDefinitionRevisionRow, AgentInstanceGrantRow, AgentInstanceRow
+from deerflow.persistence.agent_instances.work import AgentWorkRow
 from deerflow.persistence.base import Base
 from deerflow.persistence.channel_connections.model import ChannelConnectionRow, ChannelConversationRow, ChannelCredentialRow, ChannelOAuthStateRow
 from deerflow.persistence.channel_connections.sql import ChannelConnectionRepository
@@ -188,6 +189,10 @@ async def _database(dialect, tmp_path):
 async def hold(session, instance_id, user_id, held, *, next_owner=None):
     """Give one person ``"owner"``, ``"shared"`` or no access; a synth they stop owning goes to the next owner, if any."""
     row, shared = await session.get(AgentInstanceRow, instance_id), await session.get(AgentInstanceGrantRow, (instance_id, user_id))
+    if row.sharing == "private" and (held == "shared" or (held == "owner") != (row.owner_id == user_id)):
+        # Only a shared synth has other people or changes hands, and its tasks are open to them.
+        row.sharing = "shared"
+        await session.execute(update(AgentWorkRow).where(AgentWorkRow.instance_id == instance_id).values(open_to_everyone=True))
     if held == "shared" and shared is None:
         session.add(AgentInstanceGrantRow(instance_id=instance_id, user_id=user_id))
     elif held != "shared" and shared is not None:

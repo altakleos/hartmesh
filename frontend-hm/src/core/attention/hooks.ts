@@ -5,6 +5,16 @@ import { useAuth } from "@/core/auth/AuthProvider";
 
 import { listInput, type InboxView } from "./api";
 
+export function mayRead(user: ReturnType<typeof useAuth>["user"]) {
+  return (
+    !!user &&
+    (!user.permissions ||
+      user.permissions.some((p) =>
+        ["*", "agents:*", "agents:read"].includes(p),
+      ))
+  );
+}
+
 export function useAttention(
   view: InboxView = "pending",
   offset = 0,
@@ -12,12 +22,6 @@ export function useAttention(
   enabled = true,
 ) {
   const { user } = useAuth();
-  const read =
-    !!user &&
-    (!user.permissions ||
-      user.permissions.some((p) =>
-        ["*", "agents:*", "agents:read"].includes(p),
-      ));
   return useQuery({
     queryKey: [
       "attention",
@@ -30,7 +34,7 @@ export function useAttention(
     ],
     queryFn: ({ signal }) =>
       readAccessible(listInput(view, offset, work, signal)),
-    enabled: enabled && read,
+    enabled: enabled && mayRead(user),
     retry: false,
     staleTime: 0,
     gcTime: 0,

@@ -14,6 +14,7 @@ import {
 import { takeWorkspaceDialogDepth } from "@/components/ui/dialog-history";
 import { PeoplePicker } from "@/components/workspace/people-picker";
 import { PersonIdentity } from "@/components/workspace/person-identity";
+import { WhatItMeans } from "@/components/workspace/tasks/what-it-means";
 import { InstanceApiError, operationID } from "@/core/agent-instances/api";
 import { synthRefusal } from "@/core/agent-instances/refusals";
 import { handOver, type SynthView } from "@/core/agent-instances/synths";
@@ -168,6 +169,7 @@ export function HandOverDialog({
               <p>
                 <strong>{words.handOverImmediate}</strong> {words.handOverBack}
               </p>
+              <WhatItMeans synth={synth.id} to={shown(person)} />
               <p>{words.handOverStays}</p>
               {synth.before_upgrade && (
                 <p>{copy.getsBeforeUpgrade(shown(person))}</p>

@@ -2,6 +2,7 @@ import { expect, test } from "@playwright/test";
 
 import { refreshAccount } from "../e2e-real-backend/utils/compose-agents";
 
+import { prepareTaskAttention } from "./utils/attention-tasks";
 import { mockLangGraphAPI, MOCK_THREAD_ID } from "./utils/mock-api";
 
 const chats = Array.from({ length: 200 }, (_, index) => ({
@@ -14,6 +15,38 @@ const chats = Array.from({ length: 200 }, (_, index) => ({
     Date.UTC(2025, 8, 1, 3, 0, 0) - index * 60_000,
   ).toISOString(),
 }));
+
+for (const tasks of [false, true])
+  test(
+    `the button of the menu has its icon in the middle, with tasks of synths ${tasks}`,
+    { tag: "@phone" },
+    async ({ page }) => {
+      if (tasks) await prepareTaskAttention(page);
+      else mockLangGraphAPI(page);
+      await page.setViewportSize({ width: 390, height: 780 });
+      await page.goto("/workspace/attention");
+      const button = page.getByRole("button", {
+        name: tasks ? "Open the menu, 3 waiting for you" : "Open the menu",
+        exact: true,
+      });
+      await expect(button).toBeVisible();
+      for (const large of [false, true]) {
+        if (large)
+          await page.addStyleTag({
+            content: "html{font-size:200%!important}",
+          });
+        const off = await button.evaluate((element) => {
+          const outer = element.getBoundingClientRect();
+          const icon = element.querySelector("svg")!.getBoundingClientRect();
+          return [
+            icon.left + icon.width / 2 - outer.left - outer.width / 2,
+            icon.top + icon.height / 2 - outer.top - outer.height / 2,
+          ].map(Math.abs);
+        });
+        expect(Math.max(...off)).toBeLessThan(0.6);
+      }
+    },
+  );
 
 test(
   "menu uses one overlay or a 288px column at each breakpoint",

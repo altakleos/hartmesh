@@ -67,7 +67,10 @@ export function AssignmentResponseForm({
   refreshing,
   retryRead,
   draftKey,
+  resultOf,
 }: {
+  /** The day of a result nobody has to review: all that can be asked for is a change of this one. */
+  resultOf?: string;
   activation: WorkActivationProps;
   request?: InputRequest;
   responses: InputResponse[];
@@ -87,7 +90,9 @@ export function AssignmentResponseForm({
     Trigger = mobile ? SheetTrigger : DialogTrigger;
   const purpose =
     request?.purpose ??
-    (record.status === "submitted" ? "review" : record.blocker?.kind);
+    (record.status === "submitted" || resultOf !== undefined
+      ? "review"
+      : record.blocker?.kind);
   const decision = purpose === "decision",
     review = purpose === "review",
     info = purpose === "information";
@@ -401,7 +406,7 @@ export function AssignmentResponseForm({
           className={
             review
               ? "h-auto flex-auto px-2 whitespace-normal md:flex-none md:px-4"
-              : "text-primary"
+              : "text-primary h-auto shrink whitespace-normal"
           }
           variant={review ? "outline" : "ghost"}
           disabled={locked}
@@ -428,7 +433,10 @@ export function AssignmentResponseForm({
             ref={why}
             className={input}
             aria-invalid={!!invalid}
-            aria-describedby={invalid ? id + "error" : id + "help"}
+            aria-describedby={
+              (invalid ? id + "error" : id + "help") +
+              (resultOf === undefined ? "" : ` ${id}once`)
+            }
             disabled={locked}
             maxLength={4096}
             value={reason}
@@ -442,6 +450,11 @@ export function AssignmentResponseForm({
         <p className="text-muted-foreground -mt-2 text-sm" id={id + "help"}>
           {review ? copy.changeHelp(name) : copy.whyHelp(name)}
         </p>
+        {resultOf !== undefined && (
+          <p className="text-muted-foreground -mt-2 text-sm" id={id + "once"}>
+            {copy.changeOnce(resultOf)}
+          </p>
+        )}
         {review && restriction}
         {open && readFailure}
         {open && notice}
@@ -476,6 +489,13 @@ export function AssignmentResponseForm({
       </Content>
     </Modal>
   );
+  if (resultOf !== undefined)
+    return (
+      <div className="space-y-3 border-t pt-3">
+        {!open && notice}
+        {(open ? undefined : retryButton) ?? modal}
+      </div>
+    );
   if (review)
     return (
       <div className="space-y-3 border-t pt-2 lg:space-y-2 lg:pt-1">

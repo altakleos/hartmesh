@@ -564,13 +564,18 @@ def routes(of):
 
 
 async def test_the_table_has_every_route_that_cleans_text(installation):
-    sent = [(method, path.replace("{", "").replace("}", "")) for method, path, _body in (EVERY_PERSONAL | EVERY_SYNTH).values()]
+    # Those of a synth's tasks are tried in test_timed_task_acts.py and test_make_and_start.py.
+    tasks = [("POST", "/api/synth-tasks"), ("PATCH", "/api/synth-tasks/task"), ("POST", "/api/agent-instances/instance/work/start")]
+    sent = tasks + [(method, path.replace("{", "").replace("}", "")) for method, path, _body in (EVERY_PERSONAL | EVERY_SYNTH).values()]
     cleaning = [route for route in routes(installation.app.routes) if any(hasattr(part.call, "free_fields") for part in route.dependant.dependencies)]
     assert cleaning
     missing = [(route.path, route.methods) for route in cleaning if route.body_field and not any(method in route.methods and route.path_regex.match(path) for method, path in sent)]
-    # Their bodies have no text. A choice is one of two words, see below.
-    assert [path.removeprefix("/api/agent-instances/{instance_id}/") for path, methods in missing if methods == {"PUT"}][:3] == list(CHOICES)
-    assert [path.rsplit("/", 1)[-1] for path, _methods in missing][3:] == ["leave", "read", "memory"]
+    # Their bodies have no text, or an ID alone. A task's switch takes yes or no: test_task_switch.py sends it a text.
+    # A choice is one of two words, see below.
+    chosen = [path for path, _methods in missing if path.removeprefix("/api/agent-instances/{instance_id}/") in CHOICES]
+    assert len(chosen) == len(CHOICES)
+    without_text = ["leave", "memory", "open-to-everyone", "open-to-everyone", "opened", "pause", "read", "resume", "run", "withdraw"]
+    assert sorted(path.rsplit("/", 1)[-1] for path, _methods in missing if path not in chosen) == without_text
 
 
 CHOICES = ("connections/{connection_id}", "my-connections/{service_id}/choice", "connections/{connection_id}/choice")

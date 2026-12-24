@@ -84,6 +84,7 @@ class NotificationDeliveryWorker:
         resolve_notification_preferences: Callable[[str], Any] | None = None,
         resolve_notification_event_preferences: Callable[[str], Any] | None = None,
         resolve_human_input_pending: Callable[..., Any] | None = None,
+        resolve_task_reader: Callable[[dict[str, Any]], Any] | None = None,
         stale_sending_timeout_seconds: int = _STALE_SENDING_TIMEOUT_SECONDS,
         stop_timeout_seconds: float = _STOP_TIMEOUT_SECONDS,
         default_locale: str = DEFAULT_NOTIFICATION_LOCALE,
@@ -97,6 +98,8 @@ class NotificationDeliveryWorker:
         self._resolve_notification_preferences = resolve_notification_preferences
         self._resolve_notification_event_preferences = resolve_notification_event_preferences
         self._resolve_human_input_pending = resolve_human_input_pending
+        # Whether the recipient may still read the synth's task the run worked on, if it was one.
+        self._resolve_task_reader = resolve_task_reader
         self._poll_interval_seconds = poll_interval_seconds
         self._batch_size = batch_size
         self._stale_sending_timeout_seconds = stale_sending_timeout_seconds
@@ -351,6 +354,20 @@ class NotificationDeliveryWorker:
             return False
         return True
 
+    async def _check_task_reader(self, delivery: dict[str, Any]) -> bool:
+        """The task can have been closed, or its access taken, since the notice was queued."""
+        if self._resolve_task_reader is None:
+            return True
+        try:
+            allowed = await self._resolve_task_reader(delivery)
+        except Exception:
+            logger.warning("Could not verify who reads the task of delivery %s; parking it", delivery["id"], exc_info=True)
+            await self._delivery_repo.mark_failed(delivery["id"], claim_token=delivery.get("claim_token"), error="could not verify who reads the task", count_attempt=False)
+            return False
+        if not allowed:
+            await self._delivery_repo.mark_failed(delivery["id"], claim_token=delivery.get("claim_token"), error="the task is not open to its recipient", count_attempt=False, terminal=True)
+        return bool(allowed)
+
     async def _check_switch(self, delivery: dict[str, Any]) -> bool:
         if self._delivery_allowed is None:
             return True
@@ -405,6 +422,8 @@ class NotificationDeliveryWorker:
             return
         if not await self._check_human_input_pending(delivery):
             return
+        if not await self._check_task_reader(delivery):
+            return
         if not await self._check_switch(delivery):
             return
         # Re-check channel liveness at delivery time, not enqueue time: the
@@ -436,6 +455,8 @@ class NotificationDeliveryWorker:
         if callable(is_active_claim) and not await is_active_claim(delivery_id, claim_token=delivery.get("claim_token")):
             return
         if not await self._check_switch(delivery):
+            return
+        if not await self._check_task_reader(delivery):
             return
         try:
             send = channel.send_group_notification_for_owner if target_type == "group" else channel.send_notification_for_owner

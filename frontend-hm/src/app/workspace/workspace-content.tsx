@@ -4,6 +4,7 @@ import { QueryClientProvider } from "@/components/query-client-provider";
 import { WorkspaceDialogHistory } from "@/components/ui/dialog-history";
 import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar";
 import { Toaster } from "@/components/ui/sonner";
+import { AttentionDot } from "@/components/workspace/attention/nav";
 import { ChannelPictures } from "@/components/workspace/channels/channel-provider-icon";
 import { SlackReturn } from "@/components/workspace/channels/slack-return";
 import { CommandPalette } from "@/components/workspace/command-palette";
@@ -64,6 +65,7 @@ export async function WorkspaceContent({
                     <SidebarProvider
                       className="relative min-h-0 flex-1"
                       defaultOpen={initialSidebarOpen}
+                      mark={<AttentionDot />}
                     >
                       <WorkspaceNavigationProvider>
                         <ThreadDeleteDialogProvider>

@@ -181,8 +181,10 @@ export function useSubmission(
               ? (error.extra.path.split("/").at(-1) ?? "")
               : "";
           setFailure(
-            synthRefusal(t, error.reason, reader, { file }) ??
-              t.agentInstances.operationError,
+            synthRefusal(t, error.reason, reader, {
+              file,
+              extra: error.extra,
+            }) ?? t.agentInstances.operationError,
           );
           focus("[data-save-notice]");
         }
