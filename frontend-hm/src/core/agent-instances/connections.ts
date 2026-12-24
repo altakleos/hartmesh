@@ -4,6 +4,8 @@ import { useAuth } from "@/core/auth/AuthProvider";
 import type {
   ConnectionState,
   Localized,
+  ServiceChoice,
+  ServiceChoices,
   ServiceMark,
 } from "@/core/connections/types";
 
@@ -25,6 +27,19 @@ export type ConnectionReason =
 interface VisibleConnection extends ServiceMark {
   name: string;
   service_name?: string | null;
+  /** What the owner chose, or null while it is off or nothing readable is there. */
+  choice?: ServiceChoice | null;
+  /** What an administrator chose for the company's account. */
+  company_choice?: ServiceChoice | null;
+  /** The words for both, where this service has a choice. */
+  choices?: ServiceChoices | null;
+}
+/** What really holds: the stricter of both, or null where that is not known. */
+export function heldChoice(
+  row: Pick<AgentConnection, "choice" | "company_choice">,
+): ServiceChoice | null {
+  if (!row.choice || !row.company_choice) return null;
+  return row.choice === "with" ? row.company_choice : "without";
 }
 export interface ManagedConnection extends VisibleConnection {
   id: string;
@@ -49,10 +64,13 @@ export interface ConnectionList {
 export function isManaged(row: AgentConnection): row is ManagedConnection {
   return "id" in row;
 }
+export function activeConnections(rows: AgentConnection[]) {
+  return rows.filter(
+    (row) => !isManaged(row) || (row.given && row.reason === null),
+  );
+}
 export function activeConnectionNames(rows: AgentConnection[]) {
-  return rows
-    .filter((row) => !isManaged(row) || (row.given && row.reason === null))
-    .map((row) => row.service_name ?? row.name);
+  return activeConnections(rows).map((row) => row.service_name ?? row.name);
 }
 export function useInstanceConnections(
   instance: { id: string; generation: number; access?: string },
@@ -92,19 +110,32 @@ export function setConnection(
   id: string,
   give: boolean,
   signal: AbortSignal,
+  choice?: ServiceChoice,
 ) {
-  return request<void>(
-    instanceBaseURL(instance) + "/connections/" + encodeURIComponent(id),
-    { method: give ? "PUT" : "DELETE", signal },
-  );
+  const url =
+    instanceBaseURL(instance) + "/connections/" + encodeURIComponent(id);
+  return give && choice
+    ? write<void>(url, "PUT", { choice }, signal)
+    : request<void>(url, { method: give ? "PUT" : "DELETE", signal });
 }
 
-/** Whether a synth may also use what the provider's list holds back. */
-export type ServiceChoice = "with" | "without";
-export type ServiceChoices = Record<
-  ServiceChoice,
-  { name: Localized; text: Localized }
->;
+/** For a connection that is switched on; it never switches one on. */
+export function chooseConnection(
+  instance: string,
+  id: string,
+  choice: ServiceChoice,
+  signal: AbortSignal,
+) {
+  return write<void>(
+    instanceBaseURL(instance) +
+      "/connections/" +
+      encodeURIComponent(id) +
+      "/choice",
+    "PUT",
+    { choice },
+    signal,
+  );
+}
 
 export interface PersonalGrant extends ServiceMark {
   service_id: string;

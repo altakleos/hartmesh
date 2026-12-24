@@ -276,6 +276,35 @@ export const connectionsEn = {
       "{product} deletes the company's {service} connection. Nobody's chats can use it any more.",
     disconnectAgents: "{count} shared synths lose it now.",
     disconnectAgentsOne: "1 shared synth loses it now.",
+    choice: {
+      connecting: "What may they do with it?",
+      later:
+        "With “{choice}”, {product} gives no chat, synth or task a way to do more with this account. You can change it later.",
+      set: "It is set to “{choice}”.",
+      stays: "It stays set to “{choice}”.",
+      may: "What it may do: {choice}",
+      title: "{service} for the company",
+      question: "What may chats, synths and tasks do with it?",
+      without:
+        "It counts at once, for everything that uses this account, private synths too.",
+      losing: "{count} shared synths can do more today and then no longer can.",
+      losingOne: "1 shared synth can do more today and then no longer can.",
+      with: "Everyone's chats can then do this, and so can synths whose owner chose it. It counts from the next message on.",
+      synth: {
+        question: "What may {name} do with it?",
+        without: "It counts at once.",
+        with: "It counts from the next message on.",
+        limitForAdmin:
+          "Not with the company's account. You can change that under Company connections.",
+        limit:
+          "Not with the company's account. An administrator can change that.",
+      },
+      named: "{service} (“{choice}”)",
+      callHeldBack:
+        "The company's {service} was not used for one step: it was set to “{choice}”.",
+      callHeldBackBySynth:
+        "The company's {service} was not used for one step: it was set to “{choice}” for {name}.",
+    },
   },
   key: {
     enter: "Enter key",
@@ -476,6 +505,8 @@ export const connectionsEn = {
     declined: "You did not allow it, so nothing was done.",
     chose: "You chose “{choice}”.",
     heldBack,
+    unsure:
+      "It isn't known whether your answer reached {service}. Check there before you try again.",
     expired:
       "{vendor}'s question expired, so nothing was done. Ask again if you still want it.",
     companyMember:

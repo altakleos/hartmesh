@@ -52,7 +52,10 @@ export interface ServiceQuestionView {
   choices?: ServiceChoice[];
   withheld?: number;
   waiting_for?: string | null;
-  /** The person's own choice for this synth ended the question; `unknown` after an answer that may have arrived. */
+  /**
+   * A choice ended the question: this synth's, or without one the company's.
+   * `unknown` after an answer that may have arrived.
+   */
   held_back?: { synth: string | null; choice: { en: string; zh: string } };
 }
 

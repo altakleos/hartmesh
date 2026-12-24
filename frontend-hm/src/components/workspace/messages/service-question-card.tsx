@@ -389,16 +389,19 @@ function outcomeLine(
   const vendor = view.vendor;
   if (view.state === "expired") return fmt(words.expired, { vendor });
   if (view.state === "not_answered") return words.declined;
-  if (view.held_back?.synth) {
+  if (view.state === "unknown") return fmt(words.unsure, { service });
+  if (view.held_back) {
     const { synth, choice } = view.held_back;
-    if (view.state === "unknown") {
-      return fmt(copy.synth.ownCallRefused.other, { service, name: synth });
-    }
-    return fmt(words.heldBack, {
-      service,
-      choice: choice[language],
-      name: synth,
-    });
+    const company = view.scope === "company";
+    if (company || synth)
+      return fmt(
+        !company
+          ? words.heldBack
+          : synth
+            ? copy.company.choice.callHeldBackBySynth
+            : copy.company.choice.callHeldBack,
+        { service, choice: choice[language], name: synth ?? "" },
+      );
   }
   if (view.state !== "answered" || !view.outcome) return copy.actionFailed;
   const choice = view.outcome.label;

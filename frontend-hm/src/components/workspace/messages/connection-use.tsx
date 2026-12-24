@@ -9,11 +9,11 @@ import { usePersonalGrants } from "@/core/agent-instances/connections";
 import { useAuth } from "@/core/auth/AuthProvider";
 import { useConnections } from "@/core/connections/hooks";
 import {
-  entryText,
-  fillEntry,
+  choiceName,
   signInOpen,
   vendorOf,
 } from "@/core/connections/presentation";
+import type { ServiceChoices } from "@/core/connections/types";
 import { useBranding } from "@/core/features/hooks";
 import { useProductName } from "@/core/i18n/context";
 import { useI18n } from "@/core/i18n/hooks";
@@ -39,15 +39,23 @@ export function ConnectionUse({
   const { providerLabel } = useBranding();
   const person = usePersonName(call?.owner ?? "", true);
   // The record says why it was refused then, not whether signing in works now.
-  const { data } = useConnections(call?.reason === "private-not-allowed");
+  const heldBack = call?.reason === "held-back";
+  const services = useConnections(
+    call?.reason === "private-not-allowed" || (heldBack && !!call?.heldBy),
+  );
+  const { data } = services;
   const service = data?.services.find((row) => row.name === call?.connection);
   // Only the person's own list names their choice, and only they are told it.
-  const heldBack =
-    call?.reason === "held-back" && !!user && call.owner === user.id;
-  const own = usePersonalGrants({ id: instanceId }, false, heldBack);
-  if (own.query.isLoading) return null;
-  const limiting = own.rows.find((row) => row.service_id === call?.service)
-    ?.choices?.without.name;
+  const own = usePersonalGrants(
+    { id: instanceId },
+    false,
+    heldBack && !!user && call.owner === user.id,
+  );
+  if (own.query.isLoading || (call?.heldBy && services.isLoading)) return null;
+  // Everybody may know what the company's account is limited to.
+  const rows: { service_id: string; choices?: ServiceChoices | null }[] =
+    call?.heldBy ? (data?.services ?? []) : own.rows;
+  const words = rows.find((row) => row.service_id === call?.service)?.choices;
   if (!call || (call.owner && (!user || !person))) return null;
   return connectionCallText(t, call, name, {
     viewer: user?.id ?? "",
@@ -57,11 +65,9 @@ export function ConnectionUse({
     provider: providerLabel ?? undefined,
     vendor: service && vendorOf(service),
     canSignIn: service?.status === "on" && !data?.reason && signInOpen(service),
-    choice:
-      limiting &&
-      fillEntry(entryText(limiting, locale === "zh-CN" ? "zh" : "en") ?? "", {
-        service: call.connection,
-        product,
-      }),
+    choice: choiceName(words, "without", locale === "zh-CN" ? "zh" : "en", {
+      service: call.connection,
+      product,
+    }),
   });
 }

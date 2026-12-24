@@ -28,6 +28,7 @@ import * as files from "@/core/agent-instances/synth-files";
 import { enUS } from "@/core/i18n/locales/en-US";
 
 import { answer, memberService } from "../../../../fixtures/connection-rows";
+import { choiceWords } from "../../../../fixtures/service-choice";
 import { synthDetail, SYNTH_ID } from "../../../../fixtures/synth";
 import { cleanSynth, renderSynth } from "../../../helpers/render-synth";
 
@@ -183,6 +184,74 @@ test("a private account's step sends its owner to connect a work account only wh
     await waitFor(() => expect(document.body.textContent).toBe(text));
     view.unmount();
     rs.mocked(api.request).mockReset();
+  }
+});
+
+test("a step that was held back from the company's account names what it is limited to, to everybody", async () => {
+  for (const [held_by, choices, told] of [
+    [
+      "company",
+      choiceWords,
+      "The company's Sample Mail was not used for one step: it was set to “Look only”.",
+    ],
+    [
+      "synth",
+      choiceWords,
+      "The company's Sample Mail was not used for one step: it was set to “Look only” for Nova.",
+    ],
+    [
+      "company",
+      null,
+      "The company's Sample Mail was not used for one step: it was set to “Limited”.",
+    ],
+    // Nobody could read the choice, so nothing was given.
+    [
+      undefined,
+      choiceWords,
+      copy.connections.callRefused.noLongerOffered("Sample Mail"),
+    ],
+  ] as const) {
+    rs.mocked(api.request)
+      .mockReset()
+      .mockImplementation(
+        async (url) =>
+          (String(url).includes("/events")
+            ? [
+                {
+                  content: {
+                    changes: {
+                      call_id: "call",
+                      service_id: "sample-mail",
+                      service_name: "Sample Mail",
+                      outcome: "refused",
+                      reason: "held-back",
+                      scope: "company",
+                      held_by,
+                    },
+                  },
+                },
+              ]
+            : answer(
+                [
+                  memberService("sample-mail", {
+                    company: { state: "connected", choice: "with" },
+                    choices,
+                  }),
+                ],
+                { administrator: false },
+              )) as never,
+      );
+    const view = renderSynth(
+      <ConnectionUse
+        threadId="thread"
+        runId="run"
+        callId="call"
+        instanceId={SYNTH_ID}
+        name="Nova"
+      />,
+    );
+    await waitFor(() => expect(document.body.textContent).toBe(told));
+    view.unmount();
   }
 });
 

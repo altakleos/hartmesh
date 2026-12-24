@@ -462,6 +462,29 @@ describe("ServiceQuestionCard", () => {
     expect(screen.queryAllByRole("button")).toHaveLength(0);
   });
 
+  it.each([
+    [
+      null,
+      /^The company's .+ was not used for one step: it was set to “Limited”\.$/,
+    ],
+    [
+      "Garden help",
+      /^The company's .+ was not used for one step: it was set to “Limited” for Garden help\.$/,
+    ],
+  ])(
+    "says that a choice for the company's account ended it, for synth %s",
+    async (synth, line) => {
+      mock.question.mockResolvedValue({
+        ...ended("held_back"),
+        scope: "company",
+        held_back: { synth, choice: { en: "Limited", zh: "受限" } },
+      });
+      mount();
+      expect(await screen.findByText(line)).toBeTruthy();
+      expect(screen.queryAllByRole("button")).toHaveLength(0);
+    },
+  );
+
   describe("a card that changes without this page doing anything", () => {
     const over = () => ({
       ...ended("held_back"),
@@ -540,18 +563,18 @@ describe("ServiceQuestionCard", () => {
     });
   });
 
-  it("does not say that nothing happened when an answer may have arrived", async () => {
-    mock.question.mockResolvedValue({
-      ...ended("unknown"),
-      held_back: {
-        synth: "Garden help",
-        choice: { en: "Limited", zh: "受限" },
-      },
-    });
+  it.each([
+    [
+      "a choice ended the question",
+      { synth: "Garden help", choice: { en: "Limited", zh: "受限" } },
+    ],
+    ["no choice is named", undefined],
+  ])("says that an answer may have arrived when %s", async (_, held_back) => {
+    mock.question.mockResolvedValue({ ...ended("unknown"), held_back });
     mount();
     expect(
       await screen.findByText(
-        /^Your .+ did not give a result Garden help could use\. Check the service before trying again\.$/,
+        /^It isn't known whether your answer reached .+\. Check there before you try again\.$/,
       ),
     ).toBeTruthy();
     expect(screen.queryByText(/was not used/)).toBeNull();

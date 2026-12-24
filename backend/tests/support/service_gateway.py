@@ -13,8 +13,9 @@ from app.gateway.refusals import refusal_handler
 from app.gateway.routers import connections as setup_routes
 from app.gateway.routers import product
 from deerflow.agent_instances.contract import Refusal
+from deerflow.config import synth_start
 from deerflow.mcp import service_connections as runtime
-from deerflow.mcp.service_catalog import ServiceCatalog, load_service_pack
+from deerflow.mcp.service_catalog import GENERAL_CHOICES, ServiceActions, ServiceCatalog, load_service_pack
 from deerflow.persistence.user.access import DisabledIdentityRow
 from deerflow.persistence.user.model import UserRow
 from support.service_endpoint_stub import ServiceAuthority, ServiceEndpointStub, route_service_stubs
@@ -164,13 +165,15 @@ def main():
 
     from app.connections.cipher import connections_cipher
     from deerflow.persistence.service_connections.model import ConnectionClientRow, ConnectionServiceRow, ProviderAppRow, ServiceConnectionRow, ServiceSignInRow
+    from deerflow.persistence.service_questions.model import ServiceQuestionRow
     from support.service_suggestion_chat import saved_suggestion_chats
 
     with TemporaryDirectory() as temporary, pytest.MonkeyPatch.context() as patches:
         root = Path(temporary)
         engine = create_engine(f"sqlite:///{root / 'browser.db'}")
         try:
-            for model in (ConnectionClientRow, ConnectionServiceRow, ProviderAppRow, ServiceConnectionRow, ServiceSignInRow):
+            # A saved choice ends the questions that wait.
+            for model in (ConnectionClientRow, ConnectionServiceRow, ProviderAppRow, ServiceConnectionRow, ServiceQuestionRow, ServiceSignInRow):
                 model.__table__.create(engine)
             sessions = sessionmaker(engine)
             cipher = connections_cipher({"HARTMESH_PROVIDER_KEYS_SECRET": "a" * 40})
@@ -193,6 +196,17 @@ def main():
                 @env.app.get("/fixture")
                 async def browser_services():
                     return {provider.host: provider.port for provider in env.providers.values()}
+
+                @env.app.post("/fixture/choices")
+                async def with_choices(open: bool):
+                    """Open what is not opened yet, and give every service a choice. Closed again, all is as it was."""
+                    patches.setattr(synth_start, "SYNTH_START_READY", open)
+                    for entry in env.entries:
+                        actions = ServiceActions(critical=(env.providers[entry.id].tools[0],), ordinary=("count_leaves",), sorted="2026-12-02")
+                        now = entry.model_copy(update={"actions": actions, "display": entry.display.model_copy(update={"choices": GENERAL_CHOICES})}) if open else entry
+                        for kept in (service.catalog._valid, service.catalog._offered, service._valid, service._offered):
+                            kept[entry.id] = now
+                    return {"open": open}
 
                 @env.app.get("/fixture/profiles")
                 async def browser_profiles():

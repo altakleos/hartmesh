@@ -40,10 +40,22 @@ import {
 } from "@/components/ui/dialog";
 import { ConfirmButton } from "@/components/workspace/confirm-button";
 import { useConnectionCopy } from "@/core/connections/hooks";
-import { entryText, fillEntry, valueIn } from "@/core/connections/presentation";
-import type { Scope, ServiceMark, ServiceView } from "@/core/connections/types";
+import {
+  choiceName,
+  entryText,
+  fillEntry,
+  valueIn,
+} from "@/core/connections/presentation";
+import type {
+  Scope,
+  ServiceChoice,
+  ServiceMark,
+  ServiceView,
+} from "@/core/connections/types";
 import { useI18n } from "@/core/i18n/hooks";
 import { cn } from "@/lib/utils";
+
+import { ServiceChoiceFields } from "./service-choice";
 
 export const SERVICE_GLYPHS = {
   mail: Mail,
@@ -400,8 +412,67 @@ export function ServiceLimit({
   );
 }
 
+/** What is asked with a first connection of the company's. */
+export interface FirstChoice {
+  value: ServiceChoice;
+  onChange: (value: ServiceChoice) => void;
+}
+
+/**
+ * Who can use the company's account, and for what. Without `first` nothing is
+ * asked: a connection that is there keeps its choice, and it says which.
+ */
+export function CompanyTerms({
+  row,
+  approvals,
+  first,
+}: {
+  row: ServiceView;
+  approvals: boolean;
+  first?: FirstChoice;
+}) {
+  const { copy, fmt, language, t } = useConnectionCopy(row.name);
+  const words = row.choices;
+  const values = { service: row.name, product: t.pages.appName };
+  const named = (choice: ServiceChoice | null | undefined) =>
+    choiceName(words, choice, language, values);
+  const stays = named(row.company?.choice);
+  const vendor = row.shared?.vendor ?? row.name;
+  const asked = approvals && !!row.approvals_address;
+  return (
+    <>
+      <p>{fmt(copy.company.warnEveryone)}</p>
+      <p>{asked ? copy.answers.companyActs : copy.company.warnAgents}</p>
+      {first && words ? (
+        <div className="space-y-2">
+          <ServiceChoiceFields
+            service={row.name}
+            question={copy.company.choice.connecting}
+            words={words}
+            {...first}
+          />
+          <p className="text-muted-foreground text-[0.8125rem] leading-5 [overflow-wrap:anywhere]">
+            {[
+              fillEntry(entryText(words.note, language) ?? "", values),
+              fmt(copy.company.choice.later, {
+                choice: named("without") ?? "",
+              }),
+            ]
+              .filter(Boolean)
+              .join(language === "zh" ? "" : " ")}
+          </p>
+        </div>
+      ) : (
+        stays && <p>{fmt(copy.company.choice.stays, { choice: stays })}</p>
+      )}
+      {asked && <p>{fmt(copy.answers.approvalsCompany, { vendor })}</p>}
+    </>
+  );
+}
+
 export function CompanyWarning({
   row,
+  first,
   busy,
   error,
   onConfirm,
@@ -411,6 +482,7 @@ export function CompanyWarning({
   returnFocus,
 }: {
   row: ServiceView;
+  first?: FirstChoice;
   /** Say first what the service does. */
   introduces?: boolean;
   returnFocus?: RefObject<HTMLElement | null>;
@@ -422,10 +494,6 @@ export function CompanyWarning({
   approvals?: boolean;
 }) {
   const { copy, fmt, language } = useConnectionCopy(row.name);
-  const agents =
-    approvals && row.approvals_address
-      ? [copy.answers.companyActs, copy.answers.approvalsCompany]
-      : [copy.company.warnAgents];
   return (
     <ActionDialog
       title={fmt(copy.company.warnTitle)}
@@ -434,15 +502,12 @@ export function CompanyWarning({
       onClose={onClose}
       busy={busy}
       returnFocus={returnFocus}
+      // There is something to read before the choice.
+      atTitle={!!first}
     >
       {introduces && <p>{entryText(row.description, language)}</p>}
-      {[copy.company.warnEveryone, ...agents, copy.company.warnAccount].map(
-        (line) => (
-          <p key={line}>
-            {fmt(line, { vendor: row.shared?.vendor ?? row.name })}
-          </p>
-        ),
-      )}
+      <CompanyTerms row={row} approvals={approvals} first={first} />
+      <p>{copy.company.warnAccount}</p>
       <ServiceLimit row={row} scope="company" />
       {error && <p role="alert">{error}</p>}
     </ActionDialog>

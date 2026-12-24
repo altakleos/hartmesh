@@ -24,7 +24,7 @@ import {
 } from "@/core/connections/presentation";
 import { useAgentInstances } from "@/core/features";
 
-import { ChangeServiceChoice } from "./service-choice";
+import { ChangePersonalChoice } from "./service-choice";
 
 type Synth = Pick<
   SynthView,
@@ -210,7 +210,7 @@ function Controls({
         </ul>
       )}
       {choosing?.choices && (
-        <ChangeServiceChoice
+        <ChangePersonalChoice
           instance={instance}
           // As the list has it now, while there is still something to choose.
           row={

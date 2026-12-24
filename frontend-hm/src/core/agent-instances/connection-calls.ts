@@ -14,6 +14,8 @@ export interface ConnectionCall {
   owner?: string;
   askAdministrator?: boolean;
   service?: string;
+  /** Whose choice kept the company's account from the step, where it could be read. */
+  heldBy?: "company" | "synth";
 }
 
 const field = (value: unknown, key: string): unknown =>
@@ -35,6 +37,7 @@ export function connectionCallsOf(
     const reason = field(changes, "reason");
     const owner = field(changes, "owner_user_id");
     const serviceId = field(changes, "service_id");
+    const heldBy = field(changes, "held_by");
     if (
       typeof id === "string" &&
       typeof connection === "string" &&
@@ -48,7 +51,10 @@ export function connectionCallsOf(
               askAdministrator: field(changes, "ask_administrator") === true,
               ...(typeof serviceId === "string" && { service: serviceId }),
             }
-          : {}),
+          : (heldBy === "company" || heldBy === "synth") &&
+              typeof serviceId === "string"
+            ? { heldBy, service: serviceId }
+            : {}),
         outcome,
         reason: typeof reason === "string" ? reason : null,
       });
@@ -211,6 +217,21 @@ export function connectionCallText(
   switch (call.reason) {
     case "needs-reconnect":
       return "";
+    case "held-back": {
+      // Nobody can read the choice: nothing is given then, and it has no name.
+      if (!call.heldBy) return copy.noLongerOffered(call.connection);
+      const said = t.connections.company.choice;
+      return fill(
+        call.heldBy === "company"
+          ? said.callHeldBack
+          : said.callHeldBackBySynth,
+        {
+          service: call.connection,
+          name,
+          choice: reader?.choice ?? t.connections.synth.choice.limited,
+        },
+      );
+    }
     case "no-longer-offered":
       return copy.noLongerOffered(call.connection);
     case "busy":

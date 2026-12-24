@@ -163,6 +163,8 @@ test("a choice made elsewhere meanwhile is shown, and not written over", async (
   const window = await open();
   const [without, also] =
     within(window).getAllByRole<HTMLInputElement>("radio");
+  fireEvent.click(also!);
+  fireEvent.click(without!);
   rows = [grant({ choice: "with" })];
   press(window, "Save");
   expect((await within(window).findByRole("alert")).textContent).toBe(
@@ -173,6 +175,27 @@ test("a choice made elsewhere meanwhile is shown, and not written over", async (
   // From here on the person knows what holds, and may still change it.
   fireEvent.click(without!);
   press(window, "Save");
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(writes().map(([, , body]) => body)).toEqual([
+    JSON.stringify({ choice: "without" }),
+  ]);
+});
+
+test("who picks nothing writes nothing", async () => {
+  rows = [grant({ choice: "with" })];
+  show();
+  const window = await open();
+  // Nobody knows by now what holds.
+  sent.mockRejectedValue(new TypeError("offline"));
+  press(window, "Save");
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(writes()).toEqual([]);
+});
+
+test("a choice that nobody could read is saved as it is shown", async () => {
+  rows = [grant({ choice: null })];
+  show();
+  press(await open(), "Save");
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   expect(writes().map(([, , body]) => body)).toEqual([
     JSON.stringify({ choice: "without" }),
@@ -266,6 +289,7 @@ test("a save under way is sent once, and the window waits for it", async () => {
   write = () => new Promise<void>((resolve) => (done = resolve));
   show();
   const window = await open();
+  fireEvent.click(within(window).getAllByRole("radio")[1]!);
   press(window, "Save");
   press(window, "Save");
   fireEvent.keyDown(window, { key: "Escape" });

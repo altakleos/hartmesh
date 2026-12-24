@@ -257,6 +257,32 @@ export const connectionsZh = {
       "{product} 会删除公司的 {service} 连接，任何人的对话都将无法再使用它。",
     disconnectAgents: "{count} 个共享 Synth 将立即失去此连接。",
     disconnectAgentsOne: "1 个共享 Synth 将立即失去此连接。",
+    choice: {
+      connecting: "对话和 Synth 可以用它做什么？",
+      later:
+        "选择“{choice}”后，{product} 不会让任何对话、Synth 或任务用此账号执行更多操作。你可以稍后更改。",
+      set: "它设置为“{choice}”。",
+      stays: "它仍然设置为“{choice}”。",
+      may: "它可以做什么：{choice}",
+      title: "公司的 {service}",
+      question: "对话、Synth 和任务可以用它做什么？",
+      without: "立即生效，适用于使用此账号的一切操作，包括私有 Synth。",
+      losing: "目前有 {count} 个共享 Synth 可以执行更多操作，之后将不能。",
+      losingOne: "目前有 1 个共享 Synth 可以执行更多操作，之后将不能。",
+      with: "之后，所有人的对话都可以这样做，所有者选择了此项的 Synth 也可以。从下一条消息开始生效。",
+      synth: {
+        question: "{name} 可以用它做什么？",
+        without: "立即生效。",
+        with: "从下一条消息开始生效。",
+        limitForAdmin: "公司的账号不允许此操作。你可以在“公司连接”中更改。",
+        limit: "公司的账号不允许此操作。管理员可以更改。",
+      },
+      named: "{service}（“{choice}”）",
+      callHeldBack:
+        "有一个步骤没有使用公司的 {service}：当时它设置为“{choice}”。",
+      callHeldBackBySynth:
+        "有一个步骤没有使用公司的 {service}：当时它为 {name} 设置的是“{choice}”。",
+    },
   },
   key: {
     enter: "输入密钥",
@@ -450,6 +476,8 @@ export const connectionsZh = {
     declined: "你没有允许，因此没有执行任何操作。",
     chose: "你选择了“{choice}”。",
     heldBack,
+    unsure:
+      "尚不清楚你的回答是否已送达 {service}。请先在该服务中确认，再重试。",
     expired:
       "{vendor} 的问题已过期，因此没有执行任何操作。如仍需要，请重新提出。",
     companyMember:
