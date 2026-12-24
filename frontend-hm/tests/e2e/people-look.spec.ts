@@ -29,7 +29,8 @@ const blake = () =>
     id: "blake",
     administrator: { set_by: null },
     own_password: true,
-    may: ["turn_off", "new_link", "change_name"],
+    own_password_for_role: true,
+    may: ["turn_off", "new_link", "change_name", "no_longer_administrator"],
   });
 
 test("@workspace-smoke keeps the width and the gaps from Details to its questions", async ({
@@ -51,6 +52,11 @@ test("@workspace-smoke keeps the width and the gaps from Details to its question
     ["Turn off account", "Turn off", null],
     ["New link", "Make new link", "Your own password"],
     ["Change name", "Save", "Name"],
+    [
+      "No longer an administrator",
+      "No longer an administrator",
+      "Your own password",
+    ],
   ] as const) {
     await button(details, opens).press("Enter");
     const question = page.getByRole("dialog").last();
@@ -70,7 +76,8 @@ test("@workspace-smoke keeps the width and the gaps from Details to its question
         ),
       ).toBeCloseTo(6, 0);
     await page.keyboard.press("Escape");
-    await expect(button(question, confirm)).toHaveCount(0);
+    // Details, below it, can have a button of the same name.
+    await expect(button(details, "Done")).toBeVisible();
   }
   await page.keyboard.press("Escape");
   await pressControl(page, button(page, "Add a person"));

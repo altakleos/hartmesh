@@ -50,6 +50,7 @@ ON = {
     "delete_loses": None,
 }
 OPERATOR_SAID = {"kind": "provider", "name": None}
+SINCE_THE_START = {"set_by": "start", "by": None, "at": "a time"}
 
 
 def _config(*, passwords=True, providers=("sso",), agents=False, create=True):
@@ -135,10 +136,21 @@ def _is_time(value):
     return isinstance(value, str) and datetime.fromisoformat(value).utcoffset() == timedelta(0)
 
 
-def _compare(person, account, email, *, times=(), **said):
+def _about_role(person):
+    """Take out what is said of changing the role: the act that may be done, or why none may; nothing of oneself."""
+    words = ("make_administrator", "no_longer_administrator")
+    said = [word for word in words if word in person["may"]] + [person["why_not"][word] for word in words if word in person["why_not"]]
+    person["may"] = [act for act in person["may"] if act not in words]
+    person["why_not"] = {act: why for act, why in person["why_not"].items() if act not in words}
+    assert type(person.pop("own_password_for_role")) is bool
+    return said
+
+
+def _compare(person, account, email, *, role="make_administrator", **said):
     """The whole person: every field, with the times checked for their form."""
     person = json.loads(json.dumps(person))
-    for path in ("last_sign_in_at", "last_change.at", "came.at"):
+    assert _about_role(person) == ([role] if role else [])
+    for path in ("last_sign_in_at", "last_change.at", "came.at", "administrator.at"):
         *inside, key = path.split(".")
         holder = person[inside[0]] if inside else person
         if holder is not None and holder[key] is not None:
@@ -151,13 +163,13 @@ def _compare(person, account, email, *, times=(), **said):
 
 
 async def test_oneself_and_somebody_who_is_on(page, casey):
-    _compare(await page.person(casey, casey.id), casey.id, "casey@example.com", you=True, last_sign_in_at="a time", administrator={"set_by": None}, may=[], why_not={"turn_off": "self_only_administrator"})
+    _compare(await page.person(casey, casey.id), casey.id, "casey@example.com", you=True, last_sign_in_at="a time", administrator=SINCE_THE_START, may=[], why_not={"turn_off": "self_only_administrator"}, role=None)
     toni = await _added(page, by=account_acts.administrator(casey.id))
     await page.installation.write("UPDATE users SET display_name = '  Toni Carter ', last_sign_in_at = created_at WHERE id = :id", id=toni)
     came = {"how": "added", "by": {"kind": "you", "name": None}, "at": "a time"}
-    _compare(await page.person(casey, toni), toni, "toni@example.com", name="Toni Carter", last_sign_in_at="a time", came=came)
+    _compare(await page.person(casey, toni), toni, "toni@example.com", name="Toni Carter", last_sign_in_at="a time", came=came, role="not_signed_in_yet")
     kim = await _signed_in(page, "kim", "admin")
-    _compare(await page.person(casey, casey.id), casey.id, "casey@example.com", you=True, last_sign_in_at="a time", administrator={"set_by": None}, may=[], why_not={"turn_off": "self"})
+    _compare(await page.person(casey, casey.id), casey.id, "casey@example.com", you=True, last_sign_in_at="a time", administrator=SINCE_THE_START, may=[], why_not={"turn_off": "self"}, role=None)
     async with page.browser() as other:
         await page.session_of(other, kim)
         assert (await page.person(other, toni))["came"]["by"] == {"kind": "person", "name": "casey@example.com"}, "the address where there is no name"
@@ -170,7 +182,9 @@ async def test_company_accounts_on_and_silent_for_long(page, casey):
     ana = await page.company("ana", system_role="admin")
     bo = await page.company("bo", last_sign_in_at=datetime.now(UTC) - timedelta(days=31))
     cy = await page.company("cy", last_sign_in_at=datetime.now(UTC) - timedelta(days=29))
-    _compare(await page.person(casey, ana), ana, "ana@example.com", name="Ana Example", sign_in="company", last_sign_in_at="a time", administrator={"set_by": "provider"}, came=first, may=["turn_off"])
+    page.config.auth.oidc.providers["sso"].admin_emails = ["ana@example.com"]
+    by_the_list = {"set_by": "provider", "by": None, "at": "a time"}
+    _compare(await page.person(casey, ana), ana, "ana@example.com", name="Ana Example", sign_in="company", last_sign_in_at="a time", administrator=by_the_list, came=first, may=["turn_off"], role="set_by_provider")
     _compare(await page.person(casey, bo), bo, "bo@example.com", name="Bo Example", sign_in="company", last_sign_in_at="a time", long_silent=True, came=first, may=["turn_off"])
     _compare(await page.person(casey, cy), cy, "cy@example.com", name="Cy Example", sign_in="company", last_sign_in_at="a time", came=first, may=["turn_off"])
     page.config = _config(providers=())
@@ -185,7 +199,7 @@ async def test_the_only_administrator_as_another_sees_them(page):
     page.config = _config(providers=())
     async with page.browser() as browser:
         await page.session_of(browser, ana)
-        _compare(await page.person(browser, lou), lou, "lou@example.com", last_sign_in_at="a time", administrator={"set_by": None}, may=["new_link", "change_name"], why_not={"turn_off": "last_administrator"})
+        _compare(await page.person(browser, lou), lou, "lou@example.com", last_sign_in_at="a time", administrator=SINCE_THE_START, may=["new_link", "change_name"], why_not={"turn_off": "last_administrator"}, role="last_administrator")
         before = await page.everything()
         refused = await page.act(browser, lou, "turn-off")
         assert (refused.status_code, refused.json()["detail"]["code"]) == (409, "last_administrator")
@@ -196,8 +210,8 @@ async def test_not_signed_in_yet_only_where_it_is_certain(page, casey):
     toni, old = await _added(page), await _added(page, "old")
     await page.installation.write("UPDATE users SET sign_ins_recorded = false WHERE id = :id", id=old)
     came = {"how": "added", "by": OPERATOR_SAID, "at": "a time"}
-    _compare(await page.person(casey, toni), toni, "toni@example.com", not_signed_in_yet=True, group="waiting", came=came, may=["turn_off", "delete", "new_link", "change_name"], delete_loses="nothing")
-    _compare(await page.person(casey, old), old, "old@example.com", came=came)
+    _compare(await page.person(casey, toni), toni, "toni@example.com", not_signed_in_yet=True, group="waiting", came=came, may=["turn_off", "delete", "new_link", "change_name"], delete_loses="nothing", role="not_signed_in_yet")
+    _compare(await page.person(casey, old), old, "old@example.com", came=came, role="not_signed_in_yet")
     await page.off(toni)
     row = await page.person(casey, toni)
     assert (row["not_signed_in_yet"], row["state"], row["group"]) == (True, "off", "off")
@@ -221,7 +235,9 @@ async def test_somebody_who_is_off(page, casey, values, work):
     for column, value in (values or {}).items():
         await page.installation.write(f"UPDATE account_work SET {column} = :value", value=value)
     change = {"act": "turned_off", "by": OPERATOR_SAID, "at": "a time"}
-    _compare(await page.person(casey, toni), toni, "toni@example.com", state="off", group="off", last_sign_in_at="a time", last_change=change, work=work, may=["turn_on", "delete", "change_name"], delete_loses="everything")
+    _compare(
+        await page.person(casey, toni), toni, "toni@example.com", state="off", group="off", last_sign_in_at="a time", last_change=change, work=work, may=["turn_on", "delete", "change_name"], delete_loses="everything", role="turned_off"
+    )
 
 
 async def test_who_turned_it_off_and_what_is_not_on_record(page, casey):
@@ -242,7 +258,7 @@ async def test_who_cannot_sign_in_here(page):
     page.config = _config(passwords=False)
     async with page.browser() as browser:
         await page.session_of(browser, ana)
-        _compare(await page.person(browser, toni), toni, "toni@example.com", state="cannot_sign_in", last_sign_in_at="a time", may=["delete"], delete_loses="everything")
+        _compare(await page.person(browser, toni), toni, "toni@example.com", state="cannot_sign_in", last_sign_in_at="a time", may=["delete"], delete_loses="everything", role="cannot_sign_in")
         before = await page.everything()
         for what in ("turn-off", "turn-on"):
             refused = await page.act(browser, toni, what)
@@ -402,7 +418,7 @@ async def test_turning_off_and_on_is_answered_with_the_person_and_brings_everyth
         assert _is_time(act.pop("at")) and act == {"act_id": act_id, "act": "turned_off", "done": True}
         change = {"act": "turned_off", "by": {"kind": "you", "name": None}, "at": "a time"}
         stopping = {"state": "stopping", "can_retry": False, "repeated": False}
-        _compare(off.json()["person"], toni, "toni@example.com", state="off", group="off", last_sign_in_at="a time", last_change=change, work=stopping, may=["turn_on", "delete", "change_name"], delete_loses="everything")
+        _compare(off.json()["person"], toni, "toni@example.com", state="off", group="off", last_sign_in_at="a time", last_change=change, work=stopping, may=["turn_on", "delete", "change_name"], delete_loses="everything", role="turned_off")
         assert off.json()["person"] == await page.person(casey, toni)
         back = await page.act(casey, toni, "turn-on")
         assert back.status_code == 200, back.text

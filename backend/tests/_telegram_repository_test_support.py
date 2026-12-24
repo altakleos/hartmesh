@@ -28,6 +28,7 @@ from deerflow.persistence.channel_connections.sql import ChannelConnectionReposi
 from deerflow.persistence.channel_runtime_configs.model import ChannelRuntimeConfigRow
 from deerflow.persistence.channel_runtime_configs.switches import ChannelSwitchRow
 from deerflow.persistence.telegram_bots import model
+from deerflow.persistence.user.administrator_source import AdministratorSourceRow
 from deerflow.persistence.user.model import UserRow
 
 TABLES = [
@@ -38,6 +39,7 @@ TABLES = [
     ChannelCredentialRow.__table__,
     ChannelOAuthStateRow.__table__,
     UserRow.__table__,
+    AdministratorSourceRow.__table__,
     *(row.__table__ for row in vars(model).values() if isinstance(row, type) and row.__module__ == model.__name__ and hasattr(row, "__table__")),
 ]
 

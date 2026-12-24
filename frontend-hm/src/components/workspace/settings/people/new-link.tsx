@@ -1,13 +1,12 @@
-import { type RefObject, useEffect, useId, useRef, useState } from "react";
+import { type RefObject, useId, useState } from "react";
 
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { ActionDialog } from "@/components/workspace/connections/parts";
 import type { useAccounts } from "@/core/people/account-hooks";
 import { type Account, firstName, fullName } from "@/core/people/accounts";
 import type { MadeLink } from "@/core/people/links";
 
 import { usePeopleCopy } from "./copy";
+import { OwnPassword, useProofProblem } from "./own-password";
 import { Refusal } from "./refusal";
 
 export type LinkActs = Pick<
@@ -17,7 +16,8 @@ export type LinkActs = Pick<
 
 /** Why there is no new link for this person; empty while nothing is wrong. */
 export function useLinkProblem(person: Account, { problem }: LinkActs) {
-  const { copy, t, locale } = usePeopleCopy();
+  const { copy } = usePeopleCopy();
+  const proof = useProofProblem(problem?.kind);
   if (
     problem?.act !== "link" ||
     problem.id !== person.id ||
@@ -28,13 +28,8 @@ export function useLinkProblem(person: Account, { problem }: LinkActs) {
   // It came late: the list has a link that was not there.
   if (kind === "unsaved" || kind === "unread")
     if (problem.linkAt !== (person.link?.at ?? null)) return "";
+  if (proof !== null) return proof;
   switch (kind) {
-    case "own_password_required":
-      return "";
-    case "own_password_wrong":
-      return copy.refused.ownPassword;
-    case "too_many_tries":
-      return t.login.tooManyTries.join(locale === "zh-CN" ? "" : " ");
     case "wrong_date":
       return copy.refused.date;
     case "unseen":
@@ -66,24 +61,17 @@ export function NewLinkQuestion({
   onClose: () => void;
   onMade: (link: MadeLink) => void;
 }) {
-  const { copy, t } = usePeopleCopy();
+  const { copy } = usePeopleCopy();
   const id = useId();
-  const field = useRef<HTMLInputElement>(null);
   const [password, setPassword] = useState("");
-  const [show, setShow] = useState(false);
   const error = useLinkProblem(person, acts);
   const { problem, busy } = acts;
-  const required =
-    problem?.act === "link" && problem.kind === "own_password_required";
+  const refused = problem?.act === "link" ? problem.kind : undefined;
+  const required = refused === "own_password_required";
   // The Gateway can want it though the list did not say so.
   const [wanted, setWanted] = useState(required);
   if (required && !wanted) setWanted(true);
   const withPassword = wanted || person.own_password;
-  const wrong =
-    problem?.act === "link" && problem.kind === "own_password_wrong";
-  useEffect(() => {
-    if ((wrong || required) && !busy) field.current?.focus();
-  }, [wrong, required, busy]);
   const name = firstName(person);
   return (
     <ActionDialog
@@ -108,37 +96,16 @@ export function NewLinkQuestion({
       {withPassword && (
         <>
           <p>{copy.link.administrator(name)}</p>
-          <div className="space-y-1.5">
-            <label htmlFor={id} className="block text-sm font-semibold">
-              {copy.link.ownPassword}
-            </label>
-            <div className="flex flex-wrap items-start gap-2">
-              <Input
-                ref={field}
-                id={id}
-                data-first
-                className="min-w-0 flex-[1_1_8rem]"
-                type={show ? "text" : "password"}
-                autoComplete="current-password"
-                value={password}
-                readOnly={busy}
-                aria-invalid={wrong || undefined}
-                aria-describedby={wrong ? `${id}-error` : undefined}
-                onChange={(event) => {
-                  setPassword(event.target.value);
-                  acts.forget();
-                }}
-              />
-              <Button
-                type="button"
-                variant="outline"
-                aria-controls={id}
-                onClick={() => setShow(!show)}
-              >
-                {show ? t.login.hidePassword : t.login.showPassword}
-              </Button>
-            </div>
-          </div>
+          <OwnPassword
+            id={id}
+            value={password}
+            busy={busy}
+            refused={refused}
+            onChange={(value) => {
+              setPassword(value);
+              acts.forget();
+            }}
+          />
         </>
       )}
       {error && <Refusal id={`${id}-error`}>{error}</Refusal>}

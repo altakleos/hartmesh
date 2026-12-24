@@ -31,7 +31,7 @@ from starlette.routing import Match
 
 from app.gateway.account_data import delete as deleting
 from app.gateway.account_data.let_in import let_in_again
-from app.gateway.auth import account_acts, account_rules, account_work, local_accounts, password_links, people_list, people_page, returned_work
+from app.gateway.auth import account_acts, account_rules, account_work, administrators, local_accounts, password_links, people_list, people_page, returned_work
 from app.gateway.auth.errors import AuthErrorCode
 from app.gateway.auth.login_throttle import LoginThrottleUnavailable, normalize_account
 from app.gateway.auth.mode import sign_on_only, sign_on_required
@@ -66,8 +66,12 @@ _REFUSALS = {
     "act_id_used": (409, "This act_id belongs to another act."),
     "not_found": (404, "There is no such account."),
     "not_allowed": (403, "This needs an administrator's own browser session."),
-    "own_password_required": (403, "This account is an administrator's. Your own password is needed."),
+    "own_password_required": (403, "Your own password is needed."),
     "old_page": (409, "This page is from before an update. Reload it, then add the person again."),
+    "not_signed_in_yet": (409, "This person has not signed in yet, or has no password yet."),
+    "role_limit": (409, "The operator limits the role of this account."),
+    "claim_decides": (409, "The company's sign-in decides who is an administrator."),
+    "set_by_provider": (409, "The company's list makes this person an administrator."),
     "not_an_address": (422, "This is not an email address."),
     "wrong_date": (422, "The date is more than a day away from the server's."),
     "not_understood": (422, "The request was not understood."),
@@ -104,10 +108,17 @@ class _OnceReady(APIRoute):
         return handler
 
 
+class _OnceAdministrators(_OnceReady):
+    def matches(self, scope):
+        return super().matches(scope) if people_page.ADMINISTRATORS_READY else (Match.NONE, {})
+
+
 PREFIX, ADDING, RETURNED = "/api/v1/people", "/api/v1/auth/users", "/api/v1/auth/returned-work"
 router = APIRouter(prefix=PREFIX, tags=["people"], route_class=_OnceReady, include_in_schema=people_page.PEOPLE_PAGE_READY)
 #: Takes the place of the route that answers with a one-time password.
 adding = APIRouter(tags=["people"], route_class=_OnceReady, include_in_schema=people_page.PEOPLE_PAGE_READY)
+#: Becomes a part of ``router`` below.
+_roles = APIRouter(route_class=_OnceAdministrators, include_in_schema=people_page.ADMINISTRATORS_READY)
 #: For anybody, about themselves.
 own = APIRouter(prefix=RETURNED, tags=["people"], route_class=_OnceReady, include_in_schema=people_page.PEOPLE_PAGE_READY)
 
@@ -140,8 +151,9 @@ class Press(BaseModel):
     act_id: ActId
 
 
-class NewLink(Press):
-    today: Today
+class Proved(Press):
+    """With one's own password, where it is asked for."""
+
     own_password: SecretStr | None = None
 
     @field_validator("own_password")
@@ -151,6 +163,10 @@ class NewLink(Press):
         if value is not None:
             value.get_secret_value().encode()
         return value
+
+
+class NewLink(Proved):
+    today: Today
 
 
 class NewName(Press):
@@ -263,7 +279,7 @@ async def _act() -> AsyncIterator[_Act]:
         yield act
     except _AnsweredBefore:
         pass
-    except (account_rules.LastAdministrator, account_rules.OwnAccount, password_links.LinkRefused, deleting.Refused) as refused:
+    except (account_rules.LastAdministrator, account_rules.OwnAccount, administrators.AdministratorRefused, password_links.LinkRefused, deleting.Refused) as refused:
         raise _Refused(refused.code) from None
     except ReleasedAccount:
         raise _Refused("not_found") from None
@@ -433,6 +449,46 @@ async def change_name(account_id: AccountId, body: NewName, request: Request, ca
     return await _answer(request, repository, caller, press)
 
 
+async def _proved(request: Request, body: Proved) -> str | None:
+    """The hash that the caller's own password was checked against. Takes long, so before the lock; compare it again under it."""
+    if body.own_password is None:
+        return None
+    return await confirm_own_password(request, await get_current_user_from_request(request), body.own_password.get_secret_value())
+
+
+async def _change_role(request: Request, caller: str, account_id: str, body: Proved, *, make: bool) -> dict[str, Any]:
+    repository, press = _repository(), account_acts.Asked(body.act_id, account_id)
+    if account_id == caller:
+        raise _Refused("self")
+    proved = await _proved(request, body)
+    async with _act() as act, repository.acting_session(press) as session:
+        acting = await account_rules.require_acting_administrator(request, session)
+        if await _done_before(session, press, caller, account_acts.MADE_ADMINISTRATOR if make else account_acts.NO_LONGER_ADMINISTRATOR):
+            raise _AnsweredBefore()
+        await administrators.change(session, account_id, make=make, actor=account_acts.administrator(caller), act_id=body.act_id)
+        # Asked last, so that who can't be changed is told that first. Leaving here undoes it.
+        if account_rules.has_own_password(acting, await run_file_io(account_rules.sign_in_ways)) and proved != acting.password_hash:
+            raise _Refused("own_password_required" if body.own_password is None else "busy")
+        act.admitted(session)
+        await session.commit()
+    return await _answer(request, repository, caller, press)
+
+
+@_roles.post("/{account_id}/make-administrator", summary="Make Somebody An Administrator")
+async def make_administrator(account_id: AccountId, body: Proved, request: Request, caller: Caller) -> dict[str, Any]:
+    """The stored role counts at once, also in open sessions."""
+    return await _change_role(request, caller, account_id, body, make=True)
+
+
+@_roles.post("/{account_id}/no-longer-administrator", summary="End That Somebody Is An Administrator")
+async def no_longer_administrator(account_id: AccountId, body: Proved, request: Request, caller: Caller) -> dict[str, Any]:
+    """Refused for a role that the company's sign-in gives; open sessions go on without it."""
+    return await _change_role(request, caller, account_id, body, make=False)
+
+
+router.include_router(_roles)
+
+
 @router.post("/{account_id}/new-link", summary="Make A New Link For Somebody")
 async def make_new_link(account_id: AccountId, body: NewLink, request: Request, caller: Caller) -> dict[str, Any]:
     """End the password, the sessions and the access tokens of the account, and open it to who has the new link.
@@ -445,10 +501,8 @@ async def make_new_link(account_id: AccountId, body: NewLink, request: Request, 
         raise sign_on_required()
     if account_id == caller:
         raise _Refused("self")
-    repository, press, proved = _repository(), account_acts.Asked(body.act_id, account_id), None
-    if body.own_password is not None:
-        # Takes long, so before the lock. What it proved is compared again under it.
-        proved = await confirm_own_password(request, await get_current_user_from_request(request), body.own_password.get_secret_value())
+    repository, press = _repository(), account_acts.Asked(body.act_id, account_id)
+    proved = await _proved(request, body)
     async with _act() as act, repository.acting_session(press) as session:
         acting = await account_rules.require_acting_administrator(request, session)
         again = await _done_before(session, press, caller, account_acts.LINK_MADE)

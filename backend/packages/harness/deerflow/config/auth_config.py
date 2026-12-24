@@ -61,7 +61,11 @@ class OIDCProviderConfig(BaseModel):
     )
     admin_emails: list[str] = Field(
         default_factory=list,
-        description="Users with these email addresses are automatically granted the admin role on first login",
+        description=(
+            "Addresses that get the administrator role. Each sign-in compares the account's address "
+            "with them and gives or ends the role. A role given in the product is not ended, nor is that "
+            "of the last administrator. Without entries, sign-ins leave roles alone."
+        ),
     )
 
     # ── Membership follows a claim ────────────────────────────────────
@@ -89,9 +93,8 @@ class OIDCProviderConfig(BaseModel):
             "every access value exactly, the role is re-read at every sign-in and written to "
             "the account in both directions ('admin' wins when a token carries several), and "
             "admin_emails plays no part (setting both is refused). Unset, roles come from "
-            "admin_emails, read at account creation and again whenever a sign-in changes the "
-            "account's address -- that list is keyed by address, so a role read from an address "
-            "the account no longer holds would be the wrong one."
+            "admin_emails, read at every sign-in with the address the account then holds, and from "
+            "what administrators decide in the product."
         ),
     )
 

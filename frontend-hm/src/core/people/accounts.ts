@@ -9,7 +9,14 @@ export interface Who {
   name: string | null;
 }
 
-export type AccountAct = "turn_off" | "turn_on" | "delete" | "rename";
+/** Whether somebody is an administrator. */
+export const ROLE_ACTS = [
+  "make_administrator",
+  "no_longer_administrator",
+] as const;
+export type RoleAct = (typeof ROLE_ACTS)[number];
+
+export type AccountAct = "turn_off" | "turn_on" | "delete" | "rename" | RoleAct;
 
 /** The last link made for somebody to choose a password with, until it is used. */
 export interface AccountLink {
@@ -38,7 +45,12 @@ export interface Account {
   group: "waiting" | "on" | "off";
   last_sign_in_at: string | null;
   long_silent: boolean;
-  administrator: { set_by: "provider" | null } | null;
+  administrator: {
+    /** Null of an older Gateway, which knows only of the provider's list. */
+    set_by: "provider" | "claim" | "here" | "start" | null;
+    by?: Who | null;
+    at?: string | null;
+  } | null;
   last_change: { act: "turned_off" | "turned_on"; by: Who; at: string } | null;
   came: {
     how: "added" | "first_sign_in" | "let_in" | "here";
@@ -56,9 +68,32 @@ export interface Account {
   link: AccountLink | null;
   /** A new link is made only with the reader's own password. */
   own_password: boolean;
-  may: ("turn_off" | "turn_on" | "delete" | "new_link" | "change_name")[];
+  /**
+   * The same before the role is changed. Missing while the Gateway lets nobody
+   * here do that.
+   */
+  own_password_for_role?: boolean;
+  may: (
+    | "turn_off"
+    | "turn_on"
+    | "delete"
+    | "new_link"
+    | "change_name"
+    | RoleAct
+  )[];
   why_not: {
     turn_off?: "self" | "self_only_administrator" | "last_administrator";
+    make_administrator?:
+      | "claim_decides"
+      | "turned_off"
+      | "role_limit"
+      | "cannot_sign_in"
+      | "not_signed_in_yet";
+    no_longer_administrator?:
+      | "claim_decides"
+      | "cannot_sign_in"
+      | "set_by_provider"
+      | "last_administrator";
   };
   delete_loses: "nothing" | "everything" | null;
 }
@@ -117,6 +152,10 @@ const REFUSALS = [
   "turned_off",
   "company_account",
   "sign_on_required",
+  "not_signed_in_yet",
+  "role_limit",
+  "claim_decides",
+  "set_by_provider",
   "not_understood",
   "not_found",
   "not_allowed",
@@ -148,6 +187,7 @@ function readable(row: Account | null | undefined): Account | null {
   // Of a state it does not know, only who it is.
   const known = ["on", "off", "cannot_sign_in"].includes(row.state);
   const link = row.link ?? null;
+  const role = row.administrator ?? null;
   return {
     ...row,
     name: nameOf(row),
@@ -157,6 +197,10 @@ function readable(row: Account | null | undefined): Account | null {
       at: Number.isNaN(Date.parse(link.at ?? "")) ? null : link.at,
     },
     own_password: row.own_password ?? false,
+    administrator:
+      role?.at && Number.isNaN(Date.parse(role.at))
+        ? { ...role, at: null }
+        : role,
     last_sign_in_at: signIn && dated({ at: signIn }) && signIn,
     last_change: dated(row.last_change),
     came: dated(row.came),
@@ -249,7 +293,12 @@ const PATHS: Record<Act, string> = {
   delete: "delete",
   let_in: "let-in",
   rename: "name",
+  make_administrator: "make-administrator",
+  no_longer_administrator: "no-longer-administrator",
 };
+
+/** What an act takes along: the new name, or the proof of who asks. */
+export type Change = { name: string | null } | { own_password: string };
 
 export const wait = (ms: number) =>
   new Promise((resolve) => setTimeout(resolve, ms));
@@ -263,7 +312,7 @@ export async function carryOut(
   { id }: Pick<Account, "id">,
   act: Act,
   actId: string,
-  change?: { name: string | null },
+  change?: Change,
 ): Promise<Outcome> {
   const look = (signal?: AbortSignal) =>
     readAccounts(actId, signal).catch(() => null);
@@ -274,7 +323,11 @@ export async function carryOut(
   const wanted = act === "delete" ? null : act === "turn_off" ? "off" : "on";
   // The Gateway cleans a name, so the list cannot be compared with it.
   const holds = (person?: Account | null) =>
-    act === "rename" ? !!person : (person?.state ?? null) === wanted;
+    act === "rename"
+      ? !!person
+      : act === "make_administrator" || act === "no_longer_administrator"
+        ? !!person && !!person.administrator === (act === "make_administrator")
+        : (person?.state ?? null) === wanted;
   const doneIn = (accounts: Accounts | null) => {
     if (!accounts?.act?.done) return null;
     return ended(
