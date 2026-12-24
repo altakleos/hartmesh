@@ -79,7 +79,7 @@ async def run_file_io[**P, T](func: Callable[P, T], /, *args: P.args, **kwargs: 
     return await loop.run_in_executor(_FILE_IO_EXECUTOR, ctx.run, _worker_call, call)
 
 
-async def await_drained[T](coro: Coroutine[Any, Any, T]) -> T:
+async def await_drained[T](coro: Coroutine[Any, Any, T], *, on_cancel: Callable[[], None] | None = None) -> T:
     """Await *coro* to completion even when the caller is cancelled meanwhile.
 
     A locked database transaction that awaits a filesystem offload must not
@@ -91,7 +91,8 @@ async def await_drained[T](coro: Coroutine[Any, Any, T]) -> T:
     about to delete). This shield+drain delivers the cancellation only after
     *coro* has fully finished, so the transaction resolves coherently first.
     The inner outcome is retrieved before re-raising (no "exception never
-    retrieved" noise).
+    retrieved" noise). ``on_cancel`` is called at the first cancellation, before
+    the drain, to tell *coro* that nobody waits for its result any more.
     """
     task = asyncio.ensure_future(coro)
     try:
@@ -99,6 +100,8 @@ async def await_drained[T](coro: Coroutine[Any, Any, T]) -> T:
     except asyncio.CancelledError:
         # Drain: the shielded inner task keeps running; absorb repeated
         # cancellation until it finishes, then let the cancellation through.
+        if on_cancel is not None:
+            on_cancel()
         while not task.done():
             try:
                 await asyncio.wait({task})
