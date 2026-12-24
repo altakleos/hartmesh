@@ -88,6 +88,7 @@ function ConsumeReturn({
       // The synth whose card began the sign-in, and still shows the service.
       let synth: string | undefined;
       let fromCard = false;
+      let returnedService = "";
       if (marker === "invalid") notice = refusal(copy, "state-invalid", false);
       else {
         pending.current ??= loadConnections(undefined, true);
@@ -128,7 +129,9 @@ function ConsumeReturn({
               service = returned.service_id;
             fromCard = typeof returned.switched_on === "boolean";
             if (fromCard) synth = returned.synth?.id;
-            if (fromCard && returned.outcome === "connected") {
+            returnedService = returned.service_id;
+            // Also where the account was there before: it was the synth's turn now.
+            if (fromCard && success) {
               const on = returned.switched_on && returned.synth;
               notice = fmt(
                 on
@@ -220,7 +223,7 @@ function ConsumeReturn({
             client,
             id,
             synth,
-            { text: notice, connected: success },
+            { service: returnedService, text: notice, connected: success },
             () => toast(notice),
           );
         else

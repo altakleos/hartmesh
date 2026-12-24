@@ -43,7 +43,10 @@ export interface NeededServiceList {
 
 /** What came of a sign-in that a synth's card began, until the card says it. */
 export interface CardReturn {
+  service: string;
+  /** For a place other than the card, and for what the card cannot read by itself. */
   text: string;
+  /** The account is there. How it stands with the synth, the card reads anew. */
   connected: boolean;
 }
 

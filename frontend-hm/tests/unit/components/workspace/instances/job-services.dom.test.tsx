@@ -56,6 +56,7 @@ import {
 import {
   cardReturnKey,
   tellCard,
+  type CardReturn,
   type NeededService,
 } from "@/core/agent-instances/needed-services";
 import type { SynthView } from "@/core/agent-instances/synths";
@@ -395,6 +396,11 @@ test("the card hears whether something is missing, and of nothing to show", asyn
   sent.mockClear();
   show("private", "en-US", []);
   expect(state()).toBe("none");
+  act(() => {
+    window.dispatchEvent(
+      Object.assign(new Event("pageshow"), { persisted: true }),
+    );
+  });
   expect(sent).not.toHaveBeenCalled();
 });
 
@@ -636,19 +642,158 @@ test("setting up opens the page of the services, and the row is read again after
   await screen.findByRole("button", { name: "Connect: Sample Mail" });
 });
 
+const line = (changes: Partial<CardReturn> = {}): CardReturn => ({
+  service: "sample-mail",
+  text: "Sample Mail was not connected.",
+  connected: false,
+  ...changes,
+});
+const status = () => screen.getByRole("status").textContent;
+
 test("the line on return is taken by the card once, and told elsewhere without one", async () => {
   const elsewhere = rs.fn();
   const view = show();
   await row();
-  const line = { text: "Sample Mail is connected.", connected: true };
-  act(() => tellCard(view.client, "kim", SYNTH_ID, line, elsewhere, 20));
-  expect((await screen.findByRole("status")).textContent).toBe(line.text);
+  act(() => tellCard(view.client, "kim", SYNTH_ID, line(), elsewhere, 60));
+  await waitFor(() => expect(status()).toBe("Sample Mail was not connected."));
   expect(
     view.client.getQueryData(cardReturnKey("kim", SYNTH_ID)),
   ).toBeUndefined();
-  await new Promise((resolve) => setTimeout(resolve, 40));
+  await new Promise((resolve) => setTimeout(resolve, 90));
   expect(elsewhere).not.toHaveBeenCalled();
-  tellCard(view.client, "kim", "b".repeat(32), line, elsewhere, 20);
+  tellCard(view.client, "kim", "b".repeat(32), line(), elsewhere, 20);
   await waitFor(() => expect(elsewhere).toHaveBeenCalledTimes(1));
-  expect(screen.getByRole("status").textContent).toBe(line.text);
+});
+
+test("a card without a row for the service leaves the line to others", async () => {
+  for (const here of [[], [service({ service_id: "other" })]]) {
+    rows = here;
+    const elsewhere = rs.fn();
+    const view = show();
+    await waitFor(() => expect(state()).toBe("none"));
+    act(() => tellCard(view.client, "kim", SYNTH_ID, line(), elsewhere, 60));
+    await waitFor(() => expect(elsewhere).toHaveBeenCalledTimes(1));
+    expect(status()).toBe("");
+    cleanSynth();
+  }
+});
+
+test("the line follows what the server says now, and goes once that changes", async () => {
+  const back = line({ connected: true, text: "not this one" });
+  const elsewhere = rs.fn();
+  // Read before the sign-in, switched on by it.
+  rows = [service({ state: "not-connected", account_label: null })];
+  write = async () => {
+    rows = [service({ state: "not-in-use" })];
+  };
+  const view = show();
+  await row();
+  rows = [service()];
+  act(() => tellCard(view.client, "kim", SYNTH_ID, back, elsewhere));
+  await waitFor(() =>
+    expect(status()).toBe(
+      "Sample Mail is connected as kim@example.test. Nova can use it from your next message on.",
+    ),
+  );
+  fireEvent.click(screen.getByRole("switch"));
+  await waitFor(() => expect(state()).toBe("missing"));
+  expect(status()).toBe("");
+  write = async () => {
+    rows = [service()];
+  };
+  fireEvent.click(screen.getByRole("switch"));
+  await waitFor(() => expect(state()).toBe("given"));
+  expect(status()).toBe("");
+  cleanSynth();
+
+  rows = [service({ state: "not-in-use", account_label: null })];
+  const other = show();
+  await row();
+  act(() => tellCard(other.client, "kim", SYNTH_ID, back, elsewhere));
+  await waitFor(() =>
+    expect(status()).toBe(
+      "Sample Mail is connected. It is not switched on for a synth.",
+    ),
+  );
+  cleanSynth();
+
+  rows = [service({ state: "unavailable", reason: "app-unavailable" })];
+  const third = show();
+  await row();
+  act(() => tellCard(third.client, "kim", SYNTH_ID, back, elsewhere));
+  await waitFor(() =>
+    expect(status()).toBe("Sample Mail is connected as kim@example.test."),
+  );
+});
+
+test("a refused, a cancelled and an interrupted sign-in read the row again", async () => {
+  const first = service({ state: "not-connected", account_label: null });
+  rows = [first];
+  write = async () => {
+    rows = [
+      service({
+        state: "unavailable",
+        reason: "sign-in-stopped",
+        account_label: null,
+      }),
+    ];
+    return answer(409, { reason: "sign-in-stopped" });
+  };
+  show();
+  const { window: open } = await question();
+  fireEvent.click(within(open).getByRole("button", { name: /^Continue/ }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(await said()).toBe(
+    "Signing in to Sample Mail isn't available right now. Ask an administrator. Without it, paste them.",
+  );
+  await waitFor(async () => expect(document.activeElement).toBe(await row()));
+  cleanSynth();
+
+  rows = [first];
+  show();
+  const again = await question();
+  rows = [service({ state: "not-in-use" })];
+  fireEvent.click(within(again.window).getByRole("button", { name: "Cancel" }));
+  await screen.findByRole("switch");
+  cleanSynth();
+
+  // Back in the browser, with the page as it was left.
+  rows = [first];
+  show();
+  await row();
+  rows = [service({ state: "not-in-use" })];
+  act(() => {
+    window.dispatchEvent(
+      Object.assign(new Event("pageshow"), { persisted: true }),
+    );
+  });
+  await screen.findByRole("switch");
+  cleanSynth();
+
+  rows = [service({ state: "needs-reconnect" })];
+  write = async () => {
+    rows = [service()];
+    return answer(409, { reason: "sign-in-stopped" });
+  };
+  show();
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Reconnect: Sample Mail" }),
+  );
+  await waitFor(() => expect(state()).toBe("given"));
+});
+
+test("a service connected in another tab closes the question, with the focus on its switch", async () => {
+  rows = [service({ state: "not-connected", account_label: null })];
+  const { client } = show();
+  await question();
+  rows = [service({ state: "not-in-use" })];
+  await act(() => client.invalidateQueries());
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  await waitFor(() =>
+    expect(document.activeElement).toBe(screen.getByRole("switch")),
+  );
+  rows = [service({ state: "not-connected", account_label: null })];
+  await act(() => client.invalidateQueries());
+  await screen.findByRole("button", { name: "Connect: Sample Mail" });
+  expect(screen.queryByRole("dialog")).toBeNull();
 });

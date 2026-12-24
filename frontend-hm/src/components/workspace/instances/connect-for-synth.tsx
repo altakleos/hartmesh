@@ -27,11 +27,14 @@ export function ConnectForSynth({
   synth,
   row,
   returnFocus,
+  onTried,
   onClose,
 }: {
   synth: Pick<SynthView, "id" | "name" | "sharing">;
   row: NeededService;
   returnFocus: RefObject<HTMLElement | null>;
+  /** The sign-in was refused, or the page is about to be left for it. */
+  onTried: () => void;
   onClose: () => void;
 }) {
   const words = useJobServicesCopy();
@@ -67,7 +70,7 @@ export function ConnectForSynth({
             row.choices ? choice : undefined,
             synth.id,
           ),
-        )
+        ).then(onTried)
       }
     >
       <p>

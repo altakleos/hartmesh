@@ -1,7 +1,7 @@
 "use client";
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { StatusBlock } from "@/components/ui/status-block";
@@ -35,6 +35,7 @@ import {
 import { choiceName, entryText } from "@/core/connections/presentation";
 import type { Localized } from "@/core/connections/types";
 import type { Translations } from "@/core/i18n/locales/types";
+import { cn } from "@/lib/utils";
 
 import {
   openChatApp,
@@ -59,6 +60,10 @@ export interface ServiceNeed {
 /** What the services of a job come to: none to show, or whether all are given. */
 export type ServicesState = "none" | "looking" | "missing" | "given";
 
+/** What the line on return speaks of. It goes once this changes. */
+const standing = (row: NeededService) =>
+  JSON.stringify([row.state, row.account_label]);
+
 /** Reads the services once for the card, which needs to know whether one is missing. */
 export function useServiceNeeds(synth: Synth, needs: readonly ServiceNeed[]) {
   const { user } = useAuth();
@@ -75,32 +80,64 @@ export function useServiceNeeds(synth: Synth, needs: readonly ServiceNeed[]) {
     wasOpen.current = open;
   }, [open, refetch, ids.length]);
 
-  const lineKey = cardReturnKey(user?.id, synth.id);
-  const { data: arrived } = useQuery<CardReturn | null>({
-    queryKey: lineKey,
-    queryFn: () => null,
-    enabled: false,
-  });
-  const [line, setLine] = useState<CardReturn | null>(null);
+  // Back in the browser from the service's page, with this one as it was left.
   useEffect(() => {
-    if (!arrived || !ids.length) return;
-    setLine(arrived);
-    client.removeQueries({
-      queryKey: cardReturnKey(user?.id, synth.id),
-      exact: true,
-    });
-  }, [arrived, client, user?.id, synth.id, ids.length]);
+    const shown = (event: PageTransitionEvent) => {
+      if (event.persisted && ids.length) void refetch();
+    };
+    window.addEventListener("pageshow", shown);
+    return () => window.removeEventListener("pageshow", shown);
+  }, [refetch, ids.length]);
 
   const rows = (data?.services ?? []).flatMap((row) => {
     const need = needs.find(({ service }) => service === row.service_id);
     return need ? [{ row, need }] : [];
   });
+
+  const { data: arrived } = useQuery<CardReturn | null>({
+    queryKey: cardReturnKey(user?.id, synth.id),
+    queryFn: () => null,
+    enabled: false,
+  });
+  const [line, setLine] = useState<{ from: CardReturn; at: string } | null>(
+    null,
+  );
+  useEffect(() => {
+    if (!arrived || !ids.length) return;
+    let active = true;
+    // What is said on the card is what holds now, so the services are read first.
+    void refetch({ cancelRefetch: false }).then(({ data: now }) => {
+      const row = now?.services.find(
+        ({ service_id }) => service_id === arrived.service,
+      );
+      const key = cardReturnKey(user?.id, synth.id);
+      if (!active || !row || client.getQueryData(key) !== arrived) return;
+      client.removeQueries({ queryKey: key, exact: true });
+      setLine({ from: arrived, at: standing(row) });
+    });
+    return () => {
+      active = false;
+    };
+  }, [arrived, client, refetch, user?.id, synth.id, ids.length]);
+  const told = rows.find(({ row }) => row.service_id === line?.from.service);
+  const holds = !!line && !!told && standing(told.row) === line.at;
+  useEffect(() => {
+    if (line && !holds) setLine(null);
+  }, [line, holds]);
+
   let state: ServicesState = "given";
   if (!ids.length || (data && !rows.length)) state = "none";
   else if (isPending) state = "looking";
   else if (!data || rows.some(({ row }) => row.state !== "in-use"))
     state = "missing";
-  return { synth, state, rows, line, listKey: key, retry: refetch };
+  return {
+    synth,
+    state,
+    rows,
+    returned: holds ? { from: line.from, row: told.row } : null,
+    listKey: key,
+    retry: refetch,
+  };
 }
 type ServiceNeeds = ReturnType<typeof useServiceNeeds>;
 
@@ -138,14 +175,31 @@ export function ServiceRows({ services }: { services: ServiceNeeds }) {
 
 /** What came of the sign-in the person has just returned from. */
 export function ServiceReturn({ services }: { services: ServiceNeeds }) {
-  const { line } = services;
+  const { returned, synth } = services;
+  const words = useJobServicesCopy().back;
+  const { copy, fmt } = useConnectionCopy(returned?.row.name);
+  let text = "";
+  if (returned) {
+    const { from, row } = returned;
+    const has = !!row.account_label;
+    const sentence = !from.connected
+      ? null
+      : row.state === "in-use"
+        ? words[has ? "on" : "onNameless"]
+        : row.state === "not-in-use"
+          ? words[has ? "notOn" : "notOnNameless"]
+          : copy.return[has ? "connectedAs" : "connected"];
+    text = sentence
+      ? fmt(sentence, { name: synth.name, account: row.account_label ?? "" })
+      : from.text;
+  }
   return (
     <div role="status">
-      {line && (
+      {returned && (
         <StatusBlock
-          kind={line.connected ? "kept" : "incomplete"}
+          kind={returned.from.connected ? "kept" : "incomplete"}
           className="mb-2 p-3"
-          title={<span className="font-normal">{line.text}</span>}
+          title={<span className="font-normal">{text}</span>}
         />
       )}
     </div>
@@ -218,11 +272,34 @@ function ServiceRow({
   const [asking, setAsking] = useState<"connect" | "choice" | null>(null);
   const opener = useRef<HTMLElement | null>(null);
   const item = useRef<HTMLLIElement>(null);
+  /** Where the focus goes: what was pressed, or what the row has in its place by then. */
+  const [returnFocus] = useState(() => ({
+    get current() {
+      if (opener.current?.isConnected) return opener.current;
+      return (
+        item.current?.querySelector<HTMLElement>("[role=switch], button") ??
+        item.current
+      );
+    },
+  }));
+  const focused = useRef<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    // A change of the state took the control away that had the focus.
+    if (
+      focused.current?.isConnected === false &&
+      document.activeElement === document.body
+    )
+      returnFocus.current?.focus({ preventScroll: true });
+  }, [row.state, returnFocus]);
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
   const live = useRef<AbortController | null>(null);
   useEffect(() => () => live.current?.abort(), []);
 
+  const { state } = row;
+  const connectable = state === "not-connected" || state === "switched-off";
+  const reread = () =>
+    void client.invalidateQueries({ queryKey: listKey, exact: true });
   const read = () =>
     readAgain(client, listKey, (list: NeededServiceList) =>
       list.services.find(({ service_id }) => service_id === row.service_id),
@@ -259,6 +336,10 @@ function ServiceRow({
     opener.current = button;
     setAsking(what);
   };
+  // What was asked no longer fits, and does not come back with the state.
+  useEffect(() => {
+    if (asking === "connect" && !connectable) setAsking(null);
+  }, [asking, connectable]);
   const args = {
     name: synth.name,
     account: row.account_label ?? "",
@@ -266,7 +347,6 @@ function ServiceRow({
   const has = !!row.account_label;
   const gives = entryText(need.with, language) ?? words.mentioned;
   const without = entryText(need.without, language) ?? words.withoutIt;
-  const { state } = row;
   const on = state === "in-use";
   const switchable = on || state === "not-in-use";
   const chosen =
@@ -303,7 +383,17 @@ function ServiceRow({
   const problem = error ?? reconnect.error;
 
   return (
-    <li ref={item} className={ROW}>
+    <li
+      ref={item}
+      tabIndex={-1}
+      className={cn(ROW, "outline-none")}
+      onFocus={(event) => {
+        focused.current = event.target;
+      }}
+      onBlur={() => {
+        focused.current = null;
+      }}
+    >
       <span className="self-start">
         <ServiceTile name={row.name} picture={row.picture} glyph={row.glyph} />
       </span>
@@ -356,7 +446,7 @@ function ServiceRow({
           onCheckedChange={(value) => void change(value)}
         />
       )}
-      {(state === "not-connected" || state === "switched-off") && (
+      {connectable && (
         <Button
           type="button"
           variant="outline"
@@ -375,9 +465,11 @@ function ServiceRow({
           {...labelled(copy.reconnect)}
           busy={reconnect.busy}
           onPress={() =>
-            void reconnect.run((signal) =>
-              signIn(row.service_id, "personal", false, signal),
-            )
+            void reconnect
+              .run((signal) =>
+                signIn(row.service_id, "personal", false, signal),
+              )
+              .then(reread)
           }
         >
           {copy.reconnect}
@@ -397,12 +489,16 @@ function ServiceRow({
           {words.setUp}
         </Button>
       )}
-      {asking === "connect" && (
+      {asking === "connect" && connectable && (
         <ConnectForSynth
           synth={synth}
           row={row}
-          returnFocus={opener}
-          onClose={() => setAsking(null)}
+          returnFocus={returnFocus}
+          onTried={reread}
+          onClose={() => {
+            setAsking(null);
+            reread();
+          }}
         />
       )}
       {asking === "choice" && row.choices && (
@@ -421,15 +517,8 @@ function ServiceRow({
             choosePersonalGrant(synth.id, row.service_id, choice, signal)
           }
           refused={(failure) => refused(row.name, failure)}
-          returnFocus={opener}
-          onClose={() => {
-            // Without its switch the link is gone, and the switch is what is left.
-            if (!opener.current?.isConnected)
-              opener.current =
-                item.current?.querySelector<HTMLElement>("[role=switch]") ??
-                null;
-            setAsking(null);
-          }}
+          returnFocus={returnFocus}
+          onClose={() => setAsking(null)}
         />
       )}
     </li>

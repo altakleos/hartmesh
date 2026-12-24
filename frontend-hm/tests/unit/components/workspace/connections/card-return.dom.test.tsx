@@ -122,6 +122,33 @@ test("an account without a name leaves it out", async () => {
   ).toBe("Sample Mail is connected. It is not switched on for a synth.");
 });
 
+test("an account that was there already is told of the synth, not of everything else", async () => {
+  expect(
+    await comeBack({
+      synth: NOVA,
+      switched_on: false,
+      outcome: "reconnected",
+    }),
+  ).toMatchObject({
+    service: "sample-mail",
+    connected: true,
+    text: "Sample Mail is connected as kim@example.test. It is not switched on for a synth.",
+  });
+  cleanup();
+  mock.tell.mockReset();
+  expect(
+    (
+      await comeBack({
+        synth: NOVA,
+        switched_on: true,
+        outcome: "reconnected",
+      })
+    ).text,
+  ).toBe(
+    "Sample Mail is connected as kim@example.test. Nova can use it from your next message on.",
+  );
+});
+
 test("a synth that is out of reach by now has nothing switched on", async () => {
   expect(await comeBack({ synth: null, switched_on: false })).toEqual({
     toast:
