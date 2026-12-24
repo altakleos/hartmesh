@@ -40,14 +40,17 @@ export function TaskWhen({
   onSchedule: (schedule: ScheduleValue) => void;
   onPreviewPending: (pending: boolean) => void;
   onDirty: () => void;
-  startChat: () => void;
+  /** Absent for a task that exists. It keeps its times and cannot become one for now. */
+  startChat?: () => void;
 }) {
   const { t, locale } = useI18n();
   const copy = taskFormTranslations(locale);
   const owner = usePersonName(
     doer && !isOwner(doer) ? (doer.owner_id ?? "") : "",
   );
-  const choices = whenChoices(doer);
+  const choices = whenChoices(doer).filter(
+    (choice) => !!startChat || choice !== "now",
+  );
   const result = (once: boolean) =>
     doer
       ? !once
@@ -132,7 +135,7 @@ export function TaskWhen({
         />
       </div>
       {refusal}
-      {!doer && (
+      {!doer && startChat && (
         <p className="text-muted-foreground text-sm wrap-anywhere">
           {copy.chatBefore(t.pages.appName)}
           <Button

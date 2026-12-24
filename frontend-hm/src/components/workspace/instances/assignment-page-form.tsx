@@ -39,7 +39,7 @@ function localDate(value?: string | null) {
 }
 
 type DraftText = { objective: string; criteria: string };
-function restoredText(key: string | undefined) {
+export function restoredText(key: string | undefined) {
   if (!key) return;
   try {
     const saved = JSON.parse(

@@ -16,6 +16,15 @@ const taskFormEnglish = {
   gone: (name: string) => `${name} is not available to you any more.`,
   fileGone: (file: string) =>
     `${file} is not there any more. Remove it, or add another file.`,
+  filesNow:
+    "Files from a conversation can only go with a task that starts now. Remove them, or choose Now.",
+  filesHidden:
+    "This task also uses files you cannot open. Remove those, too, or leave the list as it was.",
+  fixed: "This can't be changed. To give it to someone else, use Make a copy.",
+  changed:
+    "This task changed while you were reading it. Save again to keep your changes.",
+  noDue: "Remove the due date",
+  deadline: (day: string) => `Deadline: ${day}.`,
   seenByYou:
     "Only you see this task and its results. It cannot ask you anything.",
   seenPrivate: "Only you see this task and its results. Questions come to you.",
@@ -69,6 +78,14 @@ const taskFormChinese: TaskFormTexts = {
   noOwner: (name) => `${name}（没有所有者）`,
   gone: (name) => `你已无法再使用 ${name}。`,
   fileGone: (file) => `找不到 ${file}。请移除它，或添加其他文件。`,
+  filesNow:
+    "对话中的文件只能随立即开始的任务一起提供。请移除它们，或选择“现在”。",
+  filesHidden:
+    "此任务还使用了你无法打开的文件。请一并移除它们，或保持原来的列表。",
+  fixed: "此项无法更改。要交给别人，请使用“创建副本”。",
+  changed: "此任务在你阅读期间已更改。再次保存即可保留你的更改。",
+  noDue: "移除截止时间",
+  deadline: (day) => `截止时间：${day}。`,
   seenByYou: "只有你能看到此任务及其结果。它无法向你提问。",
   seenPrivate: "只有你能看到此任务及其结果。它会向你提问。",
   seenShared: (name) =>

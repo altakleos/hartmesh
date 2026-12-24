@@ -44,9 +44,9 @@ import {
 } from "@/components/workspace/scheduled-task-list";
 import { useScheduledTaskListHeading } from "@/components/workspace/scheduled-task-notices";
 import { Refusal } from "@/components/workspace/scheduled-task-refusal";
+import { EditSynthTask } from "@/components/workspace/tasks/edit-synth-task";
 import { TaskForm } from "@/components/workspace/tasks/task-form";
 import { WorkspaceContainer } from "@/components/workspace/workspace-container";
-import { synthURL } from "@/core/agent-instances/addresses";
 import { GatewayApiError } from "@/core/api/errors";
 import { useAuth } from "@/core/auth/AuthProvider";
 import { useBranding, useDocumentTitle, useFeatures } from "@/core/features";
@@ -75,6 +75,8 @@ import type {
   SchedulerState,
 } from "@/core/scheduled-tasks/types";
 import type { Given } from "@/core/synth-tasks/api";
+import { copyOf } from "@/core/synth-tasks/form";
+import { addressOf } from "@/core/synth-tasks/given";
 import { useThreadMetadata } from "@/core/threads/hooks";
 import { titleOfThread } from "@/core/threads/utils";
 import { cn } from "@/lib/utils";
@@ -445,16 +447,7 @@ export default function ScheduledTasksPage() {
 
   function given(made: Given) {
     if (made.kind === "own") saved(made.task);
-    else
-      router.replace(
-        synthURL(
-          made.kind === "start" ? made.work.instance_id : made.task.instance_id,
-          {
-            tab: "work",
-            work: made.kind === "start" ? made.work.id : undefined,
-          },
-        ),
-      );
+    else router.replace(addressOf(made));
   }
 
   function afterMenuClose(next: () => void) {
@@ -826,21 +819,45 @@ export default function ScheduledTasksPage() {
               !task &&
               (query.isPending ? (
                 <p role="status">{t.common.loading}</p>
+              ) : synthTasks && taskId ? (
+                <EditSynthTask
+                  id={taskId}
+                  missing={missingTask}
+                  cancel={back}
+                  backRef={formBack}
+                  onGiven={back}
+                />
               ) : (
                 missingTask
               ))}
-            {newForm && !formSource && synthTasks ? (
+            {synthTasks && (newForm || task) ? (
               <TaskForm
+                key={newForm ? (formSource?.id ?? "new") : taskId}
                 scheduled
-                start={{
-                  who: null,
-                  when: "repeats",
-                  conversation: conversation ?? undefined,
-                }}
-                conversationTitle={filterTitle}
+                {...(newForm || !task
+                  ? {
+                      start: formSource
+                        ? copyOf({ kind: "own", task: formSource })
+                        : {
+                            who: null,
+                            when: "repeats",
+                            conversation: conversation ?? undefined,
+                          },
+                    }
+                  : { editing: { kind: "own", task } })}
+                suspended={suspended}
+                conversationTitle={
+                  target?.thread_id ? conversationTitle : filterTitle
+                }
                 cancel={back}
                 backRef={formBack}
                 onGiven={given}
+                showAll={() => move({}, true)}
+                showCurrent={() => {
+                  setReviewing(taskId ?? undefined);
+                  void query.refetch();
+                  move({ task: taskId, conversation });
+                }}
               />
             ) : (
               (newForm || task) && (

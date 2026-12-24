@@ -20,6 +20,8 @@ const ABOUT_WHO = new Set([
   "ownerless",
   "synth-paused",
 ]);
+/** A change that was made from an older state of the task. */
+export const CHANGED = new Set(["task-changed", "work-changed"]);
 const ABOUT_CONVERSATION = new Set([
   "reuse_thread_requires_thread",
   "thread_not_found",
@@ -85,6 +87,7 @@ export function whyRefused(
     };
   if (reason === "source-missing" && typeof extra.file === "string")
     return { at: "files", text: copy.fileGone(extra.file) };
+  if (CHANGED.has(reason)) return { at: "save", text: copy.changed };
   const text =
     reason === "unavailable" ? null : synthRefusal(t, reason, reader);
   return {

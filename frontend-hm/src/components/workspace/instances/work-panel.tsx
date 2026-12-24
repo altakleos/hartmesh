@@ -13,13 +13,18 @@ import {
   usePersonName,
   usePersonNames,
 } from "@/components/workspace/person-name";
+import { TaskForm } from "@/components/workspace/tasks/task-form";
 import {
   synthURL,
   type AssignmentView,
 } from "@/core/agent-instances/addresses";
 import * as api from "@/core/agent-instances/api";
 import { assignmentTime, dayText } from "@/core/agent-instances/dates";
-import { readRefusal, type Refusal } from "@/core/agent-instances/errors";
+import {
+  readRefusal,
+  takeRefusal,
+  type Refusal,
+} from "@/core/agent-instances/errors";
 import type { AgentBlock } from "@/core/agent-instances/presentation";
 import {
   synthRefusal,
@@ -32,11 +37,14 @@ import { markRead, type InputRequest } from "@/core/attention/api";
 import { readAccessible } from "@/core/attention/read";
 import { useAuth } from "@/core/auth/AuthProvider";
 import { useBranding } from "@/core/features";
+import { useSynthTasks } from "@/core/features/hooks";
 import { useFileActionLifetime } from "@/core/file-areas/file-action-lifetime";
 import { useI18n } from "@/core/i18n/hooks";
 import { assignmentPagesTranslations } from "@/core/i18n/locales/assignment-pages";
 import { assignmentResponses } from "@/core/i18n/locales/assignment-responses";
 import { useSpaceActionSignal } from "@/core/spaces/lifetime";
+import type { Given } from "@/core/synth-tasks/api";
+import { addressOf } from "@/core/synth-tasks/given";
 import { useTaskOf } from "@/core/synth-tasks/hooks";
 import { pathOfThread } from "@/core/threads/utils";
 import { useIsMobile } from "@/hooks/use-mobile";
@@ -148,6 +156,8 @@ function WorkControls({
   const collaborate = inspect && canWrite;
 
   const narrow = useIsMobile(1024);
+  const taskForm = useSynthTasks();
+  const formBack = useRef<((action?: () => void) => void) | null>(null);
   const container = useRef<HTMLElement>(null);
   const detailPane = useRef<HTMLDivElement>(null);
   const listPosition = useRef<{ id?: string; top: number } | null>(null);
@@ -386,6 +396,12 @@ function WorkControls({
     )
       setActivationFailure(null);
   }, [activationFailure, detail.data]);
+  // It was given with "Now" a moment ago, and could not be started.
+  useEffect(() => {
+    const refusal = selected ? takeRefusal(selected) : null;
+    if (selected && refusal)
+      setActivationFailure({ work: selected, refusal, action: copy.activate });
+  }, [selected, copy.activate]);
   async function execute(intent: Pending) {
     const combined = intent.kind === "activate" && intent.combined;
     if (busyRef.current || !account.active) return;
@@ -526,6 +542,23 @@ function WorkControls({
       if (!signal.aborted && account.active) setBusy(false);
     }
   }
+  function given(made: Given) {
+    void client.invalidateQueries({ queryKey: ["attention"] });
+    if (!("work" in made) || made.work.instance_id !== instance.id) {
+      router.replace(addressOf(made));
+      return;
+    }
+    const { id } = made.work;
+    client.setQueryData([...key, "record", id], made.work);
+    if (made.kind === "work") setSaved({ id, message: pages.changesSaved });
+    if (
+      made.kind === "work" &&
+      window.history.state?.assignmentParent === detailHref
+    )
+      window.history.back();
+    else select(id, true);
+    setSuggested(undefined);
+  }
   const disabled = busy || pending !== null;
   const capacity = records.isError ? undefined : records.data?.capacity;
   let creationRefusal: string | null = null;
@@ -640,7 +673,29 @@ function WorkControls({
               {detailTitle}
             </DetailHeading>
           )}
-          {form ? (
+          {form && taskForm ? (
+            <TaskForm
+              key={editingRecord?.id ?? formVersion}
+              {...(editingRecord
+                ? { editing: { kind: "work", record: editingRecord } }
+                : {
+                    start: {
+                      who: instance.id,
+                      when: "now",
+                      words: suggested?.statement ?? "",
+                    },
+                  })}
+              synth={instance}
+              draftKey={editingRecord ? undefined : createKey}
+              cancel={() =>
+                leaveForm(
+                  editingRecord ? detailHref : (newFormParent ?? listHref),
+                )
+              }
+              backRef={formBack}
+              onGiven={given}
+            />
+          ) : form ? (
             <div className="space-y-4">
               <h1
                 data-assignment-heading

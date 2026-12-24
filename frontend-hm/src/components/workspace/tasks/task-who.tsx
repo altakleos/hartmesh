@@ -22,6 +22,7 @@ export function TaskWho({
   doer,
   synths,
   reviewed,
+  fixed,
   error,
   choose,
 }: {
@@ -30,6 +31,8 @@ export function TaskWho({
   synths: SynthView[];
   /** Undefined until the synth's brief was read. */
   reviewed: boolean | undefined;
+  /** The task exists, and who does it stays. */
+  fixed: boolean;
   error?: string;
   choose: (who: string | null) => void;
 }) {
@@ -55,7 +58,23 @@ export function TaskWho({
   };
   return (
     <div className="grid min-w-0 gap-1.5">
-      {listed.length > 0 && (
+      {listed.length > 0 && fixed && (
+        <div
+          tabIndex={-1}
+          data-invalid={!!error || undefined}
+          className="grid gap-1.5 wrap-anywhere outline-none"
+        >
+          <h2 className="font-semibold">{copy.who}</h2>
+          <p>
+            {doer
+              ? `${doer.name} · ${t.synths.sharing[doer.sharing]}`
+              : t.pages.appName}
+          </p>
+          <FieldError id={`${id}-error`}>{error}</FieldError>
+          <p className="text-muted-foreground text-sm">{copy.fixed}</p>
+        </div>
+      )}
+      {listed.length > 0 && !fixed && (
         <>
           <label className="font-semibold" htmlFor={`${id}-who`}>
             {copy.who}

@@ -24,82 +24,22 @@ rs.mock("@/components/workspace/person-name", () => ({
 }));
 
 import { TaskForm } from "@/components/workspace/tasks/task-form";
-import type { SynthView } from "@/core/agent-instances/synths";
 import type { TaskDraft } from "@/core/synth-tasks/form";
 
-import { synthView } from "../../../../fixtures/synth";
 import { cleanSynth, renderSynth } from "../../../helpers/render-synth";
+import {
+  json,
+  nova,
+  NOVA,
+  rigel,
+  RIGEL,
+  serve,
+  server,
+  vega,
+  VEGA,
+} from "../../../helpers/task-server";
 
-const NOVA = "a".repeat(32);
-const VEGA = "b".repeat(32);
-const RIGEL = "c".repeat(32);
-const nova = synthView({ id: NOVA, name: "Nova", owner_id: "toni" });
-const vega = synthView({
-  id: VEGA,
-  name: "Vega",
-  owner_id: "casey",
-  access: "shared",
-});
-const rigel = synthView({
-  id: RIGEL,
-  name: "Rigel",
-  owner_id: "toni",
-  sharing: "private",
-});
-
-type Answer = Response | Error | Promise<Response>;
-const json = (body: unknown, status = 200) =>
-  new Response(JSON.stringify(body), { status });
-const server = {
-  synths: [] as SynthView[],
-  connections: {} as Record<string, unknown[]>,
-  policy: undefined as unknown,
-  answers: [] as Answer[],
-  sent: [] as { path: string; body: Record<string, unknown> }[],
-};
-
-beforeEach(() => {
-  Object.assign(server, {
-    synths: [nova, vega, rigel],
-    connections: {},
-    policy: { review_required: true },
-    answers: [],
-    sent: [],
-  });
-  nav.fetch.mockImplementation(async (url: string, init?: RequestInit) => {
-    const { pathname } = new URL(url, "http://web.example.com");
-    if (init?.method === "POST") {
-      server.sent.push({
-        path: pathname,
-        body: JSON.parse(init.body as string) as Record<string, unknown>,
-      });
-      const answer = server.answers.shift();
-      if (answer instanceof Error) throw answer;
-      return answer ?? json({ id: "task-1", instance_id: NOVA }, 201);
-    }
-    if (pathname === "/api/features")
-      return json({
-        agents_api: { enabled: true },
-        agent_instances: {
-          enabled: true,
-          execution: "ready",
-          reason: null,
-          synths: { allowed: 8, in_use: 0, per_user: 3, mine: 0 },
-        },
-        synth_tasks: true,
-      });
-    if (pathname === "/api/agent-instances")
-      return json({ instances: server.synths });
-    const [, id, part] =
-      /^\/api\/agent-instances\/(\w+)\/(\w+)$/.exec(pathname) ?? [];
-    if (part === "connections")
-      return json({ connections: server.connections[id!] ?? [] });
-    if (part === "definition")
-      return json({ settings: { work_policy: server.policy } });
-    throw new Error(`Unexpected ${pathname}`);
-  });
-  sessionStorage.clear();
-});
+beforeEach(() => serve(nav.fetch));
 afterEach(() => {
   cleanSynth();
   rs.clearAllMocks();
@@ -410,6 +350,34 @@ test("a lost answer is asked for again with the same request", async () => {
   await waitFor(() => expect(given).toHaveBeenCalledTimes(1));
   expect(server.sent[1]).toEqual(server.sent[0]);
   expect(server.sent[2]).toEqual(server.sent[0]);
+});
+
+test("a refusal after a lost answer does not make the same task twice", async () => {
+  server.answers = [
+    new TypeError("offline"),
+    json({ detail: "No", reason: "not-owner" }, 403),
+    json({ detail: "No", reason: "not-owner" }, 403),
+  ];
+  const { given } = await open({ who: NOVA, when: "repeats" });
+  type(words(), "Count the shelves.");
+  press("Schedule");
+  await screen.findByRole("alert");
+  press("Try again");
+  await waitFor(() => expect(server.sent).toHaveLength(2));
+  await screen.findByRole("button", { name: "Schedule" });
+  // Something else is another task. The first one keeps its mark.
+  type(words(), "Count the boxes.");
+  press("Schedule");
+  await waitFor(() => expect(server.sent).toHaveLength(3));
+  await waitFor(() =>
+    expect(words().closest("fieldset")).toHaveProperty("disabled", false),
+  );
+  type(words(), "Count the shelves.");
+  press("Schedule");
+  await waitFor(() => expect(given).toHaveBeenCalledTimes(1));
+  expect(server.sent[1]).toEqual(server.sent[0]);
+  expect(server.sent[3]).toEqual(server.sent[0]);
+  expect(server.sent[2]!.body.operation_id).not.toBe(once().body.operation_id);
 });
 
 test("a synth paused meanwhile is named where it was chosen", async () => {

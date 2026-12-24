@@ -7,6 +7,8 @@ import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { AssignmentFilePicker } from "@/components/workspace/instances/assignment-file-picker";
 import { TaskPicker } from "@/components/workspace/scheduled-task-picker";
+import type { WorkPriority } from "@/core/agent-instances/api";
+import { dateTimeText } from "@/core/agent-instances/dates";
 import type { SynthView } from "@/core/agent-instances/synths";
 import type { WorkPolicy } from "@/core/agents/types";
 import { useI18n } from "@/core/i18n/hooks";
@@ -29,6 +31,7 @@ export function TaskDetailsFields({
   conversationMissing,
   conversationTitle,
   conversationRefusal,
+  priority,
   change,
 }: {
   draft: TaskDraft;
@@ -39,9 +42,11 @@ export function TaskDetailsFields({
   conversationMissing: boolean;
   conversationTitle?: string | null;
   conversationRefusal?: ReactNode;
+  /** Work that exists can have one. Nothing is ordered by it, so it is only told. */
+  priority?: WorkPriority;
   change: (part: Partial<TaskDraft>) => void;
 }) {
-  const { locale } = useI18n();
+  const { t, locale } = useI18n();
   const pages = assignmentPagesTranslations(locale);
   const copy = taskFormTranslations(locale);
   const id = useId();
@@ -89,6 +94,18 @@ export function TaskDetailsFields({
           change={change}
         />
       )}
+      {draft.due && (
+        <Removable label={copy.noDue} remove={() => change({ due: null })}>
+          {pages.dueBy(dateTimeText(draft.due, locale))}
+        </Removable>
+      )}
+      {priority && priority !== "normal" && (
+        <p>
+          {t.agentWork.priority}
+          {": "}
+          {t.agentWork[priority]}
+        </p>
+      )}
     </>
   );
 }
@@ -111,7 +128,29 @@ function SynthDetails({
   const { t, locale } = useI18n();
   const pages = assignmentPagesTranslations(locale);
   const id = useId();
-  const files = beside.files ?? [];
+  const { files = [], copied } = beside;
+  const nameOf = (path: string) => path.split("/").at(-1) ?? "";
+  const entries = [
+    ...(copied?.paths ?? []).map((path) => ({
+      key: `conversation:${path}`,
+      name: nameOf(path),
+      remove: () => {
+        const paths = copied!.paths.filter((other) => other !== path);
+        change({ copied: paths.length ? { ...copied!, paths } : undefined });
+      },
+    })),
+    ...files.map((file, index) => ({
+      key:
+        file.kind === "space_file"
+          ? `${file.space_id}:${file.path}`
+          : `unavailable:${index}`,
+      name:
+        file.kind === "space_file"
+          ? nameOf(file.path)
+          : t.agentWork.unavailableSource,
+      remove: () => change({ files: files.filter((other) => other !== file) }),
+    })),
+  ];
   return (
     <>
       <section
@@ -124,39 +163,25 @@ function SynthDetails({
         <h3 id={`${id}-files`} className="font-semibold">
           {pages.files}
         </h3>
-        {files.length > 0 && (
+        {entries.length > 0 && (
           <ul className="grid gap-2">
-            {files.map((file) => {
-              const name = file.path.split("/").at(-1) ?? "";
-              return (
-                <li
-                  key={`${file.space_id}:${file.path}`}
-                  data-theme-part="card"
-                  className="border-border bg-card flex items-center justify-between gap-2 rounded-lg border py-1 pr-1 pl-3"
-                >
-                  <span className="min-w-0 wrap-anywhere">{name}</span>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon"
-                    className="control-target shrink-0"
-                    aria-label={pages.removeFile(name)}
-                    onClick={() =>
-                      change({ files: files.filter((item) => item !== file) })
-                    }
-                  >
-                    <XIcon aria-hidden />
-                  </Button>
-                </li>
-              );
-            })}
+            {entries.map(({ key, name, remove }) => (
+              <Removable
+                key={key}
+                as="li"
+                label={pages.removeFile(name)}
+                remove={remove}
+              >
+                {name}
+              </Removable>
+            ))}
           </ul>
         )}
         <FieldError id={`${id}-files-error`}>{filesError}</FieldError>
         <div>
           <AssignmentFilePicker
             instance={synth}
-            selected={files}
+            selected={files.filter((file) => file.kind === "space_file")}
             add={(file) => change({ files: [...files, file] })}
           />
         </div>
@@ -194,6 +219,38 @@ function SynthDetails({
         </label>
       )}
     </>
+  );
+}
+
+/** Something the task has, with a button that takes it away. */
+function Removable({
+  as: Tag = "div",
+  label,
+  remove,
+  children,
+}: {
+  as?: "li" | "div";
+  label: string;
+  remove: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <Tag
+      data-theme-part="card"
+      className="border-border bg-card flex items-center justify-between gap-2 rounded-lg border py-1 pr-1 pl-3"
+    >
+      <span className="min-w-0 wrap-anywhere">{children}</span>
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon"
+        className="control-target shrink-0"
+        aria-label={label}
+        onClick={remove}
+      >
+        <XIcon aria-hidden />
+      </Button>
+    </Tag>
   );
 }
 

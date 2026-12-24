@@ -1,7 +1,11 @@
 "use client";
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ChevronDownIcon, ChevronRightIcon } from "lucide-react";
+import {
+  ChevronDownIcon,
+  ChevronRightIcon,
+  TriangleAlertIcon,
+} from "lucide-react";
 import { useRouter } from "next/navigation";
 import {
   useCallback,
@@ -24,11 +28,20 @@ import {
   closeWorkspaceDialogThen,
   useDialogOpen,
 } from "@/components/ui/dialog-history";
+import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
+import {
+  restoredText,
+  storeAssignmentText,
+} from "@/components/workspace/instances/assignment-page-form";
 import { useRefusalReader } from "@/components/workspace/instances/refusal-reader";
 import { Refusal } from "@/components/workspace/scheduled-task-refusal";
 import { useWorkspaceNavigationGuard } from "@/components/workspace/workspace-navigation";
-import { operationID, type InstanceApiError } from "@/core/agent-instances/api";
+import {
+  getWork,
+  operationID,
+  type InstanceApiError,
+} from "@/core/agent-instances/api";
 import { hasCeiling } from "@/core/agent-instances/presentation";
 import { pausedRefusal } from "@/core/agent-instances/refusals";
 import {
@@ -40,21 +53,27 @@ import { useAuth } from "@/core/auth/AuthProvider";
 import { useAgentInstances, useBranding } from "@/core/features";
 import { useI18n } from "@/core/i18n/hooks";
 import { assignmentPagesTranslations } from "@/core/i18n/locales/assignment-pages";
+import { scheduledTaskOverviewTranslations } from "@/core/i18n/locales/scheduled-task-overview";
 import { taskFormTranslations } from "@/core/i18n/locales/task-form";
 import { useSpaceActionSignal } from "@/core/spaces/lifetime";
-import { giveTask, type Given } from "@/core/synth-tasks/api";
+import { getSynthTask, giveTask, type Given } from "@/core/synth-tasks/api";
 import {
   blankTask,
+  changeOf,
   detailsFilled,
+  draftOf,
+  isOver,
   problems,
   requestOf,
   reviewed,
   SYNTH_WORDS,
   whenOf,
+  type Basis,
   type TaskDraft,
   type TaskRequest,
 } from "@/core/synth-tasks/form";
-import { isRefused, whyRefused } from "@/core/synth-tasks/refusals";
+import { rememberWhy } from "@/core/synth-tasks/given";
+import { CHANGED, isRefused, whyRefused } from "@/core/synth-tasks/refusals";
 import { readTelegramInstances } from "@/core/telegram-bots/instance-reads";
 import {
   buildComposerDraftKey,
@@ -62,6 +81,7 @@ import {
   readComposerDraft,
   writeComposerDraft,
 } from "@/core/threads/composer-draft";
+import { cn } from "@/lib/utils";
 
 import { FieldError } from "./field-error";
 import { TaskDetailsFields } from "./task-details-fields";
@@ -69,6 +89,52 @@ import { TaskWhen } from "./task-when";
 import { TaskWho } from "./task-who";
 
 const NOBODY = { name: "", access: "owner", owner_id: "" } as const;
+
+async function revisionsOf(
+  basis: Basis,
+  signal: AbortSignal,
+): Promise<Record<string, number>> {
+  switch (basis.kind) {
+    case "timed":
+      return {
+        revision: (await getSynthTask(basis.task.id, signal)).revision,
+      };
+    case "work": {
+      const { instance_id, id } = basis.record;
+      const work = await getWork(instance_id, id, signal);
+      return {
+        expected_revision: work.revision,
+        expected_assignment_revision: work.assignment_revision,
+      };
+    }
+    default:
+      return {};
+  }
+}
+
+function Warning({ children }: { children: React.ReactNode }) {
+  return (
+    <p className="flex gap-2 rounded-xl bg-amber-500/10 p-4 wrap-anywhere">
+      <TriangleAlertIcon className="size-5 shrink-0" aria-hidden />
+      {children}
+    </p>
+  );
+}
+
+/** Saved without a change. */
+function asItWas(basis: Basis): Given {
+  switch (basis.kind) {
+    case "own":
+      return basis;
+    case "work":
+      return { kind: "work", work: basis.record };
+    default:
+      return {
+        kind: "timed",
+        task: { id: basis.task.id, instance_id: basis.task.synth.id },
+      };
+  }
+}
 
 /** Every synth the person can give work to, with those that cannot take any now. */
 function useDoers() {
@@ -105,23 +171,39 @@ function useDoers() {
 
 export function TaskForm({
   scheduled = false,
-  start,
+  windowed = false,
+  suspended = false,
   synth,
+  draftKey,
   conversationTitle,
   cancel,
   backRef,
   onGiven,
+  showCurrent,
+  showAll,
+  ...opened
 }: {
   /** Opened where the scheduled tasks are, not at a synth. */
   scheduled?: boolean;
-  start: Parameters<typeof blankTask>[0];
-  /** The synth it was opened at. */
+  /** Stands in a window, which it names. */
+  windowed?: boolean;
+  /** Out of sight, while the task is looked at as it is now. */
+  suspended?: boolean;
+  /** The synth it was opened at, or that does the task. */
   synth?: SynthView;
+  /** Under this name the browser keeps the words of a new task until it was given. */
+  draftKey?: string;
   conversationTitle?: string | null;
   cancel: () => void;
   backRef: React.RefObject<((action?: () => void) => void) | null>;
   onGiven: (given: Given) => void;
-}) {
+  /** For a task that changed or went away meanwhile. */
+  showCurrent?: () => void;
+  showAll?: () => void;
+} & (
+  | { start: Parameters<typeof blankTask>[0]; editing?: undefined }
+  | { editing: Basis; start?: undefined }
+)) {
   const { t, locale } = useI18n();
   const copy = taskFormTranslations(locale);
   const editor = t.scheduledTasks.editor;
@@ -135,9 +217,24 @@ export function TaskForm({
   const capture = useSpaceActionSignal();
   const id = useId();
 
-  const [initial] = useState(() => blankTask(start));
+  // The task may be read again meanwhile. What was changed is told from here.
+  const [basis] = useState(opened.editing);
+  const over = !!basis && isOver(basis);
+  const [kept] = useState(() => (basis ? undefined : restoredText(draftKey)));
+  const [initial] = useState(() =>
+    opened.editing
+      ? draftOf(opened.editing)
+      : blankTask({
+          ...opened.start,
+          ...(kept && { words: kept.objective, done: kept.criteria }),
+        }),
+  );
   const [draft, setDraft] = useState(initial);
-  const [dirty, setDirty] = useState(false);
+  const [dirty, setDirty] = useState(!!kept);
+  // Whether the times are chosen here, and not those the task had.
+  const [timed, setTimed] = useState(over);
+  // Read after somebody else changed the task, so that the next try is not refused, too.
+  const newer = useRef<Record<string, number>>({});
   const [attempt, setAttempt] = useState(0);
   const [previewing, setPreviewing] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -181,9 +278,15 @@ export function TaskForm({
   const as = useRefusalReader(doer ?? NOBODY);
   const reader = doer ? as : null;
   const when = whenOf(draft, doer);
-  const found = problems(draft, gone ? undefined : doer);
+  const found = problems(draft, gone ? undefined : doer, basis);
   const why = refused && whyRefused(refused, t, copy, reader, gone);
-  const [open, setOpen] = useState(() => detailsFilled(initial, synth ?? null));
+  const priority = basis?.kind === "work" ? basis.record.priority : undefined;
+  const [open, setOpen] = useState(
+    () =>
+      detailsFilled(initial, synth ?? null) ||
+      !!initial.due ||
+      (priority ?? "normal") !== "normal",
+  );
 
   const root = useRef<HTMLFormElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
@@ -196,6 +299,8 @@ export function TaskForm({
     [],
   );
   function change(part: Partial<TaskDraft>) {
+    const { words, done } = { ...draft, ...part };
+    storeAssignmentText(draftKey, { objective: words, criteria: done });
     setDraft((current) => ({ ...current, ...part }));
     setDirty(true);
     setRefused(undefined);
@@ -203,14 +308,19 @@ export function TaskForm({
 
   useLayoutEffect(() => heading.current?.focus({ preventScroll: true }), []);
   useDialogOpen({
-    open: dirty && !leave,
+    open: dirty && !leave && !suspended,
     onOpenChange: (next) => {
       if (!next) setLeave({});
     },
   });
   useLayoutEffect(() => {
-    backRef.current = (action = cancel) =>
-      dirty ? setLeave({ action }) : action();
+    if (suspended) return;
+    backRef.current = (action = cancel) => {
+      // A window stays until its request was answered.
+      if (windowed && busy) return;
+      if (dirty) setLeave({ action });
+      else action();
+    };
     if (guard)
       guard.current = (destination) => {
         if (!dirty) return false;
@@ -221,13 +331,23 @@ export function TaskForm({
       backRef.current = null;
       if (guard) guard.current = null;
     };
-  }, [dirty, guard, cancel, backRef]);
+  }, [dirty, guard, cancel, backRef, suspended, windowed, busy]);
   function exit(action: () => void) {
+    storeAssignmentText(draftKey);
     if (dirty && !leave)
       closeWorkspaceDialogThen(() => setDirty(false), action);
     else action();
   }
 
+  // A lost answer can have made the task, and a later refusal does not say so.
+  // The same request therefore always goes out as the same operation.
+  const operations = useRef(new Map<string, string>());
+  function operationOf(request: TaskRequest) {
+    const key = JSON.stringify(request);
+    const operation = operations.current.get(key) ?? operationID();
+    operations.current.set(key, operation);
+    return operation;
+  }
   const sending = useRef(false);
   async function send(job: NonNullable<typeof lost>) {
     if (sending.current) return;
@@ -238,6 +358,7 @@ export function TaskForm({
     try {
       const given = await giveTask(job.request, job.operation, signal);
       if (signal.aborted) return;
+      rememberWhy(given);
       for (const key of ["scheduled-tasks", "synth-tasks", "agent-work"])
         void client.invalidateQueries({ queryKey: [key] });
       exit(() => onGiven(given));
@@ -249,7 +370,12 @@ export function TaskForm({
       }
       setLost(undefined);
       // Who can do it may have changed, and the sentence says how it is now.
-      if (job.request.kind !== "own") await query.refetch();
+      if (!["own", "change-own"].includes(job.request.kind))
+        await query.refetch();
+      if (basis && CHANGED.has(error.reason ?? ""))
+        newer.current = await revisionsOf(basis, signal).catch(
+          () => newer.current,
+        );
       if (signal.aborted) return;
       setRefused(error);
     } finally {
@@ -274,10 +400,13 @@ export function TaskForm({
       invalid.focus();
       return;
     }
-    void send({
-      request: requestOf(draft, doer, policy),
-      operation: operationID(),
-    });
+    const request = basis
+      ? changeOf(draft, basis, timed)
+      : requestOf(draft, doer, policy);
+    if (request) {
+      Object.assign(request.body, newer.current);
+      void send({ request, operation: operationOf(request) });
+    } else if (basis) exit(() => onGiven(asItWas(basis)));
   });
   const shown = lost ?? refused;
   useLayoutEffect(() => {
@@ -300,7 +429,7 @@ export function TaskForm({
       return;
     }
     setRefused(undefined);
-    if (found.done || found.conversation) setOpen(true);
+    if (found.done || found.conversation || found.files) setOpen(true);
     setAttempt((count) => count + 1);
   }
 
@@ -345,17 +474,37 @@ export function TaskForm({
             ? t.synths.refusals.ownerless(reader.name)
             : pausedRefusal(t, reader)
         : undefined;
+  const filesError =
+    why?.at === "files"
+      ? why.text
+      : attempt > 0 && found.files
+        ? found.files === "now"
+          ? copy.filesNow
+          : copy.filesHidden
+        : undefined;
   const refusal = (place: NonNullable<typeof why>["at"]) =>
     why?.at === place &&
     (why.schedule ? (
-      <Refusal
-        form
-        noticeRef={notice}
-        error={why.schedule}
-        administrator={administrator}
-        provider={administrator ? (providerName ?? undefined) : undefined}
-        retry={() => root.current?.requestSubmit()}
-      />
+      <div>
+        <Refusal
+          form
+          noticeRef={notice}
+          error={why.schedule}
+          administrator={administrator}
+          provider={administrator ? (providerName ?? undefined) : undefined}
+          retry={() => root.current?.requestSubmit()}
+        />
+        {why.schedule.code === "task_changed" && showCurrent && (
+          <Button type="button" variant="outline" onClick={showCurrent}>
+            {editor.current}
+          </Button>
+        )}
+        {why.schedule.code === "task_not_found" && showAll && (
+          <Button type="button" variant="outline" onClick={() => exit(showAll)}>
+            {scheduledTaskOverviewTranslations(locale).showAll}
+          </Button>
+        )}
+      </div>
     ) : (
       place === "save" && (
         <div
@@ -370,6 +519,39 @@ export function TaskForm({
     ));
   const detailsOpen = open || why?.at === "files" || why?.at === "conversation";
   const now = when === "now";
+  const starts = now && !basis;
+  // As it stands now, for what saving would end.
+  const record =
+    opened.editing?.kind === "work" ? opened.editing.record : undefined;
+  const asks =
+    !!record?.human_input_request_id ||
+    (!!record?.blocker && !record.blocker.resolution);
+  const works =
+    !!record?.attempt &&
+    ["starting", "running"].includes(record.attempt.status);
+  const bounded =
+    basis?.kind === "own" &&
+    (!!basis.task.goal_objective ||
+      !!basis.task.stop_condition ||
+      !!basis.task.end_at ||
+      basis.task.max_runs != null);
+  const title = (
+    <h1
+      ref={heading}
+      data-scheduled-tasks-heading
+      data-assignment-heading
+      tabIndex={-1}
+      className="text-xl font-semibold outline-none"
+    >
+      {over
+        ? editor.again
+        : basis
+          ? editor.edit
+          : scheduled
+            ? copy.newScheduled
+            : copy.newTask}
+    </h1>
+  );
   return (
     <form
       ref={root}
@@ -385,14 +567,31 @@ export function TaskForm({
         disabled={busy || !!lost}
         className="grid min-w-0 flex-1 auto-rows-max grid-cols-1 gap-5 px-4 py-5 [&_:is(input,select,textarea,button)]:scroll-mb-24"
       >
-        <h1
-          ref={heading}
-          data-scheduled-tasks-heading
-          tabIndex={-1}
-          className="text-xl font-semibold outline-none"
-        >
-          {scheduled ? copy.newScheduled : copy.newTask}
-        </h1>
+        {windowed ? <DialogTitle asChild>{title}</DialogTitle> : title}
+        {kept && <p role="status">{pages.restoredText}</p>}
+        {works && <Warning>{pages.editWorking(reader?.name ?? "")}</Warning>}
+        {asks && <Warning>{pages.editQuestion}</Warning>}
+        {draft.name !== undefined && (
+          <div className="grid min-w-0 gap-1.5">
+            <label className="font-semibold" htmlFor={`${id}-name`}>
+              {editor.name}
+            </label>
+            <Input
+              id={`${id}-name`}
+              value={draft.name}
+              maxLength={basis?.kind === "timed" ? 200 : undefined}
+              onChange={(event) => change({ name: event.target.value })}
+              aria-required
+              aria-invalid={attempt > 0 && !!found.name}
+              aria-describedby={
+                attempt > 0 && found.name ? `${id}-name-error` : undefined
+              }
+            />
+            <FieldError id={`${id}-name-error`}>
+              {attempt > 0 && found.name && editor.needName}
+            </FieldError>
+          </div>
+        )}
         <div className="grid min-w-0 gap-1.5">
           <label className="font-semibold" htmlFor={`${id}-words`}>
             {copy.what}
@@ -419,23 +618,34 @@ export function TaskForm({
               ? undefined
               : definition.isSuccess && reviewed(draft, doer, policy)
           }
+          fixed={!!basis}
           error={whoError}
           choose={(who) => change({ who })}
         />
-        <TaskWhen
-          when={when}
-          doer={doer}
-          reviewed={reviewed(draft, doer, policy)}
-          same={draft.same}
-          initial={initial.schedule}
-          submitted={attempt > 0}
-          refusal={refusal("when")}
-          choose={(next) => change({ when: next })}
-          onSchedule={setSchedule}
-          onPreviewPending={setPreviewing}
-          onDirty={() => change({})}
-          startChat={startChat}
-        />
+        {!record && (
+          <TaskWhen
+            when={when}
+            doer={doer}
+            reviewed={reviewed(draft, doer, policy)}
+            same={draft.same}
+            initial={initial.schedule}
+            // Times that were not touched are not sent, so they can lie behind.
+            submitted={attempt > 0 && (!basis || timed)}
+            refusal={refusal("when")}
+            choose={(next) => {
+              setTimed(true);
+              change({ when: next });
+            }}
+            onSchedule={setSchedule}
+            onPreviewPending={setPreviewing}
+            onDirty={() => {
+              setTimed(true);
+              change({});
+            }}
+            startChat={basis ? undefined : startChat}
+          />
+        )}
+        {bounded && <p>{editor.bounds}</p>}
         <div className="grid min-w-0 grid-cols-1 gap-4">
           <button
             type="button"
@@ -463,7 +673,8 @@ export function TaskForm({
               doer={doer}
               policy={policy}
               doneError={tooLong(found.done)}
-              filesError={why?.at === "files" ? why.text : undefined}
+              filesError={filesError}
+              priority={priority}
               conversationMissing={attempt > 0 && !!found.conversation}
               conversationTitle={conversationTitle}
               conversationRefusal={refusal("conversation")}
@@ -480,10 +691,15 @@ export function TaskForm({
           role="alert"
           className="border-bad/40 bg-bad-bg mx-4 mb-5 rounded-lg border p-3 wrap-anywhere"
         >
-          {pages.unconfirmed}
+          {basis ? pages.commandUnconfirmed : pages.unconfirmed}
         </div>
       )}
-      <div className="bg-background sticky bottom-0 grid grid-cols-2 gap-2 border-t p-3 lg:flex lg:justify-end lg:px-4 lg:[&>button]:min-w-32">
+      <div
+        className={cn(
+          "sticky bottom-0 grid grid-cols-2 gap-2 border-t p-3 lg:flex lg:justify-end lg:px-4 lg:[&>button]:min-w-32",
+          windowed ? "bg-surface" : "bg-background",
+        )}
+      >
         <Button
           type="button"
           variant="outline"
@@ -493,14 +709,16 @@ export function TaskForm({
         </Button>
         <Button type="submit" aria-busy={busy || (previewing && !now)}>
           {busy
-            ? now
+            ? starts
               ? t.common.loading
               : editor.saving
             : lost
               ? editor.retry
-              : now
+              : starts
                 ? copy.start
-                : editor.schedule}
+                : basis && !over
+                  ? editor.save
+                  : editor.schedule}
         </Button>
       </div>
       {leave && (
@@ -519,9 +737,15 @@ export function TaskForm({
           >
             <DialogHeader>
               <DialogTitle>
-                {now ? pages.leaveTitle : editor.leaveNew}
+                {basis
+                  ? editor.leaveEdit
+                  : now
+                    ? pages.leaveTitle
+                    : editor.leaveNew}
               </DialogTitle>
-              <DialogDescription>{editor.discardNew}</DialogDescription>
+              <DialogDescription>
+                {basis ? editor.discardEdit : editor.discardNew}
+              </DialogDescription>
             </DialogHeader>
             <div className="grid grid-cols-2 gap-2">
               <Button
@@ -536,11 +760,11 @@ export function TaskForm({
                 type="button"
                 variant="outline"
                 className="text-bad"
-                onClick={() =>
-                  leave.destination
-                    ? router.push(leave.destination)
-                    : (leave.action ?? cancel)()
-                }
+                onClick={() => {
+                  storeAssignmentText(draftKey);
+                  if (leave.destination) router.push(leave.destination);
+                  else (leave.action ?? cancel)();
+                }}
               >
                 {editor.leave}
               </Button>

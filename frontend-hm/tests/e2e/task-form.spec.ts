@@ -1,9 +1,11 @@
 import { expect, test, type Page } from "@playwright/test";
 
 import type { SynthView } from "../../src/core/agent-instances/synths";
-import { synthView } from "../fixtures/synth";
+import { workRecord } from "../fixtures/agent-work";
+import { synthDetail, synthView } from "../fixtures/synth";
+import { synthTaskDetail } from "../fixtures/synth-tasks";
 
-import { mockLangGraphAPI } from "./utils/mock-api";
+import { mockLangGraphAPI, MOCK_THREAD_ID } from "./utils/mock-api";
 
 const NOVA = "a".repeat(32);
 const VEGA = "b".repeat(32);
@@ -11,8 +13,63 @@ const RIGEL = "c".repeat(32);
 // Pictures for looking at, only when somebody asks for them.
 const PICTURES = process.env.TASK_FORM_PICTURES;
 
-async function open(page: Page, { zh = false, ready = true } = {}) {
-  mockLangGraphAPI(page);
+/** A conversation with Nova in which it proposed a task. */
+const PROPOSAL = [
+  { id: "human", type: "human", content: "The guide needs a look." },
+  {
+    id: "issuer",
+    type: "ai",
+    content: "",
+    tool_calls: [{ id: "call", name: "propose_assignment", args: {} }],
+  },
+  {
+    id: "proposal",
+    type: "tool",
+    name: "propose_assignment",
+    tool_call_id: "call",
+    content: "",
+    artifact: {
+      assignment_card: {
+        version: 1,
+        kind: "assignment_card",
+        tool_call_id: "call",
+        draft: {
+          objective: "Review the installation guide",
+          success_criteria: "Every gap is explained",
+          due_text: "Friday afternoon",
+          due_at: null,
+          files: [
+            `/mnt/spaces/home/conversations/${MOCK_THREAD_ID}/outputs/guide.md`,
+          ],
+        },
+      },
+    },
+  },
+];
+
+async function open(
+  page: Page,
+  {
+    zh = false,
+    ready = true,
+    address = "/workspace/scheduled-tasks?new=1",
+  } = {},
+) {
+  mockLangGraphAPI(page, {
+    threads: [
+      {
+        thread_id: MOCK_THREAD_ID,
+        title: "Installation guide",
+        agent_instance: {
+          id: NOVA,
+          name: "Nova",
+          status: "active",
+          requester_id: "default",
+        },
+        messages: PROPOSAL,
+      },
+    ],
+  });
   await page.clock.setFixedTime(new Date("2026-12-24T16:00:00Z"));
   const synths: SynthView[] = [
     synthView({ id: NOVA, name: "Nova", owner_id: "default" }),
@@ -83,7 +140,44 @@ async function open(page: Page, { zh = false, ready = true } = {}) {
       return route.fulfill({ json: { instances: synths } });
     if (path.endsWith("/notices"))
       return route.fulfill({ json: { new_for_me: 0, ownerless: null } });
+    if (path.endsWith("/participants"))
+      return route.fulfill({
+        json: {
+          kind: "conversation",
+          requester_id: "default",
+          participants: [],
+        },
+      });
+    if (path.endsWith("/work/start")) {
+      sent.push({
+        path,
+        body: route.request().postDataJSON() as Record<string, unknown>,
+      });
+      return route.fulfill({
+        status: 201,
+        json: {
+          work: { ...workRecord(), instance_id: NOVA, attempt: null },
+          refused: null,
+        },
+      });
+    }
+    const one = synths.find(({ id }) => path.endsWith(`/${id}`));
+    if (one) return route.fulfill({ json: synthDetail(one) });
     return route.fulfill({ status: 404, json: {} });
+  });
+  await page.route("**/api/synth-tasks/shelves", (route) => {
+    if (route.request().method() === "PATCH")
+      sent.push({
+        path: new URL(route.request().url()).pathname,
+        body: route.request().postDataJSON() as Record<string, unknown>,
+      });
+    return route.fulfill({
+      json: synthTaskDetail({
+        id: "shelves",
+        objective:
+          "Count the shelves in the store room. Say what is missing, and what has to be ordered this week.",
+      }),
+    });
   });
   await page.route("**/api/synth-tasks", (route) => {
     sent.push({
@@ -99,11 +193,20 @@ async function open(page: Page, { zh = false, ready = true } = {}) {
     await page.addInitScript(() => {
       document.cookie = "locale=zh-CN; path=/; SameSite=Lax";
     });
-  await page.goto("/workspace/scheduled-tasks?new=1");
+  await page.goto(address);
+  if (address.includes("/chats/"))
+    await page
+      .getByTestId("assignment-card")
+      .getByRole("button")
+      .click({ timeout: 30_000 });
   const form = page.getByTestId("task-form");
   if (ready) {
-    await expect(form.getByRole("option", { name: "Nova" })).toBeAttached();
-    await expect(form.getByTestId("schedule-preview")).toBeVisible();
+    if (address.includes("edit=1"))
+      await expect(form.getByText(/^Nova · /)).toBeVisible();
+    else
+      await expect(form.getByRole("option", { name: "Nova" })).toBeAttached();
+    if (!address.includes("/chats/"))
+      await expect(form.getByTestId("schedule-preview")).toBeVisible();
   }
   return { form, sent };
 }
@@ -214,6 +317,97 @@ for (const zh of [false, true])
         await who.selectOption({ label: synth });
         await fits(page);
       }
+    });
+
+const EDIT = "/workspace/scheduled-tasks?task=shelves&edit=1";
+const CHAT = `/workspace/chats/${MOCK_THREAD_ID}`;
+
+for (const zh of [false, true])
+  for (const [name, address] of [
+    ["changing a synth's task", EDIT],
+    ["the window over a conversation", CHAT],
+  ] as const)
+    test(`@phone ${name} fits, with large text, too, Chinese ${zh}`, async ({
+      page,
+      isMobile,
+    }) => {
+      await page.setViewportSize(
+        isMobile ? { width: 320, height: 640 } : { width: 1120, height: 800 },
+      );
+      const { form } = await open(page, { zh, address });
+      if (address === EDIT)
+        await form
+          .getByRole("button", { name: zh ? "详细设置" : "Details" })
+          .click();
+      await fits(page);
+      if (isMobile) {
+        await page.addStyleTag({ content: "html{font-size:200%!important}" });
+        await fits(page);
+      }
+    });
+
+test("@phone a change of a synth's task sends only what is different", async ({
+  page,
+}) => {
+  const { form, sent } = await open(page, { address: EDIT });
+  await expect(form.getByRole("heading").first()).toBeFocused();
+  await form.getByLabel(/^What should/).fill("Count the boxes.");
+  await form.getByRole("button", { name: "Save", exact: true }).click();
+  await expect.poll(() => sent.length).toBe(1);
+  const { operation_id, ...body } = sent[0]!.body;
+  expect(operation_id).toBeTruthy();
+  expect(body).toEqual({ objective: "Count the boxes.", revision: 4 });
+  await expect(form).toHaveCount(0);
+});
+
+test("@phone a proposal is given in a window, which asks before it drops anything", async ({
+  page,
+}) => {
+  const { form, sent } = await open(page, { address: CHAT });
+  await expect(form.getByRole("heading").first()).toBeFocused();
+  const words = form.getByLabel(/^What should/);
+  await expect(words).toHaveValue(
+    "Review the installation guide. Deadline: Friday afternoon.",
+  );
+  await expect(form.getByText("guide.md")).toBeAttached();
+  await words.fill("Review the guide.");
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "Keep editing" }).click();
+  await expect(words).toHaveValue("Review the guide.");
+  await form.getByRole("button", { name: "Start", exact: true }).click();
+  await expect(form).toHaveCount(0);
+  expect(sent).toHaveLength(1);
+  expect(page.url()).toContain(CHAT);
+});
+
+test("@phone a window that is left unchanged goes back to its button", async ({
+  page,
+}) => {
+  const { form } = await open(page, { address: CHAT });
+  await page.keyboard.press("Escape");
+  await expect(form).toHaveCount(0);
+  await expect(
+    page.getByTestId("assignment-card").getByRole("button"),
+  ).toBeFocused();
+});
+
+for (const zh of [false, true])
+  for (const [name, address] of [
+    ["09", EDIT],
+    ["card", CHAT],
+  ] as const)
+    test(`@phone pictures of ${name}, Chinese ${zh}`, async ({
+      page,
+      isMobile,
+    }) => {
+      test.skip(!PICTURES, "Nobody asked for pictures");
+      await page.setViewportSize(
+        isMobile ? { width: 360, height: 721 } : { width: 1120, height: 781 },
+      );
+      await open(page, { zh, address });
+      await page.screenshot({
+        path: `${PICTURES}/${name}-${zh ? "zh" : "en"}-${isMobile ? "phone" : "desk"}.png`,
+      });
     });
 
 for (const zh of [false, true])

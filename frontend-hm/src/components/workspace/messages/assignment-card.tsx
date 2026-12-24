@@ -3,12 +3,14 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { ClipboardListIcon } from "lucide-react";
 import Link from "next/link";
-import { useId, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
+import { useId, useRef, useState, type RefObject } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { useRefusalReader } from "@/components/workspace/instances/refusal-reader";
 import { AssignmentForm } from "@/components/workspace/instances/work-panel";
+import { TaskForm } from "@/components/workspace/tasks/task-form";
 import { synthURL } from "@/core/agent-instances/addresses";
 import * as api from "@/core/agent-instances/api";
 import { conversationFile } from "@/core/agent-instances/attached-paths";
@@ -16,10 +18,18 @@ import { hasCeiling } from "@/core/agent-instances/presentation";
 import { synthRefusal } from "@/core/agent-instances/refusals";
 import { isOwner, type SynthDetail } from "@/core/agent-instances/synths";
 import { useAuth } from "@/core/auth/AuthProvider";
+import { useSynthTasks } from "@/core/features/hooks";
 import { useI18n } from "@/core/i18n/hooks";
+import { taskFormTranslations } from "@/core/i18n/locales/task-form";
 import type { AssignmentDraft } from "@/core/messages/chat-tools";
 import { useSpaceActionSignal } from "@/core/spaces/lifetime";
+import { withDeadline } from "@/core/synth-tasks/form";
+import { addressOf } from "@/core/synth-tasks/given";
 import { type AgentTarget, webPageHref } from "@/core/telegram-bots/web-pages";
+
+const dueOf = (draft: AssignmentDraft, locale: string) =>
+  draft.due_text ??
+  (draft.due_at ? new Date(draft.due_at).toLocaleString(locale) : null);
 
 /** A proposal saves nothing: a person gives the assignment from it. */
 export function AssignmentCard({
@@ -40,14 +50,12 @@ export function AssignmentCard({
   const { user } = useAuth();
   const titleId = useId();
   const [giving, setGiving] = useState(false);
-  const [given, setGiven] = useState(false);
+  const opener = useRef<HTMLButtonElement>(null);
+  /** Where what was given is found. */
+  const [given, setGiven] = useState<string>();
   if (target.kind !== "agent") return null;
-  const due =
-    draft.due_text ??
-    (draft.due_at ? new Date(draft.due_at).toLocaleString(locale) : null);
-  const href = given
-    ? synthURL(target.id, { tab: "work" })
-    : webPageHref("work", target, "");
+  const due = dueOf(draft, locale);
+  const href = given ?? webPageHref("work", target, "");
   const files = draft.files.flatMap((path) => {
     const file = conversationFile(path, threadId ?? "");
     return file ? [file] : [];
@@ -120,6 +128,7 @@ export function AssignmentCard({
           )}
           {offered && (
             <Button
+              ref={opener}
               type="button"
               variant="outline"
               onClick={() => setGiving(true)}
@@ -143,19 +152,99 @@ export function AssignmentCard({
         </div>
       </div>
       {giving && offered && (
-        <GiveAssignment
+        <Give
           draft={draft}
           files={files}
           synth={synth}
           threadId={threadId}
+          opener={opener}
           close={() => setGiving(false)}
-          given={() => {
-            setGiven(true);
+          given={(address) => {
+            setGiven(address);
             setGiving(false);
           }}
         />
       )}
     </section>
+  );
+}
+
+interface GiveProps {
+  draft: AssignmentDraft;
+  files: string[];
+  synth: SynthDetail;
+  threadId: string;
+  opener: RefObject<HTMLButtonElement | null>;
+  close: () => void;
+  /** With the address where it is found from now on. */
+  given: (address: string) => void;
+}
+
+function Give(props: GiveProps) {
+  return useSynthTasks() ? (
+    <GiveTask {...props} />
+  ) : (
+    <GiveAssignment {...props} />
+  );
+}
+
+/** The one form for every task, in a window over the conversation. */
+function GiveTask({
+  draft,
+  files,
+  synth,
+  threadId,
+  opener,
+  close,
+  given,
+}: GiveProps) {
+  const { locale } = useI18n();
+  const router = useRouter();
+  const back = useRef<((action?: () => void) => void) | null>(null);
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        // It asks first when something was typed, and stays while it does.
+        if (!open) (back.current ?? close)();
+      }}
+    >
+      <DialogContent
+        showCloseButton={false}
+        returnFocus={opener}
+        className="max-h-[85dvh] overflow-y-auto p-0 md:p-0"
+        aria-describedby={undefined}
+        onOpenAutoFocus={(event) => event.preventDefault()}
+      >
+        <TaskForm
+          windowed
+          synth={synth}
+          start={{
+            who: synth.id,
+            when: "now",
+            words: withDeadline(
+              draft.objective,
+              dueOf(draft, locale),
+              taskFormTranslations(locale).deadline,
+            ),
+            done: draft.success_criteria,
+            beside: {
+              [synth.id]: files.length
+                ? { copied: { thread_id: threadId, paths: files } }
+                : {},
+            },
+          }}
+          cancel={close}
+          backRef={back}
+          onGiven={(made) => {
+            const address = addressOf(made);
+            given(address);
+            // Its page says why it was not started.
+            if (made.kind === "start" && made.refused) router.push(address);
+          }}
+        />
+      </DialogContent>
+    </Dialog>
   );
 }
 
@@ -166,14 +255,7 @@ function GiveAssignment({
   threadId,
   close,
   given,
-}: {
-  draft: AssignmentDraft;
-  files: string[];
-  synth: SynthDetail;
-  threadId: string;
-  close: () => void;
-  given: () => void;
-}) {
+}: GiveProps) {
   const { t } = useI18n();
   const client = useQueryClient();
   const reader = useRefusalReader(synth);
@@ -194,7 +276,7 @@ function GiveAssignment({
       await api.delegateWork(synth.id, body, signal);
       if (signal.aborted) return;
       void client.invalidateQueries({ queryKey: ["agent-work"] });
-      given();
+      given(synthURL(synth.id, { tab: "work" }));
     } catch (failure) {
       if (signal.aborted) return;
       const definite =

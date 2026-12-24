@@ -3,7 +3,8 @@ import type {
   QuestionEntry,
   TaskEntry,
 } from "@/core/attention/entries";
-import type { SynthTask } from "@/core/synth-tasks/api";
+import type { ScheduledTask } from "@/core/scheduled-tasks/types";
+import type { SynthTask, SynthTaskDetail } from "@/core/synth-tasks/api";
 
 import { inputRequest } from "./attention";
 
@@ -67,3 +68,48 @@ export function synthTask(overrides: Partial<SynthTask> = {}): SynthTask {
 /** As the server puts them: the newest first. */
 export const newestFirst = (entries: AttentionEntry[]) =>
   [...entries].sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
+
+/** One of the assistant's own, every Monday. */
+export function ownTask(overrides: Partial<ScheduledTask> = {}): ScheduledTask {
+  return {
+    id: "count",
+    thread_id: null,
+    context_mode: "fresh_thread_per_run",
+    title: "Count the shelves",
+    prompt: "Count the shelves",
+    done_when: null,
+    own_name: false,
+    schedule_type: "cron",
+    schedule_spec: { cron: "0 8 * * 1" },
+    timezone: "America/Denver",
+    status: "enabled",
+    next_run_at: "2035-01-01T15:00:00Z",
+    last_run_at: null,
+    last_run_id: null,
+    last_thread_id: null,
+    last_error: null,
+    run_count: 0,
+    created_at: "2026-12-01T08:00:00Z",
+    updated_at: "2026-12-01T08:00:00Z",
+    ...overrides,
+  };
+}
+
+export function synthTaskDetail(
+  overrides: Partial<SynthTaskDetail> = {},
+): SynthTaskDetail {
+  return {
+    ...synthTask(),
+    status: "enabled",
+    schedule_spec: { cron: "0 8 * * 1" },
+    timezone: "America/Denver",
+    revision: 4,
+    objective: "Count the shelves",
+    success_criteria: "",
+    sources: [],
+    responsibility: null,
+    review_required: null,
+    own_name: false,
+    ...overrides,
+  };
+}
