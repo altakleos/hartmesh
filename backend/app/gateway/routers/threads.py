@@ -62,7 +62,7 @@ from app.gateway.services import (
     reserve_checkpoint_write,
     strip_server_owned_state_metadata,
 )
-from app.gateway.storable_text import is_unstorable, storable_text
+from app.gateway.storable_text import is_unstorable, refuse_nul, storable_text
 from app.gateway.utils import sanitize_log_param
 from deerflow.agent_instances.contract import AgentDenied
 from deerflow.agents.human_input import extract_unanswered_human_input_request
@@ -2291,6 +2291,8 @@ async def _write_thread_state(thread_id: str, body: ThreadStateUpdateRequest, re
     if checkpoint_id is not None or checkpoint_ns:
         if checkpoint_id is not None and not checkpoint_id:
             raise HTTPException(status_code=404, detail="Checkpoint not found")
+        refuse_nul(checkpoint_id)
+        refuse_nul(checkpoint_ns)
         selected_config = {
             "configurable": {
                 "thread_id": thread_id,

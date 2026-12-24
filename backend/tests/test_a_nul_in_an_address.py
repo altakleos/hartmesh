@@ -1,6 +1,7 @@
 """An address with a NUL in it names nothing. Every address answers so, to everybody, before anything is asked of a database."""
 
 import re
+import uuid
 
 import pytest
 from starlette.websockets import WebSocketDisconnect
@@ -30,12 +31,24 @@ def test_every_address_answers_alike(real_gateway):
             answered = real_gateway.request(method, path)
             assert answered.status_code == status, (person, method, path, answered.text)
             assert method == "HEAD" or set(answered.json()) == {"detail"}
+            assert answered.headers["cache-control"] == "no-store"
             tried[status] += 1
         for path in ("/api/threads/o%00ne/browser/stream", "/api/threads/one/browser/stream?frame_format=o%00ne"):
             with pytest.raises(WebSocketDisconnect), real_gateway.websocket_connect(path):
                 pass
 
     assert tried[404] > 400 and tried[422] > 400
+
+
+def test_a_checkpoint_named_in_a_body_is_refused_too(real_gateway):
+    """The library that keeps checkpoints asks its database itself, so its refusal is another one."""
+    thread = str(uuid.uuid4())
+    assert real_gateway.post("/api/threads", json={"thread_id": thread, "metadata": {}}).status_code == 200
+    run = {"assistant_id": "lead_agent", "input": {"messages": [{"role": "user", "content": "one"}]}}
+    for path, body in (("history", {"before": "a\x00b"}), ("state", {"values": {"title": "one"}, "checkpoint_id": "a\x00b"}), ("runs/wait", {**run, "checkpoint_id": "a\x00b"})):
+        answered = real_gateway.post(f"/api/threads/{thread}/{path}", json=body)
+        assert (answered.status_code, set(answered.json())) == (422, {"detail"}), (path, answered.text)
+    assert real_gateway.post(f"/api/threads/{thread}/runs/wait", json=run).status_code == 200
 
 
 def test_the_sign_for_a_percent_is_none(real_gateway):

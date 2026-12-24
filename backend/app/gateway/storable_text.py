@@ -21,8 +21,24 @@ _CHARACTER_REFUSED = ("22021", "22P05")
 _NUL_IN_A_QUERY = re.compile(rb"%00|\x00")
 _SEARCH_WORDS = (b"query", b"search")
 _REFUSED = "The text holds a character that cannot be stored. Remove it and try again."
+# Many of the addresses answered here are ones whose own answers no cache may keep.
+_NOT_KEPT = {"Cache-Control": "no-store"}
 
 logger = logging.getLogger(__name__)
+
+
+def _not_found() -> JSONResponse:
+    return JSONResponse({"detail": "Not found"}, 404, _NOT_KEPT)
+
+
+def _refused() -> JSONResponse:
+    return JSONResponse({"detail": _REFUSED}, 422, _NOT_KEPT)
+
+
+def refuse_nul(sent) -> None:
+    """For an ID that somebody else than SQLAlchemy looks up, so that ``unstorable_handler`` never sees it refused."""
+    if isinstance(sent, str) and "\x00" in sent:
+        raise HTTPException(422, _REFUSED, _NOT_KEPT)
 
 
 def _storable(text: str, field: str, free: bool) -> str:
@@ -95,8 +111,7 @@ class NamesNothing:
                 return await self.app(scope, receive, send)
         if scope["type"] == "websocket":
             return await WebSocketClose()(scope, receive, send)
-        answer = JSONResponse({"detail": "Not found"}, 404) if in_path else JSONResponse({"detail": _REFUSED}, 422)
-        await answer(scope, receive, send)
+        await (_not_found() if in_path else _refused())(scope, receive, send)
 
 
 def is_unstorable(exc: Exception) -> bool:
@@ -121,5 +136,5 @@ async def unstorable_handler(request: Request, exc: DBAPIError) -> JSONResponse:
         raise exc
     logger.warning("The database was asked for a text that cannot be stored")
     if (exc.statement or "").lstrip().upper().startswith("SELECT"):
-        return JSONResponse(status_code=404, content={"detail": "Not found"})
-    return JSONResponse(status_code=422, content={"detail": _REFUSED})
+        return _not_found()
+    return _refused()
