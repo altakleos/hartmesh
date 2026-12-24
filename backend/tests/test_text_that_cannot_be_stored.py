@@ -1,13 +1,18 @@
 """Wherever a person's text is stored, a NUL in it is dropped and half a surrogate is refused."""
 
 import json
+import re
+from itertools import product
 from types import SimpleNamespace
+from urllib.parse import quote
 
 import httpx
 import pytest
 import pytest_asyncio
 from _storage_spaces_test_support import operation
+from fastapi import Request
 from fastapi.routing import APIRoute
+from sqlalchemy.exc import DBAPIError, OperationalError
 from support.account_installation import account_databases as account_databases
 from support.account_installation import database_options as database_options
 from support.account_installation import installation as installation
@@ -17,6 +22,7 @@ from test_agent_instances import request_app
 from test_agent_work_records import delegate
 from test_agent_work_records import work as work
 
+from app.gateway.storable_text import unstorable_handler
 from deerflow.config.app_config import reset_app_config
 from deerflow.config.scheduler_config import SchedulerConfig
 
@@ -531,12 +537,12 @@ async def still_refused(client, make, cases, refused=REFUSED):
     told = await answers(client, make, cases)
     expected = {(case, field): status for case in cases for field, status in refused.get(case, {}).items()}
     assert {key: told[key][0] for key in expected} == expected
+    # And none makes a request fail that works as it was written.
+    assert {key: status for key, (status, _text) in told.items() if status >= 500 and told[key[0], ""][0] < 500} == {}
 
 
-async def test_a_text_that_was_refused_is_still_refused(every_personal, installation):
-    # PostgreSQL cannot look a project up by such an ID, and the release failed there too.
-    failed = {"conversation in a project": {"project_id": 500}} if installation.sf.kw["bind"].dialect.name == "postgresql" else {}
-    await still_refused(*every_personal, EVERY_PERSONAL, REFUSED | failed)
+async def test_a_text_that_was_refused_is_still_refused(every_personal):
+    await still_refused(*every_personal, EVERY_PERSONAL)
 
 
 async def test_a_synths_text_that_was_refused_is_still_refused(every_synth):
@@ -574,3 +580,92 @@ async def test_a_route_without_a_body_does_not_read_one(person):
     deep = "[" * 100_000 + "]" * 100_000
     answered = await browser.post(f"/api/projects/{ids['project']}/archive", content=deep, headers={"content-type": "application/json"})
     assert answered.status_code == 200, answered.text
+
+
+def asked_for(part):
+    """The query parameters of a route that are text, those of its dependencies included."""
+    yield from (field.alias for field in part.query_params if "str" in str(field.field_info.annotation) or "Literal" in str(field.field_info.annotation))
+    for below in part.dependencies:
+        yield from asked_for(below)
+
+
+async def failing(client, of, known):
+    """The routes that fail on a NUL in one text after another of their path and query, and how many were tried."""
+    failed, tried = {}, 0
+    for route in routes(of):
+        if route.path.endswith("/logout") or "/browser" in route.path:
+            continue
+        in_path, in_query = re.findall(r"{(\w+)", route.path), sorted(set(asked_for(route.dependant)))
+        for method, spoiled in product(sorted(route.methods), [("path", name) for name in in_path] + [("query", name) for name in in_query]):
+
+            async def answered(text):
+                path = re.sub(r"{(\w+)(:\w+)?}", lambda part: quote(text) if ("path", part[1]) == spoiled else known.get(part[1], "one"), route.path)
+                query = {spoiled[1]: text} if spoiled[0] == "query" else {}
+                return (await client.request(method, path, params=query, json={} if route.body_field else None)).status_code
+
+            tried += 1
+            # Some of the services are not there in these tests: then an ordinary text gets the same answer.
+            if (status := await answered("o\x00ne")) >= 500 and status != await answered("one"):
+                failed[method, route.path, spoiled] = status
+    return failed, tried
+
+
+async def test_no_address_fails_on_a_nul(person, installation):
+    browser, ids = person
+    known = {"thread_id": THREAD, "project_id": ids["project"], "task_id": ids["task"], "run_id": "run-1"}
+    failed, tried = await failing(browser, installation.app.routes, known)
+    assert (failed, tried > 400) == ({}, True)
+
+
+async def test_no_address_of_a_synth_fails_on_a_nul(every_synth):
+    client, make = every_synth
+    app = client._transport.app
+    app.add_exception_handler(DBAPIError, unstorable_handler)
+    ids = await make("{work}{request}{fact}")
+    known = {f"{name}_id": value for name, value in ids.items()}
+    failed, tried = await failing(client, app.routes, known)
+    assert (failed, tried > 60) == ({}, True)
+
+
+ADDRESSES = {
+    "a project": ("GET", "/api/projects/BAD", 404),
+    "a change of a project": ("PATCH", "/api/projects/BAD", 404),
+    "a task": ("DELETE", "/api/scheduled-tasks/BAD", 404),
+    "a conversation": ("DELETE", "/api/threads/BAD", 404),
+    "a token": ("DELETE", "/api/v1/auth/pats/BAD", 404),
+    "a remembered fact": ("DELETE", "/api/memory/facts/BAD", 404),
+    "a run": ("GET", "/api/runs/BAD/messages", 404),
+    # Released with an answer of their own, which stays.
+    "a run's conversation": ("GET", "/api/threads/BAD/runs", 422),
+}
+
+
+@pytest.mark.parametrize("case", ADDRESSES)
+async def test_of_what_cannot_exist(person, case):
+    browser, _ids = person
+    method, path, status = ADDRESSES[case]
+    answered = await browser.request(method, path.replace("BAD", "a%00b"), json={"name": "One"} if method == "PATCH" else None)
+    assert (answered.status_code, bool(answered.json()["detail"])) == (status, True), answered.text
+
+
+async def test_of_a_query(person, installation):
+    browser, _ids = person
+    answered = await browser.get("/api/console/runs", params={"status": "a\x00b"})
+    if installation.sf.kw["bind"].dialect.name == "sqlite":
+        # It can look for one, and finds none.
+        assert (answered.status_code, answered.json()["runs"]) == (200, [])
+    else:
+        assert (answered.status_code, "cannot be stored" in answered.json()["detail"]) == (422, True), answered.text
+
+
+async def test_half_a_surrogate_in_an_address_is_an_unknown_name(person):
+    """The server reads it as the sign for an unreadable character, which can be stored."""
+    browser, _ids = person
+    assert (await browser.get("/api/projects/a%ED%A0%80b")).status_code == 404
+    assert (await browser.get("/api/console/runs?status=a%ED%A0%80b")).status_code == 200
+
+
+async def test_another_failure_of_the_database_goes_on_as_it_was():
+    request = Request({"type": "http", "path": "/api/projects/a\x00b", "query_string": b"", "headers": []})
+    with pytest.raises(OperationalError):
+        await unstorable_handler(request, OperationalError("SELECT 1", ("a\x00b",), OSError("connection lost")))

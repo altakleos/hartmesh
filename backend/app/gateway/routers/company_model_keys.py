@@ -18,6 +18,7 @@ from app.gateway.provider_keys.discovery import MESSAGES, Destination, ProbeErro
 from app.gateway.provider_keys.service import KEY_MAX_LENGTH
 from app.gateway.routers import people
 from app.gateway.routers.auth import require_session_source
+from app.gateway.storable_text import is_unstorable
 from deerflow.config.app_config import get_app_config
 from deerflow.config.model_provider_catalog import ProviderCatalog, canonical, load_providers, logo_of
 from deerflow.persistence.engine import get_session_factory
@@ -89,7 +90,9 @@ async def _admin(request: Request):
         refuse(str(exc), 429 if str(exc) == "busy" else 409, exc.facts)
     except ProbeError as exc:
         refuse(exc.code)
-    except SQLAlchemyError:
+    except SQLAlchemyError as exc:
+        if is_unstorable(exc):
+            raise
         refuse("unavailable", 503)
 
 
