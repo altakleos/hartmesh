@@ -339,8 +339,15 @@ async def test_external_closure_confirmation_drains_before_cancelled_preparation
         release.set()
         with pytest.raises(asyncio.CancelledError):
             await worker
-        assert environment.provider is client and environment.attachment_id == attached.id
-        assert old.id not in residents.retained and residents.external_slots() == 1
+        # The closing is confirmed in full. The stop then ends the preparation before it takes a place.
+        mounts.contain_host.assert_awaited_once()
+        mounts.attach.assert_not_awaited()
+        assert environment.provider is None and not residents.retained and residents.external_slots() == 0
+        assert residents.entry(execution.instance).preparation is None
+        # Nothing is left in the way of the next message.
+        assert await prepare(parts) is client
+        assert environment.attachment_id == attached.id and residents.external_slots() == 1
+        mounts.contain_host.assert_awaited_once()
     finally:
         release.set()
         await asyncio.gather(worker, return_exceptions=True)
