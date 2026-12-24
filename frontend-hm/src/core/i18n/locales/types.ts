@@ -882,7 +882,7 @@ export interface Translations {
       owned: string;
       perPersonNote: string;
       accountOff: string;
-      accountOffNote: string;
+      accountOffNote: (provider: string | null) => string;
       ownerless: string;
       ownerlessNote: string;
       sharedWithNobody: string;
@@ -2799,6 +2799,8 @@ export interface Translations {
   ownLinks: {
     title: string;
     cannot: string;
+    /** To whoever signs in with a company account. */
+    company: string;
     about: string;
     none: string;
     notLoaded: string;

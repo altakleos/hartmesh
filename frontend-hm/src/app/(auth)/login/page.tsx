@@ -85,11 +85,13 @@ export default function LoginPage() {
   const [loading, setLoading] = useState(false);
   const submitting = useRef(false);
   const openingProvider = useRef(false);
-  const asksAdministrator = (key: Refusal | null) =>
+  /** Asks an administrator already, or names a link that another one would end. */
+  const saysWhatToDo = (key: Refusal | null) =>
     key !== null &&
     (Object.values(refusalCodes).includes(
       key as (typeof refusalCodes)[keyof typeof refusalCodes],
     ) ||
+      key === "newLink" ||
       key === "noSignInOffered");
   const emailInput = useRef<HTMLInputElement>(null);
   const passwordInput = useRef<HTMLInputElement>(null);
@@ -443,7 +445,7 @@ export default function LoginPage() {
         </Button>
       )}
 
-      {!asksAdministrator(currentRefusal) && (
+      {!saysWhatToDo(currentRefusal) && (
         <p className="text-muted-foreground mt-7 border-t pt-3 text-[13px] leading-relaxed sm:mt-8 sm:pt-4">
           {linksOffered && isLogin
             ? copy.forgotPassword

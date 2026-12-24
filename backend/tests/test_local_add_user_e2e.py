@@ -6,11 +6,11 @@ runs the deployer's command the way the deployer does, as a subprocess inside
 the deployment reading one JSON document back. What a tenant would see: with
 registration closed a visitor cannot sign up, the readiness signal and the
 start line say so, an administrator adds a person and stays signed in as
-themselves, the person signs in once with the one-time password, chooses
-their own and runs an ordinary chat turn with a tool in the sandbox, and the
-one-time password opens nothing afterwards; the command does the same from a
-shell; and in sign-on-only mode neither surface adds anyone. The one-time
-passwords appear nowhere in the journal or the command's stderr.
+themselves, the person chooses a password with the link and runs an ordinary
+chat turn with a tool in the sandbox, and the link opens nothing afterwards;
+the command adds somebody from a shell, with a one-time password; and in
+sign-on-only mode neither surface adds anyone. The key of the link and the
+one-time password appear nowhere in the journal or the command's stderr.
 """
 
 from __future__ import annotations
@@ -23,6 +23,7 @@ import subprocess
 import sys
 import uuid
 from collections.abc import Iterator
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -172,20 +173,21 @@ def test_with_registration_closed_an_administrator_adds_a_person_who_signs_in_on
             assert (health["auth_mode"], health["registration"]) == ("local", "closed"), health
             signup = visitor.post("/api/v1/auth/register", json={"email": "stranger@example.com", "password": "Tr0ub4dor3a"})
             assert signup.status_code == 403 and signup.json()["detail"]["code"] == "registration_disabled", signup.text
-            assert visitor.get("/api/v1/auth/setup-status").json() == {"needs_setup": True, "registration_enabled": False, "sign_on_only": False}
+            assert visitor.get("/api/v1/auth/setup-status").json() == {"needs_setup": True, "registration_enabled": False, "sign_on_only": False, "password_links": True}
 
         with _client(base) as owner:
             assert owner.post("/api/v1/auth/initialize", json=OWNER).status_code == 201
             me_before = owner.get("/api/v1/auth/me").json()
             session_before = owner.cookies.get("access_token")
-            added = owner.post("/api/v1/auth/users", json={"email": PERSON}, headers=_csrf(owner))
+            person_added = {"email": PERSON, "today": str(datetime.now(UTC).date())}
+            added = owner.post("/api/v1/auth/users", json=person_added, headers=_csrf(owner))
             assert added.status_code == 201, added.text
             assert "access_token" not in added.headers.get("set-cookie", "") and owner.cookies.get("access_token") == session_before, "no cookie for the administrator"
-            one_time = added.json()["one_time_password"]
-            passwords.append(one_time)
-            assert added.json()["system_role"] == "user" and added.headers["cache-control"] == "no-store"
+            key = added.json()["key"]
+            passwords.append(key)
+            assert added.json()["address"] == PERSON and added.headers["cache-control"] == "no-store"
             assert owner.get("/api/v1/auth/me").json() == me_before, "the administrator is still themselves"
-            duplicate = owner.post("/api/v1/auth/users", json={"email": PERSON}, headers=_csrf(owner))
+            duplicate = owner.post("/api/v1/auth/users", json=person_added, headers=_csrf(owner))
             assert duplicate.status_code == 400 and duplicate.json()["detail"]["code"] == "email_already_exists"
             minted = owner.post("/api/v1/auth/pats", json={"name": "automation", "scopes": ["threads:read", "threads:write"]}, headers=_csrf(owner))
             assert minted.status_code == 201, minted.text
@@ -195,13 +197,11 @@ def test_with_registration_closed_an_administrator_adds_a_person_who_signs_in_on
             refused = by_token.post("/api/v1/auth/users", json={"email": "other@example.com"}, headers={"Authorization": f"Bearer {token}"})
             assert refused.status_code == 403, refused.text
 
-        # Before setup: the session reaches setup and nothing else.
-        with _client(base) as early:
-            assert _login(early, PERSON, one_time).json()["needs_setup"] is True
-            blocked = early.post("/api/threads", json={"thread_id": str(uuid.uuid4()), "metadata": {}}, headers=_csrf(early))
-            assert blocked.status_code == 403 and blocked.json()["detail"]["code"] == "setup_required", blocked.text
-
-        with contextlib.closing(_complete_setup(base, PERSON, one_time)) as person:
+        with contextlib.closing(_client(base)) as person:
+            # Before the link is used there is no password that signs anybody in.
+            assert _login(person, PERSON, key).status_code == 401
+            chosen = person.post("/api/v1/auth/links/choose", json={"key": key, "password": CHOSEN})
+            assert chosen.status_code == 200, chosen.text
             assert person.get("/api/v1/auth/me").json()["needs_setup"] is False
             thread_id = str(uuid.uuid4())
             assert person.post("/api/threads", json={"thread_id": thread_id, "metadata": {}}, headers=_csrf(person)).status_code == 200
@@ -215,8 +215,9 @@ def test_with_registration_closed_an_administrator_adds_a_person_who_signs_in_on
         assert refused.status_code == 403, "a user cannot add people"
 
         with _client(base) as replay:
-            stale = _login(replay, PERSON, one_time)
-            assert stale.status_code == 401 and stale.json()["detail"]["code"] == "invalid_credentials", "once the person chose their own, the one-time password opens nothing"
+            stale = replay.post("/api/v1/auth/links/choose", json={"key": key, "password": CHOSEN})
+            assert stale.status_code == 410 and stale.json()["detail"]["code"] == "link_dead", "the link opens nothing twice"
+            assert _login(replay, PERSON, CHOSEN).status_code == 200
 
         # The deployer's surface: the same operation from a shell.
         code, document, err = _add_user_command("--email", "sam@example.com")
@@ -228,7 +229,7 @@ def test_with_registration_closed_an_administrator_adds_a_person_who_signs_in_on
         with contextlib.closing(_complete_setup(base, "sam@example.com", document["one_time_password"])) as sam:
             assert sam.get("/api/v1/auth/me").json()["email"] == "sam@example.com"
 
-    assert all(password not in line for password in passwords for line in journal.lines), "no one-time password is ever logged"
+    assert all(password not in line for password in passwords for line in journal.lines), "neither the key of a link nor a one-time password is ever logged"
 
 
 def test_with_registration_open_the_door_and_the_signal_say_open(journal: _Journal, tmp_path_factory: pytest.TempPathFactory) -> None:
@@ -255,7 +256,7 @@ def test_sign_on_only_adds_nobody_on_either_surface(journal: _Journal, tmp_path_
                 landed = owner.get(at_provider.headers["location"])
                 assert landed.status_code == 302 and landed.headers["location"].startswith("/auth/callback"), landed.text
                 assert owner.get("/api/v1/auth/me").json()["system_role"] == "admin"
-                refused = owner.post("/api/v1/auth/users", json={"email": PERSON}, headers=_csrf(owner))
+                refused = owner.post("/api/v1/auth/users", json={"email": PERSON, "today": str(datetime.now(UTC).date())}, headers=_csrf(owner))
                 assert refused.status_code == 403 and refused.json()["detail"]["code"] == "sign_on_required", refused.text
             code, document, _ = _add_user_command("--email", PERSON)
             assert code == 1 and document["error"] == "sign_on_required", document

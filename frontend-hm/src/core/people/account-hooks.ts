@@ -53,13 +53,15 @@ const toldOf = (act: Act, person: Account | Deleted): Told | null =>
 
 /**
  * Whether the list agrees: a row that is still there will go, and somebody let
- * in can have been deleted once more, with another id.
+ * in can have been deleted once more. Several who were deleted can have had one
+ * address, but only one account has it.
  */
 const holds = ({ act, person }: Told, { people, deleted }: Accounts) =>
   act === "delete"
     ? !people.some(({ id }) => id === person.id)
-    : !deleted.some(
-        ({ id, email }) => id === person.id || email === person.email,
+    : !deleted.some(({ id }) => id === person.id) &&
+      people.some(
+        ({ email }) => email.toLowerCase() === person.email.toLowerCase(),
       );
 
 /** The accounts of this installation, and the acts on them. */

@@ -193,9 +193,9 @@ class HeldConnectionGrantRow(Base):
 
 
 class AccountReturnedWorkRow(Base):
-    """What really came back to an account that was turned on, by the act that did it: numbers by plain words.
+    """What really came back to an account that was turned on, by the act that did it: the ids of each kind.
 
-    ``told_at`` is set when the person has been told, which happens once.
+    ``told_at`` is set when the person says that they read it, which happens once.
     """
 
     __tablename__ = "account_returned_work"
