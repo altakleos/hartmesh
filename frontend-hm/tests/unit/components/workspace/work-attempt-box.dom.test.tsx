@@ -216,6 +216,23 @@ test("work ending without a result explains where to answer only on an open assi
     screen.queryByText(/Researcher stopped without reporting a result/),
   ).toBeNull();
 });
+test.each([
+  ["en-US", /Press Resume to go on\.$/, /edit the task/],
+  ["zh-CN", /点击“恢复执行”继续。$/, /编辑/],
+] as const)(
+  "somebody who may only resume is not told to edit, in %s",
+  async (locale, ending, edit) => {
+    const props = options();
+    props.record.attempt!.status = "succeeded";
+    props.reader = { name: "Researcher", isOwner: false, owner: "Casey Hall" };
+    props.manager = false;
+    await act(async () => {
+      show(props, locale);
+    });
+    expect(screen.getByText(ending)).toBeTruthy();
+    expect(screen.queryByText(edit)).toBeNull();
+  },
+);
 test("unknown stop outcomes offer only a manual exact retry", async () => {
   rs.mocked(api.commandWork).mockRejectedValueOnce(new TypeError("PRIVATE"));
   show();

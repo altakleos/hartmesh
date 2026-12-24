@@ -451,7 +451,7 @@ function AttemptBox({
         !told && (
           <p>
             {reader.isOwner || canResume
-              ? copy.endedWithoutReport(name)
+              ? copy.endedWithoutReport(name, manager || reader.isOwner)
               : copy.endedWithoutReportReader(name, reader.owner)}
           </p>
         )}

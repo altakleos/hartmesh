@@ -224,7 +224,9 @@ async function open(
     if (address.includes("edit=1"))
       await expect(form.getByText(/^Nova · /)).toBeVisible();
     else
-      await expect(form.getByRole("option", { name: "Nova" })).toBeAttached();
+      await expect(form.locator(`option[value="${NOVA}"]`)).toHaveText(
+        zh ? "Nova · 共享" : "Nova · Shared",
+      );
     if (!address.includes("/chats/"))
       await expect(form.getByTestId("schedule-preview")).toBeVisible();
   }
@@ -278,7 +280,9 @@ test("@phone the keyboard fills in the form and sends it once", async ({
   await page.keyboard.type("Count the shelves and say what is missing.");
   const who = form.getByRole("combobox").first();
   await who.focus();
-  await who.selectOption({ label: "Nova" });
+  await who.selectOption({ label: "Nova · Shared" });
+  await form.getByRole("switch", { name: "Open to everyone" }).focus();
+  await page.keyboard.press("Space");
   await form.getByRole("radio", { name: "Repeats" }).focus();
   await page.keyboard.press("ArrowLeft");
   await expect(form.getByRole("radio", { name: "Once" })).toBeChecked();
@@ -291,6 +295,7 @@ test("@phone the keyboard fills in the form and sends it once", async ({
   expect(sent[0]!.body).toMatchObject({
     instance_id: NOVA,
     objective: "Count the shelves and say what is missing.",
+    open_to_everyone: true,
   });
 });
 
@@ -333,10 +338,13 @@ for (const zh of [false, true])
         .getByRole("button", { name: zh ? "详细设置" : "Details" })
         .click();
       await fits(page);
-      for (const synth of ["Nova", "Vega", "Rigel"]) {
-        await who.selectOption({ label: synth });
+      for (const synth of [NOVA, VEGA, RIGEL]) {
+        await who.selectOption(synth);
         await fits(page);
       }
+      await who.selectOption(VEGA);
+      await form.getByRole("switch").click();
+      await fits(page);
     });
 
 const EDIT = "/workspace/scheduled-tasks?task=shelves&edit=1";
@@ -499,6 +507,7 @@ for (const zh of [false, true])
     const { form } = await open(page, { zh });
     const shoot = (name: string) =>
       page.screenshot({
+        animations: "disabled",
         path: `${PICTURES}/${name}-${zh ? "zh" : "en"}-${isMobile ? "phone" : "desk"}.png`,
       });
     const words = form.getByRole("textbox").first();
@@ -510,7 +519,7 @@ for (const zh of [false, true])
     await details.click();
     await form.locator("fieldset fieldset").last().scrollIntoViewIfNeeded();
     await shoot("06");
-    await who.selectOption({ label: "Nova" });
+    await who.selectOption(NOVA);
     await words.fill(
       "Count the shelves in the store room. Say what is missing, and what has to be ordered this week.",
     );
@@ -526,9 +535,11 @@ for (const zh of [false, true])
     await when(0);
     await words.scrollIntoViewIfNeeded();
     await shoot("04");
-    await who.selectOption({ label: "Vega" });
+    await who.selectOption(VEGA);
     await shoot("07");
-    await who.selectOption({ label: "Rigel" });
+    await form.getByRole("switch").click();
+    await shoot("11");
+    await who.selectOption(RIGEL);
     await shoot("08");
     await words.fill("");
     await form.locator("button[type=submit]").click();

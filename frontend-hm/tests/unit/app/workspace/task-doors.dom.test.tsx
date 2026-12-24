@@ -369,6 +369,13 @@ async function openCard() {
 
 test("a proposal in a conversation opens the form over it, filled in", async () => {
   const dialog = await openCard();
+  // Who can open it is chosen in the form, so the card promises nothing about it.
+  expect(document.body.textContent).not.toContain("is shared with will see");
+  expect(
+    screen.getByText(
+      "Files of this conversation named here are copied to the task.",
+    ),
+  ).toBeTruthy();
   expect(document.activeElement).toBe(
     within(dialog).getByRole("heading", { level: 1 }),
   );

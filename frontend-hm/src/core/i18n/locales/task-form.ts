@@ -29,11 +29,15 @@ const taskFormEnglish = {
   deadline: (day: string) => `Deadline: ${day}.`,
   seenByYou:
     "Only you see this task and its results. It cannot ask you anything.",
-  seenPrivate: "Only you see this task and its results. Questions come to you.",
-  seenShared: (name: string) =>
-    `Everyone ${name} is shared with, now or later, sees this task, its questions and its results. Questions come to you.`,
-  seenOther: (name: string, owner: string, reviewed: boolean) =>
-    `Everyone ${name} is shared with, now or later, sees this task, its questions and its results. Questions go to ${owner}${reviewed ? ", who reviews the result" : ""}.`,
+  open: "Open to everyone",
+  onlyYouOpen:
+    "Only you can open this task. Questions and the result come to you.",
+  everyoneOpens: (name: string) =>
+    `Everyone who can use ${name}, now or later, can open this task and answer its questions. The result comes to you.`,
+  remembers: (name: string) =>
+    `${name} remembers what it learns, and may use it with anyone it is shared with.`,
+  remembersAlone: (name: string) =>
+    `${name} remembers what it learns, and uses it only with you.`,
   productUses: (product: string) =>
     `${product} can use what your chats use: your files, the web and your company's connections.`,
   synthUses: (name: string, connections: string[]) =>
@@ -93,11 +97,14 @@ const taskFormChinese: TaskFormTexts = {
   noDue: "移除截止时间",
   deadline: (day) => `截止时间：${day}。`,
   seenByYou: "只有你能看到此任务及其结果。它无法向你提问。",
-  seenPrivate: "只有你能看到此任务及其结果。它会向你提问。",
-  seenShared: (name) =>
-    `${name} 现在或以后共享给的每个人都能看到此任务、它的问题和结果。它会向你提问。`,
-  seenOther: (name, owner, reviewed) =>
-    `${name} 现在或以后共享给的每个人都能看到此任务、它的问题和结果。它会向 ${owner} 提问${reviewed ? `，结果由 ${owner} 审核` : ""}。`,
+  open: "对所有人开放",
+  onlyYouOpen: "只有你能打开此任务。问题和结果都会发给你。",
+  everyoneOpens: (name) =>
+    `所有能使用 ${name} 的人，无论现在还是以后，都能打开此任务并回答它的问题。结果会发给你。`,
+  remembers: (name) =>
+    `${name} 会记住了解到的内容，并可能在与任何共享对象交谈时用到。`,
+  remembersAlone: (name) =>
+    `${name} 会记住了解到的内容，并且只在与你交谈时使用。`,
   productUses: (product) =>
     `${product} 可以使用你的对话能使用的资源：你的文件、网络和公司的连接。`,
   synthUses: (name, connections) =>

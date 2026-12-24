@@ -226,8 +226,8 @@ export function createEnUS(product: string): Translations {
         `${name}'s last step did not report back. ${name}'s workspace will be closed when ${name}'s other work finishes; this task can be resumed after that.`,
       attemptFailed: (name, support) =>
         `${name} stopped working on this because of an error. Press Resume to try again; if this keeps happening, ask ${support}.`,
-      endedWithoutReport: (name) =>
-        `${name} stopped without reporting a result or asking a question. What it wrote last is in the task’s conversation. If it asked something there, edit the task to say so. Then press Resume.`,
+      endedWithoutReport: (name, mayEdit) =>
+        `${name} stopped without reporting a result or asking a question. What it wrote last is in the task’s conversation. ${mayEdit ? "If it asked something there, edit the task to say so. Then press Resume." : "Press Resume to go on."}`,
       endedWithoutReportReader: (name, owner) =>
         `${name} stopped without reporting a result or asking a question.${owner ? ` It goes on when ${owner} resumes it.` : ""}`,
       recoverActivationNote: "This does not start the work a second time.",
@@ -584,7 +584,7 @@ export function createEnUS(product: string): Translations {
       settings: {
         renamed: "Renamed.",
         briefNote: (name) =>
-          `Saving the brief stops what ${name} is doing now; the next message starts it again. Tasks that are not finished then wait until you confirm them on the Tasks tab.`,
+          `Saving the brief stops what ${name} is doing now; the next message starts it again. After that, unfinished tasks wait until you confirm them on the Tasks tab.`,
         briefApplied: "The brief was saved.",
         runningNow: (name) => `${name} is working right now. That work stops.`,
         deleteUnverified: (name, provider) =>

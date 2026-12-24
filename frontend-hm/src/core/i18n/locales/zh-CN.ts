@@ -216,8 +216,8 @@ export function createZhCN(product: string): Translations {
         `${name}的最后一步没有返回结果。待${name}的其他工作结束后，将关闭${name}的工作环境；之后可恢复此任务。`,
       attemptFailed: (name, support) =>
         `${name}因错误停止了此任务。请点击“恢复执行”以重试；如果持续发生，请联系${support}。`,
-      endedWithoutReport: (name) =>
-        `${name}停止了工作，但没有报告结果或提问。它最后写下的内容在任务对话中。如果它在那里提了问题，请编辑任务说明，然后点击“恢复执行”。`,
+      endedWithoutReport: (name, mayEdit) =>
+        `${name}停止了工作，但没有报告结果或提问。它最后写下的内容在任务对话中。${mayEdit ? "如果它在那里提了问题，请编辑任务说明，然后点击“恢复执行”。" : "点击“恢复执行”继续。"}`,
       endedWithoutReportReader: (name, owner) =>
         `${name}停止了工作，但没有报告结果或提问。${owner ? `${owner} 恢复后，它才会继续执行。` : ""}`,
       recoverActivationNote: "这不会重复启动工作。",
@@ -337,7 +337,7 @@ export function createZhCN(product: string): Translations {
         writeFailed: "无法确认更改。请先检查当前连接，再决定是否重试。",
         giveTitle: (name, connection) => `为 ${name} 开启 ${connection}？`,
         giveScope: (name) =>
-          `${name}可以在对话、任务以及获准软件包发起的工作中使用此连接，也可以用它为无人值守的大型任务生成最终回复。以上用途均无需事先询问。`,
+          `${name}可以在对话、任务以及获准软件包发起的工作中使用此连接，也可以用它为无人值守的大型作业生成最终回复。以上用途均无需事先询问。`,
         giveData: (name) =>
           `${name}可以读取的任何内容，包括对话、附件、文件和「公司共享」文件夹里的内容，都可能被发送到该服务。它可能根据他人的请求或读到的内容采取行动，包括公司外部人员通过连接返回的信息。你决定共享给谁以及开启哪些连接，外部服务决定返回什么内容。`,
         giveAccount:
@@ -1935,14 +1935,14 @@ export function createZhCN(product: string): Translations {
         "starting-elsewhere": "工作区正在启动。",
         "run-limit": "Synth 正在其他对话中工作。",
         "goal-active": "此对话有一个进行中的目标。",
-        unavailable: "当时无法运行大型任务。",
-        interrupted: "任务中断。你可以请智能体根据已保存的结果重新回复。",
-        cancelled: "任务已停止。",
-        stopped_by_requester: "你已停止此任务。",
+        unavailable: "当时无法运行大型作业。",
+        interrupted: "作业中断。你可以请智能体根据已保存的结果重新回复。",
+        cancelled: "作业已停止。",
+        stopped_by_requester: "你已停止此作业。",
         stopped_by_manager: "已被 Synth 的所有者停止。",
         source_ended: "原始请求已停止。",
-        start_timeout: "任务未能在规定时间内启动。",
-        time_limit: "任务已达到时限。",
+        start_timeout: "作业未能在规定时间内启动。",
+        time_limit: "作业已达到时限。",
         "account-changed": "你的账号已发生变化。",
         "access-lost": "此对话的访问权限已变化。",
         "agent-paused": "Synth 已暂停。",
@@ -1956,16 +1956,16 @@ export function createZhCN(product: string): Translations {
       },
       finishedChecks: (finished, total) =>
         `共 ${total} 项检查，已完成 ${finished} 项。`,
-      conversationBusy: "大型任务结束前，此对话处于忙碌状态。",
+      conversationBusy: "大型作业结束前，此对话处于忙碌状态。",
       deadlineSummary: (count) => `已达到时间上限，${count} 项检查未及时完成。`,
       itemDeadline: "此项检查未在时间上限内完成。",
       unavailableNotice: (finished, total) =>
-        `大型任务尚未完成就被取消。当时无法运行大型任务。共 ${total} 项检查，已完成 ${finished} 项。你可以在批任务中查看结果。该任务不会继续运行。`,
-      openPanel: "打开批任务",
-      askAgain: "再次提问即可启动新任务。",
-      switchedOff: "目前已关闭大型任务。",
+        `大型作业尚未完成就被取消。当时无法运行大型作业。共 ${total} 项检查，已完成 ${finished} 项。你可以在批处理中查看结果。该作业不会继续运行。`,
+      openPanel: "打开批处理",
+      askAgain: "再次提问即可启动新作业。",
+      switchedOff: "目前已关闭大型作业。",
       dismiss: "关闭提示",
-      followUpPending: "这批任务结束后，会继续完成你要求的后续工作。",
+      followUpPending: "这批作业结束后，会继续完成你要求的后续工作。",
       followUpStopped: "已停止自动接续。",
       label: "批处理",
       title: "子智能体批处理",

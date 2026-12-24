@@ -626,15 +626,12 @@ export function TaskForm({
           who={draft.who}
           doer={doer}
           synths={synths}
-          // Without the brief nothing is promised.
-          reviewed={
-            definition.isPending
-              ? undefined
-              : definition.isSuccess && reviewed(draft, doer, policy)
-          }
           fixed={!!basis}
           error={whoError}
-          choose={(who) => change({ who })}
+          open={!!draft.open}
+          // With another synth it would be opened to other people.
+          choose={(who) => change({ who, open: false })}
+          turn={basis ? undefined : (open) => change({ open })}
         />
         {!record && (
           <TaskWhen
