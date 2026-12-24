@@ -1,6 +1,6 @@
 """Keep with a synth the job it was made from.
 
-`0090_agent_instance_jobs` follows `0087_administrator_sources`. The table starts
+`0090_agent_instance_jobs` follows `0088_stored_nul`. The table starts
 empty: of an earlier synth nobody knows which job it began with. Downgrade
 refuses while it holds a row.
 """
@@ -9,7 +9,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision = "0090_agent_instance_jobs"
-down_revision = "0087_administrator_sources"
+down_revision = "0088_stored_nul"
 branch_labels = None
 depends_on = None
 

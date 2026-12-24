@@ -7,6 +7,9 @@ place get `with`; an empty choice gives nothing. Less than `with` blocks downgra
 
 `0090_agent_instance_jobs`: a row blocks downgrade.
 
+`0088_stored_nul`: PostgreSQL only; removes stored NULs from the JSON columns that queries open.
+A new query on another free-text JSON column needs the same repair.
+
 `0087_administrator_sources`: a `here` row blocks downgrade; the others are derived again.
 
 `0086_password_links` (not resets), `0083_held_while_off`: a row blocks downgrade.
