@@ -139,6 +139,7 @@ def _phase_at(wire: dict[str, Any], phase: str) -> float | None:
 
 def _reset_process_singletons(monkeypatch: pytest.MonkeyPatch) -> None:
     from app.gateway import deps as deps_module
+    from deerflow.agents.memory import manager as memory_module
     from deerflow.config import app_config as app_config_module
     from deerflow.config import paths as paths_module
     from deerflow.persistence import engine as engine_module
@@ -147,7 +148,8 @@ def _reset_process_singletons(monkeypatch: pytest.MonkeyPatch) -> None:
     # The provider singleton outlives a served Gateway; the next one must
     # build its own from its own config. So does the users-table provider
     # cached in deps: left alone, a second served Gateway would keep reading
-    # the first one's accounts.
+    # the first one's accounts, and the memory manager, which keeps writing
+    # into the folder of the Gateway that made it.
     shutdown_sandbox_provider()
     for module, attr in (
         (app_config_module, "_app_config"),
@@ -158,6 +160,8 @@ def _reset_process_singletons(monkeypatch: pytest.MonkeyPatch) -> None:
         (engine_module, "_session_factory"),
         (deps_module, "_cached_local_provider"),
         (deps_module, "_cached_repo"),
+        (memory_module, "_memory_manager"),
+        (memory_module, "_memory_judge_signature"),
     ):
         monkeypatch.setattr(module, attr, None, raising=False)
 
