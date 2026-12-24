@@ -1112,7 +1112,8 @@ export default function ChatPage() {
                               )}
                             {binding && instance && (
                               <ConversationPrivacy
-                                key={threadId}
+                                // Not the bare id: the paused notice beside it has that one.
+                                key={`hearers:${threadId}`}
                                 synth={instance}
                                 kind={people.kind}
                                 here={people.people}
