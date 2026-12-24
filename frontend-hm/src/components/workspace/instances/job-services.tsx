@@ -149,7 +149,7 @@ type ServiceNeeds = ReturnType<typeof useServiceNeeds>;
 export const ROW =
   "grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-2 py-3 @[26rem]:grid-cols-[auto_minmax(0,1fr)_auto]";
 export const CONTROL =
-  "col-span-full h-auto max-w-full justify-self-start whitespace-normal @max-[12rem]:px-3 @[12rem]:col-span-1 @[12rem]:col-start-2 @[26rem]:col-start-3";
+  "col-span-full h-auto min-h-9 max-w-full justify-self-start whitespace-normal @max-[12rem]:px-3 @[12rem]:col-span-1 @[12rem]:col-start-2 @[26rem]:col-start-3";
 
 /** One item of the card's list for each service. */
 export function ServiceRows({ services }: { services: ServiceNeeds }) {

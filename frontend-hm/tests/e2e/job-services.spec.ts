@@ -369,6 +369,10 @@ for (const [language, copy] of Object.entries(words) as [string, Copy][]) {
           .all()) {
           const inText =
             (await control.getAttribute("data-variant")) === "link";
+          // The message box lies over the end of what scrolls.
+          await control.evaluate((button) =>
+            button.scrollIntoView({ block: "start" }),
+          );
           await expectPressableTarget(
             control,
             small && isMobile && !inText ? 44 : 24,

@@ -250,13 +250,11 @@ test("a shared synth nobody has yet offers to share it", async ({ page }) => {
   await expect(page.getByRole("dialog")).toBeVisible();
 });
 
-test("in Chinese @phone", async ({ page }) => {
+test("in Chinese @phone", async ({ page, baseURL }) => {
   await arrange(page);
   await page
     .context()
-    .addCookies([
-      { name: "locale", value: "zh-CN", url: "http://localhost:3000" },
-    ]);
+    .addCookies([{ name: "locale", value: "zh-CN", url: baseURL! }]);
   await page.goto(path + "?welcome=1");
   await expect(box(page)).toHaveValue("看看种子清单。");
   await expect(
@@ -297,6 +295,7 @@ test("a library with no room says so in the row", async ({ page }) => {
 for (const [width, size] of [
   [360, 100],
   [720, 200],
+  [320, 200],
 ] as const)
   test(`nothing is cut off at ${width} px and ${size}% text`, async ({
     page,
@@ -312,6 +311,14 @@ for (const [width, size] of [
       ),
     );
     expect(over).toEqual([0, 0]);
+    // No control sticks out of the card.
+    const out = await card(page).evaluate((element) => {
+      const { right } = element.getBoundingClientRect();
+      return [...element.querySelectorAll("button")].filter(
+        (button) => button.getBoundingClientRect().right > right,
+      ).length;
+    });
+    expect(out).toBe(0);
     await page.screenshot({ path: `test-results/card-${width}.png` });
   });
 
@@ -328,4 +335,150 @@ test("a colleague gets no card", async ({ page }) => {
   await page.waitForTimeout(1000);
   await expect(card(page)).toHaveCount(0);
   expect(saves).toEqual([]);
+});
+
+test("a removed file added again under its name is found", async ({ page }) => {
+  await arrange(page, {
+    job: { conversation: MOCK_THREAD_ID, given: { "1": "plan.txt" } },
+  });
+  await page.goto(path);
+  await expect(add(page, "A garden plan")).toBeVisible();
+  await choose(page, "A garden plan", "plan.txt");
+  await expect(card(page)).toContainText(
+    "It has plan.txt, in every conversation.",
+  );
+});
+
+/** Two files for a message: nothing but a row's button says which one a file is. */
+const TWO = [
+  NEEDS[0]!,
+  { file: { en: "A price list", zh: "一份价目表" }, for: "message" as const },
+];
+
+for (const then of ["cancelled", "left open"] as const)
+  test(`a picture pasted after the window was ${then} is not the file asked for`, async ({
+    page,
+  }) => {
+    const { saves } = await arrange(page, { job: { needs: TWO } });
+    await page.goto(path + "?welcome=1");
+    const chooser = page.waitForEvent("filechooser");
+    await add(page, "A seed list").click();
+    const input = (await chooser).element();
+    // A browser that says nothing about a cancelled window still sees the paste.
+    if (then === "cancelled") await input.dispatchEvent("cancel");
+    await box(page).evaluate((element) => {
+      const data = new DataTransfer();
+      data.items.add(new File(["x"], "image.png", { type: "image/png" }));
+      element.dispatchEvent(
+        new ClipboardEvent("paste", {
+          clipboardData: data,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    });
+    await expect(page.getByTitle("image.png")).toBeVisible();
+    await page.waitForTimeout(500);
+    expect(saves).toEqual(["PUT conversation"]);
+  });
+
+test("a refused Hide this says so and the card stays", async ({ page }) => {
+  await arrange(page);
+  await page.route("**/api/agent-instances/*/job/hidden", (route) =>
+    route.fulfill({ status: 500, json: { detail: "no" } }),
+  );
+  await page.goto(path + "?welcome=1");
+  await card(page).getByRole("button", { name: "Hide this" }).click();
+  await expect(card(page).getByRole("alert")).toHaveText(
+    "That could not be saved. Try again.",
+  );
+});
+
+test("a file whose upload the page left is asked for again", async ({
+  page,
+}) => {
+  const { state, saves } = await arrange(page);
+  state.uploadGate = new Promise<void>(() => undefined);
+  await page.goto(path + "?welcome=1");
+  await choose(page, "A garden plan", "plan.txt");
+  await expect.poll(() => state.writes.length).toBe(1);
+  state.uploadGate = null;
+  await page.goto(path);
+  await expect(add(page, "A garden plan")).toBeVisible();
+  await expect(card(page)).not.toContainText("It has plan.txt");
+  expect(saves).not.toContain("PUT files/1");
+});
+
+const clip = (page: Page, name: string) =>
+  page
+    .locator("input[type='file'][multiple]")
+    .first()
+    .setInputFiles(file(name));
+
+test("with one row for the message, a file from the paper clip is it", async ({
+  page,
+}) => {
+  const { saves } = await arrange(page);
+  await page.goto(path + "?welcome=1");
+  await expect(add(page, "A seed list")).toBeVisible();
+  await clip(page, "seeds.txt");
+  await expect.poll(() => saves).toContain("PUT files/0");
+  await expect(card(page)).toContainText(
+    "seeds.txt is attached to your message below.",
+  );
+});
+
+test("with two rows, a file from the paper clip is neither", async ({
+  page,
+}) => {
+  const { saves } = await arrange(page, { job: { needs: TWO } });
+  await page.goto(path + "?welcome=1");
+  await expect(add(page, "A seed list")).toBeVisible();
+  await clip(page, "seeds.txt");
+  await expect(page.getByTitle("seeds.txt")).toBeVisible();
+  await page.waitForTimeout(500);
+  expect(saves).toEqual(["PUT conversation"]);
+});
+
+const row = (page: Page, need: string) =>
+  card(page).getByRole("listitem").filter({ hasText: need });
+
+for (const [need, name] of [
+  ["A seed list", "seeds.txt"],
+  ["A garden plan", "plan.txt"],
+] as const)
+  test(`the focus stays with the row after a file is added: ${need}`, async ({
+    page,
+  }) => {
+    await arrange(page);
+    await page.goto(path + "?welcome=1");
+    const chooser = page.waitForEvent("filechooser");
+    await add(page, need).focus();
+    await page.keyboard.press("Enter");
+    await (await chooser).setFiles(file(name));
+    await expect(row(page, need)).toContainText(name);
+    await expect(row(page, need)).toBeFocused();
+  });
+
+test("after Hide this the message box has the focus", async ({ page }) => {
+  await arrange(page);
+  await page.goto(path + "?welcome=1");
+  await card(page).getByRole("button", { name: "Hide this" }).focus();
+  await page.keyboard.press("Enter");
+  await expect(card(page)).toHaveCount(0);
+  await expect(box(page)).toBeFocused();
+});
+
+test("where the library can't be read the card stays and the row asks", async ({
+  page,
+}) => {
+  await arrange(page, {
+    job: { conversation: MOCK_THREAD_ID, given: { "1": "plan.txt" } },
+  });
+  await page.route("**/api/file-browser/v1/agents/*/folder**", (route) =>
+    route.fulfill({ status: 503, json: { reason: "storage-busy" } }),
+  );
+  await page.goto(path);
+  await expect(add(page, "A seed list")).toBeVisible();
+  await expect(add(page, "A garden plan")).toBeVisible();
 });

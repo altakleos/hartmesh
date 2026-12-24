@@ -1,6 +1,6 @@
 "use client";
 
-import { useQueries } from "@tanstack/react-query";
+import { useQueries, useQueryClient } from "@tanstack/react-query";
 import { FileText } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
@@ -55,12 +55,18 @@ type SentMessage = {
   additional_kwargs?: Record<string, unknown>;
 };
 
+/** Where the card keeps what it has seen of the library's folders. */
+const listingsKey = (user: string | undefined, synth: string) =>
+  ["agent-instances", user, synth, "card-file"] as const;
+
 /**
  * The files chosen on the card on their way into the library. Held by the page:
  * the card moves when the first message is sent, and an upload must not end there.
  */
 export function useCardUploads(synth: SynthDetail | null, refresh: () => void) {
   const id = synth?.id ?? "";
+  const client = useQueryClient();
+  const { user } = useAuth();
   const transfers = useAgentFileTransfers({
     instanceId: id,
     folder: "",
@@ -82,12 +88,18 @@ export function useCardUploads(synth: SynthDetail | null, refresh: () => void) {
       noting.current.add(row.id);
       setFailed(false);
       void noteGivenFile(id, number, path).then(
-        () => latest.current(),
+        () => {
+          // Under a name that was looked for before, the old answer says gone.
+          void client.invalidateQueries({
+            queryKey: listingsKey(user?.id, id),
+          });
+          latest.current();
+        },
         () => setFailed(true),
       );
       remove(row.id);
     }
-  }, [rows, remove, id]);
+  }, [rows, remove, id, client, user?.id]);
   return {
     failed,
     rows: (number: number) =>
@@ -113,6 +125,8 @@ interface JobCardProps {
   refresh: () => void;
   /** Holds the conversation in which something was still missing on this visit. */
   missingIn: React.RefObject<string | null>;
+  /** Where the focus goes when the card is put away. */
+  hidden: () => void;
 }
 
 /** What the job of a synth still needs, in its owner's first conversation. */
@@ -155,6 +169,7 @@ function Card({
   refresh,
   missingIn,
   uploads,
+  hidden: left,
   hide,
 }: JobCardProps & {
   job: NonNullable<SynthDetail["job"]>;
@@ -178,7 +193,7 @@ function Card({
   );
   const listings = useQueries({
     queries: kept.map((name) => ({
-      queryKey: ["agent-instances", user?.id, synth.id, "card-file", name],
+      queryKey: [...listingsKey(user?.id, synth.id), name],
       queryFn: ({ signal }: { signal: AbortSignal }) =>
         readAgentFolder(
           synth.id,
@@ -197,10 +212,9 @@ function Card({
         listing.data.truncated ||
         listing.data.files.some((file) => file.path === kept[number])
       );
-    // A folder that is gone took the file with it.
-    return (listing.error as { status?: number } | null)?.status === 404
-      ? false
-      : undefined;
+    // A folder that is gone took the file with it, and one that can't be read
+    // shows nothing: the row asks again.
+    return listing.isError ? false : undefined;
   };
   const [failed, setFailed] = useState(false);
   const latest = useRef(refresh);
@@ -209,28 +223,6 @@ function Card({
     setFailed(false);
     void change.then(refresh, () => setFailed(true));
   };
-
-  // The file attached after "Add a file" is the one for that row.
-  const waiting = useRef<{ number: number; before: Set<string> } | null>(null);
-  useEffect(() => {
-    const wanted = waiting.current;
-    const added =
-      wanted && attachments.files.find((part) => !wanted.before.has(part.id));
-    if (!wanted || !added?.filename) return;
-    waiting.current = null;
-    setFailed(false);
-    // The file is this conversation's, so the card is claimed for it first: a
-    // claim that takes over from a deleted one drops what was attached before.
-    const note = () => noteGivenFile(synth.id, wanted.number, added.filename!);
-    void (
-      job.conversation === threadId
-        ? note()
-        : keepFirstConversation(synth.id, threadId).then(note)
-    ).then(
-      () => latest.current(),
-      () => setFailed(true),
-    );
-  }, [attachments.files, synth.id, threadId, job.conversation]);
 
   const sent = sentFiles(messages);
   const states = files.map((need, number) => {
@@ -246,6 +238,61 @@ function Card({
       : { at: "missing" as const };
   });
   // A time has no row yet, so nothing says that all is there.
+  // A file attached to the message is for the row whose button was used, else for
+  // the only row that is open.
+  const open = states.flatMap((state, number) =>
+    files[number]!.for === "message" && state.at === "missing" ? [number] : [],
+  );
+  const openRows = useRef(open);
+  openRows.current = open;
+  const rows = useRef<(HTMLLIElement | null)[]>([]);
+  // The pressed button goes with the answer, so the focus moves to its row.
+  const settle = (number: number) => rows.current[number]?.focus();
+  const waiting = useRef<number | null>(null);
+  // It ends with the window that was opened: what is pasted or dropped later, or
+  // chosen after a cancelled window, is not the file that was asked for.
+  useEffect(() => {
+    const over = () => {
+      waiting.current = null;
+    };
+    const cancelled = ({ target }: Event) => {
+      if (target instanceof HTMLInputElement && target.type === "file") over();
+    };
+    document.addEventListener("cancel", cancelled, true);
+    document.addEventListener("paste", over, true);
+    document.addEventListener("drop", over, true);
+    return () => {
+      document.removeEventListener("cancel", cancelled, true);
+      document.removeEventListener("paste", over, true);
+      document.removeEventListener("drop", over, true);
+    };
+  }, []);
+  const seen = useRef(new Set<string>());
+  useEffect(() => {
+    const added = attachments.files.find((part) => !seen.current.has(part.id));
+    for (const part of attachments.files) seen.current.add(part.id);
+    if (!added?.filename) return;
+    const asked = waiting.current;
+    waiting.current = null;
+    const number =
+      asked ??
+      (openRows.current.length === 1 ? openRows.current[0] : undefined);
+    if (number === undefined) return;
+    if (asked !== null) rows.current[asked]?.focus();
+    setFailed(false);
+    // The file is this conversation's, so the card is claimed for it first: a
+    // claim that takes over from a deleted one drops what was attached before.
+    const note = () => noteGivenFile(synth.id, number, added.filename!);
+    void (
+      job.conversation === threadId
+        ? note()
+        : keepFirstConversation(synth.id, threadId).then(note)
+    ).then(
+      () => latest.current(),
+      () => setFailed(true),
+    );
+  }, [attachments.files, synth.id, threadId, job.conversation]);
+
   // Until a noted file or a service was looked for, nothing is concluded from it.
   const looking =
     services.state === "looking" ||
@@ -273,7 +320,14 @@ function Card({
           const state = states[number]!;
           const title = need.file[language];
           return (
-            <li key={number} className={ROW}>
+            <li
+              key={number}
+              ref={(element) => {
+                rows.current[number] = element;
+              }}
+              tabIndex={-1}
+              className={ROW}
+            >
               <span
                 aria-hidden="true"
                 className="bg-muted text-muted-foreground self-start rounded-md p-2"
@@ -303,12 +357,7 @@ function Card({
                     aria-label={`${copy.add}: ${title}`}
                     disabled={!canAttach}
                     onClick={() => {
-                      waiting.current = {
-                        number,
-                        before: new Set(
-                          attachments.files.map((part) => part.id),
-                        ),
-                      };
+                      waiting.current = number;
                       attachments.openFileDialog();
                     }}
                   >
@@ -325,6 +374,7 @@ function Card({
                   name={job.given[number]}
                   missing={state.at === "missing"}
                   save={save}
+                  settle={() => settle(number)}
                 />
               )}
             </li>
@@ -342,10 +392,15 @@ function Card({
         type="button"
         variant="link"
         className="px-0"
-        onClick={() => {
-          hide();
-          save(hideCard(synth.id));
-        }}
+        // Gone once it is saved: a card that only seemed gone would come back.
+        onClick={() =>
+          save(
+            hideCard(synth.id).then(() => {
+              hide();
+              left();
+            }),
+          )
+        }
       >
         {copy.hide}
       </Button>
@@ -363,6 +418,7 @@ function LibraryFile({
   name,
   missing,
   save,
+  settle,
 }: {
   synth: SynthDetail;
   reader: RefusalReader;
@@ -372,11 +428,13 @@ function LibraryFile({
   name: string | undefined;
   missing: boolean;
   save: (change: Promise<unknown>) => void;
+  settle: () => void;
 }) {
   const copy = useSynthStartCopy().card;
   const { t } = useI18n();
   const input = useRef<HTMLInputElement>(null);
   const [asking, setAsking] = useState(false);
+  const removed = useRef(false);
   const [busy, setBusy] = useState(false);
   const [refused, setRefused] = useState<unknown>();
   const rows = uploads.rows(number);
@@ -391,6 +449,7 @@ function LibraryFile({
         action: "remove",
         path: name,
       });
+      removed.current = true;
       setAsking(false);
       save(forgetGivenFile(synth.id, number));
     } catch (error) {
@@ -409,7 +468,10 @@ function LibraryFile({
         aria-label={title}
         onChange={(event) => {
           const chosen = event.target.files?.[0];
-          if (chosen) uploads.add(number, chosen);
+          if (chosen) {
+            uploads.add(number, chosen);
+            settle();
+          }
           event.target.value = "";
         }}
       />
@@ -458,7 +520,16 @@ function LibraryFile({
           if (!open && !busy) setAsking(false);
         }}
       >
-        <DialogContent showCloseButton={!busy} aria-describedby={undefined}>
+        <DialogContent
+          showCloseButton={!busy}
+          aria-describedby={undefined}
+          onCloseAutoFocus={(event) => {
+            if (!removed.current) return;
+            removed.current = false;
+            event.preventDefault();
+            settle();
+          }}
+        >
           <DialogTitle>{t.synths.library.deleteTitle}</DialogTitle>
           <p className="font-semibold wrap-anywhere">{name}</p>
           <p>
