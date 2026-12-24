@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type RefObject } from "react";
+import { useLayoutEffect, useRef, useState, type RefObject } from "react";
 
 import { ActionDialog } from "@/components/workspace/connections/parts";
 import { ServiceChoiceFields } from "@/components/workspace/connections/service-choice";
@@ -47,6 +47,11 @@ export function ConnectForSynth({
   const admin = user?.system_role === "admin";
   const { run, busy, error } = useConnectionAction(row.name, admin, row.vendor);
   const [choice, setChoice] = useState<ServiceChoice>("without");
+  const outcome = useRef<HTMLParagraphElement>(null);
+  useLayoutEffect(() => {
+    // A small screen shows the end of the window only when it is scrolled.
+    if (error) outcome.current?.scrollIntoView?.({ block: "nearest" });
+  }, [error]);
   const values = { service: row.name, product: t.pages.appName };
   const named = { name: synth.name };
   const less = choiceName(row.choices, "without", language, values);
@@ -109,7 +114,11 @@ export function ConnectForSynth({
       {row.state === "switched-off" && (
         <p className="text-muted-foreground">{fmt(copy.switchesOn)}</p>
       )}
-      {error && <p role="alert">{error}</p>}
+      {error && (
+        <p ref={outcome} role="alert">
+          {error}
+        </p>
+      )}
     </ActionDialog>
   );
 }

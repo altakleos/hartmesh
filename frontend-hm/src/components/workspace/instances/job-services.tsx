@@ -106,12 +106,13 @@ export function useServiceNeeds(synth: Synth, needs: readonly ServiceNeed[]) {
     if (!arrived || !ids.length) return;
     let active = true;
     // What is said on the card is what holds now, so the services are read first.
-    void refetch({ cancelRefetch: false }).then(({ data: now }) => {
+    void refetch({ cancelRefetch: false }).then(({ isSuccess, data: now }) => {
       const row = now?.services.find(
         ({ service_id }) => service_id === arrived.service,
       );
       const key = cardReturnKey(user?.id, synth.id);
-      if (!active || !row || client.getQueryData(key) !== arrived) return;
+      if (!active || !isSuccess || !row || client.getQueryData(key) !== arrived)
+        return;
       client.removeQueries({ queryKey: key, exact: true });
       setLine({ from: arrived, at: standing(row) });
     });

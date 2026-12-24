@@ -678,6 +678,16 @@ test("a card without a row for the service leaves the line to others", async () 
   }
 });
 
+test("the line is not told from a list that could not be read again", async () => {
+  const elsewhere = rs.fn();
+  const view = show();
+  await row();
+  readFails = true;
+  act(() => tellCard(view.client, "kim", SYNTH_ID, line(), elsewhere, 60));
+  await waitFor(() => expect(elsewhere).toHaveBeenCalledTimes(1));
+  expect(status()).toBe("");
+});
+
 test("the line follows what the server says now, and goes once that changes", async () => {
   const back = line({ connected: true, text: "not this one" });
   const elsewhere = rs.fn();
