@@ -115,6 +115,14 @@ export class Company {
       log: string;
     };
   }
+  /** What the Gateway wrote, for the report of a failure; it never adds one of its own. */
+  async gatewayLog() {
+    try {
+      return (await this.secrets()).log;
+    } catch (reason) {
+      return `The Gateway's log could not be read: ${String(reason)}`;
+    }
+  }
 
   /** Writes in Slack: which of Slack's tries was taken in, null for none. */
   async write(

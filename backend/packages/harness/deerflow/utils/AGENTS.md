@@ -270,3 +270,10 @@ uses it for both `_make_gateway_client` and `_make_langgraph_client`.
 override, so the `runs.wait` client for local Gateways is assembled on our own
 `httpx.AsyncClient` with `trust_env=False`; otherwise #7876 keeps reproducing.
 Importing `ChannelManager` must not pull in `deerflow.community.aio_sandbox`.
+
+### Ending long-running tasks
+
+End a task that lives as long as the Gateway with `task_end.end_tasks`, never with
+one `cancel()` and an unbounded wait: the HTTP client can swallow a cancellation
+that comes while it connects, and a loop then goes on for ever. It cancels again,
+gives up after 5 seconds and names what is left. Tests: `tests/test_task_end.py`.

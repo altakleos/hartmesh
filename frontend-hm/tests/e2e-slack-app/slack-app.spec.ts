@@ -9,9 +9,14 @@ import {
 } from "./company";
 
 const test = base.extend<{ company: Company }>({
-  company: async ({ browser, request, baseURL }, provide) => {
+  company: async ({ browser, request, baseURL }, provide, test) => {
     const company = new Company(request, browser, baseURL!);
     await provide(company);
+    if (test.status !== test.expectedStatus) {
+      // Also while a request to the fixture still waits for the Gateway's end.
+      const body = await company.gatewayLog();
+      await test.attach("gateway.log", { body, contentType: "text/plain" });
+    }
     await company.close();
   },
 });
