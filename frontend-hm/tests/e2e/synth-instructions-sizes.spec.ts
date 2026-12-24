@@ -15,6 +15,10 @@ const words = {
     heading: "Its instructions",
     fits: "Confirm it still fits",
     changed: "Researcher's instructions changed after",
+    withdraw: "Withdraw",
+    withdrawing: "Withdraw this assignment?",
+    reopen: "Reopen",
+    reopening: "Reopen this assignment?",
     save: "Save instructions",
     remember: "If it should not remember something, say so here.",
     keep: "Researcher follows what its instructions say about what to keep to itself, but it can still slip.",
@@ -24,6 +28,10 @@ const words = {
     heading: "职责说明",
     fits: "确认仍然适用",
     changed: "Researcher 的职责说明发生了变化",
+    withdraw: "撤回",
+    withdrawing: "撤回此任务？",
+    reopen: "重新打开",
+    reopening: "重新打开此任务？",
     save: "保存职责说明",
     remember: "如果不想让它记住某些内容，请在这里写明。",
     keep: "Researcher 会遵循职责说明中关于哪些内容不外传的要求，但仍有可能说漏。",
@@ -84,7 +92,7 @@ for (const [language, copy] of Object.entries(words))
   });
 
 for (const [language, copy] of Object.entries(words))
-  test(`the window that asks whether an assignment still fits holds at every size, ${language} @phone @workspace-smoke`, async ({
+  test(`the windows that confirm, withdraw and reopen an assignment hold at every size, ${language} @phone @workspace-smoke`, async ({
     page,
     baseURL,
   }) => {
@@ -97,19 +105,32 @@ for (const [language, copy] of Object.entries(words))
       needs_mandate_reconciliation: true,
       brief_changed_at: null,
     });
-    state.work = [waiting];
-    await page.goto(
-      `/workspace/instances?instance=${state.instance.id}&tab=work&work=${waiting.id}`,
-    );
-    await page.getByRole("button", { name: copy.fits }).click();
     const window = page.getByRole("dialog");
-    await expect(window).toContainText(copy.changed);
-    await atEverySize(page, async () => {
-      await settled(window);
-      expect(await past(page, window)).toBeLessThanOrEqual(1);
-      await expectPressableTarget(
-        window.getByRole("button", { name: copy.fits }),
-        24,
+    for (const [status, opens, title, does] of [
+      ["open", copy.fits, copy.changed, copy.fits],
+      ["open", copy.withdraw + "…", copy.withdrawing, copy.withdraw],
+      ["cancelled", copy.reopen + "…", copy.reopening, copy.reopen],
+    ] as const) {
+      state.work = [{ ...waiting, status }];
+      await page.goto(
+        `/workspace/instances?instance=${state.instance.id}&tab=work&work=${waiting.id}`,
       );
-    });
+      await page.getByRole("button", { name: opens, exact: true }).click();
+      await expect(window).toContainText(title);
+      await atEverySize(page, async () => {
+        await settled(window);
+        expect(await past(page, window)).toBeLessThanOrEqual(1);
+        const button = window.getByRole("button", { name: does, exact: true });
+        await expectPressableTarget(button, 24);
+        // A word that is wider than its button sticks out on both sides.
+        const room = await button.evaluate((element) => {
+          const letters = document.createRange();
+          letters.selectNodeContents(element);
+          const text = letters.getBoundingClientRect();
+          const box = element.getBoundingClientRect();
+          return Math.min(text.left - box.left, box.right - text.right);
+        });
+        expect(room).toBeGreaterThanOrEqual(4);
+      });
+    }
   });
