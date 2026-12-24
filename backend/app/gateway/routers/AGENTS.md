@@ -1,5 +1,8 @@
 # Gateway routers
 
+`Depends(storable_text("title", ...))` names free-text fields to drop NUL from, never
+IDs; half a surrogate is 422 anywhere. Read older rows via `without_nul`.
+
 Scan admitted directories. Virtual groups need a visible file. Report truncation.
 Shared loads proof and attribution under its read lock. A selected personal
 delete compares the revision at unlink.
