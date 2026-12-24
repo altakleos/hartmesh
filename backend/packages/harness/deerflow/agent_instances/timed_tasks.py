@@ -162,7 +162,8 @@ async def use_up_date(session, work_id: str) -> None:
 
     Call it in the transaction that writes the start, before that is written.
     A time that has come already leaves nothing behind, for no other work
-    comes of it; whoever is starting it finds that its claim is gone.
+    comes of it; whoever is starting it finds that its claim is gone. A date
+    the task was given after that one had come is still to come and stays.
     """
     if not SYNTH_TASKS_READY or work_id not in await _goes_on(session, [work_id]):
         return
@@ -172,10 +173,13 @@ async def use_up_date(session, work_id: str) -> None:
     if task is None or task.schedule_type != "once":
         return
     coming = select(time, piece).join(piece, piece.occurrence_id == time.id).where(time.task_id == task.id, time.status.in_(("queued", "launching")), piece.work_id.is_(None))
-    for row, beside in (await session.execute(coming.with_for_update().execution_options(populate_existing=True))).all():
+    came = (await session.execute(coming.with_for_update().execution_options(populate_existing=True))).all()
+    for row, beside in came:
         await session.delete(beside)
         await session.flush()
         await session.delete(row)
+    if came and task.next_run_at is not None:
+        return
     # Without its lease a poll that has just taken the task lets go of it.
     task.next_run_at = task.lease_owner = task.lease_expires_at = None
     task.status, task.updated_at = "completed", datetime.now(UTC)

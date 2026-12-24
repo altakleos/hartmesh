@@ -115,8 +115,9 @@ class SynthWorker:
             if resumes is not None:
                 try:
                     await activate_work(self._request(owner_id), instance_id=resumes.instance_id, work_id=resumes.work_id, body=resumes.request, admission=pieces.goes_on_admission(claim, owner_id=owner_id))
-                except AgentConflict as exc:
-                    if exc.reason in {"work-changed", "work-closed"}:
+                except (AgentConflict, Refusal) as exc:
+                    # "piece-working": the work does not wait for "Resume" any more, so this very time is to run anew.
+                    if exc.reason in {"work-changed", "work-closed", "piece-working"}:
                         raise Wait("held") from exc  # by a person, just now: it is looked at again
                     raise
                 return None

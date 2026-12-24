@@ -33,9 +33,10 @@ from app.gateway.work_execution import activate_work
 from app.telegram_bots.authority import AccessOff, internal_request
 from app.telegram_bots.task_time_notices import render_time
 from deerflow.agent_instances.contract import AgentConflict, ResidentBusy
-from deerflow.agent_instances.timed_pieces import TimedPieces
+from deerflow.agent_instances.timed_pieces import TimedPieces, starts_again
+from deerflow.agent_instances.work_execution import WorkExecution
 from deerflow.agent_instances.work_execution_contract import ActivateWork
-from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow
+from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkEventRow
 from deerflow.persistence.scheduled_task_runs.model import ScheduledTaskRunRow
 from deerflow.persistence.scheduled_tasks.model import ScheduledTaskRow
 from deerflow.runtime.run_origin import make_origin
@@ -325,6 +326,80 @@ async def test_what_the_owner_does_during_the_start_is_looked_at_again(company, 
         assert [work.scope.work_id == works[0].scope.work_id for work in works] == [True, False]
 
 
+@pytest.mark.parametrize("moment", [(TimedPieces, "goes_on"), (WorkExecution, "reserve")], ids=["it was looked up", "it is written"])
+async def test_new_words_during_the_start_are_worked_on_by_a_new_run(company, works, act, monkeypatch, moment):
+    """They close the question, so there is nothing to resume any more: the time looks again and starts anew."""
+    await ready(company, works)
+    await date_comes(company)
+    where, step = moment
+    whole, said_now = getattr(where, step), []
+
+    async def and_words(self, *args, **kwargs):
+        async def new_words():
+            said_now.append((await act("change", "once", objective="Write it on one page")).status_code)
+
+        if step == "reserve" and not said_now:
+            await new_words()
+        found = await whole(self, *args, **kwargs)
+        if not said_now:
+            await new_words()
+        return found
+
+    monkeypatch.setattr(where, step, and_words)
+    await company.poll()
+    assert said_now == [200]
+    assert [time.status for time, _ in await company.history("once")] == ["success", "queued"] and len(works) == 1
+    await company.poll()
+    assert len(await company.made()) == len(works) == 2
+    assert (await works[1].now())["objective"] == "Write it on one page"
+    task = await company.task("once")
+    assert (task.status, task.next_run_at, task.last_error) == ("completed", None, None)
+
+
+@pytest.mark.parametrize("moment", ["it waits", "it is being started", "Resume comes first"])
+async def test_a_later_date_given_meanwhile_is_kept(company, works, act, read, monkeypatch, moment):
+    """The resumed work uses up the date that was due, and no other."""
+    await ready(company, works, "changes")
+    await date_comes(company)
+    later = ahead(days=2)
+
+    async def new_date():
+        assert (await act("change", "once", **when(later))).status_code == 200
+
+    if moment == "it is being started":
+        whole, given = TimedPieces.goes_on, []
+
+        async def and_date(self, claim, **kwargs):
+            start = await whole(self, claim, **kwargs)
+            if not given:
+                given.append(start)
+                await new_date()
+            return start
+
+        monkeypatch.setattr(TimedPieces, "goes_on", and_date)
+        await company.poll()
+    else:
+        _no_room(company, monkeypatch, ResidentBusy("Analyst"))
+        await company.poll()
+        await new_date()
+        await (company.poll() if moment == "it waits" else resume(works[0]))
+    task = await company.task("once")
+    assert (task.status, task.next_run_at is not None, task.last_error, task.lease_owner) == ("enabled", True, None, None)
+    assert len(await company.history("once")) == 1 and len(works) == 2
+    seen = await read(f"{TASKS}/once")
+    assert seen["state"] == "working" and seen["next_run_at"] is not None
+
+    # It comes, too, and makes the next run of the task.
+    await reports(works[1], statement="The second report")
+    await company.poll()
+    await _new_process(company)
+    await date_comes(company)
+    await company.poll()
+    assert len(await company.made()) == 2 and len(works) == 3
+    task = await company.task("once")
+    assert (task.status, task.next_run_at) == ("completed", None)
+
+
 async def test_every_place_taken_is_waited_out(company, works):
     await ready(company, works)
     await company.give("first", instance=await create(company.service.agents, name="Reporter"))
@@ -385,7 +460,15 @@ async def test_a_start_that_is_lost_is_found_as_work_that_did_not_finish(company
         CUTS["the attempt is written"](patched)
         with pytest.raises(Killed):
             await company.poll()
-    await company.start_again_after_the_end()
+    # The host settles it, and what it writes is what Telegram tells the owner from.
+    (lost,) = await works[0].contain("run-never-started")
+    async with company.sf() as session:
+        attempt = await session.get(AgentWorkAttemptRow, lost)
+        assert (attempt.contained_reason, await starts_again(session, attempt)) == ("run-never-started", False)
+    (event,) = await company.rows(AgentWorkEventRow, AgentWorkEventRow.action == "attempt_contained")
+    assert event.request["attempt_id"] == lost
+    await company.leases_run_out()
+    company.start_gateway()
     await company.poll(2)
     assert len(await attempts(company)) == 2 and len(await company.history("once")) == 1
     assert (await read(f"{TASKS}/once"))["state"] == "error"

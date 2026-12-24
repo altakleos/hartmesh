@@ -240,8 +240,8 @@ async def test_a_changed_brief_is_not_told_as_a_pause(work_delivery, monkeypatch
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("own", [True, False])
-async def test_a_lost_start_that_is_made_again_puts_nothing_into_the_queue(work_delivery, monkeypatch, own):
+@pytest.mark.parametrize("whose", ["the time's own", "a person's", "a later date's"])
+async def test_a_lost_start_that_is_made_again_puts_nothing_into_the_queue(work_delivery, monkeypatch, whose):
     from test_telegram_work_event_intents import activate, setup
 
     from deerflow.persistence.agent_instances.work import AgentWorkEventRow
@@ -254,8 +254,9 @@ async def test_a_lost_start_that_is_made_again_puts_nothing_into_the_queue(work_
         attempt = await writer.get(AgentWorkAttemptRow, scope.attempt_id)
         event = await writer.scalar(select(AgentWorkEventRow).where(AgentWorkEventRow.operation_id == attempt.activation_id))
         attempt.run_id = None
-        if own:
-            attempt.activation_id = event.operation_id = start
+        if whose != "a person's":
+            # A later date resumes this work under its own time, and nobody makes that start again.
+            attempt.activation_id = event.operation_id = start if whose == "the time's own" else derived("task-start", "time-2", "0")
     await timed(e, monkeypatch, work_id=work["id"], time={"status": "launching"}, piece={"activation_id": start, "starts": 1})
     settled = await scope.service.settle_contained(instance_id=e.instance.id, host_id="fixture-host", reason="run-never-started", attachment_id=None, unstarted_after=0, live_run_ids=frozenset())
     assert settled == [scope.attempt_id]
@@ -263,7 +264,7 @@ async def test_a_lost_start_that_is_made_again_puts_nothing_into_the_queue(work_
     async with e.db.sessions() as reader:
         told = [row.payload["work_event_intent"]["key"] for row in await reader.scalars(select(TelegramOutboxRow).where(TelegramOutboxRow.work_id == work["id"]))]
     # The event was read: the message about the running work ends with it.
-    assert "status.ended" in told and ("interrupted" in told) is not own
+    assert "status.ended" in told and ("interrupted" in told) is (whose != "the time's own")
 
 
 @pytest.mark.parametrize("locale", ["en", "zh-CN"])
