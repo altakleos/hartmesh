@@ -1,6 +1,6 @@
 """Shutdown work every deployment's stop grace period must cover.
 
-The chart's ``terminationGracePeriodSeconds`` and both compose files'
+The chart's ``terminationGracePeriodSeconds`` and every compose file's
 ``stop_grace_period`` must outlast the Gateway's lifespan shutdown. Besides the
 memory queue flush, ``app.gateway.app.lifespan`` runs several *sequential*,
 individually bounded hooks around it, and ``langgraph_runtime`` drains in-flight
