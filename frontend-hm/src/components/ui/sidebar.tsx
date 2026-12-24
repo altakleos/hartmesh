@@ -336,7 +336,12 @@ function SidebarTrigger({
       {...props}
     >
       {expanded ? <PanelLeftCloseIcon /> : <PanelLeftOpenIcon />}
-      {marked && <span id={id}>{mark}</span>}
+      {/* It lies over the button, so that the icon stays in the middle. */}
+      {marked && (
+        <span id={id} className="absolute inset-0">
+          {mark}
+        </span>
+      )}
     </Button>
   );
 }
