@@ -36,6 +36,18 @@ export function useKeptDraft({
   const latest = useRef({ draftKey, current, restore });
   latest.current = { draftKey, current, restore };
   const [ask, setAsk] = useState<{ answer: (go: boolean) => void }>();
+  // What last had the focus: where the question was asked from.
+  const focused = useRef<HTMLElement | null>(null);
+  const opener = useRef<HTMLElement | null>(null);
+
+  useEffect(() => {
+    if (!enabled) return;
+    const note = ({ target }: FocusEvent) => {
+      if (target instanceof HTMLElement) focused.current = target;
+    };
+    document.addEventListener("focusin", note);
+    return () => document.removeEventListener("focusin", note);
+  }, [enabled]);
 
   useEffect(() => {
     if (!enabled || !ready || !owner) return;
@@ -53,8 +65,13 @@ export function useKeptDraft({
       const draft = latest.current.current();
       if (await keepDraft(owner, draftKey, draft)) return true;
       // Text stays with the tab; only files are lost by leaving.
-      if (!draft.files.length) return true;
-      return new Promise<boolean>((answer) => setAsk({ answer }));
+      if (!draft.files.length && !draft.chips.length && !draft.saved.length)
+        return true;
+      opener.current = focused.current;
+      const go = await new Promise<boolean>((answer) => setAsk({ answer }));
+      // Who stays may change the box: what was kept in part would undo that.
+      if (!go) await forgetKeptDraft(draftKey);
+      return go;
     });
     // Back from the service's page with this one still in memory.
     const shown = (event: PageTransitionEvent) => {
@@ -72,6 +89,20 @@ export function useKeptDraft({
     answer: (go: boolean) => {
       ask?.answer(go);
       setAsk(undefined);
+    },
+    /** For the dialog's ``onCloseAutoFocus``: back to where it was asked from. */
+    back: (event: Event) => {
+      const element = opener.current;
+      if (!element?.isConnected) return;
+      event.preventDefault();
+      // The button may still be off while the sign-in it began winds down.
+      let frames = 60;
+      const focus = () => {
+        element.focus();
+        if (document.activeElement !== element && frames-- > 0)
+          requestAnimationFrame(focus);
+      };
+      focus();
     },
   };
 }

@@ -3117,7 +3117,7 @@ export function InputBox({
         header
       )}
       <Dialog open={kept.ask} onOpenChange={() => kept.answer(false)}>
-        <DialogContent>
+        <DialogContent onCloseAutoFocus={kept.back}>
           <DialogHeader>
             <DialogTitle>{keptCopy.title}</DialogTitle>
             <DialogDescription>{keptCopy.again}</DialogDescription>

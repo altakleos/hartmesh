@@ -423,7 +423,8 @@ drafts/references and release captured browser Files only on confirmed admission
 With `synth_start`, leaving for a sign-in keeps the box's text and files in the
 browser's database (`core/threads/kept-draft.ts`): taken once, by the same
 account, within the attempt's time; dropped on send and every way out of the
-account, and swept when any page starts.
+account, and swept in every open page. A page that finds its session gone
+leaves through `core/auth/session-lost.ts`.
 
 Browser mocks use `tests/fixtures/product-gateway.mjs` for identity and legacy
 selection (other routes 503). [Keep real outage tests](../docs/RUNTIME_PRODUCT_IDENTITY.md).

@@ -20,6 +20,7 @@ import { observeGatewayFailures } from "../api/gateway-reachability";
 import { isStaticWebsiteOnly } from "../static-mode";
 
 import { currentReturnPath } from "./next-path";
+import { sessionLost } from "./session-lost";
 import { type User, buildLoginUrl, userSchema } from "./types";
 
 const ThemeAccountSync = lazy(() =>
@@ -439,7 +440,7 @@ export function useRequireAuth(): AuthContextType {
 
     // Only redirect if we're sure user is not authenticated (not just loading)
     if (!auth.isLoading && !auth.isAuthenticated) {
-      router.push(buildLoginUrl(currentReturnPath()));
+      void sessionLost(currentReturnPath()).then((url) => router.push(url));
     }
   }, [auth.isAuthenticated, auth.isLoading, router]);
 

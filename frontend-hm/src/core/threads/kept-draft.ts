@@ -94,6 +94,21 @@ async function dropWhere(goes: (record: KeptRecord) => boolean) {
   }
 }
 
+/** ``late`` where ``work`` takes longer than the database is given. */
+async function within<T>(work: Promise<T>, late: T) {
+  let timer: number | undefined;
+  try {
+    return await Promise.race([
+      work,
+      new Promise<T>((resolve) => {
+        timer = window.setTimeout(() => resolve(late), WAIT_MS);
+      }),
+    ]);
+  } finally {
+    window.clearTimeout(timer);
+  }
+}
+
 type Marks = { left?: string; copied: string[] };
 
 function marks(box: string): Marks {
@@ -166,19 +181,7 @@ export async function keepDraft(owner: string, box: string, draft: Draft) {
     await forgetKeptDraft(box);
     return true;
   }
-  let timer: number | undefined;
-  try {
-    return await Promise.race([
-      put(owner, box, draft),
-      new Promise<boolean>((resolve) => {
-        timer = window.setTimeout(() => resolve(false), WAIT_MS);
-      }),
-    ]);
-  } catch {
-    return false;
-  } finally {
-    window.clearTimeout(timer);
-  }
+  return within(put(owner, box, draft), false).catch(() => false);
 }
 
 /** The draft of this box for this tab, once. Left alone while not ``usable``. */
@@ -236,9 +239,15 @@ export async function forgetKeptDraft(box: string) {
   await dropWhere((record) => record.id === left || copied.includes(record.id));
 }
 
-/** A way out of the account. */
+/**
+ * A way out of the account. Settles within the time the database is given, so
+ * that it can be awaited before the page is left.
+ */
 export function forgetKeptDrafts() {
-  return dropWhere(() => true);
+  return within(
+    dropWhere(() => true),
+    undefined,
+  );
 }
 
 /** What has run out, and, where the account is known, what is another's. */

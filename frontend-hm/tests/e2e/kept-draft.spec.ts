@@ -7,6 +7,10 @@ import {
 
 import { savedOffer } from "./utils/connection-offer";
 import { mockLangGraphAPI } from "./utils/mock-api";
+import {
+  openSettingsFromMenu,
+  openSettingsSection,
+} from "./utils/settings-menu";
 
 const threadId = "00000000-0000-0000-0000-000000000210";
 const path = "/workspace/chats/" + threadId;
@@ -482,4 +486,64 @@ test('a file picked from "Files" is still attached afterwards', async ({
   await away(page);
   await page.goto(path + "?connection_return=1");
   await expect(chip).toBeVisible();
+});
+
+test("asked from Settings, Escape goes back to the button that asked @phone", async ({
+  page,
+}) => {
+  await page.addInitScript(full);
+  await arrange(page);
+  await fill(page);
+  await openSettingsFromMenu(page);
+  await openSettingsSection(page, "Connections");
+  // A phone titles an open section with its own name.
+  const settings = page.getByRole("dialog", {
+    name: /^(Settings|Connections)$/,
+  });
+  await settings.getByRole("button", { name: "Sample Mail" }).press("Enter");
+  const button = page
+    .getByRole("dialog", { name: "Sample Mail" })
+    .getByRole("button", { name: "Connect", exact: true });
+  await button.press("Enter");
+  const question = page.getByRole("dialog", { name: SENTENCE });
+  await expect(question).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(question).toHaveCount(0);
+  await expect(button).toBeFocused();
+});
+
+for (const [how, pass] of [
+  ["stays open", (page: Page) => page.clock.fastForward("17:00")],
+  [
+    "was open while the computer slept",
+    async (page: Page) => {
+      await page.clock.setSystemTime(Date.now() + 60 * 60 * 1000);
+      await page.evaluate(() =>
+        document.dispatchEvent(new Event("visibilitychange")),
+      );
+    },
+  ],
+] as const) {
+  test(`what runs out goes while a page ${how}`, async ({ page }) => {
+    await arrange(page);
+    await page.clock.install();
+    await leave(page);
+    await page.goto("/artifacts/view");
+    await page.waitForTimeout(500);
+    expect(await records(page)).toBe(1);
+    await pass(page);
+    await expect.poll(() => records(page)).toBe(0);
+  });
+}
+
+test("an ordinary request that finds the session gone drops what was kept", async ({
+  page,
+}) => {
+  await arrange(page);
+  await leave(page);
+  await page.route("**/api/files", (route) =>
+    route.fulfill({ status: 401, json: {} }),
+  );
+  await page.goto("/workspace/files");
+  await expect.poll(() => records(page).catch(() => -1)).toBe(0);
 });
