@@ -515,6 +515,25 @@ for (const zh of [false, true])
     }
   });
 
+test("@phone older times that do not come leave the focus on their button", async ({
+  page,
+}) => {
+  await serve(page, "done");
+  await page.route("**/api/synth-tasks/*/earlier*", (route) =>
+    route.request().url().includes("cursor=more")
+      ? route.fulfill({ status: 503, json: { detail: "x" } })
+      : route.fulfill({ json: { times: EARLIER, next_cursor: "more" } }),
+  );
+  await open(page);
+  const older = page.getByRole("button", { name: "Show older" });
+  await older.focus();
+  await page.keyboard.press("Enter");
+  const again = page
+    .getByRole("region", { name: "Earlier" })
+    .getByRole("button", { name: "Try again" });
+  await expect(again).toBeFocused();
+});
+
 test("@phone the settings of a synth say what its scheduled tasks do", async ({
   page,
 }) => {

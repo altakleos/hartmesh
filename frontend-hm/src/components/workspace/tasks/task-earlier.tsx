@@ -102,8 +102,11 @@ export function TaskEarlier({
       {query.hasNextPage && (
         <Button
           variant="outline"
-          disabled={query.isFetchingNextPage}
+          // Disabled it would let go of the focus.
+          aria-disabled={query.isFetchingNextPage}
+          className="aria-disabled:opacity-50"
           onClick={() => {
+            if (query.isFetchingNextPage) return;
             firstNew.current = times.length;
             void query.fetchNextPage();
           }}
