@@ -47,8 +47,10 @@ import hashlib
 import json
 import logging
 import threading
+import weakref
 from collections import OrderedDict
 from collections.abc import Collection, Iterator, Mapping
+from concurrent.futures import Future
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Any, Literal
@@ -249,6 +251,8 @@ class MCPSessionPool:
         # Counts follow owner identity, not the reusable server/scope key.
         # Explicit retirement may detach an owner while its calls unwind.
         self._active_calls: dict[asyncio.Task[Any], int] = {}
+        # Resolved once the owner is done, for whoever waits on another loop.
+        self._owner_ends: weakref.WeakKeyDictionary[asyncio.Task[Any], Future[None]] = weakref.WeakKeyDictionary()
         # Strong references to detached teardown reaper tasks. The event loop
         # only keeps weak references to tasks, so an unheld reaper — and with
         # it the owner it is awaiting, mid-__aexit__ — could be
@@ -616,7 +620,9 @@ class MCPSessionPool:
                 close_evt = asyncio.Event()
                 task = current_loop.create_task(self._run_session(key, connection, ready, close_evt, expected_binding))
                 self._inflight[key] = (current_loop, ready, task, close_evt)
+                self._owner_ends[task] = ended = Future()
                 task.add_done_callback(lambda owner: self._discard_owner(key, owner))
+                task.add_done_callback(lambda _owner: ended.set_result(None))
 
         for loop, ent_task, ent_close in evicted:
             if loop is not current_loop:
@@ -843,35 +849,32 @@ class MCPSessionPool:
         loop: asyncio.AbstractEventLoop,
         task: asyncio.Task[Any],
         close_evt: asyncio.Event,
-        cancel: bool = False,
-        ready: asyncio.Future[ClientSession] | None = None,
     ) -> None:
-        """Shut down one entry, routing the close to its owning loop."""
+        """Ask one owner to close its session, and wait until it is done.
+
+        On another loop nothing is run for this wait. That loop may be a short
+        ``asyncio.run`` that ends at the same moment: it would drop the work, and
+        this wait would never end, or cancel it, and the cancellation would look
+        like the caller's.
+        """
         if loop.is_closed():
             return
-        current_loop = asyncio.get_running_loop()
-        if loop is current_loop:
-            await self._shutdown(close_evt, task, cancel, ready=ready)
-        elif loop.is_running():
-            future = asyncio.run_coroutine_threadsafe(self._shutdown(close_evt, task, cancel, ready=ready), loop)
-            try:
-                await asyncio.wrap_future(future)
-            except Exception:
-                logger.warning("Error closing MCP session on owning loop", exc_info=True)
-        else:
-            # Owning loop exists but is neither the current loop nor running.
-            # We are inside an async context here, so run_until_complete() would
-            # raise "Cannot run the event loop while another loop is running";
-            # and the loop may belong to another thread, where driving it from
-            # here is unsafe. This branch is not expected in practice — a
-            # session's owning loop is either the long-lived gateway loop (which
-            # is running) or a short-lived asyncio.run loop (which is closed and
-            # caught above). Fall back to a best-effort thread-safe signal so the
-            # owner task tears down if/when its loop runs again.
-            logger.warning("Owning loop for MCP session is idle; signalling close best-effort. Session may leak until the loop runs again.")
-            self._signal_close(loop, close_evt)
-            if cancel:
-                self._cancel_owner(loop, task, ready)
+        if loop is asyncio.get_running_loop():
+            await self._shutdown(close_evt, task)
+            return
+        with self._lock:
+            ended = asyncio.wrap_future(self._owner_ends[task])
+        self._signal_close(loop, close_evt)
+        try:
+            while not (await asyncio.wait({ended}, timeout=self.SESSION_CLOSE_TIMEOUT))[0]:
+                # A loop that runs lets its owner finish, however long that takes.
+                # One that was stopped or closed under its owner reports nothing.
+                if not loop.is_running():
+                    logger.warning("The loop of an MCP session no longer runs and its owner has not finished; the session may be left open")
+                    return
+        except asyncio.CancelledError:
+            self._track_detached_owner(loop, task)
+            raise
 
     async def _close_owners(
         self,
@@ -894,16 +897,16 @@ class MCPSessionPool:
         for loop, ent_ready, ent_task, ent_close in inflight:
             self._signal_close(loop, ent_close)
             self._cancel_owner(loop, ent_task, ent_ready)
-        targets: list[tuple[asyncio.AbstractEventLoop, asyncio.Task[Any], asyncio.Event, asyncio.Future[ClientSession] | None]] = [(loop, ent_task, ent_close, None) for _session, loop, ent_task, ent_close in entries]
-        targets.extend((loop, ent_task, ent_close, ent_ready) for loop, ent_ready, ent_task, ent_close in inflight)
+        targets = [(loop, ent_task, ent_close) for _session, loop, ent_task, ent_close in entries]
+        targets.extend((loop, ent_task, ent_close) for loop, _ready, ent_task, ent_close in inflight)
         idx = 0
         try:
             while idx < len(targets):
-                loop, ent_task, ent_close, ent_ready = targets[idx]
+                loop, ent_task, ent_close = targets[idx]
                 idx += 1
-                await self._shutdown_entry(loop, ent_task, ent_close, ready=ent_ready)
+                await self._shutdown_entry(loop, ent_task, ent_close)
         except BaseException:
-            for rem_loop, rem_task, _rem_close, _rem_ready in targets[max(idx - 1, 0) :]:
+            for rem_loop, rem_task, _rem_close in targets[max(idx - 1, 0) :]:
                 self._track_detached_owner(rem_loop, rem_task)
             raise
 
@@ -1073,6 +1076,8 @@ class MCPSessionPool:
                     future = asyncio.run_coroutine_threadsafe(self._shutdown(close_evt, task, cancel, ready=ent_ready), loop)
                     future.result(timeout=self.SESSION_CLOSE_TIMEOUT)
                 else:
+                    # Known gap: a short asyncio.run on another thread, caught between
+                    # two of its runs, also looks idle and would be driven from here.
                     loop.run_until_complete(self._shutdown(close_evt, task, cancel, ready=ent_ready))
             except Exception:
                 logger.debug("Error closing MCP session during sync close", exc_info=True)
