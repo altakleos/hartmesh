@@ -2,6 +2,7 @@
 
 from contextlib import asynccontextmanager
 
+from _storage_spaces_test_support import task_tables
 from test_telegram_instance import instance_environment
 
 from deerflow.agent_instances.contract import DefinitionSnapshot
@@ -12,7 +13,7 @@ from deerflow.agent_instances.work_contract import DelegateWork
 from deerflow.features.resources import StorageFeatureLinkRow
 from deerflow.persistence.agent_instances.human_input import HumanInputEventRow, HumanInputReadRow, HumanInputRequestRow, HumanInputResponseRow
 from deerflow.persistence.agent_instances.model import AgentDefinitionRevisionRow, AgentInstanceRow, AgentLifecycleRow
-from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkEventRow, AgentWorkRow
+from deerflow.persistence.agent_instances.work import AgentWorkEventRow, AgentWorkRow
 from deerflow.persistence.base import Base
 from deerflow.spaces.contract import PrincipalRef
 
@@ -70,7 +71,7 @@ async def work_environment(db, monkeypatch):
     from deerflow.config import app_config
 
     monkeypatch.setattr(app_config, "peek_loaded_app_config", lambda: e.live.config)
-    models = (AgentLifecycleRow, AgentWorkRow, AgentWorkAttemptRow, AgentWorkEventRow, HumanInputRequestRow, HumanInputResponseRow, HumanInputEventRow, HumanInputReadRow, StorageFeatureLinkRow)
+    models = (AgentLifecycleRow, AgentWorkRow, AgentWorkEventRow, HumanInputRequestRow, HumanInputResponseRow, HumanInputEventRow, HumanInputReadRow, StorageFeatureLinkRow, *task_tables())
     async with db.engine.begin() as connection:
         await connection.run_sync(lambda sync: Base.metadata.create_all(sync, tables=[model.__table__ for model in models]))
     snapshot = DefinitionSnapshot.capture(owner_id=e.live.id, config={"name": "analyst", "work_policy": {"enabled": True}}, soul="Review documentation.")

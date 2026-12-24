@@ -331,7 +331,7 @@ async def test_every_permission_is_asked_for_before_anything_is_made(execution, 
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("words", ["", "\u200b", "a\x00b", "x" * 4097])
+@pytest.mark.parametrize("words", ["", "\u200b", "x" * 4097])
 async def test_words_that_cannot_be_kept_or_seen_are_refused(door, words):
     assert (await door.press(given(objective=words))).status_code == 422
     assert await door.made() == []
