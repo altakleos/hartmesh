@@ -111,6 +111,7 @@ export function RoleQuestion({
       confirm={make ? copy.role.make : copy.role.back}
       destructive={!make}
       cancelBelow
+      narrow
       busy={busy}
       disabled={wanted && !password}
       returnFocus={returnFocus}

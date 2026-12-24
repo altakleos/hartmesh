@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 
+import { plain } from "@/core/i18n/unbroken";
 import {
   type Account,
   carryOut,
@@ -213,7 +214,9 @@ describe("what the list says about links", () => {
   });
   it("names the last day as it is written, wherever that is read", () => {
     const now = new Date(2026, 11, 3);
-    expect(lastDayText("2026-12-10", "en-US", now)).toBe("December 10");
-    expect(lastDayText("2026-12-10", "zh-CN", now)).toBe("12月10日");
+    const day = (locale: string) =>
+      plain(lastDayText("2026-12-10", locale, now));
+    expect(day("en-US")).toBe("December 10");
+    expect(day("zh-CN")).toBe("12月10日");
   });
 });

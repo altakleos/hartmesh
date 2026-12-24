@@ -24,6 +24,7 @@ import { PeoplePage } from "@/components/workspace/settings/people/people-page";
 import { I18nContext } from "@/core/i18n/context";
 import { enUS } from "@/core/i18n/locales/en-US";
 import { zhCN } from "@/core/i18n/locales/zh-CN";
+import { wholeDay } from "@/core/i18n/unbroken";
 import type { Account, Accounts } from "@/core/people/accounts";
 
 import {
@@ -195,7 +196,7 @@ describe("what Details say of the role", () => {
       "made by the reader",
       made(),
       "Administrator, made by you, December 20.",
-      "管理员，由你于 12月20日 设定。",
+      wholeDay("管理员，由你于 12月20日设定。"),
       ["No longer an administrator"],
     ],
     [
@@ -206,7 +207,7 @@ describe("what Details say of the role", () => {
         }),
       }),
       "Administrator, made by Acme, December 20.",
-      "管理员，由 Acme 于 12月20日 设定。",
+      wholeDay("管理员，由 Acme 于 12月20日设定。"),
       ["No longer an administrator"],
     ],
     [

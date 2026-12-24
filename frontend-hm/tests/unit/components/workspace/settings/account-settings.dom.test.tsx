@@ -57,11 +57,10 @@ test("a company sign-in shows name, address and the configured sign-in name with
   account();
   expect(screen.getByText("Morgan Elliot")).toBeTruthy();
   expect(screen.getByText("morgan@example.test")).toBeTruthy();
-  expect(
-    await screen.findByText(
-      "You sign in with your company account (Example Sign-in). Your name and your password are kept there, not in HartMesh.",
-    ),
-  ).toBeTruthy();
+  const name = await screen.findByText("(Example Sign-in).");
+  expect(name.parentElement!.textContent).toBe(
+    "You sign in with your company account (Example Sign-in). Your name and your password are kept there, not in HartMesh.",
+  );
   expect(
     screen.queryByText(/\b(Profile|Role|SSO|Oidc|administrator)\b/),
   ).toBeNull();

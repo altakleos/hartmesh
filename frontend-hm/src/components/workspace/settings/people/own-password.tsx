@@ -47,7 +47,7 @@ export function OwnPassword({
   }, [again, busy]);
   return (
     <div className="space-y-1.5">
-      <label htmlFor={id} className="text-sm font-semibold">
+      <label htmlFor={id} className="block text-sm font-semibold">
         {copy.link.ownPassword}
       </label>
       <div className="flex flex-wrap items-start gap-2">

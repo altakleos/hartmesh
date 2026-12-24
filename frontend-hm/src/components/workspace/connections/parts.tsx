@@ -196,6 +196,7 @@ export function ActionDialog({
   topOnPhone = false,
   atTitle = false,
   cancelBelow = false,
+  narrow = false,
   view,
 }: {
   title: string;
@@ -209,6 +210,11 @@ export function ActionDialog({
    * opened it, and a `ConfirmButton`: a double press confirms nothing.
    */
   cancelBelow?: boolean;
+  /**
+   * The width and the gaps of Details of a person, over which it opens. A
+   * button that only closes is as wide as the others there.
+   */
+  narrow?: boolean;
   /** What the window holds. With other contents it starts at the title again. */
   view?: string;
   /** What the button says while it works, where that is not "Loading…". */
@@ -286,11 +292,11 @@ export function ActionDialog({
       }}
     >
       <DialogContent
-        className={
-          longTitle
-            ? undefined
-            : "connection-action-dialog grid-rows-[auto_minmax(0,1fr)_auto]"
-        }
+        className={cn(
+          !longTitle &&
+            "connection-action-dialog grid-rows-[auto_minmax(0,1fr)_auto]",
+          narrow && "md:max-w-[440px]",
+        )}
         aria-describedby={undefined}
         returnFocus={returnFocus}
         onOpenAutoFocus={(event) => {
@@ -348,6 +354,7 @@ export function ActionDialog({
         </form>
         <DialogFooter
           className={cn(
+            narrow && "gap-3",
             "[&>button]:h-auto [&>button]:max-w-full [&>button]:whitespace-normal",
             longTitle && "static!",
             // The sides do not grow with large text, or a long word sticks out.
@@ -371,7 +378,8 @@ export function ActionDialog({
           ) : (
             <Button
               type="button"
-              className="w-full md:w-auto"
+              variant={narrow ? "outline" : "default"}
+              className={cn("w-full", !narrow && "md:w-auto")}
               disabled={busy}
               onClick={onClose}
             >

@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 
+import { wholeDay } from "@/core/i18n/unbroken";
 import {
   type Account,
   carryOut,
@@ -66,14 +67,16 @@ describe("dates", () => {
   it.each([
     [at(2026, 11, 22, 8, 12), "today at 8:12 AM", "今天 08:12"],
     [at(2026, 11, 21, 17, 40), "yesterday at 5:40 PM", "昨天 17:40"],
-    [at(2026, 10, 12, 13, 5), "November 12", "11月12日"],
-    [at(2025, 10, 12, 13, 5), "November 12, 2025", "2025年11月12日"],
+    [at(2026, 10, 12, 13, 5), "November 12", wholeDay("11月12日")],
+    [at(2025, 10, 12, 13, 5), "November 12, 2025", wholeDay("2025年11月12日")],
   ])("%s", (value, english, chinese) => {
     expect(momentText(value, "en-US", now).replace(/\s/g, " ")).toBe(english);
     expect(momentText(value, "zh-CN", now)).toBe(chinese);
   });
-  it("names the day alone where no time belongs", () => {
-    expect(dayText(at(2026, 11, 22, 8, 12), "en-US", now)).toBe("December 22");
+  it("names the day alone where no time belongs, and keeps it on one line", () => {
+    expect(dayText(at(2026, 11, 22, 8, 12), "en-US", now)).toBe(
+      "December\u00a022",
+    );
   });
 });
 

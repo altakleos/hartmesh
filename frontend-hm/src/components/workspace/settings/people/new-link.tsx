@@ -78,6 +78,7 @@ export function NewLinkQuestion({
       title={copy.link.title(fullName(person))}
       confirm={copy.link.confirm}
       cancelBelow
+      narrow
       busy={busy}
       disabled={withPassword && !password}
       returnFocus={returnFocus}
