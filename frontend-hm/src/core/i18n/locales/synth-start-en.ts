@@ -13,7 +13,7 @@ export const synthStartEn = {
     add: "Add a sentence about that",
   },
   cannotSee:
-    "It can't see your own files or your mail, only what is in Company shared.",
+    "At first it can't see your own files or your mail, only what is in Company shared.",
   worksBest: (needs: string) => `This job works best with: ${needs}.`,
   keptOpen: "What you typed is kept here as long as this page is open.",
   jobs: "Start from one of these",

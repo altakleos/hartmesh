@@ -12,7 +12,7 @@ export const synthStartZh: SynthStartCopy = {
     missing: "它的职责说明没有写明哪些内容不外传。",
     add: "添加一句说明",
   },
-  cannotSee: "它看不到你自己的文件或邮件，只能看到公司共享中的内容。",
+  cannotSee: "一开始它看不到你自己的文件或邮件，只能看到公司共享中的内容。",
   worksBest: (needs) => `这项工作最好配合：${needs}。`,
   keptOpen: "在此页面关闭之前，你输入的内容会保留在这里。",
   jobs: "从以下工作开始",
