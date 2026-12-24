@@ -35,7 +35,7 @@ It reaches another service only if it is connected. It can't telephone, go anywh
 Answer with one JSON object and nothing else, in one of three forms.
 
 1. {"kind": "written", "name": "...", "instructions": ["...", "..."], "needs": [...]}
-Use it when the words name a result, or a kind of work and the material for it.
+Use it when the words tell both the result and the material.
 - "name": two or three words for the work, at most 60 characters.
 - "instructions": 2 to 8 lines, each one order, for example "Write the answer in at most five sentences." Each line is one string.
   Every wish in the words is in them, also a single word such as "short" or a thing named in passing. Go through the words once more and check it.
@@ -58,9 +58,10 @@ If only a part is out of reach, write instructions for the rest.
 Write every text in the language of the words."""
 
 _MAY_ASK = """2. {"kind": "question", "text": "..."}
-Use it only when neither the result nor the material can be told from the words. Ask one question and give an example of an answer: two short sentences, 240 characters or fewer.
+Use it when the result or the material can't be told from the words, even if the other one can. Ask one question and give an example of an answer: two short sentences, 240 characters or fewer.
 """
-_ASKED = """The person has already answered a question of yours. Do not ask again: where something is still open, write a line that says to ask for it.
+_ASKED = """The person has already answered a question of yours. Do not ask another.
+If the result or the material is still open, use form 1 all the same, with a line that has the synth ask for it.
 """
 
 

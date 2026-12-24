@@ -157,6 +157,17 @@ async def test_the_words_go_as_data_and_never_into_the_rules():
     assert again != system
 
 
+@pytest.mark.asyncio
+async def test_the_model_asks_back_where_half_is_missing_and_only_once():
+    """ "Pears for the shop" lacks what comes of it, "count" lacks what is counted: each gets a question, and no form is left without its case."""
+    _result, [(first, _content)] = await _write([ASKS])
+    assert "Use it when the words tell both the result and the material." in first
+    assert "Use it when the result or the material can't be told from the words, even if the other one can." in first
+    _result, [(again, _content)] = await _write([WRITTEN], asked=True)
+    assert '"question"' not in again
+    assert "If the result or the material is still open, use form 1 all the same, with a line that has the synth ask for it." in again
+
+
 # --- The address -------------------------------------------------------------------------
 
 
