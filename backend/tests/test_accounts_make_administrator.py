@@ -302,7 +302,7 @@ async def test_the_help_explains_both_commands_that_let_somebody_in(monkeypatch,
         with pytest.raises(SystemExit):
             accounts.main(["--help"])
         said = " ".join(capsys.readouterr().out.split())
-        assert ("new-link makes a link" in said, "make-administrator gives" in said) == (ready, ready)
+        assert ("ends the current password, the sessions, the access tokens and an earlier link" in said, "make-administrator gives" in said) == (ready, ready)
     assert all(f"accounts {command} --email" in accounts.__doc__ for command in ("new-link", COMMAND))
 
 

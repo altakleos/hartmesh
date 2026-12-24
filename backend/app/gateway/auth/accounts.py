@@ -25,7 +25,9 @@ Usage:
     python -m app.gateway.auth.accounts new-link --email who@example.com
     python -m app.gateway.auth.accounts make-administrator --email who@example.com
 
-Every form is idempotent and prints one JSON document on stdout, with the
+Every form but ``new-link`` is idempotent; that one makes another link each
+time, and the one before stops working. It also ends the current password, the
+sessions and the access tokens. Each form prints one JSON document on stdout, with the
 verdict and what was done. Three exit statuses: ``0`` means done; ``1`` means
 the command refused and changed nothing (the document then carries ``error``;
 with ``--subjects`` it means some identity was refused or failed, below);
@@ -2140,7 +2142,7 @@ def main(argv: list[str] | None = None) -> int:
             "Turn one account off or on, end its sessions, limit its role, release its address, delete it, or list every account. "
             "release-seat deletes a turned-off account for good, with the person's own conversations, files and memory; it does not ask first, "
             "and for an account that an earlier version released it deletes what was kept then. "
-            + ("new-link makes a link with which the person chooses a password, and ends an earlier one. " if people_page.PEOPLE_PAGE_READY else "")
+            + ("new-link makes a link with which the person chooses a password; it ends the current password, the sessions, the access tokens and an earlier link at once. " if people_page.PEOPLE_PAGE_READY else "")
             + ("make-administrator gives an account the administrator role, also when no administrator can sign in. " if people_page.ADMINISTRATORS_READY else "")
             + "Not a network route."
         ),
