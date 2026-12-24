@@ -73,11 +73,6 @@ async def test_preparation_snapshot_waits_for_exact_completion_before_readiness(
 
     monkeypatch.setattr(attachments, "retained_claims", snapshot)
     monkeypatch.setattr(host.registry, "entry", entering_home)
-    if outcome == "cancelled":
-        # A cancelled reconciliation goes on until its deadline while the lock is
-        # held, a minute in the product. A near one ends it in the same way.
-        reconcile_rows = module.reconcile_residents
-        monkeypatch.setattr(module, "reconcile_residents", lambda owner, *, deadline: reconcile_rows(owner, deadline=min(deadline, time.monotonic() + NORMAL_PROGRESS_TIMEOUT_SECONDS)))
     deadline = time.monotonic() + (0.3 if outcome == "deadline" else 10)
     progress_timeout = 2 if outcome == "deadline" else NORMAL_PROGRESS_TIMEOUT_SECONDS
     # Use the real publication path, not an isolated helper that never changes
