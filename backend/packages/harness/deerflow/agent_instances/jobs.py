@@ -134,13 +134,17 @@ async def _card(session, instance_id, person_id) -> AgentInstanceJobRow:
 async def claim_conversation(session, instance_id, person_id, thread_id) -> str:
     """The first conversation is the first that is named: one the person began with this synth.
 
-    Once that one is deleted, the next to be named takes its place.
+    Once that one is deleted, the next to be named takes its place. What was attached to a
+    message went with the deleted chat; the files in the library stay given.
     """
     row = await _card(session, instance_id, person_id)
     bound = await session.get(AgentConversationRow, thread_id)
     if bound is None or (bound.instance_id, bound.requester_id, bound.kind) != (instance_id, person_id, "conversation") or not await _stands(session, thread_id):
         raise AgentDenied("Conversation is unavailable")
     if not await _stands(session, row.first_thread_id):
+        if row.first_thread_id is not None:
+            files = [need for need in row.needs if "file" in need]
+            row.given = {number: name for number, name in (row.given or {}).items() if files[int(number)]["for"] != "message"}
         row.first_thread_id = thread_id
     return row.first_thread_id
 
