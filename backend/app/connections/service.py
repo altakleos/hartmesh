@@ -333,20 +333,22 @@ class ConnectionService:
             **({"app": app} if (app := self._app_setup(entry, snap)) else {}),
         }
 
-    def _agent_count(self, row):
+    def _synth_counts(self, row):
+        """The shared synths the company's connection is switched on for, and those among them that would lose something if the company allowed less."""
         from deerflow.agent_instances.connections import catalogue_recipients
         from deerflow.agent_instances.contract import SHARED as SHARED_SYNTH
         from deerflow.persistence.agent_instances.model import AgentInstanceRow
 
         raw = self.read_extensions()
         if not raw.get("agentConnections", {}).get("agents"):
-            return 0
-        ids = catalogue_recipients(raw, row.id)
-        if not ids:
-            return 0
+            return 0, 0
+        chosen = catalogue_recipients(raw, row.id)
+        if not chosen:
+            return 0, 0
         with self.store.transaction() as session:
             # An administrator is shown nothing of a private synth, not even that it uses a connection.
-            return session.scalar(select(func.count()).select_from(AgentInstanceRow).where(AgentInstanceRow.id.in_(ids), AgentInstanceRow.status != "deleted", AgentInstanceRow.sharing == SHARED_SYNTH))
+            shared = session.scalars(select(AgentInstanceRow.id).where(AgentInstanceRow.id.in_(chosen), AgentInstanceRow.status != "deleted", AgentInstanceRow.sharing == SHARED_SYNTH)).all()
+        return len(shared), sum(chosen[synth] == WITH for synth in shared)
 
     def _connection_view(self, row, snap, administrator):
         is_company = row.scope == "company"
@@ -357,6 +359,7 @@ class ConnectionService:
             return {"state": state, **chosen} if state not in {"switched-off", "no-longer-offered"} else None
         entry = self._entry_of(row)
         service = self._offered.get(row.service_id)
+        synths, losing = self._synth_counts(row) if is_company else (None, None)
         return {
             **self._other_app(row, service, snap),
             "state": state,
@@ -368,8 +371,9 @@ class ConnectionService:
             "connected_by": row.connected_by if is_company else None,
             "method": row.method,
             "can_cancel_at_service": bool(entry and entry.revocation_endpoint and not hosts_changed(row.issued_hosts, connection_hosts(entry))),
-            "agent_count": self._agent_count(row) if is_company else None,
+            "agent_count": synths,
             **chosen,
+            **({"losing": losing} if chosen else {}),
         }
 
     def _view(self, identifier, user_id, administrator, snap):

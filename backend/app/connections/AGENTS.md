@@ -169,7 +169,9 @@ key fields, as `?choice=` with a key; it is saved with the new access, and witho
 connection in place keeps its own (`test_company_choice_connecting.py`). Whoever saves
 one, named or not, ends the waiting questions it keeps back, with `ending_for_company`
 in the same transaction; `held_by` in the question's row says whose choice it was
-(`test_company_choice_ends_questions.py`).
+(`test_company_choice_ends_questions.py`). An administrator also reads `losing`: how many
+shared synths have `with` or no choice, never a word of a private one
+(`test_service_connection_setup.py`).
 
 A model may call a tool it was not given. Where the name stands under a connection
 whose choice limits it, `InstanceAuthorityMiddleware` refuses that one step, before
