@@ -98,8 +98,7 @@ async def test_actual_sender_rereads_each_model_part_and_preserves_prefix(public
         await channel.start()
         claimed = await sender.tick()
         await sender.drain()
-        if mode != "part-fixed-injection":
-            assert claimed == 1
+        assert claimed == 1
         if mode == "changed-after-prefix":
             # The existing durable one-second part pacing releases its worker.
             clock.advance(2)
@@ -113,7 +112,14 @@ async def test_actual_sender_rereads_each_model_part_and_preserves_prefix(public
         elif mode in {"claimed-callback", "claimed-contradiction", "claimed-missing-basis"}:
             assert not sent and not reads and (saved.state, saved.skip_reason) == ("skipped", "source-gone"), "A saved part that does not validate never will, so it ends"
         elif mode == "part-fixed-injection":
-            assert claimed == 0 and not sent and not reads
+            assert not sent and not reads and (saved.state, saved.skip_reason) == ("skipped", "source-gone"), "A tampered part never validates, so its message ends"
+            for _ in range(3):
+                clock.advance(2)
+                await sender.tick()
+                await sender.drain()
+            said = [call.parameters["text"] for call in request.calls if call.endpoint == "sendMessage"]
+            assert said == ["A message could not be shown here, and it cannot be sent again. If its conversation still exists, it is on the web."], "Only the notice, once, and nothing of the tampered part"
+            assert not reads
         elif mode == "valid":
             assert len(sent) == 1 and sent[0].parameters["text"] == "<b>synthetic answer</b>"
             assert saved.state == "sent" and saved.parts[0]["message_ids"] == [501]
