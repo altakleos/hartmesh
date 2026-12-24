@@ -72,6 +72,33 @@ export const synthStartZh: SynthStartCopy = {
     named: (name) => `${name}（共享）`,
     onlyPrivate: "只能复制私有 Synth。",
   },
+  /** The first conversation: who is there, and what its job still needs. */
+  welcome: {
+    memory: "它会把记住的内容从一次对话带到下一次。",
+    memoryOff: "它会在对话之间保留文件，但它的记忆已关闭。",
+    onlyYou: "只有你可以使用它。",
+    notShared: "你还没有共享它。",
+    sharedWith: (names: string) => `已与 ${names} 共享。`,
+    sharedWithMany: (count: number) => `已与 ${count} 人共享。`,
+    share: "共享它",
+    written: "给它的第一条消息已写在下面。你可以修改，然后发送。",
+    empty: "把第一项工作交给它吧。你可以附加文件。",
+  },
+  card: {
+    needs: "提供这项工作需要的内容",
+    has: "这项工作需要的内容已齐全",
+    message: (name: string) =>
+      `${name} 会随你的消息收到它。有新版本时，请附上新的。`,
+    attached: (file: string) => `${file} 已附加到下面的消息中。`,
+    sent: (file: string) =>
+      `它已有 ${file}，供本次对话使用。在其他对话中请重新附上。`,
+    keeps: "它会保留此文件，供每次对话使用。",
+    kept: (file: string) => `它已有 ${file}，每次对话都能使用。`,
+    add: "添加文件",
+    remove: "移除",
+    hide: "隐藏",
+    failed: "未能保存。请重试。",
+  },
   /** Before leaving for a sign-in, where the browser can't keep the files. */
   notKept: {
     title: "你离开期间无法保留附加的文件。",

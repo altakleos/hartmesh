@@ -468,7 +468,7 @@ def _card_route(method: str, path: str, **options):
 
 
 #: A file's name or its path in the library: no control character and none that reorders the text.
-GivenName = Annotated[str, Field(min_length=1, max_length=255, pattern=r"^[^\x00-\x1f\x7f-\x9f\x{202a}-\x{202e}\x{2066}-\x{2069}]+$")]
+GivenName = Annotated[str, Field(min_length=1, max_length=1024, pattern=r"^[^\x00-\x1f\x7f-\x9f\x{202a}-\x{202e}\x{2066}-\x{2069}]+$")]
 FileNumber = Annotated[int, Path(ge=0, lt=MAX_NEEDS)]
 
 

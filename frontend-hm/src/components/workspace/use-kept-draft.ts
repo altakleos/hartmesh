@@ -36,7 +36,7 @@ export function useKeptDraft({
   const latest = useRef({ draftKey, current, restore });
   latest.current = { draftKey, current, restore };
   const [ask, setAsk] = useState<{ answer: (go: boolean) => void }>();
-  // What last had the focus: where the question was asked from.
+  // What was last focused or pressed: where the question was asked from.
   const focused = useRef<HTMLElement | null>(null);
   const opener = useRef<HTMLElement | null>(null);
 
@@ -45,8 +45,18 @@ export function useKeptDraft({
     const note = ({ target }: FocusEvent) => {
       if (target instanceof HTMLElement) focused.current = target;
     };
+    // Safari doesn't focus a button that is clicked: the press says which it was.
+    const pressed = ({ target }: MouseEvent) => {
+      const control =
+        target instanceof Element && target.closest("button, a[href]");
+      if (control instanceof HTMLElement) focused.current = control;
+    };
     document.addEventListener("focusin", note);
-    return () => document.removeEventListener("focusin", note);
+    document.addEventListener("click", pressed, true);
+    return () => {
+      document.removeEventListener("focusin", note);
+      document.removeEventListener("click", pressed, true);
+    };
   }, [enabled]);
 
   useEffect(() => {

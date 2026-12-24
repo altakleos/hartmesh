@@ -96,16 +96,16 @@ async function dropWhere(goes: (record: KeptRecord) => boolean) {
 
 /** ``late`` where ``work`` takes longer than the database is given. */
 async function within<T>(work: Promise<T>, late: T) {
-  let timer: number | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     return await Promise.race([
       work,
       new Promise<T>((resolve) => {
-        timer = window.setTimeout(() => resolve(late), WAIT_MS);
+        timer = setTimeout(() => resolve(late), WAIT_MS);
       }),
     ]);
   } finally {
-    window.clearTimeout(timer);
+    clearTimeout(timer);
   }
 }
 

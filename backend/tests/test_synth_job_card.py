@@ -97,6 +97,16 @@ async def test_after_the_first_conversation_is_deleted_the_next_one_takes_its_pl
         assert (shown["conversation"], shown["given"]) == (second, {"1": "plan.pdf"})
 
 
+async def test_the_longest_path_the_library_takes_can_be_noted(listed, instances):
+    agents, authority, sf, synth = await a_synth(instances)
+    path = "/".join(["x" * 200] * 4 + ["y" * 220])
+    assert len(path) == 1024
+    async with browser(agents) as client:
+        await client.put(f"{PATH}/{synth.id}/job/conversation", json={"thread_id": await talk(authority, synth.id)})
+        assert (await client.put(f"{PATH}/{synth.id}/job/files/0", json={"name": path})).status_code == 204
+    assert (await kept(sf, synth.id)).given == {"0": path}
+
+
 async def test_a_file_is_noted_and_taken_back(listed, instances):
     agents, authority, _sf, synth = await a_synth(instances)
     async with browser(agents) as client:
@@ -110,7 +120,7 @@ async def test_a_file_is_noted_and_taken_back(listed, instances):
         assert (await card(client, synth.id))["given"] == {}
 
 
-@pytest.mark.parametrize("name", ["", "x" * 256, "a\x00b", "a\nb", "gpj.\u202eexe"])
+@pytest.mark.parametrize("name", ["", "x" * 1025, "a\x00b", "a\nb", "gpj.\u202eexe"])
 async def test_what_is_no_file_s_name_is_not_noted(listed, instances, name):
     agents, _authority, sf, synth = await a_synth(instances)
     async with browser(agents) as client:

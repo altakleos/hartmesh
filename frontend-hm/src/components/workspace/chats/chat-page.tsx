@@ -95,6 +95,8 @@ import {
 import { env } from "@/env";
 import { cn } from "@/lib/utils";
 
+import { JobCard, useCardUploads } from "../instances/job-card";
+
 import { AgentWelcome, PrefilledMessageNotice } from "./agent-welcome";
 import { branchRefusal } from "./branch-refusal";
 import { ChatBox } from "./chat-box";
@@ -390,6 +392,25 @@ export default function ChatPage() {
     !!binding &&
     hasCeiling(user?.permissions, "agents:write") &&
     hasCeiling(user?.permissions, "threads:write");
+  // Where something was missing on this visit, the card stays to say that all is there.
+  const missingIn = useRef<string | null>(null);
+  useEffect(() => {
+    missingIn.current = null;
+  }, [threadId]);
+  const cardUploads = useCardUploads(instance, () => void resident.refresh());
+  const jobCard = feature.start === true && binding && instance?.job && (
+    <JobCard
+      key={`${user?.id}:${threadId}:${instance.id}`}
+      synth={instance}
+      reader={reader}
+      threadId={threadId}
+      messages={thread.messages}
+      canAttach={mayAttachToSynth && !agentDisabled}
+      refresh={() => void resident.refresh()}
+      missingIn={missingIn}
+      uploads={cardUploads}
+    />
+  );
   const attachedFiles = useConversationAttachments({
     instanceId: binding?.id ?? null,
     homeScope: instance?.home_id
@@ -719,6 +740,7 @@ export default function ChatPage() {
                             onAddPeople={openWelcomePeople}
                             onPrefilled={onPrefilled}
                             refreshSynth={sharingChanged}
+                            card={jobCard}
                           />
                         ) : (
                           <SharedHistoryBoundary
@@ -759,6 +781,7 @@ export default function ChatPage() {
                             >
                               <MessageList
                                 sentTurn={sentTurn}
+                                tail={jobCard}
                                 firstSynthOffer={
                                   lead.visible && (
                                     <FirstSynthOffer

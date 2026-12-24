@@ -422,11 +422,11 @@ and empty-metadata identities track thread-create and run errors without wire
 tokens. Stop captures its attempt and blocks new sends. A failed cancellation
 remains uncertain. Propagate text/file admission errors to PromptInput. Clear
 drafts/references and release captured browser Files only on confirmed admission.
-With `synth_start`, leaving for a sign-in keeps the box's text and files in the
-browser's database (`core/threads/kept-draft.ts`): taken once, by the same
-account, within the attempt's time; dropped on send and every way out of the
-account, and swept in every open page. A page that finds its session gone
-leaves through `core/auth/session-lost.ts`.
+With `synth_start`, a sign-in keeps the box's text and files
+(`core/threads/kept-draft.ts`): taken once, by the same account, in time;
+dropped on send and account exit, swept in open pages. A lost session leaves
+through `core/auth/session-lost.ts`.
+`instances/job-card.tsx`: claim the conversation before noting a file.
 
 Browser mocks use `tests/fixtures/product-gateway.mjs` for identity and legacy
 selection (other routes 503). [Keep real outage tests](../docs/RUNTIME_PRODUCT_IDENTITY.md).
