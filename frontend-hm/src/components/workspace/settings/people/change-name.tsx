@@ -10,7 +10,7 @@ import { Refusal } from "./refusal";
 /** What the Gateway keeps of a name. */
 export const NAME_LENGTH = 200;
 
-/** Gives somebody a name, corrects it, or takes it away. */
+/** Gives somebody, or oneself, a name, corrects it, or takes it away. */
 export function ChangeName({
   person,
   busy,
@@ -21,7 +21,7 @@ export function ChangeName({
   onClose,
   onSave,
 }: {
-  person: Account;
+  person: Pick<Account, "name" | "email">;
   busy: boolean;
   error: string;
   /** Whether that is about the name itself. */

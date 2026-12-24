@@ -78,10 +78,10 @@ class Asked:
         return self.act_id if account_id == self.account_id else None
 
 
-async def of_caller(session: AsyncSession, act_id: str, caller: str) -> AccountActRow | None:
-    """The act this administrator asked for under this id."""
+async def of_caller(session: AsyncSession, act_id: str, caller: str, *, kind: str = "administrator") -> AccountActRow | None:
+    """The act this caller asked for under this id: as an administrator, or with ``kind="person"`` about themselves."""
     row = await session.get(AccountActRow, act_id)
-    return row if row is not None and (row.actor_kind, row.actor_id) == ("administrator", caller) else None
+    return row if row is not None and (row.actor_kind, row.actor_id) == (kind, caller) else None
 
 
 def record(
