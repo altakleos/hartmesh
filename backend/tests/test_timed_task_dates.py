@@ -9,7 +9,7 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
-from _storage_spaces_test_support import operation
+from _storage_spaces_test_support import BOB, operation
 from test_agent_instances import create
 from test_agent_instances import instances as instances
 from test_agent_work_records import work as work
@@ -26,6 +26,7 @@ from test_timed_task_acts import ask as ask
 from test_timed_task_attention import _new_process, reports
 from test_timed_task_attention import waits as waits
 from test_timed_task_changes import _changes, _decides, held_open, second_waits_for_first
+from test_timed_task_owners import give_to, shared, state
 from test_timed_task_views import read as read
 from test_work_execution import execution as execution
 
@@ -131,6 +132,26 @@ async def test_the_owner_sees_the_date_until_it_comes_and_none_after(company, wo
     await company.poll()
     after = await read(f"{TASKS}/once")
     assert (after["state"], after["next_run_at"], after["status"]) == ("working", None, "completed")
+
+
+async def test_after_a_hand_over_the_date_resumes_nothing_until_the_new_owner_says_so(company, works, act):
+    company.instance = await shared(company)
+    await ready(company, works)
+    assert (await act("change", "once", **when(ahead(days=2)))).status_code == 200
+    await give_to(company, company.instance, "bob")
+    now = datetime.now(UTC)
+    await company.write(ScheduledTaskRow, ScheduledTaskRow.id == "once", next_run_at=now, schedule_spec={"run_at": now.isoformat()})
+    await company.poll(2)
+    assert await state(company, "once") == ("bob", "paused", "new_owner", "alice")
+    assert len(works) == len(await attempts(company)) == 1
+    assert (await act("change", "once", by=BOB, **when(ahead(days=2)))).status_code == 200
+    resumed = await act("resume", "once", by=BOB)
+    assert resumed.status_code == 200, resumed.text
+    assert (await company.task("once")).status == "enabled"
+    await date_comes(company)
+    await company.poll()
+    await went_on_once(company, works)
+    assert sorted(attempt.requester_id for attempt in await attempts(company)) == ["alice", "bob"]
 
 
 async def test_a_repeating_task_skips_its_time_as_before(company, works):
