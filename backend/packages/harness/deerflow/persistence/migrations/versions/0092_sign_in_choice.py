@@ -1,6 +1,6 @@
 """Keep what an administrator chose for the company's account until the sign-in is over.
 
-`0093_sign_in_choice` adds `choice` to `service_sign_ins`, empty for every
+`0092_sign_in_choice` adds `choice` to `service_sign_ins`, empty for every
 sign-in under way, and `held_by` to `service_questions`: whose choice ended a
 question about the company's account. Nothing else changes and no table is
 rebuilt. Downgrade refuses while a sign-in that named less than everything can still come back:
@@ -15,8 +15,8 @@ from alembic import op
 
 from deerflow.persistence.migrations._helpers import safe_add_column
 
-revision = "0093_sign_in_choice"
-down_revision = "0092_company_choice"
+revision = "0092_sign_in_choice"
+down_revision = "0091_company_choice"
 branch_labels = None
 depends_on = None
 

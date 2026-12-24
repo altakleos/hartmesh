@@ -1,6 +1,6 @@
 """Keep with each switch for a synth what the synth may do with the person's own account.
 
-`0091_connection_choice` adds `choice` to `synth_connection_grants` and
+`0090_connection_choice` adds `choice` to `synth_connection_grants` and
 `held_connection_grants`. Every switch in place gives everything, as before, so
 it gets `with`. An empty value written later gives nothing: that is why the
 column has no default, and why running this again fills nothing in. Neither table
@@ -13,8 +13,8 @@ from alembic import op
 
 from deerflow.persistence.migrations._helpers import safe_add_column
 
-revision = "0091_connection_choice"
-down_revision = "0090_agent_instance_jobs"
+revision = "0090_connection_choice"
+down_revision = "0089_agent_instance_jobs"
 branch_labels = None
 depends_on = None
 

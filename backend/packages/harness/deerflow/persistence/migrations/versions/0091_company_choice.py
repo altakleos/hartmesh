@@ -1,6 +1,6 @@
 """Keep with the company's connection to a service what everybody may do with it.
 
-`0092_company_choice` adds `choice` to `service_connections`. It is the
+`0091_company_choice` adds `choice` to `service_connections`. It is the
 company's: every company connection in place gives everything, as before, so it
 gets `with`, and a person's own stays empty. An empty value written later at a
 company connection gives nothing: that is why the column has no default, and why
@@ -14,8 +14,8 @@ from alembic import op
 
 from deerflow.persistence.migrations._helpers import safe_add_column
 
-revision = "0092_company_choice"
-down_revision = "0091_connection_choice"
+revision = "0091_company_choice"
+down_revision = "0090_connection_choice"
 branch_labels = None
 depends_on = None
 
