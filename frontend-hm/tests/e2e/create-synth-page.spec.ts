@@ -21,7 +21,7 @@ const heading = (page: Page) =>
 const name = (page: Page) =>
   page.getByRole("textbox", { name: "Name", exact: true });
 const brief = (page: Page) =>
-  page.getByRole("textbox", { name: "Instructions", exact: true });
+  page.getByRole("textbox", { name: "Brief", exact: true });
 const submit = (page: Page) =>
   page.getByRole("button", { name: "Create synth", exact: true });
 const who = (page: Page, shared = false) =>

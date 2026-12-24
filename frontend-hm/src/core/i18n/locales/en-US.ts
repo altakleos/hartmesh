@@ -26,8 +26,8 @@ export const synthSettingsEnUS = {
     `Nobody can talk to ${name} or start its assignments while it is paused. Conversations, the library and the memory stay readable to the people who can read them now.`,
   pauseHelp: "You can resume it at any time.",
   paused: (name: string) => `${name} is paused.`,
-  briefHeading: "Its instructions",
-  briefMemory: "If it should not remember something, say so here.",
+  briefMemory: (name: string) =>
+    `This brief also guides what ${name} remembers. A line that only says not to pass something on does not keep it from remembering it. If you want something not remembered, say so in the brief.`,
   advanced: "Advanced settings",
   advancedHelp:
     "Most synths never need these. Leave a field empty to use the company's usual setting.",
@@ -60,7 +60,7 @@ export const synthSettingsEnUS = {
   someoneElse: "Someone else",
   chooseOwner: "Choose who will own it first.",
   handOverGets: (person: string, name: string) =>
-    `${person} gets ${name}: its instructions, memory, library, assignments, settings and the people it is shared with. They do not get any conversation they are not in.`,
+    `${person} gets ${name}: its brief, memory, library, assignments, settings and the people it is shared with. They do not get any conversation they are not in.`,
   handOverImmediate: "It happens at once, and they are not asked.",
   handOverBack: "Only they can hand it back.",
   handOverStays:

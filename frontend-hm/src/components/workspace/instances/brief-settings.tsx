@@ -287,7 +287,7 @@ function BriefEditor({
         id={`${id}-help`}
         className="text-muted-foreground space-y-2 text-sm leading-snug"
       >
-        <p>{words.briefMemory}</p>
+        <p>{words.briefMemory(instance.name)}</p>
         {instance.sharing === "shared" && (
           <p>{settings.briefKeepHelp(instance.name)}</p>
         )}

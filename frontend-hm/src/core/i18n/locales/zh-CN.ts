@@ -823,7 +823,7 @@ export function createZhCN(product: string): Translations {
           `关闭后，${name} 既不会学习新内容，也不会使用已记住的内容。已记住的内容会一直保留，直到你清除。更改此设置会停止 ${name} 当前的工作，下一条消息会让它重新开始。`,
         saveBrief: "保存职责说明",
         briefKeepHelp: (name) =>
-          `${name} 会遵循职责说明中关于哪些内容不外传的要求，但仍有可能说漏。`,
+          `${name} 会遵循此职责说明中关于哪些内容不外传的要求。这是一条指令，并不能强制做到。`,
       },
       private: {
         note: "这是一个私有 Synth。只有你能使用它。它不能共享，也不能移交给他人。",
@@ -3836,8 +3836,8 @@ export const synthSettingsZhCN: typeof synthSettingsEnUS = {
     `暂停期间，任何人都无法与 ${name} 对话或启动它的任务。目前有权查看其对话、资料库和记忆的人仍可查看。`,
   pauseHelp: "你可以随时恢复它。",
   paused: (name) => `${name} 已暂停。`,
-  briefHeading: "职责说明",
-  briefMemory: "如果不想让它记住某些内容，请在这里写明。",
+  briefMemory: (name) =>
+    `这份说明也会指导 ${name} 记住什么。仅写明不得转述，并不能阻止它记住内容。如果不想让它记住某些内容，请在说明中写明。`,
   advanced: "高级设置",
   advancedHelp: "大多数 Synth 不需要这些设置。留空即可使用公司的常规设置。",
   model: "AI 模型",
