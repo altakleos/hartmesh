@@ -216,6 +216,152 @@ def test_cleanup_cancels_inflight_owners_on_both_loops(loop_pool, monkeypatch, o
     assert not pool._inflight and not pool._entries
 
 
+class _ShortRun:
+    """A session that was opened in an ``asyncio.run`` of another thread, and stays open until ``end``."""
+
+    def __init__(self, monkeypatch, *, slow_exit=False):
+        self.pool = MCPSessionPool()
+        self.closing, self.closed = threading.Event(), threading.Event()
+        opened = threading.Event()
+
+        @asynccontextmanager
+        async def create_session(connection):
+            try:
+                yield AsyncMock()
+            finally:
+                self.closing.set()
+                if slow_exit:
+                    await self.exit_goes_on.wait()
+                self.closed.set()
+
+        async def call():
+            self.loop = asyncio.get_running_loop()
+            self.exit_goes_on, self._ends = asyncio.Event(), asyncio.Event()
+            await self.pool.get_session("s", "u:t", {})
+            opened.set()
+            await self._ends.wait()
+
+        monkeypatch.setattr("langchain_mcp_adapters.sessions.create_session", create_session)
+        self.thread = threading.Thread(target=lambda: asyncio.run(call()))
+        self.thread.start()
+        assert opened.wait(5)
+
+    def let_exit_go_on(self):
+        self.loop.call_soon_threadsafe(self.exit_goes_on.set)
+
+    def end(self):
+        self.loop.call_soon_threadsafe(self._ends.set)
+
+    async def join(self):
+        await asyncio.to_thread(self.thread.join, 5)
+        assert not self.thread.is_alive()
+
+
+@pytest.mark.asyncio
+async def test_close_ends_when_the_owners_run_has_had_its_last_turn(monkeypatch):
+    run = _ShortRun(monkeypatch)
+    last_turn, handed = threading.Event(), threading.Event()
+    hand_over, close_loop = run.loop.call_soon_threadsafe, run.loop.close
+    closer, calls = threading.current_thread(), []
+
+    def close():
+        last_turn.set()
+        assert handed.wait(10)
+        close_loop()
+
+    def call_soon_threadsafe(callback, *args, **kwargs):
+        if threading.current_thread() is not closer:
+            return hand_over(callback, *args, **kwargs)
+        calls.append(callback)
+        if len(calls) != 2:
+            return hand_over(callback, *args, **kwargs)
+        # The first asked the owner to close. The second comes when the loop will run nothing more.
+        hand_over(run._ends.set)
+        assert last_turn.wait(5)
+        try:
+            return hand_over(callback, *args, **kwargs)
+        finally:
+            handed.set()
+
+    run.loop.close, run.loop.call_soon_threadsafe = close, call_soon_threadsafe
+    try:
+        await asyncio.wait_for(run.pool.close_scope("u:t"), 3)
+        assert len(calls) == 2 and run.closed.is_set()
+    finally:
+        handed.set()
+        await run.join()
+
+
+@pytest.mark.asyncio
+async def test_the_end_of_the_owners_run_does_not_cancel_who_closes(monkeypatch):
+    run = _ShortRun(monkeypatch, slow_exit=True)
+    closing = asyncio.create_task(run.pool.close_scope("u:t"))
+    assert await asyncio.to_thread(run.closing.wait, 5)
+    run.end()
+    await asyncio.wait({closing}, timeout=5)
+    assert closing.done() and not closing.cancelled()
+    await closing
+    await run.join()
+
+
+@pytest.mark.asyncio
+async def test_a_running_loop_gets_the_time_its_owner_needs(monkeypatch):
+    run = _ShortRun(monkeypatch, slow_exit=True)
+    run.pool.SESSION_CLOSE_TIMEOUT = 0.01
+    closing = asyncio.create_task(run.pool.close_scope("u:t"))
+    try:
+        assert await asyncio.to_thread(run.closing.wait, 5)
+        await asyncio.sleep(0.2)
+        assert not closing.done()
+        run.let_exit_go_on()
+        await asyncio.wait_for(closing, 5)
+        assert run.closed.is_set()
+    finally:
+        run.end()
+        await run.join()
+
+
+@pytest.mark.asyncio
+async def test_cancelling_who_closes_gets_through_and_the_owner_still_finishes(monkeypatch):
+    run = _ShortRun(monkeypatch, slow_exit=True)
+    closing = asyncio.create_task(run.pool.close_scope("u:t"))
+    try:
+        assert await asyncio.to_thread(run.closing.wait, 5)
+        closing.cancel()
+        await asyncio.wait({closing}, timeout=1)
+        assert closing.cancelled() and not run.closed.is_set()
+        run.let_exit_go_on()
+        assert await asyncio.to_thread(run.closed.wait, 5)
+    finally:
+        run.end()
+        await run.join()
+
+
+def test_close_gives_up_on_a_loop_that_was_stopped_under_its_owner(loop_pool, monkeypatch, caplog):
+    pool, run, closed = loop_pool
+    pool.SESSION_CLOSE_TIMEOUT = 0.05
+    session = run(1, pool.get_session("s", "u:t", {}))
+    key = next(iter(pool._entries))
+    loop, stopped, goes_on = key[2], threading.Event(), threading.Event()
+
+    def hold():
+        stopped.set()
+        assert goes_on.wait(10)
+
+    # Not running for the pool, while its thread is held: the owner can't report.
+    loop.call_soon_threadsafe(hold)
+    assert stopped.wait(5)
+    monkeypatch.setattr(loop, "is_running", lambda: False)
+    try:
+        run(0, asyncio.wait_for(pool.close_scope("u:t"), 3))
+        assert "may be left open" in caplog.text
+        assert not closed
+    finally:
+        goes_on.set()
+    run(1, asyncio.sleep(0.05))
+    assert closed == [session]
+
+
 def test_parallel_sync_wrappers_complete_real_stdio_calls(tmp_path):
     server = tmp_path / "echo_server.py"
     server.write_text(
