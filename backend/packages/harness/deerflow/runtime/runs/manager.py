@@ -66,6 +66,9 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 ORPHAN_RECOVERY_STOP_REASON = "orphan_recovered"
+UNCONFIRMED_END_ERROR = "The run stopped, but how it ended could not be saved."
+# The last one repeats for as long as the store refuses.
+UNCONFIRMED_END_RETRY_SECONDS = (5.0, 30.0)
 GATEWAY_STOP_REASON = "gateway_stopped"
 STARTUP_ORPHAN_RECOVERY_ERROR = "Gateway restarted before this run reached a durable final state."
 LEASE_ORPHAN_RECOVERY_ERROR = "Run lease expired — owning worker is unreachable."
@@ -3865,6 +3868,7 @@ class RunManager:
         error: str,
         before: str | None = None,
         stop_reason: str | None = None,
+        only: frozenset[str] | None = None,
     ) -> list[RunRecord]:
         """Mark persisted active runs as failed when their lease has expired.
 
@@ -3878,13 +3882,13 @@ class RunManager:
         well, matching the original single-worker recovery behaviour. The
         candidate scan is only an optimization: each row is claimed with a
         lease-aware conditional update so a heartbeat renewal after the scan
-        always wins over reconciliation.
+        always wins over reconciliation. ``only`` limits the pass to these runs.
         """
         if self._store is None:
             return []
         grace_seconds = self._run_ownership_config.grace_seconds if self._run_ownership_config else 10
         recover_evidence = getattr(self._store, "recover_unsealed_evidence", None)
-        if callable(recover_evidence):
+        if callable(recover_evidence) and only is None:
             try:
                 evidence_before = before or _now_iso()
                 while True:
@@ -3916,6 +3920,8 @@ class RunManager:
         recovered: list[RunRecord] = []
         now = _now_iso()
         for row in rows:
+            if only is not None and row.get("run_id") not in only:
+                continue
             try:
                 record = self._record_from_store(row)
             except CaptureIOClosed:
@@ -4638,6 +4644,10 @@ class RunManager:
                 "Periodic reconciliation recovered %d orphaned run(s) as error",
                 len(recovered),
             )
+        await self._tell_of_recovered(recovered)
+
+    async def _tell_of_recovered(self, recovered: list[RunRecord]) -> None:
+        if recovered:
             if self._on_orphans_recovered is not None:
                 try:
                     owner = current_capture_io_owner()
@@ -4654,8 +4664,51 @@ class RunManager:
                         exc_info=True,
                     )
 
+    async def _end_unconfirmed_runs(self) -> None:
+        """End what this worker ran but whose end the store did not take.
+
+        Without leases nobody else ever takes such a run over, and its conversation
+        would stay busy until the Gateway starts again. The write is a short one of
+        our own words, so it also passes where what the run said was refused.
+        """
+        delays = iter(UNCONFIRMED_END_RETRY_SECONDS)
+        delay = next(delays)
+        while True:
+            await asyncio.sleep(delay)
+            delay = next(delays, delay)
+            async with self._lock:
+                unconfirmed = [record for record in self._runs.values() if record.terminal_write_unconfirmed and record.ownership_lost]
+            if not unconfirmed:
+                return
+            # A worker that still cleans up ends its own part first.
+            ended = {record.run_id: record for record in unconfirmed if not record.finalizing and (record.task is None or record.task.done())}
+            if not ended:
+                continue
+            async with self._maintenance_control():
+                recovered = await self._reconcile_orphaned_inflight_runs(error=UNCONFIRMED_END_ERROR, stop_reason=ORPHAN_RECOVERY_STOP_REASON, only=frozenset(ended))
+                for record in recovered:
+                    ended[record.run_id].terminal_write_unconfirmed = False
+                    ended[record.run_id].error = UNCONFIRMED_END_ERROR
+                await self._tell_of_recovered(recovered)
+                # One that has ended after all, or is gone, needs nothing more.
+                for run_id in ended.keys() - {record.run_id for record in recovered}:
+                    try:
+                        row = await self._store.get(run_id, user_id=None)
+                    except Exception:
+                        continue
+                    if row is None or row.get("status") not in ("pending", "running"):
+                        ended[run_id].terminal_write_unconfirmed = False
+
+    def schedule_end_of_unconfirmed_runs(self) -> None:
+        """Without leases, and so without the periodic pass, look after such a run here."""
+        if not self.heartbeat_enabled:
+            self._start_recovery_task(self._end_unconfirmed_runs, "deerflow-unconfirmed-run-recovery")
+
     def _schedule_orphan_reconciliation(self) -> None:
         """Start one supervised recovery pass unless one is already running."""
+        self._start_recovery_task(self._reconcile_orphans_periodic, "deerflow-periodic-orphan-recovery")
+
+    def _start_recovery_task(self, work: Callable[[], Awaitable[None]], name: str) -> None:
         if self._capture_admissions_sealed and self.supports_output_receipts:
             return
         task = self._orphan_recovery_task
@@ -4665,8 +4718,8 @@ class RunManager:
         # This manager-owned background pass gets its own provisional lifetime;
         # it must not inherit one arbitrary worker's producer retirement.
         with capture_io_scope(None):
-            task = asyncio.create_task(self._reconcile_orphans_periodic())
-        task.set_name("deerflow-periodic-orphan-recovery")
+            task = asyncio.create_task(work())
+        task.set_name(name)
         self._orphan_recovery_task = task
         task.add_done_callback(self._orphan_reconciliation_done)
 

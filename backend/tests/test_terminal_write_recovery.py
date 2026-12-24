@@ -209,6 +209,41 @@ async def test_outage_ends_stream_unconfirmed_and_restart_recovers_without_heart
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize("refused", ["for a while", "whatever it says"])
+async def test_a_run_whose_end_was_refused_is_ended_without_a_restart(repository, refused, monkeypatch):
+    """Nobody else takes it over where there is only one worker, so its conversation would stay busy."""
+    monkeypatch.setattr("deerflow.runtime.runs.manager.UNCONFIRMED_END_RETRY_SECONDS", (0.05,))
+    told = []
+
+    async def recovered(records):
+        told.extend(record.run_id for record in records)
+
+    manager = RunManager(repository, on_orphans_recovered=recovered)
+    record = await manager.create_or_reject("refused")
+    if refused == "for a while":
+        fault = PersistenceFault(repository, persistent=True)
+    else:
+
+        async def never(*_args, **_kwargs):
+            raise RuntimeError("refused")
+
+        monkeypatch.setattr(repository, "finalize_owned", never)
+    await asyncio.wait_for(run_turn(manager, record), timeout=10)
+    assert record.terminal_write_unconfirmed
+    if refused == "for a while":
+        async with asyncio.timeout(20):
+            while fault.attempts <= 3:
+                await asyncio.sleep(0.01)
+        fault.persistent = False
+
+    await asyncio.wait_for(manager._orphan_recovery_task, timeout=20)
+
+    assert told == [record.run_id] and not record.terminal_write_unconfirmed
+    assert (await repository.get(record.run_id))["status"] == "error"
+    assert (await manager.create_or_reject(record.thread_id)).run_id != record.run_id
+
+
+@pytest.mark.anyio
 async def test_persistence_restored_inside_recovery_window_settles_without_restart(repository):
     manager = RunManager(repository)
     record = await manager.create_or_reject("restored")

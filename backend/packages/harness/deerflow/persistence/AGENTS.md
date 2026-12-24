@@ -26,6 +26,13 @@ timeouts; these modes must not change journal settings. Dispose a partially
 initialized engine on failure or cancellation. A multi-query status snapshot
 still needs a real SQLite transaction or PostgreSQL REPEATABLE READ READ ONLY.
 
+A NUL never reaches the `runs` table. PostgreSQL refuses one in text, and keeps one
+in JSON but then refuses each query that reads a field of it. Either left a run
+unended and its conversation busy. Use `SpokenText` for a new text column that is
+written with the end of a run, and `_safe_json` for JSON.
+Without run leases, `RunManager` itself keeps trying to end a run whose end the
+store refused (`_end_unconfirmed_runs`), with a plain error of its own.
+
 RunRepository's private `_borrowed_inflight` requires the caller's active
 same-engine transaction, reads every pending/running row under a strict bound,
 and never checks out or commits another session. Future creation times cannot

@@ -50,6 +50,7 @@ from app.gateway.open_streams import OpenStream
 from app.gateway.refusals import SynthUnavailable
 from app.gateway.run_models import RunCreateRequest
 from app.gateway.run_origin import INTERFACE_REQUEST, REPLY_DESTINATION, resolve_request_origin, stamp_reply_destination
+from app.gateway.storable_text import make_storable
 from app.gateway.utils import sanitize_log_param
 from app.mcp_tasks.errors import PermanentNotificationError
 from deerflow.agent_instances.contract import AgentDenied
@@ -3011,6 +3012,11 @@ async def _start_run(
     # that private result, while retaining the original presence so mutation
     # during copying cannot silently downgrade a requested capture.
     capture_requested = capture_requested or getattr(body, OUTPUT_CAPTURE_KEY, None) is not None
+
+    # Every way to start a run comes through here: the web, the chat apps and
+    # what the Gateway starts itself, such as a schedule with older words.
+    sent = {name: getattr(body, name, None) for name in ("input", "command", "metadata")}
+    make_storable(sent, frozenset(sent))
 
     capture_intent = None
     if capture_requested:

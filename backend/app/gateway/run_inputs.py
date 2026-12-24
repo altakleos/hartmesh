@@ -7,11 +7,11 @@ import logging
 from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import NAMESPACE_URL, uuid5
 
 from fastapi import HTTPException, Request
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, ValidationError, model_validator
 from python_multipart.exceptions import MultipartParseError
 from starlette.datastructures import UploadFile
 from starlette.formparsers import MultiPartException, MultiPartParser
@@ -23,6 +23,7 @@ from deerflow.runtime.runs.inputs import MAX_VISIBLE_INPUTS, InputCancelled, Inp
 from deerflow.runtime.runs.manager import RunManager
 from deerflow.runtime.runs.schemas import RunStatus
 from deerflow.utils.file_io import await_drained, run_file_io
+from deerflow.utils.storable_text import without_nul
 
 logger = logging.getLogger(__name__)
 
@@ -86,10 +87,13 @@ class QueuedAttachments:
             raise
 
 
+FreeText = Annotated[str, BeforeValidator(lambda sent: without_nul(sent) if isinstance(sent, str) else sent)]
+
+
 class RunInputRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     request_id: str = Field(min_length=1, max_length=96)
-    text: str = Field(min_length=1, max_length=16 * 1024)
+    text: FreeText = Field(min_length=1, max_length=16 * 1024)
     mode: Literal["queue", "steer"]
     context: dict = Field(default_factory=dict)
 
@@ -101,7 +105,7 @@ class RunInputRequest(BaseModel):
 
 
 class QueuedFileInputRequest(RunInputRequest):
-    text: str = Field(max_length=16 * 1024)
+    text: FreeText = Field(max_length=16 * 1024)
     mode: Literal["queue"]
 
 

@@ -29,6 +29,7 @@ from deerflow.runtime.events.message_identity import message_identity
 from deerflow.runtime.events.producer import HistorySeedAuthority, RunEventProducerRejected, current_producer
 from deerflow.runtime.events.store.base import RunEventLifecycleRejected, RunEventStore, RunEventStoreNotCommittedError, SessionAwareRunEventLifecycleGuard
 from deerflow.runtime.user_context import AUTO, _AutoSentinel, get_current_user, resolve_user_id
+from deerflow.utils.storable_text import without_nul
 from deerflow.utils.time import coerce_iso
 
 logger = logging.getLogger(__name__)
@@ -135,7 +136,8 @@ class DbRunEventStore(RunEventStore):
     def _content_to_db(content: Any, metadata: dict | None) -> tuple[str, dict]:
         metadata = metadata or {}
         if isinstance(content, str):
-            return content, metadata
+            # JSON content escapes a NUL; bare text has to lose it.
+            return without_nul(content), metadata
 
         db_content = json.dumps(content, default=str, ensure_ascii=False)
         metadata = {**metadata, "content_is_json": True}
