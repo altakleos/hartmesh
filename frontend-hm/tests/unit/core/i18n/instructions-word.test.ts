@@ -11,25 +11,33 @@ const SOURCE = join(import.meta.dirname, "../../../../src");
 const WORD = /(?<![-\w])briefs?(?![-\w])/i;
 
 /**
- * Texts of the released form for a new synth, by their keys. They leave with
+ * Texts of the released form for a new synth, word for word. They leave with
  * that form, and then they leave this list.
  */
-const LEAVE_WITH_THE_FORM = [
-  "briefHelp",
-  "briefSuggestionHelp",
-  "examplesHelp",
-  "introduction",
-  "keepBrief",
-  "replaceBrief",
-  "replaceHelp",
-  "roleBlank",
-  "useRoleBrief",
-];
+const LEAVE_WITH_THE_FORM = Object.entries({
+  roleBlank: "Blank brief",
+  replaceBrief: "Replace the brief you edited?",
+  keepBrief: "Keep your brief",
+  useRoleBrief: "Use the example's brief",
+  introduction:
+    "A synth is an AI colleague with a name, a brief, a memory and its own files.",
+  briefHelp:
+    "The brief also guides what the synth remembers. A line that only says not to pass something on does not keep the synth from remembering it. If you want something not remembered, say so in the brief. You can change the brief later.",
+  examplesHelp: "An example fills the brief. You can change every word.",
+  replaceHelp:
+    "The example's brief takes the place of what you wrote. What you wrote is not kept.",
+  briefSuggestionHelp:
+    "The first sentence is a suggestion: keep it, change it or delete it. The synth follows what its brief says about what to keep to itself. It is an instruction, not a lock.",
+}).map(([key, said]) => ({
+  file: join("core", "i18n", "locales", "en-US-base.ts"),
+  key,
+  said,
+}));
 
 function textsWithTheWord(file: string) {
   const text = readFileSync(join(SOURCE, file), "utf8");
   if (!WORD.test(text)) return [];
-  const found: { key: string; said: string }[] = [];
+  const found: { file: string; key: string; said: string }[] = [];
   const visit = (node: ts.Node, key: string) => {
     const name = ts.isPropertyAssignment(node) ? node.name.getText() : key;
     const said =
@@ -40,7 +48,8 @@ function textsWithTheWord(file: string) {
         ? node.text
         : "";
     // A lone "brief" is a value the code compares, not something people read.
-    if (WORD.test(said) && said !== "brief") found.push({ key: name, said });
+    if (WORD.test(said) && said !== "brief")
+      found.push({ file, key: name, said });
     ts.forEachChild(node, (child) => visit(child, name));
   };
   visit(
@@ -60,12 +69,7 @@ test("what a synth is told to do is called its instructions in every English tex
   const found = readdirSync(SOURCE, { recursive: true, encoding: "utf8" })
     .filter((file) => /\.tsx?$/.test(file))
     .flatMap(textsWithTheWord);
-  expect(found.filter(({ key }) => !LEAVE_WITH_THE_FORM.includes(key))).toEqual(
-    [],
-  );
-  expect([...new Set(found.map(({ key }) => key))].sort()).toEqual(
-    LEAVE_WITH_THE_FORM,
-  );
+  expect(found).toEqual(LEAVE_WITH_THE_FORM);
 });
 
 test("the settings say in one short sentence each what the instructions do", () => {

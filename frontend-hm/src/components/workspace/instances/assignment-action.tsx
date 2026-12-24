@@ -132,7 +132,7 @@ export function AssignmentAction({
           });
         }}
       >
-        <DialogTitle className="border-b pb-4">
+        <DialogTitle className="border-b pb-4 wrap-anywhere">
           {withdraw
             ? pages.withdrawTitle
             : reopen
@@ -188,7 +188,7 @@ export function AssignmentAction({
               )}
             </>
           )}
-          <div className="flex flex-wrap justify-end gap-2 border-t pt-4 max-md:[&>button]:flex-1">
+          <div className="flex flex-wrap justify-end gap-2 border-t pt-4 [&>button]:h-auto [&>button]:max-w-full [&>button]:whitespace-normal max-md:[&>button]:flex-1">
             <Button
               type="button"
               variant="outline"
