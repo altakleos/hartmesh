@@ -430,19 +430,60 @@ describe("each state", () => {
       true,
     );
     expect((await row("Blake Rivers")).textContent).toContain(
-      "已停用 · 正在停止其工作",
+      "已停用 · 正在停止运行中的工作",
     );
     const window = await open("Blake Rivers", true);
     for (const sentence of [
-      "正在停止 Blake 的工作…",
+      "正在停止为 Blake 运行的工作…",
+      "已共享的同事仍可继续使用它们。",
       "Blake 已无法登录。你可以关闭此窗口。",
-      "由你于 12月15日 停用。",
+      "由你于 12月15日停用。",
       "所有内容都会保留，席位仍被占用。",
       "上次登录：12月14日。",
       "拥有 1 个共享 Synth 和 2 个私有 Synth。",
       "2 个共享 Synth 需要新的所有者。",
     ])
       expect(within(window).getByText(wholeDay(sentence))).toBeTruthy();
+  });
+
+  it("puts no space after a day in Chinese", async () => {
+    const at = "2026-12-15T12:00:00Z";
+    const ben = by("person", "Ben Berg");
+    const link = { state: "over", by: ben, at } as const;
+    for (const [person, sentences] of [
+      [
+        account({
+          came: { how: "added", by: ben, at },
+          last_change: { act: "turned_on", by: ben, at },
+        }),
+        ["由 Ben Berg 于 12月15日添加。", "由 Ben Berg 于 12月15日重新启用。"],
+      ],
+      [
+        account({
+          came: { how: "let_in", by: by("you"), at },
+          link: { ...link, kind: "new", last_day: "2026-12-19" },
+        }),
+        [
+          "由你于 12月15日重新允许登录。",
+          "Ben Berg 于 12月15日生成了新链接。",
+          "新链接已于 12月19日过期。旧密码已失效。",
+        ],
+      ],
+      [
+        account({
+          came: { how: "here", by: null, at },
+          not_signed_in_yet: true,
+          link: { ...link, kind: "first", last_day: "2026-12-19" },
+        }),
+        ["12月15日加入。", "尚未登录。链接已于 12月19日过期。"],
+      ],
+    ] as const) {
+      show(accounts([person]), true);
+      const window = await open("Blake Rivers", true);
+      for (const sentence of sentences)
+        expect(within(window).getByText(wholeDay(sentence))).toBeTruthy();
+      cleanup();
+    }
   });
 
   it.each([
@@ -592,6 +633,11 @@ describe("above the list", () => {
     fireEvent.click(button("停用账号"));
     expect(
       await screen.findByText(
+        "Blake 会在所有设备上退出登录，且无法再登录。为 Blake 运行的工作会停止。",
+      ),
+    ).toBeTruthy();
+    expect(
+      await screen.findByText(
         "所有内容都会保留，席位仍被占用。你可以随时重新启用。如需释放席位，请之后再删除该账号。",
       ),
     ).toBeTruthy();
@@ -638,6 +684,15 @@ describe("finding somebody", () => {
     fireEvent.change(field, { target: { value: "nobody" } });
     expect(screen.getByRole("status").textContent).toBe(
       "No one by that name or address.",
+    );
+    cleanup();
+    show(accounts(crowd(20)), true);
+    await row("Person 000");
+    fireEvent.change(screen.getByRole("searchbox"), {
+      target: { value: "nobody" },
+    });
+    expect(screen.getByRole("status").textContent).toBe(
+      "没有匹配的姓名或邮箱地址。",
     );
   });
 });

@@ -96,9 +96,19 @@ describe("while administrators can make links", () => {
     search = "error=new_link";
     const text = await page(true);
     expect(screen.getByRole("alert").textContent).toBe(
-      "已为你生成新链接，因此你已被退出登录。 请使用新链接设置密码。",
+      "已为你生成新链接，因此你的登录已失效。请使用新链接设置密码。",
     );
     expect(text).not.toMatch(/忘记密码|无法登录？/);
+    // The page behind that link.
+    expect(zhCN.passwordLink.signInAs.join("ana@example.com")).toBe(
+      "你的登录邮箱是 ana@example.com。",
+    );
+    cleanup();
+    search = "error=account_disabled";
+    await page(true);
+    expect(screen.getByRole("alert").textContent).toBe(
+      "你使用 HartMesh 的权限已被停用。如需恢复，请联系你所在公司的管理员。",
+    );
     cleanup();
     search = "";
     expect(await page(true)).toContain("忘记密码？请联系管理员获取新链接。");

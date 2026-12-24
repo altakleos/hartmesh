@@ -1,5 +1,6 @@
 import { TriangleAlert } from "lucide-react";
 
+import { useI18n } from "@/core/i18n/hooks";
 import { cn } from "@/lib/utils";
 
 export function SignInNotice({
@@ -10,6 +11,7 @@ export function SignInNotice({
   /** Otherwise it tells of something that happened, and nobody was turned away. */
   refusal?: boolean;
 }) {
+  const { locale } = useI18n();
   return (
     <div
       role="alert"
@@ -26,7 +28,9 @@ export function SignInNotice({
         aria-hidden="true"
       />
       <p>
-        <strong>{message[0]}</strong> {message[1]}
+        <strong>{message[0]}</strong>
+        {locale === "zh-CN" ? "" : " "}
+        {message[1]}
       </p>
     </div>
   );
