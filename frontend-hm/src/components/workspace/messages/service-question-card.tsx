@@ -128,10 +128,11 @@ export function ServiceQuestionCard({
   const untilItsTurn = () => {
     const cards = openCards();
     const round = pause(cards);
-    const turn = (cards.findIndex(isThis) * round) / cards.length;
-    const wait = round - ((performance.now() + round - turn) % round);
+    const place = (cards.findIndex(isThis) * round) / cards.length;
+    const wait = round - ((performance.now() + round - place) % round);
     return wait < 1000 ? wait + round : wait;
   };
+  const turn = useRef<{ answer: string; wait: number }>(null);
   const question = useQuery({
     queryKey: [
       "service-question",
@@ -150,7 +151,14 @@ export function ServiceQuestionCard({
       if (unavailable(query.state.error)) return false;
       const state = query.state.data?.state;
       if (state === "sending" || state === "waiting") return 2000;
-      return canEnd(query.state.data) && untilItsTurn();
+      if (!canEnd(query.state.data)) return false;
+      // Worked out once for each answer: a new number starts the time again,
+      // and a page that renders often would then never ask.
+      const { dataUpdatedAt, errorUpdatedAt } = query.state;
+      const answer = `${dataUpdatedAt} ${errorUpdatedAt}`;
+      if (turn.current?.answer !== answer)
+        turn.current = { answer, wait: untilItsTurn() };
+      return turn.current.wait;
     },
   });
   const [pressed, setPressed] = useState<string | null>(null);

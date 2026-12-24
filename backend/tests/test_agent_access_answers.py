@@ -2,6 +2,7 @@
 
 import json
 from datetime import UTC, datetime
+from functools import partial
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -26,6 +27,7 @@ from app.gateway.auth.config import AuthConfig
 from deerflow.agent_instances.contract import DefinitionSnapshot, Refusal
 from deerflow.agent_instances.work import AgentWork
 from deerflow.agent_instances.work_contract import DelegateWork
+from deerflow.config import synth_start
 from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow, AgentInstanceRow, AgentLifecycleRow
 from deerflow.persistence.base import Base
 from deerflow.persistence.spaces.model import SpaceRow
@@ -66,6 +68,7 @@ ROUTES = {
     "definition": ("GET", AGENT + "/definition", {}),
     "connections": ("GET", AGENT + "/connections", {}),
     "my-connections": ("GET", AGENT + "/my-connections", {}),
+    "choose-for-my-connection": ("PUT", AGENT + "/my-connections/sample-mail/choice", {"json": {"choice": "without"}}),
     "give-my-connection": ("PUT", AGENT + "/my-connections/sample-mail", {}),
     "remove-my-connection": ("DELETE", AGENT + "/my-connections/sample-mail", {}),
     "people": ("GET", AGENT + "/sharing", {}),
@@ -84,6 +87,7 @@ ROUTES = {
     "home-operation": ("GET", AGENT + f"/home/operations/{OPERATION}", {}),
     "chat": ("POST", AGENT + "/conversations", {"json": {"creation_id": CREATION}}),
     "remove-unfinished": ("DELETE", AGENT, {}),
+    "choose-for-connection": ("PUT", AGENT + "/connections/notices/choice", {"json": {"choice": "without"}}),
     "give-connection": ("PUT", AGENT + "/connections/notices", {}),
     "remove-connection": ("DELETE", AGENT + "/connections/notices", {}),
     "rename": ("PATCH", AGENT, {"json": {"generation": STALE, "name": "Renamed"}}),
@@ -154,6 +158,9 @@ ROUTES = {
     "thread-delete": ("DELETE", "/api/threads/{thread_id}", {}),
     "leave-conversation": ("POST", AGENT + "/conversations/{thread_id}/participants/leave", {"json": {}}),
 }
+
+# These are there only behind the gate; every other route is asked as released.
+ONCE_OPEN = {"choose-for-my-connection", "choose-for-connection"}
 
 ANSWERS = {
     "gone": (404, {"detail": "This synth is not available.", "reason": "unavailable"}),
@@ -243,7 +250,8 @@ async def surface(instances, tmp_path, monkeypatch):
         (await session.get(AgentInstanceRow, removed.id)).status = "deleted"
         (await session.get(SpaceRow, removed.home_id)).status = "deleted"
     app = _application(agents, authority, threads, monkeypatch)
-    return SimpleNamespace(agents=agents, authority=authority, sf=sf, agent=agent, removed=removed, chat=chat["thread_id"], removed_chat=removed_chat["thread_id"], work=work["id"], app=app)
+    gate = partial(monkeypatch.setattr, synth_start, "SYNTH_START_READY")
+    return SimpleNamespace(gate=gate, agents=agents, authority=authority, sf=sf, agent=agent, removed=removed, chat=chat["thread_id"], removed_chat=removed_chat["thread_id"], work=work["id"], app=app)
 
 
 async def _let(sf, agent, thread_id, held, *, joined):
@@ -309,6 +317,7 @@ async def answers(surface, target):
     found = {}
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=surface.app, raise_app_exceptions=False), base_url="http://test", cookies={"access_token": "fixture"}) as client:
         for name, (method, path, options) in ROUTES.items():
+            surface.gate(name in ONCE_OPEN)
             url = path.replace("{instance_id}", identifier).replace("{thread_id}", thread).replace(WORK, surface.work)
             found[name] = _recorded(await client.request(method, url, **_options(options, identifier)))
     return found
@@ -342,6 +351,7 @@ async def _whole(surface, target, names=tuple(ROUTES)):
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=surface.app, raise_app_exceptions=False), base_url="http://test", cookies={"access_token": "fixture"}) as client:
         for name in names:
             method, path, options = ROUTES[name]
+            surface.gate(name in ONCE_OPEN)
             answer = await client.request(method, path.replace("{instance_id}", identifier).replace("{thread_id}", thread).replace(WORK, surface.work), **_options(options, identifier))
             found[name] = answer.status_code, answer.content, sorted(answer.headers.items())
     return found
