@@ -885,19 +885,21 @@ export function TaskForm({
                     ? pages.leaveTitle
                     : editor.leaveNew}
               </DialogTitle>
-              <DialogDescription>
-                {basis && initial.open && !stored
-                  ? copy.discardClosed
-                  : basis
-                    ? editor.discardEdit
-                    : editor.discardNew}
-              </DialogDescription>
             </DialogHeader>
+            {/* Below the title, which stays while the rest is scrolled. */}
+            <DialogDescription>
+              {basis && initial.open && !stored
+                ? copy.discardClosed
+                : basis
+                  ? editor.discardEdit
+                  : editor.discardNew}
+            </DialogDescription>
             <div className="grid grid-cols-2 gap-2">
               <Button
                 ref={keep}
                 type="button"
                 variant="outline"
+                className="h-auto whitespace-normal"
                 onClick={() => setLeave(undefined)}
               >
                 {editor.keep}

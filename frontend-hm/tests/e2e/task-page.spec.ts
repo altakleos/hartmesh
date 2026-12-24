@@ -746,6 +746,55 @@ for (const zh of [false, true])
     expect(await wide(page)).toBeLessThanOrEqual(0);
   });
 
+for (const zh of [false, true])
+  test(`@phone leaving after it was only closed can be answered with large text, Chinese ${zh}`, async ({
+    page,
+    isMobile,
+  }) => {
+    const server = await serve(page, "done", { zh });
+    server.task = { ...server.task, open_to_everyone: true };
+    server.answers = [
+      { status: 200, json: {} },
+      { status: 422, json: { detail: "x" } },
+    ];
+    await open(page);
+    await page
+      .getByRole("button", { name: zh ? "编辑" : "Edit", exact: true })
+      .click();
+    await page.getByRole("textbox").first().fill("Count the boxes.");
+    await page.getByRole("switch").click();
+    await page
+      .getByRole("button", { name: zh ? "保存" : "Save", exact: true })
+      .click();
+    await expect(page.locator('form [role="alert"]')).toBeVisible();
+    await page.addStyleTag({ content: "html{font-size:200%!important}" });
+    await page.setViewportSize({ width: isMobile ? 320 : 768, height: 568 });
+    await page
+      .getByRole("button", { name: zh ? "取消" : "Cancel", exact: true })
+      .click();
+    const asks = page.getByRole("dialog");
+    await expect(asks).toContainText(
+      zh ? "这一点已保存" : "This task is no longer open to everyone",
+    );
+    for (const button of await asks.getByRole("button").all()) {
+      await button.scrollIntoViewIfNeeded();
+      // Nothing lies over it, and its words stay inside.
+      expect(
+        await button.evaluate((element) => {
+          const { left, right, top, bottom } = element.getBoundingClientRect();
+          const middle = (left + right) / 2;
+          return (
+            element.scrollWidth <= element.clientWidth &&
+            [top + 4, bottom - 4].every((y) =>
+              element.contains(document.elementFromPoint(middle, y)),
+            )
+          );
+        }),
+      ).toBe(true);
+    }
+    expect(await wide(page)).toBeLessThanOrEqual(0);
+  });
+
 test("@phone a copy opens the form with its words", async ({ page }) => {
   await serve(page, "done");
   await open(page);

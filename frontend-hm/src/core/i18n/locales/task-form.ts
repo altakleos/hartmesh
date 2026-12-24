@@ -24,7 +24,7 @@ const taskFormEnglish = {
   changed:
     "This task changed while you were reading it. Save again to keep your changes.",
   openedMeanwhile:
-    "This task was opened to everyone in the meantime. Save again if they may see your changes, or turn that off first.",
+    "This task was opened to everyone in the meantime. Save again if they may see your changes, or turn the switch off first.",
   closedMeanwhile:
     "This task was closed to others in the meantime. Save again to keep your changes.",
   savedNotOpen: "Your changes are saved. It isn't open to everyone yet.",
@@ -99,7 +99,7 @@ const taskFormChinese: TaskFormTexts = {
   fixed: "此项无法更改。要交给别人，请使用“创建副本”。",
   changed: "此任务在你阅读期间已更改。再次保存即可保留你的更改。",
   openedMeanwhile:
-    "此任务在此期间已对所有人开放。如果他们可以看到你的更改，请再次保存；否则请先关闭开放。",
+    "此任务在此期间已对所有人开放。如果他们可以看到你的更改，请再次保存；否则请先关闭该开关。",
   closedMeanwhile: "此任务在此期间已不再对他人开放。再次保存即可保留你的更改。",
   savedNotOpen: "你的更改已保存，但尚未对所有人开放。",
   discardClosed: "此任务已不再对所有人开放，这一点已保存。其他更改不会保留。",

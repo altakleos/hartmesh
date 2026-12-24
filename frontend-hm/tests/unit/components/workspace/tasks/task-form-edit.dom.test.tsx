@@ -323,7 +323,7 @@ test("opened elsewhere meanwhile, new words wait until the person knows", async 
   server.timed = synthTaskDetail({ open_to_everyone: true, mine: "giver" });
   press("Save");
   expect((await screen.findByRole("alert")).textContent).toBe(
-    "This task was opened to everyone in the meantime. Save again if they may see your changes, or turn that off first.",
+    "This task was opened to everyone in the meantime. Save again if they may see your changes, or turn the switch off first.",
   );
   expect(server.sent).toEqual([]);
   expect(isOn()).toBe("true");
