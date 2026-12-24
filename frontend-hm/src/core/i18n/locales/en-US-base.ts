@@ -257,7 +257,7 @@ export function createEnUS(product: string): Translations {
           `${name} stopped before it finished: it used up the steps one piece of work may take. What it did so far is in its files. Press ${action} to go on${mayEdit ? ", or edit the task to ask for less" : ""}.`,
       },
       workLimit: {
-        one: "Another synth's task is running, and only one can run at a time here. You can start this one when the other finishes.",
+        one: "Another task is running, and only one can run at a time here. You can start this one when the other finishes.",
         many: (count) =>
           `${count} tasks of synths are running, the most that can run at once here. You can start this one when one of them finishes.`,
         which: (agent, objective, time, person) =>

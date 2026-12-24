@@ -139,15 +139,13 @@ test("Chinese has one word for an owner and one for Attention", () => {
   expect(texts).not.toMatch(/负责人|待办|计划任务/);
 });
 
-test("the limit says whose tasks are running, because the product's own do not count", () => {
+test("the limit is true for another task of the same synth, too, and several are said to be the synths'", () => {
   const { one, many } = enUS.agentWork.workLimit;
   expect(one).toBe(
-    "Another synth's task is running, and only one can run at a time here. You can start this one when the other finishes.",
+    "Another task is running, and only one can run at a time here. You can start this one when the other finishes.",
   );
   expect(many(3)).toMatch(/^3 tasks of synths are running, /);
   const chinese = zhCN.agentWork.workLimit;
-  expect(chinese.one).toMatch(
-    /^另一个 Synth 的任务正在执行，这里一次只能执行一个。/,
-  );
+  expect(chinese.one).toMatch(/^另一项任务正在执行，这里一次只能执行一个。/);
   expect(chinese.many(3)).toMatch(/^有 3 个 Synth 任务正在执行，/);
 });

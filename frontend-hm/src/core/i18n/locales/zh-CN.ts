@@ -249,7 +249,7 @@ export function createZhCN(product: string): Translations {
           `${name} 尚未完成就停止了：它已用完一项工作允许的步骤数。已完成的内容保留在它的文件中。点击“${action}”继续${mayEdit ? "，或编辑任务以减少工作内容" : ""}。`,
       },
       workLimit: {
-        one: "另一个 Synth 的任务正在执行，这里一次只能执行一个。该任务结束后即可启动此任务。",
+        one: "另一项任务正在执行，这里一次只能执行一个。该任务结束后即可启动此任务。",
         many: (count) =>
           `有 ${count} 个 Synth 任务正在执行，已达到同时执行的上限。请等其中一个结束后再启动此任务。`,
         which: (agent, objective, time, person) =>

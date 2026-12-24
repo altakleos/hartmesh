@@ -641,7 +641,7 @@ test("a long assignment and its report fit both themes @phone", async ({
 });
 
 for (const [reason, description] of [
-  ["capacity", /Another synth's task is running/],
+  ["capacity", /Another task is running/],
   [
     "operator-hold",
     /Synths are paused.*Answers are kept until Inventory clerk can work again/,
