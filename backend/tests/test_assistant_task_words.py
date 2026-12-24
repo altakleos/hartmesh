@@ -298,3 +298,29 @@ async def test_a_task_that_comes_once_keeps_both(page):
     when = {"schedule_type": "once", "schedule_spec": {"run_at": (datetime.now(UTC) + timedelta(days=2)).isoformat()}}
     task = await make(page, done_when="One page", **when)
     assert (task["title"], task["done_when"]) == ("Compare the prices of tea", "One page")
+
+
+@pytest.mark.parametrize(
+    "kind",
+    [
+        {},
+        {"context_mode": "reuse_thread", "thread_id": CHAT},
+        {"schedule_type": "interval", "schedule_spec": {"every_seconds": 7200}, "max_runs": 5, "end_at": datetime(2099, 1, 1, tzinfo=UTC)},
+        {"schedule_type": "once", "schedule_spec": {"run_at": "2098-01-01T08:00:00+00:00"}, "next_run_at": datetime(2098, 1, 1, 8, tzinfo=UTC)},
+        {"goal_objective": "A table", "stop_condition": "Nobody buys tea"},
+    ],
+    ids=["weekly", "in-a-chat", "interval-with-bounds", "once", "goal"],
+)
+async def test_other_words_leave_all_the_rest_of_an_older_task(page, kind):
+    async def row() -> dict:
+        async with page.stores.sf() as session:
+            found = await session.get(ScheduledTaskRow, "old")
+            return {column.key: getattr(found, column.key) for column in ScheduledTaskRow.__table__.columns}
+
+    await _give(page.stores.tasks, "old", title="My report", **{"context_mode": RUN, **kind})
+    before = await row()
+    await change(page, "old", prompt="Something else.")
+    after = await row()
+    # Other words begin a new count of missed goals.
+    assert {key for key in before if before[key] != after[key]} == {"prompt", "updated_at", "unmet_streak_after_seq"}
+    assert await beside(page.stores) == []
