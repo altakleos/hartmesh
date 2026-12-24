@@ -1405,13 +1405,13 @@ class AccountExportService:
             questions = await service_questions_export_document(user_id)
             if questions is not None:
                 written.append(await self._off_loop(job, parts.add_bytes, "service-questions.json", _json(questions)))
-            links =await password_links_export_document(user_id)
+            links = await password_links_export_document(user_id)
             if links is not None:
                 written.append(await self._off_loop(job, parts.add_bytes, "password-links.json", _json(links)))
             administrator = await administrator_sources_export_document(user_id)
             if administrator is not None:
                 written.append(await self._off_loop(job, parts.add_bytes, "administrator-role.json", _json(administrator)))
-            synth_jobs =await synth_jobs_export_document(user_id)
+            synth_jobs = await synth_jobs_export_document(user_id)
             if synth_jobs is not None:
                 # Downloaded only while the person still has access to each synth it names.
                 job.telegram_synths |= {row["synth_id"] for row in synth_jobs}
