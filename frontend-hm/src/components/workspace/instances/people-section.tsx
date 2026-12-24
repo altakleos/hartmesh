@@ -26,6 +26,7 @@ import {
 } from "@/core/agent-instances/synths";
 import { awaitAbortable } from "@/core/api/abort";
 import { useAuth } from "@/core/auth/AuthProvider";
+import { useSynthStart } from "@/core/features/synth-start";
 import { useI18n } from "@/core/i18n/hooks";
 import { synthSettingsTranslations } from "@/core/i18n/locales/synth-settings";
 import { firstName } from "@/core/people/first-name";
@@ -92,6 +93,7 @@ function PeopleList({
   const { t, locale } = useI18n();
   const copy = t.synths.people;
   const words = synthSettingsTranslations(locale);
+  const start = useSynthStart();
   const client = useQueryClient();
   const captureSignal = useSpaceActionSignal(instance.id);
   const owner = isOwner(instance);
@@ -335,7 +337,7 @@ function PeopleList({
             <DialogDescription>
               {words.removeImpact(instance.name)}
             </DialogDescription>
-            {removing?.first && instance.memory_enabled !== false && (
+            {start && removing?.first && instance.memory_enabled !== false && (
               <p>{words.removeKeeps(removing.first)}</p>
             )}
             <p>{words.removeCanShareAgain(instance.name)}</p>

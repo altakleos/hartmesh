@@ -32,8 +32,12 @@ import {
 
 const mock = rs.hoisted(() => ({
   role: "user",
+  start: true,
   question: rs.fn(),
   load: rs.fn(),
+}));
+rs.mock("@/core/features/synth-start", () => ({
+  useSynthStart: () => mock.start,
 }));
 rs.mock("@/core/auth/AuthProvider", () => ({
   useAuth: () => ({ user: { id: "ana", system_role: mock.role } }),
@@ -166,6 +170,7 @@ const buttonNames = () =>
 
 beforeEach(() => {
   mock.role = "user";
+  mock.start = true;
   mock.question.mockReset();
   mock.load.mockReset();
   mock.load.mockImplementation(async () => catalogue());
@@ -607,6 +612,33 @@ describe("ServiceQuestionCard", () => {
     expect(screen.queryByText(/was not used/)).toBeNull();
     expect(screen.queryAllByRole("button")).toHaveLength(0);
   });
+
+  it.each([
+    [
+      "en-US",
+      "Sample Mail did not give a result Workbench could use. Check the service before trying again.",
+    ],
+    [
+      "zh-CN",
+      "Sample Mail 没有返回 Workbench 可用的结果。请先检查该服务，再重试。",
+    ],
+  ] as const)(
+    "says what it said until the new beginning is open: %s",
+    async (locale, sentence) => {
+      mock.start = false;
+      for (const view of [ended("unknown"), open({ answer_lost: true })]) {
+        mock.question.mockResolvedValue(view);
+        // The Chinese words load on first use, so the first render suspends.
+        await act(async () => {
+          mount({ locale });
+        });
+        expect(
+          await screen.findByText(sentence, undefined, { timeout: 10_000 }),
+        ).toBeTruthy();
+        cleanup();
+      }
+    },
+  );
 
   it("goes on asking while an answer from another device is on its way", async () => {
     rs.useFakeTimers({ shouldAdvanceTime: true });

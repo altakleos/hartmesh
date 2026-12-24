@@ -1651,7 +1651,7 @@ suggestions:
 # return 503 on every route until it is fixed.
 
 ui:
-  # Optional deployment-owned roles with their instructions; no roles are enabled by default.
+  # Optional deployment-owned role briefs; no roles are enabled by default.
   roles: []
   # product_name: HartMesh
   # about_markdown: |

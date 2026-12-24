@@ -38,11 +38,11 @@ const assignmentPagesEnglish = {
   confirm: "Confirm it still fits",
   confirmTitle: "Does this assignment still fit?",
   confirmDated: (name: string, date: string) =>
-    `${name}'s instructions changed on ${date}. Read the assignment again. If it still fits the new instructions, confirm it; if not, edit or withdraw it.`,
+    `${name}'s brief changed on ${date}. Read the assignment again. If it still fits the new brief, confirm it; if not, edit or withdraw it.`,
   confirmUndated: (name: string) =>
-    `${name}'s instructions changed after this assignment was saved. Read the assignment again. If it still fits the new instructions, confirm it; if not, edit or withdraw it.`,
+    `${name}'s brief changed after this assignment was saved. Read the assignment again. If it still fits the new brief, confirm it; if not, edit or withdraw it.`,
   confirmBlock: (name: string) =>
-    `${name}'s instructions changed after this assignment was saved. Confirm that the assignment still fits before it can be worked on.`,
+    `${name}'s brief changed after this assignment was saved. Confirm that the assignment still fits before it can be worked on.`,
   confirmed: "Confirmed. The assignment can be worked on again.",
   actionNote: "A note",
   kept: "Kept in the history.",
@@ -208,7 +208,7 @@ const assignmentPagesEnglish = {
     didNotStart: "Did not start",
     stopping: "Stopping",
     checking: "Checking what happened",
-    briefChanged: "Waits to be confirmed for the new instructions",
+    briefChanged: "Waits for the brief to be confirmed",
     notStarted: "Not started",
     stopped: "Stopped",
     failed: "Failed",

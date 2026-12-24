@@ -33,14 +33,14 @@ for (const locale of ["en-US", "zh-CN"] as const) {
       const start =
         locale === "en-US"
           ? recorded
-            ? "River's instructions changed on Mar 3."
-            : "River's instructions changed after this assignment was saved."
+            ? "River's brief changed on Mar 3."
+            : "River's brief changed after this assignment was saved."
           : recorded
             ? "River 的职责说明于 3月3日 发生了变化。"
             : "此任务保存后，River 的职责说明发生了变化。";
       const rest =
         locale === "en-US"
-          ? " Read the assignment again. If it still fits the new instructions, confirm it; if not, edit or withdraw it."
+          ? " Read the assignment again. If it still fits the new brief, confirm it; if not, edit or withdraw it."
           : "请重新阅读此任务。如果它仍然适用于新的职责说明，请确认；否则，请编辑或撤回此任务。";
       expect(screen.getByText(start + rest)).toBeTruthy();
       const send = screen

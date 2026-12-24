@@ -30,7 +30,7 @@ Ordinary conversations remain available independently of Work.
 ## Use
 
 Assignments are available for every synth; there is no switch, and
-`work_policy.enabled` of a stored definition is not read. Delegation
+`work_policy.enabled` of a stored brief is not read. Delegation
 uses the adopted priority and review defaults. The owner may change priority,
 review and due targets; an adopted required-review policy cannot be waived.
 Dates express expectations and do not schedule execution.
@@ -75,7 +75,7 @@ Factual input is attributed history; it does not approve a decision or resolve a
 blocker. The owner's binding decision targets the exact question/revision and
 requires current access to its source basis; a source on a person's own Space,
 which only an older record can name, holds nothing up. Neither action starts
-execution or waives review. Changed instructions require the owner to confirm open
+execution or waives review. A changed brief requires the owner to confirm open
 Work before any future execution.
 
 Acceptance binds the current assignment, outcome and evidence-set revision to
@@ -235,7 +235,7 @@ Cancellation follow-up reads the original attempt, including a run bound later;
 it never substitutes a successor. A missing run or cancellation acknowledgment
 does not establish settlement. Current stop grants and route ceilings still apply.
 
-Changes of the instructions close the workspace and end work in flight. Sharing closes nothing:
+Brief changes close the workspace and end work in flight. Sharing closes nothing:
 removing a person ends only the work that person started.
 `only_if_idle` instead refuses a busy change with `work-in-flight` and its run IDs.
 

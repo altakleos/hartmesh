@@ -33,6 +33,7 @@ const features = rs.hoisted(() => ({
 }));
 rs.mock("@/core/features", () => features);
 rs.mock("@/core/features/hooks", () => features);
+rs.mock("@/core/features/synth-start", () => ({ useSynthStart: () => false }));
 rs.mock("@/components/workspace/person-name", () => ({
   usePersonName: () => "Kim",
   usePersonNames: (ids: string[]) =>

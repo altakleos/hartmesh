@@ -78,7 +78,7 @@ function Controls() {
           void actions.change({ ...adopt, only_if_idle: true }, "brief")
         }
       >
-        Save instructions
+        Save brief
       </button>
       <LifecycleState />
     </>
@@ -134,7 +134,7 @@ afterEach(() => {
 });
 test("sends a brief with only_if_idle and a captured operation identity", async () => {
   show();
-  fireEvent.click(screen.getByRole("button", { name: "Save instructions" }));
+  fireEvent.click(screen.getByRole("button", { name: "Save brief" }));
   await waitFor(() => expect(api.changeInstanceLifecycle).toHaveBeenCalled());
   expect(rs.mocked(api.changeInstanceLifecycle).mock.calls[0]![1]).toEqual({
     ...adopt,
@@ -149,7 +149,7 @@ test("an unanswered change retries the exact body and never shows transport pros
     new TypeError("private transport"),
   );
   show();
-  fireEvent.click(screen.getByRole("button", { name: "Save instructions" }));
+  fireEvent.click(screen.getByRole("button", { name: "Save brief" }));
   await screen.findByText(
     "It is not confirmed that the change was saved. Press Try again; nothing is done twice.",
   );
@@ -211,11 +211,11 @@ test("a running assignment is named and the explicit stop-and-apply preserves th
     },
   });
   show();
-  fireEvent.click(screen.getByRole("button", { name: "Save instructions" }));
+  fireEvent.click(screen.getByRole("button", { name: "Save brief" }));
   await screen.findByRole("dialog");
   expect(
     screen.getByText(
-      /Saving the instructions restarts Researcher's workspace.*the assignment “Check the totals”/,
+      /Saving the brief restarts Researcher's workspace.*the assignment “Check the totals”/,
     ),
   ).toBeDefined();
   expect(document.body.textContent).not.toContain("Colleague");
@@ -236,7 +236,7 @@ test("empty run_ids retries once without a needless interruption dialog", async 
     }),
   );
   show();
-  fireEvent.click(screen.getByRole("button", { name: "Save instructions" }));
+  fireEvent.click(screen.getByRole("button", { name: "Save brief" }));
   await waitFor(() =>
     expect(api.changeInstanceLifecycle).toHaveBeenCalledTimes(2),
   );
@@ -258,7 +258,7 @@ test("waiting for idle retains only_if_idle and does not stop work automatically
     })
     .mockResolvedValue(agent);
   show();
-  fireEvent.click(screen.getByRole("button", { name: "Save instructions" }));
+  fireEvent.click(screen.getByRole("button", { name: "Save brief" }));
   const waitButton = await screen.findByRole("button", {
     name: "Apply when Researcher is idle",
   });
@@ -288,7 +288,7 @@ test("unmount retires a held change without refresh or subsequent requests", asy
       }),
   );
   const view = show();
-  fireEvent.click(screen.getByRole("button", { name: "Save instructions" }));
+  fireEvent.click(screen.getByRole("button", { name: "Save brief" }));
   await waitFor(() => expect(api.changeInstanceLifecycle).toHaveBeenCalled());
   view.unmount();
   finish({ instance: agent, complete: true, operation_id: "token" });
@@ -344,7 +344,7 @@ test("a new execution hold disables retry of an unanswered lifecycle action", as
     new TypeError("network"),
   );
   const view = show();
-  fireEvent.click(screen.getByRole("button", { name: "Save instructions" }));
+  fireEvent.click(screen.getByRole("button", { name: "Save brief" }));
   await screen.findByText(
     "It is not confirmed that the change was saved. Press Try again; nothing is done twice.",
   );
@@ -367,7 +367,7 @@ test("an idle poll which observes another owner cannot submit the held change", 
     .mockResolvedValueOnce(agent)
     .mockResolvedValue({ ...agent, access: "shared" });
   show();
-  fireEvent.click(screen.getByRole("button", { name: "Save instructions" }));
+  fireEvent.click(screen.getByRole("button", { name: "Save brief" }));
   const button = await screen.findByRole<HTMLButtonElement>("button", {
     name: "Apply when Researcher is idle",
   });
@@ -388,15 +388,14 @@ test.each([false, true])(
       operation_id: "token",
     });
     const view = show();
-    fireEvent.click(screen.getByRole("button", { name: "Save instructions" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save brief" }));
     await screen.findByRole("button", { name: "Try again" });
     const body = rs.mocked(api.changeInstanceLifecycle).mock.calls[0]![1];
     view.replace([{ ...body, complete: true, abandoned }]);
     await waitFor(() =>
       expect(
-        screen.getByRole<HTMLButtonElement>("button", {
-          name: "Save instructions",
-        }).disabled,
+        screen.getByRole<HTMLButtonElement>("button", { name: "Save brief" })
+          .disabled,
       ).toBe(false),
     );
     expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
@@ -438,17 +437,17 @@ test.each([{ run_ids: [] as string[] }, { run_ids: ["run-one"] }])(
       execution: { execution: "unavailable", reason: "operator-hold" },
     });
     const view = show();
-    fireEvent.click(screen.getByRole("button", { name: "Save instructions" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save brief" }));
     await screen.findByText("Synths are paused.");
     expect(api.changeInstanceLifecycle).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole("dialog")).toBeNull();
     state.refresh.mockRejectedValue(new TypeError("refresh failed"));
     view.replace([]);
-    fireEvent.click(screen.getByRole("button", { name: "Save instructions" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save brief" }));
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(api.changeInstanceLifecycle).toHaveBeenCalledTimes(1);
     view.replace([], agent, 2);
-    fireEvent.click(screen.getByRole("button", { name: "Save instructions" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save brief" }));
     await waitFor(() =>
       expect(api.changeInstanceLifecycle).toHaveBeenCalledTimes(2),
     );

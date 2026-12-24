@@ -12,16 +12,16 @@ import { expectPressableTarget } from "./utils/pressable-target";
 const words = {
   en: {
     locale: "en-US",
-    heading: "Its instructions",
+    heading: "Brief",
     fits: "Confirm it still fits",
-    changed: "Researcher's instructions changed after",
+    changed: "Researcher's brief changed after",
     withdraw: "Withdraw",
     withdrawing: "Withdraw this assignment?",
     reopen: "Reopen",
     reopening: "Reopen this assignment?",
-    save: "Save instructions",
-    remember: "If it should not remember something, say so here.",
-    keep: "Researcher follows what its instructions say about what to keep to itself, but it can still slip.",
+    save: "Save brief",
+    remember: "This brief also guides what Researcher remembers",
+    keep: "Researcher follows what this brief says about what to keep to itself. It is an instruction, not a lock.",
   },
   zh: {
     locale: "zh-CN",
@@ -33,8 +33,8 @@ const words = {
     reopen: "重新打开",
     reopening: "重新打开此任务？",
     save: "保存职责说明",
-    remember: "如果不想让它记住某些内容，请在这里写明。",
-    keep: "Researcher 会遵循职责说明中关于哪些内容不外传的要求，但仍有可能说漏。",
+    remember: "这份说明也会指导 Researcher 记住什么。",
+    keep: "Researcher 会遵循此职责说明中关于哪些内容不外传的要求。这是一条指令，并不能强制做到。",
   },
 };
 

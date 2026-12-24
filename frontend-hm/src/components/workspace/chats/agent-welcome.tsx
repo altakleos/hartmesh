@@ -18,7 +18,7 @@ import { synthURL } from "@/core/agent-instances/addresses";
 import { hasCeiling } from "@/core/agent-instances/presentation";
 import { isOwner, type SynthDetail } from "@/core/agent-instances/synths";
 import { useAuth } from "@/core/auth/AuthProvider";
-import { useAgentInstances } from "@/core/features/hooks";
+import { useSynthStart } from "@/core/features/synth-start";
 import { useI18n } from "@/core/i18n/hooks";
 import { usePeople } from "@/core/people/hooks";
 import type { AgentThread } from "@/core/threads/types";
@@ -48,7 +48,7 @@ export function AgentWelcome({
 }) {
   const { t, locale } = useI18n();
   const { user } = useAuth();
-  const start = useAgentInstances().start === true;
+  const start = useSynthStart();
   const words = useSynthStartCopy().welcome;
   const copy = t.agentInstances.welcome;
   const people = t.synths.people;
@@ -95,7 +95,7 @@ export function AgentWelcome({
     (detail.status === "active" || detail.status === "suspended") &&
     hasCeiling(user?.permissions, "agents:write");
   const colleagues =
-    detail !== null && detail.sharing === "shared" && !isOwner(detail);
+    start && detail !== null && detail.sharing === "shared" && !isOwner(detail);
   const ownerName = usePersonName(
     colleagues ? (detail.owner_id ?? "") : "",
     "sentence",
@@ -205,15 +205,6 @@ export function AgentWelcome({
           {first ? copy.title(binding.name) : binding.name}
         </h2>
       </div>
-      {colleagues && owner !== null && (
-        <p className="wrap-anywhere">
-          {detail.owner_id
-            ? copy.sharedBy(owner)
-            : detail.memory_enabled === false
-              ? t.synths.memoryOffOwnerless(binding.name)
-              : t.synths.memoryNoticeOwnerless(binding.name)}
-        </p>
-      )}
       {first && (
         <>
           {showInvitation &&
@@ -306,7 +297,7 @@ function Named({ synth }: { synth: SynthDetail }) {
 export function PrefilledMessageNotice({ value }: { value: string }) {
   const { textInput } = usePromptInputController();
   const { t } = useI18n();
-  const start = useAgentInstances().start === true;
+  const start = useSynthStart();
   // With a job's message the welcome says it already.
   if (start || textInput.value !== value) return null;
   return (

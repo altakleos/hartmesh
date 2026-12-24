@@ -10,7 +10,7 @@ from deerflow.persistence import models  # noqa: F401 -- register the applicatio
 from deerflow.persistence.base import Base
 
 PREVIOUS = "0088_stored_nul"
-REVISION = "0090_agent_instance_jobs"
+REVISION = "0089_agent_instance_jobs"
 TABLE = "agent_instance_jobs"
 
 

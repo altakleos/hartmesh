@@ -619,14 +619,17 @@ export interface Translations {
       shareOnePerson: string;
       sharePeople: (count: number) => string;
       takeOff: (person: string) => string;
-      givesOne: (remembers: boolean) => string;
+      givesOne: (name: string) => string;
+      /** Both also say what the synth may repeat. They take the place of `givesOne` and `gives`. */
+      peopleGetOne: (remembers: boolean) => string;
+      peopleGet: (remember: boolean) => string;
       failedOne: (name: string) => string;
       failedMany: string;
       sharedTitle: string;
       changedTitle: string;
       sharedCount: (name: string, count: number) => string;
       tooManyPeople: string;
-      gives: (remember: boolean) => string;
+      gives: string;
       removes: string;
       apply: string;
       done: string;

@@ -10,6 +10,7 @@ import type {
 } from "@/core/agent-instances/synths";
 import { hearersOf, whoMayHear } from "@/core/agent-instances/who-may-hear";
 import { useAuth } from "@/core/auth/AuthProvider";
+import { useSynthStart } from "@/core/features/synth-start";
 import { useI18n } from "@/core/i18n/hooks";
 import type { Translations } from "@/core/i18n/locales/types";
 import { firstName } from "@/core/people/first-name";
@@ -30,6 +31,7 @@ export function ConversationPrivacy({
   readAgain?: string;
 }) {
   const { t } = useI18n();
+  const start = useSynthStart();
   if (kind === "assignment") return null;
   // Keep the notice above the composer background in print and forced colors.
   return (
@@ -38,7 +40,7 @@ export function ConversationPrivacy({
         t.synths.privateNotice(synth.name)
       ) : synth.memory_enabled === false ? (
         t.synths.conversation.privacyMemoryOff(synth.name)
-      ) : kind && here ? (
+      ) : start && kind && here ? (
         <Hearers synth={synth} here={here} readAgain={readAgain} />
       ) : (
         t.synths.conversation.privacy(synth.name)

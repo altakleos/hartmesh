@@ -72,7 +72,7 @@ test("reads the offer in order without announcing its decorative icon or a statu
     "Do you ask for this kind of thing often?",
   );
   expect(box.querySelector("p")?.textContent).toBe(
-    "Do you ask for this kind of thing often? A synth is an AI colleague with a name, instructions, a memory and its own files. It remembers from one conversation to the next.",
+    "Do you ask for this kind of thing often? A synth is an AI colleague with a name, a brief, a memory and its own files. It remembers from one conversation to the next.",
   );
   expect(box.querySelector("svg")?.getAttribute("aria-hidden")).toBe("true");
   expect(screen.queryByRole("status")).toBeNull();

@@ -15,6 +15,10 @@ rs.mock("@/core/features", () => ({
   useBranding: () => ({ administrator: true, providerLabel: "Acme" }),
 }));
 
+rs.mock("@/core/features/synth-start", () => ({
+  useSynthStart: () => state.feature.start === true,
+}));
+
 import { SynthSharingRow } from "@/components/workspace/chats/synth-sharing-row";
 import type { SynthDetail } from "@/core/agent-instances/synths";
 import { enUS } from "@/core/i18n/locales/en-US";

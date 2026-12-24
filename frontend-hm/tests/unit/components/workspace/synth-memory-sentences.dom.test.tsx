@@ -24,6 +24,10 @@ const features = rs.hoisted(() => ({
 }));
 rs.mock("@/core/features", () => features);
 rs.mock("@/core/features/hooks", () => features);
+const gate = rs.hoisted(() => ({ start: false }));
+rs.mock("@/core/features/synth-start", () => ({
+  useSynthStart: () => gate.start,
+}));
 rs.mock("@/components/workspace/person-name", () => ({
   usePersonName: () => "Kim",
   usePersonNames: () => new Map([["kim", "Kim"]]),
@@ -86,7 +90,10 @@ beforeAll(async () => {
   });
   cleanSynth();
 });
-afterEach(cleanSynth);
+afterEach(() => {
+  gate.start = false;
+  cleanSynth();
+});
 
 const readers: Record<"owner" | "other" | "ownerless", Partial<SynthDetail>> = {
   owner: {},
@@ -172,20 +179,29 @@ for (const [locale, words] of Object.entries(locales) as [
       owner_id: "owner-1",
       people: [],
     });
-    for (const memory_enabled of values) {
-      const view = renderSynth(
-        <ShareDialog
-          synths={[synthDetail({ memory_enabled })]}
-          onClose={rs.fn()}
-          changed={rs.fn()}
-        />,
-        locale,
-      );
-      expect(
-        screen.getByText(words.copy.share.givesOne(memory_enabled !== false)),
-      ).toBeDefined();
-      view.unmount();
-    }
+    for (const start of [false, true])
+      for (const memory_enabled of values) {
+        gate.start = start;
+        const view = renderSynth(
+          <ShareDialog
+            synths={[synthDetail({ memory_enabled })]}
+            onClose={rs.fn()}
+            changed={rs.fn()}
+          />,
+          locale,
+        );
+        const off = memory_enabled === false;
+        const before = [
+          words.copy.share.givesOne("Nova"),
+          off ? words.owner : usual.owner,
+        ];
+        const now = [words.copy.share.peopleGetOne(!off)];
+        for (const sentence of start ? now : before)
+          expect(screen.getByText(sentence)).toBeDefined();
+        for (const sentence of start ? before : now)
+          expect(screen.queryByText(sentence)).toBeNull();
+        view.unmount();
+      }
   });
 
   test(`${locale}: a private synth`, () => {
