@@ -422,7 +422,14 @@ administrator then gives the role on the page **People** and ends it, and
 after the upgrade stands, the migration must refuse to be undone. The restored
 older release must have its own administrators again.
 
-The `agents` job repeats this for a company sign-in, on a SQLite database of its
+Every job also leaves a web chat that a message with a NUL character blocks, sent
+while an answer is written, and one stored Telegram reply that holds one. The older
+release must refuse to open both, unless it already repairs them. After the upgrade
+no stored JSON may hold the character, a typed `\u0000` must be unchanged, and the
+chat must open and answer a new message. The restored older release must have its
+stored text as it was. The SQLite database of the `agents` job must keep every byte.
+
+The `agents` job repeats the administrators' checks for a company sign-in, on a SQLite database of its
 own with networking disabled: the list of administrators, someone who is turned
 off, the last administrator, a role given by the operator and a claim that
 decides. The older image must refuse the upgraded database if it does not know
