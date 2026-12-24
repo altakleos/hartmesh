@@ -152,7 +152,7 @@ test("the synth title, owner and conversation fit while the back bar keeps one r
 });
 
 for (const [locale, names] of [
-  ["en-US", ["Settings", "Tasks"]],
+  ["en-US", ["Settings", "Assignments"]],
   ["zh-CN", ["设置", "任务"]],
 ] as const) {
   test(`${locale}: the way back is whole at 320px and 390px with text twice as large @phone`, async ({

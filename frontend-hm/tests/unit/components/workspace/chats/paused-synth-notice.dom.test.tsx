@@ -24,12 +24,12 @@ test.each([
   [
     true,
     "You",
-    "Stock checker is paused. Nobody can talk to it or start its tasks until you resume it.",
+    "Stock checker is paused. Nobody can talk to it or start its assignments until you resume it.",
   ],
   [
     false,
     "Casey Ross",
-    "Stock checker is paused. You can read your conversations, the library and the tasks, but nobody can send messages until Casey Ross resumes it.",
+    "Stock checker is paused. You can read your conversations, the library and the assignments, but nobody can send messages until Casey Ross resumes it.",
   ],
   [
     false,

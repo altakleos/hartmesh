@@ -1,7 +1,6 @@
 "use client";
 
 import {
-  CalendarClockIcon,
   KeyboardIcon,
   MessageSquarePlusIcon,
   SettingsIcon,
@@ -47,18 +46,14 @@ export function CommandPalette() {
     setOpen(!open);
   }, [open]);
 
-  const goTo = useCallback(
-    (address: string) => {
-      const go = () => router.push(address);
-      const leave = () => (settingsOpen ? leaveSettingsThen(go) : go());
-      // The palette's history entry, given back after a move, would undo it.
-      // With the palette closed, any other dialog is left as it is.
-      if (open) closeWorkspaceDialogThen(() => setOpen(false), leave);
-      else leave();
-    },
-    [open, router, settingsOpen],
-  );
-  const handleNewChat = useCallback(() => goTo("/workspace/chats/new"), [goTo]);
+  const handleNewChat = useCallback(() => {
+    const go = () => router.push("/workspace/chats/new");
+    const leave = () => (settingsOpen ? leaveSettingsThen(go) : go());
+    // The palette's history entry, given back after a move, would undo it.
+    // With the palette closed, any other dialog is left as it is.
+    if (open) closeWorkspaceDialogThen(() => setOpen(false), leave);
+    else leave();
+  }, [open, router, settingsOpen]);
 
   const handleOpenSettings = useCallback(() => {
     // Give back the palette's history entry, or it stays as an empty step.
@@ -108,14 +103,6 @@ export function CommandPalette() {
                 {metaKey}
                 {shiftKey}N
               </CommandShortcut>
-            </CommandItem>
-            <CommandItem
-              // What tasks were called before; people still type it.
-              keywords={["Assignments"]}
-              onSelect={() => goTo("/workspace/scheduled-tasks")}
-            >
-              <CalendarClockIcon className="mr-2 h-4 w-4" />
-              {t.sidebar.scheduledTasks}
             </CommandItem>
             <CommandItem onSelect={handleOpenSettings}>
               <SettingsIcon className="mr-2 h-4 w-4" />

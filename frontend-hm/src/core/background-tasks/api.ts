@@ -18,7 +18,7 @@ export async function fetchBackgroundTasks(
   if (!response.ok) {
     await throwGatewayApiError(
       response,
-      `Failed to load the background work: ${response.statusText}`,
+      `Failed to load background tasks: ${response.statusText}`,
     );
   }
   return response.json();
@@ -35,7 +35,7 @@ export async function fetchBackgroundTask(
   if (!response.ok) {
     await throwGatewayApiError(
       response,
-      `Failed to load the background work: ${response.statusText}`,
+      `Failed to load background task: ${response.statusText}`,
     );
   }
   return response.json();
@@ -52,7 +52,7 @@ export async function cancelBackgroundTask(
   if (!response.ok) {
     await throwGatewayApiError(
       response,
-      `Failed to cancel the background work: ${response.statusText}`,
+      `Failed to cancel background task: ${response.statusText}`,
     );
   }
   return response.json();

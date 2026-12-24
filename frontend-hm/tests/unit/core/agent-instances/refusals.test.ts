@@ -43,7 +43,7 @@ describe("refusal sentences name only what their reader can do", () => {
     );
     expect(pausedNotice(enUS, colleague)).toContain("until Ana resumes it");
     expect(synthRefusal(enUS, "agent-not-active", ownerless)).toContain(
-      "its tasks cannot start or change",
+      "its assignments cannot start or change",
     );
   });
 

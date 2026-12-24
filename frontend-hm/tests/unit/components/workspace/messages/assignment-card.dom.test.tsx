@@ -88,7 +88,7 @@ describe("a proposal made in Telegram", () => {
   it("shows complete plain-text details and a link without mutation controls", () => {
     draw();
     expect(screen.getByTestId("assignment-card").textContent).toContain(
-      "Task proposed by Analyst",
+      "Assignment proposed by Analyst",
     );
     expect(screen.getByText(draft.objective)).toBeTruthy();
     expect(screen.getByText(draft.success_criteria)).toBeTruthy();
@@ -100,7 +100,7 @@ describe("a proposal made in Telegram", () => {
     expect(screen.queryAllByRole("button")).toHaveLength(0);
     expect(screen.queryByText("Deadline mentioned")).toBeNull();
     expect(document.querySelector("the")).toBeNull();
-    expect(screen.getByText(/on the Tasks tab/)).toBeTruthy();
+    expect(screen.getByText(/on the Assignments tab/)).toBeTruthy();
   });
   it("uses mentioned words ahead of the optional date and omits missing deadlines", () => {
     draw({ due_text: "Friday afternoon", due_at: "2026-12-04T18:00:00-05:00" });
@@ -131,7 +131,7 @@ describe("a proposal made in Telegram", () => {
 });
 
 describe("a proposal given from a conversation", () => {
-  const give = () => screen.getByRole("button", { name: "Add task" });
+  const give = () => screen.getByRole("button", { name: "Add assignment" });
   it("warns before confirming that everyone a shared synth is shared with sees it", () => {
     draw({}, { synth: synthDetail({ shared_count: 0 }), confirm: true });
     expect(
@@ -169,7 +169,7 @@ describe("a proposal given from a conversation", () => {
       conversation_files: { thread_id: "thread", paths: ["outputs/a.txt"] },
     });
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    expect(screen.queryByRole("button", { name: "Add task" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Add assignment" })).toBeNull();
   });
   it("repeats an unanswered request as it was sent and explains a refusal", async () => {
     rs.mocked(api.delegateWork).mockRejectedValueOnce(new TypeError("lost"));
@@ -190,6 +190,6 @@ describe("a proposal given from a conversation", () => {
   });
   it("offers nothing to give while the synth is paused", () => {
     draw({}, { synth: synthDetail({ status: "suspended" }), confirm: true });
-    expect(screen.queryByRole("button", { name: "Add task" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Add assignment" })).toBeNull();
   });
 });
