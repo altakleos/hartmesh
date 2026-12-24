@@ -14,6 +14,7 @@ import React, {
 } from "react";
 
 import { clearChatCodes } from "@/core/channels/code-store";
+import { forgetKeptDrafts } from "@/core/threads/kept-draft";
 
 import { observeGatewayFailures } from "../api/gateway-reachability";
 import { isStaticWebsiteOnly } from "../static-mode";
@@ -284,6 +285,7 @@ export function AuthProvider({
     // this account's data again with the still-valid cookie.
     setIsLoggingOut(true);
     applyUser(null);
+    void forgetKeptDrafts();
 
     let logoutFailed = false;
     try {

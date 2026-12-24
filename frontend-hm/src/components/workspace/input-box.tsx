@@ -125,6 +125,7 @@ import type {
   SendMessageOptions,
   ThreadRunRefusal,
 } from "@/core/threads/hooks";
+import { forgetKeptDraft } from "@/core/threads/kept-draft";
 import {
   reasoningEffortForMode,
   resolveChatMode,
@@ -193,6 +194,7 @@ import { useMaybeSidecar } from "./sidecar/context";
 import { ReferenceAttachmentSummary } from "./sidecar/reference-attachments";
 import { SlashSkillChip } from "./slash-skill-chip";
 import { Tooltip } from "./tooltip";
+import { useKeptDraft } from "./use-kept-draft";
 import {
   VoiceInputButton as RecordingButton,
   VoiceInputStatus,
@@ -1255,6 +1257,32 @@ export function InputBox({
     textInput.value,
   ]);
 
+  useKeptDraft({
+    owner: user?.id,
+    draftKey,
+    ready: !earlyComposer && hydratedDraftKey === draftKey,
+    current: () => ({
+      text: textInput.value,
+      skillName:
+        selectedSlashSkill?.kind === "skill" ? selectedSlashSkill.name : null,
+      files: attachmentParts.flatMap(({ file }) => file ?? []),
+    }),
+    restore: (kept) => {
+      attachments.add(kept.files);
+      // The session's storage has the text unless the tab was closed.
+      if (textInput.value || selectedSlashSkill) return;
+      const draft = resolveComposerDraft(kept, enabledSkillNames);
+      const skill = skills.find((item) => item.name === draft.skillName);
+      setTextInput(draft.text);
+      if (skill)
+        setSelectedSlashSkill({
+          name: skill.name,
+          description: skill.description,
+          kind: "skill",
+        });
+    },
+  });
+
   useEffect(() => {
     const goalRequestState = goalRequestStateRef.current;
     const compactRequestState = compactRequestStateRef.current;
@@ -1647,6 +1675,7 @@ export function InputBox({
             invalidateDraftSaveTimer();
             clearComposerDraft(getSessionComposerDraftStorage(), draftKey);
           }
+          void forgetKeptDraft(draftKey);
           if (selectedReferences.length) references.remove(selectedReferences);
           if (imports.chips.length) imports.remove(imports.chips);
           sidecar?.clearConversationQuotes(quoteIds);
