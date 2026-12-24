@@ -47,8 +47,10 @@ export async function signIn(
   signal: AbortSignal,
   navigate: (target: string) => void = (target) =>
     window.location.assign(target),
-  /** Only for a first connection of the company's: without it the saved one stays. */
+  /** For a first connection of the company's, or with ``synth``: without it the saved one stays. */
   choice?: ServiceChoice,
+  /** The synth to switch the account on for, once it is connected. */
+  synth?: string,
 ) {
   const return_to = signInReturnPath(
     window.location.pathname,
@@ -58,7 +60,7 @@ export async function signIn(
   const { authorize_url } = await write<{ authorize_url: string }>(
     service(id) + "/sign-in",
     "POST",
-    { scope, return_to, ...(choice && { choice }) },
+    { scope, return_to, ...(choice && { choice }), ...(synth && { synth }) },
     signal,
   );
   const target = signInTarget(authorize_url);

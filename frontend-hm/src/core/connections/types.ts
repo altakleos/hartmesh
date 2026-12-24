@@ -157,6 +157,10 @@ export interface Connections {
     detail: string | null;
     /** The private account that was refused, where its name is known. */
     account?: string;
+    /** The synth whose card began it, where the person can still use that synth. */
+    synth?: { id: string; name: string } | null;
+    /** Only from such a card: whether the account was switched on for the synth. */
+    switched_on?: boolean;
   } | null;
 }
 export interface ReconnectCard {

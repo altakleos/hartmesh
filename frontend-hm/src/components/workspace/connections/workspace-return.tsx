@@ -4,6 +4,7 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useRef } from "react";
 import { toast } from "sonner";
 
+import { tellCard } from "@/core/agent-instances/needed-services";
 import { useAuth } from "@/core/auth/AuthProvider";
 import { loadConnections } from "@/core/connections/api";
 import {
@@ -18,6 +19,7 @@ import {
 } from "@/core/connections/presentation";
 import type { Connections } from "@/core/connections/types";
 
+import { useJobServicesCopy } from "../instances/use-job-services-copy";
 import {
   getSettingsDialogSnapshot,
   rebuildSettingsHistory,
@@ -71,6 +73,7 @@ function ConsumeReturn({
     search = useSearchParams().toString(),
     router = useRouter();
   const { copy, fmt, language, t } = useConnectionCopy();
+  const card = useJobServicesCopy().back;
   const pending = useRef<Promise<Connections> | null>(null);
   const handled = useRef(false);
   useEffect(() => {
@@ -82,6 +85,9 @@ function ConsumeReturn({
         success = false;
       let service: string | undefined;
       let company = false;
+      // The synth whose card began the sign-in, and still shows the service.
+      let synth: string | undefined;
+      let fromCard = false;
       if (marker === "invalid") notice = refusal(copy, "state-invalid", false);
       else {
         pending.current ??= loadConnections(undefined, true);
@@ -120,7 +126,23 @@ function ConsumeReturn({
                 (success || works || LEFT_AS_IT_WAS.has(returned.outcome)))
             )
               service = returned.service_id;
-            if (success) {
+            fromCard = typeof returned.switched_on === "boolean";
+            if (fromCard) synth = returned.synth?.id;
+            if (fromCard && returned.outcome === "connected") {
+              const on = returned.switched_on && returned.synth;
+              notice = fmt(
+                on
+                  ? account
+                    ? card.on
+                    : card.onNameless
+                  : account
+                    ? card.notOn
+                    : card.notOnNameless,
+                { ...args, name: on ? on.name : name },
+              );
+            } else if (fromCard && returned.outcome === "declined" && !works)
+              notice = fmt(card.nothing, args);
+            else if (success) {
               notice = fmt(
                 returned.outcome === "reconnected"
                   ? copy.return.reconnected
@@ -193,10 +215,19 @@ function ConsumeReturn({
             rebuildSettingsHistory(address);
             return;
           }
-        } else
+        } else if (synth)
+          tellCard(
+            client,
+            id,
+            synth,
+            { text: notice, connected: success },
+            () => toast(notice),
+          );
+        else
           toast(
             notice +
               (success &&
+              !fromCard &&
               /\/(?:chats|conversations)\/(?!new(?:\/|$))[^/]+/.test(pathname)
                 ? " " + copy.return.askAgain
                 : ""),
@@ -218,6 +249,7 @@ function ConsumeReturn({
     client,
     fmt,
     copy,
+    card,
     language,
     t,
   ]);
