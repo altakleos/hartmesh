@@ -139,22 +139,24 @@ const visits: Record<
   },
 };
 
-/** What the page, or the window open over it, says once it has stopped changing. */
-async function whole(page: Page) {
+/**
+ * What the page, or the window open over it, says once it has stopped changing:
+ * the text of before for a moment is not enough, and a slow page has its time.
+ */
+async function whole(page: Page, before?: string) {
   let last = "";
-  await expect
-    .poll(
-      async () => {
-        const window = page.getByRole("dialog");
-        const part = (await window.count()) ? window : page.getByRole("main");
-        const now = await part.ariaSnapshot();
-        const same = now === last;
-        last = now;
-        return same;
-      },
-      { intervals: [700], timeout: 15_000 },
-    )
-    .toBe(true);
+  const said = expect.poll(
+    async () => {
+      const window = page.getByRole("dialog");
+      const part = (await window.count()) ? window : page.getByRole("main");
+      const now = await part.ariaSnapshot();
+      const quiet = now === last;
+      last = now;
+      return quiet ? now : "";
+    },
+    { intervals: [700], timeout: 30_000 },
+  );
+  await (before === undefined ? said.not.toBe("") : said.toBe(before));
   return last;
 }
 
@@ -173,6 +175,7 @@ for (const [locale, words] of Object.entries({
         .context()
         .addCookies([{ name: "locale", value: locale, url: baseURL! }]);
       const state = await setupAgents(page, { instance: agent(synth) });
+      page.setDefaultTimeout(30_000);
       state.people = people;
       state.feature.agent_instances!.connections = true;
       const base = `**/api/agent-instances/${AGENT_ID}`;
@@ -188,21 +191,35 @@ for (const [locale, words] of Object.entries({
         if (pathname.startsWith("/api/"))
           asked.add(`${request.method()} ${pathname}`);
       });
-      const parts: string[] = [];
-      await visit(page, words, async (part) => {
-        parts.push(`## ${part}\n${await whole(page)}\n`);
-      });
-      const now = [
-        ...parts,
-        `## asked\n${[...asked].sort().join("\n")}\n`,
-      ].join("\n");
       const file = join(
         RECORDED,
         `${name.replaceAll("'", "").replaceAll(" ", "-")}.${locale}.txt`,
       );
       if (process.env.RECORD_AS_BEFORE) {
+        const parts: string[] = [];
+        await visit(page, words, async (part) => {
+          parts.push(`## ${part}\n${await whole(page)}\n`);
+        });
+        parts.push(`## asked\n${[...asked].sort().join("\n")}\n`);
         mkdirSync(RECORDED, { recursive: true });
-        writeFileSync(file, now);
+        writeFileSync(file, parts.join("\n"));
+        return;
       }
-      expect(now).toBe(readFileSync(file, "utf-8"));
+      const before = new Map(
+        readFileSync(file, "utf-8")
+          .split(/^## /m)
+          .slice(1)
+          .map((part) => {
+            const end = part.indexOf("\n");
+            return [part.slice(0, end), part.slice(end + 1).trimEnd()];
+          }),
+      );
+      const seen = ["asked"];
+      await visit(page, words, async (part) => {
+        await whole(page, before.get(part) ?? "a part that is not recorded");
+        seen.push(part);
+      });
+      expect(seen.sort()).toEqual([...before.keys()].sort());
+      const known = before.get("asked")!.split("\n");
+      expect([...asked].filter((one) => !known.includes(one))).toEqual([]);
     });

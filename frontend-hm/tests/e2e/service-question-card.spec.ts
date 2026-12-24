@@ -382,6 +382,14 @@ for (const chinese of [false, true])
   }) => {
     test.setTimeout(120_000);
     const card = await open(page, { chinese });
+    await page.route("**/api/features", (route) =>
+      route.fulfill({
+        json: {
+          agent_instances: { enabled: true, execution: "ready", reason: null },
+          synth_start: true,
+        },
+      }),
+    );
     const answer = async (view: Partial<ServiceQuestionView>) => {
       await page.unroute("**/service-questions/q1");
       await page.route("**/service-questions/q1", (route) =>
