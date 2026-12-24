@@ -111,7 +111,7 @@ async def test_when_it_is_done_is_kept_shown_and_taken_away(page):
 async def test_the_work_starts_with_it_set_off_from_the_words_and_without_a_goal(page):
     task = await make(page, done_when="One page", stop_condition="Nobody buys tea")
     started = await launched(page.stores, task["id"])
-    assert started["prompt"].startswith(f"{WORDS}\n\n<done_when>\nOne page\n</done_when>\n\nStop rule")
+    assert started["prompt"].startswith(f"{WORDS}\n\nThe work is done when, in the user's words: One page\n\nStop rule")
     assert "scheduled_goal_objective" not in started["metadata"] and task["goal_objective"] is None
     assert (started["origin"]["instructions"], started["origin"]["done_when"]) == (WORDS, "One page")
 

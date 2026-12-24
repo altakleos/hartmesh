@@ -10,6 +10,7 @@ from typing import Final
 
 STOP_RULE_PREFIX: Final[str] = "Stop rule from the user: when this is true, report it and call stop_scheduled_task to pause this schedule: "
 STOP_RULE_NO_TOOL_PREFIX: Final[str] = "Stop rule from the user (this run cannot pause the schedule; if it is true, say so clearly so the user can pause it): "
+DONE_WHEN_PREFIX: Final[str] = "The work is done when, in the user's words: "
 MAX_STOP_CONDITION_CHARS: Final[int] = 500
 
 
@@ -30,9 +31,13 @@ def normalize_stop_condition(value: str | None) -> str | None:
 
 
 def launch_prompt(prompt: str, stop_condition: str | None, *, can_stop: bool, done_when: str | None = None) -> str:
-    """Compose the launched message: the stored prompt, what the person said of when it is done, and the stop rule."""
+    """Compose the launched message: the stored prompt, what the person said of when it is done, and the stop rule.
+
+    All of it is the user's message, which the input guard frames as a whole:
+    a tag around a part of it would be escaped there and set nothing apart.
+    """
     if done_when:
-        prompt = f"{prompt.rstrip()}\n\n<done_when>\n{done_when}\n</done_when>"
+        prompt = f"{prompt.rstrip()}\n\n{DONE_WHEN_PREFIX}{done_when}"
     if not stop_condition:
         return prompt
     prefix = STOP_RULE_PREFIX if can_stop else STOP_RULE_NO_TOOL_PREFIX
