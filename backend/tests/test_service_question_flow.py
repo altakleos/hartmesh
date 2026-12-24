@@ -31,6 +31,7 @@ from deerflow.agents.middlewares.tool_error_handling_middleware import ToolError
 from deerflow.config.extensions_config import ExtensionsConfig
 from deerflow.config.ui_config import UiConfig
 from deerflow.mcp import service_questions as words
+from deerflow.mcp.service_answers import ServiceBlocked
 from deerflow.mcp.tools import get_mcp_tools_by_server
 from deerflow.persistence import engine as persistence_engine
 from deerflow.persistence.run.model import RunRow
@@ -203,6 +204,94 @@ async def test_an_expired_question_tells_the_model_and_ends_the_row(store, servi
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("second", ["expire", "ask_unshowable", "the connection changed", "blocked", "decline", "other"])
+async def test_only_an_accepted_approval_settles_what_a_lost_one_did(store, service, second):
+    """The service may refuse the second answer because it acted on the first, and a refusal comes too late for it."""
+    chosen = second in {"decline", "other"}
+    service.tool_answers["echo"] = AskingService(TWO, then=["drop", second if second in {"expire", "ask_unshowable"} else "complete"])
+    tool = await _tool(service)
+    chat = Conversation([tool], [_call(tool), AIMessage(content="Please look.")])
+    request_id = await _lost(store, chat)
+    if second == "the connection changed":
+        async with store.sessions.begin() as session:
+            await session.execute(update(ServiceQuestionRow).values(connection_binding="another"))
+    if second == "blocked":
+
+        async def blocked(*_args, **_options):
+            raise ServiceBlocked("Not allowed here, so nothing was done.", {"kind": "blocked"})
+
+        tool.coroutine = blocked
+    await _answer(store, request_id, "DENY_REQUEST" if chosen else "ALLOW_THIS_TIME", "run-3", kind=second if chosen else "once")
+    messages = await chat.turn(_answer_message(request_id), "run-3")
+
+    unknown = words.UNKNOWN.replace("{vendor}", "records")
+    assert unknown in messages[-2].text and ("done:DENY_REQUEST" in messages[-2].text) == chosen
+    assert not any(claim in _text(SEEN[-1]) for claim in ("no effect", "Nothing was sent", "nothing was done"))
+    row = await store.questions.get(request_id)
+    assert (row["state"], row["form"], row["request_state"]) == ("unknown", None, None)
+
+
+@pytest.mark.asyncio
+async def test_an_accepted_approval_settles_what_a_lost_one_did(store, service):
+    service.tool_answers["echo"] = AskingService(TWO, then=["drop", "complete"])
+    tool = await _tool(service)
+    chat = Conversation([tool], [_call(tool), AIMessage(content="Sent.")])
+    request_id = await _lost(store, chat)
+    await _answer(store, request_id, "ALLOW_THIS_TIME", "run-3")
+    messages = await chat.turn(_answer_message(request_id), "run-3")
+    assert "nobody knows" not in _text(SEEN[-1]) and "done:ALLOW_THIS_TIME" in messages[-2].text
+    assert (await store.questions.get(request_id))["state"] == "answered"
+
+
+@pytest.mark.asyncio
+async def test_a_lost_refusal_did_nothing(store, service):
+    service.tool_answers["echo"] = AskingService(TWO, then=["drop", "complete"])
+    tool = await _tool(service)
+    chat = Conversation([tool], [_call(tool), AIMessage(content="It was not sent.")])
+    request_id = await _lost(store, chat, "DENY_REQUEST", kind="decline")
+    await _answer(store, request_id, "DENY_REQUEST", "run-3", kind="decline")
+    messages = await chat.turn(_answer_message(request_id), "run-3")
+    assert words.DECLINED in messages[-2].text and "nobody knows" not in _text(SEEN[-1])
+    assert (await store.questions.get(request_id))["state"] == "answered"
+
+
+@pytest.mark.asyncio
+async def test_the_next_round_remembers_a_lost_answer(store, service):
+    service.tool_answers["echo"] = AskingService(TWO, then=["drop", "ask"])
+    tool = await _tool(service)
+    chat = Conversation([tool], [_call(tool)])
+    request_id = await _lost(store, chat)
+    await _answer(store, request_id, "ALLOW_THIS_TIME", "run-3")
+    _, second = _card(await chat.turn(_answer_message(request_id), "run-3"))
+    assert second != request_id
+    await store.questions.close_unanswered(THREAD, PERSON)
+    assert (await store.questions.get(second))["state"] == "unknown"
+
+
+@pytest.mark.asyncio
+async def test_a_copied_conversation_remembers_a_lost_answer(store, service):
+    """Its messages are copied, the rows of its questions are not."""
+    service.tool_answers["echo"] = AskingService(TWO, then="drop")
+    tool = await _tool(service)
+    chat = Conversation([tool], [_call(tool)])
+    await _lost(store, chat)
+    await store.questions.delete_by_thread(THREAD)
+    chat.rebuild([tool], [AIMessage(content="Please look.")])
+    await chat.turn(HumanMessage("What about it?"), "run-3")
+    assert words.UNKNOWN.replace("{vendor}", "records") in next(m.text for m in SEEN[-1] if isinstance(m, ToolMessage))
+    assert "no effect" not in _text(SEEN[-1])
+
+
+async def _lost(store, chat, value="ALLOW_THIS_TIME", kind="once"):
+    """A question whose answer the service was given without a reply."""
+    _, request_id = _card(await chat.turn(HumanMessage("Send the reply."), "run-1"))
+    await _answer(store, request_id, value, "run-2", kind=kind)
+    await chat.turn(_answer_message(request_id), "run-2")
+    assert (await store.questions.get(request_id))["state"] == "open"
+    return request_id
+
+
+@pytest.mark.asyncio
 async def test_a_failed_send_reopens_the_question_without_a_model_turn(store, service):
     service.tool_answers["echo"] = asking = AskingService(TWO, then=["drop", "complete"])
     tool = await _tool(service)
@@ -327,6 +416,25 @@ async def test_a_card_the_person_wrote_past_reads_as_not_done_to_the_model_only(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("wrote", ["after the reply was lost", "while it was on its way"])
+async def test_a_card_the_person_wrote_past_after_a_lost_answer_does_not_read_as_not_done(store, service, wrote):
+    service.tool_answers["echo"] = asked = AskingService(FOUR, then="drop")
+    tool = await _tool(service)
+    chat = Conversation([tool], [_call(tool)])
+    _, request_id = _card(await chat.turn(HumanMessage("Send the reply."), "run-1"))
+    await _answer(store, request_id, "ALLOW_THIS_TIME", "run-2")
+    if wrote == "after the reply was lost":
+        await chat.turn(_answer_message(request_id), "run-2")
+        assert len(asked.calls) == 2, "the service was given the answer"
+        await store.questions.close_unanswered(THREAD, PERSON)
+    chat.rebuild([tool], [AIMessage(content="Please look.")])
+    await chat.turn(HumanMessage("What about it?"), "run-3")
+    seen_card = next(message for message in SEEN[-1] if isinstance(message, ToolMessage))
+    assert words.UNKNOWN.replace("{vendor}", "records") in seen_card.text
+    assert "no effect" not in seen_card.text
+
+
+@pytest.mark.asyncio
 async def test_a_refusal_covers_the_same_tool_on_every_connection_of_a_catalogue_service_only(store):
     from langgraph.prebuilt.tool_node import ToolCallRequest
 
@@ -393,7 +501,7 @@ async def test_a_removed_connection_leaves_no_replay_set(store, service):
     result = await ServiceQuestionMiddleware().awrap_tool_call(request, handler)
     assert replaying.get() is None
     assert runtime.context[_REPLAY]["failed"] is True
-    assert result.artifact == {"service_question_attempt": {"request_id": request_id}}
+    assert result.artifact == {"service_question_attempt": {"request_id": request_id, "lost": False}}
 
 
 @pytest.mark.asyncio

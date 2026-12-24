@@ -36,6 +36,7 @@ export interface ServiceQuestionView {
     | "expired"
     | "not_done"
     | "not_answered"
+    | "unknown"
     | "waiting"
     | "ended";
   request_id?: string;
@@ -50,6 +51,8 @@ export interface ServiceQuestionView {
   choices?: ServiceChoice[];
   withheld?: number;
   waiting_for?: string | null;
+  /** The question is open again after an answer that may have reached the service. */
+  answer_lost?: boolean;
 }
 
 function record(value: unknown): Record<string, unknown> | null {

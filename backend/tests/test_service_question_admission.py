@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import pytest
@@ -172,5 +173,11 @@ async def test_the_route_shows_text_to_the_requester_and_a_name_to_others(store,
     assert [choice["value"] for choice in (await read("chat", question_id, _request()))["choices"]] == [choice["value"] for choice in CHOICES]
     other = await read("chat", question_id, _request(user="ben"))
     assert other == {"state": "waiting", "vendor": "Sample Mail", "waiting_for": "Ana"}
+    # After an answer that got no reply, and only to the person who gave it.
+    assert "answer_lost" not in mine
+    async with store.sessions.begin() as session:
+        (await session.get(ServiceQuestionRow, question_id)).answered_at = datetime.now(UTC)
+    assert (await read("chat", question_id, _request()))["answer_lost"] is True
+    assert await read("chat", question_id, _request(user="ben")) == other
     await store.close_unanswered("chat", "ana")
     assert await read("chat", question_id, _request(user="ben")) == {"state": "ended"}

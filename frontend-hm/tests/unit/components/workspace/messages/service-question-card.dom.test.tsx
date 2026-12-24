@@ -194,6 +194,18 @@ describe("ServiceQuestionCard", () => {
     expect(onAnswer).not.toHaveBeenCalled();
   }, 10_000);
 
+  it("does not say that nothing was changed while an answer may have arrived", async () => {
+    mock.question
+      .mockResolvedValueOnce(open({ state: "sending" }))
+      .mockResolvedValue(open({ answer_lost: true }));
+    mount();
+    const alert = await screen.findByRole("alert", {}, { timeout: 5000 });
+    expect(alert.textContent).toBe(
+      "Sample Mail did not give a result Workbench could use. Check the service before trying again.",
+    );
+    expect(button("Allow this once").hasAttribute("disabled")).toBe(false);
+  }, 10_000);
+
   it("shows the vendor's question and its two choices", async () => {
     mock.question.mockResolvedValue(open());
     mount();
@@ -439,6 +451,10 @@ describe("ServiceQuestionCard", () => {
       "Sample Suite's question expired, so nothing was done. Ask again if you still want it.",
     ],
     [ended("not_answered"), "You did not allow it, so nothing was done."],
+    [
+      ended("unknown"),
+      "Sample Mail did not give a result Workbench could use. Check the service before trying again.",
+    ],
     [
       ended("not_done"),
       "That did not work, and nothing was changed. Try again.",
