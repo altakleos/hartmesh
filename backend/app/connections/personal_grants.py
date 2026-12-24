@@ -14,7 +14,7 @@ from deerflow.agent_instances import agent_access
 from deerflow.agent_instances.contract import AgentConflict, AgentDenied
 from deerflow.agent_instances.ownership import hold_people
 from deerflow.config import app_config, synth_start
-from deerflow.mcp.service_connections import choice_problem
+from deerflow.mcp.service_connections import choice_problem, first_choice
 from deerflow.persistence.agent_instances.model import AgentInstanceRow
 from deerflow.persistence.readers import reader_session
 from deerflow.persistence.service_connections.model import WITH, WITHOUT, ConnectionServiceRow, ServiceConnectionRow, SynthConnectionGrantRow
@@ -140,8 +140,7 @@ async def _change(agents, service, actor, instance_id, service_id, give, choice)
         if not await run_file_io(app_config.agent_connections_enabled):
             raise AgentConflict("Connections for synths are switched off for this installation.", reason="not-available")
         insert = sqlite_insert if session.get_bind().dialect.name == "sqlite" else pg_insert
-        # Where the tools are not sorted, everything is what the person gives, and stays so when they are sorted later.
-        first = choice or (WITHOUT if entry.actions else WITH)
+        first = choice or first_choice(entry)
         statement = insert(SynthConnectionGrantRow).values(agent_instance_id=instance_id, connection_id=row_id, user_id=actor.subject_id, granted_at=datetime.now(UTC), choice=first)
         key = ["agent_instance_id", "connection_id"]
         statement = statement.on_conflict_do_update(index_elements=key, set_={"choice": choice}) if choice else statement.on_conflict_do_nothing(index_elements=key)

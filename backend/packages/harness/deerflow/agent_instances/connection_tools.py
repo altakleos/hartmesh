@@ -118,13 +118,18 @@ def _foreground(execution):
 
 @contextmanager
 def _told_in_a_synth(execution):
-    """A refusal says what the person who wrote can do. A synth that works alone has nobody to tell it."""
-    from deerflow.mcp.service_credentials import synth_reader
+    """A refusal says what the person who wrote can do. A synth that works alone has nobody to tell it.
+
+    The last check before a call reads there which synth calls, and with it its owner's choice.
+    """
+    from deerflow.mcp.service_credentials import calling_synth, synth_reader
 
     token = synth_reader.set(execution.requester.subject_id if _foreground(execution) else "")
+    calling = calling_synth.set(execution.instance.id)
     try:
         yield
     finally:
+        calling_synth.reset(calling)
         synth_reader.reset(token)
 
 
@@ -155,7 +160,7 @@ class IssuedConnectionInventory(list):
         super().__init__()
         self.personal_names = []
         self.notes = {}  # Why a connection is not available right now, or what was chosen for it, by name.
-        self.limited = {}  # The connections of the person who wrote with a limiting choice, by name: any tool of theirs that was not issued.
+        self.limited = {}  # The connections with a limiting choice, by name: any tool of theirs that was not issued.
 
     def unissued(self, name):
         """The tool behind a name this run was not given, to be refused as one step, or None.
@@ -374,7 +379,7 @@ class InstanceConnectionTool(BaseTool):
 
                 allowed = item.catalogue["allowed_tools"]
                 if reason := why_not_given(self.remote_name, allowed, item.catalogue.get("offered_tools", allowed)):
-                    if reason == "held-back" and self.notes is not None and (note := _choice_note(item.server, self.service_name, result.names)):
+                    if reason == "held-back" and self.owner_user_id and self.notes is not None and (note := _choice_note(item.server, self.service_name, result.names)):
                         self.notes[self.connection_name] = note  # Chosen since the answer began.
                     raise self._refusal(reason)
             matches = [tool for tool in result.tools if _original_name(tool, item) == self.remote_name]
@@ -487,7 +492,7 @@ async def issue_connection_tools(execution):
         ready = result.reason is None and result.definition == item.server
         names.append((item.name, ready))
         personal = item.catalogue and item.catalogue["scope"] == "personal"
-        limited = personal and "offered_tools" in item.catalogue
+        limited = bool(item.catalogue) and "offered_tools" in item.catalogue
         if personal and (result.tools or not ready or limited):
             names.personal_names.append(item.name)
         identity = dict(
@@ -502,7 +507,7 @@ async def issue_connection_tools(execution):
         )
         if limited:
             names.limited[item.name] = InstanceConnectionTool(name=item.name, description="", remote_name="", unissued_limits=(item.catalogue["allowed_tools"], item.catalogue["offered_tools"]), **identity)
-            if ready and (note := _choice_note(item.server, identity["service_name"], result.names)):
+            if personal and ready and (note := _choice_note(item.server, identity["service_name"], result.names)):
                 names.notes[item.name] = note
         if result.unavailable and (item.catalogue or {}).get("app_lost"):
             names.notes[item.name] = result.unavailable.guidance

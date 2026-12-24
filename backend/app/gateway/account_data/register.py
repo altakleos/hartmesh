@@ -538,7 +538,7 @@ TABLES: tuple[Table, ...] = (
         found={"owner_user_id": PERSON},
         people="owner_user_id connected_by account_label state_reason",
         plain="""id service_id scope method client_id scopes_granted state access_token_enc refresh_token_enc refresh_lease_owner issued_hosts client_origin connected_at state_since access_expires_at
-        last_ok_at last_error_at version refresh_lease_until private_account""",
+        last_ok_at last_error_at version refresh_lease_until private_account choice""",
     ),
     Table(
         "service_sign_ins",

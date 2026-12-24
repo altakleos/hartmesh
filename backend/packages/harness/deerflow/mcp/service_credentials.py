@@ -15,6 +15,7 @@ from uuid import uuid4
 
 from sqlalchemy import select, update
 
+from deerflow.agent_instances.contract import AgentConflict
 from deerflow.mcp.headers import illegal_header_value_reason
 from deerflow.mcp.service_connections import (
     ConnectionNeedsReconnect,
@@ -28,6 +29,7 @@ from deerflow.mcp.service_connections import (
     http_status_of,
     key_headers,
     offered_tools,
+    strictest,
     whom_to_ask,
     why_not_given,
 )
@@ -79,6 +81,8 @@ class Access:
 
 # In a synth: who wrote to it, or "" where it works alone. What is said there may be read by others too.
 synth_reader: ContextVar[str | None] = ContextVar("connection_synth_reader", default=None)
+# The synth that uses the connection now. It never gets into a definition: synths with the same limit share one.
+calling_synth: ContextVar[str | None] = ContextVar("connection_calling_synth", default=None)
 
 
 def _administrator(db, row, user_id):
@@ -128,6 +132,18 @@ def _private(store, db, row, service, user_id, *, shared_synth=False):
     return f"{account} is a private {vendor} account, and your company allows only work accounts.{remedy}"
 
 
+def _owners_choice(row):
+    """What the owner of the synth that calls leaves of the company's connection, as saved now. Nobody else calls with less."""
+    from deerflow.agent_instances.connections import given_choice
+
+    if not (synth := calling_synth.get()):
+        return WITH
+    try:
+        return given_choice(synth, row.id)
+    except AgentConflict as exc:
+        raise ServiceConnectionUnavailable(exc.reason) from None
+
+
 def _read(definition, tool, user_id, *, check=False):
     data = definition.service_connection
     store = definition.store_for_use()
@@ -135,8 +151,11 @@ def _read(definition, tool, user_id, *, check=False):
         row = db.get(ServiceConnectionRow, data["connection_id"], with_for_update=True)
         if row is None or (row.service_id, row.scope, row.owner_user_id) != (data["service_id"], data["scope"], data["owner_user_id"]):
             raise ServiceConnectionUnavailable("removed")
-        shared_synth, choice = definition._shared_synth, WITH
-        if definition._synth_id:
+        shared_synth, choice = definition._shared_synth, definition._choice
+        if row.scope == "company":
+            # The definition holds the synth's limit in case the synth itself is ever not known here.
+            choice = strictest(row.choice, choice, _owners_choice(row) if tool is not None else WITH)
+        elif definition._synth_id:
             from deerflow.mcp.service_connections import check_synth_grant
 
             sharing, choice = check_synth_grant(db, row, definition._synth_id, user_id if tool is not None else row.owner_user_id)

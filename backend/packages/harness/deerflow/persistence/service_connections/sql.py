@@ -17,7 +17,7 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
 
 from deerflow.persistence.channel_leases.sql import db_now
-from deerflow.persistence.service_connections.model import ConnectionClientRow, ProviderAppRow, ServiceConnectionRow, ServiceSignInRow
+from deerflow.persistence.service_connections.model import WITH, WITHOUT, ConnectionClientRow, ProviderAppRow, ServiceConnectionRow, ServiceSignInRow
 
 _REFRESH_LEASE_SECONDS = 15
 REMOVED_CLIENT_SECONDS = 3600
@@ -155,12 +155,17 @@ class ServiceConnectionRepository:
         issued_hosts: list[str] | None = None,
         client_origin: str = "own",
         private_account: bool | None = None,
+        first_choice: str | None = None,
     ) -> tuple[str, bool]:
         """Save new access with the app it came from, returning (persistent id, reconnected).
 
         Only call wrap_for_id to seal locally held credentials. A racing first
         insert may have to call it again for the other writer's winning id.
+        A company connection needs a ``first_choice``, which only a new one
+        gets: connecting again keeps what an administrator saved.
         """
+        if (first_choice in (WITH, WITHOUT)) != (scope == "company"):
+            raise ValueError("A new company connection, and no other, begins with a choice.")
         row = ServiceConnectionRow.__table__
         key = (row.c.service_id == service_id, row.c.scope == scope, row.c.owner_user_id == owner_user_id)
         if self.dialect == "sqlite":
@@ -202,6 +207,7 @@ class ServiceConnectionRepository:
                 access_token_enc=access,
                 refresh_token_enc=refresh,
                 version=1,
+                choice=first_choice,
             )
             # Target the natural key only. Other errors, including a primary
             # key collision, belong to the caller's transaction.

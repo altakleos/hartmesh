@@ -24,9 +24,9 @@ EXPECTED_ISSUED_HOSTS = {
     ("service_connections", PERSONAL_ID): ["id.example.com", "mail.example.com"],
     ("service_connections", COMPANY_ID): ["reach.example.com"],
 }
-# Fields a release added to rows that were already there, with the only value an upgrade may give them.
+# Fields a release added to rows that were already there, with the only value an upgrade may give them; some follow from the row.
 ADDED_FIELDS = {
-    "service_connections": {"client_origin": "own", "private_account": None},
+    "service_connections": {"client_origin": "own", "private_account": None, "choice": lambda row: "with" if row["scope"] == "company" else None},
     "service_sign_ins": {"client_origin": "own", "outcome_account": None},
     GRANTS: {"choice": "with"},
 }
@@ -81,6 +81,8 @@ def seed_accounts(engine, cipher, owner):
                     state_reason="key-refused",
                     access_token_enc=cipher.wrap(f"service-connection:{row_id}:key", json.dumps({"token": "fixture-key", "account_id": "fixture-location"})),
                 )
+                if "choice" in {column["name"] for column in sa.inspect(db).get_columns("service_connections")}:
+                    values["choice"] = "with"
             db.execute(ServiceConnectionRow.__table__.insert().values(**values))
         db.execute(
             ServiceSignInRow.__table__.insert().values(
@@ -122,7 +124,7 @@ def stored_snapshot(engine, cipher, *, check_host_binding=False):
                 verify_ciphertext(name, row, cipher)
                 # Left out only with the expected value: any other one changes the digest.
                 for field, value in ADDED_FIELDS.get(name, {}).items():
-                    if field in row and row[field] == value:
+                    if field in row and row[field] == (value(row) if callable(value) else value):
                         del row[field]
                 if "issued_hosts" in row:
                     if check_host_binding and row["issued_hosts"] is not None:

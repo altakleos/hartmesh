@@ -150,13 +150,26 @@ Whoever writes a grant row, a held one too, passes the choice on. `_read` works 
 limit out from the locked row before every call and after a renewed sign-in; never
 trust the definition's list there. Switching on names no choice: `without` where the
 tools are sorted, else `with`, so closed it is always `with`. Only the person reads
-their choice. A company connection has none (`test_synth_service_choice.py`).
+their choice (`test_synth_service_choice.py`).
+
+The company's connection keeps its own `choice` in its row, for everybody and
+everything that uses it, and the synth's switch for it another one in the extensions
+file, beside `given_by`. At each call the stricter of the two holds (`strictest`), and
+neither changes the other. An entry without a choice is from before and counts as
+`with`; a connection added by address never has one. `stored_definitions` and `_read`
+apply the row's, so do not build a definition elsewhere. `_read` also reads the file
+again for the synth in `calling_synth`; a definition holds the limit but never whose it
+is, so that synths share a list of tools. `save_connection` needs a `first_choice`,
+which only a new company connection gets. Only an administrator changes the company's
+(`company_choice.py`), only the synth's owner the synth's (`choose_for_grant`), which is
+never `with` while the company's is not. Closed, neither address exists and the file gets
+no choice (`test_company_service_choice.py`, `test_company_choice_saved.py`).
 
 A model may call a tool it was not given. Where the name stands under a connection
 whose choice limits it, `InstanceAuthorityMiddleware` refuses that one step, before
 anything that would ask for approval, and the model writes on. A made-up name from
 anywhere else still stops the run. The synth learns the choice's name and the tools it lacks from
-the inventory note, which only the model is sent. Never put the choice into a stored
+the inventory note, which only the model is sent; the company's connection has none yet. Never put the choice into a stored
 refusal or event: others in the conversation read those. The log names each tool once
 per start that the pack does not sort or that an account's list lacks; the check in
 verification mode returns both, and tools whose own marks do not fit their list. The

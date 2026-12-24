@@ -239,12 +239,19 @@ def test_closed_a_catalogue_file_to_compare_with_may_have_them_and_nothing_is_sa
     assert report(actions=value) == without
 
 
-def test_nothing_else_reads_them_yet(opened, pack, tmp_path, sessions, monkeypatch):
+def test_the_list_of_services_has_the_words_and_is_otherwise_as_without_them(opened, pack, tmp_path, sessions, monkeypatch):
     before = build(write_pack(tmp_path / "before"), sessions)
     seed(sessions, before.catalog)
     after = build(change(pack, actions=actions(), choices=choices()), sessions)
 
-    assert dict(_people(after, monkeypatch)) == dict(_people(before, monkeypatch))
+    def read(service):
+        answers = dict(_people(service, monkeypatch))
+        words = {(person, row["service_id"]): row.pop("choices") for person, answer in answers.items() for row in answer["list"]["services"]}
+        return answers, {of: found for of, found in words.items() if found}
+
+    (earlier, none), (later, found) = read(before), read(after)
+    assert earlier == later and none == {}
+    assert found == dict.fromkeys([("administrator", "fern-calendar"), ("member", "fern-calendar")], after.catalog.entry("fern-calendar").display.choices.model_dump(by_alias=True))
 
 
 def test_closed_every_answer_is_the_released_one(pack, sessions, monkeypatch, capsys):
