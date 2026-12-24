@@ -52,11 +52,14 @@ import { GatewayApiError } from "@/core/api/errors";
 import { useAuth } from "@/core/auth/AuthProvider";
 import { useBranding, useDocumentTitle, useFeatures } from "@/core/features";
 import {
+  selectAgentInstances,
   selectScheduledTaskLimit,
   selectSynthTasks,
 } from "@/core/features/api";
 import { useI18n } from "@/core/i18n/hooks";
 import { scheduledTaskOverviewTranslations } from "@/core/i18n/locales/scheduled-task-overview";
+import { taskFormTranslations } from "@/core/i18n/locales/task-form";
+import { taskListsTranslations } from "@/core/i18n/locales/task-lists";
 import {
   useAcknowledgeScheduledTaskNotice,
   useDeleteScheduledTask,
@@ -75,9 +78,10 @@ import type {
   ScheduledTask,
   SchedulerState,
 } from "@/core/scheduled-tasks/types";
-import type { Given } from "@/core/synth-tasks/api";
+import { isSynthTask, type Given } from "@/core/synth-tasks/api";
 import { copyOf } from "@/core/synth-tasks/form";
 import { addressOf } from "@/core/synth-tasks/given";
+import { taskURL } from "@/core/tasks/state";
 import { useThreadMetadata } from "@/core/threads/hooks";
 import { titleOfThread } from "@/core/threads/utils";
 import { cn } from "@/lib/utils";
@@ -175,6 +179,7 @@ export default function ScheduledTasksPage() {
   const { providerName } = useBranding();
   const provider = administrator ? (providerName ?? undefined) : undefined;
   const copy = scheduledTaskOverviewTranslations(locale);
+  const texts = taskListsTranslations(locale);
   const params = useSearchParams();
   const taskId = params.get("task") ?? params.get("task_id");
   const conversation = params.get("conversation") ?? params.get("thread_id");
@@ -215,10 +220,22 @@ export default function ScheduledTasksPage() {
     error: Error;
   } | null>(null);
 
-  const allTasks = useScheduledTasks();
+  const allTasks = useScheduledTasks(synthTasks);
   const scheduler = useSchedulerState();
   const threadTasks = useThreadScheduledTasks(conversation, { poll: true });
   const query = conversation ? threadTasks : allTasks;
+  const own = conversation
+    ? threadTasks.data
+    : allTasks.data?.filter(
+        (item): item is ScheduledTask => !isSynthTask(item),
+      );
+  const ofSynths =
+    synthTasks && !conversation
+      ? allTasks.data?.filter(isSynthTask)
+      : undefined;
+  const { data: agentInstances } = useFeatures(selectAgentInstances);
+  const listed = (own?.length ?? 0) + (ofSynths?.length ?? 0) > 0;
+  const hasSynth = synthTasks && !!agentInstances?.synths.mine;
   const notices = useScheduledTaskNotices();
   const acknowledge = useAcknowledgeScheduledTaskNotice();
   const { data: limit } = useFeatures(selectScheduledTaskLimit);
@@ -228,12 +245,15 @@ export default function ScheduledTasksPage() {
   const quota =
     active != null && limit != null ? { count: active, limit } : null;
   const atLimit = quota && quota.count >= quota.limit;
+  const limits = synthTasks
+    ? { over: texts.overLimit, reached: texts.limit }
+    : { over: copy.overLimit, reached: copy.newLimit };
   const quotaText = atLimit
     ? quota.count > quota.limit
-      ? copy.overLimit(quota.count, quota.limit)
-      : copy.newLimit(quota.limit)
+      ? limits.over(quota.count, quota.limit)
+      : limits.reached(quota.limit)
     : null;
-  const serverTask = query.data?.find((task) => task.id === taskId);
+  const serverTask = own?.find((task) => task.id === taskId);
   const currentOutcome = outcome?.taskId === taskId ? outcome : null;
   const selected = serverTask ?? currentOutcome?.optimistic;
   const task =
@@ -552,19 +572,24 @@ export default function ScheduledTasksPage() {
     }
   }
 
-  const start = (className?: string) => (
-    <Button
-      className={className}
-      disabled={off === true || atLimit === true}
-      aria-describedby={
-        off ? "scheduler-status" : quotaText ? "schedule-limit" : undefined
-      }
-      onClick={() => startForm("new")}
-    >
-      <PlusIcon aria-hidden />
-      {copy.newTask}
-    </Button>
-  );
+  // At the limit the sentence about it stands in its place.
+  const start = (className?: string) =>
+    synthTasks && atLimit ? null : (
+      <Button
+        className={cn(
+          synthTasks && "h-auto min-h-9 shrink whitespace-normal",
+          className,
+        )}
+        disabled={off === true || atLimit === true}
+        aria-describedby={
+          off ? "scheduler-status" : quotaText ? "schedule-limit" : undefined
+        }
+        onClick={() => startForm("new")}
+      >
+        <PlusIcon aria-hidden />
+        {synthTasks ? taskFormTranslations(locale).newScheduled : copy.newTask}
+      </Button>
+    );
   const moreMenu = task && menu && (
     <Dialog open onOpenChange={(open) => !open && setMenu(null)}>
       <DialogContent
@@ -675,7 +700,10 @@ export default function ScheduledTasksPage() {
     <WorkspaceContainer className="h-full min-h-0">
       <header
         data-theme-part="bar"
-        className="flex min-h-14 shrink-0 items-center justify-between gap-2 border-b px-3"
+        className={cn(
+          "flex min-h-14 shrink-0 items-center justify-between gap-2 border-b px-3",
+          synthTasks && "flex-wrap py-1",
+        )}
       >
         <div className="flex min-w-0 items-center gap-2">
           <SidebarTrigger />
@@ -724,7 +752,7 @@ export default function ScheduledTasksPage() {
           >
             {t.sidebar.scheduledTasks}
           </h1>
-          {query.data?.length ? (
+          {listed ? (
             <div className="mb-3 min-[1024px]:hidden">{start("w-full")}</div>
           ) : null}
           {off && (
@@ -733,7 +761,16 @@ export default function ScheduledTasksPage() {
             </div>
           )}
           {quotaText && (
-            <p id="schedule-limit" className="mb-3 text-sm">
+            <p
+              id="schedule-limit"
+              className={cn(
+                "mb-3 text-sm",
+                synthTasks && "flex gap-2 rounded-xl bg-amber-500/10 p-4",
+              )}
+            >
+              {synthTasks && (
+                <TriangleAlertIcon className="size-5 shrink-0" aria-hidden />
+              )}
               {quotaText}
             </p>
           )}
@@ -788,9 +825,15 @@ export default function ScheduledTasksPage() {
                 {copy.retry}
               </Button>
             </div>
-          ) : query.data?.length ? (
+          ) : listed ? (
             <ScheduledTaskList
-              tasks={query.data}
+              tasks={own ?? []}
+              synthTasks={ofSynths}
+              onOpenSynthTask={(item) => {
+                const open = () => router.push(taskURL(item));
+                if (formBack.current) formBack.current(open);
+                else open();
+              }}
               selected={taskId}
               selectedOverview={overview}
               onOpen={(item, element) =>
@@ -809,10 +852,15 @@ export default function ScheduledTasksPage() {
               <p className="text-muted-foreground text-sm">
                 {conversation
                   ? copy.emptyFiltered
-                  : copy.empty(t.pages.appName)}
+                  : (synthTasks ? texts : copy).empty(t.pages.appName)}
               </p>
               {!newForm && !editForm && start()}
             </div>
+          )}
+          {hasSynth && !conversation && query.data && (
+            <p className="text-muted-foreground mt-5 text-sm">
+              {texts.elsewhere}
+            </p>
           )}
         </div>
         {!listFailed && (newForm || editForm || suspended) && (
@@ -908,7 +956,7 @@ export default function ScheduledTasksPage() {
           >
             <div className="h-full">
               {!taskId ? (
-                !query.isPending && !query.isError && query.data?.length ? (
+                !query.isPending && !query.isError && listed ? (
                   <p className="text-muted-foreground grid h-full place-items-center p-4 text-center">
                     {copy.choose}
                   </p>

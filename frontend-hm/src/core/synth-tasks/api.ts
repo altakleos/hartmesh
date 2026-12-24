@@ -2,8 +2,10 @@ import {
   commandWork,
   request,
   write,
+  type listWork,
   type VisibleWorkSource,
   type WorkCommand,
+  type WorkPageRequest,
   type WorkRecord,
 } from "@/core/agent-instances/api";
 import { getBackendBaseURL } from "@/core/config";
@@ -11,22 +13,38 @@ import type { ScheduledTask } from "@/core/scheduled-tasks/types";
 
 import type { TaskRequest } from "./form";
 
-/** A task a synth does at set times, as far as the web reads it today. */
-export interface SynthTask {
+/** A task a synth does at set times, as the lists show it. */
+export interface SynthTask extends Pick<
+  ScheduledTask,
+  "schedule_type" | "schedule_spec" | "timezone" | "status" | "next_run_at"
+> {
   id: string;
   name: string;
   synth: { id: string; name: string; status: string; owner_id: string | null };
-  schedule_type: ScheduledTask["schedule_type"];
+  /** Whether others see the synth. */
+  shared: boolean;
+  /** It runs again when the owner resumes it: the synth has a new one, or had none. */
+  off: { reason: string; at: string; previous_owner: string | null } | null;
   withdrawn: { by: string | null; at: string | null } | null;
+  /** How its newest piece of work stands, or why there is none; null before the first time. */
+  state: string | null;
+  last: TaskTime | null;
+  /** When what `state` says was over, which can be long after that time came; null while it goes on or waits. */
+  ended_at: string | null;
+  /** For its owner, until they opened it. */
+  new_result: boolean;
   /** What Attention names for this task; none before it came to something. */
   key: string | null;
   /** Its newest piece of work that was started. */
   work_id: string | null;
 }
+/** One of a person's tasks at set times, whoever does it. */
+export type AnyTask = ScheduledTask | SynthTask;
+export const isSynthTask = (task: AnyTask): task is SynthTask =>
+  "synth" in task && !!task.synth;
+
 /** With all that its form shows. */
-export interface SynthTaskDetail
-  extends SynthTask, Pick<ScheduledTask, "schedule_spec" | "timezone"> {
-  status: ScheduledTask["status"];
+export interface SynthTaskDetail extends SynthTask {
   /** Goes up with each change; a change names the one it was made from. */
   revision: number;
   objective: string;
@@ -127,6 +145,28 @@ const base = (task: string) =>
 export async function listTasksOf(instance: string, signal?: AbortSignal) {
   const url = `${getBackendBaseURL()}/api/agent-instances/${encodeURIComponent(instance)}/tasks?limit=1`;
   return (await request<{ tasks: SynthTask[] }>(url, { signal })).tasks;
+}
+
+/** A page of a synth's work without a time; the first one also has its tasks at set times. */
+export function listAllOf(
+  instance: string,
+  { state, limit, cursor }: WorkPageRequest,
+  signal?: AbortSignal,
+) {
+  const params = new URLSearchParams({ state, limit: String(limit) });
+  if (cursor) params.set("cursor", cursor);
+  return request<
+    Awaited<ReturnType<typeof listWork>> & { tasks?: SynthTask[] }
+  >(
+    `${getBackendBaseURL()}/api/agent-instances/${encodeURIComponent(instance)}/tasks?${params}`,
+    { signal },
+  );
+}
+
+/** Everything at set times: the person's own, and that of the synths they own. */
+export async function listScheduled(signal?: AbortSignal) {
+  const url = `${getBackendBaseURL()}/api/tasks/scheduled`;
+  return (await request<{ tasks: AnyTask[] }>(url, { signal })).tasks;
 }
 
 export function getSynthTask(task: string, signal?: AbortSignal) {

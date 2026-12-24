@@ -1,18 +1,24 @@
 "use client";
 
 import { ChevronRight, Plus, TriangleAlert } from "lucide-react";
-import { useId, useRef, useLayoutEffect } from "react";
+import { useId, useRef, useLayoutEffect, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
+import { usePersonNames } from "@/components/workspace/person-name";
 import type { WorkRecord } from "@/core/agent-instances/api";
 import type { RefusalReader } from "@/core/agent-instances/refusals";
 import { groupAssignments } from "@/core/agent-instances/work-presentation";
+import { useAuth } from "@/core/auth/AuthProvider";
 import { useI18n } from "@/core/i18n/hooks";
 import { assignmentPagesTranslations } from "@/core/i18n/locales/assignment-pages";
+import { taskFormTranslations } from "@/core/i18n/locales/task-form";
+import { taskListsTranslations } from "@/core/i18n/locales/task-lists";
+import type { SynthTask } from "@/core/synth-tasks/api";
 import { cn } from "@/lib/utils";
 
 import { NARROW_BUTTON } from "./narrow-button";
+import { mergeTasks, TaskListRow, type ListRow } from "./task-list-rows";
 
 export function AssignmentList({
   reader,
@@ -29,9 +35,15 @@ export function AssignmentList({
   olderFailed,
   loadingOlder,
   showOlder,
+  tasks,
+  openTask,
 }: {
   reader: RefusalReader;
   records: readonly WorkRecord[];
+  /** Those at set times. Without them the list stays as released. */
+  tasks?: SynthTask[];
+  /** For one that has no piece of work yet. */
+  openTask?: (task: SynthTask) => void;
   loading: boolean;
   failed: boolean;
   retry: () => void;
@@ -46,10 +58,32 @@ export function AssignmentList({
   showOlder: () => Promise<void>;
 }) {
   const { locale, t } = useI18n();
-  const copy = assignmentPagesTranslations(locale);
+  const { user } = useAuth();
+  const texts = taskListsTranslations(locale);
+  const released = assignmentPagesTranslations(locale);
+  const copy = tasks
+    ? {
+        ...released,
+        newAssignment: taskFormTranslations(locale).newTask,
+        loading: texts.loading,
+        empty: texts.noTasks,
+      }
+    : released;
   const id = useId();
-  const { waiting, open, done } = groupAssignments(records, true);
-  const hidden = Math.max(0, finishedCount - done.length);
+  const [shown, setShown] = useState(5);
+  const work = groupAssignments(records, true);
+  const { waiting, scheduled, open, done, ended } = tasks
+    ? mergeTasks(tasks, work, finishedCount, shown)
+    : { ...work, scheduled: [], ended: finishedCount };
+  const givers = new Map(
+    tasks
+      ? records
+          .filter((record) => record.creator_id !== user?.id)
+          .map((record) => [record.id, record.creator_id])
+      : [],
+  );
+  const names = usePersonNames([...new Set(givers.values())]);
+  const hidden = Math.max(0, ended - done.length);
   const list = useRef<HTMLElement>(null);
   const button = useRef<HTMLButtonElement>(null);
   const pressed = useRef<Set<string> | null>(null);
@@ -70,18 +104,29 @@ export function AssignmentList({
     : reader.owner === null
       ? copy.waitingForOwner
       : copy.waitingFor(reader.owner);
-  const groups = [
+  const groups: {
+    id: string;
+    title: string;
+    total: number;
+    rows: ListRow[];
+  }[] = [
     {
       id: "waiting",
       title: waitingTitle,
       total: waiting.length,
       rows: waiting,
     },
+    {
+      id: "scheduled",
+      title: texts.scheduled,
+      total: scheduled.length,
+      rows: scheduled,
+    },
     { id: "open", title: copy.open, total: open.length, rows: open },
     {
       id: "done",
       title: copy.done,
-      total: finishedCount,
+      total: ended,
       rows: done,
     },
   ];
@@ -100,7 +145,9 @@ export function AssignmentList({
       onClick={() => {
         if (loadingOlder) return;
         pressed.current = new Set(done.map((row) => row.id));
-        void showOlder();
+        setShown(done.length + (done.length < 25 ? 5 : 20));
+        if (!tasks || olderFailed || work.done.length < finishedCount)
+          void showOlder();
       }}
     >
       {loadingOlder
@@ -116,7 +163,7 @@ export function AssignmentList({
   );
   return (
     <section
-      aria-label={t.agentWork.title}
+      aria-label={tasks ? texts.tasks : t.agentWork.title}
       className="min-w-0 space-y-5"
       tabIndex={-1}
       ref={list}
@@ -152,7 +199,7 @@ export function AssignmentList({
           <Skeleton className="h-16 rounded-xl" />
         </div>
       ) : failed ? (
-        <LoadFailure>
+        <LoadFailure text={tasks && texts.loadFailed}>
           <Button variant="outline" onClick={retry}>
             {copy.retry}
           </Button>
@@ -164,14 +211,26 @@ export function AssignmentList({
               {copy.ownerless(reader.name)}
             </p>
           )}
-          {records.length === 0 && !olderFailed && (
+          {records.length === 0 && !tasks?.length && !olderFailed && (
             <div className="space-y-1">
               <h2 className="font-semibold">{copy.empty}</h2>
               <p className="text-muted-foreground text-sm wrap-anywhere">
-                {copy.emptyHelp(reader.name)}{" "}
-                {reader.isOwner
-                  ? copy.questionsForYou
-                  : reader.owner && copy.questionsForOwner(reader.owner)}
+                {tasks ? (
+                  reader.isOwner ? (
+                    texts.whatForOwner(reader.name)
+                  ) : reader.owner ? (
+                    texts.whatForOthers(reader.name, reader.owner)
+                  ) : (
+                    texts.what(reader.name)
+                  )
+                ) : (
+                  <>
+                    {copy.emptyHelp(reader.name)}{" "}
+                    {reader.isOwner
+                      ? copy.questionsForYou
+                      : reader.owner && copy.questionsForOwner(reader.owner)}
+                  </>
+                )}
               </p>
             </div>
           )}
@@ -193,9 +252,24 @@ export function AssignmentList({
                   </h2>
                   <ul
                     aria-labelledby={`${id}-${group.id}`}
-                    className="space-y-2"
+                    className={tasks ? "divide-y border-y" : "space-y-2"}
                   >
                     {group.rows.map((row) => {
+                      if (tasks || "task" in row)
+                        return (
+                          <li key={"task" in row ? row.task.id : row.id}>
+                            <TaskListRow
+                              row={row}
+                              reader={reader}
+                              giver={
+                                names.get(givers.get(row.id) ?? "") ?? null
+                              }
+                              current={row.id === selected}
+                              select={select}
+                              open={(task) => openTask?.(task)}
+                            />
+                          </li>
+                        );
                       const date = row.date
                         ? dates.format(new Date(row.date))
                         : null;
@@ -260,7 +334,9 @@ export function AssignmentList({
                   </ul>
                   {group.id === "done" &&
                     (olderFailed ? (
-                      <LoadFailure>{olderButton}</LoadFailure>
+                      <LoadFailure text={tasks && texts.loadFailed}>
+                        {olderButton}
+                      </LoadFailure>
                     ) : hidden > 0 ? (
                       olderButton
                     ) : null)}
@@ -273,7 +349,13 @@ export function AssignmentList({
   );
 }
 
-function LoadFailure({ children }: { children: React.ReactNode }) {
+function LoadFailure({
+  text,
+  children,
+}: {
+  text?: string;
+  children: React.ReactNode;
+}) {
   const { locale } = useI18n();
   const copy = assignmentPagesTranslations(locale);
   return (
@@ -283,7 +365,7 @@ function LoadFailure({ children }: { children: React.ReactNode }) {
         className="text-destructive absolute top-4 left-4 size-5"
       />
       <p role="alert" className="font-semibold">
-        {copy.loadFailed}
+        {text ?? copy.loadFailed}
       </p>
       {children}
     </div>

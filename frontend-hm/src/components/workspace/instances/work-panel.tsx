@@ -43,10 +43,12 @@ import { useFileActionLifetime } from "@/core/file-areas/file-action-lifetime";
 import { useI18n } from "@/core/i18n/hooks";
 import { assignmentPagesTranslations } from "@/core/i18n/locales/assignment-pages";
 import { assignmentResponses } from "@/core/i18n/locales/assignment-responses";
+import { taskListsTranslations } from "@/core/i18n/locales/task-lists";
 import { useSpaceActionSignal } from "@/core/spaces/lifetime";
 import type { Given } from "@/core/synth-tasks/api";
 import { addressOf } from "@/core/synth-tasks/given";
 import { useTaskOf } from "@/core/synth-tasks/hooks";
+import { taskURL } from "@/core/tasks/state";
 import { pathOfThread } from "@/core/threads/utils";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
@@ -144,6 +146,7 @@ function WorkControls({
   const { t, locale } = useI18n();
   const copy = t.agentWork;
   const pages = assignmentPagesTranslations(locale);
+  const lists = taskListsTranslations(locale);
   const baseReader = useRefusalReader(instance);
   const ownerSubject = usePersonName(instance.owner_id ?? "", "sentence");
   const reader = { ...baseReader, ownerSubject: ownerSubject ?? undefined };
@@ -274,7 +277,7 @@ function WorkControls({
     instance.id,
     instance.access,
   ];
-  const records = useAssignmentList(key, instance.id, inspect);
+  const records = useAssignmentList(key, instance.id, inspect, taskForm);
   const detail = useQuery({
     queryKey: [...key, "record", selected],
     queryFn: ({ signal }) =>
@@ -570,9 +573,10 @@ function WorkControls({
   ) {
     creationRefusal = `${branding.providerLabel ? pages.heldBy(branding.providerLabel) : pages.held} ${pages.heldAnswers(instance.name)}`;
   } else if (instance.status !== "active") {
+    const paused = taskForm ? lists : pages;
     creationRefusal = reader.isOwner
-      ? pages.pausedOwner(instance.name)
-      : pages.pausedReader(instance.name, reader.owner ?? t.people.unknown);
+      ? paused.pausedOwner(instance.name)
+      : paused.pausedReader(instance.name, reader.owner ?? t.people.unknown);
   } else if (lifecyclePending) {
     creationRefusal = t.agentInstances.pending(instance.name);
   }
@@ -628,6 +632,8 @@ function WorkControls({
           <div className={cn(form && "hidden", pageKey && "max-lg:hidden")}>
             <AssignmentList
               reader={reader}
+              tasks={taskForm ? (records.data?.tasks ?? []) : undefined}
+              openTask={(task) => router.push(taskURL(task))}
               records={records.rows}
               loading={records.isPending}
               failed={!records.data}
@@ -913,7 +919,7 @@ function WorkControls({
           )}
           {!pageKey && (
             <p className="text-muted-foreground max-lg:hidden">
-              {pages.choose}
+              {(taskForm ? lists : pages).choose}
             </p>
           )}
         </div>

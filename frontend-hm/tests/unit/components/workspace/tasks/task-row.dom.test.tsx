@@ -1,0 +1,225 @@
+import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
+import { act, screen } from "@testing-library/react";
+
+import { SynthTaskRow } from "@/components/workspace/tasks/task-row";
+import type { SynthTask } from "@/core/synth-tasks/api";
+
+import { synthTask } from "../../../../fixtures/synth-tasks";
+import { cleanSynth, renderSynth } from "../../../helpers/render-synth";
+
+beforeEach(() => {
+  rs.useFakeTimers({ toFake: ["Date"] });
+  rs.setSystemTime(new Date("2026-12-22T16:00:00Z"));
+});
+afterEach(() => {
+  cleanSynth();
+  rs.useRealTimers();
+});
+
+type Locale = "en-US" | "zh-CN";
+async function row(
+  task: Partial<SynthTask>,
+  {
+    mine = true,
+    owner = "Casey Hall",
+    locale = "en-US",
+    ...rest
+  }: {
+    mine?: boolean;
+    owner?: string | null;
+    locale?: Locale;
+    named?: boolean;
+    schedulerRunning?: boolean;
+  } = {},
+) {
+  const zone = new Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const content = (
+    <SynthTaskRow
+      task={synthTask({
+        timezone: zone,
+        next_run_at: new Date(2026, 11, 28, 8).toISOString(),
+        ...task,
+      })}
+      mine={mine}
+      owner={owner}
+      open={rs.fn()}
+      {...rest}
+    />
+  );
+  // The texts are loaded when they are first needed.
+  await act(async () => void renderSynth(content, locale));
+  const button = await screen.findByRole("button");
+  const lines = [...button.querySelectorAll("[data-line]")];
+  const text = lines.map((line) => line.textContent);
+  cleanSynth();
+  return text;
+}
+
+const last = { id: "1", key: "1", at: "2026-12-14T18:20:00Z", state: "x" };
+const off = { reason: "new_owner", at: last.at, previous_owner: "bo" };
+const once = {
+  schedule_type: "once",
+  next_run_at: null,
+  last,
+  ended_at: "2026-12-18T18:20:00Z",
+} as const;
+const paused = { ...synthTask().synth, name: "Nova", status: "suspended" };
+
+const states: [
+  string,
+  Partial<SynthTask>,
+  Record<"mine" | "theirs", [en: string, zh: string]>,
+][] = [
+  [
+    "a new result",
+    { new_result: true },
+    {
+      mine: [
+        "New result · Next: Monday, Dec 28",
+        "新结果 · 下次：12月28日星期一",
+      ],
+      theirs: [
+        "New result · Next: Monday, Dec 28",
+        "新结果 · 下次：12月28日星期一",
+      ],
+    },
+  ],
+  [
+    "a question",
+    { state: "question" },
+    {
+      mine: ["Asks a question", "有问题待回答"],
+      theirs: ["Waiting for Casey Hall", "等待 Casey Hall 处理"],
+    },
+  ],
+  [
+    "an answer",
+    { state: "answered" },
+    {
+      mine: ["Answered · not resumed", "已回答 · 尚未继续"],
+      theirs: ["Waiting for Casey Hall", "等待 Casey Hall 处理"],
+    },
+  ],
+  [
+    "changes",
+    { state: "changes" },
+    {
+      mine: ["Changes requested · not resumed", "已要求修改 · 尚未继续"],
+      theirs: ["Waiting for Casey Hall", "等待 Casey Hall 处理"],
+    },
+  ],
+  [
+    "a review",
+    { ...once, status: "completed", state: "review" },
+    {
+      mine: ["Ready for review", "待审核"],
+      theirs: ["Waiting for Casey Hall to review", "等待 Casey Hall 审核"],
+    },
+  ],
+  [
+    "off",
+    { status: "paused", off },
+    {
+      mine: ["Off until you resume it", "已关闭，等你恢复"],
+      theirs: [
+        "Off until Casey Hall resumes it",
+        "已关闭，等待 Casey Hall 恢复",
+      ],
+    },
+  ],
+];
+const alike: [string, Partial<SynthTask>, string, string][] = [
+  [
+    "withdrawn",
+    { withdrawn: { by: "toni", at: last.at } },
+    "Withdrawn Monday, Dec 14",
+    "12月14日星期一撤回",
+  ],
+  ["paused", { status: "paused" }, "Paused", "已暂停"],
+  ["its synth is paused", { synth: paused }, "Nova is paused", "Nova 已暂停"],
+  ["working", { state: "working" }, "Working now", "正在工作"],
+  ["its turn", { state: "waiting" }, "Waiting to start", "等待开始"],
+  ["stopped", { state: "stopped" }, "Stopped", "已停止"],
+  [
+    "done",
+    { ...once, status: "completed", state: "result" },
+    "Done Friday, Dec 18",
+    "12月18日星期五完成",
+  ],
+  [
+    "it did not run",
+    { ...once, status: "failed", state: "could_not_start" },
+    "Did not run Monday, Dec 14",
+    "12月14日星期一未执行",
+  ],
+  [
+    "failed",
+    { ...once, status: "completed", state: "error" },
+    "Failed",
+    "失败",
+  ],
+];
+
+describe("the state of a synth's task", () => {
+  const cases = [
+    ...states,
+    ...alike.map(
+      ([name, task, en, zh]) =>
+        [
+          name,
+          task,
+          { mine: [en, zh], theirs: [en, zh] },
+        ] as (typeof states)[0],
+    ),
+  ];
+  it.each(cases)("%s", async (_name, task, expected) => {
+    for (const mine of [true, false])
+      for (const locale of ["en-US", "zh-CN"] as const)
+        expect((await row(task, { mine, locale }))[2]).toBe(
+          expected[mine ? "mine" : "theirs"][locale === "en-US" ? 0 : 1],
+        );
+  });
+
+  it("nobody owns: it waits for the next owner", async () => {
+    const nobody = { mine: false, owner: null };
+    expect((await row({ state: "question" }, nobody))[2]).toBe(
+      "Waiting for an owner",
+    );
+    expect((await row({ status: "paused", off }, nobody))[2]).toBe(
+      "Off until the next owner resumes it",
+    );
+  });
+
+  it("did not finish last time, and says when it runs again", async () => {
+    expect((await row({ state: "error" })).slice(2)).toEqual([
+      "Did not finish last time",
+      "Next: Monday, Dec 28",
+    ]);
+  });
+
+  it("does not promise a time while nothing runs", async () => {
+    expect((await row({}, { schedulerRunning: false }))[2]).toBe(
+      "Not running now",
+    );
+  });
+
+  it("has the clock with the day where the line above has none", async () => {
+    expect((await row({ schedule_type: "once" }))[2]).toMatch(
+      /^Next: Monday, Dec 28 at 8:00.AM$/,
+    );
+  });
+});
+
+it("names the synth before the schedule, and that it is shared", async () => {
+  const named = { named: true };
+  expect((await row({}, named))[1]).toBe(
+    "Stock keeper shared · every Monday at 8:00 AM",
+  );
+  expect((await row({ shared: false }, named))[1]).toBe(
+    "Stock keeper · every Monday at 8:00 AM",
+  );
+  expect((await row({}, { ...named, locale: "zh-CN" }))[1]).toMatch(
+    /^Stock keeper 已共享 · /,
+  );
+  expect((await row({}))[1]).toBe("Every Monday at 8:00 AM");
+});

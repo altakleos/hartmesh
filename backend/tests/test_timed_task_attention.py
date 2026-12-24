@@ -34,11 +34,13 @@ ATTENTION = "/api/attention"
 
 @pytest.fixture
 def waits(read):
-    """What waits for a person now, each as its kind and state; the number must agree."""
+    """What waits for a person now, each as its kind and state; the number and the list of tasks must agree."""
 
     async def waiting(*, by=ALICE):
         page = await read(ATTENTION, by=by)
         assert page["counts"]["pending"] == len(page["entries"])
+        listed = {task["id"] for task in (await read("/api/tasks/scheduled", by=by))["tasks"] if task.get("new_result")}
+        assert listed == {entry["task"]["id"] for entry in page["entries"] if entry["kind"] == "result"}
         return [(entry["kind"], entry.get("state")) for entry in page["entries"]]
 
     return waiting
@@ -108,6 +110,8 @@ async def test_opening_it_ends_the_waiting_everywhere(company, works, read, wait
     assert said(await opened(key, by=BOB))[0] == 403
     assert (await opened(key, by=STRANGER)).status_code == (await opened(key, UNKNOWN)).status_code == 404
     assert await waits() == [("result", "result")], "only its owner opens it"
+    rows = [(await read(f"{TASKS}/weekly", by=by))["new_result"] for by in (ALICE, BOB)]
+    assert rows == [True, False], "it is new to its owner alone"
     for _ in range(2):
         assert (await opened(key)).json() == {"id": "weekly", "waits": False}
         assert await waits() == []
@@ -338,8 +342,26 @@ async def test_a_reviewed_result_is_a_question_and_nothing_afterwards(company, w
     basis = {"id": request["id"], "revision": request["revision"], "request_revision": request["request_revision"], "response_ids": []}
     current = await works[0].now()
     seen = {"outcome_id": current["outcome_id"], "evidence_revision": current["outcome"]["evidence_revision"], "basis": "outcome_statement", "acknowledge_unchecked_sources": True}
+    assert (await read(f"{TASKS}/once"))["ended_at"] is None
     await works[0].order("accept", **seen, request_basis=basis)
-    assert (await works[0].now())["status"] == "completed" and await waits() == []
+    done = await works[0].now()
+    assert done["status"] == "completed" and await waits() == []
+    # It was due before, and is over since now.
+    assert datetime.fromisoformat((await read(f"{TASKS}/once"))["ended_at"]) == datetime.fromisoformat(done["review"]["accepted_at"])
+
+
+async def test_a_time_that_was_resumed_ends_when_its_work_does(company, works, read):
+    await company.once()
+    await company.poll()
+    await works[0].end("error")
+    await company.poll()
+    failed = (await read(f"{TASKS}/once"))["ended_at"]
+    await company.write(AgentWorkRow, AgentWorkRow.id == works[0].scope.work_id, review_required=False)
+    await resume(works[0])
+    assert (await read(f"{TASKS}/once"))["ended_at"] is None
+    await reports(works[1])
+    task = await read(f"{TASKS}/once")
+    assert task["state"] == "result" and task["last"]["at"] < failed < task["ended_at"]
 
 
 async def test_a_result_that_nobody_reviews_waits_until_it_is_opened(company, works, read, waits, opened):

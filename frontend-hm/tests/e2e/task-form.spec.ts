@@ -106,6 +106,19 @@ async function open(
       },
     }),
   );
+  await page.route("**/api/tasks/scheduled", (route) =>
+    route.fulfill({
+      json: {
+        tasks: [
+          {
+            ...ownTask({ done_when: "Every shelf is counted." }),
+            synth: null,
+            shared: false,
+          },
+        ],
+      },
+    }),
+  );
   await page.route("**/api/v1/auth/users**", (route) =>
     route.fulfill({
       json: {
