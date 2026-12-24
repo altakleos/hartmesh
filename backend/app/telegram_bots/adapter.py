@@ -879,7 +879,14 @@ class TelegramBotChannel(TelegramChannel):
             return
         # A saved answer has already left its keyboard, so there is no button to tap again.
         key = error.key if refused else "error.generic" if "publication_owner" in saved.payload else "tap.failed"
-        await self.send_text(key, source_id=f"press:{row.id}:{update_id}", reply_to=row.message_id, thread=row.message_thread_id, _captured_link=link)
+        source_id = f"press:{row.id}:{update_id}"
+        if key == "agent.paused":
+            # Any other reply waits until the synth is resumed, and then it is no longer true.
+            _state, synth = await self._services.authority.instance_lifecycle(link)
+            part = {"kind": "text", "source_ref": {"key": key, "values": {"name": synth.name}}}
+            await self._services.outbox.plan_status_notice(link, source_id=source_id, parts=[part], message_thread_id=row.message_thread_id)
+            return
+        await self.send_text(key, source_id=source_id, reply_to=row.message_id, thread=row.message_thread_id, _captured_link=link)
 
     async def execute_callback(self, row, *, query_id=None, update_id=None):
         """Perform a press. What the account's own permissions refuse is said so, whichever step finds it out."""

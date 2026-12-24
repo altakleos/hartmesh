@@ -1366,6 +1366,8 @@ the confirmation, as a `task_changes` act whose ID is the operation ID of the
 one `changes_requested` command the web also uses. A pending act is retried from
 `tick_acts`. That command decides in its own transaction who may ask and whether
 the result is still the newest; the checks before it only spare typing.
+That the synth is paused goes out as a status notice, because every other
+message of its bot waits until it is resumed.
 
 ## Assignment inventory and view primitives
 

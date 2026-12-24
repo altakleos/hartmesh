@@ -326,6 +326,34 @@ async def test_only_the_synths_owner_asks_for_changes(chat, step):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("step", ["press", "confirm", "sending"])
+async def test_a_paused_synth_says_so_while_it_is_paused(chat, monkeypatch, step):
+    """Other messages of its bot wait until it is resumed. What somebody types is answered by the chat itself."""
+    e, whole = chat.e, chat.services.acts.work.command
+
+    async def pause():
+        async with e.db.sessions.begin() as writer:
+            (await writer.get(AgentInstanceRow, e.instance.id)).status = "suspended"
+
+    async def paused_meanwhile(**kwargs):
+        await pause()
+        return await whole(**kwargs)
+
+    if step == "press":
+        await pause()
+        await chat.press(await chat.button("changes_open"))
+    else:
+        await chat.written()
+        if step == "confirm":
+            await pause()
+        else:
+            monkeypatch.setattr(chat.services.acts.work, "command", paused_meanwhile)
+        await chat.press(await chat.button("changes_confirm"))
+    assert await chat.changes() == 0
+    assert await chat.texts() == [f"{e.instance.name} is paused. {e.instance.name}'s owner can resume it on the web."]
+
+
+@pytest.mark.asyncio
 async def test_a_result_somebody_already_sent_back_is_not_sent_back_again(chat):
     await chat.written()
     async with chat.e.db.sessions.begin() as writer:

@@ -104,7 +104,7 @@ class TaskChanges(SettingsPrompts):
             if "agents:write" not in held:
                 raise CallbackRefused("denied.permission")
             if synth.status != "active":
-                raise CallbackRefused("unavailable.fix")
+                raise CallbackRefused("agent.paused" if synth.status == "suspended" else "unavailable.fix")
             try:
                 await timed_tasks.require_newest(reader, target["work_id"], changes=True)
             except Refusal as refused:
@@ -166,6 +166,11 @@ class TaskChanges(SettingsPrompts):
             await self._say(writer, link, guard, "task-changes-discard:" + row.id, "prompt.discarded", kind="edit", target_message_id=row.message_id, topic=row.message_thread_id)
 
     async def _say(self, writer, link, guard, source_id, key, *, values=None, keyboard=(), topic=None, inbox_rows=(), kind="text", **part):
+        if key == "agent.paused":
+            # A paused synth's bot sends nothing else, and this is why the person gets no more.
+            name = await writer.scalar(select(AgentInstanceRow.name).where(AgentInstanceRow.id == link.agent_ref))
+            said = [{"kind": "text", "source_ref": {"key": key, "values": {"name": name}}}]
+            return await self.services.outbox.plan_status_notice(link, source_id=source_id, parts=said, inbox_rows=inbox_rows, finish_route=bool(inbox_rows), message_thread_id=topic, session=writer)
         return await self.services.outbox.plan_product_keyboard(
             link,
             source_id=source_id,
