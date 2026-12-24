@@ -30,8 +30,8 @@ SECONDS = 45
 _LASTING = frozenset({"limit_reached", "key_refused", "no_longer_offered"})
 
 
-def _refused(status: int, detail: str, reason: str) -> JSONResponse:
-    return JSONResponse(status_code=status, content={"detail": detail, "reason": reason})
+def _refused(status: int, detail: str, reason: str, **more: int) -> JSONResponse:
+    return JSONResponse(status_code=status, content={"detail": detail, "reason": reason, **more})
 
 
 def _not_written() -> JSONResponse:
@@ -85,12 +85,12 @@ async def write_instructions(body: OwnWords, request: Request, config: AppConfig
         raise HTTPException(403, "Agent management API is disabled")
     settings = config.synth_instructions
     if not settings.enabled:
-        raise HTTPException(404, "Writing instructions is disabled")
+        return _refused(404, "Writing instructions is disabled", "off")
     words = body.text.strip()
     if not words:
         raise HTTPException(400, "Words are required")
     if len(words) > settings.max_chars:
-        raise HTTPException(400, f"The words exceed {settings.max_chars} characters")
+        return _refused(400, f"The words exceed {settings.max_chars} characters", "too-long", longest=settings.max_chars)
     if not config.models:
         return _refused(409, NO_MODEL_DETAIL["message"], "no-model")
     model_name = offered_or_default(config, settings.model_name)

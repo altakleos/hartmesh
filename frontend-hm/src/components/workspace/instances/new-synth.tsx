@@ -83,6 +83,8 @@ export function NewSynth() {
   const [replacement, setReplacement] = useState<Replacement | null>(null);
   const [submitted, setSubmitted] = useState(false);
   const afterClosing = useRef<() => void>(undefined);
+  /** Changed instructions the person agreed to lose. They are not asked again until new ones are written. */
+  const givenUp = useRef<string>(null);
   const opener = useRef<HTMLElement>(null);
   const keepMine = useRef<HTMLButtonElement>(null);
   const goesOn = useRef(false);
@@ -197,12 +199,14 @@ export function NewSynth() {
     pressed: HTMLElement,
     write: () => void,
   ) {
-    if (!replacesOwnWords(synth, own)) return true;
+    if (synth.brief === givenUp.current || !replacesOwnWords(synth, own))
+      return true;
     const replaced = own && beginWithWords(synth, own, locale);
     ask(pressed, { kept: synth, replaced, write });
     return false;
   }
   function beginOwn(own: OwnWords) {
+    givenUp.current = null;
     setSynth((now) => beginWithWords(now, own, locale));
     goOn();
   }
@@ -213,7 +217,10 @@ export function NewSynth() {
     if (next) {
       setSynth(next);
       goOn();
-    } else afterClosing.current = replacement.write;
+    } else {
+      givenUp.current = synth.brief;
+      afterClosing.current = replacement.write;
+    }
     setReplacement(null);
   }
 
@@ -296,7 +303,7 @@ export function NewSynth() {
             <Button
               type="button"
               variant="link"
-              className="h-auto min-h-(--control-target-size) max-w-full justify-start px-0 text-left whitespace-normal underline"
+              className="h-auto min-h-(--control-target-size) max-w-full justify-start px-0 text-left whitespace-normal underline disabled:bg-transparent"
               disabled={writing}
               onClick={(event) => choose(null, event.currentTarget)}
             >

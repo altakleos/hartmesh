@@ -492,11 +492,10 @@ test("other words replace changed instructions only after a yes, and Stop ends t
   await expect(question).toHaveCount(0);
   await expect(button(page, own.goOn)).toBeFocused();
   await button(page, own.goOn).press("Enter");
-  await question.getByRole("button", { name: words.en.replace }).press("Enter");
+  await question.getByRole("button", { name: words.en.replace }).dblclick();
 
   await expect(question).toHaveCount(0);
-  await expect(button(page, own.stop)).toBeFocused();
-  await expect(button(page, own.stop)).toHaveAccessibleDescription(own.writing);
+  await expect(page.getByText(own.writing)).toBeFocused();
   await expect(row(page, "Read old maps")).toBeDisabled();
   await button(page, own.stop).press("Enter");
   await expect(box).toBeFocused();
@@ -506,6 +505,60 @@ test("other words replace changed instructions only after a yes, and Stop ends t
     .getByRole("button", { name: words.en.keepMine })
     .press("Enter");
   await expect(field(page, words.en.instructions)).toHaveValue("Own rules.");
+});
+
+test("pressing twice doesn't stop the writing, and Stop right after does @phone @workspace-smoke", async ({
+  page,
+  hasTouch,
+}) => {
+  await arrange(page, jobs, READY);
+  const own = synthStartEn.own;
+  const asked = await answerOwnWords(page, []);
+  const box = field(page, own.question);
+  const tapAt = (x: number, y: number) =>
+    hasTouch ? page.touchscreen.tap(x, y) : page.mouse.click(x, y);
+  const stop = button(page, own.stop);
+  let requests = 0;
+  const goesOn = async () => {
+    await expect(page.getByText(own.writing)).toBeVisible();
+    expect(asked).toHaveLength(++requests);
+    await stop.click();
+    await expect(stop).toHaveCount(0);
+    await expect(box).toBeEnabled();
+  };
+  await page.goto(NEW);
+  await box.fill("Seeds");
+  await atEverySize(page, async () => {
+    // The whole height of the button, since only a part of it can lie under Stop.
+    for (const part of [0.05, 0.5, 0.95]) {
+      const goOn = button(page, own.goOn);
+      await goOn.scrollIntoViewIfNeeded();
+      const { x, y, width, height } = (await goOn.boundingBox())!;
+      const spot = [x + width / 2, y + height * part] as const;
+      await tapAt(...spot);
+      await expect(stop).toBeVisible();
+      await tapAt(...spot);
+      await goesOn();
+    }
+  });
+  const goOn = button(page, own.goOn);
+  await goOn.focus();
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Enter");
+  await goesOn();
+  await goOn.focus();
+  // Held down: the browser repeats it.
+  await page.keyboard.down("Enter");
+  for (let time = 0; time < 5; time++) await page.keyboard.down("Enter");
+  await page.keyboard.up("Enter");
+  await goesOn();
+  await goOn.dblclick();
+  await goesOn();
+  // By the keyboard Stop is one step away.
+  await goOn.press("Enter");
+  await expect(page.getByText(own.writing)).toBeFocused();
+  await stop.press("Enter");
+  await expect(box).toBeFocused();
 });
 
 for (const [language, copy, own] of [

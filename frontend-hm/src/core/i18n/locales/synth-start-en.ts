@@ -31,11 +31,15 @@ export const synthStartEn = {
     stop: "Stop",
     asTheyAre: "Use my words as they are",
     failed: "Its instructions could not be written. Your words are still here.",
+    unanswered:
+      "No AI model can answer right now. Your words are kept here. Ask an administrator.",
     again: "Try again",
     noModel: (jobs: boolean) =>
       `Nothing can be written for you right now, because no AI model is ready. ${jobs ? "Choose a job below, or write its instructions yourself." : "Write its instructions yourself."}`,
     notAllowed: (jobs: boolean) =>
       `You can't use the AI model for this. ${jobs ? "Choose a job below, or write its instructions yourself." : "Write its instructions yourself."}`,
+    off: (jobs: boolean) =>
+      `Instructions can no longer be written for you here. ${jobs ? "Choose a job below, or write its instructions yourself." : "Write its instructions yourself."}`,
     fromWords:
       "Written from your words. Read them, and change what doesn't fit, now or later.",
     yourWords: "Your own words.",

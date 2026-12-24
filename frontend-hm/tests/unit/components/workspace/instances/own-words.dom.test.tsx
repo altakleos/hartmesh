@@ -247,8 +247,8 @@ test("while it is written nothing can be changed, and Stop ends it for good", as
   expect(box().disabled).toBe(true);
   expect(button(/Read old maps/).disabled).toBe(true);
   expect(button(start.byHand).disabled).toBe(true);
-  expect(document.activeElement).toBe(button(own.stop));
-  expect(described()).toContain(own.writing);
+  // Not Stop: a second Enter must have nothing to press.
+  expect(document.activeElement).toBe(screen.getByText(own.writing));
   expect(live()).not.toContain(own.writing);
   const signal = rs.mocked(synths.writeInstructions).mock.calls[0]![1]!;
   await press(own.stop);
@@ -319,6 +319,35 @@ test("other words ask before they replace changed instructions", async () => {
   expect(asked().at(-1)).toEqual({ text: "I read maps.", asked: false });
   expect(field(start.instructions).value).toBe("Read.\nAsk.");
   expect(field("Name").value).toBe("Map reader");
+});
+
+test("one yes to replacing them lasts until new ones are written", async () => {
+  answers(written);
+  await show();
+  await say(WORDS);
+  type(field(start.instructions), "Sort by colour.");
+  await press(start.change);
+  fails("not-written");
+  answers(
+    { kind: "question", text: "Which seeds do you mean?" },
+    { ...written, instructions: "Read.\nAsk." },
+    written,
+  );
+  await say("I read maps.");
+  await press(start.replace.replace);
+  await waitFor(() => expect(described()).toContain(own.failed));
+  await press(own.again);
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(described()).toContain("Which seeds do you mean?");
+  await say("Those from the barn.");
+  expect(address()).toBe(SECOND);
+  expect(field(start.instructions).value).toBe("Read.\nAsk.");
+
+  type(field(start.instructions), "Sort by colour.");
+  await press(start.change);
+  await say("Something else.");
+  expect(screen.getByRole("dialog")).toBeDefined();
+  expect(asked()).toHaveLength(4);
 });
 
 test("a question back is asked beside the box, and only once in a row", async () => {
@@ -406,7 +435,7 @@ test("a failure leaves the box filled, and one press asks again", async () => {
 
 test.each([
   ["a lost connection", undefined, 0, own.failed],
-  ["an allowance used up", "no-answer", 503, enUS.chatModels.unanswered],
+  ["an allowance used up", "no-answer", 503, own.unanswered],
   ["no model any more", "no-model", 409, enUS.chatModels.noModel],
   ["a right taken away", "not-allowed", 403, own.notAllowed(true)],
   ["synths switched off", undefined, 403, own.failed],
@@ -418,6 +447,42 @@ test.each([
   await say(WORDS);
   expect(described()).toContain(sentence);
   expect(button(own.asTheyAre)).toBeDefined();
+});
+
+test.each([
+  ["switched off", "off", 404, own.off(true)],
+  ["not allowed", "not-allowed", 403, own.notAllowed(true)],
+])(
+  "%s meanwhile, no try is offered that can't help",
+  async (_name, reason, status, sentence) => {
+    fails(reason, status);
+    await show();
+    await say(WORDS);
+    expect(described()).toContain(sentence);
+    expect(document.activeElement).toBe(button(own.asTheyAre));
+    expect(screen.queryByRole("button", { name: own.again })).toBeNull();
+    expect(screen.queryByRole("button", { name: own.goOn })).toBeNull();
+    await press(start.byHand);
+    expect(address()).toBe(SECOND);
+  },
+);
+
+test("a limit that was lowered meanwhile is named, and shorter words go on", async () => {
+  rs.mocked(synths.writeInstructions).mockRejectedValueOnce(
+    api.InstanceApiError.fromResponse(400, {
+      detail: "private diagnostic",
+      reason: "too-long",
+      longest: 20,
+    }),
+  );
+  answers(written);
+  await show();
+  await say(WORDS);
+  expect(document.activeElement).toBe(box());
+  expect(described()).toContain(own.tooLong(20));
+  expect(screen.queryByRole("button", { name: own.again })).toBeNull();
+  await say("Sort seeds.");
+  expect(address()).toBe(SECOND);
 });
 
 test("nothing, or too much, is said at the box", async () => {

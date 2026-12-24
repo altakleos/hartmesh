@@ -294,6 +294,9 @@ def test_words_that_are_missing_too_long_or_not_text_are_refused(here):
     here.config.synth_instructions.max_chars = 10
     assert [here.post(text).status_code for text in (" \n", "p" * 11, 7)] == [400, 400, 422]
     assert here.post("pears", more=1).status_code == 422 and here.asked == []
+    # The operator may have lowered the limit while the page was open.
+    told = here.post("p" * 11).json()
+    assert (told["reason"], told["longest"]) == ("too-long", 10)
 
 
 def test_the_configured_model_answers_and_one_the_person_may_not_use_is_not_asked(here):
@@ -310,7 +313,8 @@ def test_without_a_model_and_switched_off(here):
     answer = here.post()
     assert (answer.status_code, answer.json()["reason"]) == (409, "no-model")
     here.config.synth_instructions.enabled = False
-    assert here.post().status_code == 404
+    answer = here.post()
+    assert (answer.status_code, answer.json()["reason"]) == (404, "off")
 
 
 def test_synths_switched_off_are_not_a_right_that_is_missing(here, monkeypatch):

@@ -36,9 +36,13 @@ export const newOwnWordsMemory = (): OwnWordsMemory => ({
   written: new Map(),
 });
 
-/** Below the box: what is wrong with the words, what came back, or why nothing did. */
+/** Below the box: what is wrong with the words, what came back, or why nothing did. `over`: and no other try can help. */
 interface Said {
-  kind: "wrong" | "failed" | Exclude<OwnWordsAnswer["kind"], "written">;
+  kind:
+    | "wrong"
+    | "failed"
+    | "over"
+    | Exclude<OwnWordsAnswer["kind"], "written">;
   text: string;
 }
 
@@ -78,18 +82,30 @@ export function OwnWordsBox({
   const [said, setSaid] = useState<Said | null>(null);
   const [writing, setWriting] = useState(false);
   const request = useRef<AbortController>(null);
-  const goesTo = useRef<"box" | "stop" | "again" | null>(null);
+  const goesTo = useRef<"box" | "progress" | "button" | null>(null);
   const box = useRef<HTMLTextAreaElement>(null);
+  const progress = useRef<HTMLParagraphElement>(null);
   const stopButton = useRef<HTMLButtonElement>(null);
-  const goOn = useRef<HTMLButtonElement>(null);
+  const firstButton = useRef<HTMLButtonElement>(null);
+  /** Where the button that was pressed last ended, in the window. */
+  const pressedTo = useRef(0);
 
   // What is said is tied to the part that takes the focus, so that a screen reader says it once.
   useLayoutEffect(() => {
     const next = goesTo.current;
     if (!next) return;
     goesTo.current = null;
-    ({ box, stop: stopButton, again: goOn })[next].current?.focus();
+    ({ box, progress, button: firstButton })[next].current?.focus();
   });
+  // Who presses twice must not end what the first press began. The focus goes to the line above Stop,
+  // and Stop begins below the place of the button that was pressed.
+  useLayoutEffect(() => {
+    const line = progress.current;
+    if (!writing || !line || !stopButton.current) return;
+    const under =
+      pressedTo.current - stopButton.current.getBoundingClientRect().top;
+    if (under > 0) line.style.minHeight = `${line.offsetHeight + under + 1}px`;
+  }, [writing]);
   useEffect(
     () => () => {
       if (!request.current) return;
@@ -101,7 +117,8 @@ export function OwnWordsBox({
   );
 
   function say(next: Said) {
-    goesTo.current = next.kind === "failed" ? "again" : "box";
+    goesTo.current =
+      next.kind === "failed" || next.kind === "over" ? "button" : "box";
     setSaid(next);
   }
   function rest() {
@@ -114,18 +131,29 @@ export function OwnWordsBox({
     goesTo.current = "box";
     rest();
   }
-  function why(error: unknown) {
-    if (!(error instanceof InstanceApiError)) return copy.failed;
-    if (error.reason === "not-allowed") return copy.notAllowed(jobs);
-    if (error.reason === "no-model") return t.chatModels.noModel;
-    if (error.reason === "no-answer") return t.chatModels.unanswered;
-    return copy.failed;
+  function why(error: unknown): Said {
+    const { reason, extra } =
+      error instanceof InstanceApiError ? error : new InstanceApiError(0, "");
+    // The operator may have changed any of it since the page was opened.
+    if (reason === "off") return { kind: "over", text: copy.off(jobs) };
+    if (reason === "not-allowed")
+      return { kind: "over", text: copy.notAllowed(jobs) };
+    if (reason === "too-long" && typeof extra.longest === "number")
+      return { kind: "wrong", text: copy.tooLong(extra.longest) };
+    const known = {
+      "no-model": t.chatModels.noModel,
+      "no-answer": copy.unanswered,
+    };
+    return {
+      kind: "failed",
+      text: known[reason as keyof typeof known] ?? copy.failed,
+    };
   }
   async function write(text: string) {
     if (request.current) return;
     const mine = new AbortController();
     request.current = mine;
-    goesTo.current = "stop";
+    goesTo.current = "progress";
     setSaid(null);
     setWriting(true);
     onBusy(true);
@@ -144,10 +172,11 @@ export function OwnWordsBox({
     } catch (error) {
       if (mine.signal.aborted) return;
       rest();
-      say({ kind: "failed", text: why(error) });
+      say(why(error));
     }
   }
   function press(opener: HTMLElement, asTheyAre: boolean) {
+    pressedTo.current = opener.getBoundingClientRect().bottom;
     const text = words.trim();
     if (!text) return say({ kind: "wrong", text: copy.empty });
     // The words themselves may be as long as any instructions; the next page says where they end.
@@ -165,8 +194,17 @@ export function OwnWordsBox({
   }
 
   const wrong = said?.kind === "wrong";
-  const besideBox = said !== null && said.kind !== "failed";
-  const ownWords = said?.kind === "question" || said?.kind === "failed";
+  const over = said?.kind === "over";
+  const failed = over || said?.kind === "failed";
+  const besideBox = said !== null && !failed;
+  const help = (
+    <p
+      id={`${id}-help`}
+      className="text-muted-foreground text-[13px] leading-5"
+    >
+      {copy.help}
+    </p>
+  );
   return (
     <section className="space-y-2">
       <label className="block font-semibold" htmlFor={id}>
@@ -188,27 +226,30 @@ export function OwnWordsBox({
         }}
       />
       {writing ? (
-        <div className="bg-accent flex items-start gap-3 rounded-xl p-3">
-          <LoaderCircle
-            className="text-primary mt-0.5 size-5 shrink-0 animate-spin"
-            aria-hidden
-          />
-          <div className="min-w-0 flex-1 space-y-2">
-            <p id={`${id}-writing`} className="wrap-anywhere">
-              {copy.writing}
-            </p>
-            <Button
-              ref={stopButton}
-              type="button"
-              variant="outline"
-              className="max-md:w-full"
-              aria-describedby={`${id}-writing`}
-              onClick={stop}
-            >
-              {copy.stop}
-            </Button>
+        <>
+          {help}
+          <div className="bg-accent flex items-start gap-3 rounded-xl p-3">
+            <LoaderCircle
+              className="text-primary mt-0.5 size-5 shrink-0 animate-spin"
+              aria-hidden
+            />
+            <div className="min-w-0 flex-1 space-y-2">
+              <p ref={progress} tabIndex={-1} className="wrap-anywhere">
+                {copy.writing}
+              </p>
+              <Button
+                ref={stopButton}
+                type="button"
+                variant="outline"
+                className="max-md:w-full"
+                // The second click of a double click, for example on the answer to a question before this.
+                onClick={(event) => event.detail < 2 && stop()}
+              >
+                {copy.stop}
+              </Button>
+            </div>
           </div>
-        </div>
+        </>
       ) : (
         <>
           {said?.kind === "question" ? (
@@ -222,12 +263,7 @@ export function OwnWordsBox({
               </p>
             </div>
           ) : (
-            <p
-              id={`${id}-help`}
-              className="text-muted-foreground text-[13px] leading-5"
-            >
-              {copy.help}
-            </p>
+            help
           )}
           {said && said.kind !== "question" && (
             <p
@@ -239,20 +275,22 @@ export function OwnWordsBox({
             </p>
           )}
           <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,7rem),1fr))] gap-2 md:flex md:flex-wrap [&>button]:h-auto [&>button]:min-h-(--control-target-size) [&>button]:whitespace-normal">
-            <Button
-              ref={goOn}
-              type="button"
-              aria-describedby={
-                said?.kind === "failed" ? `${id}-said` : undefined
-              }
-              onClick={(event) => press(event.currentTarget, false)}
-            >
-              {said?.kind === "failed" ? copy.again : copy.goOn}
-            </Button>
-            {ownWords && (
+            {!over && (
               <Button
+                ref={firstButton}
+                type="button"
+                aria-describedby={failed ? `${id}-said` : undefined}
+                onClick={(event) => press(event.currentTarget, false)}
+              >
+                {failed ? copy.again : copy.goOn}
+              </Button>
+            )}
+            {(failed || said?.kind === "question") && (
+              <Button
+                ref={over ? firstButton : undefined}
                 type="button"
                 variant="outline"
+                aria-describedby={over ? `${id}-said` : undefined}
                 onClick={(event) => press(event.currentTarget, true)}
               >
                 {copy.asTheyAre}
