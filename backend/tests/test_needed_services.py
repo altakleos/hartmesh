@@ -185,16 +185,17 @@ def test_an_account_that_works_stays_in_use_while_the_setup_is_faulty(place):
     p.change(ConnectionClientRow, refused_at=NOW)
     assert p.says(MEMBER) == "in-use"
     p.change(ServiceConnectionRow, state="needs-reconnect", state_reason="renewal-refused")
-    assert p.says(MEMBER) == "ask-administrator"
+    # The service is switched on, and was set up once: it is the setup that has to be seen to.
+    assert p.says(MEMBER) == ("unavailable", "setup-needed")
     p.change(ServiceConnectionRow, owner_user_id=ADMINISTRATOR)
-    assert p.says(ADMINISTRATOR) == "set-up"
+    assert p.says(ADMINISTRATOR) == ("set-up", "setup-needed")
 
 
 @BOTH_DATABASES
 def test_signing_in_again_is_offered_only_where_it_helps(place):
     p = place()
     p.connect(MEMBER, choice="with", client_origin="provider", state="needs-reconnect", state_reason="renewal-refused")
-    assert p.says(MEMBER) == "needs-reconnect"
+    assert p.says(MEMBER) == ("needs-reconnect", "service-moved")
     p.here.says("stopped")
     assert p.says(MEMBER) == ("unavailable", "sign-in-stopped")
 
@@ -206,7 +207,7 @@ def test_an_account_nobody_can_read_sends_only_a_member_to_an_administrator(plac
         p.connect(person, choice="with")
     p.change(ServiceConnectionRow, access_token_enc="not readable")
     assert p.says(MEMBER) == ("unavailable", "secret-unreadable")
-    assert p.says(ADMINISTRATOR) == "needs-reconnect"
+    assert p.says(ADMINISTRATOR) == ("needs-reconnect", "secret-unreadable")
 
 
 @BOTH_DATABASES
@@ -277,7 +278,7 @@ def test_both_places_on_the_synths_page_tell_the_same(place, sharing, monkeypatc
         with p.sessions() as db:
             [listed] = _list(db, p.service, MEMBER, SimpleNamespace(id=SYNTH, sharing=sharing))
         [row] = p.rows(MEMBER, sharing=sharing)
-        assert row["state"] == known.get(listed["state"], "unavailable") and (row["reason"] or listed["state"]) == listed["state"]
+        assert row["state"] == known.get(listed["state"], "unavailable") and (row["state"] != "unavailable" or row["reason"] == listed["state"])
         for field in ("service_id", "name", "account_label", "choice", "choices", "limited", "limit_note", "picture", "glyph"):
             assert row[field] == listed[field], field
 
@@ -308,8 +309,8 @@ async def test_closed_the_address_is_as_unknown_as_any_other(world, monkeypatch)
 async def test_a_synth_the_reader_may_not_use_answers_as_one_that_is_not_there(world, monkeypatch, opened):
     agent = await world.synth("private")
     async with browser(world, monkeypatch, world.peer, installation(world)) as http:
-        answers = [await http.get(path(ident, "sample-mail")) for ident in (agent.id, "0" * 32)]
-    assert [answer.status_code for answer in answers] == [404, 404] and answers[0].json() == answers[1].json()
+        answers = [await http.get(path(ident, "sample-mail")) for ident in (agent.id, "0" * 32, "no%00such")]
+    assert [answer.status_code for answer in answers] == [404] * 3 and answers[0].json() == answers[1].json() == answers[2].json()
     assert answers[0].json()["reason"] == "unavailable"
 
 

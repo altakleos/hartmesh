@@ -11,17 +11,19 @@ from deerflow.utils.file_io import run_file_io
 
 
 def _state(service, snap, entry, row, grant, administrator, connections_on):
-    """The code, and for ``unavailable`` why. The first that fits counts."""
+    """The code, and why: always for ``unavailable``, and where an account is there that needs signing in again. The first that fits counts."""
 
-    def signing_in(state):
+    def signing_in(state, reason=None):
         """``state``, where a sign-in begun now can come about."""
         if service.reason:
             return "unavailable", "not-available"
         if service._setup_state(entry, snap) in _BLOCKED_SETUP:
-            return "set-up" if administrator else "ask-administrator", None
+            if administrator:
+                return "set-up", "setup-needed" if row else None
+            return ("unavailable", "setup-needed") if row else ("ask-administrator", None)
         if service._sign_in_state(entry, snap) not in (None, "open"):
             return "unavailable", "sign-in-stopped"
-        return state, None
+        return state, reason
 
     if not connections_on:
         return "unavailable", "connections-off"
@@ -41,7 +43,7 @@ def _state(service, snap, entry, row, grant, administrator, connections_on):
         return "unavailable", state
     if reason == "secret-unreadable" and not administrator:
         return "unavailable", reason
-    return signing_in("needs-reconnect")
+    return signing_in("needs-reconnect", reason)
 
 
 def _rows(db, service, actor_id, synth, service_ids, administrator, connections_on):
