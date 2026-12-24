@@ -318,6 +318,8 @@ async def test_work_migration_rebuild_and_used_downgrade_guard(work):
         from deerflow.persistence.user.model import UserRow
 
         UserRow.__table__.create(connection, checkfirst=True)
+        # A downgrade writes to it first, so that on SQLite nobody else can write until it is done.
+        connection.exec_driver_sql("CREATE TABLE alembic_version (version_num VARCHAR(64))")
 
         def columns():
             inspector = inspect(connection)
@@ -330,7 +332,9 @@ async def test_work_migration_rebuild_and_used_downgrade_guard(work):
         before = columns()
         before_indexes = indexes()
         operation_indexes = importlib.import_module("deerflow.persistence.migrations.versions.0053_work_operation_indexes")
+        who_reads_it = importlib.import_module("deerflow.persistence.migrations.versions.0088_tasks_of_synths")
         with Operations.context(MigrationContext.configure(connection)):
+            who_reads_it.downgrade()
             operation_indexes.downgrade()
             importlib.import_module("deerflow.persistence.migrations.versions.0041_storage_host_replacements").downgrade()
             importlib.import_module("deerflow.persistence.migrations.versions.0040_work_execution").downgrade()
@@ -345,6 +349,7 @@ async def test_work_migration_rebuild_and_used_downgrade_guard(work):
             importlib.import_module("deerflow.persistence.migrations.versions.0040_work_execution").upgrade()
             importlib.import_module("deerflow.persistence.migrations.versions.0041_storage_host_replacements").upgrade()
             operation_indexes.upgrade()
+            who_reads_it.upgrade()
         assert columns() == before
         assert indexes() == before_indexes
 

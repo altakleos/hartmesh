@@ -78,14 +78,15 @@ class Surface:
             await join(self.sf, thread, other)
         return thread["thread_id"]
 
-    async def assignment(self):
+    async def assignment(self, *, by=ALICE, open_to_everyone=True):
         work = operation()
         async with self.sf() as session, session.begin():
             session.add(
                 AgentWorkRow(
                     id=work,
                     instance_id=self.agent.id,
-                    creator_id="alice",
+                    creator_id=by.subject_id,
+                    open_to_everyone=open_to_everyone,
                     objective="Review",
                     success_criteria="Reviewed",
                     priority="normal",

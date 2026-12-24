@@ -11,7 +11,7 @@ from datetime import UTC, datetime
 
 from sqlalchemy import and_, func, or_, select
 
-from deerflow.agent_instances import timed_tasks
+from deerflow.agent_instances import task_access, timed_tasks
 from deerflow.agent_instances.contract import AgentDenied
 from deerflow.agent_instances.work import UNRESOLVED, AgentWork, _date
 from deerflow.agent_instances.work_states import _before, _sign
@@ -227,6 +227,7 @@ def _row(task, details, synth, newest, started, came, pieces, reader: str) -> di
         "new_result": synth.owner_id == reader and ended is not None and is_result(ended, came[1], pieces) and unopened(details, ended, came[1], pieces),
         "work_id": started[1].work_id if started is not None else None,
         "acts": _acts(task, synth, state) if synth.owner_id == reader else [],
+        **task_access.standing_of_task(details, synth).seen_by(reader),
     }
 
 
@@ -246,11 +247,11 @@ async def _rows(session, reader: str, *where) -> list[dict]:
 
 async def of_person(session, user_id: str) -> list[dict]:
     """The tasks of the synths a person owns."""
-    return await _rows(session, user_id, ScheduledTaskRow.user_id == user_id)
+    return await _rows(session, user_id, ScheduledTaskRow.user_id == user_id, task_access.holds_task(user_id))
 
 
 class TimedTaskViews:
-    """For everybody who may see the synth. To others the task does not exist."""
+    """For whoever reads the task. To others it does not exist."""
 
     def __init__(self, work: AgentWork) -> None:
         self.work, self._sf = work, work._sf
@@ -258,11 +259,11 @@ class TimedTaskViews:
     async def of_synth(self, *, actor, instance_id: str) -> list[dict]:
         async with self._sf() as session:
             await self.work._parent(session, actor, instance_id)
-            return await _rows(session, actor.subject_id, ScheduledTaskDetailsRow.instance_id == instance_id)
+            return await _rows(session, actor.subject_id, ScheduledTaskDetailsRow.instance_id == instance_id, task_access.reads_task(actor.subject_id))
 
     async def _visible(self, session, actor, task_id: str):
         instance_id = await session.scalar(select(ScheduledTaskDetailsRow.instance_id).where(ScheduledTaskDetailsRow.task_id == task_id))
-        if instance_id is None:
+        if instance_id is None or not await task_access.may_read_task(session, task_id, actor.subject_id):
             raise AgentDenied("Task is unavailable")
         return await self.work._parent(session, actor, instance_id)
 

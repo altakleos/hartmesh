@@ -193,7 +193,7 @@ class TimedPieces:
                 task, _time, piece, details = await self._allowed(session, claim, owner_id)
                 if task.schedule_type != "once" or piece.work_id is not None or held is None or held.reason not in timed_tasks.GOES_ON:
                     return None
-                row = await self.work._row(session, details.instance_id, held.by)
+                row = await self.work._row(session, details.instance_id, held.by, reader=None)
                 request = ActivateWork(operation_id=_start_id(claim.occurrence_id, 0), expected_revision=row.revision, expected_assignment_revision=row.assignment_revision)
                 return TimedStart(details.instance_id, held.by, request)
 
@@ -252,7 +252,7 @@ class TimedPieces:
                     attempt = None
                 if attempt is not None:
                     return TimedStart(details.instance_id, piece.work_id, ActivateWork.model_validate(attempt.request), attempt.run_id, attempt.thread_id)
-                row = await self.work._row(session, details.instance_id, piece.work_id)
+                row = await self.work._row(session, details.instance_id, piece.work_id, reader=None)
                 request = ActivateWork(operation_id=piece.activation_id, expected_revision=row.revision, expected_assignment_revision=row.assignment_revision)
                 return TimedStart(details.instance_id, piece.work_id, request)
 

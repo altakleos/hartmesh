@@ -8,7 +8,7 @@ from uuid import uuid4
 
 from sqlalchemy import select
 
-from deerflow.agent_instances import agent_access, timed_tasks
+from deerflow.agent_instances import agent_access, task_access, timed_tasks
 from deerflow.agent_instances.contract import AgentConflict, AgentDenied
 from deerflow.agent_instances.human_input_contract import CreateRequest, RequestCommand, Respond
 from deerflow.agent_instances.work import UNRESOLVED, _date
@@ -46,7 +46,7 @@ class HumanInput:
         return work.status == "blocked" and (work.blocker or {}).get("id") == row.basis_id and (work.blocker or {}).get("revision") == row.basis_revision
 
     async def _project(self, session, actor, parent, work, row, *, can_write=True):
-        """A question goes to whoever owns the synth when it is read; everyone with access reads it."""
+        """A question goes to whoever owns the synth when it is read; everyone who reads the task reads it."""
         read = await session.get(HumanInputReadRow, (row.id, actor.subject_id))
         recovers = can_write and await agent_access.owner(session, parent.id, actor.subject_id)
         gone = await timed_tasks.gone_on(session, [work.id]) if recovers and row.state != "closed" else ()
@@ -99,8 +99,13 @@ class HumanInput:
         candidate = await session.get(HumanInputRequestRow, request_id)
         if candidate is None:
             raise AgentDenied("Request is unavailable")
-        parent, _ = await self.work._parent(session, actor, candidate.instance_id, owner=owner, lock=lock)
-        work = await self.work._row(session, parent.id, candidate.work_id, lock=lock)
+        parent, _ = await self.work._parent(session, actor, candidate.instance_id, lock=lock)
+        if not await task_access.may_read(session, candidate.work_id, actor.subject_id):
+            raise AgentDenied("Request is unavailable")
+        if owner:
+            # Only now: being told that it is the owner's would say that there is such a question.
+            await self.work._parent(session, actor, candidate.instance_id, owner=True)
+        work = await self.work._row(session, parent.id, candidate.work_id, reader=actor, lock=lock)
         # The parent lock serializes all writes, including legacy Work commands.
         row = (await session.execute(select(HumanInputRequestRow).where(HumanInputRequestRow.id == request_id).execution_options(populate_existing=True))).scalar_one()
         return parent, work, row
@@ -112,12 +117,12 @@ class HumanInput:
 
     @staticmethod
     def visible(actor):
-        """The questions of every synth the person has access to, newest first."""
+        """The questions of every task the person reads, newest first."""
         return (
             select(HumanInputRequestRow, AgentInstanceRow, AgentWorkRow)
             .join(AgentInstanceRow, AgentInstanceRow.id == HumanInputRequestRow.instance_id)
             .join(AgentWorkRow, AgentWorkRow.id == HumanInputRequestRow.work_id)
-            .where(agent_access.has_access(actor.subject_id), AgentInstanceRow.status.not_in(("provisioning", "deleted")))
+            .where(task_access.reads(actor.subject_id), AgentInstanceRow.status.not_in(("provisioning", "deleted")))
             .order_by(HumanInputRequestRow.updated_at.desc(), HumanInputRequestRow.id.desc())
         )
 
@@ -171,7 +176,7 @@ class HumanInput:
                         .join(AgentWorkRow, AgentWorkRow.id == HumanInputRequestRow.work_id)
                         .where(
                             HumanInputRequestRow.instance_id == instance_id,
-                            agent_access.has_access(actor.subject_id),
+                            task_access.reads(actor.subject_id),
                             AgentInstanceRow.status.not_in(("provisioning", "deleted")),
                             *scan.where(HumanInputRequestRow),
                         )
@@ -270,7 +275,7 @@ class HumanInput:
                 await self.agents._reserve_writer(session)
                 await self.work._lock_sources(session, request.sources)
                 parent, _ = await self.work._parent(session, actor, instance_id, owner=True, lock=True)
-                work = await self.work._row(session, instance_id, work_id, lock=True)
+                work = await self.work._row(session, instance_id, work_id, reader=actor, lock=True)
                 receipt = await self._receipt(session, actor, instance_id, request, work_id=work_id)
                 if receipt is not None:
                     return receipt

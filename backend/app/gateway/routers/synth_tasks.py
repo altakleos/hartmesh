@@ -21,8 +21,9 @@ from app.gateway.stored_sources import with_sources
 from app.gateway.work_execution import make_and_start
 from deerflow.agent_instances import timed_tasks
 from deerflow.agent_instances.attention import Attention
+from deerflow.agent_instances.task_switch import TaskSwitch
 from deerflow.agent_instances.timed_acts import Schedules, TimedTasks
-from deerflow.agent_instances.timed_task_contract import ChangeTask, MakeAndStart, MakeTask, OpenedTask, TaskAct
+from deerflow.agent_instances.timed_task_contract import ChangeTask, MakeAndStart, MakeTask, OpenedTask, TaskAct, TurnSwitch
 from deerflow.agent_instances.timed_task_views import TimedTaskViews, of_person
 from deerflow.agent_instances.work import AgentWork
 from deerflow.agent_instances.work_states import InvalidPosition
@@ -138,6 +139,22 @@ async def list_tasks_of_a_synth(instance_id: str, request: Request, state: Liter
 async def make_and_start_work(instance_id: str, body: MakeAndStart, request: Request):
     """Make an assignment and start it at once. ``refused`` says why it was made and not started."""
     return await make_and_start(request, instance_id=instance_id, body=body)
+
+
+@lists.put("/api/agent-instances/{instance_id}/work/{work_id}/open-to-everyone")
+@require_permission("agents", "write")
+@require_permission("agents", "read")
+async def open_work_to_everyone(instance_id: str, work_id: str, body: TurnSwitch, request: Request):
+    """Whoever has it in hand opens it to everybody who can use the synth, or closes it."""
+    return await TaskSwitch(AgentWork(await _service(request))).of_work(actor=await _actor(request), instance_id=instance_id, work_id=work_id, opened=body.open)
+
+
+@router.put("/{task_id}/open-to-everyone")
+@require_permission("agents", "write")
+@require_permission("agents", "read")
+async def open_synth_task_to_everyone(task_id: str, body: TurnSwitch, request: Request):
+    """As for one assignment. What the task made at its times goes with it."""
+    return await TaskSwitch(AgentWork(await _service(request))).of_task(actor=await _actor(request), task_id=task_id, opened=body.open)
 
 
 @lists.get("/api/attention")

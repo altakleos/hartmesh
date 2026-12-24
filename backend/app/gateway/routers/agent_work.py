@@ -19,9 +19,9 @@ router = APIRouter(prefix="/api/agent-instances", tags=["agent-work"], route_cla
 
 
 async def _work_capacity(agents, actor):
-    from sqlalchemy import or_, select
+    from sqlalchemy import case, or_, select
 
-    from deerflow.agent_instances import agent_access
+    from deerflow.agent_instances import agent_access, task_access
     from deerflow.persistence.agent_instances.model import AgentInstanceRow
     from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkRow
 
@@ -41,7 +41,16 @@ async def _work_capacity(agents, actor):
     async with agents._sf() as session:
         rows = (
             await session.execute(
-                select(AgentWorkRow.id, AgentWorkRow.instance_id, AgentInstanceRow.name, AgentWorkRow.objective, AgentWorkAttemptRow.id, AgentWorkAttemptRow.requester_id, AgentWorkAttemptRow.created_at)
+                select(
+                    AgentWorkRow.id,
+                    AgentWorkRow.instance_id,
+                    AgentInstanceRow.name,
+                    AgentWorkRow.objective,
+                    AgentWorkAttemptRow.id,
+                    AgentWorkAttemptRow.requester_id,
+                    AgentWorkAttemptRow.created_at,
+                    case((task_access.reads(actor.subject_id), True), else_=False),
+                )
                 .join(AgentInstanceRow, AgentInstanceRow.id == AgentWorkRow.instance_id)
                 .outerjoin(AgentWorkAttemptRow, AgentWorkAttemptRow.work_id == AgentWorkRow.id)
                 .where(
@@ -59,9 +68,9 @@ async def _work_capacity(agents, actor):
         # Task facts are authoritative, even when missing or falsey. A bound
         # launch reservation may fill facts only from its exact attempt.
         reservation = item.get("run_id") is None and item.get("attempt_id") is not None
-        capacity["running"].append(
-            {"instance_id": row[1], "instance_name": row[2], "work_id": row[0], "objective": row[3], "started_at": row[6] if reservation else item.get("started_at"), "requester_id": row[5] if reservation else item.get("requester_id")}
-        )
+        facts = {"work_id": row[0], "objective": row[3], "started_at": row[6] if reservation else item.get("started_at"), "requester_id": row[5] if reservation else item.get("requester_id")}
+        # Of a task the reader does not read only the synth at work is named.
+        capacity["running"].append({"instance_id": row[1], "instance_name": row[2], **(facts if row[7] else dict.fromkeys(facts))})
     return capacity
 
 

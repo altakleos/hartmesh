@@ -15,6 +15,7 @@ from itertools import islice
 from sqlalchemy import and_, false, func, or_, select, true
 from sqlalchemy.orm import aliased
 
+from deerflow.agent_instances import task_access
 from deerflow.agent_instances.contract import AgentDenied
 from deerflow.agent_instances.human_input import HumanInput
 from deerflow.agent_instances.timed_task_views import _came_last, _pieces, _time, _utc, is_result, unopened
@@ -102,7 +103,7 @@ def _entry(task, synth, time, beside, pieces) -> _Entry | None:
 def _owned(user_id: str, *columns):
     task, details, synth = ScheduledTaskRow, ScheduledTaskDetailsRow, AgentInstanceRow
     query = select(task, details, synth, *columns).join(details, details.task_id == task.id).join(synth, synth.id == details.instance_id)
-    return query.where(task.context_mode == SYNTH_CONTEXT_MODE, task.user_id == user_id, synth.owner_id == user_id, synth.status.not_in(("provisioning", "deleted")))
+    return query.where(task.context_mode == SYNTH_CONTEXT_MODE, task.user_id == user_id, task_access.holds_task(user_id), synth.status.not_in(("provisioning", "deleted")))
 
 
 async def _waiting_times(session, user_id: str, *where) -> list[_Entry]:
@@ -206,7 +207,7 @@ class Attention:
             instance_id = await session.scalar(select(details.instance_id).where(details.task_id == task_id))
             if instance_id is None:
                 raise AgentDenied("Task is unavailable")
-            await self.work._parent(session, actor, instance_id, owner=True, lock=True)
+            await self.work.parent_of_task(session, actor, instance_id, task_id)
             row = await session.get(details, task_id, with_for_update=True, populate_existing=True)
             waiting = [entry.value["key"] for entry in await _waiting_times(session, actor.subject_id, ScheduledTaskRow.id == task_id)]
             if key in waiting:

@@ -52,11 +52,12 @@ async def _new_process(company):
 
 
 async def test_who_may_read_a_task(company, read):
-    await company.give(details={"done_when": "One page", "sources": [source(company.instance.home_id, "library/prices.txt")]})
+    await company.give(details={"done_when": "One page", "open_to_everyone": True, "sources": [source(company.instance.home_id, "library/prices.txt")]})
     mine, seen = await read(f"{TASKS}/weekly"), await read(f"{TASKS}/weekly", by=BOB)
     assert (mine["objective"], mine["success_criteria"], mine["sources"][0]["path"], mine["given_by"]) == ("Write the weekly report", "One page", "library/prices.txt", "alice")
     assert (mine["synth"]["id"], mine["shared"], mine["status"], mine["state"], mine["piece"], mine["last"]) == (company.instance.id, True, "enabled", None, None, None)
-    assert mine["acts"] == ["change", "withdraw", "pause", "run"] and seen == {**mine, "acts": []}
+    assert mine["acts"] == ["change", "withdraw", "pause", "run"] and seen == {**mine, "acts": [], "mine": None}
+    assert (mine["open_to_everyone"], mine["giver_id"], mine["mine"]) == (True, "alice", "giver")
     assert [row["id"] for row in (await read(of(company), by=BOB))["tasks"]] == ["weekly"]
 
     unknown = await read(f"{TASKS}/{UNKNOWN}", status=404)
@@ -65,6 +66,16 @@ async def test_who_may_read_a_task(company, read):
         for person in (STRANGER, BOB):
             assert await read(path, by=person, status=404) == unknown
     assert await read("/api/tasks/scheduled", by=BOB) == {"tasks": []}
+
+
+async def test_to_a_colleague_a_closed_task_is_one_that_does_not_exist(company, read):
+    await company.give(details={"open_to_everyone": False})
+    assert (await read(f"{TASKS}/weekly"))["open_to_everyone"] is False
+    assert [row["id"] for row in (await read(of(company)))["tasks"]] == ["weekly"]
+    unknown = await read(f"{TASKS}/{UNKNOWN}", status=404)
+    for path in (f"{TASKS}/weekly", f"{TASKS}/weekly/earlier"):
+        assert await read(path, by=BOB, status=404) == unknown
+    assert (await read(of(company), by=BOB))["tasks"] == []
 
 
 # ── How a task stands ─────────────────────────────────────────────────────

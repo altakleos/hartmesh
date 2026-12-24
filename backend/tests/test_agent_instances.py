@@ -32,11 +32,12 @@ async def make_instances(tmp_path, request, monkeypatch):
     monkeypatch.setattr(agents_api_config, "_agents_api_config", agents_api_config.get_agents_api_config().model_copy(update={"synths_per_user": 10}))
     async for files, sf, catalog in make_storage_fixture(tmp_path, request):
         async with sf.kw["bind"].begin() as connection:
-            # A full Home names its owner.
-            from deerflow.persistence.user.access import HeldConnectionGrantRow
+            # A full Home names its owner, and who reads an assignment depends on whose account is on.
+            from deerflow.persistence.user.access import DisabledIdentityRow, HeldConnectionGrantRow
             from deerflow.persistence.user.model import UserRow
 
             models = (
+                DisabledIdentityRow,
                 HeldConnectionGrantRow,
                 AgentDefinitionRevisionRow,
                 AgentInstanceRow,

@@ -8,8 +8,10 @@ holds no row and there is no level. `agent_access.py` alone reads those rows:
 `has_access` and `file_rights` for SQL, `everyone`. Unknown synths and synths the
 person has no access to answer alike. `AgentConversations` (`clause`, `allowed`,
 `locked_permission`) decides who reads a conversation: a person with access who is
-in it (`agent_conversation_participants`, not left), or anyone with access when its
-kind is `assignment`. Callers keep their own refusals, locks and transactions.
+in it (`agent_conversation_participants`, not left), or whoever reads the assignment
+when its kind is `assignment`. `task_access.py` alone decides who reads a task; ask
+it, never only `agent_access`, and list new readers in `tests/support/task_ways.txt`
+(`test_nobody_reads_anothers_task.py` asks every route). Callers keep their own refusals, locks and transactions.
 A Home is in company custody and holds one grant, the resident's (19). `area` is
 the host acting on it for one person with the rights their access gives
 (`home_rights`); what is stored keeps the person, and a lifecycle fence stays
@@ -450,8 +452,8 @@ Mutations reserve the SQLite writer or lock sorted source resources → instance
 → Work. Capture persisted decision sources before locking and compare them again
 under the parent/Work locks. Idempotency binds instance/actor-kind/actor/Work/exact
 request and rechecks current authority before returning a redacted receipt.
-Sources are bounded Space locators, given only under `library/`, an assignment's
-folder or `shared/` in the linked company Space, readable by everyone with access (`source-not-shared`); what an
+Sources are bounded Space locators, given only under `library/`, the folder of an
+assignment the giver reads or `shared/` in the linked company Space (`source-not-shared`); what an
 assignment holds already is not tested again and stops nothing.
 Every current/history/retry projection rechecks source READ. No file-version claim. Plain-text human input is an explicit
 shared disclosure, never a canonical decision by implication.

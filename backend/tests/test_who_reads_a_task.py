@@ -42,10 +42,10 @@ def test_whoever_uses_a_step_is_listed_too():
     assert {helper: more for helper, more in unlisted.items() if more} == {}
 
 
-@pytest.mark.xfail(strict=True, reason="the rule is not built yet")
 def test_whoever_reads_for_a_person_asks_the_rule():
-    listed = set(GROUPS["asks"])
+    listed, due = set(GROUPS["asks"]), set(GROUPS["due"])
     assert listed - asking(functions(), listed) == set()
+    assert asking(functions(), due) == set(), "it asks now: list it under [asks]"
 
 
 NEW = {

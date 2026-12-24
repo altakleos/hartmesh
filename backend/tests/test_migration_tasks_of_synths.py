@@ -1,9 +1,10 @@
-"""The three tables for a synth's tasks, added to an installation that has scheduled tasks and assignments.
+"""The three tables for a synth's tasks, and who may read an assignment, added to an installation that has scheduled tasks and assignments.
 
 The revision and the one before it are read from the migration file, so its
 number and ``down_revision`` are changed there alone.
 """
 
+from datetime import UTC, datetime
 from importlib import import_module
 
 import pytest
@@ -98,14 +99,77 @@ def _layout(database):
     return database.run(read)
 
 
-def test_the_upgrade_adds_three_empty_tables_and_changes_no_row(before):
+def _work(database, *columns):
+    """``{id: the columns}`` of the assignments."""
+
+    def read(connection):
+        table = sa.Table("agent_work", sa.MetaData(), autoload_with=connection)
+        return {row[0]: tuple(row[1:]) for row in connection.execute(sa.select(table.c.id, *(table.c[name] for name in columns)))}
+
+    return database.run(read)
+
+
+def _assign(database, work_id, creator="ana", *, synth="maya", after=None):
+    """An assignment as the release before wrote it; ``after`` is the one it follows."""
+    _add(
+        database,
+        "agent_work",
+        id=work_id,
+        instance_id=synth,
+        creator_id=creator,
+        objective="Go on",
+        success_criteria="A list",
+        priority="normal",
+        definition_revision="brief",
+        assignment_revision=1,
+        revision=1,
+        status="open",
+        sources=[],
+        review_required=False,
+        review_state="none",
+    )
+    if after is not None:
+        request = {"source_work_id": after, "attempt_id": "a"}
+        _add(database, "agent_work_events", id="e-" + work_id, instance_id=synth, work_id=work_id, actor_id="agent:" + synth, actor_kind="nonhuman", operation_id="o-" + work_id, action="derived", request=request, result={})
+
+
+def test_the_upgrade_adds_three_empty_tables_and_columns_and_changes_nothing_else(before):
     earlier = before.contents()
     before.upgrade(REVISION)
     later = before.contents()
     assert [later.pop(table) for table in TABLES] == [[], [], []]
     assert later.pop("alembic_version") != earlier.pop("alembic_version")
+    (was,), (now,) = earlier.pop("agent_work"), later.pop("agent_work")
+    assert now.startswith(was.removesuffix(")"))
     assert later == earlier
-    assert len(later["scheduled_tasks"]) == 3 and len(later["agent_work"]) == 1
+    assert len(later["scheduled_tasks"]) == 3
+
+
+def test_everybody_can_still_read_what_they_could_read(before):
+    synth = dict(name="Juno", owner_id="ana", creator_id="ana", definition_revision="brief", status="provisioning", owner_set_how="created", creation_request={"name": "Juno"})
+    _add(before, "agent_instances", **synth, id="juno", principal_id="agent:juno", sharing="private", creation_id="juno")
+    _assign(before, "of-bo", "bo")
+    _assign(before, "of-juno", synth="juno")
+    before.upgrade(REVISION)
+    assert _work(before, "open_to_everyone") == {"work": (True,), "of-bo": (True,), "of-juno": (None,)}
+
+
+def test_what_a_synth_made_itself_goes_back_to_whoever_gave_the_first(before):
+    _assign(before, "first", "bo")
+    _assign(before, "second", "agent:maya", after="first")
+    _assign(before, "third", "agent:maya", after="second")
+    _assign(before, "lost", "agent:maya", after="gone")
+    _assign(before, "round", "agent:maya", after="round")
+    before.upgrade(REVISION)
+    assert _work(before, "giver_id") == {"work": (None,), "first": (None,), "second": ("bo",), "third": ("bo",), "lost": (None,), "round": (None,)}
+
+
+def test_nothing_that_ended_before_is_new(before):
+    earliest = datetime.now(UTC)
+    before.upgrade(REVISION)
+    ((since, key, by),) = _work(before, "news_from", "opened_key", "opened_by").values()
+    assert earliest <= (since if since.tzinfo else since.replace(tzinfo=UTC)) <= datetime.now(UTC)
+    assert (key, by) == (None, None)
 
 
 def test_an_upgraded_database_has_the_shape_of_a_new_one_and_a_second_run_changes_nothing(before):
@@ -153,3 +217,28 @@ def test_going_back_is_refused_when_something_would_be_lost(before, rows):
         before.downgrade(PREVIOUS)
     assert before.version() == [(REVISION,)]
     assert before.contents() == contents
+
+
+def _set(database, work_id, value):
+    database.run(lambda connection: connection.execute(sa.text("UPDATE agent_work SET open_to_everyone = :value WHERE id = :id").bindparams(sa.bindparam("value", value, sa.Boolean), id=work_id)))
+
+
+@pytest.mark.parametrize("value", [False, None])
+def test_going_back_is_refused_while_the_release_before_would_show_what_is_closed(before, value):
+    before.upgrade(REVISION)
+    _set(before, "work", value)
+    contents = before.contents()
+    with pytest.raises(RuntimeError, match="open only to the person who gave it"):
+        before.downgrade(PREVIOUS)
+    assert (before.version(), before.contents()) == ([(REVISION,)], contents)
+    _set(before, "work", True)
+    before.downgrade(PREVIOUS)
+    assert before.version() == [(PREVIOUS,)]
+
+
+def test_a_private_synths_assignments_do_not_keep_anybody_from_going_back(before):
+    before.upgrade(REVISION)
+    before.run(lambda connection: connection.execute(sa.text("UPDATE agent_instances SET sharing = 'private'")))
+    _set(before, "work", None)
+    before.downgrade(PREVIOUS)
+    assert before.version() == [(PREVIOUS,)]

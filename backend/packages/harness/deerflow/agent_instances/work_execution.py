@@ -11,7 +11,7 @@ from uuid import uuid4
 
 from sqlalchemy import func, select
 
-from deerflow.agent_instances import agent_access, timed_tasks
+from deerflow.agent_instances import agent_access, task_access, timed_tasks
 from deerflow.agent_instances.contract import AgentConflict, AgentDenied, WorkRefused
 from deerflow.agent_instances.human_input import HumanInput
 from deerflow.agent_instances.work import UNRESOLVED, AgentWork, _date
@@ -103,7 +103,7 @@ class WorkExecution:
     async def _locked(self, session, execution, work_id, *, extra_sources=()):
         """Resource → thread → instance → Work; repeat the source snapshot under locks."""
         await self.agents._reserve_writer(session)
-        initial = await self.work._row(session, execution.instance.id, work_id)
+        initial = await self.work._row(session, execution.instance.id, work_id, reader=execution.requester)
         sources = await self._sources(session, initial)
         # Home belongs to the same ordered resource lock domain as source Spaces.
         # Include it without manufacturing a file locator.
@@ -113,10 +113,10 @@ class WorkExecution:
             await session.execute(select(SpaceRow).where(SpaceRow.id == space_id).with_for_update())
         thread = (await session.execute(select(ThreadMetaRow).where(ThreadMetaRow.thread_id == execution.thread_id).with_for_update())).scalar_one_or_none()
         parent, _ = await self.work._parent(session, execution.requester, execution.instance.id, lock=True)
-        row = (await session.execute(select(AgentWorkRow).where(AgentWorkRow.id == work_id, AgentWorkRow.instance_id == parent.id).with_for_update().execution_options(populate_existing=True))).scalar_one_or_none()
+        row = await self.work._row(session, parent.id, work_id, reader=execution.requester, lock=True)
         binding = await session.get(AgentConversationRow, execution.thread_id)
         bound = binding is not None and binding.instance_id == parent.id and (binding.kind != "assignment" or binding.work_id == work_id)
-        if row is None or thread is None or thread.incarnation != execution.thread_incarnation or not bound:
+        if thread is None or thread.incarnation != execution.thread_incarnation or not bound:
             raise AgentDenied("Work conversation binding changed", reason="conversation-changed")
         home = await session.get(SpaceRow, execution.instance.home_id)
         if home is None or home.status != "active" or home.generation != execution.home_generation:
@@ -154,7 +154,7 @@ class WorkExecution:
         """Refuse before a conversation is started what ``reserve`` would refuse; a replay names no request."""
         async with self._sf() as session:
             parent, _ = await self.work._parent(session, actor, instance_id)
-            row = await self.work._row(session, instance_id, work_id)
+            row = await self.work._row(session, instance_id, work_id, reader=actor)
             await self.work.require_active(session, parent)
             if request is not None:
                 await self._require_open(session, parent, row)
@@ -266,7 +266,7 @@ class WorkExecution:
                 raise AgentConflict("Activation receipt binding changed", reason="operation-mismatch")
             if attempt.run_id is None and attempt.status in UNRESOLVED:
                 return None
-            row = await self.work._row(session, instance_id, work_id)
+            row = await self.work._row(session, instance_id, work_id, reader=actor)
             result = await self.work._project(session, actor, parent, self.work._snapshot(row), attempt=attempt)
             return {**result, "activation_receipt": {"operation_id": request.operation_id, "attempt_id": attempt.id}}
 
@@ -345,7 +345,7 @@ class WorkExecution:
                 ).all()
                 now = datetime.now(UTC)
                 for attempt_id, work_id in candidates:
-                    row = await self.work._row(session, instance_id, work_id, lock=True)
+                    row = await self.work._row(session, instance_id, work_id, reader=None, lock=True)
                     attempt = await session.get(AgentWorkAttemptRow, attempt_id, populate_existing=True)
                     if live_attempts is not None:
                         current_live = live_attempts()
@@ -431,7 +431,7 @@ class WorkExecution:
                 from deerflow.persistence.agent_instances.model import AgentInstanceRow
 
                 await session.execute(select(AgentInstanceRow).where(AgentInstanceRow.id == execution.instance.id).with_for_update())
-                row = await self.work._row(session, execution.instance.id, scope.work_id, lock=True)
+                row = await self.work._row(session, execution.instance.id, scope.work_id, reader=None, lock=True)
                 attempt = await session.get(AgentWorkAttemptRow, scope.attempt_id)
                 if (
                     attempt is None
@@ -649,10 +649,14 @@ class WorkExecution:
         if count >= policy.max_derived_per_activation:
             raise AgentConflict("Derived Work limit reached for this activation")
         self.work._responsibility(policy, request.responsibility)
+        # It goes back to whoever has the work it came from, and is as open as that is now.
+        held = await task_access.standing(session, row.id)
         child = AgentWorkRow(
             id=uuid4().hex,
             instance_id=parent.id,
             creator_id=parent.principal_id,
+            giver_id=held.giver_id or held.holder_id,
+            open_to_everyone=self.work.opened(parent, held.open),
             objective=request.statement,
             success_criteria=request.success_criteria,
             responsibility=request.responsibility,
@@ -678,7 +682,7 @@ class WorkExecution:
                 from deerflow.persistence.agent_instances.model import AgentInstanceRow
                 from deerflow.persistence.spaces.model import SpaceRow
 
-                initial = await self.work._row(session, execution.instance.id, scope.work_id)
+                initial = await self.work._row(session, execution.instance.id, scope.work_id, reader=None)
                 sources = await self._sources(session, initial)
                 for space_id in sorted({execution.instance.home_id} | {s["space_id"] for s in sources}):
                     await session.execute(select(SpaceRow).where(SpaceRow.id == space_id).with_for_update())
@@ -686,7 +690,7 @@ class WorkExecution:
                 parent = await session.scalar(select(AgentInstanceRow).where(AgentInstanceRow.id == execution.instance.id).with_for_update())
                 if parent is None:
                     return
-                row = await self.work._row(session, parent.id, scope.work_id, lock=True)
+                row = await self.work._row(session, parent.id, scope.work_id, reader=None, lock=True)
                 attempt = await session.get(AgentWorkAttemptRow, scope.attempt_id)
                 if not attempt or attempt.work_id != row.id or attempt.run_id != record.run_id or attempt.thread_id != record.thread_id:
                     return

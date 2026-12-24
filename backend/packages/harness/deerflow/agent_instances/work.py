@@ -7,8 +7,8 @@ from uuid import uuid4
 from sqlalchemy import and_, func, select
 from sqlalchemy.orm import aliased
 
-from deerflow.agent_instances import agent_access, timed_tasks, work_files
-from deerflow.agent_instances.contract import AgentConflict, AgentDenied, Refusal, WorkRefused
+from deerflow.agent_instances import agent_access, task_access, timed_tasks, work_files
+from deerflow.agent_instances.contract import PRIVATE, AgentConflict, AgentDenied, Refusal, WorkRefused
 from deerflow.agent_instances.conversations import AgentConversations
 from deerflow.agent_instances.task_name import task_name
 from deerflow.agent_instances.work_contract import AssignmentFields, DelegateWork, WorkBlocker, WorkCommand, WorkOutcome, WorkReview, WorkSource
@@ -21,6 +21,8 @@ from deerflow.utils.file_io import await_drained
 
 UNRESOLVED = ("starting", "running", "stopping", "uncertain")
 _UNREAD = object()
+# Whose an assignment is and what was opened of it is no part of its history.
+_ASIDE = frozenset({"open_to_everyone", "giver_id", "news_from", "opened_key", "opened_by"})
 
 
 def _date(value):
@@ -48,6 +50,13 @@ class AgentWork:
             await self.agents.require_owner(view, held, session)
         return row, view
 
+    async def parent_of_task(self, session, actor, instance_id, task_id):
+        """The synth of a scheduled task, locked, for its owner. Whoever does not read the task is not told that it exists."""
+        await self._parent(session, actor, instance_id, lock=True)
+        if not await task_access.may_read_task(session, task_id, actor.subject_id):
+            raise AgentDenied("Task is unavailable")
+        return await self._parent(session, actor, instance_id, owner=True)
+
     async def _policy(self, session, parent) -> WorkPolicy:
         """The brief's rules for assignments. They are available without any, and ``enabled`` is not read."""
         snapshot = await self.agents._stored_definition(session, parent.definition_revision)
@@ -67,7 +76,7 @@ class AgentWork:
 
     @staticmethod
     def _snapshot(row):
-        return {column.name: _date(value) if isinstance(value, datetime) else deepcopy(value) for column in row.__table__.columns if (value := getattr(row, column.name)) is not None} | {
+        return {column.name: _date(value) if isinstance(value, datetime) else deepcopy(value) for column in row.__table__.columns if column.name not in _ASIDE and (value := getattr(row, column.name)) is not None} | {
             "due_at": _date(row.due_at) if row.due_at else None,
             "responsibility": row.responsibility,
             "blocker": deepcopy(row.blocker),
@@ -81,9 +90,12 @@ class AgentWork:
             row = await session.get(SpaceRow, ref.space_id)
             if row is None or row.status not in {"active", "archived"}:
                 return False
-            # Nobody holds a right on a synth's Home: its files follow access to it.
+            # Nobody holds a right on a synth's Home: its files follow access to it, and a task's files who reads the task.
             owned = await session.scalar(select(AgentInstanceRow.id).where(AgentInstanceRow.home_id == ref.space_id))
             if owned is not None:
+                folder, *rest = ref.path.split("/")
+                if folder == "assignments":
+                    return await task_access.may_read(session, rest[0] if rest else None, actor.subject_id)
                 return await agent_access.access(session, owned, actor.subject_id) is not None
             grant = await session.get(SpaceGrantRow, (ref.space_id, "human", actor.subject_id))
             if grant is None:
@@ -195,6 +207,8 @@ class AgentWork:
                 value["attempt"]["stop_reason"] = reason
         if timed_tasks.SYNTH_TASKS_READY:
             value["name"] = task_name(value["objective"])
+            if current_attempt:
+                value |= (await task_access.standing(session, snapshot["id"])).seen_by(actor.subject_id)
         return self._execution_projection(value, execution_state)
 
     @staticmethod
@@ -218,7 +232,7 @@ class AgentWork:
             query = self._with_attempt(
                 select(AgentWorkRow, AgentInstanceRow)
                 .join(AgentInstanceRow, AgentInstanceRow.id == AgentWorkRow.instance_id)
-                .where(agent_access.has_access(actor.subject_id), AgentInstanceRow.status != "deleted", timed_tasks.listed())
+                .where(task_access.reads(actor.subject_id), AgentInstanceRow.status != "deleted", timed_tasks.listed())
                 .order_by(AgentWorkRow.created_at.desc(), AgentWorkRow.id.desc())
                 .limit(limit)
                 .offset(offset)
@@ -263,7 +277,7 @@ class AgentWork:
                 query = self._with_attempt(
                     select(AgentWorkRow, AgentInstanceRow)
                     .join(AgentInstanceRow, AgentInstanceRow.id == AgentWorkRow.instance_id)
-                    .where(AgentWorkRow.instance_id == instance_id, agent_access.has_access(actor.subject_id), timed_tasks.listed(), *basis.where(AgentWorkRow))
+                    .where(AgentWorkRow.instance_id == instance_id, task_access.reads(actor.subject_id), timed_tasks.listed(), *basis.where(AgentWorkRow))
                     .order_by(AgentWorkRow.created_at, AgentWorkRow.id)
                     .limit(limit + 1)
                 )
@@ -276,7 +290,7 @@ class AgentWork:
         return await await_drained(read())
 
     async def count_active(self, *, actor, instance_id):
-        """Count durable unresolved assignments, independent of pagination/residents."""
+        """Count the unresolved assignments this person reads, independent of pagination/residents."""
         return await await_drained(self._count_active(actor=actor, instance_id=instance_id))
 
     async def _count_active(self, *, actor, instance_id):
@@ -285,7 +299,7 @@ class AgentWork:
             count = await session.scalar(
                 select(func.count(AgentWorkAttemptRow.id))
                 .select_from(AgentInstanceRow)
-                .outerjoin(AgentWorkRow, AgentWorkRow.instance_id == AgentInstanceRow.id)
+                .outerjoin(AgentWorkRow, and_(AgentWorkRow.instance_id == AgentInstanceRow.id, task_access.reads(actor.subject_id)))
                 .outerjoin(AgentWorkAttemptRow, and_(AgentWorkAttemptRow.work_id == AgentWorkRow.id, AgentWorkAttemptRow.status.in_(UNRESOLVED)))
                 .where(AgentInstanceRow.id == instance_id, AgentInstanceRow.status.not_in(("provisioning", "deleted")), agent_access.has_access(actor.subject_id))
                 .group_by(AgentInstanceRow.id)
@@ -298,7 +312,7 @@ class AgentWork:
         async with self._sf() as session:
             parent, view = await self._parent(session, actor, instance_id)
             found = (await session.execute(self._with_attempt(select(AgentWorkRow).where(AgentWorkRow.id == work_id, AgentWorkRow.instance_id == instance_id)))).one_or_none()
-            if found is None:
+            if found is None or not await task_access.may_read(session, work_id, actor.subject_id):
                 raise AgentDenied("Work is unavailable")
             row, attempt = found
             record = await self._project(session, actor, parent, self._snapshot(row), attempt=attempt)
@@ -319,7 +333,7 @@ class AgentWork:
         async def read():
             async with self._sf() as session:
                 parent, _ = await self._parent(session, actor, instance_id)
-                await self._row(session, instance_id, work_id)
+                await self._row(session, instance_id, work_id, reader=actor)
                 person = agent_access.people()
                 found = (
                     await session.execute(
@@ -357,7 +371,7 @@ class AgentWork:
         self._pagination(limit, offset)
         async with self._sf() as session:
             parent, _ = await self._parent(session, actor, instance_id)
-            await self._row(session, instance_id, work_id)
+            await self._row(session, instance_id, work_id, reader=actor)
             events = (await session.execute(select(AgentWorkEventRow).where(AgentWorkEventRow.work_id == work_id).order_by(AgentWorkEventRow.revision.desc()).limit(limit).offset(offset))).scalars().all()
             return [
                 {
@@ -378,10 +392,11 @@ class AgentWork:
             ]
 
     @staticmethod
-    async def _row(session, instance_id, work_id, *, lock=False):
+    async def _row(session, instance_id, work_id, *, reader, lock=False):
+        """The assignment, for a person who reads it. ``reader`` is None where the host works on it and tells nobody."""
         query = select(AgentWorkRow).where(AgentWorkRow.id == work_id, AgentWorkRow.instance_id == instance_id)
         row = (await session.execute(query.with_for_update().execution_options(populate_existing=True) if lock else query)).scalar_one_or_none()
-        if row is None:
+        if row is None or (reader is not None and not await task_access.may_read(session, work_id, reader.subject_id)):
             raise AgentDenied("Work is unavailable")
         return row
 
@@ -391,6 +406,8 @@ class AgentWork:
             return None
         if event.actor_kind != "human" or event.actor_id != actor.subject_id or event.request != request.model_dump(mode="json", exclude_unset=True) or (work_id is not None and event.work_id != work_id):
             raise AgentConflict("Operation identity belongs to another actor, Work or request", reason="operation-mismatch")
+        if not await task_access.may_read(session, event.work_id, actor.subject_id):
+            raise AgentDenied("Work is unavailable")
         return await self._project(session, actor, parent, event.result)
 
     async def _lock_sources(self, session, sources):
@@ -400,7 +417,7 @@ class AgentWork:
             await session.execute(select(SpaceRow).where(SpaceRow.id == space_id).with_for_update())
 
     async def _admit_sources(self, session, actor, parent, sources, *, held=()):
-        """Sources a person or the synth gives now: the library, the synth's assignments, or Company shared.
+        """Sources a person or the synth gives now: the library, an assignment of the synth that ``actor`` reads, or Company shared.
 
         ``held`` are the sources the assignment has already, which an edit keeps untested.
         """
@@ -410,7 +427,7 @@ class AgentWork:
             if (source.space_id, source.path) in kept:
                 continue
             if source.space_id == parent.home_id:
-                if not await self._in_shared_place(session, parent, source.path):
+                if not await self._can_be_given(session, actor, parent, source.path):
                     raise self._not_shared(parent)
                 continue
             if not work_files.in_company_shared(await work_files.company_shared_space(session), source.space_id, source.path):
@@ -429,14 +446,15 @@ class AgentWork:
                     raise self._not_shared(parent)
 
     @staticmethod
-    async def _in_shared_place(session, parent, path):
-        """Whether a path of the synth's Home is a file everyone with access can open."""
+    async def _can_be_given(session, actor, parent, path):
+        """Whether a path of the synth's Home lies where everyone with access opens it, or in an assignment this person reads."""
         place, *rest = path.split("/")
         if place == "library":
             return bool(rest)
         if place != "assignments" or len(rest) < 2:
             return False
-        return await session.scalar(select(AgentWorkRow.id).where(AgentWorkRow.id == rest[0], AgentWorkRow.instance_id == parent.id)) is not None
+        here = await session.scalar(select(AgentWorkRow.id).where(AgentWorkRow.id == rest[0], AgentWorkRow.instance_id == parent.id)) is not None
+        return here and await task_access.may_read(session, rest[0], actor.subject_id)
 
     @staticmethod
     def _not_shared(parent):
@@ -479,7 +497,14 @@ class AgentWork:
         await session.flush()
         return snapshot
 
-    async def delegate(self, *, actor, instance_id, request: DelegateWork, admission=None, timed_work_id=None, review_never=False):
+    @staticmethod
+    def opened(parent, wanted) -> bool | None:
+        """What a new task of this synth has as its switch: none on a private synth. Without scheduled tasks each is everyone's, as before."""
+        if parent.sharing == PRIVATE:
+            return None
+        return bool(wanted) or not timed_tasks.SYNTH_TASKS_READY
+
+    async def delegate(self, *, actor, instance_id, request: DelegateWork, open_to_everyone=False, admission=None, timed_work_id=None, review_never=False):
         """Record an assignment. The last two are the host's, for one it makes at a set time; no route takes them."""
         request = DelegateWork.model_validate(request.model_dump(exclude_unset=True))
         await self.agents._human(actor)
@@ -536,6 +561,8 @@ class AgentWork:
                     sources=[source.model_dump() for source in [*(request.sources or []), *copied]],
                     review_required=not review_never and (policy.review_required if request.review_required is None else request.review_required),
                     review_state="none",
+                    # One made at a set time goes by its task.
+                    open_to_everyone=self.opened(parent, open_to_everyone) if timed_work_id is None else None,
                 )
                 session.add(row)
                 snapshot = await self._event(session, actor, row, request, "delegate")
@@ -553,7 +580,7 @@ class AgentWork:
         if request.action == "decide":
             async with self._sf() as session:
                 await self._parent(session, actor, instance_id, owner=True)
-                current = await self._row(session, instance_id, work_id)
+                current = await self._row(session, instance_id, work_id, reader=actor)
                 from deerflow.agent_instances.human_input import HumanInput
 
                 decision_sources = [WorkSource.model_validate(source) for source in (current.blocker or {}).get("sources", []) + await HumanInput.decision_sources(session, current)]
@@ -573,7 +600,7 @@ class AgentWork:
                 await session.execute(select(SpaceRow).where(SpaceRow.id == candidate.home_id).with_for_update())
         await self._lock_sources(session, decision_sources if request.action == "decide" else request.sources)
         parent, view = await self._parent(session, actor, instance_id, owner=request.action != "stop", lock=True)
-        row = await self._row(session, instance_id, work_id, lock=True)
+        row = await self._row(session, instance_id, work_id, reader=actor, lock=True)
         if request.action == "stop":
             # A replay still dispatches cancellation, so authority must
             # be current even when the exact receipt already exists.

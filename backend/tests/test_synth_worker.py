@@ -116,7 +116,8 @@ class Company:
         )
         given = None
         if changes.get("context_mode", SYNTH_CONTEXT_MODE) == SYNTH_CONTEXT_MODE:
-            given = NewTaskDetails(given_by="alice", instance_id=(instance or self.instance).id, own_name=False, **(details or {}))
+            # Everybody who can use the synth reads it, unless a test says otherwise.
+            given = NewTaskDetails(**{"given_by": "alice", "instance_id": (instance or self.instance).id, "own_name": False, "open_to_everyone": True, **(details or {})})
         return await self.tasks.create(task_id=task_id, details=given, **values | changes)
 
     async def once(self, task_id="once", **changes):

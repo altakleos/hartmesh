@@ -77,7 +77,7 @@ class TimedTasks:
                 await self.tasks._serialize_owner_quota(session, actor.subject_id)
                 instance_id = await self._synth_of(session, task_id)
                 await self.work._lock_sources(session, sources)
-                parent, _view = await self._owned(session, actor, instance_id)
+                parent, _view = await self.work.parent_of_task(session, actor, instance_id, task_id)
                 kept = {"instance_id": instance_id, "operation_id": body.operation_id, "actor_id": actor.subject_id, "action": action, "request": request, "task_id": task_id}
                 before = await first_answer(session, **kept)
                 if before is not None:
@@ -174,6 +174,7 @@ class TimedTasks:
                     sources=[source.model_dump() for source in body.sources],
                     responsibility=body.responsibility,
                     review=body.review_required,
+                    open_to_everyone=self.work.opened(parent, body.open_to_everyone),
                 )
                 task_id = f"task-{uuid4().hex}"
                 await self.tasks.create(
@@ -228,7 +229,7 @@ class TimedTasks:
         async with self._sf() as session, session.begin():
             instance_id = await self._synth_of(session, task_id)
             await self.work._lock_sources(session, body.sources)
-            parent, _view = await self._owned(session, actor, instance_id)
+            parent, _view = await self.work.parent_of_task(session, actor, instance_id, task_id)
             if await first_answer(session, instance_id=instance_id, operation_id=body.operation_id, actor_id=actor.subject_id, action="change", request=body.model_dump(mode="json", exclude_unset=True), task_id=task_id) is not None:
                 return
             named = await session.scalar(select(ScheduledTaskDetailsRow.sources).where(ScheduledTaskDetailsRow.task_id == task_id))

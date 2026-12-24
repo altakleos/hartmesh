@@ -105,6 +105,7 @@ ROUTES = {
     "delegate": ("POST", AGENT + "/work", {"json": {"operation_id": CREATION, "objective": "Review", "success_criteria": "Reviewed"}}),
     "tasks": ("GET", AGENT + "/tasks", {}),
     "make-and-start": ("POST", AGENT + "/work/start", {"json": {"operation_id": "9" * 32, "objective": "Review", "success_criteria": "Reviewed"}}),
+    "open-to-everyone": ("PUT", AGENT + f"/work/{WORK}/open-to-everyone", {"json": {"open": False}}),
     "command": ("POST", AGENT + f"/work/{WORK}/commands", {"json": {"operation_id": OPERATION, "expected_revision": STALE, "expected_assignment_revision": STALE, "action": "cancel"}}),
     "input": (
         "POST",
@@ -158,11 +159,12 @@ ROUTES = {
     "leave-conversation": ("POST", AGENT + "/conversations/{thread_id}/participants/leave", {"json": {}}),
 }
 # These exist only once synths have tasks at set times, which is so while one of them is asked.
-WITH_SET_TIMES = {"tasks", "make-and-start"}
+WITH_SET_TIMES = {"tasks", "make-and-start", "open-to-everyone"}
 
 ANSWERS = {
     "gone": (404, {"detail": "This synth is not available.", "reason": "unavailable"}),
     "not-owner": (403, {"detail": "Only alice, who owns Analyst, can do this.", "reason": "not-owner", "owner_id": "alice"}),
+    "not-giver": (403, {"detail": "Only whoever gave the task decides who sees it.", "reason": "not-giver"}),
     "ownerless": (409, {"detail": "Analyst has no owner right now, so this cannot be changed. An administrator can assign an owner.", "reason": "ownerless"}),
     "pending": (409, {"detail": "Something else is being done to Analyst right now. Try again when it has finished.", "reason": "lifecycle-pending", "operation_id": PENDING}),
     "no-person": (409, {"detail": "carol cannot be chosen, because their account is turned off or no longer exists.", "reason": "person-unavailable", "user_id": "carol"}),

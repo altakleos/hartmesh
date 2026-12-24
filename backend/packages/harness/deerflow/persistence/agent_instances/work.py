@@ -48,6 +48,16 @@ class AgentWorkRow(Base):
     review: Mapped[dict | None] = mapped_column(JSON(none_as_null=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(UTC))
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(UTC))
+    # Who reads it is asked in ``task_access``. NULL for a private synth's, and for one made
+    # at a set time, whose task has the value; on any other one NULL is closed.
+    open_to_everyone: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    # Whose it is when the synth made it itself; NULL is ``creator_id``.
+    giver_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    # What ended before this is not new, and an attempt that began before it never is; NULL is no limit.
+    news_from: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # The result, failure or stop that was opened last. It counts while this person is still the one it waits for.
+    opened_key: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    opened_by: Mapped[str | None] = mapped_column(String(128), nullable=True)
 
 
 class AgentWorkAttemptRow(Base):

@@ -61,14 +61,16 @@ async def make_and_start(request, *, instance_id, body):
     from app.gateway.routers.agent_instances import _service
     from app.gateway.routers.spaces import _actor
     from deerflow.agent_instances.work import UNRESOLVED, AgentWork
+    from deerflow.agent_instances.work_contract import DelegateWork
     from deerflow.agent_instances.work_execution import WorkExecution
     from deerflow.agent_instances.work_execution_contract import ActivateWork
     from deerflow.agent_instances.work_files import derived
 
     work, actor = AgentWork(await _service(request)), await _actor(request)
+    given = DelegateWork.model_validate(body.model_dump(exclude_unset=True, exclude={"open_to_everyone"}))
 
     async def perform():
-        made = await work.delegate(actor=actor, instance_id=instance_id, request=body)
+        made = await work.delegate(actor=actor, instance_id=instance_id, request=given, open_to_everyone=body.open_to_everyone)
         work_id = made["id"]
         start = ActivateWork(operation_id=derived("make-and-start", work_id), expected_revision=made["revision"], expected_assignment_revision=made["assignment_revision"])
         refused = None

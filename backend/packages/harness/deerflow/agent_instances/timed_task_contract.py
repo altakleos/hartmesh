@@ -15,7 +15,25 @@ from deerflow.persistence.user.directory import clean_display_name
 
 # Why an act on a synth's task, or going on with one of its pieces, is refused.
 # ``contracts/synth_task_refusals_contract.json`` lists the same for the screens.
-REFUSALS = frozenset({"limit-reached", "newer-piece", "not-owner", "ownerless", "piece-waits", "piece-working", "review-required", "source-missing", "task-changed", "task-finished", "task-withdrawn", "too-often"})
+REFUSALS = frozenset(
+    {
+        "limit-reached",
+        "newer-piece",
+        "not-giver",
+        "not-owner",
+        "ownerless",
+        "piece-waits",
+        "piece-working",
+        "private-synth",
+        "review-required",
+        "source-missing",
+        "task-changed",
+        "task-finished",
+        "task-withdrawn",
+        "timed-task",
+        "too-often",
+    }
+)
 
 ScheduleType = Literal["once", "cron", "interval"]
 
@@ -78,10 +96,17 @@ class OpenedTask(StrictModel):
     key: str = Field(min_length=1, max_length=64)
 
 
+class TurnSwitch(StrictModel):
+    """Whether everybody who can use the synth reads the task, or only whoever gave it."""
+
+    open: StrictBool
+
+
 class MakeAndStart(TaskAct, DelegateWork):
     """An assignment that is started with the same request. Its start is known by the same ``operation_id``."""
 
     objective: Words
+    open_to_everyone: StrictBool = False
 
 
 class MakeTask(TaskAct):
@@ -92,6 +117,7 @@ class MakeTask(TaskAct):
     responsibility: str | None = Field(default=None, min_length=1, max_length=64)
     # Whether a person looks at the result; null is as the brief says.
     review_required: StrictBool | None = None
+    open_to_everyone: StrictBool = False
     # Null names the task after its words.
     name: Name | None = None
     schedule_type: ScheduleType

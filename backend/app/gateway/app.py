@@ -684,6 +684,7 @@ async def _start_scheduled_task_notification_delivery(app: FastAPI, startup_conf
 
     try:
         from app.scheduler.notification_delivery import NotificationDeliveryWorker
+        from deerflow.agent_instances import task_access
         from deerflow.persistence.engine import get_session_factory
         from deerflow.persistence.run import RunRepository
         from deerflow.persistence.scheduled_task_runs.sql import run_reply_for_summary
@@ -736,6 +737,12 @@ async def _start_scheduled_task_notification_delivery(app: FastAPI, startup_conf
                 return False
             return True
 
+        async def resolve_task_reader(delivery: dict[str, Any]) -> bool:
+            payload = delivery.get("payload") or {}
+            async with get_session_factory()() as session:
+                # An older row names only its run.
+                return await task_access.may_be_told(session, delivery.get("owner_user_id") or "", work_id=payload.get("work_id"), run_id=delivery.get("run_id"), group=payload.get("target_type") == "group")
+
         prefs_repo = ImNotificationPreferencesRepository(get_session_factory())
         worker = NotificationDeliveryWorker(
             delivery_repo=notification_repo,
@@ -753,6 +760,7 @@ async def _start_scheduled_task_notification_delivery(app: FastAPI, startup_conf
             resolve_notification_preferences=prefs_repo.get,
             resolve_notification_event_preferences=prefs_repo.get_event_preferences,
             resolve_human_input_pending=resolve_human_input_pending,
+            resolve_task_reader=resolve_task_reader,
             poll_interval_seconds=startup_config.scheduler.poll_interval_seconds,
             # Language of notices whose owner has no UI language preference.
             default_locale=startup_config.channel_connections.notification_locale,

@@ -16,6 +16,7 @@ from app.channels.capabilities import supports_proactive_group_notifications, su
 from app.channels.notification_groups import is_notification_group
 from app.scheduler.notification_text import NOTIFICATION_LOCALES
 from app.scheduler.workers import CannotStart, RunWorker, Wait, Worker, is_overlap_conflict
+from deerflow.agent_instances import task_access
 from deerflow.persistence.channel_connections.model import ChannelConnectionRow
 from deerflow.persistence.run.model import RunRow
 from deerflow.persistence.scheduled_task_events import ScheduledTaskEventRepository
@@ -1286,6 +1287,10 @@ class ScheduledTaskService:
             "locale": locale,
             "run_status": run_status,
         }
+        # Set by the host, for a run that works on a synth's assignment.
+        work_id = metadata.get("agent_work_id")
+        if work_id is not None:
+            payload["work_id"] = work_id
         if event == "human_input_requested":
             payload["request_id"] = request_id
             if question:
@@ -1307,6 +1312,12 @@ class ScheduledTaskService:
             )
             if not preferences.get(event, False):
                 return
+            if work_id is not None:
+                # Asked again before it is sent.
+                if not await task_access.may_be_told(session, user_id, work_id=work_id):
+                    return
+                if group_connection_id and not await task_access.may_be_told(session, user_id, work_id=work_id, group=True):
+                    group_connection_id = None
             recipients = [(provider, target, payload) for provider, target in candidate_bindings if preferences.get(provider, False)]
             if group_connection_id and candidate_group_provider and preferences.get(candidate_group_provider, False):
                 recipients.append((candidate_group_provider, group_connection_id, {**payload, "target_type": "group"}))

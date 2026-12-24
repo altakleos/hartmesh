@@ -399,7 +399,7 @@ TABLES: tuple[Table, ...] = (
         "What such a task needs beside its clock when a synth does it. Where the task stays, `timed_tasks.forget_person` has taken the person's id out, here and in the two tables below.",
         found={"task_id": "scheduled_tasks.id"},
         people="done_when sources given_by previous_owner withdrawn_by opened_key opened_by",
-        plain="task_id instance_id responsibility review own_name given_at revision off_reason off_at withdrawn_at results_from opened_at",
+        plain="task_id instance_id responsibility review own_name open_to_everyone given_at revision off_reason off_at withdrawn_at results_from opened_at",
         after=("service_connections",),
     ),
     Table(
@@ -491,7 +491,7 @@ TABLES: tuple[Table, ...] = (
         NAME_REMOVED,
         "The conversation of an assignment points at it and stays, so the row stays; a private synth's assignment loses its words. An assignment of a synth others use keeps everything.",
         found={"instance_id": SYNTH},
-        people="creator_id",
+        people="creator_id giver_id opened_by",
         removed={
             "objective": "",
             "success_criteria": "",
@@ -504,7 +504,7 @@ TABLES: tuple[Table, ...] = (
             "review": {},
             "definition_revision": lambda gone: gone.blank_definition().revision,
         },
-        plain="id instance_id priority status review_state outcome_id due_at assignment_revision revision review_required outcome_assignment_revision created_at updated_at",
+        plain="id instance_id priority status review_state outcome_id due_at assignment_revision revision review_required outcome_assignment_revision created_at updated_at open_to_everyone news_from opened_key",
     ),
     Table(
         "agent_work_attempts",

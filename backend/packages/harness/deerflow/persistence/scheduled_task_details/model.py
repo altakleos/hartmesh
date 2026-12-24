@@ -34,6 +34,8 @@ class ScheduledTaskDetailsRow(Base):
     review: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
     # Whether a person typed the title. A task without a row has its own.
     own_name: Mapped[bool] = mapped_column(Boolean)
+    # Whether all who can use the synth read this and everything made for it, or its owner alone. NULL for a private synth's and the assistant's.
+    open_to_everyone: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
     # Who handed it over; another owner does not change it.
     given_by: Mapped[str | None] = mapped_column(String(64), nullable=True)
     given_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
@@ -140,6 +142,7 @@ class NewTaskDetails:
     sources: list[dict] = field(default_factory=list)
     responsibility: str | None = None
     review: bool | None = None
+    open_to_everyone: bool | None = None
 
     def row(self, task_id: str, *, now: datetime) -> ScheduledTaskDetailsRow:
         return ScheduledTaskDetailsRow(
@@ -149,6 +152,7 @@ class NewTaskDetails:
             sources=list(self.sources),
             responsibility=self.responsibility,
             review=self.review,
+            open_to_everyone=self.open_to_everyone,
             own_name=self.own_name,
             given_by=self.given_by,
             given_at=now,
