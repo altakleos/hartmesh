@@ -27,7 +27,7 @@ Offline logout expires session cookies through a frontend POST.
 
 `/workspace/synths` lists synths under Mine and Shared with me; `/workspace/synths/company`
 is the administrator's page. While Gateway reports `synth_start`, `/workspace/synths/new` begins
-with a description (`own-words-box.tsx`, where Gateway's `own_words` allows it) or a job, and `/workspace/synths/copy` makes a shared copy of a private synth. `/workspace/instances` owns a synth's four tabs; the former
+with a description (`own-words-box.tsx`, where Gateway's `own_words` allows it) or a job, and `/workspace/synths/copy` makes a shared copy of a private synth. New words or requests on a released screen wait behind `useSynthStart()`; `synth-start-closed.spec.ts` compares the closed screens with a recording. `/workspace/instances` owns a synth's four tabs; the former
 addresses redirect. Apply current access and provider ceilings, account/role caches and
 retired-action fences. Retry exact intents; 202 is pending.
 Viewer-scoped `/api/search` is cancellable; demos filter locally. Synth previews use area URLs. Keep audited writes, hash checks and unique conflict copies.
