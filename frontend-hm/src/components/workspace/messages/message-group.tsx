@@ -940,6 +940,7 @@ function ToolCall({
               threadId={threadId}
               runId={runId}
               callId={id}
+              instanceId={conversation.agent.id}
               name={conversation.agent.name}
             />
           ) : undefined

@@ -24,6 +24,36 @@ test("remembers the exact creation body under its account's key", () => {
   expect(readCreation("alice")).toEqual(request);
   expect(readCreation("bob")).toBeNull();
 });
+test("remembers what a shared copy is made from", () => {
+  const copy = { ...request, settings: undefined, copy_of: "b".repeat(32) };
+  rememberCreation("alice", copy);
+  expect(readCreation("alice")).toEqual(copy);
+  rememberCreation("alice", { ...copy, copy_of: "Researcher" });
+  expect(readCreation("alice")).toBeNull();
+});
+test("remembers the job a creation began with", () => {
+  const job = { id: "sort-seeds", digest: "c".repeat(64) };
+  const begun = { ...request, settings: undefined, job };
+  rememberCreation("alice", begun);
+  expect(readCreation("alice")).toEqual(begun);
+  rememberCreation("alice", { ...begun, job: { ...job, digest: "changed" } });
+  expect(readCreation("alice")).toBeNull();
+});
+test("remembers what the person's own words need", () => {
+  const needs = [
+    { file: "a map", for: "message" as const },
+    { service: "sample-mail" },
+    { time: "every spring" },
+  ];
+  const begun = { ...request, settings: undefined, needs };
+  rememberCreation("alice", begun);
+  expect(readCreation("alice")).toEqual(begun);
+  rememberCreation("alice", {
+    ...begun,
+    needs: [{ file: "a map" } as never],
+  });
+  expect(readCreation("alice")).toBeNull();
+});
 test("matches the unfinished entry by name", () => {
   expect(matchesCreation(request, { name: "Researcher" })).toBe(true);
   expect(matchesCreation(request, { name: "Another" })).toBe(false);

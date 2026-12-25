@@ -68,11 +68,16 @@ test("a proposal in a Telegram conversation displays passive details", async ({
       },
     ],
   });
+  const answers = new Map<string | undefined, unknown>([
+    [
+      "participants",
+      { kind: "telegram", requester_id: "default", participants: [] },
+    ],
+    ["sharing", { owner_id: "default", people: [] }],
+  ]);
   await page.route("**/api/agent-instances/**", (route) =>
     route.fulfill({
-      json: route.request().url().endsWith("/participants")
-        ? { kind: "telegram", requester_id: "default", participants: [] }
-        : detail,
+      json: answers.get(route.request().url().split("/").pop()) ?? detail,
     }),
   );
   await page.goto(`/workspace/chats/${MOCK_THREAD_ID}`);

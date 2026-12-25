@@ -68,6 +68,7 @@ class ServiceEndpointStub(EndpointStub):
         self.registered = entry.client == "registered"
         self.typed_key = entry.kinds.company == "key"
         self.cancels_tokens = entry.revocation_endpoint is not None
+        self.marks: dict[str, dict] = {}  # A tool's own annotations.
         self.tools = tuple(dict.fromkeys((*(entry.tools.company or ()), *(entry.tools.personal or ()), *extra_tools))) or ("read_record",)
         self.tool_results: dict[str, str] = {}
         self.host = f"{profile}.provider.test"
@@ -241,7 +242,7 @@ class ServiceEndpointStub(EndpointStub):
             return Reply(*reply)
         method = message.get("method")
         if method == "tools/list":
-            result = {"tools": [{"name": name, "description": name, "inputSchema": {"type": "object", "properties": {}}} for name in self.tools]}
+            result = {"tools": [{"name": name, "description": name, "inputSchema": {"type": "object", "properties": {}}, **({"annotations": self.marks[name]} if name in self.marks else {})} for name in self.tools]}
         elif method == "tools/call":
             name = message["params"]["name"]
             if name == self.forbidden_tool:

@@ -139,7 +139,7 @@ async def return_grants(session: AsyncSession, user_ids: Sequence[str]) -> dict[
     for row in held:
         if owners.get(row.connection_id) == row.account_id and await agent_access.access(session, row.instance_id, row.account_id):
             if await session.get(SynthConnectionGrantRow, (row.instance_id, row.connection_id)) is None:
-                session.add(SynthConnectionGrantRow(agent_instance_id=row.instance_id, connection_id=row.connection_id, user_id=row.account_id, granted_at=row.granted_at))
+                session.add(SynthConnectionGrantRow(agent_instance_id=row.instance_id, connection_id=row.connection_id, user_id=row.account_id, granted_at=row.granted_at, choice=row.choice))
                 returned.setdefault(row.account_id, []).append(row.connection_id)
         await session.delete(row)
     await session.flush()

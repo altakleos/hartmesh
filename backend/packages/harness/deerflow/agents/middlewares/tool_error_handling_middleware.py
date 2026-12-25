@@ -214,7 +214,8 @@ class ToolErrorHandlingMiddleware(AgentMiddleware[AgentState]):
             return skill_name_from_path(skill_md_path)
         return canonical_skill_name(registry, skill_md_path) or skill_name_from_path(skill_md_path)
 
-    def _build_error_message(self, request: ToolCallRequest, exc: Exception) -> ToolMessage:
+    @staticmethod
+    def build_error_message(request: ToolCallRequest, exc: Exception) -> ToolMessage:
         tool_name = str(request.tool_call.get("name") or "unknown_tool")
         tool_call_id = str(request.tool_call.get("id") or _MISSING_TOOL_CALL_ID)
         detail = redact_header_values(_redact_inline_base64(str(exc).strip() or exc.__class__.__name__))
@@ -433,7 +434,7 @@ class ToolErrorHandlingMiddleware(AgentMiddleware[AgentState]):
             raise
         except Exception as exc:
             _log_tool_failure(request, exc, "sync")
-            return self._build_error_message(request, exc)
+            return self.build_error_message(request, exc)
         return self._maybe_stamp(
             normalize_tool_result(result, tool_call_id=str(request.tool_call.get("id") or "")),
             request,
@@ -452,7 +453,7 @@ class ToolErrorHandlingMiddleware(AgentMiddleware[AgentState]):
             raise
         except Exception as exc:
             _log_tool_failure(request, exc, "async")
-            return self._build_error_message(request, exc)
+            return self.build_error_message(request, exc)
         return await self._amaybe_stamp(
             normalize_tool_result(result, tool_call_id=str(request.tool_call.get("id") or "")),
             request,

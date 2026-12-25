@@ -128,6 +128,10 @@ still reads threads), and `services.py::normalize_input` strips the
 server-owned key from client input (#4380). Mechanism and identity rule:
 `packages/harness/deerflow/runtime/AGENTS.md`.
 
+## GitHub webhook deliveries
+
+Recognized events include `ping`, `issues`, `issue_comment`, `pull_request`, `pull_request_review`, and `pull_request_review_comment`; unknown events return 200 with `handled=false`. Fan-out runtime failures return 503, keeping the delivery recorded as failed for manual/API/scripted redelivery (GitHub does not automatically retry any failed delivery, 5xx included); permanent/non-retryable conditions such as `channels.github.enabled: false`, unknown events, malformed payloads, or unavailable channel service return 200 with a skipped/handled response.
+
 ## Route and skill-listing authorization
 
 `authz.authorize_model_use` shares the `model:use` decision between model details

@@ -1,5 +1,9 @@
 "use client";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  useQuery,
+  useQueryClient,
+  type QueryClient,
+} from "@tanstack/react-query";
 import { useLayoutEffect, useRef, useState } from "react";
 
 import { InstanceApiError } from "@/core/agent-instances/api";
@@ -25,6 +29,18 @@ export function useConnections(enabled = true) {
     staleTime: 0,
     refetchOnWindowFocus: "always",
   });
+}
+/** Reads a list again. Null: it no longer has what is looked for. Undefined: it could not be read. */
+export async function readAgain<List, Found>(
+  client: QueryClient,
+  queryKey: readonly unknown[],
+  find: (list: List) => Found | null | undefined,
+): Promise<Found | null | undefined> {
+  await client.invalidateQueries({ queryKey, exact: true });
+  const list = client.getQueryState<List>(queryKey);
+  return list?.status === "success" && list.data
+    ? (find(list.data) ?? null)
+    : undefined;
 }
 type Copy = Translations["connections"];
 export function availabilityText(

@@ -1,5 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  focusManager,
+  QueryClient,
+  QueryClientProvider,
+} from "@tanstack/react-query";
 import {
   act,
   cleanup,
@@ -28,8 +32,12 @@ import {
 
 const mock = rs.hoisted(() => ({
   role: "user",
+  start: true,
   question: rs.fn(),
   load: rs.fn(),
+}));
+rs.mock("@/core/features/synth-start", () => ({
+  useSynthStart: () => mock.start,
 }));
 rs.mock("@/core/auth/AuthProvider", () => ({
   useAuth: () => ({ user: { id: "ana", system_role: mock.role } }),
@@ -115,6 +123,12 @@ function catalogue(): Connections {
   };
 }
 
+/** An installation where people choose what a service may be used for. */
+const choosing = (): Connections => ({
+  ...catalogue(),
+  services: [{ ...exampleService("sample-mail"), choices: null }],
+});
+
 function mount({
   locale = "en-US" as Locale,
   busy = false,
@@ -122,6 +136,7 @@ function mount({
     ...args: unknown[]
   ) => Promise<boolean>,
   answerable = true,
+  cards = [card],
 } = {}) {
   setLocaleInCookie(locale);
   const client = new QueryClient({
@@ -130,12 +145,15 @@ function mount({
   const tree = (isBusy: boolean) => (
     <I18nProvider initialLocale={locale} productName="Workbench">
       <QueryClientProvider client={client}>
-        <ServiceQuestionCard
-          threadId="thread-1"
-          card={card}
-          busy={isBusy}
-          onAnswer={answerable ? onAnswer : undefined}
-        />
+        {cards.map((each) => (
+          <ServiceQuestionCard
+            key={each.request_id}
+            threadId="thread-1"
+            card={each}
+            busy={isBusy}
+            onAnswer={answerable ? onAnswer : undefined}
+          />
+        ))}
       </QueryClientProvider>
     </I18nProvider>
   );
@@ -152,6 +170,7 @@ const buttonNames = () =>
 
 beforeEach(() => {
   mock.role = "user";
+  mock.start = true;
   mock.question.mockReset();
   mock.load.mockReset();
   mock.load.mockImplementation(async () => catalogue());
@@ -201,7 +220,7 @@ describe("ServiceQuestionCard", () => {
     mount();
     const alert = await screen.findByRole("alert", {}, { timeout: 5000 });
     expect(alert.textContent).toBe(
-      "Sample Mail did not give a result Workbench could use. Check the service before trying again.",
+      "It isn't known whether your answer reached Sample Mail. Check there before you try again.",
     );
     expect(button("Allow this once").hasAttribute("disabled")).toBe(false);
   }, 10_000);
@@ -452,14 +471,339 @@ describe("ServiceQuestionCard", () => {
     ],
     [ended("not_answered"), "You did not allow it, so nothing was done."],
     [
-      ended("unknown"),
-      "Sample Mail did not give a result Workbench could use. Check the service before trying again.",
-    ],
-    [
       ended("not_done"),
       "That did not work, and nothing was changed. Try again.",
     ],
   ];
+  it("says which choice of the person ended it, and for which synth", async () => {
+    const kept = {
+      ...ended("held_back"),
+      held_back: {
+        synth: "Garden help",
+        choice: { en: "Limited", zh: "受限" },
+      },
+    };
+    mock.question.mockResolvedValue(kept);
+    mount();
+    expect(
+      await screen.findByText(
+        /^Your .+ was not used for one step: it was set to “Limited” for Garden help\.$/,
+      ),
+    ).toBeTruthy();
+    expect(screen.queryAllByRole("button")).toHaveLength(0);
+  });
+
+  it.each([
+    [
+      null,
+      /^The company's .+ was not used for one step: it was set to “Limited”\.$/,
+    ],
+    [
+      "Garden help",
+      /^The company's .+ was not used for one step: it was set to “Limited” for Garden help\.$/,
+    ],
+  ])(
+    "says that a choice for the company's account ended it, for synth %s",
+    async (synth, line) => {
+      mock.question.mockResolvedValue({
+        ...ended("held_back"),
+        scope: "company",
+        held_back: { synth, choice: { en: "Limited", zh: "受限" } },
+      });
+      mount();
+      expect(await screen.findByText(line)).toBeTruthy();
+      expect(screen.queryAllByRole("button")).toHaveLength(0);
+    },
+  );
+
+  describe("a card that changes without this page doing anything", () => {
+    const over = () => ({
+      ...ended("held_back"),
+      held_back: {
+        synth: "Garden help",
+        choice: { en: "Limited", zh: "受限" },
+      },
+    });
+    const refused = () => new InstanceApiError(404, "Not found");
+
+    beforeEach(() => {
+      rs.useFakeTimers({ shouldAdvanceTime: true });
+      mock.load.mockResolvedValue(choosing());
+    });
+    afterEach(() => {
+      rs.useRealTimers();
+    });
+
+    async function changed(name: string, next: () => unknown) {
+      const all = { choices: [ONCE, ALWAYS, LATER, DENY] };
+      mock.question.mockResolvedValue(open(all));
+      mount();
+      const button = await screen.findByRole("button", { name });
+      const conversation = document.body.firstElementChild!;
+      conversation.setAttribute("role", "region");
+      conversation.setAttribute("aria-label", "Conversation");
+      conversation.setAttribute("tabindex", "0");
+      button.focus();
+      expect(document.activeElement).toBe(button);
+      const after = next();
+      if (after instanceof Error) mock.question.mockRejectedValue(after);
+      else mock.question.mockResolvedValue(after as ServiceQuestionView);
+      await act(() => rs.advanceTimersByTimeAsync(11_100));
+      return button;
+    }
+
+    it.each([
+      ["Allow this once", "ended", over],
+      ["More choices", "ended", over],
+      [
+        "Allow this once",
+        "being answered elsewhere",
+        () => open({ state: "sending", choices: [ONCE, ALWAYS, LATER, DENY] }),
+      ],
+    ])("moves the focus from %s to its title when it is %s", async (...row) => {
+      await changed(row[0], row[2]);
+      expect(document.activeElement).toBe(
+        screen.getByRole("heading", { name: /asks you first/ }),
+      );
+    });
+
+    it("leaves the focus where the person has gone since", async () => {
+      const elsewhere = document.createElement("button");
+      document.body.append(elsewhere);
+      mock.question.mockResolvedValue(open());
+      mount();
+      await screen.findByText("Allow this once");
+      elsewhere.focus();
+      mock.question.mockResolvedValue(over());
+      await act(() => rs.advanceTimersByTimeAsync(11_100));
+      await screen.findByText(/was not used for one step/);
+      expect(document.activeElement).toBe(elsewhere);
+      elsewhere.remove();
+    });
+
+    it("keeps the focus on a button that stays", async () => {
+      const button = await changed("Allow this once", () => open());
+      expect(document.activeElement).toBe(button);
+    });
+
+    it("hands the focus to the conversation when the card is gone", async () => {
+      const button = await changed("Allow this once", refused);
+      expect(button.isConnected).toBe(false);
+      expect(document.activeElement).toBe(
+        screen.getByRole("region", { name: "Conversation" }),
+      );
+    });
+  });
+
+  it.each([
+    [
+      "a choice ended the question",
+      { synth: "Garden help", choice: { en: "Limited", zh: "受限" } },
+    ],
+    ["no choice is named", undefined],
+  ])("says that an answer may have arrived when %s", async (_, held_back) => {
+    mock.question.mockResolvedValue({ ...ended("unknown"), held_back });
+    mount();
+    expect(
+      await screen.findByText(
+        /^It isn't known whether your answer reached .+\. Check there before you try again\.$/,
+      ),
+    ).toBeTruthy();
+    expect(screen.queryByText(/was not used/)).toBeNull();
+    expect(screen.queryAllByRole("button")).toHaveLength(0);
+  });
+
+  it.each([
+    [
+      "en-US",
+      "Sample Mail did not give a result Workbench could use. Check the service before trying again.",
+    ],
+    [
+      "zh-CN",
+      "Sample Mail 没有返回 Workbench 可用的结果。请先检查该服务，再重试。",
+    ],
+  ] as const)(
+    "says what it said until the new beginning is open: %s",
+    async (locale, sentence) => {
+      mock.start = false;
+      for (const view of [ended("unknown"), open({ answer_lost: true })]) {
+        mock.question.mockResolvedValue(view);
+        // The Chinese words load on first use, so the first render suspends.
+        await act(async () => {
+          mount({ locale });
+        });
+        expect(
+          await screen.findByText(sentence, undefined, { timeout: 10_000 }),
+        ).toBeTruthy();
+        cleanup();
+      }
+    },
+  );
+
+  it("goes on asking while an answer from another device is on its way", async () => {
+    rs.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      mock.question.mockResolvedValue({ ...open(), state: "sending" });
+      mount();
+      await screen.findByText("Allow this once");
+      mock.question.mockResolvedValue(
+        ended("answered", { kind: "once", label: "Allow this once" }),
+      );
+      await act(() => rs.advanceTimersByTimeAsync(2_000));
+      expect(await screen.findByText("You allowed it this once.")).toBeTruthy();
+    } finally {
+      rs.useRealTimers();
+    }
+  });
+
+  it.each([
+    ["personal", "Garden help"],
+    ["company", null],
+  ])(
+    "asks again on an open page, so a choice saved elsewhere takes the buttons away: %s",
+    async (scope, synth) => {
+      rs.useFakeTimers({ shouldAdvanceTime: true });
+      mock.load.mockResolvedValue(choosing());
+      try {
+        mock.question.mockResolvedValue(open({ scope }));
+        mount();
+        await screen.findByText("Allow this once");
+        mock.question.mockResolvedValue({
+          ...ended("held_back"),
+          scope,
+          held_back: {
+            synth,
+            choice: { en: "Limited", zh: "受限" },
+          },
+        });
+        await act(() => rs.advanceTimersByTimeAsync(11_100));
+        await screen.findByText(/it was set to “Limited”/);
+        expect(screen.queryAllByRole("button")).toHaveLength(0);
+      } finally {
+        rs.useRealTimers();
+      }
+    },
+  );
+
+  describe("how often a page asks", () => {
+    beforeEach(() => {
+      rs.useFakeTimers({ shouldAdvanceTime: true });
+      mock.load.mockResolvedValue(choosing());
+    });
+    afterEach(() => {
+      focusManager.setFocused(undefined);
+      rs.useRealTimers();
+    });
+
+    async function openCards(count: number, scope: string) {
+      mock.question.mockImplementation(async (_thread, id: string) =>
+        open({ request_id: id, scope }),
+      );
+      const page = mount({
+        cards: Array.from({ length: count }, (_, at) => ({
+          ...card,
+          request_id: `q${at}`,
+        })),
+      });
+      expect(await screen.findAllByText("Allow this once")).toHaveLength(count);
+      await act(() => rs.advanceTimersByTimeAsync(0));
+      mock.question.mockClear();
+      return page;
+    }
+    const wait = (ms: number) => act(() => rs.advanceTimersByTimeAsync(ms));
+    const asked = () => mock.question.mock.calls.length;
+
+    it.each(["personal", "company"])(
+      "asks for each of twenty open cards once a minute: %s",
+      async (scope) => {
+        await openCards(20, scope);
+        await wait(61_000);
+        const ids = mock.question.mock.calls.map(([, id]) => id as string);
+        expect(new Set(ids).size).toBe(20);
+        expect(asked()).toBeLessThanOrEqual(25);
+        mock.question.mockClear();
+        await wait(300_000);
+        expect(asked()).toBeGreaterThanOrEqual(95);
+        expect(asked()).toBeLessThanOrEqual(105);
+      },
+    );
+
+    it("lets three open cards share one question every ten seconds", async () => {
+      await openCards(3, "company");
+      await wait(300_000);
+      expect(asked()).toBeGreaterThanOrEqual(27);
+      expect(asked()).toBeLessThanOrEqual(33);
+    });
+
+    it.each(["personal", "company"])(
+      "leaves open cards alone where nobody chooses yet: %s",
+      async (scope) => {
+        mock.load.mockResolvedValue(catalogue());
+        await openCards(2, scope);
+        await wait(120_000);
+        focusManager.setFocused(false);
+        focusManager.setFocused(true);
+        await wait(3_000);
+        expect(asked()).toBe(0);
+      },
+    );
+
+    it("spreads what is overdue when the tab comes back", async () => {
+      await openCards(20, "company");
+      focusManager.setFocused(false);
+      await wait(120_000);
+      expect(asked()).toBe(0);
+      focusManager.setFocused(true);
+      await wait(50);
+      expect(asked()).toBe(1);
+      await wait(950);
+      expect(asked()).toBeGreaterThanOrEqual(8);
+      expect(asked()).toBeLessThanOrEqual(12);
+      await wait(1_000);
+      expect(asked()).toBe(20);
+    });
+
+    it("asks as often while the page renders all the time", async () => {
+      const page = await openCards(1, "company");
+      for (let step = 0; step < 600; step += 1) {
+        page.setBusy(false);
+        await wait(200);
+      }
+      expect(asked()).toBeGreaterThanOrEqual(11);
+      expect(asked()).toBeLessThanOrEqual(13);
+    });
+
+    it("does not let cards that arrived together ask together", async () => {
+      await openCards(20, "company");
+      for (let second = 0; second < 180; second += 1) {
+        mock.question.mockClear();
+        await wait(1_000);
+        expect(asked()).toBeLessThanOrEqual(2);
+      }
+    });
+
+    it("leaves a refused card alone, also when the tab comes back", async () => {
+      await openCards(1, "company");
+      mock.question.mockRejectedValue(new InstanceApiError(404, "Not found"));
+      await wait(11_100);
+      expect(asked()).toBe(1);
+      focusManager.setFocused(false);
+      await wait(120_000);
+      focusManager.setFocused(true);
+      await wait(3_000);
+      expect(asked()).toBe(1);
+    });
+
+    it("does not ask again for a card that is not overdue", async () => {
+      await openCards(1, "company");
+      focusManager.setFocused(false);
+      await wait(3_000);
+      focusManager.setFocused(true);
+      await wait(3_000);
+      expect(asked()).toBe(0);
+    });
+  });
+
   for (const [view, line] of lines) {
     it(`closes with “${line}” for ${view.state} ${view.outcome?.kind ?? ""}`, async () => {
       mock.question.mockResolvedValue(view);

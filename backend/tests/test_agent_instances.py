@@ -15,7 +15,7 @@ from deerflow.agent_instances import agent_access
 from deerflow.agent_instances.contract import AgentConflict, AgentDenied, DefinitionSnapshot, NotOwner, Ownerless, Refusal
 from deerflow.agent_instances.directory import InstanceDirectory
 from deerflow.agent_instances.service import AgentInstances
-from deerflow.persistence.agent_instances.model import AgentConversationParticipantRow, AgentConversationRow, AgentDefinitionRevisionRow, AgentInstanceGrantRow, AgentInstanceRow, AgentLifecycleRow, SynthLibraryEntryRow
+from deerflow.persistence.agent_instances.model import AgentConversationParticipantRow, AgentConversationRow, AgentDefinitionRevisionRow, AgentInstanceGrantRow, AgentInstanceJobRow, AgentInstanceRow, AgentLifecycleRow, SynthLibraryEntryRow
 from deerflow.persistence.agent_instances.work import AgentWorkRow
 from deerflow.persistence.base import Base
 from deerflow.persistence.service_connections.model import ServiceConnectionRow, SynthConnectionGrantRow
@@ -42,6 +42,7 @@ async def make_instances(tmp_path, request, monkeypatch):
                 AgentDefinitionRevisionRow,
                 AgentInstanceRow,
                 AgentInstanceGrantRow,
+                AgentInstanceJobRow,
                 AgentLifecycleRow,
                 AgentWorkRow,
                 AgentConversationRow,

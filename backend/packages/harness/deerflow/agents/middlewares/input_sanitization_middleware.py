@@ -106,6 +106,7 @@ _BLOCKED_TAG_NAMES: frozenset[str] = frozenset(
         "connections_not_available",
         "connections_not_reachable",
         "private_accounts_not_allowed",
+        "company_connections_with_a_setting",
         "goal_continuation",
         "active_goal",
         "background_task_event",

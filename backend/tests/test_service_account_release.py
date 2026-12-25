@@ -52,6 +52,7 @@ def seed(db, *, owner, peer, cipher, provider, entry):
             account_label=None,
             scopes_granted=[],
             access_expires_at=None,
+            first_choice="with" if scope == "company" else None,
             wrap_for_id=lambda row_id, value=token: (cipher.wrap(f"service-connection:{row_id}:access", "access-" + value), cipher.wrap(f"service-connection:{row_id}:refresh", value)),
         )
     for index, user in enumerate((owner, owner, peer)):

@@ -11,8 +11,9 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from urllib.parse import urlsplit
 
-from deerflow.agent_instances.contract import KEPT_REASONS, AgentConflict, Refusal
+from deerflow.agent_instances.contract import CHOICE_PROBLEMS, KEPT_REASONS, AgentConflict, Refusal
 from deerflow.capabilities.runtime import installation_id
+from deerflow.config import synth_start
 from deerflow.config.extensions_config import (
     ExtensionsConfig,
     McpServerConfig,
@@ -23,6 +24,7 @@ from deerflow.config.extensions_config import (
     read_raw_extensions_config,
     validate_raw_extensions_config,
 )
+from deerflow.persistence.service_connections.model import WITH, WITHOUT, ServiceConnectionRow
 
 BINDING_SECRET = "instance_binding_secret"
 # A connection that does not work now may be switched on for a synth: it can work again.
@@ -51,9 +53,10 @@ def catalogue_binding(row_id):
 
 
 def catalogue_recipients(raw, row_id):
+    """The synths the company's connection is switched on for, each with its owner's choice."""
     key = catalogue_binding(row_id)
     agents = _object(_object(raw, "agentConnections"), "agents")
-    return {instance for instance, grants in agents.items() if isinstance(grants, dict) and _known_grant(grants.get(key))}
+    return {instance: grants[key].get("choice", WITH) for instance, grants in agents.items() if isinstance(grants, dict) and _known_grant(grants.get(key), chosen=True)}
 
 
 def preserve_registry_bindings(previous_servers, servers):
@@ -115,8 +118,10 @@ def _reason(server):
     return None
 
 
-def _known_grant(value):
-    if not isinstance(value, dict) or set(value) != {"given_by", "given_at"}:
+def _known_grant(value, *, chosen=False):
+    """``chosen``: for the company's account at a service, whose switch may keep a choice. It is on whatever that says;
+    a choice nobody can read gives nothing."""
+    if not isinstance(value, dict) or set(value).difference({"choice"} if chosen else ()) != {"given_by", "given_at"}:
         return False
     if not isinstance(value["given_by"], str) or not value["given_by"] or not isinstance(value["given_at"], str):
         return False
@@ -124,6 +129,10 @@ def _known_grant(value):
         return datetime.fromisoformat(value["given_at"]).tzinfo is not None
     except ValueError:
         return False
+
+
+def _readable(choice):
+    return choice if choice in (WITH, WITHOUT) else None
 
 
 def _object(parent, key, *, create=False):
@@ -158,11 +167,13 @@ def _selector(name, identity, binding):
     return hashlib.sha256(json.dumps([name, identity, binding], ensure_ascii=True).encode()).hexdigest()
 
 
-def _stored_company_definitions():
+def _stored_company_definitions(raw, instance=None):
+    """``instance``: with what the synth's owner leaves of each. An entry without a choice is from before there was one."""
     from deerflow.mcp.service_connections import stored_definitions
 
+    choices = {binding: record["choice"] for binding, record in _grants(raw, instance).items() if _known_grant(record, chosen=True) and "choice" in record} if instance else None
     try:
-        return stored_definitions()
+        return stored_definitions(synth_id=instance, synth_choices=choices)
     except Refusal as exc:
         if exc.reason != "sign-in-unavailable":
             raise
@@ -170,13 +181,13 @@ def _stored_company_definitions():
         return {}
 
 
-def _connections(raw, *, include_stored=True):
+def _connections(raw, instance=None, *, include_stored=True):
     servers = _object(raw, "mcpServers")
     try:
         effective = validate_raw_extensions_config(raw).mcp_servers
     except (ValueError, TypeError):
         raise _conflict("not-available") from None
-    catalogue = {name: item for name, item in (_stored_company_definitions() if include_stored else {}).items() if name not in servers}
+    catalogue = {name: item for name, item in (_stored_company_definitions(raw, instance) if include_stored else {}).items() if name not in servers}
     effective = {**effective, **catalogue}
     servers = {**servers, **{name: definition.model_dump() for name, definition in catalogue.items()}}
     identities = {name: installation_id(name, definition) for name, definition in servers.items()}
@@ -208,12 +219,21 @@ def _current():
 def granted_connections(instance):
     """Read the current file strictly. Only a valid, enabled, uniquely bound grant is usable.
 
-    One that lost its app, or whose private account is not allowed, is listed
-    too, with its reason: the synth says so, and it gives no tools.
+    One that lost its app, whose private account is not allowed, or whose choice
+    cannot be applied is listed too, with its reason: the synth says so, and it
+    gives no tools.
     """
     raw = _current()
     entries = _grants(raw, instance)
-    return [item for item in _connections(raw) if item.binding and (not item.reason or (item.catalogue or {}).get("app_lost")) and _known_grant(entries.get(item.binding))]
+    return [item for item in _connections(raw, instance) if item.binding and (not item.reason or (item.catalogue or {}).get("app_lost")) and _known_grant(entries.get(item.binding), chosen=bool(item.catalogue))]
+
+
+def given_choice(instance, row_id):
+    """What the synth's owner leaves of the company's connection, as the file has it now. Refused once it is not given."""
+    record = _grants(_current(), instance).get(catalogue_binding(row_id))
+    if not _known_grant(record, chosen=True):
+        raise _conflict("not-given")
+    return record.get("choice", WITH)
 
 
 def list_connections(instance, *, manager, administrator=False):
@@ -225,29 +245,40 @@ def list_connections(instance, *, manager, administrator=False):
     raw = _current()
     entries = _grants(raw, instance)
     result = []
-    items = list(_connections(raw))
-    labels = {}
-    if manager and administrator:
+    items = list(_connections(raw, instance))
+    labels, companys = {}, {}
+    chosen = synth_start.SYNTH_START_READY
+    if manager and administrator or chosen:
         row_ids = [item.catalogue["connection_id"] for item in items if item.catalogue]
         if row_ids:
             from sqlalchemy import select
 
             from deerflow.mcp.service_connections import get_connection_store
-            from deerflow.persistence.service_connections.model import ServiceConnectionRow
 
             store = get_connection_store()
             if store:
                 with store.transaction() as db:
-                    labels = dict(db.execute(select(ServiceConnectionRow.id, ServiceConnectionRow.account_label).where(ServiceConnectionRow.scope == "company", ServiceConnectionRow.id.in_(row_ids))).all())
+                    row = ServiceConnectionRow
+                    rows = db.execute(select(row.id, row.account_label, row.choice).where(row.scope == "company", row.id.in_(row_ids))).all()
+                labels = {row.id: row.account_label for row in rows} if manager and administrator else {}
+                companys = {row.id: row.choice for row in rows}
     for item in items:
         record = entries.get(item.binding)
-        given = item.binding is not None and _known_grant(record)
+        given = item.binding is not None and _known_grant(record, chosen=bool(item.catalogue))
         if not manager and (not given or item.reason):
             continue
         view = {"name": item.name, "service_name": item.catalogue["label"].removesuffix(" (company)") if item.catalogue else None}
         service_id = item.catalogue["service_id"] if item.catalogue else None
         service = catalogue.entry(service_id) if service_id else None
         view.update(picture=catalogue.picture_url(service_id) if service_id else None, glyph=service.display.glyph if service else None)
+        if chosen and item.catalogue:
+            words = service.display.choices if service and service.actions else None
+            # The owner's and the company's; the stricter of the two holds. One that nobody can read is not shown.
+            view.update(
+                choice=_readable(record.get("choice", WITH)) if given else None,
+                company_choice=_readable(companys.get(item.catalogue["connection_id"])),
+                choices=words.model_dump(by_alias=True) if words else None,
+            )
         if manager:
             note = service.display.limit_notes.get("company") if service else None
             try:
@@ -269,7 +300,8 @@ def list_connections(instance, *, manager, administrator=False):
                 given_at=record["given_at"] if given else None,
                 given_by=record["given_by"] if given else None,
                 can_give=item.reason in _CAN_GIVE,
-                reason=item.reason,
+                # Nobody repairs a choice that cannot be applied, but it can be switched off or chosen anew.
+                reason="no-longer-offered" if item.reason in CHOICE_PROBLEMS else item.reason,
             )
         result.append(view)
     return result
@@ -288,8 +320,39 @@ def connection_recipients(raw):
     return recipients
 
 
-def change_grant(instance, selector, actor_id, *, give):
-    """The caller is the synth's owner and keeps that through this locked change."""
+def _service_name(item):
+    return item.catalogue["label"].removesuffix(" (company)") if item.catalogue else item.name
+
+
+def _entry_with_choice(target):
+    """The service of the company's account while its tools are sorted, or None: then there is nothing to choose."""
+    from deerflow.mcp.service_connections import get_connection_store
+
+    store = get_connection_store() if target.catalogue else None
+    entry = store and store.catalog.entry(target.catalogue["service_id"], "own")
+    return entry if entry and entry.actions else None
+
+
+def _check_choice(target, choice, *, there):
+    """``there``: whether there is anything to choose."""
+    if not there:
+        raise AgentConflict(f"There is nothing to choose for {_service_name(target)} right now.", reason="no-choice")
+    if choice == WITH and target.server._choice != WITH:
+        raise AgentConflict("Not with the company's account. An administrator can change that.", reason="company-choice")
+
+
+def _first_choice(target):
+    """What a switch begins with when none is named: never more than the company leaves, and less where the tools are sorted."""
+    return WITH if target.server._choice == WITH and _entry_with_choice(target) is None else WITHOUT
+
+
+def _change(instance, selector, edit):
+    """Under the lock of the file. ``edit`` gets its content and the connection, or None, and says whether to save.
+
+    Returns the company's service and what the owner now leaves of it, or None where the switch is off or has no choice.
+
+    The connection is judged without this synth's own choice, which may be what has to be repaired.
+    """
     try:
         file = ExtensionsConfig.resolve_config_path()
     except (OSError, ValueError, RuntimeError):
@@ -313,32 +376,77 @@ def change_grant(instance, selector, actor_id, *, give):
             if item.binding and isinstance(secret, str) and secret.startswith("adopted:") and _selector(item.name, installation_id(item.name, item.stored), None) == selector:
                 target = item
                 break
+        if edit(raw, target):
+            validate_raw_extensions_config(raw)
+            atomic_write_extensions_config(file, raw)
+        if not synth_start.SYNTH_START_READY or target is None or not target.catalogue:
+            return None
+        from deerflow.mcp.service_connections import get_connection_store
+
+        record = _grants(raw, instance).get(target.binding)
+        store = get_connection_store()
+        entry = store and store.catalog.entry(target.catalogue["service_id"], "own")
+        return (entry, record.get("choice", WITH)) if entry and record else None
+
+
+def change_grant(instance, selector, actor_id, *, give, choice=None):
+    """The caller is the synth's owner and keeps that through this locked change.
+
+    A ``choice`` that is named replaces the saved one; without one, a switch that is on stays as it is.
+    """
+
+    def edit(raw, target):
         if target is None:
             if not give:
-                return
+                return False
             raise _conflict("removed")
         entries = _grants(raw, instance, create=give)
         key = target.binding
-        if give:
-            if target.reason not in _CAN_GIVE:
-                raise _conflict(target.reason)
-            if key is None:
-                metadata = target.stored.setdefault("capability", {})
-                if not isinstance(metadata, dict) or BINDING_SECRET in metadata:
-                    raise _conflict("not-available")
-                metadata[BINDING_SECRET] = "adopted:" + secrets.token_hex(32)
-                key = binding_id(target.stored)
-            if key in entries:
-                if not _known_grant(entries[key]):
-                    raise _conflict("not-available")
-                return
-            entries[key] = {"given_by": actor_id, "given_at": datetime.now(UTC).isoformat()}
-        elif key in entries:
-            del entries[key]
-        else:
-            return
-        validate_raw_extensions_config(raw)
-        atomic_write_extensions_config(file, raw)
+        if not give:
+            return entries.pop(key, None) is not None
+        if target.reason not in _CAN_GIVE:
+            raise _conflict(target.reason)
+        named = choice if synth_start.SYNTH_START_READY else None
+        if named is not None:
+            # The provider may have taken the lists back since the owner chose: it is kept, and never turns into everything.
+            _check_choice(target, named, there=target.catalogue)
+        if key is None:
+            metadata = target.stored.setdefault("capability", {})
+            if not isinstance(metadata, dict) or BINDING_SECRET in metadata:
+                raise _conflict("not-available")
+            metadata[BINDING_SECRET] = "adopted:" + secrets.token_hex(32)
+            key = binding_id(target.stored)
+        if key in entries:
+            if not _known_grant(entries[key], chosen=bool(target.catalogue)):
+                raise _conflict("not-available")
+            if named is None or entries[key].get("choice") == named:
+                return False
+            entries[key]["choice"] = named
+            return True
+        entries[key] = {"given_by": actor_id, "given_at": datetime.now(UTC).isoformat()}
+        if target.catalogue and synth_start.SYNTH_START_READY:
+            entries[key]["choice"] = named or _first_choice(target)
+        return True
+
+    return _change(instance, selector, edit)
+
+
+def choose_for_grant(instance, selector, choice, *, synth_name):
+    """Change what the synth may do with a company connection that is switched on for it; it never switches one on."""
+
+    def edit(raw, target):
+        if target is None:
+            raise _conflict("removed")
+        _check_choice(target, choice, there=_entry_with_choice(target))
+        record = _grants(raw, instance).get(target.binding)
+        if not _known_grant(record, chosen=True):
+            raise AgentConflict(f"{_service_name(target)} is switched off for {synth_name}. Switch it on first.", reason="not-switched-on")
+        if record.get("choice") == choice:
+            return False
+        record["choice"] = choice
+        return True
+
+    return _change(instance, selector, edit)
 
 
 def current_grant(instance, binding):
@@ -346,13 +454,13 @@ def current_grant(instance, binding):
     raw = _current()
     if not binding:
         raise _conflict("removed")
-    matches = [item for item in _connections(raw) if item.binding == binding]
+    matches = [item for item in _connections(raw, instance) if item.binding == binding]
     if not matches:
         raise _conflict("removed")
     if len(matches) != 1:
         raise _conflict("ambiguous")
     item = matches[0]
-    if not _known_grant(_grants(raw, instance).get(binding)):
+    if not _known_grant(_grants(raw, instance).get(binding), chosen=bool(item.catalogue)):
         raise _conflict("not-given")
     if item.reason in KEPT_REASONS and item.catalogue:
         from deerflow.mcp.service_credentials import _read

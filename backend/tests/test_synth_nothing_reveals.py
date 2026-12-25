@@ -43,6 +43,8 @@ ELSEWHERE = {
     ("POST", ""),
     # What a conversation's synth is, for a person who reads that conversation (test_conversation_read_rule.py).
     ("GET", "/conversations/{thread_id}/instance"),
+    # Instructions written from the words that are sent. It takes no synth's id and reads no synth (test_synth_own_words.py).
+    ("POST", "/instructions"),
 }
 OUTSIDERS = {"shares the other synth": BOB, "no access": DAVE, "administrator": ADMIN}
 
