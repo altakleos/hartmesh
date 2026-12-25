@@ -756,7 +756,9 @@ export function InputBox({
     if (document.activeElement === textareaRef.current)
       setTextareaFocused(true);
   }, []);
-  const [skillSuggestionIndex, setSkillSuggestionIndex] = useState(0);
+  const [highlighted, setHighlighted] = useState<
+    (SlashSuggestion & { query: string | null }) | null
+  >(null);
   const [selectedSlashSkill, setSelectedSlashSkill] =
     useState<SlashSuggestion | null>(null);
   // Null once the box is emptied for its conversation, whose draft is still due.
@@ -1975,14 +1977,6 @@ export function InputBox({
     () => getGoalObjectiveCounter(textInput.value ?? ""),
     [textInput.value],
   );
-  // The list that was opened before the skills were there, until it closes or
-  // another letter is typed. Nothing in it moves when the skills join it.
-  const suggestionList = useRef<HTMLDivElement>(null);
-  const [earlyList, setEarlyList] = useState<{
-    query: string;
-    height: number;
-  } | null>(null);
-  const openedEarly = earlyList !== null && earlyList.query === slashSkillQuery;
   const skillSuggestions = useMemo(() => {
     if (slashSkillQuery === null) {
       return [];
@@ -1991,7 +1985,6 @@ export function InputBox({
       skills,
       slashSkillQuery,
       builtinSlashCommands,
-      openedEarly,
     );
     // Builtin commands own the whole composer line, so they cannot be combined
     // with a skill activation: `/goal` behind a selected skill would submit as
@@ -2002,13 +1995,7 @@ export function InputBox({
     return selectedSlashSkill
       ? matches.filter(({ kind }) => kind === "skill")
       : matches;
-  }, [
-    builtinSlashCommands,
-    openedEarly,
-    selectedSlashSkill,
-    skills,
-    slashSkillQuery,
-  ]);
+  }, [builtinSlashCommands, selectedSlashSkill, skills, slashSkillQuery]);
   // Large text or a low screen: the conversation keeps its room. While a reply is
   // written, the choice above the text needs room too, and Stop and Send stay.
   const textRoom = busyComposer
@@ -2022,14 +2009,50 @@ export function InputBox({
     slashSkillQuery !== null &&
     skillSuggestions.length > 0 &&
     dismissedSkillSuggestionValue !== textInput.value;
+  // The highlight belongs to an entry, wherever others join the open list.
+  const highlightedPlace = skillSuggestions.findIndex(
+    ({ kind, name }) =>
+      highlighted?.query === slashSkillQuery &&
+      highlighted.kind === kind &&
+      highlighted.name === name,
+  );
+  const skillSuggestionIndex = Math.max(highlightedPlace, 0);
+  const highlight = useCallback(
+    (index: number) => {
+      const entry = skillSuggestions[index];
+      setHighlighted(entry ? { ...entry, query: slashSkillQuery } : null);
+    },
+    [skillSuggestions, slashSkillQuery],
+  );
   useLayoutEffect(() => {
-    if (!showSkillSuggestions) setEarlyList(null);
-    else if (skillsLoading && !openedEarly && suggestionList.current)
-      setEarlyList({
-        query: slashSkillQuery,
-        height: suggestionList.current.offsetHeight,
-      });
-  }, [openedEarly, showSkillSuggestions, skillsLoading, slashSkillQuery]);
+    if (!showSkillSuggestions) setHighlighted(null);
+    else if (highlightedPlace < 0) highlight(0);
+  }, [highlight, highlightedPlace, showSkillSuggestions]);
+  // Its lower edge is fixed. Skills that arrive late come in above, so what is
+  // seen stays in its place as long as the same part of the list is below it.
+  const suggestionList = useRef<HTMLDivElement>(null);
+  const belowView = useRef<{ query: string | null; height: number }>(null);
+  const rememberBelowView = useCallback(() => {
+    const list = suggestionList.current;
+    belowView.current = list && {
+      query: slashSkillQuery,
+      height: list.scrollHeight - list.clientHeight - list.scrollTop,
+    };
+  }, [slashSkillQuery]);
+  useLayoutEffect(() => {
+    const list = suggestionList.current;
+    if (list)
+      list.scrollTop =
+        belowView.current?.query === slashSkillQuery
+          ? list.scrollHeight - list.clientHeight - belowView.current.height
+          : 0;
+    rememberBelowView();
+  }, [
+    rememberBelowView,
+    showSkillSuggestions,
+    skillSuggestions,
+    slashSkillQuery,
+  ]);
   const isComposerDisabled = disabled === true;
   const isMockThread = isMock === true;
   const composerLocked =
@@ -2294,11 +2317,6 @@ export function InputBox({
     return () => abortVoiceInput();
   }, [abortVoiceInput, threadId]);
 
-  const reorderedBy = openedEarly ? null : skillSuggestions.length;
-  useEffect(() => {
-    setSkillSuggestionIndex(0);
-  }, [slashSkillQuery, reorderedBy]);
-
   const applySkillSuggestion = useCallback(
     (suggestion: SlashSuggestion) => {
       if (suggestion.kind === "skill") {
@@ -2340,7 +2358,7 @@ export function InputBox({
         const count = skillSuggestions.length;
         const step = event.key === "ArrowDown" ? 1 : count - 1;
         const next = (skillSuggestionIndex + step) % count;
-        setSkillSuggestionIndex(next);
+        highlight(next);
         suggestionList.current?.children[next]?.scrollIntoView({
           block: "nearest",
         });
@@ -2366,6 +2384,7 @@ export function InputBox({
     },
     [
       applySkillSuggestion,
+      highlight,
       showSkillSuggestions,
       skillSuggestionIndex,
       skillSuggestions,
@@ -3272,14 +3291,10 @@ export function InputBox({
           <div className="absolute right-0 bottom-full left-0 z-40 mb-2 px-1">
             <div
               aria-label="Skill suggestions"
-              className="bg-popover/95 text-popover-foreground border-border max-h-[min(18rem,40dvh)] overflow-y-auto rounded-xl border p-1 shadow-lg backdrop-blur-sm"
+              className="bg-popover/95 text-popover-foreground border-border max-h-[min(18rem,40dvh)] overflow-y-auto rounded-xl border p-1 shadow-lg backdrop-blur-sm [overflow-anchor:none]"
+              onScroll={rememberBelowView}
               ref={suggestionList}
               role="listbox"
-              style={
-                openedEarly
-                  ? { maxHeight: `min(${earlyList.height}px,40dvh)` }
-                  : undefined
-              }
             >
               {skillSuggestions.map((suggestion, index) => {
                 const selected = index === skillSuggestionIndex;
@@ -3295,7 +3310,7 @@ export function InputBox({
                     key={`${suggestion.kind}:${suggestion.name}`}
                     onClick={() => applySkillSuggestion(suggestion)}
                     onMouseDown={(event) => event.preventDefault()}
-                    onMouseEnter={() => setSkillSuggestionIndex(index)}
+                    onMouseEnter={() => highlight(index)}
                     role="option"
                     type="button"
                   >
