@@ -13,10 +13,6 @@ from the list, so a reload or a second tab agrees; keep no second copy of it. A 
 cannot hear Start. `useTelegramClock` re-renders what changes with time alone,
 because an unchanged poll renders nothing.
 
-The welcome card is `InputBox`'s `extraFooter`, drawn out of flow. The welcome layout
-anchors the composer by its bottom, so anything added in flow pushes the greeting and
-the starters off a laptop's screen.
-
 A bot's row is the shared `LowRow`: a short state beside its links, other sentences whole
 under it. `lineWarns` colours only what the person must act on, so late messages stay
 outside `needsAttention`. Links are keyed by act to keep the focus. `summaryWaits`

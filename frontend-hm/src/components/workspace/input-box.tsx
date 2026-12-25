@@ -179,7 +179,6 @@ import { OpenAIModels } from "./chats/open-ai-models";
 import { PersonalAttachmentAction } from "./chats/personal-attachment-action";
 import { useCompanySetupCopy } from "./company-setup/copy";
 import { CompanyRowLink, SynthRows } from "./first-page/people-rows";
-import { ReleasedRows } from "./first-page/released-rows";
 import { StarterRows } from "./first-page/starter-rows";
 import {
   abortGoalRequest,
@@ -348,7 +347,6 @@ export function InputBox({
   status = "ready",
   context,
   extraHeader,
-  extraFooter,
   isWelcomeMode,
   threadId,
   draftThreadId = threadId,
@@ -358,7 +356,6 @@ export function InputBox({
   defaultModelLoading: agentLoading = false,
   chatChoice = null,
   initialValue,
-  firstVisit,
   newPerson,
   offerStarterRows = false,
   newChatHeading,
@@ -418,11 +415,6 @@ export function InputBox({
   };
   extraHeader?: React.ReactNode;
   /**
-   * Optional content below the composer, kept in the layout so it cannot
-   * cover message or attachment controls.
-   */
-  extraFooter?: React.ReactNode;
-  /**
    * Whether to render the input in welcome layout (vertically centered,
    * with hero + quick action suggestions).  This is purely a visual flag,
    * decoupled from "the backend has created the thread" — see issue #2746.
@@ -444,7 +436,6 @@ export function InputBox({
   /** The model and thinking time that the server keeps for this chat; null while the browser does. */
   chatChoice?: ChatChoice | null;
   initialValue?: string;
-  firstVisit?: boolean;
   /** Known to have had no answer yet: the hello stands for the heading. */
   newPerson?: boolean | null;
   /** A new chat with the main assistant: it may offer rows to begin with. */
@@ -2342,8 +2333,7 @@ export function InputBox({
     starters.rows.length > 0 ||
     starters.synths.length > 0 ||
     !!starters.company;
-  const showsRows =
-    !asked && (starters.on ? hasServerRows : firstVisit && starters.released);
+  const showsRows = !asked && starters.on && hasServerRows;
   const hello = starters.on && !!newPerson && !earlyComposer;
   useEffect(() => {
     if (textInput.value.trim()) return;
@@ -3371,27 +3361,6 @@ export function InputBox({
                   {setup.copy.whoLink}
                 </button>
               )}
-              {!earlyComposer && firstVisit && starters.released && (
-                <ReleasedRows
-                  attachDisabled={!canAddAttachments}
-                  onAttach={(row) => {
-                    newChatAttachmentStarter.current = row;
-                    setAttachmentsOpen(true);
-                  }}
-                  voice={
-                    voiceInputSupported || showRecording
-                      ? {
-                          disabled: composerLocked,
-                          onClick: showRecording
-                            ? toggleRecording
-                            : toggleVoiceInput,
-                        }
-                      : undefined
-                  }
-                  typeDisabled={composerLocked}
-                  onType={() => textareaRef.current?.focus()}
-                />
-              )}
             </div>
             <div
               aria-hidden
@@ -4200,12 +4169,6 @@ export function InputBox({
         >
           {t.newChat.waitingToSend(t.pages.appName)}
         </p>
-      )}
-
-      {!earlyComposer && extraFooter && (
-        <div className="flex justify-center [@media(max-height:515px)]:hidden">
-          {extraFooter}
-        </div>
       )}
 
       <Dialog open={confirmOpen} onOpenChange={setConfirmOpen}>

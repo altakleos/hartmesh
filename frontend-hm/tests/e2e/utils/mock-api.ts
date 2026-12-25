@@ -79,6 +79,30 @@ export type MockMyFile = {
   url: string;
 };
 
+/** The rows the product itself ships, as the Gateway answers them in English. */
+export const DEFAULT_FIRST_PAGE_ROWS = [
+  {
+    key: "built-in:file",
+    id: "file",
+    does: "attach",
+    title: { en: "Attach a file and ask about it", zh: "" },
+    text: { en: "A spreadsheet, a PDF, a document or a photo", zh: "" },
+  },
+  {
+    key: "built-in:voice",
+    id: "voice",
+    does: "speak",
+    title: { en: "Say it out loud", zh: "" },
+  },
+  {
+    key: "built-in:type",
+    id: "type",
+    does: "write",
+    title: { en: "Type a question", zh: "" },
+    message: { en: "", zh: "" },
+  },
+];
+
 export type MockAPIOptions = {
   threads?: MockThread[];
   models?: Model[];
@@ -1474,6 +1498,16 @@ export function mockLangGraphAPI(page: Page, options?: MockAPIOptions) {
     }
     return route.fallback();
   });
+
+  if (options?.features?.firstPage) {
+    // A spec's own route, registered later, wins.
+    void page.route("**/api/first-page?**", (route) =>
+      route.fulfill({ json: { rows: DEFAULT_FIRST_PAGE_ROWS } }),
+    );
+    void page.route("**/api/first-page/seen", (route) =>
+      route.fulfill({ status: 204 }),
+    );
+  }
 
   // Skills list — settings page and slash autocomplete
   void page.route(isSkillsCollection, (route) => {

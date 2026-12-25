@@ -358,10 +358,10 @@ async def test_nothing_is_noted_or_answered_while_the_gate_is_closed(api, kept, 
     assert await kept.rows("ana") == {}
 
 
-def test_the_gate_is_closed_and_the_described_api_does_not_show_it():
+def test_the_gate_is_open_and_the_described_api_shows_it():
     from app.gateway.app import create_app
     from app.gateway.routers.features import FeaturesResponse
 
-    assert first_page.FIRST_PAGE_READY is False
-    assert not [path for path in create_app().openapi()["paths"] if "first-page" in path]
-    assert "first_page" not in FeaturesResponse.model_json_schema()["properties"]
+    assert first_page.FIRST_PAGE_READY is True
+    assert "/api/first-page" in create_app().openapi()["paths"]
+    assert "first_page" in FeaturesResponse.model_json_schema()["properties"]

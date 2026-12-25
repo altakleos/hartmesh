@@ -1631,8 +1631,8 @@ suggestions:
 # `token_usage` don't depend on it, and what was set up on a screen goes on
 # working when the screen is hidden.
 #
-# starters are prompt data served to compatible clients. At most 6.
-# Unset takes the profile's default. An empty list clears the prompt data.
+# starters is no longer read: a new chat's rows come from starters.json in the
+# tenant bundle or the product pack.
 #
 # product_name is what the product is called wherever a person sees it: the
 # sign-in and setup pages, the browser tab, the workspace when the tenant
@@ -1644,9 +1644,9 @@ suggestions:
 # operator-authored Markdown after sign-in. Omit it or set it to null for the
 # built-in panel. Use "" for an empty panel. About is literal display text.
 #
-# Starters and About content are visible after sign-in. The product name is
-# public. Keep secrets out of all three. An environment reference beginning
-# with `$` is expanded in product_name and starters before validation.
+# About content is visible after sign-in. The product name is public. Keep
+# secrets out of both. An environment reference beginning with `$` is expanded
+# in product_name before validation.
 # About content is always literal. A malformed `ui:` block makes the Gateway
 # return 503 on every route until it is fixed.
 
@@ -1661,20 +1661,14 @@ ui:
   #
   #   [Contact support](https://support.example.com/)
   profile: developer
-  # starters:
-  #   - id: business-review
-  #     title: Monthly business review
-  #     prompt: >-
-  #       Build a monthly business review from the spreadsheet I am about to
-  #       attach, and give me the PDF, Word and Excel versions.
 
 
 # ============================================================================
 # Tenant Bundle
 # ============================================================================
 # One directory the operator writes: brand.json (company_name, logo, colors),
-# an optional PNG or JPEG logo next to it, starters.json (the same shape and
-# rules as ui.starters) and optional provider.json.
+# an optional PNG or JPEG logo next to it, starters.json (the rows of a new
+# chat) and optional provider.json.
 # The Gateway reads it for authenticated workspace content and About.
 # Mount the same directory read-only at /mnt/tenant
 # through sandbox.mounts so skills read the same branding files. Skills own

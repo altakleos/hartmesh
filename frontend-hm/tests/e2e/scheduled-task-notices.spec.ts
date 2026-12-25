@@ -68,7 +68,11 @@ async function installRoutes(
   scheduledTasks = [otherTask, dailyTask],
   threads?: MockThread[],
 ) {
-  mockLangGraphAPI(page, { scheduledTasks, threads });
+  mockLangGraphAPI(page, {
+    scheduledTasks,
+    threads,
+    features: { firstPage: true },
+  });
   await page.route("**/api/scheduled-tasks/notices", (route) =>
     route.fulfill({ json: notices() }),
   );
@@ -256,7 +260,8 @@ for (const { width, height, scroll } of [
         route.fulfill({ json: { first_reply_completed: false } }),
       );
       await page.goto("/workspace/chats/new");
-      const heading = page.getByRole("heading", { name: "New chat" });
+      // A person with no answer yet is greeted instead of "New chat".
+      const heading = page.getByRole("heading", { level: 1 });
       const starters = page
         .getByTestId("new-chat-starters")
         .getByRole("button");

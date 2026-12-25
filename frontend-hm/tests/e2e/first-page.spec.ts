@@ -357,7 +357,6 @@ test(
       .getByRole("button", { name: /in Telegram/ })
       .click();
     await expect(page.getByRole("dialog")).toContainText("Telegram");
-    await expect(page.getByTestId("telegram-welcome-card")).toHaveCount(0);
     await expect
       .poll(() => seen.map((report) => report.keys))
       .toEqual([["pack:apps"]]);
@@ -401,36 +400,20 @@ test("a report that was not taken is made again", async ({ page }) => {
   await expect.poll(() => seen.length).toBe(before + 1);
 });
 
-test.describe("while nothing says the rows are offered", () => {
-  const released = /^Attach a file and ask about it/;
-
-  test(
-    "the released rows are there before the answer is",
-    { tag: "@phone" },
-    async ({ page }) => {
-      mockLangGraphAPI(page);
-      await page.route(
-        "**/api/features",
-        () => new Promise<void>(() => undefined),
-      );
-      await page.goto("/workspace/chats/new");
-      await expect(page.getByRole("button", { name: released })).toBeVisible();
-    },
-  );
-
-  test("a dictated message is sent as it was before", async ({ page }) => {
+test(
+  "while nothing says the rows are offered, none are drawn",
+  { tag: "@phone" },
+  async ({ page }) => {
     mockLangGraphAPI(page);
-    await page.addInitScript(dictation);
-    await page.goto("/workspace/chats/new");
-    await page.getByRole("button", { name: /^Say it out loud/ }).click();
-    await expect(box(page)).toHaveValue("Water the beds");
-    const sent = page.waitForRequest("**/runs/stream");
-    await page.getByRole("button", { name: "Send", exact: true }).click();
-    expect(JSON.stringify((await sent).postDataJSON())).not.toContain(
-      '"dictated"',
+    await page.route(
+      "**/api/features",
+      () => new Promise<void>(() => undefined),
     );
-  });
-});
+    await page.goto("/workspace/chats/new");
+    await expect(box(page)).toBeVisible();
+    await expect(rows(page)).toHaveCount(0);
+  },
+);
 
 test("a row survives its chat app being disabled meanwhile", async ({
   page,

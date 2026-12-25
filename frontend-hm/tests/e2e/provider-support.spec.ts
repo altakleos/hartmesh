@@ -45,15 +45,6 @@ test("keeps the tenant company name out of workspace pages and dialogs", async (
     await expect(page.locator("main").first()).toBeVisible();
     await expect(page.locator("body")).not.toContainText(company);
     expect(await page.title()).not.toContain(company);
-    if (path === "chats/new") {
-      const offer = page.getByTestId("telegram-welcome-card");
-      await expect(
-        offer.getByRole("heading", { name: "Take HartMesh with you" }),
-      ).toBeVisible();
-      await expect(
-        offer.getByText(/Chat with HartMesh on Telegram/),
-      ).toBeVisible();
-    }
   }
 
   const menu = page.getByRole("button", { name: "Settings and more" });

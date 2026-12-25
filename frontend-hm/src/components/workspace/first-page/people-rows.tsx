@@ -12,7 +12,7 @@ import { cn } from "@/lib/utils";
 import { ConversationActionRow } from "../chats/conversation-action-row";
 import { useCompanySetupCopy } from "../company-setup/copy";
 
-import { NARROW_ROW, ROW_CLASS } from "./released-rows";
+import { NARROW_ROW, ROW_CLASS } from "./row-style";
 
 const TILE =
   "bg-primary/10 text-primary grid size-9 shrink-0 place-items-center rounded-lg text-sm";

@@ -61,24 +61,16 @@ describe("subagent batch feature capability", () => {
 });
 
 describe("workspace presentation", () => {
-  it("reads the technical screens and the starters of the server's answer", async () => {
+  it("reads the technical screens of the server's answer", async () => {
     mockedFetch.mockResolvedValueOnce(
       jsonResponse({
         agents_api: { enabled: true },
-        ui: {
-          technical_screens: true,
-          starters: [
-            { id: "review", title: "Monthly review", prompt: "Build it." },
-          ],
-        },
+        ui: { technical_screens: true },
       }),
     );
 
     await expect(fetchWorkspacePresentation()).resolves.toEqual({
       technicalScreens: true,
-      starters: [
-        { id: "review", title: "Monthly review", prompt: "Build it." },
-      ],
     });
   });
 
@@ -89,28 +81,6 @@ describe("workspace presentation", () => {
 
     await expect(fetchWorkspacePresentation()).resolves.toEqual({
       technicalScreens: false,
-      starters: [],
-    });
-  });
-
-  it("drops a starter it could not put on a tile", async () => {
-    mockedFetch.mockResolvedValueOnce(
-      jsonResponse({
-        agents_api: { enabled: true },
-        ui: {
-          starters: [
-            { id: "ok", title: "Fine", prompt: "Do it." },
-            { id: "blank", title: "   ", prompt: "Do it." },
-            { id: "missing" },
-            "not a starter",
-          ],
-        },
-      }),
-    );
-
-    await expect(fetchWorkspacePresentation()).resolves.toEqual({
-      technicalScreens: false,
-      starters: [{ id: "ok", title: "Fine", prompt: "Do it." }],
     });
   });
 });

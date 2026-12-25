@@ -3411,6 +3411,13 @@ Use it as-is. Or tear it apart and make it yours.
 
 ## Core Features
 
+### The first day
+
+A new chat greets people until their first answer. It offers rows to begin with:
+shared synths, entries of the tenant's or the product pack's `starters.json`, and
+for administrators a page with the setup steps. A row goes once it has been used, or seen on enough days.
+"Who can see what" in Settings says who can read chats and where they are kept.
+
 ### Token usage dashboard
 
 Open **Token usage** in the workspace sidebar (`/workspace/usage`) to review

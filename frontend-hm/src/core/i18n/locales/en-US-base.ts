@@ -2716,12 +2716,6 @@ export function createEnUS(product: string): Translations {
       gettingReady: (product: string) => `Getting ${product} ready…`,
       waitingToSend: (product: string) =>
         `You can start typing. Your message is sent when ${product} is ready and you press Send.`,
-      attach: "Attach a file and ask about it",
-      attachDetail: "A spreadsheet, a PDF, a document or a photo",
-      voice: "Say it out loud",
-      voiceDetail: "Your words are typed into the box for you to check",
-      type: "Type a question",
-      typeDetail: "Ask in your own words",
       startAnother: "Start another way",
       answerPlaceholder: "Type your answer",
       useApp: (product: string, app: string) => `Use ${product} in ${app}`,
@@ -3806,9 +3800,6 @@ export function createEnUS(product: string): Translations {
       },
       offer: {
         tip: ({ name }) => `Chat with ${name} on Telegram.`,
-        chatTitle: `Take ${product} with you`,
-        chatBody: `Chat with ${product} on Telegram: ask, send files and get answers on your phone. A few minutes to set up.`,
-        later: "Not now",
       },
       sidebar: {
         attention: ({ count }) => `${count} to check`,

@@ -42,7 +42,6 @@ const response = {
   },
   ui: {
     technical_screens: true,
-    starters: [{ id: "review", title: "Monthly review", prompt: "Review it." }],
   },
 };
 
@@ -148,7 +147,6 @@ describe("shared feature discovery", () => {
       },
       presentation: {
         technicalScreens: true,
-        starters: response.ui.starters,
         isLoading: false,
         unread: false,
       },
@@ -181,7 +179,6 @@ describe("shared feature discovery", () => {
     });
     expect(state().presentation).toEqual({
       technicalScreens: false,
-      starters: [],
       isLoading: false,
       unread: false,
     });

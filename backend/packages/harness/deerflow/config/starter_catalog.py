@@ -19,7 +19,7 @@ from typing import Literal
 
 from deerflow.config.ui_config import DEFAULT_PRODUCT_NAME, MAX_STARTER_PROMPT_CHARS, MAX_STARTER_TITLE_CHARS, MAX_STARTERS
 
-from .pack_list import Fault, PackList, Texts, both, read_icon, read_text, read_texts
+from .pack_list import Fault, Found, PackList, Source, Texts, both, read_icon, read_text, read_texts
 
 DEFAULT_DAYS, MAX_DAYS = 3, 30
 _ID = re.compile(r"[a-z][a-z0-9-]{0,63}")
@@ -119,6 +119,11 @@ def _row(entry: dict, *, as_list: bool, old_form: bool) -> StarterRow:
 
 
 _LIST = PackList("starters", noun="row", most=MAX_STARTERS, max_bytes=65536, read_entry=_row)
+
+
+def read_file(root: str | Path | None, source: Source) -> Found[StarterRow] | None:
+    """One place's list as the render reports it, or None where it has no file."""
+    return _LIST.read_file(root, source)
 
 
 def _named(row: StarterRow, product: str) -> StarterRow:

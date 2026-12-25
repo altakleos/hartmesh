@@ -1276,8 +1276,7 @@ The layout is the skill's contract, and every file is optional:
 │                       reaches out)
 ├── provider.json       {"display_name": "Example Hosting",
 │                        "support_url": "https://support.example.com/help"}
-├── starters.json       [{"id": "business-review", "title": "...", "prompt": "..."}]
-│                       -- optional compatibility data for `ui.starters`
+├── starters.json       optional rows of a new chat (the pack's `starters/` otherwise)
 ├── roles.json          optional role briefs (§ "Roles and the provider’s name")
 └── report-profiles/    <name>.json, loaded by the skill by name ahead of its
                         own `profiles/` (a `services-generic.json` here replaces
@@ -1314,23 +1313,23 @@ report, no restart.
 
 A missing file is not a problem. A malformed one -- a logo that is not a PNG
 or JPEG inside the directory, a colour that is not `#rrggbb`, a company name
-that is blank, longer than 80 characters or spans lines, a starter list that
-breaks the `ui.starters` rules -- degrades that field alone (the name still
-shows without its picture; Home keeps the grid `config.yaml` would have
-shown) and is named in the Gateway log as `tenant bundle: <file>: <rule>`,
+that is blank, longer than 80 characters or spans lines -- degrades that field
+alone (the name still shows without its picture) and is named in the Gateway log as `tenant bundle: <file>: <rule>`,
 never with the value. `gateway/render_config.py --check` (§ "Operator-managed
 models" gives the invocation: an `exec` into the running Gateway, which reads
 the bundle through its own read-only mount, so what it sees is what the
 workspace sees) prints the same problems and one summary line -- whether a
-name and a logo are set, and how many starters there are -- and still renders.
+name and a logo are set, and how many rows its starter list has; faults
+in that list and in the pack's are named too -- and still renders.
 Report profiles remain owned by the skill, which loads and validates them itself;
 generic Gateway diagnostics do not enumerate that directory.
 
 The profile explicitly enables the installed `hartmesh-legacy-report`
 compatibility plugin through `plugins:`. Historical cards, projection and filing
 use that package; disabling its entry and restarting leaves ordinary file access.
-The template supplies `ui.starters` for client compatibility. Tenant
-`starters.json` takes precedence, including an intentionally empty list.
+A new chat's rows come from the tenant's `starters.json`, else the pack's, else
+the built-in defaults. An empty list means no rows; entries with a fault are
+skipped and logged. `ui.starters` in a configuration is no longer read.
 
 ### Technical screens
 
@@ -3373,7 +3372,7 @@ secret to return to the earlier bundle.
 
 Returning to a release before tasks of synths needs the data-disk snapshot taken
 before that upgrade; there is no other way. An earlier Gateway refuses to start
-on the database head `0099_sign_in_synth`. Restore the snapshot with
+on the database head `0098_first_page_marks`. Restore the snapshot with
 the stack stopped (§ "Backup and restore") and start the matching bundle.
 Everything done since the snapshot is lost. A scheduled task whose next time has
 passed by then runs once at that start, even if it already ran after the

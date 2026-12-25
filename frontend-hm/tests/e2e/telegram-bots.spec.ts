@@ -1057,73 +1057,8 @@ test.describe("Telegram bots", () => {
       page.getByText(enUS.settings.channels.description),
     ).toBeVisible();
     await expect(section(page)).toHaveCount(0);
-    await expect(page.getByTestId("telegram-welcome-card")).toHaveCount(0);
     await page.keyboard.press("Escape");
     await expect(page.getByRole("textbox").first()).toBeVisible();
-    await expect(page.getByTestId("telegram-welcome-card")).toHaveCount(0);
-  });
-
-  test("welcome-page card: shown until Not now", async ({ page }) => {
-    await mockTelegram(page);
-    await page.goto("/workspace/chats/new");
-    const card = page.getByTestId("telegram-welcome-card");
-    await expect(card).toBeVisible();
-    await card.getByRole("button", { name: strings.offer.later }).click();
-    await expect(card).toHaveCount(0);
-    await page.reload();
-    await expect(page.getByRole("textbox").first()).toBeVisible();
-    await expect(card).toHaveCount(0);
-  });
-
-  test("the welcome card respects the server's decision for the first connection", async ({
-    page,
-  }) => {
-    await mockTelegram(page, {
-      telegram: { enabled: true, bots: "unavailable", reason: "host-changed" },
-    });
-    const availability = page.waitForResponse("**/api/features");
-    await page.goto("/workspace/chats/new");
-    await availability;
-    await expect(page.getByTestId("add-attachments-button")).toBeVisible();
-    const card = page.getByTestId("telegram-welcome-card");
-    await expect(card).toHaveCount(0);
-    const connect = card.getByRole("button", { name: strings.action.connect });
-
-    await page.unrouteAll({ behavior: "ignoreErrors" });
-    await mockTelegram(page);
-    await page.reload();
-    await connect.click();
-    await expect(
-      page.getByRole("heading", { name: strings.setup.title({ name: NAME }) }),
-    ).toBeVisible();
-  });
-
-  test("the welcome card leaves Home where it was on a laptop", async ({
-    page,
-  }) => {
-    await page.setViewportSize({ width: 1366, height: 657 });
-    await mockTelegram(page);
-    // Routed after the shared mock so these win.
-    await page.route("**/api/features", (route) =>
-      route.fulfill({
-        json: {
-          agents_api: { enabled: true },
-          telegram: READY,
-          // Without it the page draws a files notice a Compose tenant never sees.
-          storage_spaces: { enabled: true, state: "ready", own: "ready" },
-        },
-      }),
-    );
-    await page.goto("/workspace/chats/new");
-    const card = page.getByTestId("telegram-welcome-card");
-    await expect(card).toBeVisible();
-    const composer = page.getByPlaceholder(enUS.composer.placeholder);
-    await expect(composer).toBeInViewport();
-    await composer.click();
-    await composer.fill("Draft a message");
-    await expect(composer).toHaveValue("Draft a message");
-    await card.getByRole("button", { name: strings.offer.later }).click();
-    await expect(card).toHaveCount(0);
   });
 
   test(

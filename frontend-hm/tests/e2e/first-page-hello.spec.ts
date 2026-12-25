@@ -221,20 +221,6 @@ test("says who chose the models only without a company's own", async ({
   await expect(dialog).not.toContainText("chose the models");
 });
 
-test("Settings has no such page while the new chat is as released", async ({
-  page,
-}) => {
-  mockLangGraphAPI(page, { threads: [] });
-  await page.goto("/workspace/chats/new?settings=who");
-  const dialog = page.getByRole("dialog");
-  await expect(
-    dialog.getByRole("button", { name: "Account", exact: false }).first(),
-  ).toHaveAttribute("aria-current", "page");
-  await expect(
-    dialog.getByRole("button", { name: "Who can see what" }),
-  ).toHaveCount(0);
-});
-
 test("only the setup row is active without an AI model", async ({ page }) => {
   await open(page);
   await page.route("**/api/models", (route) =>

@@ -226,7 +226,6 @@ export function useWorkspacePresentation() {
   const { data, isPending, isError } = useFeatures(selectWorkspacePresentation);
   return {
     technicalScreens: data?.technicalScreens ?? false,
-    starters: data?.starters,
     isLoading: isPending,
     /** No answer, or only one from before the last failed read. */
     unread: isError || data === undefined,
