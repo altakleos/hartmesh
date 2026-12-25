@@ -326,8 +326,8 @@ def _switched(config: AppConfig, choices: Choices, choice_rows: list[Row], model
     switches = model_choices.switches_of(choice_rows, choices)
     # Without the pages that explain a mark, it takes no model from anybody. ``RowInfo.marked`` still
     # has it, so what administrators do with the row is recorded and protects it later.
-    counting = marked if where_text_goes.WHERE_TEXT_GOES_READY else ()
-    waiting = model_choices.starting_off(choice_rows, counting, choices, _requested_default(config), keyed(held_keys) if counting else ())
+    ready = where_text_goes.WHERE_TEXT_GOES_READY
+    waiting = model_choices.starting_off(choice_rows, marked, choices, _requested_default(config), keyed(held_keys) if marked else ())
     infos = []
     for model, row in zip(models, choice_rows, strict=True):
         provider = (model.model_extra or {}).get("model_provider")
@@ -343,7 +343,8 @@ def _switched(config: AppConfig, choices: Choices, choice_rows: list[Row], model
                 row.identity,
                 row.listed,
                 marked=row.name in marked,
-                starts_off=row.name in waiting,
+                starts_off=ready and row.name in waiting,
+                will_start_off=not ready and row.name in waiting,
                 good_for=headings.get(row.name),
             )
         )

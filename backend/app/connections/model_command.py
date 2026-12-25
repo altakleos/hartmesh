@@ -239,7 +239,6 @@ def _choices_lines(merged, events, waits=None):
     *waits* says what keeps the earlier release's default from being recorded; None once it is.
     """
     from app.gateway.provider_keys.model_choices import MOVED_BY
-    from deerflow.config import where_text_goes
 
     facts = merged.default_facts()
     if facts is None:
@@ -254,8 +253,8 @@ def _choices_lines(merged, events, waits=None):
         if info.starts_off:
             lines.append(f"{info.name}: off, the model list starts it switched off")
         elif info.on and info.marked:
-            if not where_text_goes.WHERE_TEXT_GOES_READY:
-                why = "which does not count before the pages about it are open"
+            if info.will_start_off:
+                why = "which acts only once the pages about it are open"
             else:
                 why = "which a default ignores" if info.name == requested else "but it is set up here"
             lines.append(f"{info.name}: on; the model list starts it switched off, {why}")
@@ -624,7 +623,7 @@ def _recipients(document, *, would=False):
             if not told and not any(info.marked or info.good_for for info in merged.row_infos()):
                 return {}
             # Counted only for models a mark touches.
-            touched = {info.name for info in merged.row_infos() if info.starts_off}
+            touched = {info.name for info in merged.row_infos() if info.starts_off or info.will_start_off}
             use = model_recipients.read_use(session, installed) if touched else model_recipients.Use(None, None)
             kept = touched & use.chosen if would else frozenset()
             if kept:

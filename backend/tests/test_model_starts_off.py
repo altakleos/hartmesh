@@ -205,7 +205,7 @@ def test_a_customers_mark_takes_a_model_from_nobody_before_the_pages_open(site, 
     assert set(site.start(default="small")) == {"small", "large", "third"}
     assert _resolve_model_name("large") == "large" and events(site.install) == before
     _, report = cn()
-    assert "large: on; the model list starts it switched off, which does not count before the pages about it are open" in report["choices"]
+    assert "large: on; the model list starts it switched off, which acts only once the pages about it are open" in report["choices"]
     # An act of this time holds.
     switch("third", False)
     switch("third", True)

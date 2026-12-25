@@ -6086,7 +6086,10 @@ undescribed.
 Run `cn pack --candidate` on a pack before installing it. Under `marks` you find
 the models it would disable on this installation, each with its number of recent
 users and of custom agents. All of those would fall back to the default, unless
-an administrator enables the model under AI models beforehand.
+an administrator enables the model under AI models beforehand. Releases without the
+new AI models page print the same numbers, but keep the models on until that page
+is there. To exempt one in such a release, an administrator disables it and enables
+it again.
 
 ## Models and tools
 

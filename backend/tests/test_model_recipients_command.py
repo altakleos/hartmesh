@@ -153,14 +153,35 @@ def test_cn_models_says_where_text_goes_and_whom_a_mark_switched_off(ready, inst
     assert cn()[1]["marks"] == []
 
 
-def test_while_the_pages_are_closed_a_mark_is_named_and_switches_nothing_off(installed, cn, capsys, monkeypatch, tmp_path):  # noqa: F811
-    waits = ["passed: the mark does not count before the pages about it are open"]
+def test_while_the_pages_are_closed_a_mark_is_counted_and_switches_nothing_off(installed, cn, capsys, monkeypatch, tmp_path):  # noqa: F811
+    waits = [f"the mark on passed does not act yet; once the pages about it are open, it switches the model off. {COUNTED}"]
     found = candidate(write_pack(tmp_path / "next", marked=("passed",)), capsys, monkeypatch)
     assert found["marks"] == waits
     assert found["where_text_goes"][-1] == "everybody's chats can go to: Rillgate Works, Fallowmere"
     write_pack(installed.root / "pack", marked=("passed",))
     installed.start()
-    assert cn()[1]["marks"] == waits
+    code, report = cn()
+    assert code == 0 and report["marks"] == waits
+    assert "passed: on; the model list starts it switched off, which acts only once the pages about it are open" in report["choices"]
+    # It is on already, so only off and on again records that an administrator wants it.
+    switch("passed", False)
+    switch("passed", True)
+    assert cn()[1]["marks"] == []
+
+
+def test_while_the_pages_are_closed_a_former_default_is_said_to_stay(installed, cn, capsys, monkeypatch, tmp_path):  # noqa: F811
+    choose("passed")
+    choose("own")
+    found = candidate(write_pack(tmp_path / "next", marked=("passed",)), capsys, monkeypatch)
+    assert found["marks"] == ["passed: the mark has no effect, an administrator had it as the default before"]
+
+
+def test_only_a_mark_that_would_act_after_the_opening_is_counted(pack):  # noqa: F811
+    for model in pack.models[1:4]:
+        model["starts_off"] = True
+    pack.key("several")
+    pack.off = {"nobody"}
+    assert [line.split(" does")[0] for line in told(pack)["marks"]] == ["the mark on passed"]
 
 
 def candidate(directory: Path, capsys, monkeypatch) -> dict:

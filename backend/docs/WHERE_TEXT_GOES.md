@@ -133,8 +133,10 @@ switched off by hand. Old-form lists ignore the flag.
 
 `company_keys._switched` applies the flag only while `WHERE_TEXT_GOES_READY` is
 true. Before that a flagged row is offered like any other, since no screen could
-tell its users why it went. `RowInfo.marked` carries the flag regardless: `cn` names
-it, and the events below are recorded, so they count after the opening.
+tell its users why it went. `RowInfo.marked` carries the flag regardless: the
+events below are recorded, so they count after the opening.
+`RowInfo.will_start_off` is true for the rows it will then disable, and `cn` prints
+their numbers.
 
 Such a row reports `RowInfo.starts_off`. `RowInfo.off` is None, since there is no
 person or date to report, so code must test `RowInfo.on`.
