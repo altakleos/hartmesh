@@ -1948,6 +1948,38 @@ for (const act of ["start", "edit"] as const)
       ),
     ).toBe("Compare it with the lease");
   });
+for (const [width, height] of [
+  [390, 844],
+  [1280, 720],
+] as const)
+  for (const label of ["What should be done?", "How will you know it is done?"])
+    test(`whoever types in "${label}" sees there that the assignment was withdrawn, at ${width} px @phone`, async ({
+      page,
+    }) => {
+      const { records } = await prepareAssignments(page);
+      const first = records[0]!;
+      await page.setViewportSize({ width, height });
+      await page.goto(assignmentList + "&work=" + first.id);
+      await enter(page, actButton(page, "Edit…"));
+      const field = page.getByLabel(label);
+      await field.fill("Compare it with the lease");
+      await field.pressSequentially(" and");
+      Object.assign(first, { status: "cancelled" });
+      const said = page.getByText(
+        /^This task was withdrawn, so changes can/,
+      );
+      await expect(said).toBeInViewport({ ratio: 1 });
+      await expect(field).toBeFocused();
+      await expect(field).toBeInViewport({ ratio: 1 });
+      await expect(field).toHaveValue("Compare it with the lease and");
+      const [at, box] = [await field.boundingBox(), await said.boundingBox()];
+      const above = at!.y - (box!.y + box!.height);
+      const below = box!.y - (at!.y + at!.height);
+      const gap = Math.max(above, below);
+      expect(gap).toBeGreaterThanOrEqual(0);
+      // No more than the name of the field stands between.
+      expect(gap).toBeLessThan(64);
+    });
 test("assignment recovery never offers a withdrawal retry on a new draft @phone", async ({
   page,
 }) => {
