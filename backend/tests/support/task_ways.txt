@@ -61,6 +61,9 @@ app/gateway/run_inputs.py: _own_run _store list_thread_inputs
 app/gateway/scheduled_task_access.py: _SchedulerCapability _SchedulerCapability._create _SchedulerCapability._ensure_mutable _SchedulerCapability._list _SchedulerCapability._note _SchedulerCapability._pause_or_delete _SchedulerCapability._require _SchedulerCapability._resume _SchedulerCapability._task _SchedulerCapability._update _SchedulerCapability._view _SchedulerCapability.stop_current_schedule prepare_scheduler_capability
 app/gateway/scheduled_task_validation.py: validate_scheduled_task_create validate_scheduled_task_update
 h/subagents/batch_service.py: SubagentBatchService.read_batch_item SubagentBatchService.read_browser_batch_item
+# Ids alone. For each conversation that isn't the person's own row the route asks ``unowned_chats.may_use``.
+app/gateway/routers/chat_model_choice.py: take_over_from_browser
+h/persistence/thread_model_choices.py: ThreadModelChoices.chats_of
 
 [conversation]
 # Part of something that has asked for the conversation, or was started in it. Whoever calls one of these functions is in this list, too.
@@ -98,6 +101,8 @@ h/extensions/run_evidence.py: StoreRunEvidenceReader.__init__ StoreRunEvidenceRe
 h/projects/context.py: resolve_project_context
 h/workspace_changes/__init__.py: __getattr__
 h/workspace_changes/api.py: get_workspace_changes_response
+# A person's own model and thinking time for a conversation, never what is in it.
+h/persistence/thread_model_choices.py: ThreadModelChoices.get ThreadModelChoices.hand_over ThreadModelChoices.holding ThreadModelChoices.keep ThreadModelChoices.settle
 
 [due]
 # Telegram asks these, and with them whoever may use the synth. They ask the rule once Telegram does.
@@ -141,6 +146,8 @@ app/gateway/deps.py: <module> _cleanup_recovered_scheduled_goals _drain_inflight
 # Whoever takes a store from one of these is found by the store's name.
 app/gateway/deps.py: get_scheduled_task_repo get_scheduled_task_run_repo get_subagent_batch_repo get_thread_store
 app/gateway/routers/features.py: _scheduled_tasks_feature
+# Whether the settings name a database elsewhere.
+app/gateway/who_can_see_here.py: _stored_outside
 app/gateway/search_corpus.py: available_message_search_provider
 app/gateway/left_sessions.py: end_left_sessions
 app/gateway/resident_runtime.py: ResidentRuntime._close_for_file_settlement ResidentRuntime._close_incomplete_resident ResidentRuntime._inventory_runs ResidentRuntime._reconcile_rows ResidentRuntime.drain_workers ResidentRuntime.inventory_runs ResidentRuntime.recover_originals ResidentRuntime.seal ResidentRuntime.settle_pending install_resident_runtime
@@ -178,6 +185,7 @@ h/skills/mutations/service.py: HostSkillMutationService._sources_locked
 
 [operator]
 # Commands on the machine: ids, states and numbers.
+app/connections/model_recipients.py: read_use
 app/gateway/agent_operator_actions.py: OperatorActions._close OperatorActions._unfinished_attempts OperatorActions._wait_closed_work
 app/gateway/agent_operator_rollback.py: _exclude_writers check_rollback
 app/gateway/agent_operator_services.py: OperatorCommands._list OperatorCommands._snapshot OperatorCommands._status operator_services
@@ -208,6 +216,9 @@ h/persistence/user/preferences.py: UserPreferencesRepository.has_finished_reply
 # About the synth itself, or about conversations that belong to no task.
 app/connections/personal_grants.py: _accessible
 app/gateway/agent_discovery.py: _conversations _earlier _view
+# Whether others read a chat: yes or no. Whether the person has written to a shared synth: its name and owner.
+app/gateway/chat_readers.py: _nobody_else_reads
+app/gateway/first_page.py: note_admitted synth_rows
 app/gateway/provider_keys/model_overview.py: _activity
 app/gateway/routers/agent_home.py: home_operation
 app/gateway/routers/agent_instances.py: _present_memory instance_connections

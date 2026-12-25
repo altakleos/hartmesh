@@ -31,7 +31,7 @@ from test_threads_router import _write_checkpoint
 
 from deerflow.agent_instances import timed_tasks
 from deerflow.agent_instances.work import AgentWork
-from deerflow.config import paths
+from deerflow.config import paths, where_text_goes
 from deerflow.config.scheduler_config import SchedulerConfig
 from deerflow.extensions import EMPTY_EXTENSIONS
 from deerflow.persistence import models as _every_table  # noqa: F401
@@ -47,6 +47,7 @@ from deerflow.persistence.scheduled_tasks import ScheduledTaskRepository
 from deerflow.persistence.scheduled_tasks.model import SYNTH_CONTEXT_MODE, ScheduledTaskRow
 from deerflow.persistence.subagent_batches import SubagentBatchRepository
 from deerflow.persistence.thread_meta.model import ThreadMetaRow
+from deerflow.persistence.thread_model_choices import ThreadModelChoices
 from deerflow.persistence.thread_reads import ThreadReadRepository
 from deerflow.persistence.user.model import UserRow
 from deerflow.runtime.runs.manager import RunManager
@@ -269,6 +270,8 @@ async def case(instances, monkeypatch, gateway, tmp_path):
     async with sf() as session, session.begin():
         (await session.get(UserRow, "administrator")).system_role = "admin"
     monkeypatch.setattr(timed_tasks, "SYNTH_TASKS_READY", True)
+    monkeypatch.setattr(where_text_goes, "WHERE_TEXT_GOES_READY", True)
+    state.thread_model_choices = ThreadModelChoices(sf)
     monkeypatch.setattr(console, "get_session_factory", lambda: sf)
     for module in (synth_tasks, scheduled_tasks):
         monkeypatch.setattr(module, "get_config", lambda: SimpleNamespace(scheduler=SchedulerConfig()), raising=False)
@@ -348,7 +351,7 @@ OWN = {"/api/console/runs", *(THREAD + "/subagent-batches" + rest for rest in ("
 # Asked too, and without words of a task for anybody. What is under a conversation is closed with it (tested below).
 SILENT = {
     THREAD + rest
-    for rest in """/artifacts/{path:path} /goal /inputs /mcp-tasks /mcp-tasks/{task_id} /presented-files /scheduled-task-events /scheduled-tasks
+    for rest in """/artifacts/{path:path} /goal /inputs /mcp-tasks /mcp-tasks/{task_id} /model-choice /presented-files /scheduled-task-events /scheduled-tasks
     /service-questions/{request_id} /shared-files /shared-history /subagent-batches/{batch_id}/items/{position} /token-usage /uploads/limits /uploads/list
     /runs /runs/by-idempotency-key /runs/page /runs/{run_id} /runs/{run_id}/artifacts/archive /runs/{run_id}/delivery /runs/{run_id}/feedback
     /runs/{run_id}/feedback/stats /runs/{run_id}/join /runs/{run_id}/output /runs/{run_id}/stream /runs/{run_id}/workspace-changes""".split()
@@ -365,13 +368,13 @@ SILENT = {
     *("/api/shared-conversations" + rest for rest in ["", *"/draft /mine /{publication_id} /{publication_id}/members/{member_id}".split()]),
     *("/api/assistants/{assistant_id}" + rest for rest in ("", "/graph", "/schemas")),
     *"/api/account/export /api/account/export/parts/{number} /api/console/stats /api/console/usage /api/files /api/files/{path:path}".split(),
-    *"/api/runs/{run_id}/feedback /api/scheduler /api/spaces /api/suggestions/config /api/thread-activity".split(),
+    *"/api/model-choices/new-chats /api/runs/{run_id}/feedback /api/scheduler /api/spaces /api/suggestions/config /api/thread-activity".split(),
 }
 # These routers know nothing of a synth's tasks; a route of theirs that names one makes this red.
 ELSEWHERE = set(
-    """agents ai_models app auth branding capabilities channel_connections channels company_model_keys connections features im_notification_preferences input_polish
+    """agents ai_models app auth branding capabilities channel_connections channels company_model_keys connections features first_page im_notification_preferences input_polish
     integrations knowledge managed_models mcp memory model_states models password_links people personal_mcp plugins product project_documents project_thread_files projects
-    provider_keys router shared sign_in_routes skill_mutations skills slack_app subagents themes trash user_preferences voice_input""".split()
+    provider_keys router shared sign_in_routes skill_mutations skills slack_app subagents themes trash user_preferences voice_input where_text_goes""".split()
 )
 
 
@@ -414,6 +417,7 @@ FINDS = {
 # What changes a conversation or its files, where a body is asked for before the conversation is.
 _file = {"files": {"file": ("note.txt", b"note")}, "params": {"operation_id": "b" * 32}}
 TALKS = {
+    ("PUT", THREAD + "/model-choice"): {"json": {"model_name": None, "mode": None}},
     ("POST", TALK + "/participants"): {"json": {"user_id": "carol"}},
     ("POST", TALK + "/files"): _file,
     ("POST", TALK + "/files/operations"): _file,
@@ -432,14 +436,14 @@ CHANGES = {
         "PATCH": "S S/memory/facts/{fact_id} /api/spaces/{space_id}",
         "PUT": """S/connections/{connection_id} S/connections/{connection_id}/choice S/home/content S/home/operations/content S/my-connections/{service_id}
         S/my-connections/{service_id}/choice S/sharing/{user_id} /api/spaces/{space_id}/content
-        /api/spaces/{space_id}/grants""",
+        /api/spaces/{space_id}/grants /api/model-choices/new-chats""",
         "POST": """/api/account/export /api/agent-instances /api/agent-instances/company/owner /api/agent-instances/instructions /api/agent-instances/notices/seen
         /api/agent-instances/sharing /api/assistants/search
         S/before-upgrade/files/remove S/before-upgrade/files/save-to-library S/conversations S/files/recovery S/home/files S/home/operations S/library/remove-mine S/lifecycle
         S/lifecycle/abandon S/memory/facts S/memory/import S/owner S/work S/work/start /api/file-browser/v1/shared/remove /api/runs/stream /api/runs/wait /api/scheduled-tasks
         /api/scheduled-tasks/preview-cron /api/shared-conversations /api/shared-conversations/{publication_id}/continue /api/shared-conversations/{publication_id}/undo /api/spaces
         /api/spaces/{space_id}/attachments/retire /api/spaces/{space_id}/files /api/spaces/{space_id}/import /api/spaces/{space_id}/lifecycle /api/spaces/{space_id}/recovery
-        /api/synth-tasks /api/threads""",
+        /api/synth-tasks /api/threads /api/model-choices/from-browser""",
     }.items()
     for path in (SYNTH + path[1:] if path.startswith("S") else path for path in paths.split())
 }

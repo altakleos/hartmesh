@@ -196,6 +196,21 @@ async def test_a_browser_hands_over_only_for_chats_its_person_can_open(made, ope
 
 
 @pytest.mark.asyncio
+async def test_a_browser_hands_over_for_a_chat_without_an_owner_that_its_person_wrote(made, opened, monkeypatch):
+    theirs, unproved = [(await made.threads.create(operation(), user_id=None))["thread_id"] for _ in range(2)]
+
+    async def wrote(_app, person, chat):
+        return (person, chat) == ("bob", theirs)
+
+    monkeypatch.setattr("app.gateway.unowned_chats._wrote_it", wrote)
+    nothing = {"model_name": None, "mode": None}
+    async with made.client(BOB) as client:
+        answer = await client.post(BROWSER, json={"chats": {theirs: "own", unproved: "own"}, "general": nothing, "new_chats": nothing})
+    assert answer.status_code == 204, answer.text
+    assert await rows(made) == {(theirs, "bob"): Choice("own", None)}
+
+
+@pytest.mark.asyncio
 async def test_without_a_database_it_is_said(instances, monkeypatch, opened):  # noqa: F811
     made = await people_case(instances, monkeypatch)
     made.app.include_router(chat_model_choice.router)

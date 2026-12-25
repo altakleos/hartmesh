@@ -122,11 +122,12 @@ async def keep_model_choice_for_new_chats(body: ModelChoice, request: Request) -
 async def take_over_from_browser(body: FromBrowser, request: Request) -> Response:
     """Fill in, once for each browser, what this one kept; nothing that is here changes."""
     from app.gateway.deps import get_thread_store
+    from app.gateway.unowned_chats import may_use
 
     choices, person, threads = _choices(request), _person(request), get_thread_store(request)
     chats, to_ask = await choices.chats_of(person, body.chats)
     for thread_id in sorted(to_ask):
-        if await threads.check_access(thread_id, person, require_existing=True):
+        if await may_use(request, threads, thread_id, [person], require_existing=True):
             chats.add(thread_id)
     own = {thread_id: name for thread_id, name in body.chats.items() if name.isprintable()}
     await choices.hand_over(person, chats, own=own, general=body.general.choice(), new_chats=body.new_chats.choice())
