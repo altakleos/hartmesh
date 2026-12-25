@@ -78,6 +78,7 @@ def _save(session, value, *, owner=None, first_wrap=None):
         scopes_granted=["read"],
         account_label=value,
         access_expires_at=None,
+        first_choice="with" if owner is None else None,
         wrap_for_id=wrap,
     )
 

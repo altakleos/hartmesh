@@ -27,6 +27,7 @@ from deerflow.mcp.service_host_binding import client_hosts
 from deerflow.persistence.postgres_schema import dsn_with_search_path
 from deerflow.persistence.service_connections.model import ConnectionClientRow, ConnectionServiceRow, ProviderAppRow, ServiceConnectionRow, ServiceSignInRow
 from deerflow.persistence.service_connections.sql import ServiceConnectionRepository
+from deerflow.persistence.service_questions.model import ServiceQuestionRow
 from deerflow.persistence.user.access import DisabledIdentityRow, RoleLimitRow
 from deerflow.persistence.user.model import UserRow
 from deerflow.runtime.user_context import reset_current_user, set_current_user
@@ -35,7 +36,7 @@ from support.service_endpoint_stub import ServiceEndpointStub, route_service_stu
 from support.sign_in_service_stub import App, Installation, SignInServiceStub
 
 RETURN = "https://app.example.test/api/connections/callback"
-TABLES = (ConnectionClientRow, ConnectionServiceRow, ProviderAppRow, ServiceConnectionRow, ServiceSignInRow, UserRow, DisabledIdentityRow, RoleLimitRow)
+TABLES = (ConnectionClientRow, ConnectionServiceRow, ProviderAppRow, ServiceConnectionRow, ServiceSignInRow, ServiceQuestionRow, UserRow, DisabledIdentityRow, RoleLimitRow)
 BOTH_DATABASES = pytest.mark.parametrize("database", ["sqlite", "postgres"], indirect=True)
 
 
@@ -62,8 +63,8 @@ class Company:
         self.service, self.sessions, self.slug, self.key, self.signer, self.vendor = service, sessions, slug, key, signer, vendor
         self.pages = []  # Every address a browser was sent to.
 
-    def begin(self, person, *, scope="personal"):
-        return sign_in.start(self.service, self.slug, scope=scope, user=person, administrator=person == ADMINISTRATOR, return_to="/workspace", product="Test")
+    def begin(self, person, *, scope="personal", choice=None):
+        return sign_in.start(self.service, self.slug, scope=scope, user=person, administrator=person == ADMINISTRATOR, return_to="/workspace", product="Test", choice=choice)
 
     async def browse(self, url):
         """The browser follows the address, and brings back what the return address was given."""

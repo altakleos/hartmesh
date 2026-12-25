@@ -125,6 +125,25 @@ class SynthLibraryEntryRow(Base):
     source_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
 
 
+class AgentInstanceJobRow(Base):
+    """The job a synth was made from, as it was then; ``agent_instances/jobs.py`` says who reads which part."""
+
+    __tablename__ = "agent_instance_jobs"
+    instance_id: Mapped[str] = mapped_column(String(32), ForeignKey("agent_instances.id"), primary_key=True)
+    # None, as title and text: made from its creator's own words.
+    job_id: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    title: Mapped[dict | None] = mapped_column(JSON(none_as_null=True), nullable=True)
+    text: Mapped[dict | None] = mapped_column(JSON(none_as_null=True), nullable=True)
+    needs: Mapped[list] = mapped_column(JSON)
+    first: Mapped[dict | None] = mapped_column(JSON(none_as_null=True), nullable=True)
+    skills: Mapped[list | None] = mapped_column(JSON(none_as_null=True), nullable=True)
+    work_policy: Mapped[dict | None] = mapped_column(JSON(none_as_null=True), nullable=True)
+    # The owner's first conversation with it, the file each need got, and when they put the needs away.
+    first_thread_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    given: Mapped[dict | None] = mapped_column(JSON(none_as_null=True), nullable=True)
+    hidden_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
 class AgentMemoryRow(Base):
     """Platform memory belongs to an instance, including every summary field."""
 

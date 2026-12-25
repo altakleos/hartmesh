@@ -27,7 +27,7 @@ def test_company_switch_follows_only_the_current_database_row(tmp_path, monkeypa
     file.write_text('{"mcpServers":{}}', encoding="utf-8")
     monkeypatch.setenv("DEER_FLOW_EXTENSIONS_CONFIG_PATH", str(file))
     current = definition()
-    monkeypatch.setattr(connections, "_stored_company_definitions", lambda: {"sample-mail": current})
+    monkeypatch.setattr(connections, "_stored_company_definitions", lambda *_: {"sample-mail": current})
     [item] = connections.list_connections("synth", manager=True)
     assert item["service_name"] == "Sample Mail" and item["service_id"] == "sample-mail" and item["account_label"] is None
     connections.change_grant("synth", item["id"], "owner", give=True)
@@ -44,7 +44,7 @@ def test_company_switch_follows_only_the_current_database_row(tmp_path, monkeypa
 
 
 def test_by_address_names_take_precedence_and_stored_personal_rows_never_enter_company_grants(monkeypatch):
-    monkeypatch.setattr(connections, "_stored_company_definitions", lambda: {"sample-mail": definition()})
+    monkeypatch.setattr(connections, "_stored_company_definitions", lambda *_: {"sample-mail": definition()})
     rows = list(connections._connections({"mcpServers": {"sample-mail": {"type": "http", "url": "https://legacy.example"}}}))
     assert len(rows) == 1 and rows[0].server.url == "https://legacy.example"
 
@@ -64,7 +64,7 @@ async def test_run_discovery_loads_both_scopes_without_crossing_a_file_name(monk
 
 
 def test_forged_file_metadata_does_not_issue_a_stored_connection(monkeypatch):
-    monkeypatch.setattr(connections, "_stored_company_definitions", dict)
+    monkeypatch.setattr(connections, "_stored_company_definitions", lambda *_: {})
     (item,) = connections._connections({"mcpServers": {"fake": {"type": "http", "url": "https://legacy.test", "service_connection": {"scope": "company", "unusable": "switched-off"}}}})
     assert item.catalogue is None and item.reason is None
 
@@ -73,7 +73,7 @@ def test_unavailable_service_database_keeps_by_address_company_grants(monkeypatc
     from deerflow.agent_instances.contract import Refusal
     from deerflow.mcp import service_connections
 
-    def unavailable():
+    def unavailable(**_):
         raise Refusal("Connections database is unavailable.", reason="sign-in-unavailable", status=503)
 
     monkeypatch.setattr(service_connections, "get_connection_store", lambda: object())

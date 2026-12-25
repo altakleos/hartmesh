@@ -80,7 +80,7 @@ def conversation(installation, tmp_path, monkeypatch, request):
                 access_expires_at=None,
                 wrap_for_id=lambda row_id, token=token: (env.store.cipher.wrap(f"service-connection:{row_id}:access", token), None),
             )
-            db.add(SynthConnectionGrantRow(agent_instance_id=bound.instance.id, connection_id=ids[user], user_id=user, granted_at=now))
+            db.add(SynthConnectionGrantRow(agent_instance_id=bound.instance.id, connection_id=ids[user], user_id=user, granted_at=now, choice="with"))
     events = []
 
     class Journal(RunJournal):
@@ -245,7 +245,7 @@ async def test_departure_or_disabled_sender_stops_cached_tool(instances, install
                 access_expires_at=None,
                 wrap_for_id=lambda id_: (store.cipher.wrap(f"service-connection:{id_}:access", "access-seed"), None),
             )
-            db.add(SynthConnectionGrantRow(agent_instance_id=bound.instance.id, connection_id=id_, user_id=sender.subject_id, granted_at=now))
+            db.add(SynthConnectionGrantRow(agent_instance_id=bound.instance.id, connection_id=id_, user_id=sender.subject_id, granted_at=now, choice="with"))
         set_connection_store(store)
         _file(tmp_path, monkeypatch)
         monkeypatch.setattr(connection_tools, "connections_enabled", lambda: True)

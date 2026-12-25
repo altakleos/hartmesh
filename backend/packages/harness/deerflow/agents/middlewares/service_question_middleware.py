@@ -21,7 +21,9 @@ run begins with a synthetic repeat of the stored tool call, executed by the
 run's own tool and interceptors with the stored state and picked value set on
 ``replaying``. The model receives that tool result; a declining value also
 blocks any later tool call of the run. When delivery fails, the row reopens,
-no model step runs and the run stops.
+no model step runs and the run stops. A question that ended because a choice
+keeps the tool back is no failure: nothing is repeated, and the model is told
+that it was not done, or that nobody knows it.
 """
 
 from __future__ import annotations
@@ -63,10 +65,20 @@ _REPLAY = "_service_question_replay"
 _DECLINED = "_service_question_declined"
 _REFUSED = "_service_question_refused"
 _STATES = "_service_question_states"
-# What the model reads beside a card, by its row's state. One still ``sending`` in another run's model step has an answer on its way.
-_NOTICES = {"not_answered": words.NOT_ANSWERED, "unknown": words.UNKNOWN, "sending": words.UNKNOWN}
+# What the model reads in place of the call that carries an answer, once a choice has ended its question, by the row's state.
+_ENDED = {"held_back": words.HELD_BACK, "unknown": words.UNKNOWN_SINCE}
+# What the model reads beside a card. One still ``sending`` in another run's model step has an answer on its way; ``stopping`` is the same after
+# a choice. ``unknown`` does not say whether a choice or a later message ended it.
+_NOTICES = {"not_answered": words.NOT_ANSWERED, "refusing": words.DECLINED, "unknown": words.UNKNOWN, "sending": words.UNKNOWN, "held_back": words.HELD_BACK, "stopping": words.UNKNOWN_SINCE}
+# In place of these where it was the company's account: the person who was asked may not have changed it.
+_COMPANYS = {words.HELD_BACK: words.HELD_BACK_COMPANYS, words.UNKNOWN_SINCE: words.UNKNOWN_COMPANYS}
 SERVER_OWNED_CONTEXT_KEYS = frozenset({ASKER_KEY, VENDOR_KEY, _CARDS, _REPLAY, _DECLINED, _REFUSED, _STATES})
 """Run context keys no caller may supply: the Gateway stamps the first, this middleware the rest."""
+
+
+def _said(notices: Mapping[str, str], state: str | None, scope: str | None) -> str | None:
+    text = notices.get(state)
+    return _COMPANYS.get(text, text) if scope == "company" else text
 
 
 def _repository():
@@ -98,6 +110,13 @@ def asker(runtime: Any) -> dict | None:
     return dict(stamped)
 
 
+def _synth_id(context: Mapping) -> str | None:
+    from deerflow.agent_instances.conversations import AGENT_EXECUTION_CONTEXT_KEY
+
+    execution = context.get(AGENT_EXECUTION_CONTEXT_KEY)
+    return execution.instance.id if execution is not None else None
+
+
 def _target(request: ToolCallRequest) -> tuple[str, str, str] | None:
     meta = getattr(request.tool, "metadata", None) or {}
     target = meta.get(TARGET_KEY) if isinstance(meta, Mapping) else None
@@ -121,8 +140,12 @@ def _is_card(message: Any) -> str | None:
     return None
 
 
+def _has(message: Any, artifact: str) -> bool:
+    return isinstance(message, ToolMessage) and isinstance(message.artifact, Mapping) and artifact in message.artifact
+
+
 def _failed_attempt(message: Any) -> bool:
-    return isinstance(message, ToolMessage) and isinstance(message.artifact, Mapping) and "service_question_attempt" in message.artifact
+    return _has(message, "service_question_attempt")
 
 
 def _without_failed_attempts(messages: list) -> list:
@@ -164,7 +187,9 @@ class ServiceQuestionMiddleware(AgentMiddleware[AgentState]):
         except ServiceAsksFirst as question:
             return await self._asked(request, question, 1)
 
-    async def _asked(self, request: ToolCallRequest, question: ServiceAsksFirst, round_: int, *, lost_at: datetime | None = None) -> ToolMessage:
+    async def _asked(self, request: ToolCallRequest, question: ServiceAsksFirst, round_: int, *, lost_at: datetime | None = None, answered: str | None = None) -> ToolMessage:
+        """``answered`` is the question whose answer brought this one, ``lost_at`` when an answer before that may have arrived."""
+        came_from = {"service_question_outcome": {"request_id": answered}} if answered else {}
         context = _context(request.runtime)
         vendor = question.named_vendor
         person = asker(request.runtime)
@@ -178,6 +203,7 @@ class ServiceQuestionMiddleware(AgentMiddleware[AgentState]):
             return _message(request, await _cannot_show(vendor))
         call_id = str(request.tool_call.get("id") or "")
         request_id = await repository.create(
+            synth_id=_synth_id(context),
             thread_id=str(context.get("thread_id") or ""),
             run_id=str(context.get("run_id") or ""),
             requester_id=person["user_id"],
@@ -196,6 +222,11 @@ class ServiceQuestionMiddleware(AgentMiddleware[AgentState]):
             round=round_,
             answered_at=lost_at,
         )
+        if request_id is None:
+            ended = _said(_ENDED, "unknown" if lost_at else "held_back", question.scope)
+            return _message(request, ended.replace("{vendor}", vendor), artifact=came_from or None)
+        if lost_at:
+            came_from["service_question_outcome"]["lost_before"] = True
         card = {
             "version": 1,
             "kind": "human_input_request",
@@ -208,7 +239,7 @@ class ServiceQuestionMiddleware(AgentMiddleware[AgentState]):
             "requester_id": person["user_id"],
             "round": round_,
         }
-        message = _message(request, words.ASKED.replace("{vendor}", vendor), artifact={"human_input": card}, status="success", message_id=f"{CARD_ID_PREFIX}{request_id}")
+        message = _message(request, words.ASKED.replace("{vendor}", vendor), artifact={"human_input": card, **came_from}, status="success", message_id=f"{CARD_ID_PREFIX}{request_id}")
         context.setdefault(_CARDS, set()).add(message.id)
         return message
 
@@ -219,7 +250,8 @@ class ServiceQuestionMiddleware(AgentMiddleware[AgentState]):
         repository = _repository()
         run_id = str(context.get("run_id") or "")
         form = ServiceForm.from_json(row["form"])
-        replay = Replay(row["remote_tool"], row["request_state"], input_responses(form, row["choice"]), row["connection_binding"], row["round"])
+        harmless = row["choice_kind"] == "decline" and not row["answered_at"]
+        replay = Replay(row["remote_tool"], row["request_state"], input_responses(form, row["choice"]), row["connection_binding"], row["round"], harmless=harmless)
         token = replaying.set(replay)
         outcome = {"service_question_outcome": {"request_id": row["id"]}}
 
@@ -242,7 +274,7 @@ class ServiceQuestionMiddleware(AgentMiddleware[AgentState]):
                 await repository.finish(row["id"], run_id, "not_done")
                 return _message(request, told(await _cannot_show(question.named_vendor)), artifact=outcome)
             await repository.finish(row["id"], run_id, "answered")
-            return await self._asked(request, question, row["round"] + 1, lost_at=row["answered_at"])
+            return await self._asked(request, question, row["round"] + 1, lost_at=row["answered_at"], answered=row["id"])
         except ServiceQuestionExpired:
             await repository.finish(row["id"], run_id, "expired")
             return _message(request, told(words.EXPIRED.replace("{vendor}", row["vendor"])), artifact=outcome)
@@ -250,8 +282,11 @@ class ServiceQuestionMiddleware(AgentMiddleware[AgentState]):
             await repository.finish(row["id"], run_id, "not_done")
             raise ServiceBlocked(told(block.guidance), block.tool_artifact["service_notice"]) from None
         except Exception as exc:  # noqa: BLE001 - nothing reached the person; the question stays open
+            state = await repository.release(row["id"], run_id, sent=bool(replay.sent))
+            if ended := _said(_ENDED, state, row["scope"]):
+                context[_DECLINED] = row["choice_kind"] == "decline"
+                return _message(request, ended.replace("{vendor}", row["vendor"]), artifact=outcome)
             logger.warning("service question: the answer could not be sent (%s)", type(exc).__name__)
-            await repository.release(row["id"], run_id, sent=bool(replay.sent))
             context[_REPLAY]["failed"] = True
             lost = bool(replay.sent) and row["choice_kind"] != "decline"
             return _message(request, "The answer was not sent.", artifact={"service_question_attempt": {"request_id": row["id"], "lost": lost}})
@@ -286,13 +321,18 @@ class ServiceQuestionMiddleware(AgentMiddleware[AgentState]):
         if _REPLAY in context or not context.get("run_id") or context.get("is_subagent"):
             return None
         repository = _repository()
-        row = await repository.claimed_by(str(context["run_id"])) if repository is not None else None
+        row = await repository.claimed_by(str(context["run_id"]), synth_id=_synth_id(context)) if repository is not None else None
         context[_REPLAY] = {"call_id": None}
-        if row is None or row["thread_id"] != context.get("thread_id") or row["requester_id"] != resolve_runtime_user_id(runtime) or not row["form"]:
+        if row is None or row["thread_id"] != context.get("thread_id") or row["requester_id"] != resolve_runtime_user_id(runtime):
             return None
         call_id = f"call_{uuid4().hex}"
-        context[_REPLAY] = {"call_id": call_id, "row": row}
         call = AIMessage(content="", tool_calls=[{"name": row["tool"], "args": row["arguments"], "id": call_id, "type": "tool_call"}])
+        if ended := _said(_ENDED, row["state"], row["scope"]):
+            context[_DECLINED] = row["choice_kind"] == "decline"
+            return {"messages": [call, ToolMessage(content=ended.replace("{vendor}", row["vendor"]), tool_call_id=call_id, name=row["tool"], status="error", artifact={"service_question_outcome": {"request_id": row["id"]}})]}
+        if not row["form"]:
+            return None
+        context[_REPLAY] = {"call_id": call_id, "row": row}
         return {"messages": [call], "jump_to": "tools"}
 
     async def _model_view(self, request: ModelRequest) -> ModelRequest:
@@ -304,12 +344,17 @@ class ServiceQuestionMiddleware(AgentMiddleware[AgentState]):
             if _STATES not in context:
                 repository = _repository()
                 context[_STATES] = await repository.states(str(context.get("thread_id") or "")) if repository is not None else {}
-            # A copied conversation has the messages without the rows.
+            # A copied conversation has the messages without the rows. The message with an answer's outcome says itself what was done;
+            # it may be the card of the service's next question, which also says whether an earlier answer was lost.
             attempts = [message.artifact["service_question_attempt"] for message in request.messages if _failed_attempt(message)]
+            outcomes = [(message, message.artifact["service_question_outcome"]) for message in messages if _has(message, "service_question_outcome")]
             lost = {attempt["request_id"]: "unknown" for attempt in attempts if attempt.get("lost", True)}
+            lost |= {_is_card(message): "unknown" for message, outcome in outcomes if outcome.get("lost_before")}
+            told = {outcome["request_id"]: "answered" for _message_, outcome in outcomes}
+            states = {**lost, **told, **context[_STATES]}
             for index in cards:
                 card = messages[index]
-                notice = _NOTICES.get({**lost, **context[_STATES]}.get(_is_card(card), "not_answered"))
+                notice = _said(_NOTICES, states.get(_is_card(card), "not_answered"), card.artifact["human_input"].get("scope"))
                 if notice:
                     vendor = card.artifact["human_input"].get("vendor") or ""
                     messages[index] = append_notice_for_model(card, _message_for(card, notice.replace("{vendor}", vendor)))

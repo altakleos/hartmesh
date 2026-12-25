@@ -2,7 +2,9 @@ import { afterEach, beforeEach, expect, test, rs } from "@rstest/core";
 import { screen, waitFor } from "@testing-library/react";
 
 rs.mock("@/core/auth/AuthProvider", () => ({
-  useAuth: () => ({ user: { id: "reader", permissions: ["*"] } }),
+  useAuth: () => ({
+    user: { id: "reader", permissions: ["agents:read"] },
+  }),
 }));
 rs.mock("@/core/features", () => ({
   useBranding: () => ({}),
@@ -26,6 +28,7 @@ import * as files from "@/core/agent-instances/synth-files";
 import { enUS } from "@/core/i18n/locales/en-US";
 
 import { answer, memberService } from "../../../../fixtures/connection-rows";
+import { choiceWords } from "../../../../fixtures/service-choice";
 import { synthDetail, SYNTH_ID } from "../../../../fixtures/synth";
 import { cleanSynth, renderSynth } from "../../../helpers/render-synth";
 
@@ -111,7 +114,13 @@ test("a step that went through a company connection names it, and any other step
     },
   ]);
   const step = (callId: string) => (
-    <ConnectionUse threadId="thread" runId="run" callId={callId} name="Nova" />
+    <ConnectionUse
+      threadId="thread"
+      runId="run"
+      callId={callId}
+      instanceId={SYNTH_ID}
+      name="Nova"
+    />
   );
   const view = renderSynth(step("call"));
   await screen.findByText(copy.conversation.usedCompany("Calendar"));
@@ -157,7 +166,13 @@ test("a private account's step sends its owner to connect a work account only wh
       }) as never;
     });
     const view = renderSynth(
-      <ConnectionUse threadId="thread" runId="run" callId="call" name="Nova" />,
+      <ConnectionUse
+        threadId="thread"
+        runId="run"
+        callId="call"
+        instanceId={SYNTH_ID}
+        name="Nova"
+      />,
     );
     await waitFor(() =>
       expect(
@@ -169,5 +184,165 @@ test("a private account's step sends its owner to connect a work account only wh
     await waitFor(() => expect(document.body.textContent).toBe(text));
     view.unmount();
     rs.mocked(api.request).mockReset();
+  }
+});
+
+test("a step that was held back from the company's account names what it is limited to, to everybody", async () => {
+  for (const [held_by, choices, told] of [
+    [
+      "company",
+      choiceWords,
+      "The company's Sample Mail was not used for one step: it was set to “Look only”.",
+    ],
+    [
+      "synth",
+      choiceWords,
+      "The company's Sample Mail was not used for one step: it was set to “Look only” for Nova.",
+    ],
+    [
+      "company",
+      null,
+      "The company's Sample Mail was not used for one step: it was set to “Limited”.",
+    ],
+    // Nobody could read the choice, so nothing was given.
+    [
+      undefined,
+      choiceWords,
+      copy.connections.callRefused.noLongerOffered("Sample Mail"),
+    ],
+  ] as const) {
+    rs.mocked(api.request)
+      .mockReset()
+      .mockImplementation(
+        async (url) =>
+          (String(url).includes("/events")
+            ? [
+                {
+                  content: {
+                    changes: {
+                      call_id: "call",
+                      service_id: "sample-mail",
+                      service_name: "Sample Mail",
+                      outcome: "refused",
+                      reason: "held-back",
+                      scope: "company",
+                      held_by,
+                    },
+                  },
+                },
+              ]
+            : answer(
+                [
+                  memberService("sample-mail", {
+                    company: { state: "connected", choice: "with" },
+                    choices,
+                  }),
+                ],
+                { administrator: false },
+              )) as never,
+      );
+    const view = renderSynth(
+      <ConnectionUse
+        threadId="thread"
+        runId="run"
+        callId="call"
+        instanceId={SYNTH_ID}
+        name="Nova"
+      />,
+    );
+    await waitFor(() => expect(document.body.textContent).toBe(told));
+    view.unmount();
+  }
+});
+
+test("a step that was held back names the choice to its owner, and to nobody else", async () => {
+  const name = { en: "Look only", zh: "仅查看" };
+  const text = { en: "Reads.", zh: "读取。" };
+  const other = { name: { en: "May order", zh: "可以下单" }, text };
+  const row = { service_id: "sample-mail", choice: "with" };
+  for (const [owner, own, told] of [
+    // It says what was set then, although it is set otherwise now.
+    [
+      "reader",
+      { ...row, choices: { without: { name, text }, with: other } },
+      "Your Sample Mail was not used for one step: it was set to “Look only” for Nova.",
+    ],
+    [
+      "reader",
+      { ...row, choices: null },
+      "Your Sample Mail was not used for one step: it was set to “Limited” for Nova.",
+    ],
+    [
+      "reader",
+      {
+        ...row,
+        name: "Sample Mail",
+        choices: {
+          without: {
+            name: { en: "{service} drafts in {product}", zh: "草稿" },
+            text,
+          },
+          with: other,
+        },
+      },
+      "Your Sample Mail was not used for one step: it was set to “Sample Mail drafts in HartMesh” for Nova.",
+    ],
+    // The person's list cannot be read.
+    [
+      "reader",
+      null,
+      "Your Sample Mail was not used for one step: it was set to “Limited” for Nova.",
+    ],
+    [
+      "ana",
+      { ...row, choices: { without: { name, text }, with: other } },
+      "Ana's Sample Mail was not used for one step: Nova may not do that with it.",
+    ],
+  ] as const) {
+    rs.mocked(api.request).mockReset();
+    rs.mocked(api.request).mockImplementation(async (url) => {
+      const path = String(url);
+      if (path.endsWith("/my-connections")) {
+        if (!own) throw new Error("offline");
+        return { connections: [own] } as never;
+      }
+      if (path.includes("/events"))
+        return [
+          {
+            content: {
+              changes: {
+                call_id: "call",
+                service_id: "sample-mail",
+                service_name: "Sample Mail",
+                outcome: "refused",
+                reason: "held-back",
+                scope: "personal",
+                owner_user_id: owner,
+              },
+            },
+          },
+        ] as never;
+      return {
+        users: [
+          { id: "ana", name: "Ana", email: "ana@example.com", active: true },
+        ],
+      } as never;
+    });
+    const view = renderSynth(
+      <ConnectionUse
+        threadId="thread"
+        runId="run"
+        callId="call"
+        instanceId={SYNTH_ID}
+        name="Nova"
+      />,
+    );
+    await waitFor(() => expect(document.body.textContent).toBe(told));
+    expect(
+      rs
+        .mocked(api.request)
+        .mock.calls.some(([url]) => String(url).endsWith("/my-connections")),
+    ).toBe(owner === "reader");
+    view.unmount();
   }
 });

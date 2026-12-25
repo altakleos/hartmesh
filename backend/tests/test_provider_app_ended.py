@@ -413,7 +413,7 @@ def synth(monkeypatch, tmp_path):
                 )
             )
             session.flush()
-            session.add(SynthConnectionGrantRow(agent_instance_id=bound.instance.id, connection_id=here.row("ana").id, user_id="ana", granted_at=now))
+            session.add(SynthConnectionGrantRow(agent_instance_id=bound.instance.id, connection_id=here.row("ana").id, user_id="ana", granted_at=now, choice="with"))
 
     def make(here, kind="message", *, stored=False):
         """``stored``: the synth and ana's switch are in the database already."""

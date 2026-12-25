@@ -384,7 +384,9 @@ def test_a_secret_read_for_use_is_rewrapped_and_one_only_looked_at_is_not(compan
 # These read what an entry says about the service itself: its name, tools, texts and MCP address. They send nothing to a token address.
 READS_THE_SERVICE_ONLY = {
     "app/connections/accounts.py:read_connections",
+    "app/connections/company_choice.py:set_company_choice",
     "app/connections/personal_grants.py:_change",
+    "app/connections/personal_grants.py:_choose",
     "app/connections/personal_grants.py:_list",
     "app/connections/probes.py:_enabled",
     "app/connections/sign_in.py:_entry",

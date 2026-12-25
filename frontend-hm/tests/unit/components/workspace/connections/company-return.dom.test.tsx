@@ -53,6 +53,7 @@ import {
   connection,
   memberService,
 } from "../../../../fixtures/connection-rows";
+import { choiceWords } from "../../../../fixtures/service-choice";
 
 import { leaveList, listPage, mount, pageTitle } from "./support";
 
@@ -137,6 +138,19 @@ for (const zh of [false, true]) {
       say(
         "Sample Mail is connected as office@example.test.",
         "Sample Mail 已以 office@example.test 连接。",
+      ),
+      say("Details: Sample Mail", "详情：Sample Mail"),
+    ],
+    [
+      "connected, with a choice",
+      mail({
+        company: connection({ choice: "without" }),
+        choices: choiceWords,
+      }),
+      "connected",
+      say(
+        "Sample Mail is connected. It is set to “Look only”.",
+        "Sample Mail 已连接。它设置为“只看”。",
       ),
       say("Details: Sample Mail", "详情：Sample Mail"),
     ],

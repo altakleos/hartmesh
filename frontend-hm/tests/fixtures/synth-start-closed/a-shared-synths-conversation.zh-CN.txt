@@ -1,0 +1,66 @@
+## the conversation
+- main:
+  - heading "Guide discussion" [level=1]
+  - button "隐藏菜单" [expanded]
+  - button "Guide discussion": Researcher 共享 Guide discussion
+  - button "此对话中的人员：1 人": "1"
+  - button "此对话的更多操作"
+  - status
+  - img "Synth"
+  - heading "Researcher 已准备好" [level=2]
+  - paragraph: 它会在对话之间保留文件和记忆，也可以读取公司共享。
+  - list:
+    - listitem: 附加文件以交给 Researcher。
+    - listitem:
+      - link "在它的任务标签页给它分配任务。":
+        - /url: /workspace/instances?instance=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&tab=work
+  - group:
+    - group
+    - textbox "消息":
+      - /placeholder: 输入消息
+    - group:
+      - button "附件"
+      - button "说出你的消息"
+      - button "此消息的选项"
+      - button "发送" [disabled]
+  - paragraph: 只有本对话中的人可以阅读此对话。Researcher 会记住在这里了解到的内容，并可能在与任何共享对象（无论现在还是以后）交谈时用到。
+  - separator [disabled]
+
+## its menu
+- dialog "Guide discussion":
+  - heading "Guide discussion" [level=2]
+  - button "此对话的文件"
+  - button "本对话中的人 1 人"
+  - button "打开 Researcher 的页面"
+  - button "当你在此发送消息时，Researcher 可以使用：Sample Mail, 你的 Sample Mail。你输入或附加的内容可能被发往这些服务。"
+  - button "重命名"
+  - button "置顶对话"
+  - button "从我的列表中移除…"
+  - button "关闭"
+
+## asked
+GET /api/agent-instances/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+GET /api/agent-instances/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/connections
+GET /api/agent-instances/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/conversations/00000000-0000-0000-0000-000000000001/participants
+GET /api/agent-instances/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/my-connections
+GET /api/agent-instances/notices
+GET /api/ai-models/summary
+GET /api/channels/providers
+GET /api/features
+GET /api/human-input
+GET /api/langgraph/threads/00000000-0000-0000-0000-000000000001
+GET /api/langgraph/threads/00000000-0000-0000-0000-000000000001/runs
+GET /api/models
+GET /api/plugins
+GET /api/scheduled-tasks/notices
+GET /api/skills
+GET /api/suggestions/config
+GET /api/threads/00000000-0000-0000-0000-000000000001/messages/page
+GET /api/threads/00000000-0000-0000-0000-000000000001/runs/page
+GET /api/threads/00000000-0000-0000-0000-000000000001/shared-files
+GET /api/threads/00000000-0000-0000-0000-000000000001/token-usage
+GET /api/threads/00000000-0000-0000-0000-000000000001/uploads/limits
+GET /api/v1/auth/me
+GET /api/v1/themes
+POST /api/langgraph/threads/00000000-0000-0000-0000-000000000001/history
+POST /api/langgraph/threads/search

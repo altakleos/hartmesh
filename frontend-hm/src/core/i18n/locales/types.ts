@@ -383,6 +383,7 @@ export interface Translations {
       bodyMemoryOff: string;
       onlyYouOwn: string;
       shareLater: string;
+      sharedBy: (owner: string) => string;
       sharedHere: (count: number) => string;
       addHereHelp: string;
       prefilled: string;
@@ -555,6 +556,8 @@ export interface Translations {
     memoryOffOwnerless: (name: string) => string;
     avatar: { label: string };
     sharing: { private: string; shared: string };
+    /** What a synth is, where creating one begins with what it should do. */
+    begin: { introduction: string; inList: string };
     firstOffer: {
       question: string;
       description: string;
@@ -629,6 +632,9 @@ export interface Translations {
       sharePeople: (count: number) => string;
       takeOff: (person: string) => string;
       givesOne: (name: string) => string;
+      /** Both also say what the synth may repeat. They take the place of `givesOne` and `gives`. */
+      peopleGetOne: (remembers: boolean) => string;
+      peopleGet: (remember: boolean) => string;
       failedOne: (name: string) => string;
       failedMany: string;
       sharedTitle: string;
@@ -683,6 +689,7 @@ export interface Translations {
       noConversation: (name: string) => string;
     };
     page: {
+      makeCopy: string;
       youOwn: string;
       pausedTitle: (name: string) => string;
       pausedOwnerHelp: string;
@@ -786,6 +793,11 @@ export interface Translations {
       removeBodyLast: string;
       removeBusy: string;
       privacy: (name: string) => string;
+      hearLater: (name: string) => string;
+      hearOne: (person: string, name: string, first: string) => string;
+      hearSome: (people: string[], name: string) => string;
+      hearMany: (count: number, name: string) => string;
+      hearAll: (name: string) => string;
       privacyMemoryOff: (name: string) => string;
       unavailable: string;
       assignment: string;
@@ -2144,6 +2156,7 @@ export interface Translations {
     peopleControl: (n: number) => string;
     peopleCount: (n: number) => string;
     openSynth: (name: string) => string;
+    shareSynth: (name: string) => string;
     synthFiles: string;
     leave: string;
     you: string;

@@ -27,7 +27,11 @@ from sqlalchemy import select
 from app.gateway.auth_disabled import AUTH_SOURCE_AUTH_DISABLED, AUTH_SOURCE_SESSION
 from app.gateway.authz import require_permission
 from deerflow.agents.middlewares.service_question_middleware import ASKER_KEY, SOURCE
+from deerflow.config import synth_start
+from deerflow.mcp.service_catalog import GENERAL_CHOICES
+from deerflow.mcp.service_connections import get_connection_store, limiting_choice
 from deerflow.mcp.service_questions import ANSWER_TEXT
+from deerflow.persistence.agent_instances.model import AgentConversationRow, AgentInstanceRow
 from deerflow.persistence.engine import get_session_factory
 from deerflow.persistence.service_questions import ServiceQuestionClaim, ServiceQuestionRepository
 from deerflow.persistence.thread_meta.model import ThreadMetaRow
@@ -128,6 +132,19 @@ async def close_when_written_past(request: Request, thread_id: str, message: Any
         await repository.close_unanswered(thread_id, user_id)
 
 
+async def _kept(row: dict) -> dict:
+    """What the asker's card says of a question that a choice ended: for which synth, and what the choice is called.
+
+    No synth where it was the company's own, which holds for everybody.
+    """
+    async with get_session_factory()() as session:
+        named = select(AgentInstanceRow.name).join(AgentConversationRow, AgentConversationRow.instance_id == AgentInstanceRow.id).where(AgentConversationRow.thread_id == row["thread_id"])
+        synth = None if row["held_by"] == "company" else await session.scalar(named)
+    store = get_connection_store()
+    entry = store.catalog.entry(row["service_id"], "own") if store else None
+    return {"synth": synth, "choice": (limiting_choice(store, entry) if entry else GENERAL_CHOICES.without.name).model_dump()}
+
+
 def _outcome(row: dict) -> dict | None:
     if row["state"] == "answered":
         return {"kind": row["choice_kind"], "label": row["choice_label"]}
@@ -147,6 +164,8 @@ async def read_service_question(thread_id: ThreadId, request_id: str, request: R
     row = await repository.get(request_id)
     if row is None or row["thread_id"] != thread_id:
         raise HTTPException(404, "Not found")
+    if row["state"] == "stopping":
+        row["state"] = "sending"  # What became of the answer shows when its run says so.
     pending = row["state"] in {"open", "sending"}
     if row["requester_id"] != _user_id(request):
         if not pending:
@@ -157,6 +176,9 @@ async def read_service_question(thread_id: ThreadId, request_id: str, request: R
         return {"state": "waiting", "vendor": row["vendor"], "waiting_for": name}
     administrator = await is_admin_user(request)
     view: dict[str, Any] = {"request_id": row["id"], "state": row["state"], "vendor": row["vendor"], "service_id": row["service_id"], "scope": row["scope"], "round": row["round"], "administrator": administrator, "outcome": _outcome(row)}
+    # Nobody knows of an ``unknown`` one what ended it. Its line names the synth only for the person's own account.
+    if row["state"] == "held_back" or row["state"] == "unknown" and synth_start.SYNTH_START_READY and row["scope"] == "personal" and row["service_id"]:
+        view["held_back"] = await _kept(row)
     if pending and row["form"]:
         form = row["form"]
         offered = [choice for choice in form["choices"] if administrator or row["scope"] == "personal" or choice["kind"] != "always"]

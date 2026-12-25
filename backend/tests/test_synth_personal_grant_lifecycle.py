@@ -49,7 +49,7 @@ async def switch_on(sf, synth, *users):
     async with sf.begin() as session:
         for user in users:
             row_id, _ = await session.run_sync(save, user)
-            session.add(SynthConnectionGrantRow(agent_instance_id=synth.id, connection_id=row_id, user_id=user, granted_at=datetime.now(UTC)))
+            session.add(SynthConnectionGrantRow(agent_instance_id=synth.id, connection_id=row_id, user_id=user, granted_at=datetime.now(UTC), choice="with"))
 
 
 async def given(sf, synth):

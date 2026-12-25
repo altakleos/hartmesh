@@ -206,6 +206,8 @@ _FRAMEWORK_STRUCTURED_TAGS = [
     "connections_not_available",
     "connections_not_reachable",
     "private_accounts_not_allowed",
+    # What a company allows with its accounts, from service_choice_notes.py.
+    "company_connections_with_a_setting",
     # Framework-authored hidden HumanMessage that instructs the agent to keep
     # working (runtime/goal.py::make_goal_continuation_message).
     "goal_continuation",

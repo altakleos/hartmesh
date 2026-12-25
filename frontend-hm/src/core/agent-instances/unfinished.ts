@@ -11,6 +11,31 @@ const creation = z
     sharing: z.enum(["private", "shared"]),
     brief: z.string().max(65_536),
     settings: z.record(z.string(), z.unknown()).optional(),
+    job: z
+      .object({
+        id: z.string().regex(/^[a-z0-9-]{1,40}$/),
+        digest: z.string().regex(/^[0-9a-f]{64}$/),
+      })
+      .strict()
+      .optional(),
+    needs: z
+      .array(
+        z.union([
+          z
+            .object({
+              file: z.string().min(1).max(240),
+              for: z.enum(["message", "library"]),
+            })
+            .strict(),
+          z.object({ service: z.string().regex(/^[a-z0-9-]{1,40}$/) }).strict(),
+          z.object({ time: z.string().min(1).max(240) }).strict(),
+        ]),
+      )
+      .optional(),
+    copy_of: z
+      .string()
+      .regex(/^[0-9a-f]{32}$/)
+      .optional(),
   })
   .strict();
 

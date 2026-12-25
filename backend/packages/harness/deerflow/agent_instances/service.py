@@ -12,7 +12,7 @@ from uuid import uuid4
 from sqlalchemy import delete, func, select, text
 from sqlalchemy.exc import IntegrityError
 
-from deerflow.agent_instances import agent_access, ownership
+from deerflow.agent_instances import agent_access, jobs, ownership
 from deerflow.agent_instances.brief import first_revision
 from deerflow.agent_instances.contract import (
     PRIVATE,
@@ -32,7 +32,7 @@ from deerflow.agent_instances.contract import (
 )
 from deerflow.agent_instances.directory import InstanceDirectory
 from deerflow.config.agents_api_config import company_synth_limit, per_person_synth_limit
-from deerflow.persistence.agent_instances.model import AgentDefinitionRevisionRow, AgentInstanceGrantRow, AgentInstanceRow, AgentLifecycleRow
+from deerflow.persistence.agent_instances.model import AgentDefinitionRevisionRow, AgentInstanceGrantRow, AgentInstanceJobRow, AgentInstanceRow, AgentLifecycleRow
 from deerflow.persistence.readers import reader_session
 from deerflow.persistence.spaces.model import SpaceGrantRow, SpaceRow
 from deerflow.spaces.contract import Custody, MutationMode, Permission, PrincipalRef, SpaceConflict, validate_generation, validate_name
@@ -292,6 +292,7 @@ class AgentInstances:
                         if row.home_id is not None:
                             continue
                         await session.execute(delete(AgentInstanceGrantRow).where(AgentInstanceGrantRow.instance_id == instance_id))
+                        await jobs.forget(session, [instance_id])
                         await session.delete(row)
                         return None
                 async with self.files.registry.host_locked([home_id]) as (session, homes):
@@ -309,6 +310,7 @@ class AgentInstances:
                     home.status = row.status = "deleted"
                     row.generation += 1
                     row.updated_at = datetime.now(UTC)
+                    await jobs.forget(session, [row.id])
                     return home_id
             raise AgentConflict("The unfinished agent's Home changed; retry the removal")
 
@@ -319,7 +321,7 @@ class AgentInstances:
 
         return await await_drained(host_delete(self, instance_id, host_id=host_id, dry_run=dry_run))
 
-    async def _enroll(self, actor, request, definition, creation_id):
+    async def _enroll(self, actor, request, definition, creation_id, begun=None):
         for attempt in range(3):
             try:
                 async with self._sf() as session, session.begin():
@@ -334,7 +336,7 @@ class AgentInstances:
                     resolved = await self._human(actor, session=session)
                     row = (await session.execute(select(AgentInstanceRow).where(AgentInstanceRow.creator_id == actor.subject_id, AgentInstanceRow.creation_id == creation_id).with_for_update())).scalar_one_or_none()
                     if row is not None:
-                        # The same name, choice and brief are the same request, which no
+                        # The same name, choice, brief and job are the same request, which no
                         # count refuses; its settings stay those it was first sent with.
                         if row.creation_request != request:
                             raise AgentConflict("Creation identity belongs to another agent request")
@@ -345,6 +347,8 @@ class AgentInstances:
                             raise AgentDenied("Creation retry requires access to the synth")
                         await self._stored_definition(session, row.definition_revision)
                         return self._view(row, held)
+                    if begun is not None and begun.refused is not None:
+                        raise begun.refused
                     await self._admit_creation_count(session, actor, resolved)
                     revision = await session.get(AgentDefinitionRevisionRow, definition.revision)
                     if revision is None:
@@ -377,6 +381,9 @@ class AgentInstances:
                     )
                     session.add(row)
                     await session.flush()
+                    if begun is not None and begun.row:
+                        session.add(AgentInstanceJobRow(instance_id=key, **begun.row))
+                        await session.flush()
                     return self._view(row, agent_access.OWNER)
             except IntegrityError:
                 # Only concurrent enrollment/revision deduplication is retried;
@@ -492,22 +499,31 @@ class AgentInstances:
             await session.flush()
             return self._view(row, agent_access.OWNER)
 
-    async def create(self, *, actor, creation_id, name, sharing, brief, settings=None):
+    async def create(self, *, actor, creation_id, name, sharing, brief, settings=None, job=None, needs=None, copy_of=None):
         """Make a synth that this person owns, private or shared for good.
 
         The same creation id with the same name, choice and brief resumes or
         repeats the first request. The brief is stored exactly as it is sent.
+
+        ``job`` names a job of the list and the digest it was read with, ``needs``
+        is what the person's own words named. Either belongs to the request, and a
+        setting that is sent counts before the job's. ``copy_of`` is a private synth
+        of this person's; what is stored does not say so.
         """
         validate_name(name)
         SpaceFiles._operation_id(creation_id)
         if sharing not in {PRIVATE, SHARED}:
             raise ValueError("A synth is created private or shared")
         await self._human(actor)
-        definition = first_revision(author=actor, creation_id=creation_id, brief=brief, settings=settings or {})
+        begun = await (jobs.beginning_of_copy(self, actor, copy_of) if copy_of is not None else jobs.beginning(job, needs))
+        definition = first_revision(author=actor, creation_id=creation_id, brief=brief, settings={**(begun.settings if begun else {}), **(settings or {})})
         request = {"name": name, "sharing": sharing, "brief": brief}
+        if begun is not None and begun.digest is not None:
+            # Only then: a creation from before knows no such key and must stay recognised.
+            request["job"] = begun.digest
 
         async def perform():
-            instance = await self._enroll(actor, request, definition, creation_id)
+            instance = await self._enroll(actor, request, definition, creation_id, begun)
             if instance.status == "active":
                 return instance
             instance = await self._bind_home(actor, instance)

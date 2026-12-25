@@ -22,6 +22,7 @@ from deerflow.mcp.service_catalog import (
     _ID,
     _REGISTRATION_FIELDS,
     GENERAL_CHOICES,
+    TOOL_NAME,
     BlockedMatch,
     ChoiceWords,
     CountedText,
@@ -52,7 +53,6 @@ _SERVICE_VALUES = frozenset({"service", "product"})
 _GUIDE_VALUES = frozenset({"product", "vendor", "services"})
 _KINDS = ("company", "personal", "shared_synth")
 _KNOWN_SERVICE_FIELDS = ServiceEntry.model_fields.keys()
-_TOOL_NAME = re.compile(r"[A-Za-z0-9_-]+")
 _LEFT_OUT = "service left out"
 _GENERAL_WORDS = "general words are shown for both"
 _GUIDE_HIDDEN = "the guide is not shown"
@@ -60,7 +60,7 @@ _NOTE_HIDDEN = "the note is not shown"
 _GENERIC_LIMIT = "a general sentence is shown"
 _LEGACY = {"services", "clients", "pictures"}
 _INDEX = "connections/connections.json"
-_TOP_LEVEL = {"pack.json", "connections", "identity", "channels", "models"}
+_TOP_LEVEL = {"pack.json", "connections", "identity", "channels", "models", "starters"}
 _PATH = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,63}(?:\.[A-Za-z_][A-Za-z0-9_]{0,63}){0,7}")
 _REASON = re.compile(r"[A-Z0-9_]{1,64}")
 _COUNT_VALUES = frozenset({"n", "vendor"})
@@ -158,7 +158,7 @@ def _actions(raw):
         if not names:
             raise _Problem("empty", f"actions.{field}")
         for position, name in enumerate(names, 1):
-            if not isinstance(name, str) or not _TOOL_NAME.fullmatch(name):
+            if not isinstance(name, str) or not TOOL_NAME.fullmatch(name):
                 raise _Problem("not a tool's name", f"actions.{field}.{position}")
         if len(set(names)) != len(names):
             raise _Problem("a tool is named twice", f"actions.{field}")
@@ -781,7 +781,7 @@ class _PackReader:
         for path in paths:
             if path.name in _LEGACY:
                 continue
-            if path.name.startswith(".") or path.name in _TOP_LEVEL or (path.name == "themes" and path.is_dir()):
+            if path.name.startswith(".") or path.name in _TOP_LEVEL or (path.name == "themes" and path.is_dir()) or (path.name == "roles" and synth_start.SYNTH_START_READY):
                 continue
             if _ID_PATTERN.fullmatch(path.name) and not path.is_symlink() and path.is_dir():
                 self.problem(path.name, "", "not a folder this release reads")
