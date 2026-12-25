@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, it, rs } from "@rstest/core";
+import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 import {
   act,
   fireEvent,
@@ -583,6 +583,151 @@ it("allows exact containment recovery while its activation acknowledgement remai
   });
   expect(api.activateWork).toHaveBeenCalledTimes(1);
 });
+describe("an assignment that ends while it is edited", () => {
+  const typed = "Compare it with the lease";
+  const over = {
+    cancelled:
+      "This task was withdrawn, so changes can no longer be saved.",
+    completed: "This task is done, so changes can no longer be saved.",
+  };
+  async function change(answer: () => Promise<api.WorkRecord>) {
+    let value = record();
+    rs.mocked(api.listWork).mockImplementation(async () => ({ work: [value] }));
+    rs.mocked(api.getWork).mockImplementation(async () => value);
+    rs.mocked(api.commandWork).mockImplementationOnce(answer);
+    const view = show();
+    await open();
+    await press("Edit…");
+    fireEvent.change(await screen.findByLabelText("What should be done?"), {
+      target: { value: typed },
+    });
+    return {
+      end: async (status: keyof typeof over) => {
+        value = record({ revision: 2, status });
+        await act(() =>
+          view.client.invalidateQueries({ queryKey: ["agent-work"] }),
+        );
+      },
+      at: (status: keyof typeof over) =>
+        (value = record({ revision: 2, status })),
+    };
+  }
+  const says = async (status: keyof typeof over) => {
+    const box = await screen.findByText(new RegExp("^" + over[status]));
+    const field = screen.getByLabelText<HTMLTextAreaElement>(
+      "What should be done?",
+    );
+    expect(field.value).toBe(typed);
+    expect(field.readOnly).toBe(true);
+    // Text of a field that is switched off cannot be selected everywhere.
+    expect(field.matches(":disabled")).toBe(false);
+    for (const name of ["Save changes", "Try again"])
+      expect(screen.queryByRole("button", { name })).toBeNull();
+    expect(screen.getByRole("button", { name: "Cancel" })).toBeTruthy();
+    return box;
+  };
+  it.each(["cancelled", "completed"] as const)(
+    "says so instead of a lost answer: %s",
+    async (status) => {
+      const { end } = await change(() => Promise.reject(new TypeError("x")));
+      await press("Save changes");
+      const retry = await screen.findByRole("button", { name: "Try again" });
+      retry.focus();
+      await end(status);
+      const box = await says(status);
+      expect(document.activeElement).toBe(box);
+      fireEvent.submit(box.closest("form")!);
+      expect(api.commandWork).toHaveBeenCalledTimes(1);
+    },
+  );
+  it("says so instead of a refusal that comes with it", async () => {
+    const changed = await change(() => {
+      changed.at("cancelled");
+      return Promise.reject(new api.InstanceApiError(409, "x", "work-changed"));
+    });
+    await press("Save changes");
+    await says("cancelled");
+    expect(screen.queryByText(/changed while you were reading/)).toBeNull();
+  });
+  it("says so without anything having been pressed, and leaves the focus", async () => {
+    const { end } = await change(async () => record());
+    const field = screen.getByLabelText("What should be done?");
+    field.focus();
+    await end("cancelled");
+    await says("cancelled");
+    expect(document.activeElement).toBe(field);
+  });
+});
+it.each(["start", "withdrawal"])(
+  "keeps the focus when what was said of a lost %s goes",
+  async (what) => {
+    let value = record();
+    rs.mocked(api.listWork).mockImplementation(async () => ({ work: [value] }));
+    rs.mocked(api.getWork).mockImplementation(async () => value);
+    rs.mocked(api.activateWork).mockRejectedValueOnce(new TypeError("offline"));
+    rs.mocked(api.commandWork).mockRejectedValueOnce(new TypeError("offline"));
+    const view = show();
+    await open();
+    if (what === "start") await press("Work on this");
+    else {
+      await press("Withdraw…");
+      await press("Withdraw");
+    }
+    const retry = await screen.findByRole("button", {
+      name: "Retry same request",
+    });
+    retry.focus();
+    value = record(
+      what === "start"
+        ? {
+            revision: 2,
+            attempt: attempt({ status: "running", requester_id: "alice" }),
+          }
+        : { revision: 2, status: "cancelled" },
+    );
+    await act(() =>
+      view.client.invalidateQueries({ queryKey: ["agent-work"] }),
+    );
+    await waitFor(() => expect(retry.isConnected).toBe(false));
+    expect(document.activeElement).toBe(
+      what === "start"
+        ? screen.getByRole("button", { name: "Stop" })
+        : document.querySelector("[data-assignment-status]"),
+    );
+  },
+);
+it.each<[string, Partial<NonNullable<api.WorkRecord["attempt"]>>]>([
+  ["shows it closed", { status: "failed" }],
+  ["shows newer work", { id: "7".repeat(32), status: "running" }],
+])(
+  "asks no more whether work was closed by hand once the page %s",
+  async (_, now) => {
+    let value = record({ attempt: attempt() });
+    rs.mocked(api.listWork).mockImplementation(async () => ({ work: [value] }));
+    rs.mocked(api.getWork).mockImplementation(async () => value);
+    rs.mocked(api.commandWork).mockRejectedValueOnce(new TypeError("offline"));
+    const view = show({}, [receipt]);
+    await open();
+    await closeByHand("Environment contained");
+    await press("Close the work");
+    await screen.findAllByText(/It is not confirmed that this was saved/);
+    // Read again as it was, it may still have to be sent once more.
+    await act(() =>
+      view.client.invalidateQueries({ queryKey: ["agent-work"] }),
+    );
+    expect(screen.getAllByText(/It is not confirmed/).length).toBeGreaterThan(
+      0,
+    );
+    value = record({ revision: 2, attempt: attempt(now) });
+    await act(() =>
+      view.client.invalidateQueries({ queryKey: ["agent-work"] }),
+    );
+    await waitFor(() =>
+      expect(screen.queryAllByText(/It is not confirmed/)).toEqual([]),
+    );
+    expect(screen.queryByRole("button", { name: copy.retry })).toBeNull();
+  },
+);
 it("someone else is told who can close an unresolved attempt", async () => {
   current(record({ attempt: attempt(), updated_at: "2026-10-09T00:00:00Z" }));
   const view = show(shared);

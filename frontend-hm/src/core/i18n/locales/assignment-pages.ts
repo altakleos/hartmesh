@@ -73,6 +73,13 @@ const assignmentPagesEnglish = {
   confirmQuestion: (name: string) =>
     `Confirming closes the open question, and ${name} will not read the answers to it. If they still matter, put them in the task first.`,
   stale: "This task changed while you were reading it.",
+  /** Of one that ended while it was edited. */
+  editEnded: {
+    cancelled:
+      "This task was withdrawn, so changes can no longer be saved. You can still copy what you typed.",
+    completed:
+      "This task is done, so changes can no longer be saved. You can still copy what you typed.",
+  },
   newAssignment: "New task",
   waitingForYou: "Waiting for you",
   waitingFor: (owner: string) => `Waiting for ${owner}`,
@@ -289,6 +296,10 @@ const assignmentPagesChinese: typeof assignmentPagesEnglish = {
   confirmQuestion: (name) =>
     `确认后会关闭当前问题，${name} 将不会读取这个问题的回答。如果回答仍然重要，请先把它们写进任务。`,
   stale: "你阅读此任务时，任务已发生变化。",
+  editEnded: {
+    cancelled: "此任务已撤回，无法再保存更改。你仍可以复制已输入的内容。",
+    completed: "此任务已完成，无法再保存更改。你仍可以复制已输入的内容。",
+  },
   assignment: "任务",
   newAssignment: "新建任务",
   waitingForYou: "等待你处理",

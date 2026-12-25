@@ -69,6 +69,29 @@ describe.each([
   });
 });
 
+test("the focus of what went stays near, and that of anything else stays where it is", () => {
+  document.body.innerHTML = `<button id="again"></button><button id="else"></button>
+    <div data-told-next tabindex="-1"><button id="off" disabled></button><button id="next"></button></div>`;
+  const by = (id: string) => document.getElementById(id)!;
+  const go = (from: string) => {
+    const { result, unmount } = show(before);
+    act(() => result.current.tell({ ...close, lost: true }));
+    const place = by(from);
+    place.focus();
+    if (from === "again") place.remove();
+    act(() => result.current.tell(null));
+    unmount();
+    return document.activeElement;
+  };
+  expect(go("else")).toBe(by("else"));
+  expect(go("again")).toBe(by("next"));
+  // Without a button that can be pressed it is the box itself.
+  by("next").remove();
+  by("else").insertAdjacentHTML("afterend", '<button id="again"></button>');
+  expect(go("again")).toBe(document.querySelector("[data-told-next]"));
+  document.body.innerHTML = "";
+});
+
 test("an act on what is over is told there", () => {
   const { result } = show({ ...before, over: true });
   act(() => result.current.tell({ ...close, lost: false, onOver: true }));

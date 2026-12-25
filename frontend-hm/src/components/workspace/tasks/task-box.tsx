@@ -176,6 +176,7 @@ export function SynthTaskBox({
   return (
     <div
       data-task-box={box.kind}
+      data-told-next
       className={cn(
         "relative space-y-3 rounded-xl p-4 pl-11 wrap-anywhere",
         LOOK[tone][0],
