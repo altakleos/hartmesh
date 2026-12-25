@@ -1,6 +1,6 @@
 # Gateway guidance details
 
-Detail moved out of `app/gateway/AGENTS.md` so the Gateway guidance chains stay within the budgets in `scripts/check_agent_guidance.py`. These rules still apply; the Gateway guide links each section.
+Detail moved out of `app/gateway/AGENTS.md` and `app/gateway/routers/AGENTS.md` so the Gateway guidance chains stay within the budgets in `scripts/check_agent_guidance.py`. These rules still apply; those guides link each section.
 
 ## Conversation access
 
@@ -161,3 +161,60 @@ critical section to preserve history ordering. Keep the sidecar distinct from
 the nested projection lock, retain it across requests, and acquire/release both
 off-loop inside the drained worker. Unrelated users retain independent locks;
 external filesystem writers do not participate in this history guarantee.
+
+## Work activation and stop dispatch
+
+Work activation uses `start_run` with host-only attempt capability and stable run
+idempotency. Require agents read/write, runs create, access and an existing
+bound conversation; request bodies convey no authority.
+The route delegates orchestration to `gateway.work_execution.activate_work`;
+trusted in-process callers check their human owner's ceilings first and use the
+same binding/replay admission. `activate_work_run` retains launch/cancellation
+ownership and the shared `ACTIVATION_MESSAGE`.
+Trusted callers can compose a borrowed-writer `admission` guard for fresh
+reservations. The host checks it before writes and before commit; exact replay
+retains the original promise. `activation_receipt` is read-only and does not
+treat an unresolved runless reservation as completed run admission.
+Manager edits/cancellation of unresolved Work additionally require runs cancel and
+retry the persisted exact stop intent. Human-input replies never invoke activation.
+`dispatch_work_stop` reports pending/requested/settled for the original attempt,
+rechecking stop authority and captured thread/run guards after host reads. Only
+authoritative Work settlement ends follow-up; no-run and host ACKs do not.
+Trusted callers may supply `before_dispatch` to qualify caller custody with the
+immutable original attempt after host reads. It cannot replace the target; final
+request ceilings and host identity checks still follow it.
+
+## Console usage of legacy rows
+
+Console usage attributes legacy rows without a per-model usage map to
+`model_name`, including their recorded `total_input_tokens`. Accumulate those
+inputs with newer usage buckets for the same model; do not infer cache hits.
+A counter that does not coerce to an integer contributes zero tokens instead
+of aborting the request, and non-finite pricing leaves that model's cost
+unreported; rows whose counters are all unusable still fall back to run-level
+totals. Regression coverage lives in `tests/test_console_router.py`.
+
+## Managed-model discovery and import
+
+Managed-model `/discover` and `/import` require administrator access before
+reading credentials or making outbound requests. Discovery is read-only and
+bounded (20 seconds, 2 MiB, 2,000 IDs/20 pages); it never follows redirects
+and requests identity encoding, rejecting compressed bodies before decoding.
+Import probes each new profile, saves through the drained writer, and atomically
+deduplicates retries without changing existing disabled profiles. Saved-key reuse
+requires matching connection and revision, checked again under the write lock
+after probing (409 on change); provider errors remain redacted. On a
+tenant-written deployment save (unless switched off), test, discover and import
+pass `_require_allowed_endpoint` for a custom address (422 `endpoint_not_public`).
+
+## Agent-scoped memory routes
+
+Agent-scoped memory routes take `agent_name` and validate it with
+`AGENT_NAME_PATTERN`; the backend must also declare
+`supports_agent_scoped_management` or the route answers 501. The two routes that
+create the scope — `POST /memory/facts` and `POST /memory/import` — additionally
+reject Windows reserved device names through `windows_incompatible_segment()`.
+The scope is a host directory (`agents/{name}/facts`), so the character class
+alone let the first write fail with `FileNotFoundError` and answer 500. Keep
+reads and deletes permissive: a scope an older release stored under a reserved
+name must stay exportable and clearable. Tests: `test_memory_router.py`.

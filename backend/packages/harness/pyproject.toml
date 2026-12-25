@@ -6,6 +6,9 @@ requires-python = ">=3.12"
 dependencies = [
     "agent-client-protocol>=0.4.0",
     "agent-sandbox>=0.0.30",
+    # The names of countries and parts of the world, in the reader's language
+    # (`deerflow.config.place_names`); its data are Unicode's.
+    "babel>=2.17",
     "beautifulsoup4>=4.12",
     "html5lib>=1.1",
     "croniter>=6.0.0",

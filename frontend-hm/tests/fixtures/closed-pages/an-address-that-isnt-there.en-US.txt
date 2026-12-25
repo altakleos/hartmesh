@@ -1,0 +1,13 @@
+## the page
+- main:
+  - link "Skip to the content":
+    - /url: "#missing-content"
+  - region "This address does not open a page.":
+    - text: HartMesh
+    - heading "This address does not open a page." [level=1]
+    - paragraph: The conversation or file may have been deleted, or the address may be mistyped.
+    - link "Go to the start":
+      - /url: /
+
+## asked
+

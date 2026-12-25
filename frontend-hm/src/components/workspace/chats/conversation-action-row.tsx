@@ -5,10 +5,16 @@ import { cn } from "@/lib/utils";
 export function ConversationActionRow({
   icon,
   detail,
+  trailing,
   className,
   children,
   ...props
-}: ComponentProps<"button"> & { icon: ReactNode; detail?: ReactNode }) {
+}: ComponentProps<"button"> & {
+  icon: ReactNode;
+  detail?: ReactNode;
+  /** A mark at the far end of the row. */
+  trailing?: ReactNode;
+}) {
   return (
     <button
       type="button"
@@ -25,6 +31,11 @@ export function ConversationActionRow({
           <span className="text-muted-foreground block text-xs">{detail}</span>
         )}
       </span>
+      {trailing && (
+        <span aria-hidden className="ml-auto shrink-0">
+          {trailing}
+        </span>
+      )}
     </button>
   );
 }

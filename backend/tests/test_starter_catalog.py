@@ -135,7 +135,7 @@ def test_the_old_form_is_read_as_rows_that_write_into_the_box(tmp_path):
         ({"id": "a", "title": words("T")}, "does: missing"),
     ],
 )
-def test_a_bad_entry_is_left_out_alone_and_reported_without_its_words(tmp_path, entry, said):
+def test_an_invalid_entry_drops_out_with_a_neutral_report(tmp_path, entry, said):
     result = load_starters(write_pack(tmp_path, [ask("before"), entry, ask("after")]), None)
 
     assert ids(result) == ["before", "after"]
@@ -279,12 +279,16 @@ def test_a_field_the_document_does_not_have_is_said_and_the_rows_are_read(tmp_pa
     assert result.problems == ("starters/starters.json: unknown fields ignored",)
 
 
-def test_the_pack_report_names_the_rows_and_their_faults(tmp_path, capsys):
+def test_the_pack_report_names_the_rows_and_their_faults(tmp_path, capsys, monkeypatch):
     pack_report.main([str(tmp_path)])
     assert "starters:" not in capsys.readouterr().out
 
     write_pack(tmp_path / "pack", [ask(), ask("broken", days=99)])
     tenant = write_tenant(tmp_path / "tenant", "{SECRET")
+    pack_report.main([str(tmp_path / "pack"), "--tenant", str(tenant)])
+    assert "starters" not in capsys.readouterr().out
+
+    monkeypatch.setattr("app.gateway.first_page.FIRST_PAGE_READY", True)
     pack_report.main([str(tmp_path / "pack"), "--tenant", str(tenant)])
 
     out = capsys.readouterr().out

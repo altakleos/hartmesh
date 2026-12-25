@@ -4,7 +4,14 @@ import type { ReactNode, Ref } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import type { Choice, Listing, Result } from "@/core/ai-models/keys";
+import { keyAddsText, rowLine } from "@/core/ai-models/companies";
+import {
+  type Choice,
+  type Listing,
+  type Result,
+  wayOf,
+} from "@/core/ai-models/keys";
+import type { Company } from "@/core/ai-models/types";
 import { fill } from "@/core/connections/presentation";
 
 import { ServiceTile } from "../../connections/parts";
@@ -22,6 +29,7 @@ export function ModelChoices({
   message,
   save,
   edit,
+  adds,
 }: {
   listing: Listing;
   name: string;
@@ -31,19 +39,29 @@ export function ModelChoices({
   select: (ids: string[]) => void;
   message: ReactNode;
   save: () => void;
+  /** Those that get everybody's chats through these models, and none until now. */
+  adds?: Company[];
   edit?: {
     fresh: string[];
     disabled: boolean;
     untick: (choice: Choice, input: HTMLInputElement) => void;
   };
 }) {
-  const { copy, locale, provider, subject } = useKeyCopy();
+  const { copy, words, locale, provider, subject } = useKeyCopy();
   const visible = listing.models.filter((m) =>
     (m.name ?? m.id)
       .toLocaleLowerCase(locale)
       .includes(search.trim().toLocaleLowerCase(locale)),
   );
   const count = checked.length;
+  const brings = adds && keyAddsText(adds, words);
+  /** Whom a model's text goes on to. Where nobody can name them, the step before said so. */
+  function onward(m: Choice): string | null {
+    const way = wayOf(listing, m);
+    return way?.onward.length && way.onward.every(({ name }) => name !== null)
+      ? rowLine({ ways: [way] }, words)
+      : null;
+  }
   function group(offered: boolean) {
     const items = visible.filter((m) => offered === m.offered);
     if (!listing.models.some((m) => offered === m.offered)) return null;
@@ -62,6 +80,7 @@ export function ModelChoices({
           <ul className={rows}>
             {items.map((m) => {
               const title = m.name ?? m.id;
+              const goes = onward(m);
               return (
                 <li key={m.id} className="border-b last:border-b-0">
                   <label className="flex items-center gap-2 py-2">
@@ -84,6 +103,11 @@ export function ModelChoices({
                       {title}
                       {edit?.fresh.includes(m.id) && (
                         <Badge className="ms-2">{copy.mark}</Badge>
+                      )}
+                      {goes && (
+                        <span className="text-muted-foreground block text-xs">
+                          {goes}
+                        </span>
                       )}
                       {m.off && (
                         <span className="text-muted-foreground block text-xs">
@@ -134,6 +158,7 @@ export function ModelChoices({
           {fill(copy.cost, { name })}
         </p>
       )}
+      {brings && <p className="font-semibold">{brings}</p>}
       {count > 100 && <p role="alert">{copy.tooMany}</p>}
       <Button
         className="h-auto w-full whitespace-normal"

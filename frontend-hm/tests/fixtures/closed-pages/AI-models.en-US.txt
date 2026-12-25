@@ -1,0 +1,224 @@
+## the page
+- dialog "Settings":
+  - heading "Settings" [level=2]
+  - button "Close"
+  - navigation "Sections of Settings":
+    - list:
+      - listitem:
+        - button "Account": Account default@test.local
+      - listitem:
+        - button "Appearance": Appearance Light · English
+      - listitem:
+        - button "Notifications": Notifications Blocked in this browser
+      - listitem:
+        - button "Channels"
+      - listitem:
+        - button "Memory"
+      - listitem:
+        - button "Connections": Connections None connected
+      - listitem:
+        - button "About": About Version and support
+    - heading "For administrators" [level=3]
+    - list:
+      - listitem:
+        - button "People and seats"
+      - listitem:
+        - button "AI models": AI models 7 models on
+      - listitem:
+        - button "Skills"
+  - region "AI models":
+    - heading "AI models" [level=1]
+    - paragraph: Northwind set up the AI models people here can choose for a message. Nothing here needs doing.
+    - region "Models people can choose":
+      - heading "Models people can choose" [level=2]
+      - paragraph: Switch one off and nobody here can use it, for example a costly one.
+      - list:
+        - listitem:
+          - text: Lumen 4 Flash Default
+          - switch "Lumen 4 Flash" [checked]
+        - listitem:
+          - text: Orbit 5
+          - switch "Orbit 5" [checked]
+        - listitem:
+          - text: Quarry Max
+          - switch "Quarry Max" [checked]
+        - listitem:
+          - text: Glaze 5.4
+          - switch "Glaze 5.4" [checked]
+        - listitem:
+          - text: Kestrel Pro
+          - switch "Kestrel Pro" [checked]
+        - listitem:
+          - text: Glaze 5.3 Flash
+          - switch "Glaze 5.3 Flash" [checked]
+        - listitem:
+          - text: Heron Flash
+          - switch "Heron Flash" [checked]
+    - list:
+      - listitem:
+        - button "Default model Lumen 4 Flash"
+      - listitem:
+        - button "Your company's own keys None · optional"
+      - listitem:
+        - button "Web search Built-in search · No key needed"
+
+## the question before a model is switched off
+- dialog "Switch Quarry Max off?":
+  - heading "Switch Quarry Max off?" [level=2]
+  - paragraph: 4 people used it in the last 30 days, and 1 custom agent is set to it. They get Lumen 4 Flash until it is switched on again.
+  - button "Cancel"
+  - button "Switch off"
+  - button "Close"
+
+## the model switched off
+- dialog "Settings":
+  - heading "Settings" [level=2]
+  - button "Close"
+  - navigation "Sections of Settings":
+    - list:
+      - listitem:
+        - button "Account": Account default@test.local
+      - listitem:
+        - button "Appearance": Appearance Light · English
+      - listitem:
+        - button "Notifications": Notifications Blocked in this browser
+      - listitem:
+        - button "Channels"
+      - listitem:
+        - button "Memory"
+      - listitem:
+        - button "Connections": Connections None connected
+      - listitem:
+        - button "About": About Version and support
+    - heading "For administrators" [level=3]
+    - list:
+      - listitem:
+        - button "People and seats"
+      - listitem:
+        - button "AI models": AI models 6 models on
+      - listitem:
+        - button "Skills"
+  - region "AI models":
+    - heading "AI models" [level=1]
+    - paragraph: Northwind set up the AI models people here can choose for a message. Nothing here needs doing.
+    - region "Models people can choose":
+      - heading "Models people can choose" [level=2]
+      - paragraph: Switch one off and nobody here can use it, for example a costly one.
+      - list:
+        - listitem:
+          - text: Lumen 4 Flash Default
+          - switch "Lumen 4 Flash" [checked]
+        - listitem:
+          - text: Orbit 5
+          - switch "Orbit 5" [checked]
+        - listitem:
+          - text: Quarry Max Switched off by Robin Vale, Dec 3, 2026
+          - switch "Quarry Max"
+        - listitem:
+          - text: Glaze 5.4
+          - switch "Glaze 5.4" [checked]
+        - listitem:
+          - text: Kestrel Pro
+          - switch "Kestrel Pro" [checked]
+        - listitem:
+          - text: Glaze 5.3 Flash
+          - switch "Glaze 5.3 Flash" [checked]
+        - listitem:
+          - text: Heron Flash
+          - switch "Heron Flash" [checked]
+    - list:
+      - listitem:
+        - button "Default model Lumen 4 Flash"
+      - listitem:
+        - button "Your company's own keys None · optional"
+      - listitem:
+        - button "Web search Built-in search · No key needed"
+
+## the model switched on
+- dialog "Settings":
+  - heading "Settings" [level=2]
+  - button "Close"
+  - navigation "Sections of Settings":
+    - list:
+      - listitem:
+        - button "Account": Account default@test.local
+      - listitem:
+        - button "Appearance": Appearance Light · English
+      - listitem:
+        - button "Notifications": Notifications Blocked in this browser
+      - listitem:
+        - button "Channels"
+      - listitem:
+        - button "Memory"
+      - listitem:
+        - button "Connections": Connections None connected
+      - listitem:
+        - button "About": About Version and support
+    - heading "For administrators" [level=3]
+    - list:
+      - listitem:
+        - button "People and seats"
+      - listitem:
+        - button "AI models": AI models 7 models on
+      - listitem:
+        - button "Skills"
+  - region "AI models":
+    - heading "AI models" [level=1]
+    - paragraph: Northwind set up the AI models people here can choose for a message. Nothing here needs doing.
+    - region "Models people can choose":
+      - heading "Models people can choose" [level=2]
+      - paragraph: Switch one off and nobody here can use it, for example a costly one.
+      - list:
+        - listitem:
+          - text: Lumen 4 Flash Default
+          - switch "Lumen 4 Flash" [checked]
+        - listitem:
+          - text: Orbit 5
+          - switch "Orbit 5" [checked]
+        - listitem:
+          - text: Quarry Max
+          - switch "Quarry Max" [checked]
+        - listitem:
+          - text: Glaze 5.4
+          - switch "Glaze 5.4" [checked]
+        - listitem:
+          - text: Kestrel Pro
+          - switch "Kestrel Pro" [checked]
+        - listitem:
+          - text: Glaze 5.3 Flash
+          - switch "Glaze 5.3 Flash" [checked]
+        - listitem:
+          - text: Heron Flash
+          - switch "Heron Flash" [checked]
+    - list:
+      - listitem:
+        - button "Default model Lumen 4 Flash"
+      - listitem:
+        - button "Your company's own keys None · optional"
+      - listitem:
+        - button "Web search Built-in search · No key needed"
+
+## asked
+GET /api/agent-instances/notices
+GET /api/ai-models
+GET /api/ai-models/summary
+GET /api/ai-models/web-search
+GET /api/channels/providers
+GET /api/company-model-keys
+GET /api/connections
+GET /api/features
+GET /api/human-input ?limit&offset&view
+GET /api/memory
+GET /api/models
+GET /api/plugins
+GET /api/scheduled-tasks/notices
+GET /api/skills
+GET /api/suggestions/config
+GET /api/threads/{id}/uploads/limits
+GET /api/v1/auth/me
+GET /api/v1/auth/preferences
+GET /api/v1/themes
+POST /api/langgraph/threads/search {limit, metadata.deerflow_sidecar, metadata.parent_thread_id, offset, sort_by, sort_order}
+POST /api/langgraph/threads/search {limit, offset, select[], sort_by, sort_order}
+POST /api/threads/{id}/workspace/prewarm
+PUT /api/ai-models/switch {name, on}

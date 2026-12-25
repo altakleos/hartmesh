@@ -73,6 +73,8 @@ export function ConnectForSynth({
             signal,
             undefined,
             row.choices ? choice : undefined,
+            // The server switches the service on for an administrator by itself.
+            false,
             synth.id,
           ),
         ).then(onTried)

@@ -6,7 +6,6 @@ import type { ChatStatus } from "ai";
 import {
   Loader2Icon,
   MicIcon,
-  PencilIcon,
   PaperclipIcon,
   FolderOpenIcon,
   SparklesIcon,
@@ -69,6 +68,10 @@ import {
   selectConversationReferenceLimit,
   selectVoiceInput,
 } from "@/core/features";
+import { selectFirstPage } from "@/core/features/api";
+import { useStarterRows } from "@/core/first-page/hooks";
+import { helloName } from "@/core/first-page/rows";
+import { wordsIn, type FirstPageRow } from "@/core/first-page/rows";
 import { useI18n } from "@/core/i18n/hooks";
 import { polishInputDraft } from "@/core/input-polish/api";
 import { canQuoteForModel } from "@/core/messages/model-failure";
@@ -76,13 +79,16 @@ import {
   isHiddenFromUIMessage,
   type FileInMessage,
 } from "@/core/messages/utils";
+import { chosenMode } from "@/core/models/chat-choice";
 import { useModelRecovery, useModels } from "@/core/models/hooks";
 import {
   pickModel,
+  pickedName,
   runModelContext,
   shownModel,
   withoutPick,
 } from "@/core/models/pick";
+import type { ChatChoice } from "@/core/models/use-chat-choice";
 import {
   getThreadEffortOverride,
   reconcileThreadEffort,
@@ -170,6 +176,10 @@ import { ConversationFilePicker } from "./chats/conversation-file-picker";
 import { FilesStateNotice } from "./chats/files-state-notice";
 import { OpenAIModels } from "./chats/open-ai-models";
 import { PersonalAttachmentAction } from "./chats/personal-attachment-action";
+import { useCompanySetupCopy } from "./company-setup/copy";
+import { CompanyRowLink, SynthRows } from "./first-page/people-rows";
+import { ReleasedRows } from "./first-page/released-rows";
+import { StarterRows } from "./first-page/starter-rows";
 import {
   abortGoalRequest,
   beginGoalRequest,
@@ -191,9 +201,15 @@ import {
 } from "./input-box-helpers";
 import { useSynthStartCopy } from "./instances/use-synth-start-copy";
 import { useThread } from "./messages/context";
+import {
+  openChatApp,
+  openSettingsDialog,
+} from "./settings/settings-dialog-store";
+import { openPageOver } from "./settings/settings-dialog-store";
 import { useMaybeSidecar } from "./sidecar/context";
 import { ReferenceAttachmentSummary } from "./sidecar/reference-attachments";
 import { SlashSkillChip } from "./slash-skill-chip";
+import { openTelegramSetup } from "./telegram/setup-dialog-store";
 import { Tooltip } from "./tooltip";
 import { useKeptDraft } from "./use-kept-draft";
 import {
@@ -338,9 +354,12 @@ export function InputBox({
   draftAgentName,
   agentReasoning,
   defaultModelName,
-  defaultModelLoading = false,
+  defaultModelLoading: agentLoading = false,
+  chatChoice = null,
   initialValue,
   firstVisit,
+  newPerson,
+  offerStarterRows = false,
   newChatHeading,
   earlyComposer = false,
   onContextChange,
@@ -419,8 +438,14 @@ export function InputBox({
   defaultModelName?: string | null;
   /** Wait for the agent default before replacing an unavailable saved model. */
   defaultModelLoading?: boolean;
+  /** The model and thinking time that the server keeps for this chat; null while the browser does. */
+  chatChoice?: ChatChoice | null;
   initialValue?: string;
   firstVisit?: boolean;
+  /** Known to have had no answer yet: the hello stands for the heading. */
+  newPerson?: boolean | null;
+  /** A new chat with the main assistant: it may offer rows to begin with. */
+  offerStarterRows?: boolean;
   newChatHeading?: string;
   earlyComposer?: boolean;
   /** Settings other than the model: a pick is stored by the pick module. */
@@ -464,6 +489,10 @@ export function InputBox({
   const { locale, t } = useI18n();
   const [selectedBusyMode, setRunInputMode] = useState<RunInputMode>("queue");
   const runInputMode = allowBusySteer ? selectedBusyMode : "queue";
+  // The choice also waits for the agent, but not for ever.
+  const defaultModelLoading = chatChoice ? chatChoice.isLoading : agentLoading;
+  // The stored record applies, so no model is sent from here.
+  const choiceUnread = chatChoice?.isUnread === true;
   const [runInputSending, setRunInputSending] = useState(false);
   const runInputInFlight = useRef(false);
   const busyComposer = status === "streaming" && !!onBusySubmit;
@@ -632,6 +661,15 @@ export function InputBox({
   const newChatNotice = useRef<HTMLDivElement>(null);
   const newChatStarterScrollTop = useRef(0);
   const [attachmentsOpen, setAttachmentsOpen] = useState(false);
+  // What the words now in the box came from. Emptying the box forgets it.
+  const firstPageOpen = useFeatures(selectFirstPage).data === true;
+  const dictated = useRef(false);
+  const writtenFrom = useRef<{ row: string; words: string } | null>(null);
+  const [askedRow, setAskedRow] = useState<{
+    threadId: string;
+    row: FirstPageRow;
+  } | null>(null);
+  const asked = askedRow?.threadId === threadId ? askedRow.row : null;
   const inlineSkillTextRef = useRef<HTMLSpanElement | null>(null);
   const stopFocusRequest = useRef<{
     button: HTMLButtonElement;
@@ -728,8 +766,13 @@ export function InputBox({
     maxSeconds: voiceCapability?.max_duration_seconds ?? 0,
     onTranscript(transcript) {
       const { text, revision } = recordingBase.current;
-      if (latestInputText.current === text && editRevision.current === revision)
+      if (
+        latestInputText.current === text &&
+        editRevision.current === revision
+      ) {
+        dictated.current = true;
         setTextInput(appendVoiceTranscript(text, transcript));
+      }
     },
     onError(code) {
       const messages = {
@@ -919,22 +962,26 @@ export function InputBox({
     : undefined;
   const selectedModel = useMemo(
     () =>
-      defaultModelLoading && !models.some((model) => model.name === pick)
+      choiceUnread ||
+      (defaultModelLoading && !models.some((model) => model.name === pick))
         ? undefined
         : shownModel(models, pick, defaultModelName),
-    [models, pick, defaultModelName, defaultModelLoading],
+    [models, pick, defaultModelName, defaultModelLoading, choiceUnread],
   );
   // Nothing can answer: zero rows listed, or the server refused a send so.
   const noModel =
     !isMock &&
     (sendFailure === "no-model" ||
-      (!selectedModel && !defaultModelLoading && hasLoadedModels));
+      (!selectedModel &&
+        !(choiceUnread && models.length > 0) &&
+        !defaultModelLoading &&
+        hasLoadedModels));
   const manageModels = user?.system_role === "admin" && !isMock;
   const modelSubmitError = noModel
     ? manageModels
       ? t.aiModels.notices.noModel
       : t.chatModels.noModel
-    : isMock || selectedModel
+    : isMock || selectedModel || (choiceUnread && models.length > 0)
       ? null
       : defaultModelLoading
         ? t.inputBox.modelsLoading
@@ -969,9 +1016,10 @@ export function InputBox({
     );
     shownBefore.current = selectedModel.name;
     const nextMode = resolveChatMode(context.mode, selectedModel);
-    if (context.mode === nextMode) return;
+    // Fitting a model is no choice, so it is never kept as one.
+    if (chatChoice || context.mode === nextMode) return;
     onContextChange?.({ ...withoutPick(context), mode: nextMode });
-  }, [context, selectedModel, onContextChange, threadId]);
+  }, [chatChoice, context, selectedModel, onContextChange, threadId]);
 
   const supportReasoningEffort = useMemo(
     () => selectedModel?.supports_reasoning_effort ?? false,
@@ -1338,6 +1386,12 @@ export function InputBox({
       }
       reconcileThreadEffort(threadId, selectedModel?.name, model);
       // The one place the composer stores a model name: a person's pick.
+      if (chatChoice) {
+        chatChoice.choose({
+          model_name: pickedName(models, model_name, defaultModelName) ?? null,
+        });
+        return;
+      }
       pickModel(threadId, model_name, models, defaultModelName);
       onContextChange?.({
         ...withoutPick(context),
@@ -1346,6 +1400,7 @@ export function InputBox({
       });
     },
     [
+      chatChoice,
       defaultModelName,
       disabled,
       onContextChange,
@@ -1364,6 +1419,10 @@ export function InputBox({
       }
       const nextMode = resolveChatMode(mode, selectedModel);
       rememberThreadEffortChoice(threadId, undefined);
+      if (chatChoice) {
+        chatChoice.choose({ mode: chosenMode(nextMode) });
+        return;
+      }
       onContextChange?.({
         ...withoutPick(context),
         mode: nextMode,
@@ -1371,6 +1430,7 @@ export function InputBox({
       });
     },
     [
+      chatChoice,
       disabled,
       onContextChange,
       context,
@@ -1386,12 +1446,13 @@ export function InputBox({
         return;
       }
       rememberThreadEffortChoice(threadId, effort);
+      if (chatChoice) return;
       onContextChange?.({
         ...withoutPick(context),
         reasoning_effort: effort,
       });
     },
-    [disabled, onContextChange, context, polishingInput, threadId],
+    [chatChoice, disabled, onContextChange, context, polishingInput, threadId],
   );
 
   const handleGoalCommand = useCallback(
@@ -1637,6 +1698,18 @@ export function InputBox({
       const ownsSubmittedDraft = () =>
         ownsDraft() && editRevision.current === submittedRevision;
       const selectedReferences = references.references;
+      const written = writtenFrom.current;
+      // A row's words count only while they are still in what is sent.
+      const rowId =
+        asked?.id ??
+        (written && textInput.value.includes(written.words.trim())
+          ? written.row
+          : undefined);
+      const beganWith = {
+        ...(rowId ? { starter: rowId } : {}),
+        // A closed gate leaves what is sent as the release sent it.
+        ...(firstPageOpen && dictated.current ? { dictated: true } : {}),
+      };
       const submitOptions: InputBoxSubmitOptions = {
         ...(selectedReferences.length
           ? {
@@ -1656,9 +1729,15 @@ export function InputBox({
               ),
             }
           : {}),
+        ...(Object.keys(beganWith).length
+          ? { additionalKwargs: beganWith }
+          : {}),
         ...(quotes.length
           ? {
-              additionalKwargs: buildReferenceMessageMetadata(quoteContexts),
+              additionalKwargs: {
+                ...beganWith,
+                ...buildReferenceMessageMetadata(quoteContexts),
+              },
               additionalInputMessages: [
                 buildHiddenConversationQuoteMessage({
                   contexts: quoteContexts,
@@ -1692,6 +1771,9 @@ export function InputBox({
             clearComposerDraft(getSessionComposerDraftStorage(), draftKey);
           }
           void forgetKeptDraft(draftKey);
+          dictated.current = false;
+          writtenFrom.current = null;
+          setAskedRow(null);
           if (selectedReferences.length) references.remove(selectedReferences);
           if (imports.chips.length) imports.remove(imports.chips);
           sidecar?.clearConversationQuotes(quoteIds);
@@ -1717,6 +1799,8 @@ export function InputBox({
               }
             } else {
               const newerText = latestInputText.current;
+              if (beganWith.dictated) dictated.current = true;
+              if (!asked) writtenFrom.current = written;
               if (!newerText) {
                 setTextInput(submittedText);
               } else if (submittedText && newerText !== submittedText) {
@@ -1731,6 +1815,8 @@ export function InputBox({
     [
       context,
       pick,
+      asked,
+      firstPageOpen,
       draftKey,
       draftThreadId,
       invalidateDraftSaveTimer,
@@ -2113,6 +2199,7 @@ export function InputBox({
       (status === "streaming" ||
         slashSkillQuery !== null ||
         !canPolishInput(textInput.value ?? "")));
+  const setup = useCompanySetupCopy();
   const speechRecognitionConstructor = useMemo(
     () =>
       typeof window === "undefined"
@@ -2121,6 +2208,40 @@ export function InputBox({
     [],
   );
   const voiceInputSupported = speechRecognitionConstructor !== null;
+  const starters = useStarterRows({
+    noModel,
+    offered: offerStarterRows && !!newChatHeading && !earlyComposer,
+    visit: threadId,
+    speak: voiceInputSupported || showRecording,
+    // Words kept from before are in the box only once the draft is read.
+    ready: hydratedDraftKey === draftKey,
+    // The greeting is part of what is shown at once with the rows.
+    waiting: newPerson === null,
+    occupied: () =>
+      !!textInput.value || !!textareaRef.current?.value || !!selectedSlashSkill,
+  });
+  const hasServerRows =
+    starters.rows.length > 0 ||
+    starters.synths.length > 0 ||
+    !!starters.company;
+  const showsRows =
+    !asked && (starters.on ? hasServerRows : firstVisit && starters.released);
+  const hello = starters.on && !!newPerson && !earlyComposer;
+  useEffect(() => {
+    if (textInput.value.trim()) return;
+    dictated.current = false;
+    writtenFrom.current = null;
+  }, [textInput.value]);
+  const placeholder = asked
+    ? t.newChat.answerPlaceholder
+    : t.composer.placeholder;
+  // A row's question says what the box is asking for.
+  const questionId = useId();
+  const helpId = useId();
+  const boxDescription =
+    [asked && questionId, asked?.help && helpId, messageDescription]
+      .filter(Boolean)
+      .join(" ") || undefined;
 
   const getVoiceInputErrorMessage = useCallback(
     (kind: SpeechRecognitionErrorKind) => {
@@ -2168,6 +2289,7 @@ export function InputBox({
           voiceBaseTextRef.current,
           transcript,
         );
+        if (transcript.trim()) dictated.current = true;
         voiceLatestTextRef.current = nextValue;
         textInput.setInput(nextValue);
       };
@@ -2933,6 +3055,48 @@ export function InputBox({
     </div>
   );
 
+  const pickStarterRow = (row: FirstPageRow, element: HTMLElement) => {
+    switch (row.does) {
+      case "ask":
+        setAskedRow({ threadId, row });
+        textareaRef.current?.focus();
+        break;
+      case "attach":
+        newChatAttachmentStarter.current = element;
+        setAttachmentsOpen(true);
+        break;
+      case "speak":
+        if (showRecording) toggleRecording();
+        else toggleVoiceInput();
+        break;
+      case "write": {
+        // Words already there stay; the row's come after them.
+        const words = wordsIn(locale, row.message);
+        // Pressed twice, they are written once.
+        const next = textInput.value.endsWith(words)
+          ? textInput.value
+          : textInput.value
+            ? `${textInput.value}\n${words}`
+            : words;
+        writtenFrom.current = { row: row.id, words };
+        setTextInput(next);
+        requestAnimationFrame(() => {
+          textareaRef.current?.focus();
+          textareaRef.current?.setSelectionRange(next.length, next.length);
+        });
+        break;
+      }
+      case "chat_app": {
+        const [only] = starters.apps;
+        if (starters.apps.length > 1) openSettingsDialog("channels", element);
+        else if (only?.id === "telegram")
+          openTelegramSetup({ kind: "chat" }, element);
+        else if (only) openChatApp(only.id);
+        break;
+      }
+    }
+  };
+
   return (
     <div
       ref={promptRootRef}
@@ -3026,9 +3190,9 @@ export function InputBox({
           <div
             className={cn(
               "min-h-0 grow basis-0 overflow-y-auto px-2 [overflow-anchor:none] md:px-5",
-              !earlyComposer && firstVisit && "min-h-[min(3.5rem,15%)]",
+              !earlyComposer && showsRows && "min-h-[min(3.5rem,15%)]",
               showNewChatNotice &&
-                firstVisit &&
+                showsRows &&
                 "[@media(max-height:450px)]:min-h-[min(2.5rem,15%)]",
             )}
             ref={newChatStarterViewport}
@@ -3054,57 +3218,112 @@ export function InputBox({
             {/* Keep alignment based on the space above the composer without the notice. */}
             <div
               ref={newChatStarterContent}
-              className="flex min-h-[calc(100%+var(--starter-notice-space,0px))] flex-col justify-end-safe md:justify-center-safe"
+              className={cn(
+                "flex min-h-[calc(100%+var(--starter-notice-space,0px))] flex-col justify-end-safe md:justify-center-safe",
+                !earlyComposer && starters.held && "invisible",
+              )}
             >
-              <h1 className="text-[22px] font-semibold">{newChatHeading}</h1>
+              <h1
+                id={questionId}
+                className={cn(
+                  "font-semibold",
+                  // The new greeting grows with the reader's text.
+                  hello ? "text-[1.375rem]" : "text-[22px]",
+                )}
+              >
+                {asked
+                  ? wordsIn(locale, asked.question)
+                  : hello
+                    ? setup.copy.hello(helloName(user?.name))
+                    : newChatHeading}
+              </h1>
+              {hello && !asked && (
+                <p className="text-muted-foreground mt-2">
+                  {setup.copy.under(setup.product)}
+                </p>
+              )}
+              {asked && (
+                <>
+                  {asked.help && (
+                    <p id={helpId} className="text-muted-foreground mt-2">
+                      {wordsIn(locale, asked.help)}
+                    </p>
+                  )}
+                  <button
+                    type="button"
+                    className="control-target text-primary mt-2 self-start text-sm font-medium underline underline-offset-4"
+                    onClick={() => {
+                      setAskedRow(null);
+                      // The button goes away; the rows take its place.
+                      requestAnimationFrame(() => {
+                        const first =
+                          newChatStarterContent.current?.querySelector<HTMLElement>(
+                            '[data-testid="new-chat-starters"] button:not(:disabled)',
+                          );
+                        (first ?? textareaRef.current)?.focus();
+                      });
+                    }}
+                  >
+                    {t.newChat.startAnother}
+                  </button>
+                </>
+              )}
               {earlyComposer && (
                 <p className="text-muted-foreground mt-3 pb-4" role="status">
                   {t.newChat.gettingReady(t.pages.appName)}
                 </p>
               )}
-              {!earlyComposer && firstVisit && (
-                <div
-                  className="mt-3 grid gap-2"
-                  data-testid="new-chat-starters"
-                >
-                  <ConversationActionRow
-                    data-theme-part="card"
-                    className="bg-surface border-input [&>svg]:text-primary [&>svg]:bg-primary/10 rounded-[var(--card-radius)] border px-3 py-3 font-semibold [&_span>span]:font-normal [&>svg]:size-9 [&>svg]:rounded-lg [&>svg]:p-2"
-                    icon={<PaperclipIcon data-theme-part="tile" />}
-                    detail={t.newChat.attachDetail}
-                    disabled={!canAddAttachments}
-                    onClick={(event) => {
-                      newChatAttachmentStarter.current = event.currentTarget;
-                      setAttachmentsOpen(true);
-                    }}
-                  >
-                    {t.newChat.attach}
-                  </ConversationActionRow>
-                  {(voiceInputSupported || showRecording) && (
-                    <ConversationActionRow
-                      data-theme-part="card"
-                      className="bg-surface border-input [&>svg]:text-primary [&>svg]:bg-primary/10 rounded-[var(--card-radius)] border px-3 py-3 font-semibold [&_span>span]:font-normal [&>svg]:size-9 [&>svg]:rounded-lg [&>svg]:p-2"
-                      icon={<MicIcon data-theme-part="tile" />}
-                      detail={t.newChat.voiceDetail}
+              {!asked && hasServerRows && (
+                <StarterRows
+                  rows={starters.rows}
+                  apps={starters.apps}
+                  disabled={composerLocked}
+                  canAttach={canAddAttachments}
+                  onPick={pickStarterRow}
+                  above={
+                    <SynthRows
+                      synths={starters.synths}
                       disabled={composerLocked}
-                      onClick={
-                        showRecording ? toggleRecording : toggleVoiceInput
-                      }
-                    >
-                      {t.newChat.voice}
-                    </ConversationActionRow>
-                  )}
-                  <ConversationActionRow
-                    data-theme-part="card"
-                    className="bg-surface border-input [&>svg]:text-primary [&>svg]:bg-primary/10 rounded-[var(--card-radius)] border px-3 py-3 font-semibold [&_span>span]:font-normal [&>svg]:size-9 [&>svg]:rounded-lg [&>svg]:p-2"
-                    icon={<PencilIcon data-theme-part="tile" />}
-                    detail={t.newChat.typeDetail}
-                    disabled={composerLocked}
-                    onClick={() => textareaRef.current?.focus()}
-                  >
-                    {t.newChat.type}
-                  </ConversationActionRow>
-                </div>
+                    />
+                  }
+                  below={
+                    starters.company && (
+                      <CompanyRowLink company={starters.company} />
+                    )
+                  }
+                />
+              )}
+              {!asked && starters.on && (hello || hasServerRows) && (
+                <button
+                  type="button"
+                  className="control-target text-primary mt-2 self-start text-sm font-medium underline underline-offset-4"
+                  onClick={(event) =>
+                    openPageOver("who", undefined, event.currentTarget)
+                  }
+                >
+                  {setup.copy.whoLink}
+                </button>
+              )}
+              {!earlyComposer && firstVisit && starters.released && (
+                <ReleasedRows
+                  attachDisabled={!canAddAttachments}
+                  onAttach={(row) => {
+                    newChatAttachmentStarter.current = row;
+                    setAttachmentsOpen(true);
+                  }}
+                  voice={
+                    voiceInputSupported || showRecording
+                      ? {
+                          disabled: composerLocked,
+                          onClick: showRecording
+                            ? toggleRecording
+                            : toggleVoiceInput,
+                        }
+                      : undefined
+                  }
+                  typeDisabled={composerLocked}
+                  onType={() => textareaRef.current?.focus()}
+                />
               )}
             </div>
             <div
@@ -3556,7 +3775,7 @@ export function InputBox({
                 aria-multiline="true"
                 contentEditable={!composerLocked}
                 data-empty={textInput.value.length === 0}
-                data-placeholder={t.composer.placeholder}
+                data-placeholder={placeholder}
                 data-slot="input-group-control"
                 onBlur={() => setTextareaFocused(false)}
                 onCompositionEnd={() => {
@@ -3569,10 +3788,10 @@ export function InputBox({
                 onInput={handleInlineSkillInput}
                 onKeyDown={handleInlineSkillKeyDown}
                 onPaste={handleInlineSkillPaste}
-                aria-placeholder={t.composer.placeholder}
+                aria-placeholder={placeholder}
                 ref={inlineSkillTextRef}
                 role="textbox"
-                aria-describedby={messageDescription}
+                aria-describedby={boxDescription}
                 suppressContentEditableWarning
                 className={cn(
                   "outline-none",
@@ -3595,8 +3814,8 @@ export function InputBox({
               disabled={!earlyComposer && composerLocked}
               preserveNativeText={preserveNativeText}
               aria-label={t.composer.message}
-              aria-describedby={messageDescription}
-              placeholder={t.composer.placeholder}
+              aria-describedby={boxDescription}
+              placeholder={placeholder}
               autoFocus={autoFocus}
               defaultValue={initialValue}
               onBlur={() => setTextareaFocused(false)}
@@ -3610,6 +3829,8 @@ export function InputBox({
         <PromptInputFooter
           className={cn(
             "@container/bar min-w-0 shrink-0 flex-wrap gap-[min(0.125rem,2px)] px-[min(0.5rem,8px)] pb-[min(0.75rem,12px)] sm:gap-1",
+            // The name of the model is cut before the bar wraps.
+            "has-[[data-answers]]:flex-nowrap @max-[19.5rem]/bar:[&:has([data-answers])_[data-testid=add-attachments-button]]:gap-0! @max-[19.5rem]/bar:[&:has([data-answers])_[data-testid=add-attachments-button]]:text-[0px]! [&:has([data-answers])>div]:min-w-0 [&:has([data-answers])>div]:flex-nowrap [&:has([data-answers])>div:first-child]:shrink-0",
             // Where a named setting leaves no room for "Attach", it goes to its
             // icon; then the bar wraps. "Reasoning mode" is the longer name.
             "@max-[19.5rem]/bar:[&:has([data-named])_[data-testid=add-attachments-button]]:gap-0! @max-[19.5rem]/bar:[&:has([data-named])_[data-testid=add-attachments-button]]:text-[0px]!",
@@ -3757,7 +3978,11 @@ export function InputBox({
             )}
             {!earlyComposer && status !== "streaming" && (
               <ComposerOptions
-                selectedMode={context.mode ?? "flash"}
+                selectedMode={
+                  chatChoice
+                    ? resolveChatMode(context.mode, selectedModel)
+                    : (context.mode ?? "flash")
+                }
                 selectedModel={selectedModel}
                 models={models}
                 onMode={handleModeSelect}
@@ -3775,6 +4000,17 @@ export function InputBox({
                 canUndoPolish={inputPolishUndoAvailable}
                 onPolish={() => void handlePolishInput()}
                 onUndoPolish={handleUndoInputPolish}
+                kept={
+                  chatChoice && {
+                    chatChoice,
+                    agent: defaultModelName
+                      ? {
+                          name: draftAgentName ?? defaultModelName,
+                          model: defaultModelName,
+                        }
+                      : null,
+                  }
+                }
               />
             )}
             <PromptInputSubmit

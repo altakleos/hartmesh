@@ -110,6 +110,11 @@ describe("resolveEffectiveModel", () => {
     expect(resolveEffectiveModel(models, DEFAULT_MODEL_VALUE)).toBe(models[0]);
   });
 
+  it("follows the model the server marks as the default, wherever it stands", () => {
+    const marked = [models[0]!, { ...models[1]!, default: true }];
+    expect(resolveEffectiveModel(marked, DEFAULT_MODEL_VALUE)).toBe(marked[1]);
+  });
+
   it("resolves an explicit model by name", () => {
     expect(resolveEffectiveModel(models, "b")).toBe(models[1]);
   });

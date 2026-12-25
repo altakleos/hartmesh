@@ -9,7 +9,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision = "0089_agent_instance_jobs"
-down_revision = "0088_stored_nul"
+down_revision = "0090_thread_model_choices"
 branch_labels = None
 depends_on = None
 

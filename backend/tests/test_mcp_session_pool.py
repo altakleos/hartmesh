@@ -1,6 +1,7 @@
 """Tests for the MCP persistent-session pool."""
 
 import asyncio
+import concurrent.futures
 import gc
 import logging
 import stat
@@ -2660,8 +2661,8 @@ async def test_queued_cancel_rechecks_failure_on_owning_loop():
     class _DelayedLoop:
         """Wraps the foreign loop; while holding, callbacks queue locally.
 
-        ``is_running()`` reports False so the pool's await phase takes its
-        harmless idle-loop branch instead of needing a real loop handle.
+        ``is_running()`` reports False, so that the pool's await phase gives up
+        after its timeout, as it does with a loop that was stopped.
         """
 
         def __init__(self, wrapped: asyncio.AbstractEventLoop) -> None:
@@ -2727,11 +2728,13 @@ async def test_queued_cancel_rechecks_failure_on_owning_loop():
     gate2 = holder["gate"]
 
     proxy = _DelayedLoop(loop2)
+    pool.SESSION_CLOSE_TIMEOUT = 0.01
+    pool._owner_ends[holder["task"]] = concurrent.futures.Future()
     pool._inflight[("s", "t1", proxy, "deployment")] = (proxy, holder["ready"], holder["task"], holder["close_evt"])
 
     # Snapshot moment: the owner has NOT failed yet. close_scope's signal phase
     # queues the (guarded) cancellation into the holding proxy; its await phase
-    # takes the idle branch and returns.
+    # times out and returns.
     proxy.hold = True
     await pool.close_scope("t1")
     assert pool._inflight == {}
