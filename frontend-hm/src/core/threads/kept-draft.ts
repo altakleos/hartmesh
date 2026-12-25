@@ -59,11 +59,13 @@ type KeptRecord = Omit<Draft, "files"> & {
   }[];
 };
 
-function used() {
+/** Without the note, the browser is asked what it has; asking makes nothing. */
+async function used() {
   try {
-    return window.localStorage.getItem(USED) !== null;
+    if (window.localStorage.getItem(USED) !== null) return true;
+    const made = await window.indexedDB.databases();
+    return made.some(({ name }) => name === DATABASE);
   } catch {
-    // Then nothing could be noted, and so nothing was kept.
     return false;
   }
 }
@@ -97,7 +99,7 @@ async function change<T>(work: (store: IDBObjectStore) => () => T) {
 
 /** Drops the records ``goes`` names; where nothing can be read, nothing is kept. */
 async function dropWhere(goes: (record: KeptRecord) => boolean) {
-  if (!used()) return;
+  if (!(await used())) return;
   try {
     await change((store) => {
       const request = store.getAll();
@@ -211,7 +213,7 @@ export async function takeKeptDraft(
   box: string,
   usable: (agent: string | null) => boolean,
 ): Promise<Draft | null> {
-  if (!used()) return null;
+  if (!(await used())) return null;
   const { left, copied } = marks(box);
   try {
     const found = await change((store) => {
