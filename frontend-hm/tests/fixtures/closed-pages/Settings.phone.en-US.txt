@@ -108,6 +108,7 @@
   - button "Close"
   - region "Account":
     - text: default@test.local
+    - button "Add a name"
     - paragraph: You sign in with this address and a password.
     - paragraph: You are an administrator at your company.
     - button "Change password"
