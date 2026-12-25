@@ -118,6 +118,12 @@ def reads_of(work_id, user_id):
     return select(AgentWorkRow.id).where(AgentWorkRow.id == work_id, AgentWorkRow.instance_id == AgentInstanceRow.id, reads(user_id)).correlate_except(AgentWorkRow).exists()
 
 
+def may_read_now(work_id, user_id):
+    """``may_read`` as a column of any query, whatever that query reads itself."""
+    query = select(AgentWorkRow.id).join(AgentInstanceRow, AgentInstanceRow.id == AgentWorkRow.instance_id)
+    return query.where(AgentWorkRow.id == work_id, reads(user_id)).correlate(None).exists()
+
+
 async def may_read(session, work_id, user_id) -> bool:
     query = select(AgentWorkRow.id).join(AgentInstanceRow, AgentInstanceRow.id == AgentWorkRow.instance_id)
     return await session.scalar(query.where(AgentWorkRow.id == work_id, reads(user_id))) is not None
