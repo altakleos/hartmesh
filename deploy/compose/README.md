@@ -2692,7 +2692,7 @@ tenant's whole hard budget, so each value is a choice:
 | --- | --- | --- |
 | `scheduler.max_concurrent_runs` | 1 | `sandbox.replicas` minus one: the scheduler never holds both slots. |
 | `scheduler.max_run_seconds` | 900 | Longer than a cold sandbox (80 to 91 s measured) and a report build, which has not been measured under a scheduled run; short enough that a run that never finishes frees the slot. |
-| `scheduler.synth_max_run_seconds` | 3600 | The same bound for work a scheduled task starts on a synth, which does more than answer one question. It holds the one place for scheduled runs meanwhile. Work a person starts or resumes has no bound. |
+| `scheduler.synth_max_run_seconds` | 3600 | The same bound for work a scheduled task starts on a synth, which does more than answer one question. It holds the one place for scheduled runs meanwhile. Work a person starts or resumes has no bound. Without this setting, work of a synth that a scheduled task starts has no limit either; `max_run_seconds` does not apply to it. |
 | `scheduler.queue_timeout_seconds` | 14400 | Four full-length pieces of synth work: how long an occurrence may wait behind the run ahead of it, counted from when it was admitted. One value for every scheduled task, so a task without a synth waits up to four hours, too. |
 | `scheduler.recursion_limit` | 1000 (unchanged) | A scheduled run does the work a person would ask for. The lead-agent graph spends about 11 steps a model turn (counted with a scripted model), so a run ends near 90 turns, before the 500-turn execution budget. A run of a synth's task has the same limit, with or without a scheduler; a synth's task that reaches it stays open and its page says so. |
 
