@@ -51,7 +51,9 @@ PYTHONPATH=. python -m app.gateway.ownerless_chats list
 PYTHONPATH=. python -m app.gateway.ownerless_chats assign <chat> <账号 id 或邮箱>
 ```
 
-命令只输出 id、日期和数量，不输出对话内容。分配只改所有者，不移动文件。
+`author` 是已证明的作者。没有 `author` 时，`named` 只说明谁在其中有回复，不一定是对话的主人：请先看 `why`，并在分配前询问本人。
+
+命令只输出 id、日期、数量和固定的说明，不输出对话内容。分配只改所有者，不移动文件。
 
 ### 4. 登录
 
