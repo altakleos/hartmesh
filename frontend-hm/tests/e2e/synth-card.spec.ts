@@ -742,6 +742,47 @@ for (const way of ["paste", "drop"] as const)
     await expect.poll(() => saves).toContain("PUT files/0");
   });
 
+test("a refused file ends the press, so the next one is not taken for that row", async ({
+  page,
+}) => {
+  const { saves } = await arrange(page, { job: { needs: TWO } });
+  await page.goto(path + "?welcome=1");
+  const chooser = page.waitForEvent("filechooser");
+  await add(page, "A seed list").click();
+  await (
+    await chooser
+  ).setFiles({ name: "Seeds.app", mimeType: "", buffer: Buffer.from("x") });
+  await clip(page, "private.txt");
+  await expect(page.getByTitle("private.txt")).toBeVisible();
+  await page.waitForTimeout(1000);
+  expect(saves).toEqual(["PUT conversation"]);
+});
+
+test("a file pasted behind a chosen skill is one the person attached", async ({
+  page,
+}) => {
+  const { saves } = await arrange(page);
+  await page.goto(path + "?welcome=1");
+  await expect(add(page, "A seed list")).toBeVisible();
+  await box(page).fill("/dat");
+  await expect(
+    page.getByRole("option", { name: /data-analysis/i }),
+  ).toBeVisible();
+  await box(page).press("Enter");
+  await page.getByRole("textbox", { name: "Message" }).evaluate((element) => {
+    const data = new DataTransfer();
+    data.items.add(new File(["x"], "seeds.png", { type: "image/png" }));
+    element.dispatchEvent(
+      new ClipboardEvent("paste", {
+        clipboardData: data,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+  });
+  await expect.poll(() => saves).toContain("PUT files/0");
+});
+
 const row = (page: Page, need: string) =>
   card(page).getByRole("listitem").filter({ hasText: need });
 

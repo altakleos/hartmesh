@@ -108,7 +108,7 @@ function createPersonAttached(): PersonAttached {
   const listeners = new Set<(names: string[]) => void>();
   return {
     report: (names) => {
-      if (names.length) for (const listener of listeners) listener(names);
+      for (const listener of listeners) listener(names);
     },
     subscribe: (listener) => {
       listeners.add(listener);
@@ -757,8 +757,9 @@ export const PromptInput = ({
       const accepted = sanitizeIncomingFiles(event.currentTarget.files);
       if (accepted.length > 0) {
         add(accepted);
-        tell(accepted);
       }
+      // Told also when every file was refused: that choice is over as well.
+      tell(accepted);
     }
     // Reset input value to allow selecting files that were previously removed
     event.currentTarget.value = "";
