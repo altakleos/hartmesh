@@ -641,6 +641,49 @@ it("keeps two of them apart that were opened", async () => {
   await waitFor(() => expect(rows()).toEqual(["q9", "n2"]));
 });
 
+it("moves the focus on when the row that had it leaves", async () => {
+  server.tasks = [];
+  server.entries = ["n1", "n2", "n3"].map((key, at) =>
+    given({
+      key,
+      at: ago(at + 1),
+      work_id: key[1]!.repeat(32),
+      task: { id: null, name: `Compare ${key}` },
+    }),
+  );
+  const { client } = start();
+  const focus = async (name: RegExp) => {
+    const one = await row(name);
+    act(() => one.focus());
+  };
+  const without = async (key: string) => {
+    server.entries = server.entries.filter((entry) => entry.key !== key);
+    await act(() => client.invalidateQueries({ queryKey: ["attention"] }));
+    await waitFor(() => expect(rows()).not.toContain(key));
+  };
+  await focus(/Compare n2/);
+  await without("n2");
+  expect(document.activeElement).toBe(await row(/Compare n3/));
+  // There is none after the last one.
+  await without("n3");
+  expect(document.activeElement).toBe(await row(/Compare n1/));
+  await without("n1");
+  expect(document.activeElement?.textContent).toBe("Nothing needs your input.");
+});
+
+it("leaves the focus alone where it is elsewhere", async () => {
+  server.tasks = [];
+  server.entries = [given({ at: ago(1), key: "n1" })];
+  const { client } = start();
+  const one = await row(/Compare the two lists/);
+  act(() => one.focus());
+  act(() => one.blur());
+  server.entries = [];
+  await act(() => client.invalidateQueries({ queryKey: ["attention"] }));
+  await waitFor(() => expect(rows()).toEqual([]));
+  expect(document.activeElement).toBe(document.body);
+});
+
 it("takes an opened one away once the reader may not open it any more", async () => {
   server.tasks = [];
   server.entries = [given({ at: ago(1), key: "n1" })];

@@ -272,6 +272,8 @@ function AttemptBox({
   const gap = locale === "zh-CN" ? "" : " ";
   const startingOrRunning =
     attempt.status === "starting" || attempt.status === "running";
+  // Once it ended there is nothing to try again.
+  const stoppable = startingOrRunning || attempt.status === "stopping";
   const stopping = label === "stopping" || (accepted && startingOrRunning);
   const started = attempt.started_at ? new Date(attempt.started_at) : null;
   const startedTime =
@@ -496,10 +498,10 @@ function AttemptBox({
         </Button>
       )}
       {notice &&
-        (!accepted || ["starting", "running"].includes(attempt.status)) && (
-          <p role="status">{notice}</p>
-        )}
-      {retry && (
+        (notice === copy.stopFailed
+          ? stoppable
+          : !accepted || startingOrRunning) && <p role="status">{notice}</p>}
+      {retry && stoppable && (
         <Button
           disabled={disabled || busy}
           onClick={() => void stop(retry.record, retry.command)}

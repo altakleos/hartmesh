@@ -390,6 +390,64 @@ it("retires a refusal when a later normal refresh sees a colleague working", asy
   await act(() => view.client.invalidateQueries({ queryKey: ["agent-work"] }));
   expect(screen.queryByRole("alert")).toBeNull();
 });
+it.each([
+  ["ran and ended meanwhile", { attempt: attempt({ status: "failed" }) }],
+  ["was withdrawn", { status: "cancelled" as const }],
+])("retires a refused start once the work %s", async (_, later) => {
+  let value = record();
+  rs.mocked(api.listWork).mockImplementation(async () => ({ work: [value] }));
+  rs.mocked(api.getWork).mockImplementation(async () => value);
+  rs.mocked(api.activateWork).mockRejectedValueOnce(
+    new api.InstanceApiError(409, "PRIVATE", "busy"),
+  );
+  const view = show();
+  await open();
+  await press("Work on this");
+  const refused = copy.attempt.busy("Nova", "Work on this");
+  await screen.findByText(refused);
+  value = record({ progress: "Half of it" });
+  await act(() => view.client.invalidateQueries({ queryKey: ["agent-work"] }));
+  expect(screen.getByText(refused)).toBeTruthy();
+  value = record(later);
+  await act(() => view.client.invalidateQueries({ queryKey: ["agent-work"] }));
+  await waitFor(() => expect(screen.queryByText(refused)).toBeNull());
+});
+it("retires a refused command once the assignment stands otherwise", async () => {
+  let value = record();
+  rs.mocked(api.listWork).mockImplementation(async () => ({ work: [value] }));
+  rs.mocked(api.getWork).mockImplementation(async () => value);
+  rs.mocked(api.commandWork).mockRejectedValueOnce(
+    new api.InstanceApiError(409, "PRIVATE", "unknown-reason"),
+  );
+  const view = show();
+  await open();
+  await press("Withdraw…");
+  await press("Withdraw");
+  const refused = enUS.agentInstances.operationError;
+  await screen.findAllByText(refused);
+  value = record({ revision: 2, progress: "Half of it" });
+  await act(() => view.client.invalidateQueries({ queryKey: ["agent-work"] }));
+  expect(screen.queryAllByText(refused).length).toBeGreaterThan(0);
+  value = record({ revision: 3, status: "cancelled" });
+  await act(() => view.client.invalidateQueries({ queryKey: ["agent-work"] }));
+  await waitFor(() => expect(screen.queryAllByText(refused)).toEqual([]));
+});
+it("retires an unconfirmed start once the page shows that it runs", async () => {
+  let value = record();
+  rs.mocked(api.listWork).mockImplementation(async () => ({ work: [value] }));
+  rs.mocked(api.getWork).mockImplementation(async () => value);
+  rs.mocked(api.activateWork).mockRejectedValueOnce(new TypeError("offline"));
+  const view = show();
+  await open();
+  await press("Work on this");
+  await screen.findByText(copy.unconfirmed);
+  value = record({
+    attempt: attempt({ status: "running", requester_id: "alice" }),
+  });
+  await act(() => view.client.invalidateQueries({ queryKey: ["agent-work"] }));
+  await waitFor(() => expect(screen.queryByText(copy.unconfirmed)).toBeNull());
+  expect(screen.queryByRole("button", { name: copy.retry })).toBeNull();
+});
 const receipt: api.LifecycleOperation = {
   operation_id: "f".repeat(32),
   action: "suspend",

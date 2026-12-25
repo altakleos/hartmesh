@@ -228,6 +228,36 @@ test("unknown stop outcomes offer only a manual exact retry", async () => {
   await waitFor(() => expect(api.commandWork).toHaveBeenCalledTimes(2));
   expect(rs.mocked(api.commandWork).mock.calls[1]![2]).toEqual(body);
 });
+test.each(["cancelled", "failed", "succeeded"] as const)(
+  "a stop that failed is told until the work has ended: %s",
+  async (status) => {
+    rs.mocked(api.commandWork).mockRejectedValueOnce(new TypeError("PRIVATE"));
+    const props = options();
+    const view = show(props);
+    fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+    fireEvent.click(screen.getByRole("button", { name: "Stop now" }));
+    const failed = "The work could not be stopped. Try again.";
+    await screen.findByText(failed);
+    const as = (status: "stopping" | "cancelled" | "failed" | "succeeded") =>
+      view.rerender(
+        view.ui({
+          ...props,
+          record: {
+            ...props.record,
+            attempt: { ...props.record.attempt!, status },
+          },
+        }),
+      );
+    // The server wrote it down, and may not have passed it on.
+    as("stopping");
+    expect(screen.getByText(failed)).toBeTruthy();
+    as(status);
+    expect(screen.queryByText(failed)).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "Retry same request" }),
+    ).toBeNull();
+  },
+);
 test("the owner stops what another person started", () => {
   const props = options();
   props.record.attempt!.requester_id = "colleague";

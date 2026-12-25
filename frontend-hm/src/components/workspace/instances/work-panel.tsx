@@ -284,6 +284,8 @@ function WorkControls({
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
   const [error, setError] = useState<string | null>(null);
+  /** How things stood when it was first shown. */
+  const [errorAt, setErrorAt] = useState<string>();
   const [editRetry, setEditRetry] = useState<{
     work: string;
     revision: number;
@@ -306,6 +308,8 @@ function WorkControls({
   const [activationFailure, setActivationFailure] = useState<{
     work: string;
     combined?: boolean;
+    /** The last one before it, if that is known. */
+    attempt?: string | null;
     refusal: Refusal;
     action: string;
   } | null>(null);
@@ -430,6 +434,33 @@ function WorkControls({
     detail.data?.attempt?.status === "uncertain";
   const showingHistory = view === "history" && selected !== null && !other;
   const form = creating || !!editingRecord;
+  const seen = detail.data;
+  // The page shows what came of a start whose answer was lost.
+  if (
+    pending?.kind === "activate" &&
+    !busy &&
+    seen?.id === pending.work &&
+    seen.attempt &&
+    (["running", "stopping"].includes(seen.attempt.status) ||
+      (!unresolved(seen) &&
+        seen.attempt.activation_id === pending.body.operation_id))
+  ) {
+    setPending(null);
+    setError(null);
+  }
+  // A refusal goes with what it spoke about.
+  const stands = JSON.stringify([
+    selected,
+    seen?.status,
+    seen?.review_state,
+    seen?.human_input_request_id,
+    seen?.attempt?.id,
+    seen?.attempt?.status,
+  ]);
+  if (error && !busy && !form && !pending) {
+    if (errorAt === undefined) setErrorAt(stands);
+    else if (errorAt !== stands) setError(null);
+  } else if (!error && errorAt !== undefined) setErrorAt(undefined);
   const detailHref =
     attention?.href ??
     (selected
@@ -520,7 +551,10 @@ function WorkControls({
     if (
       activationFailure &&
       detail.data?.id === activationFailure.work &&
-      unresolved(detail.data)
+      (unresolved(detail.data) ||
+        !["open", "blocked"].includes(detail.data.status) ||
+        (activationFailure.attempt !== undefined &&
+          activationFailure.attempt !== (detail.data.attempt?.id ?? null)))
     )
       setActivationFailure(null);
   }, [activationFailure, detail.data]);
@@ -647,6 +681,7 @@ function WorkControls({
         setActivationFailure({
           work: intent.work,
           combined,
+          attempt: observed.attempt?.id ?? null,
           refusal: readRefusal(failure) ?? { extra: {} },
           action: observed.attempt ? copy.resume : copy.activate,
         });
@@ -1696,6 +1731,7 @@ function WorkDetail({
       ? { task: record.task.id }
       : { instance: instance.id, work: record.id },
     !!liveRecord.open_to_everyone,
+    stale,
   );
   const askedEveryone = useRef(false);
   const asked = useRef<HTMLParagraphElement>(null);
