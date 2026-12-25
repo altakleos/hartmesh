@@ -7,7 +7,7 @@ from typing import Literal
 from fastapi import APIRouter, HTTPException, Request, Response
 from fastapi.responses import RedirectResponse
 from fastapi.routing import APIRoute
-from pydantic import BaseModel, ConfigDict, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 from pydantic.json_schema import SkipJsonSchema
 
 from app.connections.accounts import disconnect, read_connections
@@ -17,8 +17,10 @@ from app.gateway import first_page
 from app.gateway.deps import get_config, get_optional_user_from_request, is_admin_user
 from app.gateway.once_open import OnceOpen
 from app.gateway.routers.product import get_product
+from deerflow.agent_instances.contract import AgentConflict, AgentDenied
 from deerflow.mcp.service_catalog import current_service_catalog
 from deerflow.mcp.service_pack import read_pack_picture
+from deerflow.spaces.contract import PrincipalRef
 from deerflow.utils.file_io import await_drained
 
 router = APIRouter()
@@ -41,14 +43,18 @@ def _sign_in_request() -> type[SignInRequest]:
 
 
 class SignInWithChoice(_sign_in_request()):
-    """The company's account, and what everybody may do with it. Without a ``choice`` it is the ordinary request."""
+    """A choice for the company's account, or the synth a person's own is for. Without either it is the ordinary request."""
 
     choice: Literal["with", "without"] | None = None
+    synth: str | None = Field(default=None, pattern=r"^[0-9A-Za-z_-]{1,32}$")
 
     @model_validator(mode="after")
-    def _only_for_the_company(self):
-        if "choice" in self.model_fields_set and (self.choice is None or self.scope != "company"):
-            raise ValueError("Only the company's connection has a choice of its own.")
+    def _each_where_it_belongs(self):
+        sent = self.model_fields_set
+        if "synth" in sent and (self.synth is None or self.scope != "personal"):
+            raise ValueError("Only a person's own account is for a synth.")
+        if "choice" in sent and (self.choice is None or self.scope != "company" and self.synth is None):
+            raise ValueError("Only the company's connection, or one for a synth, has a choice.")
         return self
 
 
@@ -81,7 +87,8 @@ async def return_from_service(request: Request):
     else:
         parameters = {key: request.query_params[key] for key in ("code", "state", "error", "error_description", "iss") if key in request.query_params}
         try:
-            location = await callback(service, user=str(user.id), administrator=await is_admin_user(request), parameters=parameters, slack=partial(_slack_side, request))
+            agents = getattr(request.app.state, "agent_instances", None)
+            location = await callback(service, user=str(user.id), administrator=await is_admin_user(request), parameters=parameters, slack=partial(_slack_side, request), agents=agents)
         except ConnectionRefusal as exc:
             # The state cannot be trusted or marked seen if its database went offline.
             if exc.reason != "sign-in-unavailable":
@@ -108,7 +115,22 @@ async def list_connections(request: Request, response: Response, returned: str |
         if administrator:
             result["catalogue"] = current_service_catalog().catalogue_state
         return result
-    return await await_drained(asyncio.to_thread(read_connections, service, user, administrator, returned=returned == "1"))
+    result = await await_drained(asyncio.to_thread(read_connections, service, user, administrator, returned=returned == "1"))
+    if result["returned"] and "synth_id" in result["returned"]:
+        result["returned"]["synth"] = await _synth_of(request, user, result["returned"].pop("synth_id"))
+    return result
+
+
+async def _synth_of(request, user, synth_id):
+    """The synth a sign-in was for, as long as the person may still use it; nothing otherwise, whether it exists or not."""
+    agents = getattr(request.app.state, "agent_instances", None)
+    if agents is None:
+        return None
+    try:
+        synth = await agents.get(actor=PrincipalRef("human", user), instance_id=synth_id)
+    except (AgentDenied, AgentConflict):
+        return None
+    return {"id": synth.id, "name": synth.name}
 
 
 @router.get("/{service_id:path}/picture")
@@ -149,8 +171,8 @@ async def start_sign_in(service_id: str, body: _sign_in_request(), request: Requ
     if service.reason:
         raise unavailable(service.reason)
     product = await asyncio.to_thread(lambda: get_product(get_config()).name)
-    # Only the bodies that are read once their gates are open have these two.
-    extra = {"choice": getattr(body, "choice", None), "switch_on": getattr(body, "switch_on", False)}
+    # Only the bodies that are read once their gates are open have these.
+    extra = {"choice": getattr(body, "choice", None), "switch_on": getattr(body, "switch_on", False), "synth": getattr(body, "synth", None)}
     return {"authorize_url": await start(service, service_id, scope=body.scope, user=user, administrator=administrator, return_to=body.return_to, product=product, **extra)}
 
 

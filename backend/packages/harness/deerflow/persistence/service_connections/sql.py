@@ -328,6 +328,10 @@ class ServiceConnectionRepository:
         record = update(row).where(row.c.state_hash == state_hash, row.c.user_id == user_id, row.c.outcome.is_(None)).values(outcome=outcome, outcome_detail=detail, outcome_at=now, outcome_account=account)
         return self.session.execute(record).rowcount == 1
 
+    def record_switched_on(self, state_hash: str, user_id: str, on: bool) -> None:
+        row = ServiceSignInRow.__table__
+        self.session.execute(update(row).where(row.c.state_hash == state_hash, row.c.user_id == user_id).values(switched_on=on))
+
     def forget_accounts(self, now: datetime) -> int:
         """Empty the accounts' names that nobody read while they could be."""
         row = ServiceSignInRow.__table__
@@ -355,6 +359,8 @@ class ServiceConnectionRepository:
                 row.c.outcome,
                 row.c.outcome_detail,
                 row.c.outcome_account,
+                row.c.synth_id,
+                row.c.switched_on,
             )
         )
         taken = self.session.execute(take).all()
@@ -370,4 +376,7 @@ class ServiceConnectionRepository:
         if observed < now - _OUTCOME_LIFETIME:
             return None
         account = {} if latest.outcome_account is None else {"account": latest.outcome_account}
-        return {"service_id": latest.service_id, "scope": latest.scope, "outcome": latest.outcome, "detail": latest.outcome_detail, **account}
+        synth = {} if latest.synth_id is None else {"synth_id": latest.synth_id}
+        if synth and latest.outcome == "connected":
+            synth["switched_on"] = bool(latest.switched_on)
+        return {"service_id": latest.service_id, "scope": latest.scope, "outcome": latest.outcome, "detail": latest.outcome_detail, **account, **synth}

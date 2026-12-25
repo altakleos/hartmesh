@@ -16,6 +16,12 @@ company may ask (`switch_on`) for an off service to be enabled by it. Such an
 attempt is let past "switched off" only while the switch is unmoved (`Switching`), and the switch is written in
 the transaction that stores the connection (`switch_on_with_connection`).
 
+A person's own sign-in may carry a `synth` (behind `synth_start.SYNTH_START_READY`).
+A new connection, not a renewed one, is then switched on for it after being
+stored, by `change_personal_grant`, which asks again whether the person may use
+the synth; a refusal keeps the connection and the return line says so. An
+administrator's such attempt switches the service on too, while both gates are open.
+
 The provider's app (`shared`, `sign_in_service.py`) is offered once the pack has
 its test day and the service's address, and the settings its ID and secret.
 `tests/test_provider_app_as_before.py` compares whole recorded answers: while one

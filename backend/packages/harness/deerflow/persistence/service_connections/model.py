@@ -123,6 +123,9 @@ class ServiceSignInRow(Base):
     switch_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     # What an administrator named for the company's connection before signing in. Empty: a connection in place keeps its own.
     choice: Mapped[str | None] = mapped_column(String(16))
+    # The synth a person's own account is for, and whether it was switched on there once connected.
+    synth_id: Mapped[str | None] = mapped_column(String(32))
+    switched_on: Mapped[bool | None] = mapped_column(Boolean)
 
 
 # What may be done with an account: everything the service offers here, or only the tools the provider sorted as
