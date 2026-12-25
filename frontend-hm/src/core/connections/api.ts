@@ -49,6 +49,8 @@ export async function signIn(
     window.location.assign(target),
   /** Only for a first connection of the company's: without it the saved one stays. */
   choice?: ServiceChoice,
+  /** Switch the service on together with the connection. */
+  switchOn = false,
 ) {
   const return_to = signInReturnPath(
     window.location.pathname,
@@ -58,7 +60,12 @@ export async function signIn(
   const { authorize_url } = await write<{ authorize_url: string }>(
     service(id) + "/sign-in",
     "POST",
-    { scope, return_to, ...(choice && { choice }) },
+    {
+      scope,
+      return_to,
+      ...(choice && { choice }),
+      ...(switchOn && { switch_on: true }),
+    },
     signal,
   );
   const target = signInTarget(authorize_url);
@@ -88,14 +95,20 @@ export const saveKey = (
   fields: Record<string, string>,
   signal: AbortSignal,
   choice?: ServiceChoice,
-) =>
-  write<Connection | null>(
+  switchOn = false,
+) => {
+  const named = new URLSearchParams({
+    ...(choice && { choice }),
+    ...(switchOn && { switch_on: "true" }),
+  }).toString();
+  return write<Connection | null>(
     // The body belongs to the service: it holds its fields and nothing else.
-    service(id) + "/key" + (choice ? "?choice=" + choice : ""),
+    service(id) + "/key" + (named && "?" + named),
     "PUT",
     fields,
     signal,
   );
+};
 /** For a connection that is there; it never makes one. */
 export const chooseForCompany = (
   id: string,

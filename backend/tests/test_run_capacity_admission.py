@@ -157,9 +157,9 @@ async def test_cancelled_preflight_never_admits_or_interrupts(monkeypatch, tmp_p
 
 @pytest.mark.asyncio
 async def test_owner_denied_before_storage_preflight(monkeypatch, tmp_path):
-    request, _store, _threads, preparation, seed, worker = capacity_context(monkeypatch, tmp_path)
+    request, _store, threads, preparation, seed, worker = capacity_context(monkeypatch, tmp_path)
     request.state.user = SimpleNamespace(id="bob")
-    request.app.state.thread_store.check_access = AsyncMock(return_value=False)
+    await threads.create("empty-chat", user_id="alice")
     with pytest.raises(HTTPException) as denied:
         await services.start_run(_run_create_request(), "empty-chat", request)
     assert denied.value.status_code == 404

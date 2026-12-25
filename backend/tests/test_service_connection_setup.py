@@ -385,12 +385,16 @@ async def test_offer_rechecks_current_person_setup_and_switches_at_each_call(ins
         for model in (UserRow, DisabledIdentityRow):
             model.__table__.create(db.connection())
         db.add_all([UserRow(id=owner, email=f"{owner}@example.test") for owner in ("ana", "ben")])
+    assert service.names_switched_on() == ()
     for slug in ("sample-mail", "sample-notes", "sample-pay"):
         service.set_enabled(slug, True, "admin")
+    # Mail still waits for its app: nobody can connect it, so it gets nothing.
+    assert service.names_switched_on() == ("Sample Notes", "Sample Pay")
     with suggestion_source(service.suggestible_entries):
         tool, prompt = connection_suggestion("ana", product="Workspace", channel=None)
         assert "- sample-notes:" in prompt and "- sample-mail:" not in prompt and "- sample-pay:" not in prompt
         service.set_client("sample-suite", "id", "secret", "admin")
+        assert "Sample Mail" in service.names_switched_on()
         with sessions.begin() as db:
             _seed(db, "bens-row", owner="ben")
         tool, prompt = connection_suggestion("ana", product="Workspace", channel=None)

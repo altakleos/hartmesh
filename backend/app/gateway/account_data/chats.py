@@ -29,41 +29,54 @@ import json
 import logging
 import os
 import shutil
+from bisect import bisect_right
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from enum import StrEnum
+from itertools import accumulate
+from operator import itemgetter
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import sqlalchemy as sa
 
 from app.gateway.account_data.register import Decision, Gone, Whose
 from app.gateway.account_data.selection import _in_it, allowed, chat_statements, leads_to_rowless_chats, left_in, order, who_is_named, without_a_name
-from deerflow.config.paths import get_paths, is_there
+from deerflow.config.paths import get_paths, is_there, make_safe_user_id
 from deerflow.features.resources import StorageFeatureLinkRow
 from deerflow.mcp.tasks.models import TERMINAL_TASK_STATUSES, TaskStatus
 from deerflow.persistence.agent_instances.model import AgentConversationParticipantRow, AgentConversationRow, AgentInstanceRow
 from deerflow.persistence.engine import get_session_factory
 from deerflow.persistence.mcp_tasks.model import McpTaskRow
+from deerflow.persistence.models.run_event import RunEventRow
 from deerflow.persistence.run.model import RunRow
 from deerflow.persistence.spaces.files import SpaceBackingRow
 from deerflow.persistence.spaces.model import SpaceRow
 from deerflow.persistence.subagent_batches.model import SubagentBatchItemRow, SubagentBatchRow
 from deerflow.persistence.subagent_batches.sql import BATCH_ACTIVE_STATUSES
 from deerflow.persistence.subagent_batches.stops import stop_unconfirmed
+from deerflow.persistence.thread_meta.base import THREAD_ARCHIVED_METADATA_KEY, THREAD_PINNED_METADATA_KEY, THREAD_PROJECT_METADATA_KEY
 from deerflow.persistence.thread_meta.model import ThreadMetaRow
 from deerflow.runtime import ConflictError, ThreadOperationKind
+from deerflow.runtime.checkpoint_mode import CHECKPOINT_MODE_METADATA_KEY
 from deerflow.runtime.checkpointer.seed import delete_thread_checkpoints
+from deerflow.runtime.checkpointer.thread_spans import checkpoint_time, saved_states
+from deerflow.runtime.context_keys import CHECKPOINT_AGENT_NAME_METADATA_KEY
 from deerflow.runtime.events.store.db import DbRunEventStore
 from deerflow.runtime.goal import goal_thread_lock
+from deerflow.runtime.run_origin import DEERFLOW_ORIGIN_KEY
 from deerflow.spaces.chat_paths import ChatStoragePaths
 from deerflow.utils.file_io import await_drained, run_file_io
 from deerflow.utils.thread_id import validate_thread_id
+from deerflow.utils.time import coerce_iso
 
 logger = logging.getLogger(__name__)
 
 # In this order: a schedule that ends writes a line only while the conversation's row exists, and holds that row meanwhile.
 _LATE_LINES, _ROW, _WAS_IN_IT = "scheduled_task_events", "threads_meta", "agent_conversation_participants"
+# The tables with a person's replies.
+_REPLIES = ("runs", "run_events")
 
 # Nothing in the product hands a conversation on while it is reserved. If it ever happens, what is left stays, and that is told.
 _TAKEN = {"the decision": RuntimeError("The conversation is no longer only this person's")}
@@ -159,7 +172,7 @@ async def _delete(app, account_id: str, thread_id: str, reservation: str, rowles
     if sf is None:
         raise RuntimeError("A conversation can be deleted completely only where the database keeps it")
     # The reservation keeps new replies out meanwhile, and ``still_goes`` asks the rows again.
-    proof = await whose(app, sf, account_id, thread_id, reservation) if rowless else None
+    proof = await whose(app, sf, account_id, thread_id, reservation, going=True) if rowless else None
     if proof is Proof.DOUBT:
         raise ChatRemains({UNPROVED: RuntimeError("Nothing proves whose the conversation is")})
     chat = await _decide(app, sf, account_id, thread_id, reservation, rowless, proof)
@@ -308,13 +321,21 @@ async def _decide(app, sf, account_id, thread_id, reservation, rowless, proof) -
     return _Chat(app, sf, gone, thread_id, owners, bound is not None, reservation, rowless=bool(gone.rowless))
 
 
-async def whose(app, sf, account_id: str, thread_id: str, reservation: str = "") -> Proof | None:
+async def whose(app, sf, account_id: str, thread_id: str, reservation: str = "", *, going: bool = False) -> Proof | None:
     """Whether a conversation that no row gives an owner is this person's. ``None`` when a row does.
 
     Rows that name nobody, contents without a name and a folder in ``threads/`` prove
     nothing, and in doubt it stays. A folder of the person's proves nothing about the
     rest either: they may have added a file to somebody else's. Their own replies prove
-    whose the contents are, as long as nobody else and nothing unnamed is there.
+    whose the contents are, as long as nobody else and nothing unnamed is there, and
+    everything saved was saved while one of them was written. Whatever came in another
+    way has no record of whose it was: words from before the replies, but also a title
+    or a goal set in between, by the person or by somebody who had the address.
+
+    One rule for two uses: who may open such a conversation (``unowned_chats``), and,
+    with *going*, what goes with a deleted account. That gives nobody anything to read,
+    and a deletion has to end, also of a conversation that is half gone. So there it is
+    enough that nothing is older than the first reply.
     """
     async with sf() as session:
         row = await session.get(ThreadMetaRow, thread_id)
@@ -324,25 +345,98 @@ async def whose(app, sf, account_id: str, thread_id: str, reservation: str = "")
         named = {(name, how, person) for name, how, people in who_is_named(thread_id) if name in there for person in await session.scalars(people)}
     own, others, of_nobody = await run_file_io(_folders_by_person, account_id, thread_id)
     inside = own or any(person == account_id and how is Whose.LEFTOVER for _name, how, person in named)
-    if row is not None:
-        return Proof.DOUBT if inside else Proof.NOT_THEIRS
-    if not inside and not any(person == account_id for _name, _how, person in named):
+    if not inside and (row is not None or not any(person == account_id for _name, _how, person in named)):
         return Proof.NOT_THEIRS
     if others or of_nobody or any(person != account_id for _name, _how, person in named):
         return Proof.DOUBT
-    if any(name in ("runs", "run_events") for name, _how, _person in named):
-        return Proof.THEIRS
+    if any(name in _REPLIES for name, _how, _person in named):
+        proved = going or _says_nothing(row.metadata_json if row is not None else None)
+        return Proof.THEIRS if proved and await _all_from_replies(app, sf, account_id, thread_id, going) else Proof.DOUBT
+    if row is not None:
+        # Its row may hold a title of somebody's, and only a reply would tell whose.
+        return Proof.DOUBT
     unnamed = set(await _left(app, sf, thread_id, reservation)) - {name for name, _how, _person in named} - {"files"}
     return Proof.DOUBT if unnamed & (without_a_name() | _LOOKED_INTO) else Proof.THEIRS
+
+
+#: What the product itself notes about a conversation. Whatever else is noted there was sent by somebody.
+_NOTED = {
+    *("step", "source", "writes", "parents", "created_at", CHECKPOINT_AGENT_NAME_METADATA_KEY, CHECKPOINT_MODE_METADATA_KEY),
+    *(THREAD_PINNED_METADATA_KEY, THREAD_ARCHIVED_METADATA_KEY, THREAD_PROJECT_METADATA_KEY, DEERFLOW_ORIGIN_KEY),
+    *("agent_name", "channel_agent_name", "channel_model_name", "channel_source"),
+}
+
+
+def _says_nothing(noted: dict | None) -> bool:
+    return not noted or (set(noted) <= _NOTED and not noted.get("writes"))
+
+
+async def _all_from_replies(app, sf, account_id: str, thread_id: str, going: bool) -> bool:
+    """Whether everything saved of the conversation was saved while one of the person's replies was written, or with *going* since the first.
+
+    A reply is recorded before anything of it is saved, and only one is written at a
+    time. What a conversation begins with holds nothing and may be older.
+    """
+    from deerflow.persistence.thread_meta.memory import THREADS_NS
+
+    if not going and (store := getattr(app.state, "store", None)) is not None and (kept := await store.aget(THREADS_NS, thread_id)) is not None:
+        noted = kept.value.get("metadata") or {}
+        if account_id not in (kept.value.get("user_id"), noted.get("user_id")):
+            return False
+    if (saver := getattr(app.state, "checkpointer", None)) is None:
+        return True
+    states = await saved_states(saver, thread_id)
+    there = {(ns, own) for ns, own, _parent, _sent in states}
+    if not going and any(sent or (parent and (ns, parent) not in there) for ns, _own, parent, sent in states):
+        return False
+    written = await _when_written(sf, account_id, thread_id)
+    if going:
+        written = [(begins, datetime.max.replace(tzinfo=UTC)) for begins, _ends in written[:1]]
+    for ns, own, _parent, _sent in states:
+        time = checkpoint_time(own)
+        nearest = bisect_right(written, time, key=itemgetter(0)) - 1
+        if nearest >= 0 and time <= written[nearest][1]:
+            continue
+        found = await saver.aget_tuple({"configurable": {"thread_id": thread_id, "checkpoint_ns": ns, "checkpoint_id": own}})
+        if found is None or found.checkpoint.get("channel_values") or found.checkpoint.get("channel_versions") or found.pending_writes or not _says_nothing(found.metadata):
+            return False
+    return True
+
+
+async def _when_written(sf, account_id: str, thread_id: str) -> list[tuple[datetime, datetime]]:
+    """From when to when the person's replies were written, by their beginning; each end counts for the earlier ones too.
+
+    A row and an event can both be written again long after the reply, so the earlier of the two is its end.
+    """
+    spans: dict[str, tuple[datetime, datetime]] = {}
+    async with sf() as session:
+        runs = await session.execute(sa.select(RunRow.run_id, RunRow.created_at, RunRow.updated_at, RunRow.status).where(RunRow.thread_id == thread_id, RunRow.user_id == account_id, RunRow.operation_kind == "run"))
+        for run in runs:
+            spans[run.run_id] = _utc(run.created_at), datetime.max.replace(tzinfo=UTC) if run.status in ("pending", "running") else _utc(run.updated_at)
+        events = sa.select(RunEventRow.run_id, sa.func.min(RunEventRow.created_at), sa.func.max(RunEventRow.created_at)).where(RunEventRow.thread_id == thread_id, RunEventRow.user_id == account_id)
+        for run_id, first, last in await session.execute(events.group_by(RunEventRow.run_id)):
+            begins, ends = spans.get(run_id, (_utc(first), _utc(last)))
+            spans[run_id] = min(begins, _utc(first)), min(ends, _utc(last))
+    ordered = sorted(spans.values())
+    return list(zip((begins for begins, _ends in ordered), accumulate((ends for _begins, ends in ordered), max), strict=True))
+
+
+def _utc(time: Any) -> datetime:
+    return datetime.fromisoformat(coerce_iso(time))
+
+
+def _folders_of(account_id: str, thread_id: str) -> set[Path]:
+    # The person a chat app names can have an id that no folder may have.
+    paths, person = get_paths(), make_safe_user_id(account_id)
+    return {paths.thread_dir(thread_id, user_id=person), ChatStoragePaths(paths, user_id=person).operational_thread_dir(thread_id, user_id=person)}
 
 
 def _folders_by_person(account_id: str, thread_id: str) -> tuple[bool, bool, bool]:
     """Whether the person, somebody else and nobody has a folder of this conversation with something in it."""
     if not _has_folders(thread_id):
         return False, False, False
-    paths = get_paths()
-    own = {paths.thread_dir(thread_id, user_id=account_id), ChatStoragePaths(paths, user_id=account_id).operational_thread_dir(thread_id, user_id=account_id)}
-    of_nobody = {paths.thread_dir(thread_id)}
+    own = _folders_of(account_id, thread_id)
+    of_nobody = {get_paths().thread_dir(thread_id)}
     there = set(_folders(thread_id))
     return bool(there & own), bool(there - own - of_nobody), bool(there & of_nobody)
 

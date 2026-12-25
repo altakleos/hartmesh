@@ -19,8 +19,10 @@ saver falls back to a single ``list(None)`` walk: equally correct, only slower.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
+from langgraph.checkpoint.base.id import UUID as TimeOrderedId
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.checkpoint.sqlite import SqliteSaver
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
@@ -36,6 +38,7 @@ except ImportError:  # pragma: no cover - exercised only without the extra
     AsyncPostgresSaver = None
 
 ThreadSpanOrder = Literal["first", "latest"]
+_GREGORIAN = datetime(1582, 10, 15, tzinfo=UTC)
 
 _ORDER_COLUMNS: dict[str, str] = {"first": "first_checkpoint_id", "latest": "latest_checkpoint_id"}
 
@@ -74,6 +77,39 @@ async def root_checkpoint_exists(checkpointer: Any, thread_id: str) -> bool | No
             await cursor.execute("SELECT 1 FROM checkpoints WHERE thread_id = %s AND checkpoint_ns = '' LIMIT 1", (thread_id,))
             return await cursor.fetchone() is not None
     return None
+
+
+def checkpoint_time(checkpoint_id: str) -> datetime:
+    """When this checkpoint was written, by its id. One whose id does not tell counts as older than everything."""
+    try:
+        ticks = TimeOrderedId(checkpoint_id)
+        if ticks.version != 6:
+            raise ValueError("Not an id in the order of time")
+        return _GREGORIAN + timedelta(microseconds=ticks.time // 10)
+    except (ValueError, OverflowError):
+        return datetime.min.replace(tzinfo=UTC)
+
+
+async def saved_states(checkpointer: Any, thread_id: str) -> list[tuple[str, str, str | None, bool]]:
+    """Namespace, id and parent of every checkpoint of the thread, and whether it was sent, without decoding any state.
+
+    What sets a goal, and what stored a state somebody sent in earlier releases, notes
+    the time in the metadata. No step of a run does.
+    """
+    saver = checkpointer.source_saver if type(checkpointer) in (OwnedCheckpointSaver, CachedHistorySaver) else checkpointer
+    statement = "SELECT checkpoint_ns, checkpoint_id, parent_checkpoint_id, {} IS NOT NULL AS sent FROM checkpoints WHERE thread_id = "
+    if type(saver) is AsyncSqliteSaver:
+        async with saver.lock, saver.conn.execute(statement.format("json_extract(CAST(metadata AS TEXT), '$.updated_at')") + "?", (thread_id,)) as cursor:
+            return [(ns, own, parent, bool(sent)) for ns, own, parent, sent in await cursor.fetchall()]
+    if type(saver) is AsyncPostgresSaver:
+        async with saver._cursor() as cursor:
+            await cursor.execute(statement.format("metadata->'updated_at'") + "%s", (thread_id,))
+            return [(row["checkpoint_ns"], row["checkpoint_id"], row["parent_checkpoint_id"], row["sent"]) for row in await cursor.fetchall()]
+    states = []
+    async for found in checkpointer.alist({"configurable": {"thread_id": thread_id}}):
+        own, parent = found.config["configurable"], (found.parent_config or {}).get("configurable", {})
+        states.append((own.get("checkpoint_ns", ""), own["checkpoint_id"], parent.get("checkpoint_id"), "updated_at" in found.metadata))
+    return states
 
 
 def list_thread_spans(checkpointer: Any, *, order_by: ThreadSpanOrder, limit: int | None = None) -> list[ThreadSpan]:

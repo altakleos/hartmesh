@@ -1,6 +1,7 @@
 import type { Page } from "@playwright/test";
 
 import type { CompanyKeyFixture, read } from "../../fixtures/ai-models";
+import type { whereAnswer } from "../../fixtures/model-companies";
 import { builtIn } from "../../fixtures/web-search";
 
 export type AIModelsGateway = {
@@ -10,6 +11,8 @@ export type AIModelsGateway = {
   refuse: { status: number; code: string } | null;
   /** The reads answer this status instead, while set. */
   failRead: number | null;
+  /** Where each model's text goes; null as from a server that doesn't tell. */
+  where: ReturnType<typeof whereAnswer> | null;
   sent: { route: string; body: Record<string, unknown> }[];
 };
 
@@ -25,6 +28,7 @@ export async function mockAIModels(
     keys: [],
     refuse: null,
     failRead: null,
+    where: null,
     sent: [],
     ...initial,
   };
@@ -40,6 +44,11 @@ export async function mockAIModels(
         })
       : route.fulfill({ json: gateway.read }),
   );
+  await page.route("**/api/ai-models/where-text-goes?*", (route) =>
+    gateway.where
+      ? route.fulfill({ json: gateway.where })
+      : route.fulfill({ status: 404, json: { detail: "Not Found" } }),
+  );
   await page.route("**/api/ai-models/summary", (route) =>
     route.fulfill({
       json: {
@@ -50,7 +59,7 @@ export async function mockAIModels(
     }),
   );
   const act = (name: string, apply: (body: Record<string, unknown>) => void) =>
-    page.route(`**/api/ai-models/${name}`, (route) => {
+    page.route(new RegExp(`/api/ai-models/${name}(\\?|$)`), (route) => {
       const body = route.request().postDataJSON() as Record<string, unknown>;
       gateway.sent.push({ route: name, body });
       const refusal = gateway.refuse;
@@ -61,9 +70,14 @@ export async function mockAIModels(
           json: { detail: { code: refusal.code, message: "Refused." } },
         });
       }
+      const { companies = [], models = [] } = gateway.where ?? {};
+      const drops = models.find((one) => one.name === body.name)?.drops ?? [];
+      const gone = companies.filter((one) => drops.includes(one.ref));
       apply(body);
       sync();
-      return route.fulfill({ json: {} });
+      return route.fulfill({
+        json: { added: [], gone: body.on === false ? gone : [] },
+      });
     });
   await act("switch", (body) => {
     const row = rows().find((item) => item.name === body.name);

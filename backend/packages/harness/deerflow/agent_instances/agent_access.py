@@ -48,6 +48,16 @@ def people():
     return union_all(owners, shared).subquery()
 
 
+def shared_with(user_id):
+    """What somebody else's synths say was shared with this person, to join: ``c.instance_id`` and ``c.shared_at``.
+
+    It does not look at the synth's status or at whether the synth is still shared.
+    """
+    grant = AgentInstanceGrantRow
+    others = and_(AgentInstanceRow.id == grant.instance_id, AgentInstanceRow.owner_id.is_distinct_from(grant.user_id))
+    return select(grant.instance_id, grant.shared_at).join(AgentInstanceRow, others).where(grant.user_id == user_id).subquery()
+
+
 def has_access(user_id):
     """``access`` in SQL, for a query that reads ``AgentInstanceRow``. A deleted synth gives nobody access.
 

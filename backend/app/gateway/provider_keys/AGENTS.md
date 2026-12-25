@@ -102,6 +102,11 @@ Refusals are `Conflict` codes: `absent`, `off`, `default` (switching off the
 default), `only_model`, `changed`. Routes: `routers/ai_models.py`
 (`PUT /api/ai-models/switch`, `PUT /api/ai-models/default`).
 
+A row the list starts switched off (`RowInfo.starts_off`) is off without a
+switch: ask `RowInfo.on`, never `off is None`. `load_choices`, `choose_default`,
+`switch` and `company.change` (`ticked`) write "on" down for a marked row in use, so
+a mark never takes it away. Rules: `backend/docs/WHERE_TEXT_GOES.md`.
+
 `company.change` calls `keep_default` to preview the change with the stored
 choices. The change goes on while the default's row is still offered, under
 its name or the one a setting joining or leaving a key gives it

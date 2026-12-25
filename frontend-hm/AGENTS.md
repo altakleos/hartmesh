@@ -458,6 +458,8 @@ the administrator leaves. Never cache drafts or made links in query data or hist
 AI model alerts use the admin summary. Scope dismissal to account and notice
 ID. Keep settings actions in live chat only. Load full model dictionaries
 only inside the dynamic settings section.
+`core/models/use-chat-choice.ts` holds a chat's model and thinking time, once the
+server keeps them: `backend/docs/CHAT_MODEL_CHOICE.md`.
 
 PeoplePicker uses discovery mode for hints, keyboard and debounce.
 Scope directory reads to the active account and its permissions.

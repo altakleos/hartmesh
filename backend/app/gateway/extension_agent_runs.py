@@ -18,6 +18,7 @@ from pydantic import TypeAdapter, ValidationError
 
 from app.gateway.auth_disabled import AUTH_SOURCE_AUTH_DISABLED, AUTH_SOURCE_SESSION, get_auth_disabled_user, is_auth_disabled
 from app.gateway.authz import AuthContext, resolve_route_permissions
+from app.gateway.unowned_chats import owned_by
 from deerflow.runtime.run_origin import DEERFLOW_ORIGIN_KEY, make_origin
 from deerflow.runtime.user_context import reset_current_user, set_current_user
 from deerflow.utils.thread_id import ThreadId
@@ -171,10 +172,9 @@ class _BoundAgentRuns:
         try:
             if thread_id is not None:
                 _THREAD_ID.validate_python(thread_id)
-                # Read routes historically accept untracked legacy threads.
-                # The delegated handle requires a live owned/shared row too.
-                store = self._host.app.state.thread_store
-                if not await store.check_access(thread_id, self._user_id, require_existing=True):
+                # Read routes accept an id that nothing is saved of yet.
+                # The delegated handle requires a live owned/shared row.
+                if not await owned_by(self._host.app.state.thread_store, thread_id, self._user_id):
                     raise AgentRunError(404, "Thread not found")
             yield request
         except HTTPException as exc:

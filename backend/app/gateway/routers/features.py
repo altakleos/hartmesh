@@ -9,6 +9,7 @@ started.
 
 import asyncio
 import logging
+from collections.abc import Callable
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
@@ -17,6 +18,7 @@ from pydantic_core import PydanticOmit
 from sqlalchemy import func, select
 from sqlalchemy.exc import SQLAlchemyError
 
+from app.gateway import chat_model_choice, first_page
 from app.gateway.auth import people_page
 from app.gateway.auth.mode import local_registration_open
 from app.gateway.browser_capability import browser_capability
@@ -32,7 +34,7 @@ from app.gateway.search_corpus import available_message_search_provider
 from app.telegram_bots.router import telegram_feature
 from deerflow.agent_instances import timed_tasks
 from deerflow.agent_instances.service import NOT_DELETED
-from deerflow.config import synth_start
+from deerflow.config import synth_start, where_text_goes
 from deerflow.config.app_config import AppConfig
 from deerflow.config.scheduler_config import DEFAULT_MAX_ACTIVE_TASKS_PER_USER
 from deerflow.config.tenant_bundle import MAX_COMPANY_NAME_CHARS, MAX_SUPPORT_URL_CHARS, TenantBundle, configured_tenant_bundle
@@ -306,7 +308,7 @@ class VoiceInputFeature(BaseModel):
 class DescribedOnceOpen:
     """Leaves a field out of the API description while what it tells of is closed."""
 
-    def __init__(self, is_open):
+    def __init__(self, is_open: Callable[[], bool]):
         self.is_open = is_open
 
     def __get_pydantic_json_schema__(self, schema, handler):
@@ -319,6 +321,15 @@ class PasswordLinksFeature(BaseModel):
     news: bool
 
 
+class _DescribedOnceThePageIsOpen:
+    """Leaves ``first_page`` out of the API description while its gate is closed."""
+
+    def __get_pydantic_json_schema__(self, schema, handler):
+        if not first_page.FIRST_PAGE_READY:
+            raise PydanticOmit
+        return handler(schema)
+
+
 class FeaturesResponse(BaseModel):
     """Frontend-facing feature availability flags."""
 
@@ -327,6 +338,10 @@ class FeaturesResponse(BaseModel):
     people: bool | None = Field(default=None, exclude_if=lambda value: value is None)
     password_links: PasswordLinksFeature | None = Field(default=None, exclude_if=lambda value: value is None)
     returned_work: bool | None = Field(default=None, exclude_if=lambda value: value is None)
+    # Each person's model and thinking time for a chat is kept here, not in their browser.
+    chat_model_choice: Annotated[bool | None, DescribedOnceOpen(lambda: where_text_goes.WHERE_TEXT_GOES_READY)] = Field(default=None, exclude_if=lambda value: value is None)
+    # The routes about the recipients of messages answer.
+    where_text_goes: Annotated[bool | None, DescribedOnceOpen(lambda: where_text_goes.WHERE_TEXT_GOES_READY)] = Field(default=None, exclude_if=lambda value: value is None)
     customer_administration: CustomerAdministrationFeature = Field(default_factory=CustomerAdministrationFeature)
     connection_sign_in: ConnectionSignInFeature = Field(default_factory=ConnectionSignInFeature)
     file_browser: FileBrowserFeature
@@ -344,6 +359,7 @@ class FeaturesResponse(BaseModel):
     ui: UiFeature
     branding: BrandingFeature
     telegram: TelegramFeature | None = None
+    first_page: Annotated[bool, _DescribedOnceThePageIsOpen()] = Field(default=False, exclude_if=lambda value: not value)
     scheduled_tasks: ScheduledTasksFeature
     synth_tasks: Annotated[bool, DescribedOnceOpen(lambda: timed_tasks.SYNTH_TASKS_READY)] = Field(default=False, exclude_if=lambda value: not value)
     synth_start: Annotated[bool, DescribedOnceOpen(lambda: synth_start.SYNTH_START_READY)] = Field(default=False, exclude_if=lambda value: not value)
@@ -410,6 +426,8 @@ async def list_features(request: Request, response: Response, config: AppConfig 
         people=True if people_page.PEOPLE_PAGE_READY and own_session else None,
         password_links=None if news is None else PasswordLinksFeature(news=news),
         returned_work=await _returned_work(request),
+        chat_model_choice=True if chat_model_choice.offered(request) else None,
+        where_text_goes=True if where_text_goes.WHERE_TEXT_GOES_READY else None,
         channel_pictures=catalog.urls if catalog else {},
         voice_input=VoiceInputFeature(enabled=True, max_audio_bytes=voice.max_audio_bytes, max_duration_seconds=voice.max_duration_seconds) if voice is not None and composer_voice_allowed(request) else VoiceInputFeature(),
         shared_conversations=sharing,
@@ -423,6 +441,7 @@ async def list_features(request: Request, response: Response, config: AppConfig 
         run_inputs=getattr(getattr(request.app.state, "run_manager", None), "input_store", None) is not None,
         agents_api=AgentsApiFeature(enabled=config.agents_api.enabled),
         telegram=telegram_feature(request.app, config),
+        first_page=first_page.FIRST_PAGE_READY,
         connection_sign_in=await _connection_sign_in(request),
         browser_control=BrowserControlFeature(enabled=browser.available),
         # MCP task bindings and the submitter are startup-scoped. Report the

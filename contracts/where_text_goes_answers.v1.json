@@ -1,0 +1,1250 @@
+{
+  "chat_begins": {
+    "model_name": null,
+    "mode": null,
+    "kept": false,
+    "begins": true
+  },
+  "chat_kept": {
+    "model_name": "large",
+    "mode": "ultra",
+    "kept": true
+  },
+  "each_model": {
+    "handling": {
+      "state": "anywhere",
+      "places": []
+    },
+    "companies": [
+      {
+        "ref": "1",
+        "id": "company:rillgate-works",
+        "kind": "company",
+        "name": "Rillgate Works",
+        "is_your_provider": false,
+        "based_in": {
+          "code": "HM",
+          "name": "Place HM",
+          "in_text": "place HM"
+        },
+        "owner_in": null,
+        "handles_in": {
+          "places": [
+            {
+              "code": "HM",
+              "name": "Place HM",
+              "in_text": "place HM"
+            }
+          ],
+          "mostly": false,
+          "note": null,
+          "names_every_country": true
+        },
+        "trains": "no",
+        "trains_note": null,
+        "read": "2026-12-01",
+        "gets_text": true,
+        "gets_it_first": true,
+        "gets_it_from": [],
+        "runs": [
+          {
+            "model": "Own",
+            "one_of": 1
+          }
+        ]
+      },
+      {
+        "ref": "2",
+        "id": "company:fallowmere",
+        "kind": "company",
+        "name": "Fallowmere",
+        "is_your_provider": false,
+        "based_in": {
+          "code": "BV",
+          "name": "Place BV",
+          "in_text": "place BV"
+        },
+        "owner_in": {
+          "code": "HM",
+          "name": "Place HM",
+          "in_text": "place HM"
+        },
+        "handles_in": {
+          "places": [
+            {
+              "code": "BV",
+              "name": "Place BV",
+              "in_text": "place BV"
+            },
+            {
+              "code": "150",
+              "name": "Place 150",
+              "in_text": "place 150"
+            }
+          ],
+          "mostly": false,
+          "note": null,
+          "names_every_country": false
+        },
+        "trains": "may",
+        "trains_note": "Unless one asks",
+        "read": null,
+        "gets_text": true,
+        "gets_it_first": false,
+        "gets_it_from": [
+          "1"
+        ],
+        "runs": [
+          {
+            "model": "Passed",
+            "one_of": 1
+          }
+        ]
+      },
+      {
+        "ref": "3",
+        "id": "address:823b10fd06ad868c",
+        "kind": "address",
+        "name": "box.test:8443",
+        "is_your_provider": false,
+        "based_in": null,
+        "owner_in": null,
+        "handles_in": null,
+        "trains": null,
+        "trains_note": null,
+        "read": null,
+        "gets_text": true,
+        "gets_it_first": true,
+        "gets_it_from": [],
+        "runs": [
+          {
+            "model": "Passed",
+            "one_of": 1
+          }
+        ]
+      },
+      {
+        "ref": "4",
+        "id": "unknown:onward",
+        "kind": "unknown_onward",
+        "name": null,
+        "is_your_provider": false,
+        "based_in": null,
+        "owner_in": null,
+        "handles_in": null,
+        "trains": null,
+        "trains_note": null,
+        "read": null,
+        "gets_text": true,
+        "gets_it_first": false,
+        "gets_it_from": [
+          "1"
+        ],
+        "runs": [
+          {
+            "model": "Nobody",
+            "one_of": 1
+          }
+        ]
+      },
+      {
+        "ref": "5",
+        "id": "provider:direct",
+        "kind": "provider",
+        "name": "Direct",
+        "is_your_provider": false,
+        "based_in": null,
+        "owner_in": null,
+        "handles_in": null,
+        "trains": null,
+        "trains_note": null,
+        "read": null,
+        "gets_text": true,
+        "gets_it_first": true,
+        "gets_it_from": [],
+        "runs": [
+          {
+            "model": "Alone",
+            "one_of": 1
+          }
+        ]
+      },
+      {
+        "ref": "6",
+        "id": "company:oakrun",
+        "kind": "company",
+        "name": "Oakrun",
+        "is_your_provider": false,
+        "based_in": null,
+        "owner_in": null,
+        "handles_in": null,
+        "trains": null,
+        "trains_note": null,
+        "read": null,
+        "gets_text": false,
+        "gets_it_first": false,
+        "gets_it_from": [],
+        "runs": []
+      }
+    ],
+    "models": [
+      {
+        "name": "passed",
+        "display_name": "Passed",
+        "on": true,
+        "starts_off": false,
+        "ways": [
+          {
+            "key": null,
+            "passes_on": false,
+            "first": "1",
+            "runs": [
+              "2"
+            ]
+          },
+          {
+            "key": "key-1",
+            "passes_on": false,
+            "first": "3",
+            "runs": [
+              "3"
+            ]
+          }
+        ],
+        "adds": [],
+        "drops": [
+          "2",
+          "3"
+        ],
+        "maker": null,
+        "maker_left_out": false,
+        "cost": {
+          "step": "times",
+          "times": "2.5",
+          "costly": true,
+          "prices_of": "2026-12-01"
+        }
+      },
+      {
+        "name": "own",
+        "display_name": "Own",
+        "on": true,
+        "starts_off": false,
+        "ways": [
+          {
+            "key": null,
+            "passes_on": false,
+            "first": "1",
+            "runs": [
+              "1"
+            ]
+          }
+        ],
+        "adds": [],
+        "drops": [],
+        "maker": null,
+        "maker_left_out": false,
+        "cost": {
+          "step": "same",
+          "times": "1",
+          "costly": false,
+          "prices_of": "2026-12-01"
+        }
+      },
+      {
+        "name": "several",
+        "display_name": "Several",
+        "on": false,
+        "starts_off": false,
+        "ways": [
+          {
+            "key": null,
+            "passes_on": false,
+            "first": "1",
+            "runs": [
+              "2",
+              "6"
+            ]
+          }
+        ],
+        "adds": [
+          "6"
+        ],
+        "drops": [],
+        "maker": null,
+        "maker_left_out": false,
+        "cost": {
+          "step": "much_less",
+          "times": "0.1",
+          "costly": false,
+          "prices_of": "2026-01-02"
+        }
+      },
+      {
+        "name": "nobody",
+        "display_name": "Nobody",
+        "on": true,
+        "starts_off": false,
+        "ways": [
+          {
+            "key": null,
+            "passes_on": false,
+            "first": "1",
+            "runs": [
+              "4"
+            ]
+          }
+        ],
+        "adds": [],
+        "drops": [
+          "4"
+        ],
+        "maker": null,
+        "maker_left_out": false,
+        "cost": {
+          "step": "times",
+          "times": "4",
+          "costly": true,
+          "prices_of": "2026-12-01"
+        }
+      },
+      {
+        "name": "alone",
+        "display_name": "Alone",
+        "on": true,
+        "starts_off": false,
+        "ways": [
+          {
+            "key": "key-0",
+            "passes_on": false,
+            "first": "5",
+            "runs": [
+              "5"
+            ]
+          },
+          {
+            "key": null,
+            "passes_on": false,
+            "first": "5",
+            "runs": [
+              "5"
+            ]
+          }
+        ],
+        "adds": [],
+        "drops": [
+          "5"
+        ],
+        "maker": null,
+        "maker_left_out": false,
+        "cost": {
+          "billed_by": "Direct"
+        }
+      }
+    ],
+    "model_providers": {
+      "direct": {
+        "id": "provider:direct",
+        "kind": "provider",
+        "name": "Direct",
+        "is_your_provider": false,
+        "based_in": null,
+        "owner_in": null,
+        "handles_in": null,
+        "trains": null,
+        "trains_note": null,
+        "read": null,
+        "passes_on": false
+      },
+      "relay": {
+        "id": "company:rillgate-works",
+        "kind": "company",
+        "name": "Rillgate Works",
+        "is_your_provider": false,
+        "based_in": {
+          "code": "HM",
+          "name": "Place HM",
+          "in_text": "place HM"
+        },
+        "owner_in": null,
+        "handles_in": {
+          "places": [
+            {
+              "code": "HM",
+              "name": "Place HM",
+              "in_text": "place HM"
+            }
+          ],
+          "mostly": false,
+          "note": null,
+          "names_every_country": true
+        },
+        "trains": "no",
+        "trains_note": null,
+        "read": "2026-12-01",
+        "passes_on": false
+      }
+    },
+    "web_search": [],
+    "included": "Enough for all",
+    "budget": true
+  },
+  "each_person": {
+    "handling": {
+      "state": "anywhere",
+      "places": []
+    },
+    "companies": [
+      {
+        "ref": "1",
+        "kind": "company",
+        "name": "Rillgate Works",
+        "is_your_provider": false,
+        "based_in": {
+          "code": "HM",
+          "name": "Place HM",
+          "in_text": "place HM"
+        },
+        "owner_in": null,
+        "handles_in": {
+          "places": [
+            {
+              "code": "HM",
+              "name": "Place HM",
+              "in_text": "place HM"
+            }
+          ],
+          "mostly": false,
+          "note": null,
+          "names_every_country": true
+        },
+        "trains": "no",
+        "trains_note": null,
+        "read": "2026-12-01",
+        "gets_text": true,
+        "gets_it_first": true,
+        "gets_it_from": [],
+        "runs": [
+          {
+            "model": "Own",
+            "one_of": 1
+          }
+        ]
+      },
+      {
+        "ref": "2",
+        "kind": "company",
+        "name": "Fallowmere",
+        "is_your_provider": false,
+        "based_in": {
+          "code": "BV",
+          "name": "Place BV",
+          "in_text": "place BV"
+        },
+        "owner_in": {
+          "code": "HM",
+          "name": "Place HM",
+          "in_text": "place HM"
+        },
+        "handles_in": {
+          "places": [
+            {
+              "code": "BV",
+              "name": "Place BV",
+              "in_text": "place BV"
+            },
+            {
+              "code": "150",
+              "name": "Place 150",
+              "in_text": "place 150"
+            }
+          ],
+          "mostly": false,
+          "note": null,
+          "names_every_country": false
+        },
+        "trains": "may",
+        "trains_note": "Unless one asks",
+        "read": null,
+        "gets_text": true,
+        "gets_it_first": false,
+        "gets_it_from": [
+          "1"
+        ],
+        "runs": [
+          {
+            "model": "Passed",
+            "one_of": 1
+          }
+        ]
+      },
+      {
+        "ref": "3",
+        "kind": "address",
+        "name": null,
+        "is_your_provider": false,
+        "based_in": null,
+        "owner_in": null,
+        "handles_in": null,
+        "trains": null,
+        "trains_note": null,
+        "read": null,
+        "gets_text": true,
+        "gets_it_first": true,
+        "gets_it_from": [],
+        "runs": [
+          {
+            "model": "Passed",
+            "one_of": 1
+          }
+        ]
+      },
+      {
+        "ref": "4",
+        "kind": "unknown_onward",
+        "name": null,
+        "is_your_provider": false,
+        "based_in": null,
+        "owner_in": null,
+        "handles_in": null,
+        "trains": null,
+        "trains_note": null,
+        "read": null,
+        "gets_text": true,
+        "gets_it_first": false,
+        "gets_it_from": [
+          "1"
+        ],
+        "runs": [
+          {
+            "model": "Nobody",
+            "one_of": 1
+          }
+        ]
+      },
+      {
+        "ref": "5",
+        "kind": "provider",
+        "name": "Direct",
+        "is_your_provider": false,
+        "based_in": null,
+        "owner_in": null,
+        "handles_in": null,
+        "trains": null,
+        "trains_note": null,
+        "read": null,
+        "gets_text": true,
+        "gets_it_first": true,
+        "gets_it_from": [],
+        "runs": [
+          {
+            "model": "Alone",
+            "one_of": 1
+          }
+        ]
+      }
+    ],
+    "web_search": []
+  },
+  "key_choices": {
+    "models": [
+      {
+        "id": "model-1",
+        "name": "model-1",
+        "logo": {
+          "picture": null,
+          "letter": "O"
+        },
+        "capabilities": {
+          "reasoning": {
+            "thinking": "optional",
+            "dialect": "none",
+            "effort": {
+              "values": [
+                "none",
+                "low",
+                "medium",
+                "high",
+                "xhigh",
+                "max"
+              ],
+              "aliases": {
+                "minimal": "low"
+              }
+            }
+          },
+          "supports_vision": true
+        },
+        "same_as": null,
+        "offered": true,
+        "off": false,
+        "first": "company:rillgate-works",
+        "runs": [
+          "company:steady"
+        ],
+        "adds": [],
+        "maker": null
+      },
+      {
+        "id": "model-2",
+        "name": "model-2",
+        "logo": {
+          "picture": null,
+          "letter": "O"
+        },
+        "capabilities": {
+          "reasoning": {
+            "thinking": "unsupported",
+            "dialect": "none"
+          },
+          "supports_vision": true
+        },
+        "same_as": null,
+        "offered": false,
+        "off": false,
+        "first": "company:rillgate-works",
+        "runs": [
+          "company:newcomer"
+        ],
+        "adds": [
+          "company:newcomer"
+        ],
+        "maker": null
+      },
+      {
+        "id": "skip",
+        "name": null,
+        "logo": {
+          "picture": null,
+          "letter": "O"
+        },
+        "capabilities": {},
+        "same_as": null,
+        "offered": false,
+        "off": false,
+        "first": "company:rillgate-works",
+        "runs": [
+          "unknown:onward"
+        ],
+        "adds": [
+          "unknown:onward"
+        ],
+        "maker": null
+      },
+      {
+        "id": "narrow",
+        "name": null,
+        "logo": {
+          "picture": null,
+          "letter": "O"
+        },
+        "capabilities": {},
+        "same_as": null,
+        "offered": false,
+        "off": false,
+        "first": "company:rillgate-works",
+        "runs": [
+          "unknown:onward"
+        ],
+        "adds": [
+          "unknown:onward"
+        ],
+        "maker": null
+      },
+      {
+        "id": "$SAMPLE_MODEL",
+        "name": null,
+        "logo": {
+          "picture": null,
+          "letter": "O"
+        },
+        "capabilities": {},
+        "same_as": null,
+        "offered": false,
+        "off": false,
+        "first": "company:rillgate-works",
+        "runs": [
+          "unknown:onward"
+        ],
+        "adds": [
+          "unknown:onward"
+        ],
+        "maker": null
+      }
+    ],
+    "companies": [
+      {
+        "id": "company:rillgate-works",
+        "kind": "company",
+        "name": "Rillgate Works",
+        "is_your_provider": false,
+        "based_in": null,
+        "owner_in": null,
+        "handles_in": null,
+        "trains": null,
+        "trains_note": null,
+        "read": null,
+        "gets_text": true
+      },
+      {
+        "id": "company:steady",
+        "kind": "company",
+        "name": "Steady",
+        "is_your_provider": false,
+        "based_in": null,
+        "owner_in": null,
+        "handles_in": null,
+        "trains": null,
+        "trains_note": null,
+        "read": null,
+        "gets_text": true
+      },
+      {
+        "id": "company:newcomer",
+        "kind": "company",
+        "name": "Newcomer",
+        "is_your_provider": false,
+        "based_in": {
+          "code": "BV",
+          "name": "Place BV",
+          "in_text": "place BV"
+        },
+        "owner_in": null,
+        "handles_in": null,
+        "trains": null,
+        "trains_note": null,
+        "read": null,
+        "gets_text": false
+      },
+      {
+        "id": "unknown:onward",
+        "kind": "unknown_onward",
+        "name": null,
+        "is_your_provider": false,
+        "based_in": null,
+        "owner_in": null,
+        "handles_in": null,
+        "trains": null,
+        "trains_note": null,
+        "read": null,
+        "gets_text": false
+      }
+    ]
+  },
+  "key_not_replaced": {
+    "id": "key",
+    "replaced": false,
+    "results": [
+      {
+        "id": "model-1",
+        "ok": true
+      },
+      {
+        "id": "model-2",
+        "ok": true
+      }
+    ],
+    "companies": [
+      {
+        "id": "company:newcomer",
+        "kind": "company",
+        "name": "Newcomer",
+        "is_your_provider": false,
+        "based_in": {
+          "code": "BV",
+          "name": "Place BV",
+          "in_text": "place BV"
+        },
+        "owner_in": null,
+        "handles_in": null,
+        "trains": null,
+        "trains_note": null,
+        "read": null
+      }
+    ],
+    "code": "new_companies",
+    "message": "This sends everyone's chats to a company you have not been shown yet. Look at it first."
+  },
+  "key_refused": {
+    "id": "key",
+    "results": [
+      {
+        "id": "model-2",
+        "ok": true
+      }
+    ],
+    "companies": [
+      {
+        "id": "company:newcomer",
+        "kind": "company",
+        "name": "Newcomer",
+        "is_your_provider": false,
+        "based_in": {
+          "code": "BV",
+          "name": "Place BV",
+          "in_text": "place BV"
+        },
+        "owner_in": null,
+        "handles_in": null,
+        "trains": null,
+        "trains_note": null,
+        "read": null
+      }
+    ],
+    "code": "new_companies",
+    "message": "This sends everyone's chats to a company you have not been shown yet. Look at it first."
+  },
+  "switch_refused": {
+    "detail": {
+      "code": "new_companies",
+      "message": "This sends everyone's chats to a company you have not been shown yet. Look at it first.",
+      "companies": [
+        {
+          "id": "company:runner-1",
+          "kind": "company",
+          "name": "Runner 1",
+          "is_your_provider": false,
+          "based_in": {
+            "code": "HM",
+            "name": "Place HM",
+            "in_text": "place HM"
+          },
+          "owner_in": null,
+          "handles_in": null,
+          "trains": null,
+          "trains_note": null,
+          "read": null
+        }
+      ]
+    }
+  },
+  "switched_off": {
+    "name": "model-1",
+    "on": false,
+    "by": "owner@example.com",
+    "at": "2026-12-01T10:00:00+00:00",
+    "added": [],
+    "gone": [
+      {
+        "id": "company:runner-1",
+        "kind": "company",
+        "name": "Runner 1",
+        "is_your_provider": false,
+        "based_in": {
+          "code": "HM",
+          "name": "Place HM",
+          "in_text": "place HM"
+        },
+        "owner_in": null,
+        "handles_in": null,
+        "trains": null,
+        "trains_note": null,
+        "read": null
+      }
+    ]
+  },
+  "switched_on": {
+    "name": "model-1",
+    "on": true,
+    "by": "owner@example.com",
+    "at": "2026-12-01T10:00:00+00:00",
+    "added": [
+      {
+        "id": "company:runner-1",
+        "kind": "company",
+        "name": "Runner 1",
+        "is_your_provider": false,
+        "based_in": {
+          "code": "HM",
+          "name": "Place HM",
+          "in_text": "place HM"
+        },
+        "owner_in": null,
+        "handles_in": null,
+        "trains": null,
+        "trains_note": null,
+        "read": null
+      }
+    ],
+    "gone": []
+  },
+  "who_administrator": {
+    "parts": [
+      {
+        "id": "chats",
+        "title": "Your chats",
+        "blocks": [
+          {
+            "kind": "text",
+            "pieces": [
+              {
+                "text": "Nobody else at your company can open them, and you can't open other people's. Only somebody signed in as that person could. If you share a chat or a file, everyone at your company can open a copy.",
+                "strong": false
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "kept",
+        "title": "Where it is kept",
+        "blocks": [
+          {
+            "kind": "text",
+            "pieces": [
+              {
+                "text": "On a server that Hostwell runs for your company alone. Hostwell can read what is kept there, chats included.",
+                "strong": false
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "synths",
+        "title": "Synths",
+        "blocks": [
+          {
+            "kind": "text",
+            "pieces": [
+              {
+                "text": "A synth is an AI colleague that somebody here has set up. A private one is yours alone, and nobody else sees it. A shared one can remember what it learns from everyone, and use that and the files it is given with any of them. Only the person who gives it a task can open the task, unless they open it to everyone who can use the synth. Its owner sees whose tasks there are, not what they say. A conversation with it is read by the people in it.",
+                "strong": false
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "models",
+        "title": "The AI models",
+        "blocks": [
+          {
+            "kind": "text",
+            "pieces": [
+              {
+                "text": "To answer, Quill sends the conversation, its files and what it remembers about you to the companies that run the AI models here.",
+                "strong": false
+              }
+            ]
+          },
+          {
+            "kind": "text",
+            "pieces": [
+              {
+                "text": "Whichever model you choose, what you write can reach all 3 companies below: when one model can't answer, another does.",
+                "strong": false
+              }
+            ]
+          },
+          {
+            "kind": "text",
+            "pieces": [
+              {
+                "text": "Rillgate Works passes it on to other companies. It isn't known which ones.",
+                "strong": false
+              }
+            ]
+          },
+          {
+            "kind": "handling",
+            "state": "anywhere",
+            "title": "It could be handled in any country",
+            "text": "Not all of them say in which one. If you or your customers need to know, ask Hostwell. Hostwell chose Rillgate Works and can ask there."
+          },
+          {
+            "kind": "companies",
+            "companies": [
+              {
+                "name": "Rillgate Works",
+                "from": null,
+                "facts": [
+                  [
+                    "Runs",
+                    "Own"
+                  ],
+                  [
+                    "Based in",
+                    "place HM"
+                  ],
+                  [
+                    "Handles it in",
+                    "place HM"
+                  ],
+                  [
+                    "Passes it on",
+                    "Yes, to other companies. Which ones can change"
+                  ],
+                  [
+                    "Trains AI with it",
+                    "Rillgate Works says no"
+                  ]
+                ]
+              },
+              {
+                "name": "Fallowmere",
+                "from": "gets the text from Rillgate Works",
+                "facts": [
+                  [
+                    "Runs",
+                    "Several (one of 2 companies)"
+                  ],
+                  [
+                    "Based in",
+                    "place BV, but its owner is in place AQ"
+                  ],
+                  [
+                    "Handles it in",
+                    "place BV and place 150"
+                  ],
+                  [
+                    "Trains AI with it",
+                    "It may"
+                  ]
+                ]
+              },
+              {
+                "name": "Oakrun",
+                "from": "gets the text from Rillgate Works",
+                "facts": [
+                  [
+                    "Runs",
+                    "Several (one of 2 companies)"
+                  ],
+                  [
+                    "Based in",
+                    "Not known"
+                  ],
+                  [
+                    "Handles it in",
+                    "Not known. It could be any country"
+                  ],
+                  [
+                    "Trains AI with it",
+                    "Not known"
+                  ]
+                ]
+              }
+            ]
+          },
+          {
+            "kind": "note",
+            "text": "From what the companies themselves publish, read on December 1, 2026."
+          },
+          {
+            "kind": "text",
+            "pieces": [
+              {
+                "text": "You choose in \"AI models\" what people here can use. Once a model is off, its company gets nothing more, unless another model uses it, too. What it already got can't be taken back.",
+                "strong": false
+              }
+            ]
+          },
+          {
+            "kind": "text",
+            "pieces": [
+              {
+                "text": "Every model that is on goes through Rillgate Works. To do without Rillgate Works, your company needs its own account with another model provider: add its key, then switch these models off.",
+                "strong": false
+              }
+            ]
+          },
+          {
+            "kind": "open_ai_models",
+            "text": "Open AI models"
+          }
+        ]
+      },
+      {
+        "id": "others",
+        "title": "Others who get something",
+        "blocks": [
+          {
+            "kind": "rows",
+            "rows": [
+              {
+                "title": "Web search",
+                "text": "The search engines it asks get the words it searches for, but not who asked. A site it opens can tell that somebody visited it.",
+                "speaking": false
+              },
+              {
+                "title": "Services you connect",
+                "text": "Mailbox, for example, gets what you have the AI do there.",
+                "speaking": false
+              },
+              {
+                "title": "Slate",
+                "text": "It carries what you write to the AI there, and the answers.",
+                "speaking": false
+              },
+              {
+                "title": "Speaking",
+                "text": "When you speak instead of typing, your browser may send the recording to the company that makes it.",
+                "speaking": true
+              },
+              {
+                "title": "A record for finding faults",
+                "text": "Hostwell has switched on a record for finding faults. What you write and the answers are copied to it, and another company may keep it.",
+                "speaking": false
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "who_person": {
+    "parts": [
+      {
+        "id": "chats",
+        "title": "Your chats",
+        "blocks": [
+          {
+            "kind": "text",
+            "pieces": [
+              {
+                "text": "Nobody else at your company can open them, not even an administrator. Only somebody signed in as you could. If you share a chat or a file, everyone at your company can open a copy.",
+                "strong": false
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "kept",
+        "title": "Where it is kept",
+        "blocks": [
+          {
+            "kind": "text",
+            "pieces": [
+              {
+                "text": "On your company's own server. The IT company that runs it can read what is kept there, chats included. An administrator can't.",
+                "strong": false
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "synths",
+        "title": "Synths",
+        "blocks": [
+          {
+            "kind": "text",
+            "pieces": [
+              {
+                "text": "A synth is an AI colleague that somebody here has set up. A private one is yours alone, and administrators can't open it. A shared one can remember what it learns from everyone, and use that and the files it is given with any of them. Only the person who gives it a task can open the task, unless they open it to everyone who can use the synth. Its owner sees whose tasks there are, not what they say. A conversation with it is read by the people in it.",
+                "strong": false
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "models",
+        "title": "The AI models",
+        "blocks": [
+          {
+            "kind": "text",
+            "pieces": [
+              {
+                "text": "To answer, Quill sends the conversation, its files and what it remembers about you to ",
+                "strong": false
+              },
+              {
+                "text": "Rillgate Works",
+                "strong": true
+              },
+              {
+                "text": ", the company that runs the AI models here.",
+                "strong": false
+              }
+            ]
+          },
+          {
+            "kind": "handling",
+            "state": "countries",
+            "title": "It is handled in place HM",
+            "text": "That is what Rillgate Works says."
+          },
+          {
+            "kind": "companies",
+            "companies": [
+              {
+                "name": "Rillgate Works",
+                "from": null,
+                "facts": [
+                  [
+                    "Runs",
+                    "Own"
+                  ],
+                  [
+                    "Based in",
+                    "place HM"
+                  ],
+                  [
+                    "Handles it in",
+                    "place HM"
+                  ],
+                  [
+                    "Trains AI with it",
+                    "Rillgate Works says no"
+                  ]
+                ]
+              }
+            ]
+          },
+          {
+            "kind": "note",
+            "text": "From what the companies themselves publish, read on December 1, 2026."
+          },
+          {
+            "kind": "text",
+            "pieces": [
+              {
+                "text": "If you don't want that, ask an administrator. They choose which models people here can use, and so which companies get what you write.",
+                "strong": false
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "others",
+        "title": "Others who get something",
+        "blocks": [
+          {
+            "kind": "rows",
+            "rows": [
+              {
+                "title": "Web search",
+                "text": "The search engines it asks get the words it searches for, but not who asked. A site it opens can tell that somebody visited it.",
+                "speaking": false
+              },
+              {
+                "title": "Services you connect",
+                "text": "Mailbox, for example, gets what you have the AI do there.",
+                "speaking": false
+              },
+              {
+                "title": "Slate",
+                "text": "It carries what you write to the AI there, and the answers.",
+                "speaking": false
+              },
+              {
+                "title": "Speaking",
+                "text": "When you speak instead of typing, your browser may send the recording to the company that makes it.",
+                "speaking": true
+              },
+              {
+                "title": "A record for finding faults",
+                "text": "The IT company that runs your company's server has switched on a record for finding faults. What you write and the answers are copied to it, and another company may keep it.",
+                "speaking": false
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

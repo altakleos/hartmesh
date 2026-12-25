@@ -1,5 +1,5 @@
 import { ChevronDown, Settings2, Sparkles, Undo2 } from "lucide-react";
-import { useId, useState } from "react";
+import { useId, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -9,6 +9,7 @@ import {
   DialogTitle,
   DialogTrigger,
 } from "@/components/ui/dialog";
+import { closeWorkspaceDialogThen } from "@/components/ui/dialog-history";
 import { Tooltip } from "@/components/workspace/tooltip";
 import { useI18n } from "@/core/i18n/hooks";
 import { useRefreshModels } from "@/core/models/hooks";
@@ -20,6 +21,10 @@ import {
 } from "@/core/threads/run-context";
 import { cn } from "@/lib/utils";
 
+import { openWhoCanSee } from "../settings/who-can-see";
+
+import { ChatOptions, ModelGroups, type KeptOptions } from "./chat-options";
+
 type Mode = "flash" | "pro" | "ultra" | "thinking";
 type Effort = "minimal" | "low" | "medium" | "high";
 type OptionModel = Pick<
@@ -30,6 +35,7 @@ type OptionModel = Pick<
   | "supports_reasoning_effort"
   | "default"
   | "answering"
+  | "good_for"
 >;
 
 export function ComposerOptions({
@@ -47,6 +53,7 @@ export function ComposerOptions({
   canUndoPolish,
   onPolish,
   onUndoPolish,
+  kept,
 }: {
   selectedMode: Mode;
   selectedModel?: OptionModel;
@@ -62,6 +69,8 @@ export function ComposerOptions({
   canUndoPolish: boolean;
   onPolish: () => void;
   onUndoPolish: () => void;
+  /** Once the server keeps the chat's model and thinking time. */
+  kept?: KeptOptions | null;
 }) {
   const { t } = useI18n();
   const copy = t.composer;
@@ -71,7 +80,9 @@ export function ComposerOptions({
   const modelState = useId();
   const canThink = modelSupportsThinking(selectedModel);
   const canReason = offersReasoningMode(selectedModel);
-  const canChooseModel = models.length > 1;
+  // Nothing is set beside a choice that is not known.
+  const known = !kept?.chatChoice.isLoading && !kept?.chatChoice.isUnread;
+  const canChooseModel = known && models.length > 1;
   const otherModelsCanThink = models.some(modelSupportsThinking);
   const showModelHelp =
     canChooseModel && selectedModel && !canThink && otherModelsCanThink;
@@ -84,6 +95,7 @@ export function ComposerOptions({
       .join(" ") || undefined;
   const refreshModels = useRefreshModels();
   const [open, setOpen] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
   const openChange = (next: boolean) => {
     // The marks change on the server; read them again each time the field opens.
     if (next) refreshModels();
@@ -94,29 +106,50 @@ export function ComposerOptions({
     { value: "pro", name: copy.normal, help: copy.normalHelp },
     { value: "ultra", name: copy.thorough, help: copy.thoroughHelp },
   ] as const;
-  const current =
-    choices.find(({ value }) => value === selectedMode)?.name ??
+  const nameOf = (mode: Mode) =>
+    choices.find(({ value }) => value === mode)?.name ??
     (admin ? t.inputBox.reasoningMode : copy.normal);
+  const current = nameOf(selectedMode);
   // The usual setting goes without a word: only a choice away from it is named.
   const named =
     canThink &&
     selectedMode !== "pro" &&
     (admin || selectedMode !== "thinking");
+  // Kept with the chat: the button always names what answers, once it is known.
+  const answers = kept ? selectedModel?.display_name : undefined;
+  const title = kept ? t.chatOptions.title : copy.options;
+  const label = answers
+    ? t.chatOptions.button(answers, canThink ? current : null)
+    : kept
+      ? title
+      : canThink
+        ? copy.answering(current)
+        : title;
+  const option = (model: OptionModel) => (
+    <option key={model.name} value={model.name}>
+      {modelOptionLabel(model, models, t.chatModels)}
+    </option>
+  );
   const selectClass =
     "bg-surface border-input mt-1 block min-h-11 w-full rounded-lg border px-2";
 
   return (
     <Dialog open={open} onOpenChange={openChange}>
-      <Tooltip content={copy.options}>
+      <Tooltip content={kept ? label : title}>
         <DialogTrigger asChild>
           <Button
+            ref={trigger}
             type="button"
             variant="ghost"
-            className="min-h-11 min-w-11 gap-1 px-1.5 has-[>svg]:px-1.5 @max-[16rem]/bar:h-[44px] @max-[16rem]/bar:min-h-[44px] @max-[16rem]/bar:min-w-[44px] @max-[16rem]/bar:gap-[4px] @max-[16rem]/bar:px-[2px]!"
-            aria-label={canThink ? copy.answering(current) : copy.options}
+            className={cn(
+              "min-h-11 min-w-11 gap-1 px-1.5 has-[>svg]:px-1.5 @max-[16rem]/bar:h-[44px] @max-[16rem]/bar:min-h-[44px] @max-[16rem]/bar:min-w-[44px] @max-[16rem]/bar:gap-[4px] @max-[16rem]/bar:px-[2px]!",
+              answers && "h-11 max-w-56 shrink py-0",
+            )}
+            aria-label={label}
             disabled={disabled}
             data-testid="composer-options"
-            data-named={named ? selectedMode : undefined}
+            data-named={!kept && named ? selectedMode : undefined}
+            data-answers={answers ? "" : undefined}
             // The hint repeats the name, so a screen reader hears it once.
             aria-describedby={undefined}
             onFocus={(event) => {
@@ -127,7 +160,22 @@ export function ComposerOptions({
           >
             {/* Where room is short the icons stop growing with the text. */}
             <Settings2 className="size-5 @max-[16rem]/bar:size-[20px]" />
-            {named && (
+            {answers && (
+              <>
+                {/* There the name stops growing, too, or no letter of it fits. */}
+                <span className="flex min-w-0 flex-col text-left leading-tight @max-[16rem]/bar:text-[14px]">
+                  <span className="truncate">{answers}</span>
+                  {named && (
+                    <span className="truncate text-xs font-normal @max-[16rem]/bar:text-[12px]">
+                      {current}
+                    </span>
+                  )}
+                </span>
+                {/* On a phone its room goes to the name. */}
+                <ChevronDown className="@max-[21rem]/bar:hidden" />
+              </>
+            )}
+            {!kept && named && (
               <>
                 <span>{current}</span>
                 <ChevronDown className="@max-[16rem]/bar:size-[16px]" />
@@ -138,7 +186,7 @@ export function ComposerOptions({
       </Tooltip>
       <DialogContent aria-describedby={undefined} className="gap-3 text-sm">
         <DialogHeader>
-          <DialogTitle>{copy.options}</DialogTitle>
+          <DialogTitle>{title}</DialogTitle>
         </DialogHeader>
         {canThink && (
           <fieldset className="grid gap-1">
@@ -179,11 +227,11 @@ export function ComposerOptions({
               aria-describedby={describedBy}
               onChange={(event) => onModel(event.target.value)}
             >
-              {models.map((model) => (
-                <option key={model.name} value={model.name}>
-                  {modelOptionLabel(model, models, t.chatModels)}
-                </option>
-              ))}
+              {kept ? (
+                <ModelGroups models={models}>{option}</ModelGroups>
+              ) : (
+                models.map(option)
+              )}
             </select>
             {/* Mounted while the field shows, so a line that appears is announced. */}
             <p
@@ -202,6 +250,22 @@ export function ComposerOptions({
               </p>
             )}
           </div>
+        )}
+        {kept && (
+          <ChatOptions
+            {...kept}
+            models={models}
+            thinkingName={(mode, model) =>
+              modelSupportsThinking(model) ? nameOf(mode) : null
+            }
+            openWho={() =>
+              closeWorkspaceDialogThen(
+                () => setOpen(false),
+                () =>
+                  trigger.current && openWhoCanSee(trigger.current, "models"),
+              )
+            }
+          />
         )}
         <div className="border-t pt-1">
           <Button
@@ -230,7 +294,7 @@ export function ComposerOptions({
             </span>
           </Button>
         </div>
-        {admin && (canReason || onEffort) && (
+        {admin && known && (canReason || onEffort) && (
           <div className="grid gap-2 border-t pt-2">
             <h3 className="font-semibold">{copy.advanced}</h3>
             {canReason && (

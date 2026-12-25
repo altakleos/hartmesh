@@ -162,13 +162,20 @@ async def memory_export_document(user_id: str, *, agent_name: str | None = None)
 async def preferences_export_document(user_id: str) -> dict[str, Any] | None:
     """Only durable user settings, never arbitrary rows or operator configuration."""
     from deerflow.persistence.engine import get_session_factory
+    from deerflow.persistence.first_page import FirstPageRepository
     from deerflow.persistence.user.preferences import UserPreferencesRepository
 
     sessions = get_session_factory()
     if sessions is None:
         return None
     stored = await UserPreferencesRepository(sessions).get(user_id)
-    return {key: stored[key] for key in PREFERENCE_FIELDS if key in stored}
+    document = {key: stored[key] for key in PREFERENCE_FIELDS if key in stored}
+    rows = await FirstPageRepository(sessions).rows(user_id)
+    if rows:
+        document["first_page"] = [
+            {"row": key, "days": list(row.days), "used_at": row.used_at.isoformat() if row.used_at else None} | ({"settled_at": row.settled_at.isoformat()} if row.settled_at else {}) for key, row in sorted(rows.items())
+        ]
+    return document
 
 
 async def service_questions_export_document(user_id: str) -> list[dict[str, Any]] | None:
@@ -179,6 +186,16 @@ async def service_questions_export_document(user_id: str) -> list[dict[str, Any]
     sessions = get_session_factory()
     rows = await ServiceQuestionRepository(sessions).for_requester(user_id) if sessions is not None else []
     return [{key: value.isoformat() if hasattr(value, "isoformat") else value for key, value in row.items()} for row in rows] or None
+
+
+async def model_choices_export_document(user_id: str) -> list[dict[str, Any]] | None:
+    """The model and thinking time the person chose for each conversation; ``None`` without any."""
+    from deerflow.persistence.engine import get_session_factory
+    from deerflow.persistence.thread_model_choices import ThreadModelChoices
+
+    sessions = get_session_factory()
+    rows = await ThreadModelChoices(sessions).of(user_id) if sessions is not None else []
+    return [{**row, "changed_at": row["changed_at"].isoformat()} for row in rows] or None
 
 
 async def password_links_export_document(user_id: str) -> list[dict[str, Any]] | None:
@@ -776,6 +793,8 @@ def _readme(manifest: dict[str, Any], *, own_files: int, own_bytes: int, has: di
         lines.append("- `administrator-role.json`: where your administrator role comes from.")
     if has.get("synth_jobs"):
         lines.append("- `synth-jobs.json`: what each of your synths was made for, what that needs, the first message to it and what you have given it.")
+    if has.get("choices"):
+        lines.append("- `model-choices.json`: the AI model and thinking time you chose for conversations.")
     lines += ["", "This is a readable export, not an automatic restore format. Work changed during preparation may reflect different moments; skipped files are listed below."]
     lines += ["", "## Conversations", ""]
     if not manifest["conversations"]:
@@ -1442,6 +1461,9 @@ class AccountExportService:
                 # Downloaded only while the person still has access to each synth it names.
                 job.telegram_synths |= {row["synth_id"] for row in synth_jobs}
                 written.append(await self._off_loop(job, parts.add_bytes, "synth-jobs.json", _json(synth_jobs)))
+            choices = await model_choices_export_document(user_id)
+            if choices is not None:
+                written.append(await self._off_loop(job, parts.add_bytes, "model-choices.json", _json(choices)))
             memory = await self._memory(user_id, None, skipped)
             if memory is not None:
                 written.append(await self._off_loop(job, parts.add_bytes, "memory.json", _json(memory)))
@@ -1493,6 +1515,7 @@ class AccountExportService:
                     "links": links is not None,
                     "administrator": administrator is not None,
                     "synth_jobs": synth_jobs is not None,
+                    "choices": choices is not None,
                 },
             )
             written.append(await self._off_loop(job, parts.add_bytes, README_NAME, readme))

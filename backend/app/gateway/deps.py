@@ -1077,12 +1077,13 @@ async def langgraph_runtime(app: FastAPI, startup_config: AppConfig) -> AsyncGen
         # the auth router; upstream's database lockout store is not installed.
 
         if sf is not None:
+            from app.gateway import first_page
             from deerflow.persistence.feedback import FeedbackRepository
             from deerflow.persistence.personal_access_tokens import PersonalAccessTokenRepository
             from deerflow.persistence.run import RunRepository
             from deerflow.persistence.subagent_batches.bound import advance_thread_generation
 
-            app.state.run_store = RunRepository(sf, on_thread_admission=advance_thread_generation)
+            app.state.run_store = RunRepository(sf, on_thread_admission=advance_thread_generation, on_run_admitted=first_page.note_admitted)
             app.state.feedback_repo = FeedbackRepository(sf)
             from deerflow.persistence.shared_publications import SharedPublicationRepository
 
@@ -1193,6 +1194,7 @@ async def langgraph_runtime(app: FastAPI, startup_config: AppConfig) -> AsyncGen
             )
             from deerflow.persistence.scheduled_tasks import ScheduledTaskRepository
             from deerflow.persistence.subagent_batches import SubagentBatchRepository
+            from deerflow.persistence.thread_model_choices import ThreadModelChoices
             from deerflow.persistence.thread_reads import ThreadReadRepository
 
             app.state.project_repo = ProjectRepository(sf)
@@ -1211,6 +1213,7 @@ async def langgraph_runtime(app: FastAPI, startup_config: AppConfig) -> AsyncGen
             app.state.scheduled_task_event_repo = ScheduledTaskEventRepository(sf)
             # Per-user unread state and the activity feed's read clock.
             app.state.thread_read_repo = ThreadReadRepository(sf)
+            app.state.thread_model_choices = ThreadModelChoices(sf)
             app.state.mcp_task_repo = McpTaskRepository(sf)
             app.state.subagent_batch_repo = SubagentBatchRepository(sf)
         else:
@@ -1222,6 +1225,7 @@ async def langgraph_runtime(app: FastAPI, startup_config: AppConfig) -> AsyncGen
             app.state.scheduled_task_run_repo = None
             app.state.scheduled_task_event_repo = None
             app.state.thread_read_repo = None
+            app.state.thread_model_choices = None
 
         # RunManager with store backing for persistence
         run_ownership_config = getattr(config, "run_ownership", None)

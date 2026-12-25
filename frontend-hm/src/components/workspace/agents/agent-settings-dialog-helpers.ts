@@ -55,15 +55,17 @@ export function selectionToThinkingEnabled(
 /**
  * Resolve the model whose capabilities gate the thinking / reasoning controls.
  * When the agent inherits the global default (``__default__``), fall back to the
- * effective default model (``models[0]``, matching ``_resolve_model_name`` on
- * the backend) so those controls are not silently hidden for an agent that has
- * not pinned an explicit model.
+ * effective default model so those controls are not silently hidden for an
+ * agent that has not pinned an explicit model. The server marks that model;
+ * it stands first in the list only while the list has no headings.
  */
 export function resolveEffectiveModel(
   models: Model[],
   modelValue: string,
 ): Model | undefined {
-  if (modelValue === DEFAULT_MODEL_VALUE) return models[0];
+  if (modelValue === DEFAULT_MODEL_VALUE) {
+    return models.find((m) => m.default) ?? models[0];
+  }
   return models.find((m) => m.name === modelValue);
 }
 

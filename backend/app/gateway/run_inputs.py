@@ -303,12 +303,16 @@ async def submit_run_input(
     if files:
         stage, staged_here = await _stage_or_reconcile(request, thread_id, run_id, user_id, body, files, upload_config, store, row)
     try:
+        from app.gateway.chat_model_choice import TOLD
         from app.gateway.services import _CONTEXT_CONFIGURABLE_KEYS
         from deerflow.runtime.run_origin import admit_origin
 
         context = {key: value for key, value in body.context.items() if key in _CONTEXT_CONFIGURABLE_KEYS and key not in ("agent_name", "is_bootstrap")}
         if isinstance(body.context.get("locale"), str):
             context["locale"] = body.context["locale"]
+        if isinstance(told := body.context.get(TOLD), dict):
+            # It starts later. What its person chose meanwhile must not be written over.
+            context[TOLD] = {**{name: told[name] for name in ("model_name", "mode") if name in told}, "chosen": False}
         source = "extension" if admit_origin(getattr(request.state, "run_origin", None)) is not None else "user"
         sender = None
         if source == "user" and await require_conversation(request, thread_id):

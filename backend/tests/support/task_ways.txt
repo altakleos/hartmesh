@@ -61,6 +61,9 @@ app/gateway/run_inputs.py: _own_run _store list_thread_inputs
 app/gateway/scheduled_task_access.py: _SchedulerCapability _SchedulerCapability._create _SchedulerCapability._ensure_mutable _SchedulerCapability._list _SchedulerCapability._note _SchedulerCapability._pause_or_delete _SchedulerCapability._require _SchedulerCapability._resume _SchedulerCapability._task _SchedulerCapability._update _SchedulerCapability._view _SchedulerCapability.stop_current_schedule prepare_scheduler_capability
 app/gateway/scheduled_task_validation.py: validate_scheduled_task_create validate_scheduled_task_update
 h/subagents/batch_service.py: SubagentBatchService.read_batch_item SubagentBatchService.read_browser_batch_item
+# Ids alone. For each conversation that isn't the person's own row the route asks ``unowned_chats.may_use``.
+app/gateway/routers/chat_model_choice.py: take_over_from_browser
+h/persistence/thread_model_choices.py: ThreadModelChoices.chats_of
 
 [conversation]
 # Part of something that has asked for the conversation, or was started in it. Whoever calls one of these functions is in this list, too.
@@ -98,6 +101,8 @@ h/extensions/run_evidence.py: StoreRunEvidenceReader.__init__ StoreRunEvidenceRe
 h/projects/context.py: resolve_project_context
 h/workspace_changes/__init__.py: __getattr__
 h/workspace_changes/api.py: get_workspace_changes_response
+# A person's own model and thinking time for a conversation, never what is in it.
+h/persistence/thread_model_choices.py: ThreadModelChoices.get ThreadModelChoices.hand_over ThreadModelChoices.holding ThreadModelChoices.keep ThreadModelChoices.settle
 
 [due]
 # Telegram asks these, and with them whoever may use the synth. They ask the rule once Telegram does.
@@ -141,6 +146,8 @@ app/gateway/deps.py: <module> _cleanup_recovered_scheduled_goals _drain_inflight
 # Whoever takes a store from one of these is found by the store's name.
 app/gateway/deps.py: get_scheduled_task_repo get_scheduled_task_run_repo get_subagent_batch_repo get_thread_store
 app/gateway/routers/features.py: _scheduled_tasks_feature
+# Whether the settings name a database elsewhere.
+app/gateway/who_can_see_here.py: _stored_outside
 app/gateway/search_corpus.py: available_message_search_provider
 app/gateway/left_sessions.py: end_left_sessions
 app/gateway/resident_runtime.py: ResidentRuntime._close_for_file_settlement ResidentRuntime._close_incomplete_resident ResidentRuntime._inventory_runs ResidentRuntime._reconcile_rows ResidentRuntime.drain_workers ResidentRuntime.inventory_runs ResidentRuntime.recover_originals ResidentRuntime.seal ResidentRuntime.settle_pending install_resident_runtime
@@ -178,16 +185,21 @@ h/skills/mutations/service.py: HostSkillMutationService._sources_locked
 
 [operator]
 # Commands on the machine: ids, states and numbers.
+app/connections/model_recipients.py: read_use
 app/gateway/agent_operator_actions.py: OperatorActions._close OperatorActions._unfinished_attempts OperatorActions._wait_closed_work
 app/gateway/agent_operator_rollback.py: _exclude_writers check_rollback
 app/gateway/agent_operator_services.py: OperatorCommands._list OperatorCommands._snapshot OperatorCommands._status operator_services
 app/gateway/auth/accounts.py: AccountsCommand._count_schedules AccountsCommand._end_queued_work _run
 app/subagent_batches/operator.py: BatchOperator.__init__ BatchOperator._run_relation BatchOperator.cancel BatchOperator.list
+# Chats without an owner: a synth's conversation, and with it a task's, is neither listed nor given to anybody.
+app/gateway/ownerless_chats.py: <module> _handed_on _run assign read_all
 h/tui/saved_threads.py: SavedThreads._require_empty SavedThreads._roots
 
 [account]
 # A person's deletion, export and access: what is theirs is chosen by the rules, nothing is shown.
 app/gateway/account_data/chats.py: _Chat.unfinished _checkpoints _follow_up_work _history _decide _delete _left _may_still_write _names_go _reserved _runs_in_memory _streams _works whose
+# Parts of ``whose``, which says nothing of a synth's conversation. They look at times and give back yes or no, or the times.
+app/gateway/account_data/chats.py: _all_from_replies _when_written
 app/gateway/account_data/register.py: <module>
 app/gateway/account_ends.py: account_work_of
 app/gateway/account_data/delete.py: _purge_search_rows with_data
@@ -204,6 +216,9 @@ h/persistence/user/preferences.py: UserPreferencesRepository.has_finished_reply
 # About the synth itself, or about conversations that belong to no task.
 app/connections/personal_grants.py: _accessible
 app/gateway/agent_discovery.py: _conversations _earlier _view
+# Whether others read a chat: yes or no. Whether the person has written to a shared synth: its name and owner.
+app/gateway/chat_readers.py: _nobody_else_reads
+app/gateway/first_page.py: note_admitted synth_rows
 app/gateway/provider_keys/model_overview.py: _activity
 app/gateway/routers/agent_home.py: home_operation
 app/gateway/routers/agent_instances.py: _present_memory instance_connections
@@ -225,6 +240,8 @@ h/persistence/service_questions/sql.py: <module> ServiceQuestionRepository.creat
 h/projects/memory.py: _ordinary_project_thread
 h/spaces/provision.py: <module>
 h/spaces/upgrade_record.py: <module> resolve
+# Whether a chat without an owner may be opened, once a synth's conversation was refused there. They give back yes or no, never what is in it.
+app/gateway/unowned_chats.py: _enter _has_words _wrote_it anything_saved
 
 [telegram]
 # Telegram shows and does nothing before its own check, which stands in attention_authority.py.
@@ -382,6 +399,7 @@ app/gateway/work_execution.py: activate_work activate_work_run make_and_start
 app/scheduler/service.py: ScheduledTaskService._on_finalization
 app/subagent_batches/agent_jobs.py: access_loss_reason dispatch_agent_job
 app/subagent_batches/continuation.py: BatchContinuations.admit_submission BatchContinuations.prepare _require_ordinary_source
+app/gateway/unowned_chats.py: _is_a_synths
 app/telegram_bots/instance_conversation.py: conversation_for
 app/telegram_bots/instance_file_exports.py: _FileExport.read
 app/telegram_bots/instance_refusals.py: recheck_creation_refusal

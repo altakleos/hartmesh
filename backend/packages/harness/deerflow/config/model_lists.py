@@ -5,16 +5,18 @@ from __future__ import annotations
 import hashlib
 import re
 import typing
+from datetime import date
 from pathlib import Path
 
 import yaml
 
+from deerflow.config.model_choices import HEADINGS
 from deerflow.config.model_config import invalid_request_option
 from deerflow.config.model_provider_catalog import load_providers
-from deerflow.mcp.service_pack import _PackReader, _Problem
+from deerflow.mcp.service_pack import _localized, _PackReader, _Problem
 
 _WAITS = {"at_limit": (10, 60), "refused": (60, 60), "not_answering": (2, 15), "gone": (60, 60)}
-_FIELDS = {"format", "models", "default", "web_search", "try_again"}
+_FIELDS = {"format", "models", "default", "web_search", "try_again", "included"}
 
 
 class ListFault(ValueError):
@@ -180,9 +182,56 @@ def _pack(root):
     return value
 
 
-def _entry(raw, providers):
+def _marks(raw):
+    """Take what is said about a model off its row: ``(row, marks)``.
+
+    The marks go into ``model_policy``. On the row they could be sent to a
+    model provider, and a change of them would undo every approval of a skill.
+    """
     if not isinstance(raw, dict):
         raise ListFault("expected a model")
+    values = dict(raw)
+    marks = {}
+    if "starts_off" in values:
+        starts_off = values.pop("starts_off")
+        if type(starts_off) is not bool:
+            raise ListFault("starts_off: expected true or false")
+        if starts_off:
+            marks["starts_off"] = True
+    if "good_for" in values:
+        good_for = values.pop("good_for")
+        if not isinstance(good_for, str) or good_for not in HEADINGS:
+            raise ListFault(f"good_for: expected {' or '.join(HEADINGS)}")
+        marks["good_for"] = good_for
+    pricing = values.get("pricing")
+    if isinstance(pricing, dict) and "listed" in pricing:
+        values["pricing"] = {**pricing, "listed": _day(pricing["listed"])}
+    return values, marks
+
+
+def _day(value):
+    """A day as text; YAML reads one written without quotes as a date."""
+    if type(value) is date:
+        return value.isoformat()
+    try:
+        if isinstance(value, str) and date.fromisoformat(value).isoformat() == value:
+            return value
+    except ValueError:
+        pass
+    raise ListFault("pricing.listed: expected a day, YYYY-MM-DD")
+
+
+def _included(value):
+    try:
+        text, ignored = _localized(value, 200, "included")
+    except _Problem as exc:
+        raise ListFault(exc.rule) from None
+    if ignored:
+        raise ListFault("expected en and zh alone")
+    return {"en": text.en, "zh": text.zh}
+
+
+def _entry(raw, providers):
     values = dict(raw)
     ref = values.pop("api_key", None)
     for field in ("name", "model", "display_name"):
@@ -273,6 +322,8 @@ def resolve_lists(inputs, fragments, environ, validate):
     }
     # (model fields, setting, origin, overlay action)
     records = {}
+    # What a versioned list says of a model besides how to call it, by name.
+    marks = {}
     default = None
     faults = []
     if legacy:
@@ -313,7 +364,8 @@ def resolve_lists(inputs, fragments, environ, validate):
             else:
                 for i, raw in enumerate(rows):
                     try:
-                        row, setting = _entry(raw, providers)
+                        bare, said = _marks(raw)
+                        row, setting = _entry(bare, providers)
                         validate(row)
                         name = row["name"]
                         if name in seen:
@@ -321,6 +373,8 @@ def resolve_lists(inputs, fragments, environ, validate):
                         seen.add(name)
                         action = ("replaces" if name in records else "new") if local else ""
                         records[name] = (row, setting, level, action)
+                        # A row that replaces another replaces what is said about it, too.
+                        marks[name] = said
                     except ListFault as exc:
                         fault(f"models[{i}]", str(exc))
                     except (ValueError, TypeError, RecursionError):
@@ -344,6 +398,14 @@ def resolve_lists(inputs, fragments, environ, validate):
                 default = doc["default"]
             if ("default" in doc or default is not None) and (not _name(default) or default not in records):
                 fault("default", "model is absent")
+            elif "default" in doc and records[default][2] == level and "starts_off" in marks[default]:
+                # Only within one file: a default from the other list simply overrides the mark.
+                fault("default", "this file says that the model starts switched off")
+            if "included" in doc:
+                try:
+                    policy["included"] = _included(doc["included"])
+                except ListFault as exc:
+                    fault("included", str(exc))
             search = doc.get("web_search", {})
             if not isinstance(search, dict) or search.keys() - {"default"} or ("default" in search and not _name(search["default"])):
                 fault("web_search", "invalid default")
@@ -373,7 +435,7 @@ def resolve_lists(inputs, fragments, environ, validate):
         if legacy:
             matched = _infer(row, providers)
             provider_id = matched.id if matched else None
-        policy["rows"].append(dict(name=row["name"], provider=provider_id, setting=setting, available=present, source=source, action=action))
+        policy["rows"].append(dict(name=row["name"], provider=provider_id, setting=setting, available=present, source=source, action=action, **marks.get(row["name"], {})))
         if "fallbacks" in row and source != "bundle":
             # The Gateway builds every row's line; a list's own field changes nothing, and the operator is told.
             policy.setdefault("unread_fallbacks", []).append(row["name"])
@@ -384,6 +446,9 @@ def resolve_lists(inputs, fragments, environ, validate):
                 if any(v.strip() not in records for v in row["fallbacks"]):
                     raise ListFault(f"{level} models.yaml: models.fallbacks: unknown model")
                 row["fallbacks"] = [v for v in row["fallbacks"] if v.strip() in enabled]
+    if any("good_for" in said for said in marks.values()) or any(model.good_for for p in providers.values() for model in p.models):
+        # Under a heading a model stands where the list has it; the default goes first below.
+        policy["order"] = [line["name"] for line in policy["rows"]]
     if default:
         active.sort(key=lambda row: row["name"] != default)
         policy["rows"].sort(key=lambda row: row["name"] != default)

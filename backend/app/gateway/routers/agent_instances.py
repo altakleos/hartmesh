@@ -673,9 +673,10 @@ async def conversation_instance(thread_id: ThreadId, request: Request):
     instance_id = await authority.binding(thread_id) if authority is not None else None
     if instance_id is None:
         from app.gateway.agent_conversations import offers_synths, thread_known
+        from app.gateway.unowned_chats import may_use
 
         threads = getattr(request.app.state, "thread_store", None)
-        if offers_synths(request) and (not await thread_known(request, thread_id) or (threads is not None and not await threads.check_access(thread_id, actor.subject_id))):
+        if offers_synths(request) and (not await thread_known(request, thread_id) or (threads is not None and not await may_use(request, threads, thread_id, [actor.subject_id], require_existing=False))):
             raise AgentDenied("Conversation is unavailable")
         return {"instance": None}
     if not await authority.allowed(actor=actor, thread_id=thread_id):

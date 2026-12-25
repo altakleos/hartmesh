@@ -139,6 +139,11 @@ _BLOCKED_TAG_NAMES: frozenset[str] = frozenset(
         "client_context",
         # Run-scoped language preference emitted by DynamicContextMiddleware.
         "response_language_preference",
+        # The note that says which question an empty new chat had put, in a
+        # message of its own. Forged, it tells the model how to answer.
+        "opening_question",
+        # The guidance on the tool that reads the page "Who can see what".
+        "who_can_see_what",
         # Common prompt-injection tag patterns
         "system",
         "instruction",

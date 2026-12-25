@@ -11,7 +11,8 @@ gave, whose entries are the rows people choose from. A key's model joins each
 row whose ``model_provider`` and ``model`` match it, directly or through the
 catalogue's ``same_as``, as one more key of that row. A model no row matches
 becomes a new row, ``{model provider}:{identifier}`` (for an address key, see
-``address_row_name``), placed after every listed row by key sequence.
+``address_row_name``), placed after every listed row by key sequence, or after
+those under its heading where models have one (``_in_order``).
 
 Every key of a row gets its own entry. The row's name goes to the key asked
 first. The order: company keys marked to be used first, oldest first; the
@@ -34,7 +35,8 @@ The administrators' choices held in ``model_choices`` apply too, whether or
 not any company key is held: a row that is off is removed from ``models``
 together with every entry its keys gave it (``AppConfig.row_infos`` still
 lists it), and the default in force goes first (``AppConfig.default_facts``),
-before any line is written.
+before any line is written. A row the lists start switched off is removed the
+same way while nobody set it up (``model_choices.starting_off``).
 """
 
 from __future__ import annotations
@@ -47,7 +49,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal
 
-from deerflow.config import key_states, model_choices
+from deerflow.config import key_states, model_choices, where_text_goes
 from deerflow.config.key_states import NO_STATES, States
 from deerflow.config.model_choices import NO_CHOICES, Choices, Row, RowInfo, Source
 from deerflow.config.model_config import ModelConfig
@@ -206,7 +208,7 @@ def apply_company_keys(config: AppConfig) -> AppConfig:
     except Exception as error:
         # The error's type only: its text can quote an entry, key included.
         logger.error("The company's keys could not be added to the models of the lists (%s); the lists answer alone.", type(error).__name__)
-        result = _lists_with_choices(base, choices, snapshot.providers)
+        result = _lists_with_choices(base, choices, snapshot)
     base._company_merged = ((snapshot, states, choices), base, result, fields)
     return result
 
@@ -241,18 +243,18 @@ def preview(config: AppConfig, held_keys: Held, states: States = NO_STATES, choi
     return _merge(config._company_base or config, held_keys, states, choices)
 
 
-def _lists_with_choices(base: AppConfig, choices: Choices, providers: Mapping[str, Provider] | None = None) -> AppConfig:
+def _lists_with_choices(base: AppConfig, choices: Choices, held_keys: Held = Held()) -> AppConfig:
     """The lists alone under *choices*, for a merge that failed: no row switched off, the default first.
 
-    Reads no key, so it cannot fail on one; whatever else fails, the lists
-    answer as they are.
+    Uses no key, only which models the held ones name, so it cannot fail on
+    one; whatever else fails, the lists answer as they are.
     """
     try:
-        rows = [Row(row.name, _row_identity(row, providers or {}), True) for row in base.models]
-        switches = model_choices.switches_of(rows, choices)
-        off = {name for name, switch in switches.items() if switch.off}
-        infos = [_info(row, row.model, (Source("provider"),), switches.get(row.name) if row.name in off else None, choice_row) for row, choice_row in zip(base.models, rows, strict=True)]
-        kept = [row.model_copy(update={"fallbacks": [name for name in row.fallbacks if name not in off]}) for row in base.models if row.name not in off]
+        rows = [Row(row.name, _row_identity(row, held_keys.providers), True) for row in base.models]
+        models = _in_order(base, list(base.models), _headings(base, rows, held_keys.providers))
+        rows = [Row(row.name, _row_identity(row, held_keys.providers), True) for row in models]
+        off, infos = _switched(base, choices, rows, models, {}, held_keys)
+        kept = [row.model_copy(update={"fallbacks": [name for name in row.fallbacks if name not in off]}) for row in models if row.name not in off]
         choice = model_choices.following(choices.default, rows, [row.name for row in kept])
         found = model_choices.effective_default([row.name for row in kept], [row.name for row in kept], choice, _requested_default(base))
         if found is not None:
@@ -278,9 +280,75 @@ def _requested_default(config: AppConfig) -> str | None:
     return value if isinstance(value, str) and value else None
 
 
-def _info(row: ModelConfig, model_id: str, sources: tuple[Source, ...], off: Any, choice_row: Row) -> RowInfo:
-    provider = (row.model_extra or {}).get("model_provider")
-    return RowInfo(choice_row.name, row.display_name, provider if isinstance(provider, str) else None, model_id, sources, off, choice_row.identity, choice_row.listed)
+def _said(config: AppConfig, field: str) -> dict[str, Any]:
+    """What the lists say in *field* about their rows, by name (``model_lists._marks``)."""
+    policy = getattr(config, "model_policy", None)
+    rows = policy.get("rows") if isinstance(policy, Mapping) else None
+    return {row["name"]: row[field] for row in (rows if isinstance(rows, list) else ()) if isinstance(row, Mapping) and row.get(field) and isinstance(row.get("name"), str)}
+
+
+def _headings(config: AppConfig, rows: Iterable[Row], providers: Mapping[str, Provider]) -> dict[str, str]:
+    """The heading of each row that has one: the lists' word, else that of the row's model at its model provider."""
+    said = _said(config, "good_for")
+    found = {}
+    for row in rows:
+        heading = said.get(row.name)
+        if heading is None and row.identity is not None and row.identity[0] in providers:
+            heading = next((model.good_for for model in providers[row.identity[0]].models if model.id == row.identity[1]), None)
+        if heading in model_choices.HEADINGS:
+            found[row.name] = heading
+    return found
+
+
+def _in_order(config: AppConfig, models: list[ModelConfig], headings: Mapping[str, str]) -> list[ModelConfig]:
+    """Sort *models* by group, then list position. All surfaces use this result.
+
+    Rows from company keys alone keep their sequence at the end of their group.
+    A no-op if there are no groups.
+    """
+    if not headings:
+        return models
+    policy = getattr(config, "model_policy", None)
+    order = policy.get("order") if isinstance(policy, Mapping) else None
+    places = {name: place for place, name in enumerate(order if isinstance(order, list) else ())}
+    return sorted(models, key=lambda model: (model_choices.rank(headings.get(model.name)), places.get(model.name, len(places))))
+
+
+def keyed(held_keys: Held) -> frozenset[tuple[str | None, str]]:
+    """The models the company's keys have, as rows are joined; also of a key no secret opens."""
+    return frozenset(canonical(held_keys.providers, key.provider, model) for key in held_keys.keys if key.provider is not None for model in (*key.models, *(named.id for named in key.named)))
+
+
+def _switched(config: AppConfig, choices: Choices, choice_rows: list[Row], models: Iterable[ModelConfig], sources: Mapping[str, tuple[Source, ...]], held_keys: Held) -> tuple[set[str], list[RowInfo]]:
+    """The names of the rows that are off, for either reason, and every row as ``RowInfo``."""
+    marked = _said(config, "starts_off")
+    headings = _headings(config, choice_rows, held_keys.providers)
+    switches = model_choices.switches_of(choice_rows, choices)
+    # Without the pages that explain a mark, it takes no model from anybody. ``RowInfo.marked`` still
+    # has it, so what administrators do with the row is recorded and protects it later.
+    ready = where_text_goes.WHERE_TEXT_GOES_READY
+    waiting = model_choices.starting_off(choice_rows, marked, choices, _requested_default(config), keyed(held_keys) if marked else ())
+    infos = []
+    for model, row in zip(models, choice_rows, strict=True):
+        provider = (model.model_extra or {}).get("model_provider")
+        switch = switches.get(row.name)
+        infos.append(
+            RowInfo(
+                row.name,
+                model.display_name,
+                provider if isinstance(provider, str) else None,
+                config.row_model_id(row.name) or model.model,
+                sources.get(row.name, (Source("provider"),)),
+                switch if switch is not None and switch.off else None,
+                row.identity,
+                row.listed,
+                marked=row.name in marked,
+                starts_off=ready and row.name in waiting,
+                will_start_off=not ready and row.name in waiting,
+                good_for=headings.get(row.name),
+            )
+        )
+    return {info.name for info in infos if not info.on}, infos
 
 
 def _may_stand_in(config: AppConfig, entry: str) -> bool:
@@ -573,6 +641,14 @@ def _merge(base: AppConfig, snapshot: Held, states: States = NO_STATES, choices:
     rest = [row for name, row in named_rows.items() if name not in places] + list(new_rows.values())
     models.extend(build(row) for row in sorted(rest, key=lambda row: (row.place is None, row.place or 0, row.order)))
 
+    # The model each row is, as rows are joined, and whether the lists give
+    # the row: what a choice follows once its row's name is gone.
+    choice_rows = {listed[index].name: Row(listed[index].name, identities[index], True) for index in reversed(range(len(listed)))}
+    # A moved model under a name the lists give, while they leave that row out, counts as theirs.
+    choice_rows.update({name: Row(name, identity, name in places) for name, identity in named_identities.items()})
+    choice_rows.update({row.name: Row(row.name, group if len(group) == 2 else None, False) for group, row in new_rows.items()})
+    models = _in_order(base, models, _headings(base, choice_rows.values(), providers))
+
     result = base.model_copy(update={"models": [*models, *key_entries]})
     by_name: dict[str, ModelConfig] = {}
     for model in result.models:
@@ -584,24 +660,18 @@ def _merge(base: AppConfig, snapshot: Held, states: States = NO_STATES, choices:
     result._entry_keys = entry_keys
     result._company_destinations = {item.id: item.address for item in readable}
     result._row_models = row_models
-    # The model each row is, as rows are joined, and whether the lists give
-    # the row: what a choice follows once its row's name is gone.
-    choice_rows = {listed[index].name: Row(listed[index].name, identities[index], True) for index in reversed(range(len(listed)))}
-    # A moved model under a name the lists give, while they leave that row out, counts as theirs.
-    choice_rows.update({name: Row(name, identity, name in places) for name, identity in named_identities.items()})
-    choice_rows.update({row.name: Row(row.name, group if len(group) == 2 else None, False) for group, row in new_rows.items()})
     result._choice_rows = choice_rows
     result._company_base = base
     # The copy carried the base's cache, which holds the result before this
     # one: dropped, so a removed key's secret is not kept alive by its successor.
     result._company_merged = None
     result._without_states = None
-    _apply_choices(result, choices, sources)
+    _apply_choices(result, choices, sources, snapshot)
     _place_lines(result, providers, states)
     return result
 
 
-def _apply_choices(config: AppConfig, choices: Choices, sources: Mapping[str, tuple[Source, ...]]) -> None:
+def _apply_choices(config: AppConfig, choices: Choices, sources: Mapping[str, tuple[Source, ...]], held_keys: Held) -> None:
     """Remove each row that is off from ``models``, keys' entries included, then move the default's own entry to the front.
 
     Every row, switched off or not, is recorded in the list's order
@@ -610,11 +680,7 @@ def _apply_choices(config: AppConfig, choices: Choices, sources: Mapping[str, tu
     """
     every = config.rows()
     choice_rows = [config._choice_rows.get(row.name) or Row(row.name, None, True) for row in every]
-    switches = model_choices.switches_of(choice_rows, choices)
-    off = {name for name, switch in switches.items() if switch.off}
-    config._row_infos = [
-        _info(row, config.row_model_id(row.name) or row.model, sources.get(row.name, (Source("provider"),)), switches.get(row.name) if row.name in off else None, choice_row) for row, choice_row in zip(every, choice_rows, strict=True)
-    ]
+    off, config._row_infos = _switched(config, choices, choice_rows, every, sources, held_keys)
     if off:
         dropped = {model.name for model in config.models if model.name in off or config._key_entries.get(model.name) in off}
         config.models = [model for model in config.models if model.name not in dropped]
