@@ -17,8 +17,11 @@ from deerflow.persistence.user.directory import clean_display_name
 # ``contracts/synth_task_refusals_contract.json`` lists the same for the screens.
 REFUSALS = frozenset(
     {
+        "already-answered",
+        "already-ended",
         "limit-reached",
         "newer-piece",
+        "newer-work",
         "not-giver",
         "not-owner",
         "ownerless",
@@ -27,8 +30,10 @@ REFUSALS = frozenset(
         "private-synth",
         "review-required",
         "source-missing",
+        "stop-not-allowed",
         "task-changed",
         "task-finished",
+        "task-open",
         "task-withdrawn",
         "timed-task",
         "too-often",
@@ -94,6 +99,12 @@ class OpenedTask(StrictModel):
     """``key`` is the one the answer named that was shown."""
 
     key: str = Field(min_length=1, max_length=64)
+
+
+class StopOthers(TaskAct):
+    """``attempt`` is the key the list gave the work that was shown."""
+
+    attempt: Key
 
 
 class TurnSwitch(StrictModel):

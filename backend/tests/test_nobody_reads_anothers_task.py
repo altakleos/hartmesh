@@ -320,11 +320,11 @@ SAYS = {
     WORK + "/files": ANY,
     WORK + "/files/content": ANY,
     SYNTH + "/tasks": ANY,
-    "/api/attention": TIMED,
+    "/api/attention": ANY,
     "/api/tasks/scheduled": TIMED,
     "/api/synth-tasks/{task_id}": TIMED,
     "/api/synth-tasks/{task_id}/earlier": TIMED,
-    "/api/human-input": TIMED,
+    "/api/human-input": ANY,
     "/api/human-input/{request_id}": ANY,
     "/api/human-input/{request_id}/history": ANY,
     "/api/human-input/{request_id}/responses": ANY,
@@ -354,7 +354,7 @@ SILENT = {
     /runs/{run_id}/feedback/stats /runs/{run_id}/join /runs/{run_id}/output /runs/{run_id}/stream /runs/{run_id}/workspace-changes""".split()
 } | {
     # The person's own things, the synth itself, its library and its chats.
-    *(SYNTH + rest for rest in ["", *"/connections /conversations /definition /files/recovery /lifecycle /memory /memory/export /my-connections /sharing".split()]),
+    *(SYNTH + rest for rest in ["", *"/connections /conversations /definition /files/recovery /lifecycle /memory /memory/export /my-connections /others-tasks /sharing".split()]),
     *(SYNTH + rest for rest in "/before-upgrade/files /before-upgrade/files/content /home/operations/{operation_id}".split()),
     *(TALK + rest for rest in "/files /files/content /files/operations/{operation_id} /participants".split()),
     *(BROWSER + rest for rest in "/content /folder /selection /text".split()),
@@ -387,6 +387,7 @@ ACTS = {
     ("POST", WORK + "/files/save-to-library"): lambda values: {"operation_id": operation(), "path": values["file"]},
     ("POST", WORK + "/requests"): _act(expected_work_revision=2, expected_assignment_revision=1, purpose="information", question="Which?", reason="Why", expected_response="One"),
     ("PUT", WORK + "/open-to-everyone"): lambda _values: {"open": True},
+    ("POST", SYNTH + "/others-tasks/{work_id}/stop"): _act(attempt="b" * 32),
     ("POST", "/api/human-input/{request_id}/commands"): _act(expected_revision=1, action="withdraw", note="No", **_question),
     ("POST", "/api/human-input/{request_id}/read"): lambda _values: {"revision": 1},
     ("POST", "/api/human-input/{request_id}/responses"): _act(expected_assignment_revision=1, text="Yes", **_question),
@@ -420,6 +421,8 @@ TALKS = {
     **{("POST", TALK + rest): {"json": {"operation_id": "b" * 32, "path": "uploads/note.txt"}} for rest in ("/files/remove", "/files/from-library", "/files/save-to-library")},
 }
 BODIES = ACTS | FINDS
+# Here the synth's owner learns that there is a task and whose, and nothing else of it.
+THERE = {("GET", SYNTH + "/others-tasks"), ("POST", SYNTH + "/others-tasks/{work_id}/stop")}
 # These change something that is not a task, or make something new.
 CHANGES = {
     f"{method} {path}"
@@ -504,7 +507,9 @@ async def _is_told_nothing(case, given, person):
         where = (person.subject_id, given.word, method, template, answer.status_code, answer.text[:300])
         if (method, template) not in FINDS:
             assert given.word not in answer.text, where
-        if _of_a_conversation(template):
+        if (method, template) in THERE and person == ALICE:
+            assert not [name for name in names - {given.values["work_id"]} if name in answer.text], where
+        elif _of_a_conversation(template):
             assert answer.status_code == 404, where
         elif _names(template) or template == COPY:
             other = await case.ask(person, method, template, unknown)

@@ -76,8 +76,30 @@ def _left(person):
 def reads(user_id):
     """Who reads an assignment and everything of it, for a query on ``AgentWorkRow`` and ``AgentInstanceRow``."""
     opened = or_(AgentWorkRow.open_to_everyone.is_(True), _of_task("open_to_everyone").scalar_subquery().is_(True))
+    return and_(agent_access.has_access(user_id), or_(opened, _in_hand(user_id)))
+
+
+def _in_hand(user_id):
+    """``Standing.holder_id`` of one who has access to the synth, in SQL."""
     owner = AgentInstanceRow.owner_id == user_id
-    return and_(agent_access.has_access(user_id), or_(opened, and_(~_the_owners(), _given_by == user_id), and_(owner, or_(_the_owners(), _left(_given_by)))))
+    return or_(and_(~_the_owners(), _given_by == user_id), and_(owner, or_(_the_owners(), _left(_given_by))))
+
+
+def who_else(user_id):
+    """The address of whoever has an assignment in hand instead of this person, empty if that person cannot use the synth now.
+
+    None for one this person has in hand. For a query on ``AgentWorkRow`` and ``AgentInstanceRow``.
+    """
+    account = aliased(UserRow)
+    holder = case((or_(_the_owners(), _left(_given_by)), AgentInstanceRow.owner_id), else_=_given_by)
+    found = select(account.email).where(account.id == holder, agent_access.has_access(account.id)).correlate_except(account)
+    return case((_in_hand(user_id), None), else_=func.coalesce(found.scalar_subquery(), ""))
+
+
+async def held_by(session, work_ids, user_id) -> set[str]:
+    """Those of these assignments that this person has in hand, in one query for all."""
+    query = select(AgentWorkRow.id).join(AgentInstanceRow, AgentInstanceRow.id == AgentWorkRow.instance_id)
+    return set(await session.scalars(query.where(AgentWorkRow.id.in_(work_ids), agent_access.has_access(user_id), _in_hand(user_id))))
 
 
 def reads_task(user_id):
@@ -131,8 +153,8 @@ class Standing:
     task_id: str | None = None
 
     def seen_by(self, user_id) -> dict:
-        """What an answer says of it to somebody who reads it."""
-        return {"open_to_everyone": self.open, "giver_id": self.giver_id, "mine": self.why if self.holder_id == user_id else None}
+        """What an answer says of it to somebody who reads it. Without a holder it waits for nobody."""
+        return {"open_to_everyone": self.open, "giver_id": self.giver_id, "holder_id": self.holder_id, "mine": self.why if self.holder_id == user_id else None}
 
 
 async def standing(session, work_id) -> Standing | None:

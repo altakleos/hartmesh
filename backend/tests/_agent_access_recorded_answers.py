@@ -51,6 +51,8 @@ RECORDED = {
     "delegate": "gone gone gone gone gone 201 201 201 201 inactive inactive-shared 201 gone gone inactive inactive-shared",
     "tasks": "gone gone gone gone gone 200 200 200 200 200 200 200 gone gone 200 200",
     "make-and-start": "gone gone gone gone gone 201 201 201 201 inactive inactive-shared 201 gone gone inactive inactive-shared",
+    "others-tasks": "gone gone gone gone gone gone gone 200 200 200 gone gone gone gone 200 gone",
+    "stop-others-task": "gone gone gone gone gone gone gone gone gone gone gone gone gone gone gone gone",
     "open-to-everyone": "gone gone gone gone gone not-giver not-giver not-giver not-giver not-giver not-giver not-giver gone gone not-giver not-giver",
     "command": "gone gone gone gone gone not-owner not-owner work work work not-owner ownerless gone gone work not-owner",
     "input": "gone gone gone gone gone not-owner not-owner work work work not-owner ownerless gone gone work not-owner",

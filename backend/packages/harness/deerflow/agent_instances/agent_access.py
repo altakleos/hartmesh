@@ -49,9 +49,12 @@ def people():
 
 
 def has_access(user_id):
-    """``access`` in SQL, for a query that reads ``AgentInstanceRow``. A deleted synth gives nobody access."""
+    """``access`` in SQL, for a query that reads ``AgentInstanceRow``. A deleted synth gives nobody access.
+
+    ``user_id`` may be a column of that query, too.
+    """
     grant = AgentInstanceGrantRow
-    row = select(grant.user_id).where(grant.instance_id == AgentInstanceRow.id, grant.user_id == user_id).correlate(AgentInstanceRow).exists()
+    row = select(grant.user_id).where(grant.instance_id == AgentInstanceRow.id, grant.user_id == user_id).correlate_except(grant).exists()
     return and_(AgentInstanceRow.status != "deleted", or_(AgentInstanceRow.owner_id == user_id, row))
 
 

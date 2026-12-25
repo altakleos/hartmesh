@@ -51,6 +51,7 @@ def context(read):
         "supervisor": read.supervisor,
         "person": None,
         **({"decided_at": read.decided_at} if read.decided_at is not None else {}),
+        **({"holder": read.holder} if read.holder is not None else {}),
         "accepted_at": (read.receipt or {}).get("review", {}).get("accepted_at") if act.kind == "accept" and act.state == "done" else None,
     }
     if act.state == "done" and isinstance(act.continuation, Mapping) and "request_activation" in act.continuation:
@@ -91,7 +92,16 @@ def materialize(link, data, *, locale, timezone, product, comment=None):
             # Acknowledged outcomes must still reproduce the original receipt.
             values[label] = legacy_receipt_time(value, zone=zone)
     shown = present_outcome(
-        act, purpose=data["purpose"], permissions=data["permissions"], attempt_status=data["attempt_status"], continued=data["continued"], locale=locale, values=values, protected=data["protected"], file_answer=data.get("file_answer")
+        act,
+        purpose=data["purpose"],
+        permissions=data["permissions"],
+        attempt_status=data["attempt_status"],
+        continued=data["continued"],
+        locale=locale,
+        values=values,
+        protected=data["protected"],
+        file_answer=data.get("file_answer"),
+        holder=data.get("holder"),
     )
     if shown is None:
         return None
@@ -609,7 +619,7 @@ class _ContextProjection(_OutcomeProjection):
 
     def check(self, rows):
         super().check(rows)
-        if (rows[0][2], self.supervisor, self.continued, self.decided_at) != (self.read.permissions, self.read.supervisor, self.read.continued, self.read.decided_at):
+        if (rows[0][2], self.supervisor, self.continued, self.decided_at, self.holder) != (self.read.permissions, self.read.supervisor, self.read.continued, self.read.decided_at, self.read.holder):
             raise ProductSourceRetired()
         if self.references is not None:
             self.references.check(rows[0][-1])

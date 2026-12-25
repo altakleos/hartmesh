@@ -1,9 +1,10 @@
-"""Attention and Work-backed human input, with no execution side effects."""
+"""Attention and Work-backed human input. Only an answer by somebody without the task in hand starts anything (``answer_starts``)."""
 
 from typing import Literal
 
 from fastapi import APIRouter, Depends, Query, Request, Response
 
+from app.gateway import answer_starts
 from app.gateway.authz import require_permission
 from app.gateway.routers.agent_instances import InstanceRoute, _service
 from app.gateway.routers.spaces import _actor
@@ -90,7 +91,12 @@ async def create_request(instance_id: str, work_id: str, body: CreateRequest, re
 @require_permission("agents", "write")
 @with_sources
 async def respond(request_id: str, body: Respond, request: Request):
-    return HumanInput.public(await (await service(request)).respond(actor=await _actor(request), request_id=request_id, request=body))
+    questions, actor = await service(request), await _actor(request)
+
+    async def save():
+        return HumanInput.public(await questions.respond(actor=actor, request_id=request_id, request=body))
+
+    return await answer_starts.answer(request, questions.work, actor=actor, instance_id=None, operation_id=body.operation_id, save=save)
 
 
 @router.post("/human-input/{request_id}/commands")

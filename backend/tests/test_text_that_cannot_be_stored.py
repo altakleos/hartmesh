@@ -570,11 +570,11 @@ async def test_the_table_has_every_route_that_cleans_text(installation):
     cleaning = [route for route in routes(installation.app.routes) if any(hasattr(part.call, "free_fields") for part in route.dependant.dependencies)]
     assert cleaning
     missing = [(route.path, route.methods) for route in cleaning if route.body_field and not any(method in route.methods and route.path_regex.match(path) for method, path in sent)]
-    # Their bodies have no text, or an ID alone. A task's switch takes yes or no: test_task_switch.py sends it a text.
+    # Their bodies have no text, or an ID or a key alone. A task's switch takes yes or no: test_task_switch.py sends it a text.
     # A choice is one of two words, see below.
     chosen = [path for path, _methods in missing if path.removeprefix("/api/agent-instances/{instance_id}/") in CHOICES]
     assert len(chosen) == len(CHOICES)
-    without_text = ["leave", "memory", "open-to-everyone", "open-to-everyone", "opened", "pause", "read", "resume", "run", "withdraw"]
+    without_text = ["leave", "memory", "open-to-everyone", "open-to-everyone", "opened", "pause", "read", "resume", "run", "stop", "withdraw"]
     assert sorted(path.rsplit("/", 1)[-1] for path, _methods in missing if path not in chosen) == without_text
 
 

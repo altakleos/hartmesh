@@ -39,6 +39,7 @@ const en = {
   explain: "Write a few words.",
   whyHelp: (name: string) =>
     `This is saved with the question, where everyone ${name} is shared with can read it.`,
+  whyHelpAlone: "This is saved with the question.",
   decision: "Your decision",
   other: "Something else",
   words: "Your decision, in your words",
@@ -118,6 +119,7 @@ const zh: typeof en = {
   explain: "请写几句话。",
   whyHelp: (name) =>
     `原因将随问题一起保存，所有获准共享 ${name} 的人都可以阅读。`,
+  whyHelpAlone: "原因将随问题一起保存。",
   decision: "你的决定",
   other: "其他",
   words: "用自己的话写下决定",
