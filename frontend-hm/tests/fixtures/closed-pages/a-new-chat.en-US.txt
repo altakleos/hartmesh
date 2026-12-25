@@ -1,0 +1,112 @@
+## the new chat
+- main:
+  - button "Hide the menu" [expanded]
+  - text: HartMesh
+  - heading "New chat" [level=1]
+  - button "Attach a file and ask about it A spreadsheet, a PDF, a document or a photo"
+  - button "Say it out loud Your words are typed into the box for you to check"
+  - button "Type a question Ask in your own words"
+  - group:
+    - textbox "Message":
+      - /placeholder: Type your message
+    - group:
+      - button "Attach"
+      - button "Speak your message"
+      - 'button "Options for this message. Thinking: Normal"'
+      - button "Send" [disabled]
+  - separator [disabled]
+
+## the window of the model button
+- dialog "Options for this message":
+  - heading "Options for this message" [level=2]
+  - group "How long it thinks":
+    - text: How long it thinks
+    - radio "Quick Answers at once. Good for simple questions; it can miss things on harder ones."
+    - text: Quick Answers at once. Good for simple questions; it can miss things on harder ones.
+    - radio "Normal Thinks the task through before it answers." [checked]
+    - text: Normal Thinks the task through before it answers.
+    - radio "Thorough Makes a plan you can see and divides the work. Slowest. For large tasks with many steps."
+    - text: Thorough Makes a plan you can see and divides the work. Slowest. For large tasks with many steps.
+  - text: Model
+  - combobox "Model":
+    - option "Lumen 4 Flash" [selected]
+    - option "Orbit 5"
+  - paragraph
+  - button "Improve the wording of my message" [disabled]: Improve the wording of my message You see the new wording before you send, and can undo it.
+  - button "Close"
+
+## another thinking time
+- main:
+  - button "Hide the menu" [expanded]
+  - text: HartMesh
+  - heading "New chat" [level=1]
+  - button "Attach a file and ask about it A spreadsheet, a PDF, a document or a photo"
+  - button "Say it out loud Your words are typed into the box for you to check"
+  - button "Type a question Ask in your own words"
+  - group:
+    - textbox "Message":
+      - /placeholder: Type your message
+    - group:
+      - button "Attach"
+      - button "Speak your message"
+      - 'button "Options for this message. Thinking: Quick"': Quick
+      - button "Send" [disabled]
+  - separator [disabled]
+
+## the conversation
+- main:
+  - heading "New Chat" [level=1]
+  - button "Hide the menu" [expanded]
+  - button "New Chat"
+  - button "Files 0"
+  - button "More for this conversation"
+  - status
+  - log:
+    - region "Conversation":
+      - text: Hello
+      - button "Copy"
+      - text: Hello
+      - button "Copy"
+      - paragraph: Hello from DeerFlow!
+      - button "Copy"
+  - group:
+    - textbox "Message":
+      - /placeholder: Type your message
+    - group:
+      - button "Attach"
+      - button "Speak your message"
+      - 'button "Options for this message. Thinking: Quick"': Quick
+      - button "Send" [disabled]
+  - separator [disabled]
+
+## asked
+GET /api/agent-instances/notices
+GET /api/ai-models/summary
+GET /api/channels/providers
+GET /api/features
+GET /api/human-input ?limit&offset&view
+GET /api/langgraph/threads/{id}
+GET /api/langgraph/threads/{id}/runs ?limit&offset
+GET /api/models
+GET /api/plugins
+GET /api/scheduled-tasks/notices
+GET /api/skills
+GET /api/suggestions/config
+GET /api/threads/{id}/mcp-tasks ?limit
+GET /api/threads/{id}/messages/page
+GET /api/threads/{id}/runs
+GET /api/threads/{id}/runs/run-{id}/workspace-changes ?include_diff&include_files
+GET /api/threads/{id}/scheduled-tasks
+GET /api/threads/{id}/shared-files
+GET /api/threads/{id}/token-usage
+GET /api/threads/{id}/uploads/limits
+GET /api/v1/auth/me
+GET /api/v1/auth/preferences
+GET /api/v1/themes
+PATCH /api/v1/auth/preferences {first_reply_completed}
+POST /api/langgraph/threads {metadata{}, thread_id}
+POST /api/langgraph/threads/search {limit, metadata.deerflow_sidecar, metadata.parent_thread_id, offset, sort_by, sort_order}
+POST /api/langgraph/threads/search {limit, offset, select[], sort_by, sort_order}
+POST /api/langgraph/threads/{id}/history {limit}
+POST /api/langgraph/threads/{id}/runs/stream {assistant_id, config.recursion_limit, context.is_plan_mode, context.mode, context.mode_default_fields[], context.reasoning_effort, context.reply_in_interface, context.subagent_enabled, context.thinking_enabled, context.thread_id, input.messages[].additional_kwargs{}, input.messages[].content[].text, input.messages[].content[].type, input.messages[].type, metadata{}, on_disconnect, stream_mode[]}
+POST /api/threads/{id}/workspace/prewarm
