@@ -13,6 +13,14 @@ import type { ScheduledTask } from "@/core/scheduled-tasks/types";
 
 import type { TaskRequest } from "./form";
 
+/** `ceiling`: the owner may not start work. */
+export type NextBlocked =
+  | "question"
+  | "answered"
+  | "changes"
+  | "working"
+  | "synth_paused"
+  | "ceiling";
 /** A task a synth does at set times, as the lists show it. */
 export interface SynthTask extends Pick<
   ScheduledTask,
@@ -20,6 +28,8 @@ export interface SynthTask extends Pick<
 > {
   id: string;
   name: string;
+  /** Why its next time will start nothing as things stand now; null where it will, or there is none. */
+  next_blocked: NextBlocked | null;
   synth: { id: string; name: string; status: string; owner_id: string | null };
   /** Whether others see the synth. */
   shared: boolean;

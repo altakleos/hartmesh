@@ -256,6 +256,20 @@ test("the conversation of an attempt is a link only for who may read it", () => 
   expect(link()).toBeNull();
   expect(screen.getByText(enUS.synths.work.privateAttempt)).toBeTruthy();
 });
+test("work that began at its time was started by nobody", () => {
+  const props = options();
+  props.record.attempt!.started_at = "2026-10-16T07:12:00Z";
+  props.record.attempt!.by_schedule = true;
+  const view = show(props);
+  const said = (locale: string) =>
+    new Intl.DateTimeFormat(locale, { timeStyle: "short" }).format(
+      new Date(props.record.attempt!.started_at!),
+    );
+  expect(view.container.textContent).toContain(
+    `Researcher is working on this. Started at ${said("en-US")} by itself, as scheduled.`,
+  );
+  expect(view.container.textContent).not.toContain("Jordan");
+});
 test("the start line stays on the admitted time as the assignment updates", () => {
   const props = options();
   props.record.updated_at = "2026-10-16T08:00:00Z";
