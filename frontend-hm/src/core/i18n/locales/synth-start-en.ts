@@ -77,5 +77,40 @@ export const synthStartEn = {
     named: (name: string) => `${name} (shared)`,
     onlyPrivate: "Only a private synth can be copied.",
   },
+  /** The first conversation: who is there, and what its job still needs. */
+  welcome: {
+    memory: "It remembers from one conversation to the next.",
+    memoryOff:
+      "It keeps files from one conversation to the next, but its memory is switched off.",
+    onlyYou: "Only you can use it.",
+    notShared: "You haven't shared it yet.",
+    sharedWith: (names: string) => `Shared with ${names}.`,
+    sharedWithMany: (count: number) => `Shared with ${count} people.`,
+    share: "Share it",
+    written:
+      "Your first message to it is written below. Change it if you like, and send it.",
+    empty: "Give it its first piece of work. You can attach files.",
+  },
+  card: {
+    needs: "Give it what this job needs",
+    has: "It has what this job needs",
+    message: (name: string) =>
+      `${name} gets it with your message. When you have a newer one, attach that.`,
+    attached: (file: string) => `${file} is attached to your message below.`,
+    sent: (file: string) =>
+      `It has ${file} for this conversation. Attach it again in another one.`,
+    keeps: "It keeps the file for every conversation.",
+    kept: (file: string) => `It has ${file}, in every conversation.`,
+    add: "Add a file",
+    remove: "Remove",
+    hide: "Hide this",
+    failed: "That could not be saved. Try again.",
+  },
+  /** Before leaving for a sign-in, where the browser can't keep the files. */
+  notKept: {
+    title: "Your attached files can't be kept while you are away.",
+    again: "Attach them again afterwards.",
+    go: "Continue",
+  },
 };
 export type SynthStartCopy = typeof synthStartEn;

@@ -43,6 +43,8 @@ without a time, skills and work policy; store, log and answer nothing that says 
 `own_words.py` has a model write a new synth's name, instructions and needs from its
 creator's words. The answer's `kind` decides, never its text; the words go as data. A
 fault in the form is tried once more and quotes nothing (`test_synth_own_words.py`).
+What the owner saves on the first conversation's card goes through the
+`/{instance_id}/job/...` routes, under `require_owner`; closed, they answer 404.
 
 Company grants and registry bindings share the locked extensions-config write.
 Edits, disablement and owner changes preserve the grant. Recreation requires a

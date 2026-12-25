@@ -1,6 +1,6 @@
 import { UnauthorizedError } from "@/core/api/errors";
 import { readCsrfCookie } from "@/core/api/fetcher";
-import { buildLoginUrl } from "@/core/auth/types";
+import { sessionLost } from "@/core/auth/session-lost";
 
 import { InstanceApiError, instanceBaseURL } from "./api";
 
@@ -96,10 +96,12 @@ function transfer<T>(
         } catch {
           // No reason to carry.
         }
-        window.location.href = buildLoginUrl(
+        void sessionLost(
           `${window.location.pathname}${window.location.search}`,
           refused,
-        );
+        ).then((url) => {
+          window.location.href = url;
+        });
         settle(new UnauthorizedError());
         return;
       }

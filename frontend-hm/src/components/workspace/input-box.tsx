@@ -125,6 +125,7 @@ import type {
   SendMessageOptions,
   ThreadRunRefusal,
 } from "@/core/threads/hooks";
+import { forgetKeptDraft } from "@/core/threads/kept-draft";
 import {
   reasoningEffortForMode,
   resolveChatMode,
@@ -188,11 +189,13 @@ import {
   readGoalResponseError,
   type SlashSuggestion,
 } from "./input-box-helpers";
+import { useSynthStartCopy } from "./instances/use-synth-start-copy";
 import { useThread } from "./messages/context";
 import { useMaybeSidecar } from "./sidecar/context";
 import { ReferenceAttachmentSummary } from "./sidecar/reference-attachments";
 import { SlashSkillChip } from "./slash-skill-chip";
 import { Tooltip } from "./tooltip";
+import { useKeptDraft } from "./use-kept-draft";
 import {
   VoiceInputButton as RecordingButton,
   VoiceInputStatus,
@@ -374,6 +377,9 @@ export function InputBox({
     restoredBytes?: number;
     pendingPartIds: readonly string[];
     restoreFiles: (files: FileInMessage[]) => void;
+    /** What the conversation holds already, and what it does not yet. */
+    saved?: FileInMessage[];
+    unsavedPartIds?: readonly string[];
   };
   allowStop?: boolean;
   stopDisabled?: boolean;
@@ -478,7 +484,7 @@ export function InputBox({
   } = useModels();
   const { user } = useAuth();
   const { thread, isMock } = useThread();
-  const { attachments, textInput } = usePromptInputController();
+  const { attachments, textInput, personAttached } = usePromptInputController();
   const setTextInput = textInput.setInput;
   const latestInputText = useRef(textInput.value);
   latestInputText.current = textInput.value;
@@ -1255,6 +1261,44 @@ export function InputBox({
     textInput.value,
   ]);
 
+  const kept = useKeptDraft({
+    owner: user?.id,
+    draftKey,
+    agent: agentFiles?.id ?? null,
+    ready: !earlyComposer && hydratedDraftKey === draftKey,
+    current: () => ({
+      text: textInput.value,
+      skillName:
+        selectedSlashSkill?.kind === "skill" ? selectedSlashSkill.name : null,
+      // What a synth's conversation holds is named, not sent up a second time.
+      files: attachmentParts.flatMap(({ id, file }) =>
+        file && (agentFiles?.unsavedPartIds?.includes(id) ?? true)
+          ? [file]
+          : [],
+      ),
+      chips: localImports.chips,
+      agent: agentFiles?.id ?? null,
+      saved: agentFiles?.saved ?? [],
+    }),
+    restore: (draft) => {
+      attachments.add(draft.files);
+      for (const chip of draft.chips) imports.add(chip.file, chip.sourceTitle);
+      if (draft.saved.length) agentFiles?.restoreFiles(draft.saved);
+      // The session's storage has the text unless the tab was closed.
+      if (textInput.value || selectedSlashSkill) return;
+      const resolved = resolveComposerDraft(draft, enabledSkillNames);
+      const skill = skills.find((item) => item.name === resolved.skillName);
+      setTextInput(resolved.text);
+      if (skill)
+        setSelectedSlashSkill({
+          name: skill.name,
+          description: skill.description,
+          kind: "skill",
+        });
+    },
+  });
+  const keptCopy = useSynthStartCopy().notKept;
+
   useEffect(() => {
     const goalRequestState = goalRequestStateRef.current;
     const compactRequestState = compactRequestStateRef.current;
@@ -1647,6 +1691,7 @@ export function InputBox({
             invalidateDraftSaveTimer();
             clearComposerDraft(getSessionComposerDraftStorage(), draftKey);
           }
+          void forgetKeptDraft(draftKey);
           if (selectedReferences.length) references.remove(selectedReferences);
           if (imports.chips.length) imports.remove(imports.chips);
           sidecar?.clearConversationQuotes(quoteIds);
@@ -2616,6 +2661,7 @@ export function InputBox({
         }
         if (accepted.length > 0) {
           attachments.add(accepted);
+          personAttached.report(accepted.map((file) => file.name));
         }
         return;
       }
@@ -2630,7 +2676,7 @@ export function InputBox({
         updateInlineSkillTextInput(event.currentTarget);
       }
     },
-    [attachments, updateInlineSkillTextInput],
+    [attachments, updateInlineSkillTextInput, personAttached],
   );
 
   const handleInlineSkillKeyDown = useCallback(
@@ -3071,6 +3117,20 @@ export function InputBox({
       ) : (
         header
       )}
+      <Dialog open={kept.ask} onOpenChange={() => kept.answer(false)}>
+        <DialogContent onCloseAutoFocus={kept.back}>
+          <DialogHeader>
+            <DialogTitle>{keptCopy.title}</DialogTitle>
+            <DialogDescription>{keptCopy.again}</DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => kept.answer(false)}>
+              {t.common.cancel}
+            </Button>
+            <Button onClick={() => kept.answer(true)}>{keptCopy.go}</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
       {manageModels && !earlyComposer && <ModelNoticeLine />}
       <ComposerStatus
         failure={sendFailure}
@@ -3643,6 +3703,7 @@ export function InputBox({
                     }
                     close={() => setOpenPicker(null)}
                     onSaved={(file, sourceTitle) => {
+                      personAttached.report([file.filename]);
                       if (agentFiles) {
                         agentFiles.restoreFiles([file]);
                       } else if (sourceTitle !== undefined) {
