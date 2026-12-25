@@ -229,7 +229,13 @@ class AgentWork:
         if timed_tasks.SYNTH_TASKS_READY:
             value["name"] = task_name(value["objective"])
             if current_attempt:
-                value |= (await task_access.standing(session, snapshot["id"])).seen_by(actor.subject_id)
+                from deerflow.agent_instances import work_news
+
+                stands = await task_access.standing(session, snapshot["id"])
+                value |= stands.seen_by(actor.subject_id)
+                # What Attention names for it, so that opening its page ends that waiting. One made at a set time has its task's.
+                news = await work_news.waiting(session, actor.subject_id, AgentWorkRow.id == snapshot["id"]) if value["mine"] and stands.task_id is None else []
+                value["news_key"] = news[0].key if news else None
         return self._execution_projection(value, execution_state)
 
     @staticmethod
@@ -590,6 +596,7 @@ class AgentWork:
                     review_state="none",
                     # One made at a set time goes by its task.
                     open_to_everyone=self.opened(parent, open_to_everyone) if timed_work_id is None else None,
+                    news_from=datetime.now(UTC) if timed_work_id is None else None,
                 )
                 session.add(row)
                 snapshot = await self._event(session, actor, row, request, "delegate")

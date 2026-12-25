@@ -208,6 +208,14 @@ async def test_what_the_giver_answered_themselves_stays_under_answered(opened):
     assert (await opened.to_resume(BOB), await opened.waits(BOB, "answered")) == ([], True)
 
 
+async def test_whoever_answered_and_has_the_task_in_hand_since_finds_that_it_stands_still(opened):
+    await opened.asks()
+    await opened.answer(ALICE)
+    assert await opened.to_resume(ALICE) == []
+    await turn_off(opened.company, "bob")
+    assert await opened.to_resume(ALICE) == [(opened.id, "alice", "answered")]
+
+
 async def test_a_question_waits_for_the_owner_while_the_givers_account_is_off(task):
     await task.asks()
     await turn_off(task.company, "bob")

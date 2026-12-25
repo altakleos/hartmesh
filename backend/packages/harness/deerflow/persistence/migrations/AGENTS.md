@@ -1,5 +1,7 @@
 Decide new tables and columns in `app/gateway/account_data/register.py`.
 
+`0094_work_that_makes_news`: a partial index on `agent_work`, no data.
+
 `0093_sign_in_choice`: a sign-in under way that named `without` blocks downgrade.
 
 `0091_connection_choice`, `0092_company_choice`: switches and company connections in

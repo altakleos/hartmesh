@@ -387,6 +387,7 @@ ACTS = {
     ("POST", WORK + "/files/save-to-library"): lambda values: {"operation_id": operation(), "path": values["file"]},
     ("POST", WORK + "/requests"): _act(expected_work_revision=2, expected_assignment_revision=1, purpose="information", question="Which?", reason="Why", expected_response="One"),
     ("PUT", WORK + "/open-to-everyone"): lambda _values: {"open": True},
+    ("POST", WORK + "/opened"): lambda _values: {"key": "k"},
     ("POST", SYNTH + "/others-tasks/{work_id}/stop"): _act(attempt="b" * 32),
     ("POST", "/api/human-input/{request_id}/commands"): _act(expected_revision=1, action="withdraw", note="No", **_question),
     ("POST", "/api/human-input/{request_id}/read"): lambda _values: {"revision": 1},

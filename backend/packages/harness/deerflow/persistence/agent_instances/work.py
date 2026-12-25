@@ -23,6 +23,7 @@ class AgentWorkRow(Base):
             name="ck_agent_work_review",
         ),
         Index("ix_agent_work_instance_created", "instance_id", "created_at", "id"),
+        Index("ix_agent_work_news", "instance_id", sqlite_where=text("news_from IS NOT NULL"), postgresql_where=text("news_from IS NOT NULL")),
     )
     id: Mapped[str] = mapped_column(String(32), primary_key=True)
     instance_id: Mapped[str] = mapped_column(String(32), ForeignKey("agent_instances.id"))
@@ -53,7 +54,7 @@ class AgentWorkRow(Base):
     open_to_everyone: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
     # Whose it is when the synth made it itself; NULL is ``creator_id``.
     giver_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
-    # What ended before this is not new, and an attempt that began before it never is; NULL is no limit.
+    # What an attempt from this moment on comes to is news; NULL for one made at a set time, whose task has the news.
     news_from: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     # The result, failure or stop that was opened last. It counts while this person is still the one it waits for.
     opened_key: Mapped[str | None] = mapped_column(String(64), nullable=True)

@@ -173,6 +173,13 @@ async def stop_others_task(instance_id: str, work_id: str, body: StopOthers, req
     return told
 
 
+@lists.post("/api/agent-instances/{instance_id}/work/{work_id}/opened")
+@require_permission("agents", "read")
+async def open_work(instance_id: str, work_id: str, body: OpenedTask, request: Request):
+    """The page of whoever has it in hand showed how it ended, so that does not wait any more."""
+    return await Attention(AgentWork(await _service(request))).opened_work(actor=await _actor(request), instance_id=instance_id, work_id=work_id, key=body.key)
+
+
 @lists.put("/api/agent-instances/{instance_id}/work/{work_id}/open-to-everyone")
 @require_permission("agents", "write")
 @require_permission("agents", "read")

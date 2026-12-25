@@ -54,6 +54,7 @@ RECORDED = {
     "others-tasks": "gone gone gone gone gone gone gone 200 200 200 gone gone gone gone 200 gone",
     "stop-others-task": "gone gone gone gone gone gone gone gone gone gone gone gone gone gone gone gone",
     "open-to-everyone": "gone gone gone gone gone not-giver not-giver not-giver not-giver not-giver not-giver not-giver gone gone not-giver not-giver",
+    "opened": "gone gone gone gone gone not-in-hand not-in-hand not-in-hand not-in-hand not-in-hand not-in-hand not-in-hand gone gone not-in-hand not-in-hand",
     "command": "gone gone gone gone gone not-owner not-owner work work work not-owner ownerless gone gone work not-owner",
     "input": "gone gone gone gone gone not-owner not-owner work work work not-owner ownerless gone gone work not-owner",
     "activate": "gone gone gone gone gone work-start work-start work-start work-start inactive inactive-shared work-start gone gone inactive inactive-shared",
