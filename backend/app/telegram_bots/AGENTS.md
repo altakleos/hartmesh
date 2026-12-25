@@ -516,9 +516,12 @@ Retry delivery and a prompt it would have shown, which settles its message, with
 A third, `ProductSourceRetired`, cannot tell a gone source from one that moved between two
 reads of one claim, so `_run` decides for every family. The third claim in a row that meets
 it or a refusal (`SOURCE_LOOKS`) skips the row; after the first, a claim counts only if
-`source_state` is the same before and after it. A source that keeps moving, or a row that
+`source_state` is the same before and after it. A message between looks goes behind every
+other one of its chat. A source that keeps moving, or a row that
 cannot be prepared while its person may be written to, ends after `HELD_FOR` with a warning.
 Raise `SourceEnded` where the source is known to be gone or unreadable: the row ends at once.
+`retire_obsolete_status` ends at once a status edit whose status message was skipped, never
+existed or already shows the current revision.
 Never add a second read to a source for this; add a new fact that messages are written from
 to `source_state`.
 Raw `send_part` returns acknowledgement IDs and calls no planner.

@@ -2520,7 +2520,8 @@ class OutboxSender:
                 offset = links.index(self._last_link) + 1
                 links = links[offset:] + links[:offset]
             count = 0
-            batches = [(link, [row for row in due if row.link_id == link and row.priority == priority]) for priority in (0, 1, 2) for link in links]
+            # A message that waits for its next look goes behind all others, or it would hold them up at every look.
+            batches = [(link, [row for row in due if row.link_id == link and row.priority == priority and (row.id in self._looks) is waiting]) for waiting in (False, True) for priority in (0, 1, 2) for link in links]
             for link_id, candidates in batches:
                 if count >= free:
                     break

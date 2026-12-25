@@ -4,6 +4,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 from _telegram_repository_test_support import db as db
+from _telegram_work_test_support import look_again
 from test_telegram_work_interaction_delivery import selected
 from test_telegram_work_preview_recovery import dispatch
 from test_telegram_work_source_delivery import work_delivery as work_delivery
@@ -334,23 +335,29 @@ async def test_completion_before_first_materialization_closes_empty_reply(work_d
 
 
 @pytest.mark.asyncio
-async def test_unpublished_busy_reply_can_recover_after_intermediate_pending_state(work_delivery, monkeypatch):
+@pytest.mark.parametrize("ended", [False, True])
+async def test_unpublished_busy_reply_can_recover_after_intermediate_pending_state(work_delivery, monkeypatch, ended):
+    """While the start is tried again, the busy reply is not sent, and may be true again. The real answer replaces it, whether it still waits or has ended."""
     from deerflow.persistence.telegram_bots.model import TelegramOutboxRow
 
     e = work_delivery
     plans, act = await busy_notice(e, monkeypatch)
     monkeypatch.setattr("app.gateway.work_execution.activate_work", AsyncMock(side_effect=RuntimeError("response unavailable")))
     assert (await e.acts.check(act.id)).state == "pending"
+    sent = len(e.channel.bot.request.calls)
     await dispatch(e, 3890)
+    if ended:
+        await look_again(e)
     async with e.db.sessions() as reader:
-        assert (await reader.get(TelegramOutboxRow, e.identity)).state == "skipped"
+        assert (await reader.get(TelegramOutboxRow, e.identity)).state == ("skipped" if ended else "pending")
+    assert "sendMessage" not in [call.endpoint for call in e.channel.bot.request.calls[sent:]]
     for _ in range(e.sender.outbox.config.acts.max_attempts - 1):
         result = await e.acts.check(act.id)
     assert result.state == "uncertain"
     await plans.observe(e.link, act.id)
     await dispatch(e, 3891)
-    calls = [call.parameters["text"] for call in e.channel.bot.request.calls if call.endpoint == "sendMessage" and "not confirmed" in call.parameters["text"]]
-    assert len(calls) == 1 and not e.launches, e.dispatch_errors
+    calls = [call.parameters["text"] for call in e.channel.bot.request.calls[sent:] if call.endpoint == "sendMessage"]
+    assert len(calls) == 1 and "not confirmed" in calls[0] and not e.launches, (calls, e.dispatch_errors)
 
 
 @pytest.mark.asyncio

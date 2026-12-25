@@ -372,3 +372,51 @@ async def test_a_question_whose_access_is_withdrawn_while_it_is_sent_waits_unsen
         row = await reader.get(TelegramOutboxRow, identity)
     assert (row.state, len(sent)) == (("skipped", 0) if answered else ("sent", 1)), e.dispatch_errors
     assert answered or "Renamed meanwhile" in sent[0].parameters["text"]
+
+
+@pytest.mark.asyncio
+async def test_messages_waiting_for_their_next_look_do_not_hold_up_a_later_reply(work_delivery, monkeypatch):
+    """They are older and as urgent as a message can be, and their source never comes to rest."""
+    from uuid import uuid4
+
+    e, tried = work_delivery, []
+    identity = await due(e, "question", monkeypatch)
+    waiting = {identity}
+    async with e.db.sessions.begin() as writer:
+        original = await writer.get(TelegramOutboxRow, identity)
+        for _ in range(4):
+            copy = {name: getattr(original, name) for name in TelegramOutboxRow.__mapper__.column_attrs.keys() if name not in {"id", "dedupe_key"}}
+            waiting.add(key := uuid4().hex)
+            writer.add(TelegramOutboxRow(**copy, id=key, dedupe_key="event:" + key + ":question"))
+    clock = ManualClock(e.sender.outbox.clock())
+    e.sender.outbox.clock = e.channel._now = clock.now
+
+    async def moving(**kwargs):
+        tried.append(kwargs["outbox_id"])
+        if kwargs["outbox_id"] not in waiting:
+            return [9100]
+        async with e.db.sessions.begin() as writer:
+            (await writer.get(AgentInstanceRow, e.link.agent_ref)).name = f"Name {len(tried)}"
+        raise ProductSourceRetired()
+
+    e.sender.deliver_part = moving
+
+    async def second():
+        clock.advance(1.1)
+        await e.sender.tick()
+        await e.sender.drain()
+
+    for _ in range(12):
+        await second()
+        if set(tried) == waiting:
+            break
+    assert set(tried) == waiting
+    clock.advance(60)  # All of them are due again.
+    reply = await e.sender.outbox.plan_product(e.link, source_id="after-the-waiting", parts=[{"kind": "text", "source_ref": {"key": "hello.privacy", "values": {}}}])
+    looked = len(tried)
+    await second()
+    assert tried[looked:] == [reply]
+    async with e.db.sessions() as reader:
+        assert (await reader.get(TelegramOutboxRow, reply)).state == "sent"
+    await second()
+    assert tried[-1] in waiting  # Nobody else is left, so they are read again.
