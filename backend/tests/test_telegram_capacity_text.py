@@ -9,7 +9,7 @@ def occupant(**values):
     return dict(instance_id="a" * 32, instance_name="Reviewer", work_id="b" * 32, objective="Check the previous guide", started_at="2026-11-13T09:11:00+00:00", requester_id="person-a", **values)
 
 
-@pytest.mark.parametrize("maximum,count,phrase", [(1, 1, "only one"), (2, 2, "2 assignments"), (1, 2, "above the current limit")])
+@pytest.mark.parametrize("maximum,count,phrase", [(1, 1, "only one"), (2, 2, "2 tasks of synths"), (1, 2, "above the current limit")])
 def test_capacity_copy_uses_global_counts_without_inventing_visible_occupants(maximum, count, phrase):
     from app.telegram_bots.work_capacity_text import Capacity, waiting_html
 
