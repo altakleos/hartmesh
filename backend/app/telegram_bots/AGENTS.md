@@ -413,46 +413,22 @@ place: a sealed route and every required delivery must be sent/skipped. An
 auxiliary receipt never completes unfinished processing. Borrowed helpers share
 the caller's writer/session and never own its commit or rollback.
 
-Managed publication custody uses frozen `PublicationRecord`/scope/origin DTOs.
-Reserve a new model-turn identity and versioned execution receipt atomically;
-never adopt a receiptless legacy publication as dispatch-not-started. Exact replay
-compares complete saved origins, canonical input, target, thread and endpoint.
-Dispatch marker/run ID are fresh observations, not immutable caller identity.
-The marker is irreversible and permits one winner; ambiguous commit never
-authorizes another dispatch. Managed explicit retry uses a newly saved callback input.
-The mandatory original-attempt `PublicationGuard` borrows a same-engine writer,
-checks current human/account/connection/link custody and requires literal True
-after its final awaited authority read. Flush mutations before that final guard;
-only commit follows. Keep link/custody -> primary outbox -> sorted inbox order.
-Borrowed publication lookup returns a fresh record and detached complete rows.
-Owned SQL units retain execute/fetch/commit/rollback/exit through cancellation.
-`plan_verified_publication_reply` and closed fixed notices share `reply:<turn_id>` and
-atomic route sealing. Exact canonical proof/presentation replay retains actual
-part acknowledgements; changed plans refuse. Frozen visible-text ranges use
-codepoints, while Telegram chunk limits use UTF-16.
-Strict remote source and artifact/action eligibility stay mandatory. See
-[publication custody](../../docs/TELEGRAM_PUBLICATION_CUSTODY.md).
+Read [publication custody](../../docs/TELEGRAM_PUBLICATION_CUSTODY.md) before changing
+publication reservation, replay, the dispatch marker, `PublicationGuard`, lock order or
+`plan_verified_publication_reply`. Records, scopes and origins are frozen DTOs; dispatch
+marker and run ID are fresh observations, not immutable caller identity. An ambiguous
+commit never authorizes another dispatch. Managed explicit retry uses a newly saved
+callback input. The guard must return literal True after its final awaited authority
+read: flush mutations before it; only commit follows. Borrowed publication lookup returns
+a fresh record and detached complete rows. Strict remote source and artifact/action
+eligibility stay mandatory.
 
 `publication.py` supplies finite callable dispatch/observe/read operations, not an
 input handler or recovery scheduler. Accept only complete saved groups with a
 closed trusted `input_profile`; unknown input refuses. Media and forwarded
-material use their V2 projection.
-An actual bus reservation precedes the irreversible marker. Only its winner may
-commit synchronously after the original creating fence, with no intervening await.
-Bounded progressing discovery must complete before adopting a unique exact run.
-Root attempt thread/endpoint bookmarks supplement authoritative remote proof.
-Owned reserve/marker/bind and verified-primary operations invoke optional public
-`prepare_publication_guard` after codecs, immediately before opening their writer;
-borrowed checks retain same-engine account/custody and no provider work. This is a
-point-in-time policy fence, not cross-system policy atomicity. V2 primary bases
-retain both proofs, inventory and frozen presentation; another saved basis is
-never adopted.
-The existing sender borrows `ModelSource` and rereads every unsent model part.
-Part shape cannot turn a model basis into a fixed source. Unknown/nonempty output
-stays held. Phase one closes creating/sending but retains authorized final reads
-through manager drain; final stop drains coordinator cleanup before the same HTTP
-owner. Failed cleanup retains that owner and listener for retry. Explicit document
-2 uses generic live-host NoUser qualification; see [turn execution](../../docs/TELEGRAM_TURN_EXECUTION.md).
+material use their V2 projection. Another saved primary basis is never adopted.
+Read [turn execution](../../docs/TELEGRAM_TURN_EXECUTION.md) before changing dispatch, run
+discovery, `prepare_publication_guard`, primary bases, `ModelSource` rereads or shutdown.
 
 `gateway_client.py` owns one public SDK/HTTPX client for the independently resolved
 LangGraph URL, prepared TLS, finite timeouts and no environment proxy/key discovery.
@@ -537,19 +513,14 @@ gives them an outcome, because a row with none is claimed again every second ahe
 rest of its bot's deliveries: `SourceGone` skips the row and ends what hung on it, its
 Retry delivery and a prompt it would have shown, which settles its message, with
 `delivery.gone` and no Retry, since no retry can send it, and `SourceNotRead` backs off.
-A third, `ProductSourceRetired`, says that a row's source is gone, or only that it moved
-between two reads of one claim: a reader cannot tell. `_run` decides for every family.
-It releases the claim for a second, and only the third claim in a row that ends this way
-(`SOURCE_LOOKS`) skips the row. After the first, a claim counts only if `source_state` is the
-same before and after it, so a busy synth never makes a message look gone; one that keeps
-moving waits up to `HELD_FOR` and then ends with a warning. A new fact that a message is
-written from belongs into `source_state`. A refusal (`AgentDenied`, `AccessOff`, `CeilingRefused`)
-counts the same, since eligibility waits on the next claim when it is a passing one. Raise
-`SourceEnded` where the source is known to be gone or unreadable: it ends the row at once.
-Do not add a second read to a source or a renewal for this. Preparation holds a row without
-parts the same way for `HELD_FOR`, counted while the person may be written to, then
-`retire_held` ends it with one warning. `retire_obsolete_status` ends a status edit whose
-status message was skipped, never existed or already shows the current revision at once.
+A third, `ProductSourceRetired`, cannot tell a gone source from one that moved between two
+reads of one claim, so `_run` decides for every family. The third claim in a row that meets
+it or a refusal (`SOURCE_LOOKS`) skips the row; after the first, a claim counts only if
+`source_state` is the same before and after it. A source that keeps moving, or a row that
+cannot be prepared while its person may be written to, ends after `HELD_FOR` with a warning.
+Raise `SourceEnded` where the source is known to be gone or unreadable: the row ends at once.
+Never add a second read to a source for this; add a new fact that messages are written from
+to `source_state`.
 Raw `send_part` returns acknowledgement IDs and calls no planner.
 `defer_token_verification` journals only the closed classification continuation
 of an observed failure. A server wait releases its claim; an unverified network
@@ -671,20 +642,11 @@ facts at delivery. `access.agent_off` names neither the synth nor its owner and 
 Instance conversation/publication and policy authority use the same
 host binding and current access. Read [their lifecycle rules](../../docs/TELEGRAM_BOT_LIFECYCLE.md#instance-conversations-and-policy)
 before changing `publication_authority.py`, `policy.py`, `presentation.py`,
-`roles.py`, or instance delivery.
-Lifecycle deletion requires a confirmed deleted row; missing service authority
-keeps the link. Public profile target evidence lives in `notices.profile_target`.
-Every synth has a policy: its owner changes it, everyone with access reads its
-value. Browser setup requires current access, the policy and execution readiness
-before token inspection. It repeats preflight after the token roundtrip, then
-borrows the capacity writer for locked instance/grant and policy checks on the
-same service/engine. Final human/service authority follows every capacity read.
-Same-bot token repair keeps current access checks but remains available during
-policy/execution holds or archival; a different-bot replacement uses new-setup
-rules. Exact committed replacement receipts still settle without fresh mutation.
-Suspended instances remain connectable;
-provisioning, deleted and archived instances do not. No readiness/provider read
-opens another session inside that writer. Profile 5 gives ordinary bots
-`/synths`; a raised `PROFILE_VERSION` republishes every bot's menu once.
+`roles.py`, browser setup, lifecycle deletion or instance delivery.
+Browser setup repeats preflight after the token roundtrip, then borrows the capacity
+writer; no readiness/provider read opens another session inside it. Exact committed
+replacement receipts still settle without fresh mutation. Provisioning, deleted and
+archived instances are not connectable. A raised `PROFILE_VERSION` republishes every
+bot's menu once.
 
 Managed turns run with `recursion_limit` 1000 (`EXECUTION_RUN_CONFIG` in `app/channels/manager.py`), matching web chats and scheduled runs; a configured channel session value overrides it and the Gateway clamps to `max_recursion_limit`.
