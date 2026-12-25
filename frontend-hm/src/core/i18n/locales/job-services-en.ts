@@ -12,6 +12,7 @@ export const jobServicesEn = {
   off: "Your account {account} is connected. Switch it on here to let {name} use it.",
   offNameless:
     "Your account is connected. Switch it on here to let {name} use it.",
+  everything: "It can do everything {service} offers.",
   ask: "Not switched on at your company. Ask an administrator.",
   setUpFirst:
     "Not set up at your company yet. You do that once, for everybody.",
