@@ -151,7 +151,7 @@ class AgentListGuard:
 
 async def authorize_list(host, captured):
     from app.telegram_bots.authority import AccessOff, CeilingRefused, require
-    from app.telegram_bots.producer import ProductSourceRetired
+    from app.telegram_bots.producer import ProductSourceRetired, SourceEnded
     from deerflow.utils.file_io import await_drained
 
     async def read():
@@ -163,7 +163,9 @@ async def authorize_list(host, captured):
             owner = await host.prepare_live_owner(captured.link.owner_user_id)
             async with host.links.session_factory() as reader, reader.begin():
                 await check_targets(host, captured.link, reader, owner, basis=basis, captured=captured)
-        except (AccessOff, CeilingRefused, CallbackRefused):
+        except CallbackRefused:
+            raise SourceEnded() from None  # A saved list is never written anew, so one that is out of date is over.
+        except (AccessOff, CeilingRefused):
             raise ProductSourceRetired() from None
 
     return await await_drained(read())

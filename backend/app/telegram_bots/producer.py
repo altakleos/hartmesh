@@ -521,6 +521,24 @@ class ProductSourceRetired(DeliveryClaimRetired):
         self.reason = reason
 
 
+class SourceEnded(ProductSourceRetired):
+    """The source is known to be gone, or not for this reader any more: nothing reads it again."""
+
+
+# How many claims in a row must find a source gone or refused before its message ends. Work that moves
+# between two reads of one claim looks the same, so after the first only a claim during which nothing moved counts.
+SOURCE_LOOKS = 3
+# How long a message may wait for a source that keeps moving, or cannot be prepared.
+HELD_FOR = timedelta(hours=1)
+
+
+def _source_errors():
+    from app.telegram_bots.authority import AccessOff, CeilingRefused
+    from deerflow.agent_instances.contract import AgentDenied
+
+    return ProductSourceRetired, AgentDenied, AccessOff, CeilingRefused
+
+
 class PreviewExpired(DeliveryClaimRetired):
     """An actual host view ended; only its strict temporary plan may retire."""
 
@@ -2308,6 +2326,7 @@ class OutboxSender:
         if not run_id or len(run_id) > 32 or not 1 <= concurrency <= OUTBOX_SEND_CONCURRENCY:
             raise ValueError("invalid-delivery-worker-settings")
         self.outbox, self.run_id, self.deliver_part, self.eligibility = outbox, run_id, deliver_part, eligibility
+        self._looks: dict[str, tuple[datetime, int]] = {}  # Since when, and how many.
         self.concurrency, self.jitter = concurrency, jitter
         self.cleanup_caption = cleanup_caption
         self.proactive = proactive
@@ -2502,7 +2521,8 @@ class OutboxSender:
                 offset = links.index(self._last_link) + 1
                 links = links[offset:] + links[:offset]
             count = 0
-            batches = [(link, [row for row in due if row.link_id == link and row.priority == priority]) for priority in (0, 1, 2) for link in links]
+            # A message that waits for its next look goes behind all others, or it would hold them up at every look.
+            batches = [(link, [row for row in due if row.link_id == link and row.priority == priority and (row.id in self._looks) is waiting]) for waiting in (False, True) for priority in (0, 1, 2) for link in links]
             for link_id, candidates in batches:
                 if count >= free:
                     break
@@ -2519,6 +2539,7 @@ class OutboxSender:
                     except SourceGone:
                         decision = DeliveryEligibility.allow()  # Only a claimed row can end, and there it meets the same answer.
                     if decision.decision == "wait":
+                        self._looks.pop(row.id, None)
                         continue  # A blocked bot's rows come back every second, with nothing to write.
                     claim = uuid4().hex
                     async with self._claim_writer(link_id, claim) as (session, current):
@@ -2573,6 +2594,12 @@ class OutboxSender:
         row.claim_owner = row.claim_id = row.claimed_at = None
         await session.flush()
         await self.outbox.inbox.settle_deliveries(link_id=row.link_id, session=session)
+
+    async def _source_state(self, binding, row):
+        from app.telegram_bots.source_state import source_state
+
+        async with reader_session(self.outbox.sessions) as session:
+            return await source_state(session, binding, row)
 
     async def _run(self, link_id: str, row_id: str, generation: int, claim: str) -> None:
         while True:
@@ -2673,6 +2700,8 @@ class OutboxSender:
                 source_dispatch = _item(saved) if {"summary_stop_basis", "settings_prompt_basis", "summary_view_basis", "summary_basis", "work_digest_basis", "work_digest_view_basis"}.intersection(saved.payload) else None
             if self._stopping:
                 return
+            suspected = self._looks.pop(row_id, None)
+            before = await self._source_state(binding, row) if suspected else None
             try:
                 receipt = await self.deliver_part(link_id=link_id, outbox_id=row_id, part_id=part["part_id"], claim_owner=self.run_id, claim_id=claim)
                 if isinstance(receipt, PartReceipt):
@@ -2697,24 +2726,35 @@ class OutboxSender:
                 logger.warning("telegram_bots delivery_source_unread link=%s delivery=%s attempts=%s", link_id, row_id, row.attempts + 1)
                 await self._failure(link_id, row_id, generation, claim, error)
                 return
-            except ProductSourceRetired as error:
+            except _source_errors() as error:
+                now = self.outbox.clock()
+                since, looks = suspected or (now, 0)
+                if suspected is None or before == await self._source_state(binding, row):
+                    looks += 1
+                over = now - since >= HELD_FOR
                 async with self.outbox._writer(link_id) as (writer, _binding):
                     obsolete = await writer.get(TelegramOutboxRow, row_id, with_for_update=True)
                     if self.outbox._fenced(obsolete, generation=generation, owner=self.run_id, claim=claim):
-                        if obsolete.payload.get("work_outcome_basis", {}).get("version") == 4:
+                        if not isinstance(error, SourceEnded) and looks < SOURCE_LOOKS and not over:
+                            self._looks[row_id] = since, looks
+                            self._pending(obsolete)
+                            # The longer it moves, the less often it is read.
+                            obsolete.not_before = max(_aware(obsolete.not_before), now + min(timedelta(seconds=30), max(timedelta(seconds=1), now - since)))
+                        elif obsolete.payload.get("work_outcome_basis", {}).get("version") == 4:
                             # This reply is an explicit refresh of an ACKed phase.
                             # Its original input is already done; retain its own
                             # repair evidence instead of losing that intent.
                             self._pending(obsolete)
                             obsolete.state, obsolete.failed_reason, obsolete.closed_at = "failed", "work-outcome-refresh-required", self.outbox.clock()
                         else:
-                            await self._skip(writer, obsolete, error.reason)
+                            if over:
+                                logger.warning("telegram_bots delivery_source_kept_moving link=%s delivery=%s held_seconds=%d", link_id, row_id, (now - since).total_seconds())
+                            reason = getattr(error, "reason", None)
+                            await self._skip(writer, obsolete, reason if reason in _SKIP_REASONS else "no-access")
                 return
             except DeliveryClaimRetired:
                 return
             except Exception as error:
-                if await self._end_unread(link_id, row_id, generation, claim, error):
-                    return
                 if isinstance(error, SourceUnavailable):
                     await self._unavailable(link_id, row_id, generation, claim, part["part_id"], error)
                     return
@@ -3209,21 +3249,6 @@ class OutboxSender:
                     await self._end_retry(session, control, row, now)
             if binding is not None and binding.state == "connected" and (binding.owner_user_id, binding.binding_generation, binding.chat_id) == (row.owner_user_id, generation, row.chat_id):
                 session.add(self._notice_row(row, "delivery.gone", kind="delivery_gone_notice", dedupe_key=f"delivery-gone:{row_id}", now=now, repair=False))
-
-    async def _end_unread(self, link_id: str, row_id: str, generation: int, claim: str, error: Exception) -> bool:
-        """End a message whose source was refused because its reader may not read the task any more. A synth that is only paused refuses, too: that is tried again."""
-        from app.telegram_bots.notification_disposition import unread
-        from deerflow.agent_instances import timed_tasks
-        from deerflow.agent_instances.contract import AgentDenied
-
-        if not timed_tasks.SYNTH_TASKS_READY or not isinstance(error, AgentDenied):
-            return False
-        async with self.outbox._writer(link_id) as (writer, _binding):
-            row = await writer.get(TelegramOutboxRow, row_id, with_for_update=True)
-            if not self.outbox._fenced(row, generation=generation, owner=self.run_id, claim=claim) or not await unread(writer, row):
-                return False
-            await self._skip(writer, row, "no-access")
-            return True
 
     async def _failure(self, link_id: str, row_id: str, generation: int, claim: str, error: Exception) -> None:
         async with self.outbox._writer(link_id) as (session, binding):

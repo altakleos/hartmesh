@@ -14,7 +14,7 @@ every task of it in hand.
 
 from sqlalchemy import and_, case, func, inspect, or_, select
 
-from app.telegram_bots.producer import ProductSourceRetired
+from app.telegram_bots.producer import SourceEnded
 from deerflow.agent_instances import agent_access, task_access, timed_tasks
 from deerflow.agent_instances.contract import AgentDenied
 from deerflow.persistence.agent_instances.human_input import HumanInputRequestRow
@@ -25,7 +25,7 @@ from deerflow.persistence.user.directory import reads_as_address
 from deerflow.persistence.user.model import UserRow
 
 
-class TaskUnread(AgentDenied, ProductSourceRetired):
+class TaskUnread(AgentDenied, SourceEnded):
     """The reader may not read the task, at least not any more: a refusal to whoever asks, and the end of a message, which nothing tries again."""
 
     def __init__(self):

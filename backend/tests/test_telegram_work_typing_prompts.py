@@ -2,6 +2,7 @@
 
 import pytest
 from _telegram_repository_test_support import db as db
+from _telegram_work_test_support import look_again
 from sqlalchemy import select
 from test_telegram_work_actions import management_request
 from test_telegram_work_interaction_delivery import guard_for, open_view, selected
@@ -108,6 +109,7 @@ async def test_closed_prompt_retires_before_sdk_after_restart(work_delivery, mon
     e.clock.advance(10)
     await e.sender.tick()
     await e.sender.drain()
+    await look_again(e)
     async with e.db.sessions() as reader:
         row = await reader.get(TelegramOutboxRow, identity)
         assert row.state == "skipped", (row.state, e.dispatch_errors)
@@ -159,6 +161,7 @@ async def test_replacing_pending_work_prompt_cannot_revive_it(work_delivery):
     e.clock.advance(10)
     await e.sender.tick()
     await e.sender.drain()
+    await look_again(e)
     async with e.db.sessions() as reader:
         assert (await reader.get(TelegramOutboxRow, identity)).state == "skipped"
     current = await prompts.current(e.link, e.link.chat_id, None, guard=guard)
@@ -280,6 +283,7 @@ async def test_final_sdk_snapshot_refuses_changed_prompt_ownership(work_delivery
     e.clock.advance(10)
     await e.sender.tick()
     await e.sender.drain()
+    await look_again(e)
     assert changed
     async with e.db.sessions() as reader:
         assert (await reader.get(TelegramOutboxRow, identity)).state == "skipped"

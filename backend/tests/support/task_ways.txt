@@ -245,7 +245,7 @@ app/telegram_bots/instance_file_exports.py: _FileExport._admit prepare_file_expo
 app/telegram_bots/links.py: BotLinkRepository.removed_for_owner
 app/telegram_bots/network.py: check_network_manager
 app/telegram_bots/notification_authority.py: authorize_notification
-app/telegram_bots/notification_disposition.py: retire_anothers_task retire_obsolete_question retire_obsolete_status unread
+app/telegram_bots/notification_disposition.py: retire_anothers_task retire_obsolete_question retire_obsolete_status
 app/telegram_bots/pages.py: page_address
 app/telegram_bots/policy.py: InstancePolicy.counts
 app/telegram_bots/presentation.py: owner_values

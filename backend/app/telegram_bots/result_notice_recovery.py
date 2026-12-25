@@ -12,8 +12,6 @@ from app.telegram_bots.callbacks import CallbackRefused, _validate_rows
 from app.telegram_bots.links import prepare_publication_guard
 from app.telegram_bots.producer import DeliveryClaimRetired, PermanentDeliveryError, ProductSourceRetired, _item, _safe_json, keyboard_cleanup_row
 from app.telegram_bots.result_notice_sources import ResultNoticeProjection
-from app.telegram_bots.work_actions import same_body
-from app.telegram_bots.work_renewal import renewal
 from app.telegram_bots.work_request_source import require_show
 from app.telegram_bots.work_result_history import archive_media, qualified_history, read_media_history
 from app.telegram_bots.work_result_ledger import carry_media, initial_ledger
@@ -38,12 +36,7 @@ class ResultNoticeRecovery:
             if settings is None:
                 raise ProductSourceRetired()
             admission = await prepare_attention(self.reader, captured.link)
-
-            async def moved():
-                current = await self.reader.read(captured.link, captured.item)
-                return current.event_signature == source.event_signature and current.identity == source.identity and not same_body(asdict(current), asdict(source))
-
-            async with renewal(moved), self.outbox._writer(captured.link.id) as (writer, binding):
+            async with self.outbox._writer(captured.link.id) as (writer, binding):
                 row = await writer.get(TelegramOutboxRow, captured.item.id, with_for_update=True, populate_existing=True)
                 current = self.outbox._sending(binding, row, link_id=captured.link.id, part_id=captured.part["part_id"], claim_owner=captured.claim_owner, claim_id=captured.claim_id, token_revision=captured.token_revision)
                 if current != captured:
@@ -127,6 +120,7 @@ class ResultNoticeRecovery:
 
         saved = row.payload.get("result_notice_basis", {}).get("navigation_origin")
         if saved is not None or navigation_origin is not None:
+            from app.telegram_bots.work_actions import same_body
             from app.telegram_bots.work_navigation_origin import validate_origin
 
             validate_origin(navigation_origin)

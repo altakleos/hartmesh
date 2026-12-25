@@ -293,3 +293,50 @@ async def test_summary_preview_refresh_preserves_full_source_and_original_gestur
     async with e.db.sessions() as reader:
         assert (await reader.get(TelegramOutboxRow, identity)).state == "sent"
     assert len(e.dispatch_errors) == 1 and isinstance(e.dispatch_errors[0], DeliveryClaimRetired)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("change", ["synth", "summary", "answered"])
+async def test_a_summary_preview_whose_summary_moves_during_its_renewal_is_read_again(work_delivery, monkeypatch, change):
+    """Any entry of the summary may move meanwhile. The question the person tapped is lost only when it no longer waits."""
+    from uuid import uuid4
+
+    from app.telegram_bots import work_navigation_recovery as module
+    from deerflow.agent_instances.work_contract import DelegateWork
+    from deerflow.persistence.agent_instances.human_input import HumanInputRequestRow
+    from deerflow.persistence.agent_instances.model import AgentInstanceRow
+    from deerflow.persistence.telegram_bots.model import TelegramPersonSettingsRow
+
+    e = work_delivery
+    items, clock, _anchor, _callback, identity, _options = await pending(e, False)
+    e.channel._services.work_request_sources.recovery = module.WorkNavigationRecovery(e.plans, navigation=items.navigation)
+    async with e.db.sessions.begin() as writer:
+        (await writer.get(TelegramPersonSettingsRow, e.link.owner_user_id)).locale = "zh-CN"
+    original, moved = module.prepare_attention, []
+
+    async def moves(*args, **kwargs):
+        if not moved:
+            moved.append(True)
+            if change == "summary":
+                await e.human.work.delegate(actor=e.actor, instance_id=e.link.agent_ref, request=DelegateWork(operation_id=uuid4().hex, objective="Another assignment", success_criteria="Done"))
+            else:
+                async with e.db.sessions.begin() as writer:
+                    if change == "synth":
+                        (await writer.get(AgentInstanceRow, e.link.agent_ref)).name = "Renamed meanwhile"
+                    else:
+                        request = await writer.get(HumanInputRequestRow, e.request["id"])
+                        request.state, request.closed_reason = "closed", "withdrawn"
+        return await original(*args, **kwargs)
+
+    monkeypatch.setattr(module, "prepare_attention", moves)
+    message(e.channel.bot.request, identity=7901)
+    before = len([call for call in e.channel.bot.request.calls if call.endpoint == "sendMessage"])
+    for _ in range(4):
+        clock.advance(6)
+        await e.sender.tick()
+        await e.sender.drain()
+    assert moved
+    sent = len([call for call in e.channel.bot.request.calls if call.endpoint == "sendMessage"]) - before
+    async with e.db.sessions() as reader:
+        row = await reader.get(TelegramOutboxRow, identity)
+        assert (row.state, sent) == (("skipped", 0) if change == "answered" else ("sent", 1)), e.dispatch_errors

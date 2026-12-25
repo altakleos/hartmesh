@@ -6,21 +6,10 @@ from app.telegram_bots.attention_authority import _SCOPE
 from app.telegram_bots.producer import _item
 from app.telegram_bots.task_relations import TaskUnread, has_in_hand, relation_to
 from app.telegram_bots.work_status_text import STATUS_KEYS
-from deerflow.agent_instances import agent_access, task_access, timed_tasks
+from deerflow.agent_instances import agent_access, timed_tasks
 from deerflow.persistence.agent_instances.human_input import HumanInputRequestRow
-from deerflow.persistence.agent_instances.model import AgentInstanceRow
 from deerflow.persistence.agent_instances.work import AgentWorkRow
 from deerflow.persistence.telegram_bots.model import TelegramOutboxRow
-
-
-async def unread(writer, row) -> bool:
-    """Whether a message is about a task that its reader may not read, or gathers one about such a task."""
-    works = {row.work_id}
-    if row.class_ == "digest":
-        works = set(await writer.scalars(select(TelegramOutboxRow.work_id).where(TelegramOutboxRow.link_id == row.link_id, TelegramOutboxRow.payload["digest_id"].as_string() == row.id)))
-    works.discard(None)
-    readable = select(AgentWorkRow.id).join(AgentInstanceRow, AgentInstanceRow.id == AgentWorkRow.instance_id).where(AgentWorkRow.id.in_(works), task_access.reads(row.owner_user_id))
-    return bool(works - set(await writer.scalars(readable)))
 
 
 async def retire_anothers_task(outbox, link, item, *, available):
@@ -114,4 +103,24 @@ async def retire_obsolete_status(outbox, link, item, *, available):
         if not available():
             return False
         row.state, row.skip_reason, row.closed_at = "skipped", "superseded", outbox.clock()
+        return True
+
+
+async def retire_held(outbox, link, item, *, available):
+    """End a delivery that could not be prepared for as long as it may wait; a batch frees its members."""
+    from app.telegram_bots.digests import abandon_members
+
+    if not available() or item.state != "pending" or item.parts:
+        return False
+    async with outbox._writer(link.id) as (writer, binding):
+        if not available() or binding is None or any(getattr(binding, key) != getattr(link, key) for key in _SCOPE):
+            return False
+        row = await writer.get(TelegramOutboxRow, item.id, with_for_update=True, populate_existing=True)
+        if row is None or _item(row) != item or any(getattr(row, key) is not None for key in ("claim_owner", "claim_id", "claimed_at")):
+            return False
+        if row.class_ == "digest":
+            await abandon_members(writer, row, now=outbox.clock())
+        row.state, row.skip_reason, row.closed_at = "skipped", "source-gone", outbox.clock()
+        await writer.flush()
+        await outbox.inbox.settle_deliveries(link_id=row.link_id, session=writer)
         return True
