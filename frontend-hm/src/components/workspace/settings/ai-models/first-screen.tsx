@@ -314,18 +314,14 @@ export function FirstScreen(
             name
           )
         }
-        mark={
-          <>
-            {row.default && <Badge variant="outline">{copy.badge}</Badge>}
-            {/* On the name's line, next to the switch: the companies below
-                keep the whole width. */}
-            {cost && (
-              <span className="text-muted-foreground ms-auto text-xs whitespace-nowrap tabular-nums">
-                <span aria-hidden="true">{cost.shown}</span>
-                <span className="sr-only">{cost.spoken}</span>
-              </span>
-            )}
-          </>
+        mark={row.default && <Badge variant="outline">{copy.badge}</Badge>}
+        aside={
+          cost && (
+            <span className="text-muted-foreground text-xs whitespace-nowrap tabular-nums">
+              <span aria-hidden="true">{cost.shown}</span>
+              <span className="sr-only">{cost.spoken}</span>
+            </span>
+          )
         }
         state={stateOf(row)}
         control={

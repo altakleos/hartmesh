@@ -117,6 +117,35 @@ for (const large of [false, true])
     expect(gateway.sent[0]!.body.companies).toEqual([LONG_COMPANY.id]);
   });
 
+test("the cost makes no row higher and never has a line of its own @phone", async ({
+  page,
+}) => {
+  const { gateway, settings } = await open(page);
+  const height = async () =>
+    (await settings
+      .getByRole("listitem")
+      .filter({ has: page.getByRole("switch", { name: "Slim" }) })
+      .boundingBox())!.height;
+  // Next to the first line of a name that has several.
+  const figure = (await settings
+    .getByText("7×", { exact: true })
+    .boundingBox())!;
+  const name = (await settings
+    .getByRole("button", { name: `About ${LONG}` })
+    .boundingBox())!;
+  expect(figure.x).toBeGreaterThanOrEqual(name.x + name.width);
+  expect(Math.abs(figure.y - name.y)).toBeLessThan(figure.height);
+  await expect(settings.getByText("1×", { exact: true })).toBeVisible();
+  const shown = await height();
+  for (const model of gateway.where!.models) model.cost = null;
+  await page.reload();
+  await expect(
+    settings.getByRole("button", { name: "About Slim" }),
+  ).toBeVisible();
+  await expect(settings.getByText("1×", { exact: true })).toHaveCount(0);
+  expect(shown).toBe(await height());
+});
+
 test("a name that is a button takes no more height than one that isn't @phone", async ({
   page,
 }) => {
