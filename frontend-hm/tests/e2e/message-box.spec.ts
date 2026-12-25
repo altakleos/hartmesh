@@ -6,6 +6,7 @@ import { SYNTH_ID, synthDetail } from "../fixtures/synth";
 
 import { MOCK_THREAD_ID, mockLangGraphAPI } from "./utils/mock-api";
 import { expectPressableTarget } from "./utils/pressable-target";
+import { expectSkillListBelowHeader } from "./utils/skill-list";
 
 const route = `/workspace/chats/${MOCK_THREAD_ID}`;
 const composer = (page: Page) =>
@@ -432,6 +433,18 @@ for (const [chat, path] of [
     await skills.getByRole("option", { name: /compact/ }).click();
     await expect(composer(page)).toHaveValue(/^\/compact/);
     await expect(composer(page)).toBeFocused();
+  });
+
+for (const [chat, path] of [
+  ["an open chat", route],
+  ["a new chat", "/workspace/chats/new"],
+] as const)
+  test(`@phone in a low window the header hides nothing of the skills in ${chat}`, async ({
+    page,
+  }) => {
+    seed(page);
+    await page.goto(path);
+    await expectSkillListBelowHeader(page);
   });
 
 /** Opens a new chat whose scripts and answers wait until they are let go. */

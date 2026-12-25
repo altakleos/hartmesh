@@ -2184,6 +2184,48 @@ export function InputBox({
     skillSuggestions,
     slashSkillQuery,
   ]);
+  // The list is no higher than the room between the page's header and the box.
+  // Where not even one entry has room, that entry lies over the box's upper edge.
+  const [listRoom, setListRoom] = useState({ height: 0, over: 0 });
+  useLayoutEffect(() => {
+    const list = suggestionList.current;
+    const box = list?.closest("form");
+    if (!showSkillSuggestions || !list || !box) return;
+    const measure = () => {
+      const header = document.querySelector(
+        '[data-testid="conversation-header"]',
+      );
+      const top = header?.getBoundingClientRect().bottom ?? 0;
+      // The same gap is left above the list as below it.
+      const gap = parseFloat(
+        getComputedStyle(list.parentElement!).marginBottom,
+      );
+      const room = box.getBoundingClientRect().top - top - 2 * gap;
+      const edges = list.offsetHeight - list.clientHeight;
+      const { paddingTop, paddingBottom } = getComputedStyle(list);
+      const entry =
+        (list.firstElementChild?.clientHeight ?? 0) +
+        parseFloat(paddingTop) +
+        parseFloat(paddingBottom) +
+        edges;
+      const height = Math.max(room, entry);
+      const over = height - room;
+      setListRoom((last) =>
+        last.height === height && last.over === over ? last : { height, over },
+      );
+    };
+    measure();
+    // The box also moves when what is around it grows or is scrolled.
+    const observer = new ResizeObserver(measure);
+    for (let part: Element | null = box; part; part = part.parentElement)
+      observer.observe(part);
+    window.addEventListener("scroll", measure, true);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("scroll", measure, true);
+    };
+  }, [showSkillSuggestions]);
+  useLayoutEffect(rememberBelowView, [listRoom, rememberBelowView]);
   const isComposerDisabled = disabled === true;
   const isMockThread = isMock === true;
   const composerLocked =
@@ -3567,10 +3609,14 @@ export function InputBox({
       >
         {/* Above the box itself: in a new chat the part around it fills the page. */}
         {showSkillSuggestions && (
-          <div className="absolute right-0 bottom-full left-0 z-40 mb-2 px-1">
+          <div
+            className="absolute right-0 bottom-full left-0 z-40 mb-2 px-1"
+            style={{ transform: `translateY(${listRoom.over}px)` }}
+          >
             <div
               aria-label="Skill suggestions"
-              className="bg-popover/95 text-popover-foreground border-border max-h-[min(18rem,40dvh)] overflow-y-auto rounded-xl border p-1 shadow-lg backdrop-blur-sm [overflow-anchor:none]"
+              className="bg-popover/95 text-popover-foreground border-border overflow-y-auto rounded-xl border p-1 shadow-lg backdrop-blur-sm [overflow-anchor:none]"
+              style={{ maxHeight: `min(18rem,40dvh,${listRoom.height}px)` }}
               onScroll={rememberBelowView}
               ref={suggestionList}
               role="listbox"

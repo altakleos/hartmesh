@@ -14,6 +14,7 @@ import { choiceWords } from "../fixtures/service-choice";
 
 import { atEverySize, settled, sideways } from "./utils/low-rows";
 import { expectPressableTarget } from "./utils/pressable-target";
+import { expectSkillListBelowHeader } from "./utils/skill-list";
 import { expectUncoveredFocus } from "./utils/uncovered-focus";
 
 /** The services a synth's job needs, on the card of its first conversation. */
@@ -368,6 +369,16 @@ test("with a long message in the box, all of the card can be seen and pressed @p
     }).toPass({ timeout: 10_000 });
     await expectPressableTarget(send, 44);
   }
+});
+
+test("above the card, too, the header hides nothing of the skills to choose from @phone", async ({
+  page,
+  baseURL,
+}) => {
+  const { open } = await arrange(page, baseURL!, shop());
+  await open();
+  await expect(card(page)).toBeVisible();
+  await expectSkillListBelowHeader(page);
 });
 
 test("a phone that is turned keeps the text and the file of the message @phone", async ({
