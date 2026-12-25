@@ -1910,6 +1910,55 @@ for (const outage of [true, false])
     expect(expired).toBe(1);
     expect(renewed).toBe(true);
   });
+for (const act of ["start", "edit"] as const)
+  test(`an assignment that changes after a lost ${act} says how it is, and keeps the focus @phone`, async ({
+    page,
+  }) => {
+    const { records } = await prepareAssignments(page);
+    const first = records[0]!;
+    await page.route(
+      act === "start" ? "**/work/*/activate" : "**/work/*/commands",
+      (r) => r.abort(),
+    );
+    await page.goto(assignmentList + "&work=" + first.id);
+    const field = page.getByLabel("What should be done?");
+    if (act === "start") await enter(page, actButton(page, "Work on this"));
+    else {
+      await enter(page, actButton(page, "Edit…"));
+      await field.fill("Compare it with the lease");
+      await enter(page, actButton(page, "Save changes"));
+    }
+    const retry = actButton(
+      page,
+      act === "start" ? "Retry same request" : "Try again",
+    );
+    await expect(retry).toBeEnabled();
+    await retry.focus();
+    Object.assign(
+      first,
+      act === "start"
+        ? { attempt: { ...workRecord().attempt!, status: "running" } }
+        : { status: "cancelled" },
+    );
+    await expect(retry).toHaveCount(0);
+    if (act === "start") {
+      await expect(actButton(page, "Stop")).toBeFocused();
+      return;
+    }
+    await expect(
+      page.getByText(/^This assignment was withdrawn, so changes can/),
+    ).toBeFocused();
+    await expect(actButton(page, "Save changes")).toHaveCount(0);
+    await expect(field).toHaveValue("Compare it with the lease");
+    // It can still be marked and copied.
+    await field.focus();
+    await page.keyboard.press("ControlOrMeta+a");
+    expect(
+      await field.evaluate((node: HTMLTextAreaElement) =>
+        node.value.slice(node.selectionStart, node.selectionEnd),
+      ),
+    ).toBe("Compare it with the lease");
+  });
 test("assignment recovery never offers a withdrawal retry on a new draft @phone", async ({
   page,
 }) => {
