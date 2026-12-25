@@ -69,7 +69,7 @@ def _turned_off(person):
     return select(account.id).join(fact, or_(here, at_provider)).where(account.id == person).correlate_except(account, fact).exists()
 
 
-def _left(person):
+def has_left(person):
     """Without an account of their own only somebody where nobody signs in is still there; a synth is nobody."""
     return or_(person.startswith("agent:"), _deleted(person), _turned_off(person))
 
@@ -83,7 +83,7 @@ def reads(user_id):
 def _in_hand(user_id):
     """``Standing.holder_id`` of one who has access to the synth, in SQL."""
     owner = AgentInstanceRow.owner_id == user_id
-    return or_(and_(~_the_owners(), _given_by == user_id), and_(owner, or_(_the_owners(), _left(_given_by))))
+    return or_(and_(~_the_owners(), _given_by == user_id), and_(owner, or_(_the_owners(), has_left(_given_by))))
 
 
 def who_else(user_id, column=UserRow.id):
@@ -92,7 +92,7 @@ def who_else(user_id, column=UserRow.id):
     None for one this person has in hand. For a query on ``AgentWorkRow`` and ``AgentInstanceRow``.
     """
     account, grant = aliased(UserRow), AgentInstanceGrantRow
-    holder = case((or_(_the_owners(), _left(_given_by)), AgentInstanceRow.owner_id), else_=_given_by)
+    holder = case((or_(_the_owners(), has_left(_given_by)), AgentInstanceRow.owner_id), else_=_given_by)
     granted = select(grant.user_id).where(grant.instance_id == AgentInstanceRow.id).correlate(AgentInstanceRow)
     found = select(getattr(account, column.key)).where(account.id == holder, or_(account.id == AgentInstanceRow.owner_id, account.id.in_(granted))).correlate_except(account)
     return case((_in_hand(user_id), None), else_=func.coalesce(found.scalar_subquery(), ""))
@@ -189,7 +189,7 @@ async def standing(session, work_id) -> Standing | None:
             AgentWorkRow.open_to_everyone,
             _of_task("open_to_everyone").scalar_subquery(),
             _of_task("task_id").scalar_subquery(),
-            case((_deleted(_given_by), ACCOUNT_DELETED), (_left(_given_by), ACCOUNT_OFF), else_=None),
+            case((_deleted(_given_by), ACCOUNT_DELETED), (has_left(_given_by), ACCOUNT_OFF), else_=None),
             AgentInstanceRow.id,
         )
         .join(AgentInstanceRow, AgentInstanceRow.id == AgentWorkRow.instance_id)

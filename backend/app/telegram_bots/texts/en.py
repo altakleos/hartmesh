@@ -691,6 +691,7 @@ TEXTS.update(
     {
         "ask.info": 'Question for "{objective}"\n{name} asks: {question}\nWhy: {reason}\nWanted: {expected_response}',
         "ask.decision": 'Decision needed for "{objective}"\n{name} asks: {question}\nWhy: {reason}\nWanted: {expected_response}',
+        "ask.works_for": "{name}, working for {person}",
         "ask.comment_line": 'Comment from {person}: "{text}"',
         "review.ready": 'Ready for review: "{objective}"\n{name} reports: {statement}',
         "concealed.question": "A question is waiting.",

@@ -215,6 +215,9 @@ def text_key_for(kind, exc):
             return "decide.wait" if kind in {"decide", "accept"} else "tap.failed"
         if reason == "already-answered":
             return "stale.changed_resend"
+        if reason == "not-giver" and kind in {"respond", "decide"}:
+            # Whoever reads the task answers its question and decides. This was a note, "I can't answer" or what is no longer asked.
+            return "denied.other"
         if reason in {"not-owner", "ownerless", "not-giver"}:
             return WORK_DENIALS.get(kind, "denied.other")
     if isinstance(exc, AgentDenied):

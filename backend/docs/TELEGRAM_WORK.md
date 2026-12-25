@@ -213,6 +213,15 @@ uses canonical receipts or Work blocker/outcome basis, not wall-clock ordering.
 Question edits retain their specific request/assignment revision. Delivery still has
 to prove a current exact acknowledged anchor before editing anything.
 
+While `SYNTH_TASKS_READY` is on, `work_question_readers.py` asks a question that
+still waits of whoever may answer it since: the task was opened, its giver's account
+was turned off, somebody has the synth or their account again. None of these records
+anything for Telegram. After each reading of events one query compares the waiting
+questions with what each connected chat was told, and the question's own event goes
+through the same projection. A question from before the chat was connected, or older
+than sent messages are kept, is left out. Others who read an open task are told for
+whom the synth works, and get no "I can't answer".
+
 Review creation shares the Work settlement event in the current domain service.
 That event can create both the owner's review and a requester result;
 class-specific event dedupe preserves both. Progress and edits retain their

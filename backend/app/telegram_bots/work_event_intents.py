@@ -67,8 +67,15 @@ class WorkEventIntents:
             raise ValueError("work-event-shared-storage-required")
 
     async def project(self, writer, link, event):
-        if event.action in _IGNORED:
-            return
+        if event.action not in _IGNORED and (context := await self._context(writer, link, event)) is not None:
+            await context.write()
+
+    async def ask(self, writer, link, event):
+        """Only the question of this event, for somebody who may answer it since. Whether it is told."""
+        context = await self._context(writer, link, event)
+        return context is not None and bool(await context.question())
+
+    async def _context(self, writer, link, event):
         parent = await writer.get(AgentInstanceRow, event.instance_id)
         if parent is None or link.agent_ref != event.instance_id:
             raise ValueError("work-event-instance-scope")
@@ -84,8 +91,7 @@ class WorkEventIntents:
             raise ValueError("work-event-settings-missing")
         attempt = await event_attempt(writer, event)
         request, receipt = await event_request(writer, event)
-        context = _Projection(self, writer, link, event, parent, held, settings, attempt, request, receipt)
-        await context.write()
+        return _Projection(self, writer, link, event, parent, held, settings, attempt, request, receipt)
 
 
 class _Projection:
@@ -165,6 +171,7 @@ class _Projection:
             )
         )
         await self.writer.flush()
+        return True
 
     async def decision_edit(self):
         """Follow the confirmed card back through choices, typed inputs and notes."""
@@ -237,7 +244,7 @@ class _Projection:
             return
         if waits_for_reader(self.held, req.purpose) and (req.purpose != "review" or self.event.action == "attempt_settled"):
             key = {"information": "ask.info", "decision": "ask.decision", "review": "review.ready"}[req.purpose]
-            await self.save(key, "question", recipient=self.person, hold=req.purpose == "decision")
+            return await self.save(key, "question", recipient=self.person, hold=req.purpose == "decision")
 
     async def write(self):
         action = self.event.action

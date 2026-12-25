@@ -651,6 +651,7 @@ TEXTS.update(
     {
         "ask.info": "关于“{objective}”的问题\n{name}问：{question}\n原因：{reason}\n需要：{expected_response}",
         "ask.decision": "“{objective}”需要决定\n{name}问：{question}\n原因：{reason}\n需要：{expected_response}",
+        "ask.works_for": "{name}，正在为 {person} 工作",
         "ask.comment_line": "来自{person}的评论：“{text}”",
         "review.ready": "等待审核：“{objective}”\n{name}报告：{statement}",
         "concealed.question": "有一个问题等待回答。",

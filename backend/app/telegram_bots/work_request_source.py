@@ -46,6 +46,7 @@ def content(source):
         "instance_name",
     )
     work_fields = ("id", "instance_id", "objective", "assignment_revision", "outcome", "outcome_id", "blocker", "status")
+    request_fields += ("works_for",) if "works_for" in source.request else ()
     return ({key: source.request.get(key) for key in request_fields}, {key: source.work.get(key) for key in work_fields}, source.responses, source.people)
 
 

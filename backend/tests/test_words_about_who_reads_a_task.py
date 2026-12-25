@@ -48,7 +48,7 @@ def test_telegram_says_of_no_task_that_everybody_reads_it(language):
 
 
 def test_what_only_the_giver_does_is_refused_for_that_and_not_as_a_failure():
-    kinds = {"accept": "denied.accept", "decide": "denied.decide", "respond": "denied.respond", "changes_requested": "denied.changes", "activate": "denied.other"}
+    kinds = {"accept": "denied.accept", "decide": "denied.other", "respond": "denied.other", "changes_requested": "denied.changes", "activate": "denied.other"}
     assert {kind: errors.text_key_for(kind, NotGiver()) for kind in kinds} == kinds
     assert errors.text_key_for("respond", AlreadyAnswered("casey")) == "stale.changed_resend"
     refused = {"state": "refused", "reason": NotGiver().reason, "cancel_requested_at": None}

@@ -12,7 +12,7 @@ Until scheduled tasks are ready no query changes, and the synth's owner has
 every task of it in hand.
 """
 
-from sqlalchemy import case, func, inspect, select
+from sqlalchemy import and_, case, func, inspect, or_, select
 
 from app.telegram_bots.producer import ProductSourceRetired
 from deerflow.agent_instances import agent_access, task_access, timed_tasks
@@ -133,6 +133,12 @@ def has_in_hand(held) -> bool:
 def waits_for_reader(held, purpose) -> bool:
     """Whether a question of the task waits for this reader: whoever has it in hand, and everybody else who reads it unless it is a review."""
     return has_in_hand(held) or purpose != "review" and _to_the_task(held) == task_access.READS
+
+
+def waits_in_query(person, purpose):
+    """``waits_for_reader`` in SQL, for a query on ``AgentWorkRow`` and ``AgentInstanceRow`` once scheduled tasks are ready."""
+    held = task_access.relation(person)
+    return or_(held == task_access.IN_HAND, and_(held == task_access.READS, purpose != "review"))
 
 
 def is_told(held, person, before) -> bool:

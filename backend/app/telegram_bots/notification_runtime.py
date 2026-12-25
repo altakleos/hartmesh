@@ -8,6 +8,7 @@ from sqlalchemy import select
 
 from app.telegram_bots.links import BotLink
 from app.telegram_bots.producer import ProductSourceRetired, _item
+from app.telegram_bots.work_question_readers import QuestionReaders
 from deerflow.persistence.telegram_bots.model import TelegramBotLinkRow, TelegramOutboxRow
 from deerflow.utils.file_io import await_drained
 
@@ -167,6 +168,7 @@ class NotificationRuntime:
         self.observer = WorkOutcomeRecovery(self.outcomes)
         intents = WorkEventIntents(links=host.links, human=HumanInput(work))
         self.events = WorkEventReader(links=host.links, project=intents.project)
+        self.question_readers = QuestionReaders(links=host.links, ask=intents.ask, clock=host.outbox.clock)
         self.materializers = {}
         for owner in (WorkEventDelivery(self.requests), WorkReviewEventDelivery(self.reviews)):
             self.materializers.update({key: owner for key in owner.keys})
@@ -379,11 +381,15 @@ class NotificationRuntime:
             finally:
                 self._operations.discard(task)
 
+    async def _read_events(self):
+        completed = await self.events.tick()
+        return completed + await self.question_readers.tick()
+
     async def tick_events(self):
         # Event metadata still advances under ordinary send refusals, as before.
         if self._stopping or self.events is None:
             return 0
-        task = asyncio.create_task(self.events.tick())
+        task = asyncio.create_task(self._read_events())
         self._operations.add(task)
         try:
             completed = await await_drained(task)
