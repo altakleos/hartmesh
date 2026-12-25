@@ -140,10 +140,10 @@ async function arrange(
   await page.route("https://sign-in.example.test/**", (route) =>
     route.fulfill({ contentType: "text/html", body: "<h1>Allow it?</h1>" }),
   );
-  let told = false;
+  const told = { once: false, again: () => (told.once = false) };
   await page.route(/\/api\/connections(?:\?.*)?$/, (route) => {
-    const once = route.request().url().includes("returned=1") && !told;
-    if (once) told = true;
+    const once = route.request().url().includes("returned=1") && !told.once;
+    if (once) told.once = true;
     return route.fulfill({
       json: {
         services: [],
@@ -158,7 +158,7 @@ async function arrange(
     });
   });
   const open = (more = "") => page.goto(PATH + more);
-  return { now, writes, open };
+  return { now, writes, open, told };
 }
 
 const card = (page: Page) =>
@@ -290,7 +290,7 @@ test("what came of the sign-in is told on the card, and not again @phone", async
   page,
   baseURL,
 }) => {
-  const { open } = await arrange(
+  const { open, told } = await arrange(
     page,
     baseURL!,
     shop({ state: "in-use", choice: "without", ...connected }),
@@ -314,6 +314,23 @@ test("what came of the sign-in is told on the card, and not again @phone", async
   await expect(line).toContainText(
     "Sample Shop is connected as toni@example.com. Gardener can use it from your next message on.",
   );
+  // The line stands below the row, and is in view without a hand on a phone.
+  await page.setViewportSize({ width: 360, height: 720 });
+  await page.goto(PATH);
+  told.again();
+  await open("?connection_return=1");
+  await expect(line).toContainText("Sample Shop is connected");
+  await expect(line).toBeInViewport({ ratio: 0.95 });
+  await expectPressableTarget(line, 24);
+  // Laid out anew on a wider screen, the card still tells of it.
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await expect(line).toContainText("Sample Shop is connected");
+  const change = card(page).getByRole("button", {
+    name: "Change what it may do",
+  });
+  await change.focus();
+  await page.setViewportSize({ width: 360, height: 720 });
+  await expect(change).toBeFocused();
   await picture(page, "returned");
   await expect(page).not.toHaveURL(/connection_return/);
   await page.reload();

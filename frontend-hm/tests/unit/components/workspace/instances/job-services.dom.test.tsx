@@ -665,6 +665,32 @@ test("the line on return is taken by the card once, and told elsewhere without o
   await waitFor(() => expect(elsewhere).toHaveBeenCalledTimes(1));
 });
 
+test("the line comes into view, and is told again by a card that takes the place of this one", async () => {
+  const shown = rs
+    .spyOn(Element.prototype, "scrollIntoView")
+    .mockImplementation(() => undefined);
+  const elsewhere = rs.fn();
+  const view = show();
+  await row();
+  expect(shown).not.toHaveBeenCalled();
+  act(() => tellCard(view.client, "kim", SYNTH_ID, line(), elsewhere, 60));
+  await waitFor(() => expect(status()).toBe("Sample Mail was not connected."));
+  expect(shown.mock.contexts.at(-1)).toBe(screen.getByRole("status"));
+  expect(document.activeElement).toBe(document.body);
+  shown.mockRestore();
+  // The page is laid out anew, and builds the card again.
+  const synth = synthView({ sharing: "private" });
+  view.show(<Card key="again" synth={synth} needs={[need]} />);
+  await waitFor(() => expect(status()).toBe("Sample Mail was not connected."));
+  view.show(null);
+  await new Promise((resolve) => setTimeout(resolve, 1200));
+  view.show(<Card key="later" synth={synth} needs={[need]} />);
+  await row();
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  expect(status()).toBe("");
+  expect(elsewhere).not.toHaveBeenCalled();
+});
+
 test("a card without a row for the service leaves the line to others", async () => {
   for (const here of [[], [service({ service_id: "other" })]]) {
     rows = here;
