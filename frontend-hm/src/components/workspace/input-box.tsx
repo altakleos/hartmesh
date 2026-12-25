@@ -759,7 +759,10 @@ export function InputBox({
   const [skillSuggestionIndex, setSkillSuggestionIndex] = useState(0);
   const [selectedSlashSkill, setSelectedSlashSkill] =
     useState<SlashSuggestion | null>(null);
-  const [hydratedDraftKey, setHydratedDraftKey] = useState<string | null>(null);
+  // Null once the box is emptied for its conversation, whose draft is still due.
+  const [hydratedDraftKey, setHydratedDraftKey] = useState<
+    string | null | undefined
+  >();
   const [dismissedSkillSuggestionValue, setDismissedSkillSuggestionValue] =
     useState<string | null>(null);
   const lastFollowupOwner = useRef<string | null>(null);
@@ -1156,7 +1159,7 @@ export function InputBox({
   }, [flushLatestDraft]);
 
   useEffect(() => {
-    if (earlyComposer || skillsLoading || hydratedDraftKey === draftKey) {
+    if (earlyComposer || skillsLoading || hydratedDraftKey !== null) {
       return;
     }
 
@@ -1165,8 +1168,9 @@ export function InputBox({
         ? textareaRef.current?.value
         : undefined;
     // What is in the box by now is newer than any saved draft.
-    if (nativeText) {
-      setTextInput(nativeText);
+    const written = [nativeText, textInput.value].find(Boolean);
+    if (written) {
+      setTextInput(written);
       setHydratedDraftKey(draftKey);
       return;
     }
@@ -1176,7 +1180,7 @@ export function InputBox({
       draftKey,
     );
     if (!savedDraft) {
-      if (!textInput.value && initialValue) {
+      if (initialValue) {
         setTextInput(initialValue);
       }
       setHydratedDraftKey(draftKey);
@@ -1971,6 +1975,14 @@ export function InputBox({
     () => getGoalObjectiveCounter(textInput.value ?? ""),
     [textInput.value],
   );
+  // The list that was opened before the skills were there, until it closes or
+  // another letter is typed. Nothing in it moves when the skills join it.
+  const suggestionList = useRef<HTMLDivElement>(null);
+  const [earlyList, setEarlyList] = useState<{
+    query: string;
+    height: number;
+  } | null>(null);
+  const openedEarly = earlyList !== null && earlyList.query === slashSkillQuery;
   const skillSuggestions = useMemo(() => {
     if (slashSkillQuery === null) {
       return [];
@@ -1979,6 +1991,7 @@ export function InputBox({
       skills,
       slashSkillQuery,
       builtinSlashCommands,
+      openedEarly,
     );
     // Builtin commands own the whole composer line, so they cannot be combined
     // with a skill activation: `/goal` behind a selected skill would submit as
@@ -1989,7 +2002,13 @@ export function InputBox({
     return selectedSlashSkill
       ? matches.filter(({ kind }) => kind === "skill")
       : matches;
-  }, [builtinSlashCommands, selectedSlashSkill, skills, slashSkillQuery]);
+  }, [
+    builtinSlashCommands,
+    openedEarly,
+    selectedSlashSkill,
+    skills,
+    slashSkillQuery,
+  ]);
   // Large text or a low screen: the conversation keeps its room. While a reply is
   // written, the choice above the text needs room too, and Stop and Send stay.
   const textRoom = busyComposer
@@ -2003,6 +2022,14 @@ export function InputBox({
     slashSkillQuery !== null &&
     skillSuggestions.length > 0 &&
     dismissedSkillSuggestionValue !== textInput.value;
+  useLayoutEffect(() => {
+    if (!showSkillSuggestions) setEarlyList(null);
+    else if (skillsLoading && !openedEarly && suggestionList.current)
+      setEarlyList({
+        query: slashSkillQuery,
+        height: suggestionList.current.offsetHeight,
+      });
+  }, [openedEarly, showSkillSuggestions, skillsLoading, slashSkillQuery]);
   const isComposerDisabled = disabled === true;
   const isMockThread = isMock === true;
   const composerLocked =
@@ -2267,9 +2294,10 @@ export function InputBox({
     return () => abortVoiceInput();
   }, [abortVoiceInput, threadId]);
 
+  const reorderedBy = openedEarly ? null : skillSuggestions.length;
   useEffect(() => {
     setSkillSuggestionIndex(0);
-  }, [slashSkillQuery, skillSuggestions.length]);
+  }, [slashSkillQuery, reorderedBy]);
 
   const applySkillSuggestion = useCallback(
     (suggestion: SlashSuggestion) => {
@@ -2307,20 +2335,15 @@ export function InputBox({
         return;
       }
 
-      if (event.key === "ArrowDown") {
+      if (event.key === "ArrowDown" || event.key === "ArrowUp") {
         event.preventDefault();
-        setSkillSuggestionIndex(
-          (index) => (index + 1) % skillSuggestions.length,
-        );
-        return;
-      }
-
-      if (event.key === "ArrowUp") {
-        event.preventDefault();
-        setSkillSuggestionIndex(
-          (index) =>
-            (index - 1 + skillSuggestions.length) % skillSuggestions.length,
-        );
+        const count = skillSuggestions.length;
+        const step = event.key === "ArrowDown" ? 1 : count - 1;
+        const next = (skillSuggestionIndex + step) % count;
+        setSkillSuggestionIndex(next);
+        suggestionList.current?.children[next]?.scrollIntoView({
+          block: "nearest",
+        });
         return;
       }
 
@@ -3250,7 +3273,13 @@ export function InputBox({
             <div
               aria-label="Skill suggestions"
               className="bg-popover/95 text-popover-foreground border-border max-h-[min(18rem,40dvh)] overflow-y-auto rounded-xl border p-1 shadow-lg backdrop-blur-sm"
+              ref={suggestionList}
               role="listbox"
+              style={
+                openedEarly
+                  ? { maxHeight: `min(${earlyList.height}px,40dvh)` }
+                  : undefined
+              }
             >
               {skillSuggestions.map((suggestion, index) => {
                 const selected = index === skillSuggestionIndex;
