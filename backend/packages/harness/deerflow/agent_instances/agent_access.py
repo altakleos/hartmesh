@@ -22,13 +22,19 @@ OWNER, SHARED = "owner", "shared"
 
 
 def meets(held) -> bool:
-    """Whether a relation read by these functions is access."""
-    return held in (OWNER, SHARED)
+    """Whether a relation read by these functions is access. One to a task of the synth, ``in-hand/shared`` say, includes it."""
+    return held in (OWNER, SHARED) or _to_a_task(held)
 
 
 def manages(held) -> bool:
     """Whether a relation read by these functions is the owner's."""
+    if _to_a_task(held):
+        raise TypeError("A relation to a task does not say whose the synth is")
     return held == OWNER
+
+
+def _to_a_task(held) -> bool:
+    return isinstance(held, str) and held.endswith(("/" + OWNER, "/" + SHARED))
 
 
 def may_answer(held, purpose) -> bool:

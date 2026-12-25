@@ -17,6 +17,7 @@ from app.telegram_bots.producer import DeliveryClaimRetired, DeliveryRetry, Outb
 from app.telegram_bots.publication import fixed_source
 from app.telegram_bots.render import render, render_plain
 from app.telegram_bots.settings import _snapshot
+from app.telegram_bots.task_relations import has_in_hand, may_stop
 from app.telegram_bots.work_actions import same_body, thaw
 from app.telegram_bots.work_details import WorkDetailProjection
 from app.telegram_bots.work_result_identity import digest
@@ -71,6 +72,16 @@ def permissions_for(kind, detail):
     if kind in _MANAGEMENT:
         return work_management_permissions(detail.record)
     return assignment_permissions(start=kind == "assign_start")
+
+
+def _allowed(kind, permissions):
+    """Whether this reader may do it, apart from what their account may do at all."""
+    return may_stop(permissions, started=False) if kind == "stop_attempt" else has_in_hand(permissions)
+
+
+def _task_of(kind, target_id, payload):
+    """The assignment that a button changes or stops, if there is one already."""
+    return payload.get("work_id") if kind == "stop_attempt" else target_id if kind in _WORK else None
 
 
 def callback_facts(row):
@@ -229,7 +240,7 @@ class DenialProjection:
         if not agent_access.meets(rows[0][2]):
             raise ProductSourceRetired()
         if self.intent["reason"] == "manage":
-            if agent_access.manages(rows[0][2]):
+            if _allowed(callback.kind, rows[0][2]):
                 raise ProductSourceRetired()
         else:
             if callback.kind in _WORK:
@@ -262,7 +273,7 @@ class DenialProjection:
                     or (native.id, native.work_id, native.requester_id) != (callback.target_id, callback.payload.get("work_id"), shown.get("requester_id"))
                     or native.status not in {"starting", "running"}
                     or self.intent["reason"] == "manage"
-                    and native.requester_id == self.link.owner_user_id
+                    and may_stop(rows[0][2], started=native.requester_id == self.link.owner_user_id)
                 ):
                     raise ProductSourceRetired()
                 if self.person is not None and person != self.person:
@@ -315,10 +326,10 @@ class WorkCallbackDenials:
         async def perform():
             if row.kind not in _WORK | _ASSIGNMENT or type(query_id) is not str or not 1 <= len(query_id) <= 256:
                 return False
-            current = await prepare_attention(self.chat.views.reader, link, require_inspect=False)
+            current = await prepare_attention(self.chat.views.reader, link, require_inspect=False, work_id=_task_of(row.kind, row.target_id, row.payload))
             host = self.chat.host
             held, basis = await current()
-            reason = "manage" if row.kind in _MANAGEMENT | {"stop_attempt"} and not agent_access.manages(basis[0]) else "capability"
+            reason = "manage" if row.kind in _MANAGEMENT | {"stop_attempt"} and not _allowed(row.kind, basis[0]) else "capability"
             if row.kind == "stop_attempt" and not permissions_for(row.kind, None).issubset(held):
                 reason = "capability"
             work_id = row.payload.get("work_id") if row.kind == "stop_attempt" else row.target_id
@@ -410,7 +421,8 @@ class WorkCallbackDenials:
                 person = values["person"] = str(requester.email)
             if person is None:
                 person = await self.prepare_person(captured, intent, values)
-            current = await prepare_attention(self.chat.views.reader, captured.link, require_inspect=False)
+            pressed = intent["callback"]
+            current = await prepare_attention(self.chat.views.reader, captured.link, require_inspect=False, work_id=_task_of(pressed["kind"], pressed["target_id"], pressed["payload"]))
             preferences = (settings.timezone, zone, silent, now) if now is not None else None
             projection = self.projection(self, captured.link, intent, captured=captured, metadata=metadata, preferences=preferences, detail=detail, person=person)
             prepare = getattr(projection, "prepare_source", None)

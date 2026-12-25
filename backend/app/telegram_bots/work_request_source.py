@@ -14,8 +14,9 @@ from app.telegram_bots.authority import AccessOff, CeilingRefused
 from app.telegram_bots.callbacks import CallbackRefused, _validate_rows
 from app.telegram_bots.notifications import aware, preference_skip
 from app.telegram_bots.producer import DeliveryClaimRetired, DeliveryRetry, PermanentDeliveryError, ProductSourceRetired
-from app.telegram_bots.questions import answerable, waits_for
+from app.telegram_bots.questions import answerable
 from app.telegram_bots.settings import SettingsRepository, _snapshot
+from app.telegram_bots.task_relations import waits_for_reader
 from app.telegram_bots.work_event_source import require_event_source, unsolicited_event
 from app.telegram_bots.work_requests import WorkRequestRead, present_request, seen_basis
 from deerflow.agent_instances.contract import AgentConflict, AgentDenied
@@ -496,7 +497,7 @@ class _RequestProjection:
             raise DeliveryClaimRetired()
         if (request.revision, request.request_revision, request.state) != (self.source.request["revision"], self.source.request["request_revision"], "pending"):
             raise ProductSourceRetired()
-        if not waits_for(target.owner_id, current.owner_user_id):
+        if not waits_for_reader(permissions, request.purpose):
             raise ProductSourceRetired()
         if work.revision != self.source.work["revision"]:
             raise DeliveryRetry(timedelta(seconds=5))

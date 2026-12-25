@@ -4,10 +4,46 @@ from sqlalchemy import select
 
 from app.telegram_bots.attention_authority import _SCOPE
 from app.telegram_bots.producer import _item
+from app.telegram_bots.task_relations import TaskUnread, has_in_hand, relation_to
 from app.telegram_bots.work_status_text import STATUS_KEYS
+from deerflow.agent_instances import agent_access, task_access, timed_tasks
 from deerflow.persistence.agent_instances.human_input import HumanInputRequestRow
+from deerflow.persistence.agent_instances.model import AgentInstanceRow
 from deerflow.persistence.agent_instances.work import AgentWorkRow
 from deerflow.persistence.telegram_bots.model import TelegramOutboxRow
+
+
+async def unread(writer, row) -> bool:
+    """Whether a message is about a task that its reader may not read, or gathers one about such a task."""
+    works = {row.work_id}
+    if row.class_ == "digest":
+        works = set(await writer.scalars(select(TelegramOutboxRow.work_id).where(TelegramOutboxRow.link_id == row.link_id, TelegramOutboxRow.payload["digest_id"].as_string() == row.id)))
+    works.discard(None)
+    readable = select(AgentWorkRow.id).join(AgentInstanceRow, AgentInstanceRow.id == AgentWorkRow.instance_id).where(AgentWorkRow.id.in_(works), task_access.reads(row.owner_user_id))
+    return bool(works - set(await writer.scalars(readable)))
+
+
+async def retire_anothers_task(outbox, link, item, *, available):
+    """End a message that was never prepared, once it is not for this reader any more: they may not read its task, or somebody else has it."""
+    if not timed_tasks.SYNTH_TASKS_READY or not available() or item.work_id is None or item.state != "pending" or item.parts:
+        return False
+    async with outbox._writer(link.id) as (writer, binding):
+        if not available() or binding is None or any(getattr(binding, key) != getattr(link, key) for key in _SCOPE):
+            return False
+        row = await writer.get(TelegramOutboxRow, item.id, with_for_update=True, populate_existing=True)
+        if row is None or _item(row) != item or any(getattr(row, key) is not None for key in ("claim_owner", "claim_id", "claimed_at")):
+            return False
+        try:
+            held = await relation_to(writer, row.work_id, link.owner_user_id, await agent_access.access(writer, link.agent_ref, link.owner_user_id))
+        except TaskUnread:
+            theirs = False
+        else:
+            key = (row.payload.get("work_event_intent") or {}).get("key")
+            theirs = has_in_hand(held) or row.class_ not in {"result", "interrupt", "info", "reminder"} and key != "review.ready"
+        if theirs or not available():
+            return False
+        row.state, row.skip_reason, row.closed_at = "skipped", "no-access", outbox.clock()
+        return True
 
 
 async def retire_obsolete_question(outbox, link, item, *, available):

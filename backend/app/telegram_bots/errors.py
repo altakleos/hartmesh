@@ -11,7 +11,6 @@ from app.channels.execution_client import ValidatedRun
 from app.channels.outcomes import CreationRefusal, validate_creation_refusal
 from app.channels.run_errors import MODEL_FAILURE
 from app.gateway.channel_execution import ChannelExecutionReceipt, receipt_from_run_kwargs
-from deerflow.agent_instances import agent_access
 from deerflow.runtime.runs.terminal import MODEL_REFUSED_STOP_REASON
 
 logger = logging.getLogger(__name__)
@@ -186,8 +185,12 @@ READER_FORMS: Mapping[str, tuple[str, str]] = MappingProxyType(
 
 
 def key_for_reader(key, permissions):
+    from app.telegram_bots.task_relations import has_in_hand, owns_the_synth
+
     forms = READER_FORMS.get(key)
-    return forms[0 if agent_access.manages(permissions) else 1] if forms else key
+    # An answer to a question of a task is whoever's the task is; full files are the synth's.
+    theirs = has_in_hand if key == "ask.cant_saved" else owns_the_synth
+    return forms[0 if theirs(permissions) else 1] if forms else key
 
 
 def text_key_for(kind, exc):

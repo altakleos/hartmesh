@@ -11,6 +11,7 @@ from app.telegram_bots.attention_authority import prepare_attention
 from app.telegram_bots.callbacks import CallbackRefused
 from app.telegram_bots.links import prepare_publication_guard
 from app.telegram_bots.producer import ProductSourceRetired, _item
+from app.telegram_bots.task_relations import has_in_hand
 from app.telegram_bots.work_actions import same_body
 from app.telegram_bots.work_edit_drafts import WorkEditDrafts
 from app.telegram_bots.work_management_origins import origin_for
@@ -21,7 +22,6 @@ from app.telegram_bots.work_result_identity import digest
 from app.telegram_bots.work_result_navigation import NavigationOrigin
 from app.telegram_bots.work_view_origins import acknowledged_view
 from app.telegram_bots.work_views import work_buttons
-from deerflow.agent_instances import agent_access
 from deerflow.persistence.telegram_bots.model import TelegramCallbackRow, TelegramOutboxRow
 from deerflow.utils.file_io import await_drained
 
@@ -115,7 +115,7 @@ class WorkManagementPlans(WorkNewsPlans):
                 from app.telegram_bots.work_views import work_management_permissions
                 from deerflow.agent_instances.contract import AgentDenied
 
-                if not agent_access.manages(fresh.permissions):
+                if not has_in_hand(fresh.permissions):
                     raise AgentDenied("Management requires current Manage and Inspect")
                 if not work_management_permissions(fresh.record).issubset(fresh.held):
                     raise CeilingRefused()

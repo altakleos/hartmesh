@@ -11,6 +11,7 @@ from app.telegram_bots.attention_authority import _SCOPE, prepare_attention
 from app.telegram_bots.authority import AccessOff, CeilingRefused
 from app.telegram_bots.producer import ProductSourceRetired, _item
 from app.telegram_bots.result_notice_sources import fields
+from app.telegram_bots.task_relations import is_told
 from app.telegram_bots.work_actions import same_body, thaw
 from app.telegram_bots.work_answer_news import AnswerNews
 from app.telegram_bots.work_attempt_notices import AttemptNotice
@@ -247,9 +248,8 @@ class WorkNewsProjection:
             raise ProductSourceRetired()
         requester = attempt.requester_id if attempt else None
         recipients = {work.creator_id} if key in {"work.changed", "work.reopened"} else {requester, work.creator_id} if key in {"result.accepted", "work.cancelled"} else {requester}
-        if self.reminder:
-            recipients = {event.actor_id}
-        if self.link.owner_user_id not in recipients:
+        # A reminder is about the reader's own answer; it asks itself who has the task in hand.
+        if self.link.owner_user_id != event.actor_id if self.reminder else not is_told(rows[0][2], self.link.owner_user_id, recipients):
             raise ProductSourceRetired()
         values = {"objective": work.objective, "person": person, **stop_values, **proposal_values, **notice_values}
         if self.answer:

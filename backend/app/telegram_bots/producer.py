@@ -2713,6 +2713,8 @@ class OutboxSender:
             except DeliveryClaimRetired:
                 return
             except Exception as error:
+                if await self._end_unread(link_id, row_id, generation, claim, error):
+                    return
                 if isinstance(error, SourceUnavailable):
                     await self._unavailable(link_id, row_id, generation, claim, part["part_id"], error)
                     return
@@ -3207,6 +3209,21 @@ class OutboxSender:
                     await self._end_retry(session, control, row, now)
             if binding is not None and binding.state == "connected" and (binding.owner_user_id, binding.binding_generation, binding.chat_id) == (row.owner_user_id, generation, row.chat_id):
                 session.add(self._notice_row(row, "delivery.gone", kind="delivery_gone_notice", dedupe_key=f"delivery-gone:{row_id}", now=now, repair=False))
+
+    async def _end_unread(self, link_id: str, row_id: str, generation: int, claim: str, error: Exception) -> bool:
+        """End a message whose source was refused because its reader may not read the task any more. A synth that is only paused refuses, too: that is tried again."""
+        from app.telegram_bots.notification_disposition import unread
+        from deerflow.agent_instances import timed_tasks
+        from deerflow.agent_instances.contract import AgentDenied
+
+        if not timed_tasks.SYNTH_TASKS_READY or not isinstance(error, AgentDenied):
+            return False
+        async with self.outbox._writer(link_id) as (writer, _binding):
+            row = await writer.get(TelegramOutboxRow, row_id, with_for_update=True)
+            if not self.outbox._fenced(row, generation=generation, owner=self.run_id, claim=claim) or not await unread(writer, row):
+                return False
+            await self._skip(writer, row, "no-access")
+            return True
 
     async def _failure(self, link_id: str, row_id: str, generation: int, claim: str, error: Exception) -> None:
         async with self.outbox._writer(link_id) as (session, binding):

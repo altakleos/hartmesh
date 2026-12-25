@@ -10,7 +10,8 @@ from app.telegram_bots.attention_authority import prepare_attention
 from app.telegram_bots.callbacks import CallbackRefused, _validate_rows
 from app.telegram_bots.links import prepare_publication_guard
 from app.telegram_bots.producer import DeliveryClaimRetired, DeliveryRetry, ProductSourceRetired, _safe_json, keyboard_cleanup_row
-from app.telegram_bots.questions import answerable, waits_for
+from app.telegram_bots.questions import answerable
+from app.telegram_bots.task_relations import waits_for_reader
 from app.telegram_bots.work_request_source import require_show
 from app.telegram_bots.work_requests import present_request
 from deerflow.agent_instances.contract import AgentDenied
@@ -285,9 +286,9 @@ class _RecoveryProjection:
         )
 
     def check(self, rows):
-        bot, target, _permissions, policy = rows[0][:4]
+        _bot, _target, permissions, policy = rows[0][:4]
         work, request, unresolved = rows[0][8:11]
         if work.revision != self.source.seen["work_revision"] or request.revision != self.source.seen["revision"] or unresolved or (policy == "protected") != self.source.protected:
             raise DeliveryRetry(timedelta(seconds=5))
-        if request.state != "pending" or not (self.any_owner or waits_for(target.owner_id, bot.owner_user_id)):
+        if request.state != "pending" or not (self.any_owner or waits_for_reader(permissions, request.purpose)):
             raise ProductSourceRetired()

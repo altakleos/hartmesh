@@ -15,6 +15,7 @@ from app.telegram_bots.producer import DeliveryClaimRetired, DeliveryRetry, Outb
 from app.telegram_bots.render import render, render_plain
 from app.telegram_bots.route_permissions import prepare_routes
 from app.telegram_bots.settings import _snapshot as settings_snapshot
+from app.telegram_bots.task_relations import access_to, has_in_hand, may_stop, relation_to
 from app.telegram_bots.work_actions import same_body, thaw
 from app.telegram_bots.work_command_stop_origins import source_marker
 from app.telegram_bots.work_execution_readiness import conclusive_refusal, readiness_signature
@@ -62,7 +63,7 @@ class SavedStartProof:
         return conclusive_refusal(root, effective)
 
     def metadata_options(self):
-        return {"assignment": self.assignment, "management_kind": self.management_kind, "required_routes": self.required_routes, "stop_requester": self.stop_requester, "composite": self.composite}
+        return {"assignment": self.assignment, "management_kind": self.management_kind, "required_routes": self.required_routes, "stop_requester": self.stop_requester, "composite": self.composite, "work_id": self.item.work_id}
 
     def __init__(self, owner, link, item, root, effective, origin, callback, parent, primary):
         self.owner, self.link, self.item = owner, link, item
@@ -161,7 +162,7 @@ class SavedStartProof:
                 user,
                 disabled,
                 connection,
-                grant.c.access,
+                access_to(self.item.work_id, self.link.owner_user_id, grant.c.access),
                 delivery,
                 select(AgentWorkAttemptRow.id).where(AgentWorkAttemptRow.activation_id.in_(ids)).exists(),
                 select(AgentWorkEventRow.id).where(AgentWorkEventRow.operation_id.in_(ids)).exists(),
@@ -228,10 +229,10 @@ class SavedStartProof:
                 if instance.status != "active" or not access or (self.required_routes or {"agents:write"}).issubset(meta.decision.held):
                     raise ProductSourceRetired()
             elif meta.key == "stop.not_yours":
-                if instance.status != "active" or not access or agent_access.manages(permissions) or self.stop_requester == self.link.owner_user_id or not self.required_routes.issubset(meta.decision.held):
+                if instance.status != "active" or not access or may_stop(permissions, started=self.stop_requester == self.link.owner_user_id) or not self.required_routes.issubset(meta.decision.held):
                     raise ProductSourceRetired()
             elif meta.key in {"denied.change", "denied.withdraw"}:
-                if instance.status != "active" or not access or agent_access.manages(permissions) and self.required_routes.issubset(meta.decision.held):
+                if instance.status != "active" or not access or has_in_hand(permissions) and self.required_routes.issubset(meta.decision.held):
                     raise ProductSourceRetired()
             elif meta.key in _UNAVAILABLE:
                 if not self.composite or instance.status != "active" or not access or not self.required_routes.issubset(meta.decision.held):
@@ -261,7 +262,7 @@ class WorkSavedRefusals:
     def __init__(self, chat):
         self.chat, self.host = chat, chat.host
 
-    async def metadata(self, link, *, assignment=False, management_kind=None, required_routes=frozenset(), stop_requester=None, composite=False, execution_failure=None):
+    async def metadata(self, link, *, assignment=False, management_kind=None, required_routes=frozenset(), stop_requester=None, composite=False, execution_failure=None, work_id=None):
         routes = await prepare_routes(self.host.links.session_factory)
         decision = await routes.evaluate(await routes.users.get_user_by_id(link.owner_user_id))
         key, identity = await self.host.authority.instance_lifecycle(link)
@@ -269,15 +270,19 @@ class WorkSavedRefusals:
             view = await self.host.authority.instance_view(link)
             if view.status != "active":
                 return None
+            access = view.access
+            if stop_requester is not None or management_kind is not None:
+                async with self.host.links.session_factory() as session:
+                    access = await relation_to(session, work_id, link.owner_user_id, access)
             if stop_requester is not None:
                 if not required_routes.issubset(decision.held):
                     key = "denied.permission"
-                elif not agent_access.manages(view.access) and stop_requester != link.owner_user_id:
+                elif not may_stop(access, started=stop_requester == link.owner_user_id):
                     key = "stop.not_yours"
                 else:
                     return None
             elif management_kind is not None:
-                if agent_access.manages(view.access) and required_routes.issubset(decision.held):
+                if has_in_hand(access) and required_routes.issubset(decision.held):
                     return None
                 key = "denied.change" if management_kind == "edit" else "denied.withdraw"
             elif composite and not required_routes.issubset(decision.held):

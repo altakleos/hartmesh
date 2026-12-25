@@ -9,6 +9,7 @@ from app.telegram_bots.attention import AttentionReader
 from app.telegram_bots.attention_authority import current_attention, prepare_attention
 from app.telegram_bots.authority import AuthorityUnavailable
 from app.telegram_bots.gateway_client import ChannelExecutionProtocolError
+from app.telegram_bots.task_relations import BESIDE
 from app.telegram_bots.work_capacity_text import Capacity
 from app.telegram_bots.work_result_identity import digest
 from deerflow.agent_instances import agent_access, task_access
@@ -75,7 +76,8 @@ class CapacityProjection:
 
     def extend(self, query):
         self.column = len(query.column_descriptions)
-        work, instance, grant, person = aliased(AgentWorkRow), aliased(AgentInstanceRow), agent_access.people(), aliased(UserRow)
+        # Whether the reader may read what the synth works on is asked below: it is not what the message is about.
+        work, instance, grant, person = aliased(AgentWorkRow, name=BESIDE), aliased(AgentInstanceRow), agent_access.people(), aliased(UserRow)
         shown = self.occupant
         unread = shown is not None and shown.work_id is None
         return (

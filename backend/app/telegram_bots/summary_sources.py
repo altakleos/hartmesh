@@ -11,12 +11,14 @@ from app.telegram_bots.attention import AttentionReader
 from app.telegram_bots.attention_authority import current_attention, prepare_attention
 from app.telegram_bots.notifications import aware
 from app.telegram_bots.producer import ProductSourceRetired
-from app.telegram_bots.questions import waits_for
 from app.telegram_bots.summary import sections
+from app.telegram_bots.task_relations import has_in_hand, waits_for_reader
 from app.telegram_bots.work_actions import same_body
 from app.telegram_bots.work_digest_projection import _EntityArray
+from deerflow.agent_instances import task_access, timed_tasks
 from deerflow.agent_instances.human_input import HumanInput
 from deerflow.persistence.agent_instances.human_input import HumanInputRequestRow
+from deerflow.persistence.agent_instances.model import AgentInstanceRow
 from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkRow
 from deerflow.utils.file_io import await_drained
 
@@ -32,23 +34,32 @@ def selection_query(link, as_of):
     other = aliased(AgentWorkAttemptRow)
     latest = select(other.id).where(other.work_id == work.id).order_by(other.created_at.desc(), other.id.desc()).limit(1).scalar_subquery()
 
-    def columns(kind, model, fields):
-        return literal(kind).label("kind"), _EntityArray(*(getattr(model, key) for key in fields)).label("body")
+    def columns(kind, model, fields, *more):
+        return literal(kind).label("kind"), _EntityArray(*(getattr(model, key) for key in fields), *more).label("body")
 
-    works = select(*columns("work", work, _WORK)).where(work.instance_id == link.agent_ref, work.created_at <= as_of)
+    ready, reader = timed_tasks.SYNTH_TASKS_READY, link.owner_user_id
+    works = select(*columns("work", work, _WORK, *([task_access.relation(reader)] if ready else []))).where(work.instance_id == link.agent_ref, work.created_at <= as_of)
+    if ready:
+        # Only what the reader may read. A request without its assignment counts for nothing.
+        works = works.join(AgentInstanceRow, AgentInstanceRow.id == work.instance_id).where(task_access.reads(reader), timed_tasks.listed())
     attempts = select(*columns("attempt", attempt, _ATTEMPT)).join(work, work.id == attempt.work_id).where(work.instance_id == link.agent_ref, work.created_at <= as_of, attempt.id == latest)
     requests = select(*columns("request", request, _REQUEST)).where(request.instance_id == link.agent_ref, request.created_at <= as_of)
     return union_all(works, attempts, requests)
 
 
-def _attention(facts, *, answers):
+def _attention(facts, *, held):
+    """``held``: what the reader is to the synth. What they are to each task stands with it once scheduled tasks are ready."""
+    fields = _FIELDS | {"work": (*_WORK, "relation")} if timed_tasks.SYNTH_TASKS_READY else _FIELDS
     values = {key: {} for key in _FIELDS}
     for kind, body in facts:
         if kind is None and body is None:
             continue
-        if kind not in _FIELDS or type(body) is not list or len(body) != len(_FIELDS[kind]):
+        if kind not in _FIELDS or type(body) is not list or len(body) != len(fields[kind]):
             raise ProductSourceRetired()
-        row = dict(zip(_FIELDS[kind], body, strict=True))
+        row = dict(zip(fields[kind], body, strict=True))
+        if "relation" in row:
+            row["relation"] = f"{row['relation']}/{held}"
+            row["mine"] = has_in_hand(row["relation"]) or None
         for key in ("created_at", "settled_at"):
             if row.get(key) is not None:
                 row[key] = aware(datetime.fromisoformat(row[key])).isoformat()
@@ -63,7 +74,7 @@ def _attention(facts, *, answers):
     pending = []
     for row in values["request"].values():
         work = works.get(row["work_id"])
-        if work is not None and answers and row["state"] == "pending" and HumanInput._source_current(SimpleNamespace(**row), SimpleNamespace(**work)):
+        if work is not None and row["state"] == "pending" and waits_for_reader(work.get("relation", held), row["purpose"]) and HumanInput._source_current(SimpleNamespace(**row), SimpleNamespace(**work)):
             pending.append(row)
     return {"work": list(works.values()), "requests": list(values["request"].values()), "pending": pending}
 
@@ -131,11 +142,12 @@ class SummaryProjection:
         return query.add_columns(facts.c.kind, facts.c.body).outerjoin(facts, true())
 
     def check_with_permissions(self, rows, held):
-        _bot, instance, _permissions, policy = rows[0][:4]
+        _bot, _instance, permissions, policy = rows[0][:4]
         if (policy == "protected") != self.source.protected:
             raise ProductSourceRetired()
-        answers = "agents:write" in held and waits_for(instance.owner_id, self.source.link.owner_user_id)
-        attention = _attention([row[self.column : self.column + 2] for row in rows], answers=answers)
+        attention = _attention([row[self.column : self.column + 2] for row in rows], held=permissions)
+        if "agents:write" not in held:
+            attention["pending"] = []
         current = sections(attention, owner_user_id=self.source.link.owner_user_id, since=self.source.since)
         if not same_body(current, self.source.sections):
             raise ProductSourceRetired()

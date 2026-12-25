@@ -32,6 +32,7 @@ from deerflow.persistence.user.model import UserRow
 
 # Why a task is in somebody's hands.
 GIVER, ACCOUNT_OFF, ACCOUNT_DELETED = "giver", "account-off", "account-deleted"
+IN_HAND, READS = "in-hand", "reads"
 
 
 def _of_task(column):
@@ -122,6 +123,19 @@ def may_read_now(work_id, user_id):
     """``may_read`` as a column of any query, whatever that query reads itself."""
     query = select(AgentWorkRow.id).join(AgentInstanceRow, AgentInstanceRow.id == AgentWorkRow.instance_id)
     return query.where(AgentWorkRow.id == work_id, reads(user_id)).correlate(None).exists()
+
+
+def relation(user_id, work_id=None):
+    """``IN_HAND``, ``READS`` or None: this person's relation to an assignment, as a column.
+
+    Without ``work_id`` that of a query on ``AgentWorkRow`` and ``AgentInstanceRow``. With it, of the
+    assignment that another row of any query names.
+    """
+    held = case((and_(agent_access.has_access(user_id), _in_hand(user_id)), IN_HAND), (reads(user_id), READS), else_=None)
+    if work_id is None:
+        return held
+    query = select(held).select_from(AgentWorkRow).join(AgentInstanceRow, AgentInstanceRow.id == AgentWorkRow.instance_id)
+    return query.where(AgentWorkRow.id == work_id).correlate_except(AgentWorkRow, AgentInstanceRow).scalar_subquery()
 
 
 async def may_read(session, work_id, user_id) -> bool:

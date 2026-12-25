@@ -252,12 +252,18 @@ class NotificationRuntime:
                     else:
                         count += bool(await owner.materialize(link, item.id))
                 except ProductSourceRetired:
-                    from app.telegram_bots.notification_disposition import retire_obsolete_question, retire_obsolete_status
+                    from app.telegram_bots.notification_disposition import retire_anothers_task, retire_obsolete_question, retire_obsolete_status
 
-                    if not await retire_obsolete_question(self.host.outbox, link, item, available=self.available) and not await retire_obsolete_status(self.host.outbox, link, item, available=self.available):
+                    for retire in (retire_anothers_task, retire_obsolete_question, retire_obsolete_status):
+                        if await retire(self.host.outbox, link, item, available=self.available):
+                            break
+                    else:
                         logger.info("Telegram notification source held: delivery=%s", item.id)
                 except Exception:
-                    logger.warning("Telegram notification preparation deferred: delivery=%s", item.id)
+                    from app.telegram_bots.notification_disposition import retire_anothers_task
+
+                    if not await retire_anothers_task(self.host.outbox, link, item, available=self.available):
+                        logger.warning("Telegram notification preparation deferred: delivery=%s", item.id)
             if len(rows) < self.host.config.producer.batch:
                 self._after = ""
             return count

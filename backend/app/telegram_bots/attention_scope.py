@@ -23,6 +23,7 @@ def scoped_projection(source):
 class _ScopedProjection:
     def __init__(self, proofs, source):
         self.proofs, self.source = proofs, source
+        self.ends_unread_work = getattr(source, "ends_unread_work", False)
 
     def extend(self, query):
         query = self.source.extend(query) if self.source is not None else query
