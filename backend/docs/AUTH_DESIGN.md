@@ -163,7 +163,8 @@ enum UserScope:
 
 路由级别的 owner check 由 `require_permission(..., owner_check=True)` 完成：
 
-- 读类请求允许旧的未追踪 legacy thread 兼容读取。
+- 没有归属的 thread（row 的 `user_id` 为空，或有内容但没有 row）对所有人返回 404，除非记录证明它只属于当前用户；此时该用户在首次访问时成为 owner。规则见 `app/gateway/unowned_chats.py`，运维命令见 `app/gateway/ownerless_chats.py`。
+- 读类请求只对尚未保存任何内容的 id 放行缺失的 row（新对话）。
 - 写 / 删除类请求使用 `require_existing=True`，要求 thread row 存在且属于当前用户，避免删除后缺 row 导致其他用户误通过。
 
 ## CSRF 设计

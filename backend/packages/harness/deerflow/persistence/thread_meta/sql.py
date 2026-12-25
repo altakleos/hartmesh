@@ -246,24 +246,11 @@ class ThreadMetaRepository(ThreadMetaStore):
     async def check_access(self, thread_id: str, user_id: str, *, require_existing: bool = False) -> bool:
         """Check if ``user_id`` has access to ``thread_id``.
 
-        Two modes — one row, two distinct semantics depending on what
-        the caller is about to do:
-
-        - ``require_existing=False`` (default, permissive):
-          Returns True for: row missing (untracked legacy thread),
-          ``row.user_id`` is None (shared / pre-auth data),
-          or ``row.user_id == user_id``. Use for **read-style**
-          decorators where treating an untracked thread as accessible
-          preserves backward-compat.
-
-        - ``require_existing=True`` (strict):
-          Returns True **only** when the row exists AND
-          (``row.user_id == user_id`` OR ``row.user_id is None``).
-          Use for **destructive / mutating** decorators (DELETE, PATCH,
-          state-update) so a thread that has *already been deleted*
-          cannot be re-targeted by any caller — closing the
-          delete-idempotence cross-user gap where the row vanishing
-          made every other user appear to "own" it.
+        A row gives access to its owner alone: one without an owner (from
+        before there were accounts) gives it to nobody. A missing row is the
+        caller's question, answered with ``not require_existing``; it does not
+        say that nothing of the thread is saved. The Gateway asks both, and who
+        wrote an unowned thread, in ``app.gateway.unowned_chats``.
         """
         if self.instance_authority is not None and await self.instance_authority.binding(thread_id) is not None:
             from deerflow.spaces.contract import PrincipalRef
@@ -273,9 +260,7 @@ class ThreadMetaRepository(ThreadMetaStore):
             row = await session.get(ThreadMetaRow, thread_id)
             if row is None:
                 return not require_existing
-            if row.user_id is None:
-                return True
-            return row.user_id == user_id
+            return row.user_id is not None and row.user_id == user_id
 
     async def search(
         self,
