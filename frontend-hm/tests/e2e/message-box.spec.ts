@@ -382,23 +382,40 @@ test("@phone in a low window the line being typed stays in view, also with files
   }
 });
 
-test("@phone in a low window the skills to choose from are all within reach", async ({
-  page,
-}) => {
-  seed(page);
-  await page.setViewportSize({ width: 390, height: 400 });
-  await page.goto(route);
-  await composer(page).focus();
-  await page.keyboard.type("/");
-  const skills = page.getByRole("listbox", { name: "Skill suggestions" });
-  for (const [width, height] of [
-    [390, 400],
-    [640, 360],
-  ] as const) {
-    await page.setViewportSize({ width, height });
-    await expectPressableTarget(skills.getByRole("option").first(), 44);
-  }
-});
+for (const [chat, path] of [
+  ["an open chat", route],
+  ["a new chat", "/workspace/chats/new"],
+] as const)
+  test(`@phone the skills to choose from stand above the message box in ${chat}`, async ({
+    page,
+  }) => {
+    seed(page);
+    const skills = page.getByRole("listbox", { name: "Skill suggestions" });
+    const form = page.locator("form").filter({ has: composer(page) });
+    for (const [width, height] of [
+      [1280, 800],
+      [768, 1024],
+      [390, 844],
+      [390, 400],
+      [640, 360],
+    ] as const) {
+      await page.setViewportSize({ width, height });
+      await page.goto(path);
+      await expect(composer(page)).toBeEditable();
+      await composer(page).fill("/");
+      await expectPressableTarget(skills.getByRole("option").first(), 44);
+      const [list, box] = await Promise.all([
+        skills.boundingBox(),
+        form.boundingBox(),
+      ]);
+      const gap = box!.y - list!.y - list!.height;
+      expect(gap, `${width} by ${height}`).toBeGreaterThanOrEqual(0);
+      expect(gap, `${width} by ${height}`).toBeLessThan(16);
+    }
+    await skills.getByRole("option", { name: /compact/ }).click();
+    await expect(composer(page)).toHaveValue(/^\/compact/);
+    await expect(composer(page)).toBeFocused();
+  });
 
 test("@phone while a reply is written, Stop and Send are in view in a low window", async ({
   page,
