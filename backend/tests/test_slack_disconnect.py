@@ -2,7 +2,7 @@
 
 import asyncio
 import time
-from datetime import UTC, datetime, timedelta
+from datetime import timedelta
 
 import httpx
 import pytest
@@ -18,7 +18,6 @@ from app.channels import slack_app_changes as changes
 from app.channels.slack_app import running_block
 from app.connections import chat_leaving
 from deerflow.mcp.service_http import ServiceNotReached
-from deerflow.persistence.channel_app_tokens import ChannelAppTokenRow
 from deerflow.persistence.service_connections.model import ServiceSignInRow
 
 pytestmark = pytest.mark.asyncio
@@ -208,8 +207,7 @@ async def test_a_second_administrator_whose_request_is_still_under_way_holds_add
             coming = asyncio.create_task(adding.add("T1", "dan"))
             await until(adding.adding_waits.is_set)
     assert (await endings[1]).status_code in {204, 409}
-    # What the second one claimed is not taken back and lasts its time, which goes by here.
-    adding.company.change(ChannelAppTokenRow, tried_at=datetime.now(UTC) - changes.LEAVING_ASKED)
+    assert adding.company.tokens == [], "What the second one claimed goes with it, and nobody waits for it any more."
     assert await coming == ("added", None)
     assert set(adding.signer.workspaces) == {"T1"} and adding.company.block["bot_token"] == adding.bots[1]
 
@@ -260,7 +258,11 @@ async def test_what_another_administrator_did_meanwhile_stays(adding, meanwhile)
             await asyncio.to_thread(changes.add, adding.company.store, changes.NewBot(adding.bots[0], "T1", "Workspace T1", "BT1"), "dan")
         before = adding.company.contents()
     _refused(await ending, 409, "app-changed")
-    assert adding.company.contents() == before and adding.company.accounts == {"ana"}
+    after = adding.company.contents()
+    del before["channel_app_tokens"], after["channel_app_tokens"]
+    assert after == before and adding.company.accounts == {"ana"}
+    # The refused request leaves nothing. Going back to the own app put the provider's token there, to leave with.
+    assert adding.company.tokens == ([("leaving", "T1", adding.bots[0])] if meanwhile == "own" else [])
 
 
 async def test_a_browser_that_goes_away_costs_nothing(adding):
