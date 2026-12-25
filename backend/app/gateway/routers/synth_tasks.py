@@ -21,6 +21,7 @@ from app.gateway.stored_sources import with_sources
 from app.gateway.work_execution import dispatch_work_stop, make_and_start, run_cancel_allowed
 from deerflow.agent_instances import timed_tasks
 from deerflow.agent_instances.attention import Attention
+from deerflow.agent_instances.contract import AgentDenied
 from deerflow.agent_instances.others_tasks import OthersTasks
 from deerflow.agent_instances.task_switch import TaskSwitch
 from deerflow.agent_instances.timed_acts import Schedules, TimedTasks
@@ -144,9 +145,12 @@ async def make_and_start_work(instance_id: str, body: MakeAndStart, request: Req
 
 @lists.get("/api/agent-instances/{instance_id}/others-tasks")
 @require_permission("agents", "read")
-async def list_others_tasks(instance_id: str, request: Request):
+async def list_others_tasks(instance_id: str, request: Request, limit: int = Query(50, ge=1, le=100), cursor: str | None = Query(None, max_length=200)):
     """For the synth's owner: whose closed tasks there are and how each stands, and nothing of what they say."""
-    return await OthersTasks(AgentWork(await _service(request))).list(actor=await _actor(request), instance_id=instance_id)
+    try:
+        return await OthersTasks(AgentWork(await _service(request))).list(actor=await _actor(request), instance_id=instance_id, limit=limit, cursor=cursor)
+    except InvalidPosition as exc:
+        raise HTTPException(422, "Invalid position") from exc
 
 
 @lists.post("/api/agent-instances/{instance_id}/others-tasks/{work_id}/stop")
@@ -155,9 +159,17 @@ async def list_others_tasks(instance_id: str, request: Request):
 async def stop_others_task(instance_id: str, work_id: str, body: StopOthers, request: Request):
     """The synth's owner ends the work they were shown, on a task they cannot read. Whoever gave it can resume it."""
     work, actor = AgentWork(await _service(request)), await _actor(request)
+    others, send = OthersTasks(work), partial(dispatch_work_stop, request, work, instance_id=instance_id, work_id=work_id)
     can_stop = await run_cancel_allowed(request)
-    told, attempt_id = await OthersTasks(work).stop(actor=actor, instance_id=instance_id, work_id=work_id, operation_id=body.operation_id, key=body.attempt, can_stop=can_stop)
-    await dispatch_work_stop(request, work, actor=actor, instance_id=instance_id, work_id=work_id, expected_attempt_id=attempt_id)
+    told, attempt_id = await others.stop(actor=actor, instance_id=instance_id, work_id=work_id, operation_id=body.operation_id, key=body.attempt, can_stop=can_stop)
+    try:
+        await send(actor=actor, expected_attempt_id=attempt_id)
+    except AgentDenied:
+        # The synth changed hands since. What was asked for while it was theirs is sent on as the next owner's.
+        owner = await others.owner(instance_id)
+        if owner in {None, actor}:
+            raise
+        await send(actor=owner, expected_attempt_id=attempt_id)
     return told
 
 
