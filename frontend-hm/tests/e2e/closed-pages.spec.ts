@@ -6,7 +6,7 @@
  * another change alters these screens on purpose, record again with
  * `RECORD_AS_BEFORE=1` and check that the difference is that change alone.
  */
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 
 import { enUS } from "../../src/core/i18n/locales/en-US";
 import { zhCN } from "../../src/core/i18n/locales/zh-CN";
@@ -20,7 +20,12 @@ import { mockLangGraphAPI, type MockAPIOptions } from "./utils/mock-api";
 const NOW = "2026-12-20T10:00:00Z";
 const NEW = "/workspace/chats/new";
 
-test.use({ timezoneId: "UTC", viewport: { width: 1280, height: 900 } });
+test.use({ timezoneId: "UTC" });
+
+const SIZES = {
+  "": { width: 1280, height: 900 },
+  phone: { width: 360, height: 640 },
+};
 
 const model = (name: string, display_name: string, thinks: boolean) => ({
   id: name,
@@ -41,12 +46,10 @@ const OPEN: MockAPIOptions["features"] = {
 };
 
 type Words = typeof enUS;
-type Told = (part: string) => Promise<void>;
+type Told = (part: string, only?: Locator) => Promise<void>;
 
 const settings = (page: Page) =>
   page.locator("[role=dialog].settings-navigation");
-const row = (page: Page, name: string) =>
-  settings(page).getByRole("navigation").getByRole("button", { name });
 
 const visits: Record<
   string,
@@ -92,7 +95,9 @@ const visits: Record<
   },
   async "AI models"(page, words, told) {
     await page.goto(`${NEW}?settings=aiModels`);
-    await expect(row(page, words.aiModels.section)).toBeVisible();
+    await expect(
+      settings(page).getByRole("switch", { name: "Quarry Max" }),
+    ).toBeVisible();
     await told("the page");
     await settings(page).getByRole("switch", { name: "Quarry Max" }).click();
     await told("the question before a model is switched off");
@@ -100,8 +105,9 @@ const visits: Record<
       .getByRole("dialog")
       .last()
       .getByRole("button")
+      // In Chinese the window's own button is called the same and comes last.
       .filter({ hasText: /Switch off|关闭/ })
-      .last()
+      .first()
       .click();
     await told("the model switched off");
     await settings(page).getByRole("switch", { name: "Quarry Max" }).click();
@@ -137,12 +143,104 @@ const visits: Record<
       .click();
     await told("pressed Sample Mail");
   },
+  async "the menu"(page, words, told) {
+    const menu = page.getByRole("navigation", { name: "Workspace" });
+    for (const address of [NEW, "/workspace/chats"]) {
+      await page.goto(address);
+      const opener = page.getByRole("button", { name: words.sidebar.openMenu });
+      // On a desk it is open already.
+      await expect(opener.or(menu).first()).toBeVisible();
+      if (await opener.isVisible()) await opener.click();
+      await told(address, menu);
+    }
+    await menu.locator("[data-sidebar=footer]").getByRole("button").click();
+    await expect(page.getByRole("dialog")).toBeVisible();
+    await expect(menu).toBeHidden();
+    await told("the account's menu");
+  },
   async "an address that isn't there"(page, words, told) {
     const response = await page.goto("/workspace/setup");
     expect(response?.status()).toBe(404);
     await told("the page");
   },
 };
+
+/** Acts whose requests have to stay the same, too; the server refuses them all. */
+async function acts(page: Page, words: Words, told: Told) {
+  const send = async (method: string, path: RegExp, act: Promise<void>) => {
+    const sent = page.waitForRequest(
+      (request) => request.method() === method && path.test(request.url()),
+    );
+    await Promise.all([sent, act]);
+  };
+  for (const path of [
+    /\/api\/connections\/services\/[^/]+\/(sign-in|key)/,
+    /\/api\/company-model-keys(\?|$)/,
+    /\/api\/ai-models\/default/,
+  ])
+    await page.route(path, (route) =>
+      route.request().method() === "GET"
+        ? route.fallback()
+        : route.fulfill({ status: 503, json: { detail: "Not now" } }),
+    );
+  await page.route(/\/api\/connections(?:\?|$)/, (route) =>
+    route.fulfill({
+      json: answer([
+        adminService("sample-mail", 0, {}),
+        adminService("sample-pay", 0, {}),
+      ]),
+    }),
+  );
+  const company = `${NEW}?settings=connections&connections_page=company`;
+  const connect = async (name: string) => {
+    await page.goto(company);
+    await settings(page)
+      .getByRole("listitem")
+      .filter({ hasText: name })
+      .getByRole("button")
+      .first()
+      .click();
+    return page.getByRole("dialog").last();
+  };
+  let question = await connect("Sample Mail");
+  await send(
+    "POST",
+    /sign-in/,
+    question.getByRole("button", { name: /^Continue/ }).click(),
+  );
+  await told("signing in refused");
+  question = await connect("Sample Pay");
+  for (const field of await question.locator("input").all())
+    await field.fill("made-up");
+  await send(
+    "PUT",
+    /\/key/,
+    question.getByRole("button", { name: "Save and check" }).click(),
+  );
+  await told("a service's key refused");
+  await page.goto(`${NEW}?settings=aiModels`);
+  await settings(page)
+    .getByRole("button", { name: /Default model/ })
+    .click();
+  // The provider pays for it, so there is no question in between.
+  await send(
+    "PUT",
+    /ai-models\/default/,
+    settings(page)
+      .getByRole("radio", { name: /Orbit 5/ })
+      .click(),
+  );
+  await told("another default model refused");
+  // Loading the same address again would stay on the page of the default.
+  await page.goto(NEW);
+  await visits["a company key"]!(page, words, async () => undefined);
+  await send(
+    "POST",
+    /company-model-keys(\?|$)/,
+    settings(page).getByRole("button", { name: "Add 1 model" }).click(),
+  );
+  await told("a company key refused");
+}
 
 async function prepare(page: Page, locale: string, url: string) {
   page.setDefaultTimeout(30_000);
@@ -157,7 +255,21 @@ async function prepare(page: Page, locale: string, url: string) {
       ...(process.env.GATES_OPEN && OPEN),
     },
   });
-  await mockAIModels(page, { read: providerOnly() });
+  const gateway = await mockAIModels(page, { read: providerOnly() });
+  await page.route("**/api/ai-models", (route) =>
+    route.fulfill({
+      json: {
+        ...gateway.read,
+        rows: gateway.read.rows.map((row) => ({
+          ...row,
+          switched_off: row.switched_off && {
+            ...row.switched_off,
+            by: "Ann Birch",
+          },
+        })),
+      },
+    }),
+  );
   await page.route("**/api/provider-keys/catalog", (route) =>
     route.fulfill({
       json: {
@@ -207,22 +319,41 @@ async function prepare(page: Page, locale: string, url: string) {
   );
 }
 
-for (const [locale, words] of Object.entries({ "en-US": enUS, "zh-CN": zhCN }))
-  for (const [name, visit] of Object.entries(visits))
-    test(`says and asks what was released, ${locale}: ${name}`, async ({
-      page,
-      baseURL,
-    }) => {
-      test.setTimeout(180_000);
-      await prepare(page, locale, baseURL!);
-      await asBefore(
-        page,
-        "closed-pages",
-        `${name}.${locale}`,
-        (told) => visit(page, words, told),
-        { detail: true },
-      );
-    });
+for (const [size, viewport] of Object.entries(SIZES))
+  test.describe(size || "desk", () => {
+    test.use({ viewport });
+    for (const [locale, words] of Object.entries({
+      "en-US": enUS,
+      "zh-CN": zhCN,
+    }))
+      for (const [name, visit] of Object.entries(visits))
+        test(`says and asks what was released, ${locale}: ${name}`, async ({
+          page,
+          baseURL,
+        }) => {
+          test.setTimeout(180_000);
+          await prepare(page, locale, baseURL!);
+          await asBefore(
+            page,
+            "closed-pages",
+            [name, size, locale].filter(Boolean).join("."),
+            (told) => visit(page, words, told),
+            { detail: true },
+          );
+        });
+  });
+
+test("sends what was released", async ({ page, baseURL }) => {
+  test.setTimeout(180_000);
+  await prepare(page, "en-US", baseURL!);
+  await asBefore(
+    page,
+    "closed-pages",
+    "what is sent.en-US",
+    (told) => acts(page, enUS, told),
+    { detail: true },
+  );
+});
 
 test("without an answer on the features a new chat is the released one", async ({
   page,

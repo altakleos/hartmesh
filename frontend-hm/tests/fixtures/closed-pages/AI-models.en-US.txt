@@ -112,7 +112,7 @@
           - text: Orbit 5
           - switch "Orbit 5" [checked]
         - listitem:
-          - text: Quarry Max Switched off by Robin Vale, Dec 3, 2026
+          - text: Quarry Max Switched off by Ann Birch, Dec 3, 2026
           - switch "Quarry Max"
         - listitem:
           - text: Glaze 5.4

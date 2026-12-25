@@ -1,7 +1,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
-import { expect, type Page } from "@playwright/test";
+import { expect, type Locator, type Page } from "@playwright/test";
 
 /**
  * Polls the page, or the topmost window over it, until two snapshots in a row
@@ -9,15 +9,18 @@ import { expect, type Page } from "@playwright/test";
  * would accept a page that is half loaded, and equal alone a text that is
  * replaced a moment later.
  */
-async function whole(page: Page, before?: string) {
+async function whole(page: Page, before?: string, only?: Locator) {
   let last = "";
   const said = expect.poll(
     async () => {
       const windows = page.getByRole("dialog");
-      const part = (await windows.count())
-        ? windows.last()
-        : page.getByRole("main").first();
-      const now = await part.ariaSnapshot();
+      const part =
+        only ??
+        ((await windows.count())
+          ? windows.last()
+          : page.getByRole("main").first());
+      // A window that opens between the two lines hides `main`: look again.
+      const now = await part.ariaSnapshot({ timeout: 2_000 }).catch(() => "");
       const quiet = now === last;
       last = now;
       return quiet ? now : "";
@@ -50,7 +53,8 @@ function fields(value: unknown, path = ""): string[] {
 /**
  * Compares a visit with `tests/fixtures/<folder>/<name>.txt`: each part it
  * tells, and the addresses it asks. `RECORD_AS_BEFORE=1` writes that file
- * instead. A slow page can be left before its last request, so only additional
+ * instead. A part is the page's `main` or the topmost window, or else the element
+ * it is told with, such as the menu beside the page. A slow page can be left before its last request, so only additional
  * addresses are an error. `detail` adds the names of query parameters and of
  * the fields that are sent.
  */
@@ -58,7 +62,9 @@ export async function asBefore(
   page: Page,
   folder: string,
   name: string,
-  visit: (told: (part: string) => Promise<void>) => Promise<void>,
+  visit: (
+    told: (part: string, only?: Locator) => Promise<void>,
+  ) => Promise<void>,
   { detail = false } = {},
 ) {
   const asked = new Set<string>();
@@ -87,8 +93,8 @@ export async function asBefore(
   );
   if (process.env.RECORD_AS_BEFORE) {
     const parts: string[] = [];
-    await visit(async (part) => {
-      parts.push(`## ${part}\n${await whole(page)}\n`);
+    await visit(async (part, only) => {
+      parts.push(`## ${part}\n${await whole(page, undefined, only)}\n`);
     });
     parts.push(`## asked\n${[...asked].sort().join("\n")}\n`);
     mkdirSync(dirname(file), { recursive: true });
@@ -105,8 +111,8 @@ export async function asBefore(
       }),
   );
   const seen = ["asked"];
-  await visit(async (part) => {
-    await whole(page, before.get(part) ?? "a part that is not recorded");
+  await visit(async (part, only) => {
+    await whole(page, before.get(part) ?? "a part that is not recorded", only);
     seen.push(part);
   });
   expect(seen.sort()).toEqual([...before.keys()].sort());
