@@ -17,6 +17,7 @@ import { isStaticWebsiteOnly } from "@/core/static-mode";
 
 import { ChangePasswordDialog } from "./change-password-dialog";
 import { LinksForMe } from "./links-for-me";
+import { OwnName } from "./own-name";
 import { WholeName } from "./whole-name";
 
 export function AccountSettingsPage() {
@@ -58,10 +59,13 @@ export function AccountSettingsPage() {
         >
           {personInitials(initialsFrom)}
         </span>
-        <PersonIdentity
-          person={user}
-          className="[&>span:first-child]:font-semibold"
-        />
+        <div className="grid min-w-0 justify-items-start">
+          <PersonIdentity
+            person={user}
+            className="[&>span:first-child]:font-semibold"
+          />
+          {!providerId && !isStaticWebsiteOnly() && <OwnName user={user} />}
+        </div>
       </div>
       <div className="space-y-2 text-sm [overflow-wrap:anywhere]">
         <p>

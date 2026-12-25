@@ -7,11 +7,19 @@ import type { Who } from "@/core/people/accounts";
 /** Margins that do not grow with large text, or a button leaves its block. */
 export const TIGHT = "[--spacing:4px]";
 
+/**
+ * The words alone, which ask the server nothing: ``usePeopleCopy`` also reads
+ * who the provider is, and asks again as each user of it appears.
+ */
+export function usePeopleWords() {
+  return useI18n().locale === "zh-CN" ? peopleZh : peopleEn;
+}
+
 /** The words of this page, which only its own part of Settings loads. */
 export function usePeopleCopy() {
   const { t, locale } = useI18n();
   const { provider, providerName, supportURL } = useStorageCopy("files");
-  const copy = locale === "zh-CN" ? peopleZh : peopleEn;
+  const copy = usePeopleWords();
   // To begin a sentence with. A name stays as it is written.
   const providerFirst =
     provider === t.agentInstances.providerFallback

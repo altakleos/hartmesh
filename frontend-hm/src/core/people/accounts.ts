@@ -280,7 +280,13 @@ export async function readAccounts(actId?: string, signal?: AbortSignal) {
 
 export type Outcome =
   /** Null stands for an account that is gone. */
-  | { kind: "done"; person?: Account | null; accounts?: Accounts }
+  | {
+      kind: "done";
+      person?: Account | null;
+      accounts?: Accounts;
+      /** One's own name as it is now. */
+      name?: string | null;
+    }
   | { kind: "refused"; code: AccountRefusal }
   /** The list says that it was not done. */
   | { kind: "unsaved" }
@@ -304,18 +310,83 @@ export const wait = (ms: number) =>
   new Promise((resolve) => setTimeout(resolve, ms));
 
 /**
- * Sends one act and learns its outcome. A lost answer proves nothing, so the
- * list decides. It gets several looks, because a slow request may arrive after
- * the first.
+ * Learns the outcome of what is being sent. A lost answer proves nothing, so
+ * `look` decides: the outcome once it is done, null while it is not, undefined
+ * where nobody answered. It gets several looks, because a slow request may
+ * arrive after the first.
  */
+async function learn(
+  sending: Promise<Outcome | null>,
+  look: (signal?: AbortSignal) => Promise<Outcome | null | undefined>,
+): Promise<Outcome> {
+  let open = true;
+  const sent = sending.finally(() => (open = false));
+  const asked = (async () => {
+    await wait(10_000);
+    while (open) {
+      const found = await look();
+      if (found) return found;
+      await wait(3_000);
+    }
+    return sent;
+  })();
+  const answer = await Promise.race([sent, asked]);
+  if (answer) return answer;
+  let read = false;
+  // Nobody waits longer than this for a connection that hangs.
+  const limit = AbortSignal.timeout(8_000);
+  for (const pause of [0, 2_000, 3_000]) {
+    if (limit.aborted) break;
+    await wait(pause);
+    const found = await look(limit);
+    if (found) return found;
+    read = found === null;
+  }
+  return { kind: read ? "unsaved" : "unread" };
+}
+
+const refusal = (error: unknown): Outcome | null =>
+  error instanceof AccountRefused
+    ? { kind: "refused", code: error.code }
+    : null;
+
+const OWN_NAME = "/api/v1/auth/name";
+
+/** One's own name, with one press's id, as ``carryOut`` sends an act. */
+export function saveOwnName(
+  name: string | null,
+  actId: string,
+): Promise<Outcome> {
+  const stored = (body: unknown): Outcome | null => {
+    const now = (body as { name?: unknown } | null)?.name;
+    return now === null || typeof now === "string"
+      ? { kind: "done", name: now }
+      : null;
+  };
+  return learn(
+    request(OWN_NAME, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ act_id: actId, name }),
+    }).then(stored, refusal),
+    (signal) =>
+      request(`${OWN_NAME}?act_id=${actId}`, { signal }).then(
+        (body) =>
+          (body as { done?: unknown } | null)?.done === true
+            ? stored(body)
+            : null,
+        () => undefined,
+      ),
+  );
+}
+
+/** Sends one act and learns its outcome from the list. */
 export async function carryOut(
   { id }: Pick<Account, "id">,
   act: Act,
   actId: string,
   change?: Change,
 ): Promise<Outcome> {
-  const look = (signal?: AbortSignal) =>
-    readAccounts(actId, signal).catch(() => null);
   // An act that was done can have been undone since. Only the state that was
   // asked for is a success; otherwise the next press is a new act.
   const ended = (asked: boolean, now: Omit<Outcome, "kind">): Outcome =>
@@ -338,50 +409,24 @@ export async function carryOut(
       { accounts },
     );
   };
-  let open = true;
-  const sent = call(`/${encodeURIComponent(id)}/${PATHS[act]}`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ act_id: actId, ...change }),
-  })
-    .then(
-      (body): Outcome | null => {
-        const answer = (body as { person?: Account | null } | null)?.person;
-        const person = readable(answer);
-        // An answer that names nobody has to say so.
-        return person || (act === "delete" && answer === null)
-          ? ended(holds(person), { person })
-          : null;
-      },
-      (error: unknown): Outcome | null =>
-        error instanceof AccountRefused
-          ? { kind: "refused", code: error.code }
-          : null,
-    )
-    .finally(() => (open = false));
-  const asked = (async () => {
-    await wait(10_000);
-    while (open) {
-      const found = doneIn(await look());
-      if (found) return found;
-      await wait(3_000);
-    }
-    return sent;
-  })();
-  const answer = await Promise.race([sent, asked]);
-  if (answer) return answer;
-  let read = false;
-  // Nobody waits longer than this for a connection that hangs.
-  const limit = AbortSignal.timeout(8_000);
-  for (const pause of [0, 2_000, 3_000]) {
-    if (limit.aborted) break;
-    await wait(pause);
-    const accounts = await look(limit);
-    const found = doneIn(accounts);
-    if (found) return found;
-    read = accounts !== null;
-  }
-  return { kind: read ? "unsaved" : "unread" };
+  return learn(
+    call(`/${encodeURIComponent(id)}/${PATHS[act]}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ act_id: actId, ...change }),
+    }).then((body) => {
+      const answer = (body as { person?: Account | null } | null)?.person;
+      const person = readable(answer);
+      // An answer that names nobody has to say so.
+      return person || (act === "delete" && answer === null)
+        ? ended(holds(person), { person })
+        : null;
+    }, refusal),
+    async (signal) => {
+      const accounts = await readAccounts(actId, signal).catch(() => null);
+      return accounts ? doneIn(accounts) : undefined;
+    },
+  );
 }
 
 type Named = Pick<Account, "name" | "email">;

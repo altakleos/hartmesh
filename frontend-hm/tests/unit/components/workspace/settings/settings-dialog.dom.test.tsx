@@ -15,6 +15,9 @@ const presentation = rs.hoisted(() => ({
   localSkillManagement: false,
   agentsKnown: true,
   features: undefined as Record<string, unknown> | undefined,
+  // A new one for each test: what a page was told outlasts its dialogs.
+  account: 0,
+  refreshUser: rs.fn(() => Promise.resolve()),
 }));
 
 const features = rs.hoisted(() => ({
@@ -59,9 +62,10 @@ rs.mock("@/components/workspace/settings/people/people-page", () => ({
 rs.mock("@/core/auth/AuthProvider", () => ({
   useAuth: () => ({
     user: {
-      id: "reader",
+      id: `reader-${presentation.account}`,
       system_role: presentation.administrator ? "admin" : "user",
     },
+    refreshUser: presentation.refreshUser,
   }),
 }));
 rs.mock("@/core/notification/hooks", () => ({
@@ -110,8 +114,8 @@ import { zhCN } from "@/core/i18n/locales/zh-CN";
 
 const { sections } = enUS.settings;
 
-function renderDialog(defaultSection?: SettingsSectionId, t = enUS) {
-  return render(
+function dialog(defaultSection?: SettingsSectionId, t = enUS) {
+  return (
     <I18nContext.Provider
       value={{
         locale: t === enUS ? "en-US" : "zh-CN",
@@ -120,8 +124,12 @@ function renderDialog(defaultSection?: SettingsSectionId, t = enUS) {
       }}
     >
       <SettingsDialog open defaultSection={defaultSection} />
-    </I18nContext.Provider>,
+    </I18nContext.Provider>
   );
+}
+
+function renderDialog(defaultSection?: SettingsSectionId, t = enUS) {
+  return render(dialog(defaultSection, t));
 }
 
 function tabNames() {
@@ -133,6 +141,8 @@ function tabNames() {
 
 afterEach(() => {
   cleanup();
+  presentation.account += 1;
+  presentation.refreshUser.mockClear();
   Object.assign(presentation, {
     administrator: false,
     technicalScreens: false,
@@ -402,6 +412,52 @@ describe("the section for people", () => {
     expect(tabNames()).toContain("People");
     expect(tabNames()).not.toContain("People and seats");
     expect(await screen.findByText("List, no page")).toBeTruthy();
+  });
+
+  it.each([
+    [enUS, colleague],
+    [zhCN, "你无法使用此页面。请联系管理员。"],
+  ])(
+    "says it is not available once the server stops listing: %#",
+    async (t, sentence) => {
+      presentation.administrator = true;
+      presentation.features = { people: true };
+      const view = renderDialog("people", t);
+      await screen.findByText("List, no page");
+      expect(presentation.refreshUser).not.toHaveBeenCalled();
+
+      // The role ended, and this browser does not know it yet.
+      presentation.features = {};
+      view.rerender(dialog("people", t));
+      const said = () => {
+        expect(screen.getByRole("status").textContent).toBe(sentence);
+        expect(screen.queryByText("Only the form")).toBeNull();
+        expect(screen.queryByText(/^List/)).toBeNull();
+        expect(tabNames()).not.toContain(t.settings.sections.people);
+        expect(tabNames()).not.toContain(t.settings.sections.peopleList);
+        expect(document.querySelector("[aria-current=page]")).toBeNull();
+        expect(document.activeElement).toBe(
+          screen.getByRole("heading", {
+            name: t.settings.sections.peopleList,
+          }),
+        );
+      };
+      said();
+      expect(presentation.refreshUser).toHaveBeenCalled();
+
+      // So it stays when Settings is opened again.
+      cleanup();
+      renderDialog("people", t);
+      said();
+    },
+  );
+
+  it("asks who this is where it shows the older page", async () => {
+    presentation.administrator = true;
+    presentation.features = {};
+    renderDialog("people");
+    await screen.findByText("Only the form");
+    expect(presentation.refreshUser).toHaveBeenCalled();
   });
 
   it("is hidden from an ordinary account, even by link", () => {
