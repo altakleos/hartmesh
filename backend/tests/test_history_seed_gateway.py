@@ -22,7 +22,10 @@ from support.postgres import asyncpg_test_url
 from test_threads_router import _patch_checkpoint_state_builder as _patch_checkpoint_state_builder
 from test_threads_router import _RawStateAccessor, _write_checkpoint
 
-from app.gateway import services
+from app.gateway import (
+    services,
+    transcript,  # noqa: F401 -- imported while the fixture's stand-in is in place, it would keep that for every later test
+)
 from app.gateway.auth.models import User
 from app.gateway.routers import threads
 from app.gateway.routers.thread_runs import RunCreateRequest

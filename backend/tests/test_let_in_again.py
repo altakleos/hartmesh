@@ -23,7 +23,14 @@ from app.gateway.auth.models import User
 from app.gateway.auth.oidc import OIDCIdentity
 from app.gateway.auth.repositories.sqlite import ReleasedAccount
 from app.gateway.auth.user_provisioning import get_or_provision_oidc_user
+from deerflow.agent_instances import ownership
+from deerflow.agent_instances.contract import DefinitionSnapshot
 from deerflow.config.auth_config import OIDCProviderConfig
+from deerflow.persistence.agent_instances.model import AgentDefinitionRevisionRow, AgentInstanceRow
+from deerflow.persistence.scheduled_task_details import NewTaskDetails, ScheduledTaskDetailsRepository
+from deerflow.persistence.scheduled_tasks import ScheduledTaskRepository
+from deerflow.persistence.scheduled_tasks.model import SYNTH_CONTEXT_MODE
+from deerflow.persistence.spaces.model import SpaceRow
 from deerflow.persistence.user.access import given_up_subject
 
 ADDRESS, SUBJECT, IDENTITY = "toni@example.com", "sub-toni", (ISSUER, "sub-toni")
@@ -567,6 +574,36 @@ async def test_cleaning_up_after_a_deletion_leaves_the_new_account_alone(install
     assert str((await _sign_in(installation)).id) == done.account_id
     # Asked for by the identity it had, the command finds the new account, which is on.
     assert (await _command(installation).run("release-seat", issuer=ISSUER, subject=SUBJECT))["error"] == "not_disabled"
+
+
+@pytest.mark.asyncio
+async def test_the_new_account_gets_no_task_of_the_old_one_by_itself(installation):
+    """A shared synth kept its task. It is this person's again only when somebody makes them the owner, and even then it starts paused."""
+    account, now = await _sign_in(installation), datetime.now(UTC)
+    revision = DefinitionSnapshot.capture(owner_id=str(account.id), config={"name": "planner"}, soul="")
+    whose = {"owner_id": str(account.id), "creator_id": str(account.id), "owner_since": now, "owner_set_how": "created", "owner_seen_at": now}
+    synth = {"id": "s", "principal_id": "agent:s", "name": "Planner", "definition_revision": revision.revision, "home_id": "h", "status": "active", "generation": 1, "creation_id": "c", "creation_request": {}, "sharing": "shared"}
+    async with installation.sf.begin() as session:
+        session.add(SpaceRow(id="h", backing_handle="b", name="Home", custody_kind="company", mode="native"))
+        session.add(AgentDefinitionRevisionRow(revision=revision.revision, owner_id=revision.owner_id, config=revision.config, soul=revision.soul))
+        await session.flush()
+        session.add(AgentInstanceRow(**synth, **whose))
+    tasks = ScheduledTaskRepository(installation.sf)
+    clock = {"schedule_type": "cron", "schedule_spec": {"cron": "0 9 * * 1"}, "timezone": "UTC", "next_run_at": now}
+    given = NewTaskDetails(given_by=str(account.id), instance_id="s")
+    await tasks.create(task_id="weekly", user_id=str(account.id), thread_id=None, context_mode=SYNTH_CONTEXT_MODE, assistant_id=None, title="Weekly", prompt="Write the report", details=given, **clock)
+    await _delete(installation, account.id)
+
+    new = (await _let_in(installation, account.id)).account_id
+    await _sign_in(installation)
+
+    assert await tasks.list_by_user_with_synths(new) == []
+    assert (await tasks.get_internal("weekly"))["user_id"] == "synth:s"
+    async with installation.sf.begin() as session:
+        await ownership.set_owner(session, await ownership.lock_synth(session, "s"), new, how="assigned", by="casey", seen=None, now=now)
+    (task,) = await tasks.list_by_user_with_synths(new)
+    details = await ScheduledTaskDetailsRepository(installation.sf).get("weekly")
+    assert (task["id"], task["status"], details["off_reason"], details["previous_owner"], details["given_by"]) == ("weekly", "paused", "new_owner", None, None)
 
 
 @pytest.mark.asyncio

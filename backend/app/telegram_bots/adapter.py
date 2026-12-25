@@ -879,7 +879,14 @@ class TelegramBotChannel(TelegramChannel):
             return
         # A saved answer has already left its keyboard, so there is no button to tap again.
         key = error.key if refused else "error.generic" if "publication_owner" in saved.payload else "tap.failed"
-        await self.send_text(key, source_id=f"press:{row.id}:{update_id}", reply_to=row.message_id, thread=row.message_thread_id, _captured_link=link)
+        source_id = f"press:{row.id}:{update_id}"
+        if key == "agent.paused":
+            # Any other reply waits until the synth is resumed, and then it is no longer true.
+            _state, synth = await self._services.authority.instance_lifecycle(link)
+            part = {"kind": "text", "source_ref": {"key": key, "values": {"name": synth.name}}}
+            await self._services.outbox.plan_status_notice(link, source_id=source_id, parts=[part], message_thread_id=row.message_thread_id)
+            return
+        await self.send_text(key, source_id=source_id, reply_to=row.message_id, thread=row.message_thread_id, _captured_link=link)
 
     async def execute_callback(self, row, *, query_id=None, update_id=None):
         """Perform a press. What the account's own permissions refuse is said so, whichever step finds it out."""
@@ -912,6 +919,9 @@ class TelegramBotChannel(TelegramChannel):
             return
         settings_prompts = getattr(self._services, "settings_prompts", None)
         if settings_prompts is not None and await settings_prompts.execute_callback(self, row, query_id=query_id, update_id=update_id):
+            return
+        task_changes = getattr(self._services, "task_changes", None)
+        if task_changes is not None and await task_changes.execute_callback(self, row, query_id=query_id, update_id=update_id):
             return
         work_chat = getattr(self._services, "work_chat", None)
         if work_chat is not None and await work_chat.execute_callback(self, row, update_id=update_id, query_id=query_id):
@@ -1167,6 +1177,8 @@ class TelegramBotChannel(TelegramChannel):
         if not skill and settings_prompts is not None and await settings_prompts.handle_text(self, update, captured_link=self._admission(update).link):
             self._classified(update)
             return
+        if not skill and await self._task_changes(update):
+            return
         work_inputs = getattr(self._services, "work_text_inputs", None)
         if not skill and work_inputs is not None and await work_inputs.files.handle(self, update, captured_link=self._admission(update).link):
             self._classified(update)
@@ -1201,7 +1213,17 @@ class TelegramBotChannel(TelegramChannel):
                 self._spawn_ingress(self.live_request(link, "send_chat_action", is_current=current, action="typing", message_thread_id=topic))
             await turns.accept(self, update, separate=skill)
 
+    async def _task_changes(self, update) -> bool:
+        """Whether this message answers the open question of what should change in a task's result."""
+        task_changes = getattr(self._services, "task_changes", None)
+        if task_changes is None or not await task_changes.handle(self, update, captured_link=self._admission(update).link):
+            return False
+        self._classified(update)
+        return True
+
     async def _on_voice(self, update, context) -> None:
+        if await self._task_changes(update):
+            return
         voice_notes = getattr(self._services, "voice_notes", None)
         if voice_notes is not None:
             await voice_notes.accept(self, update)
@@ -1209,6 +1231,8 @@ class TelegramBotChannel(TelegramChannel):
             await self._on_unsupported(update, context)
 
     async def _on_unsupported(self, update, context) -> None:
+        if await self._task_changes(update):
+            return
         link, message = self._admission(update).link, update.message
         key = (link.binding_generation, message.chat_id)
         now = self._time()
@@ -1716,11 +1740,14 @@ class TelegramBotChannel(TelegramChannel):
         return await self._services.outbox.plan_product(_captured_link or self.link, source_id=source_id, parts=[part], inbox_rows=inbox_rows, finish_route=finish_route, message_thread_id=thread)
 
     async def _render_source(self, link: BotLink, source: dict, *, plain: bool = False) -> str:
+        from app.telegram_bots import task_time_notices
         from app.telegram_bots.presentation import PRIVACY_KEYS, privacy_values
         from app.telegram_bots.producer import PermanentDeliveryError
 
         if set(source) != {"key", "values"} or not isinstance(source["key"], str) or not isinstance(source["values"], dict):
             raise PermanentDeliveryError("unsupported-source")
+        if source["key"] == task_time_notices.KEY:
+            return await task_time_notices.render_time(self._services, link, source, now=self._now(), plain=plain)
         from app.telegram_bots.publication import PRESS_REPLIES, uses_provider_copy
 
         settings = await await_drained(self._services.settings.get(link.owner_user_id))
@@ -2107,12 +2134,18 @@ class TelegramBotChannel(TelegramChannel):
         scheduled_notice = "scheduled_task" in saved.item.payload or source_key in SCHEDULED_NOTICE_KEYS
         if scheduled_notice and not valid_scheduled_notice(saved.item, part, saved.link, config=self._services.config):
             raise PermanentDeliveryError("unsupported-notification-source")
+        from app.telegram_bots import task_time_notices
+
+        time_notice = task_time_notices.owns(saved.item)
+        if time_notice and not task_time_notices.valid_time_notice(saved.item, part, saved.link):
+            raise PermanentDeliveryError("unsupported-notification-source")
 
         if (
             saved.item.class_ != "reply"
             and work_part is None
             and not rejected_notice(saved.item)
             and not scheduled_notice
+            and not time_notice
             and (
                 set(saved.item.payload) - {"presentation_version", "notification_reserved_at"}
                 or set(part.get("source_ref", {})) != {"key", "values"}
@@ -2224,7 +2257,8 @@ class TelegramBotChannel(TelegramChannel):
             text = work_part[1] if part.get("plain_fallback", False) else work_part[0]
         elif model_part is None:
             text = await self._render_source(saved.link, part["source_ref"], plain=part.get("plain_fallback", False))
-            if uses_provider_copy(saved.link, source_key):
+            if uses_provider_copy(saved.link, source_key) or time_notice:
+                # Its words are read from the database, and read again before it goes out.
                 support_source = part["source_ref"]
             if saved.link.agent_kind == "instance" and source_key in CONNECTION_DISCLOSURE_KEYS:
                 rendered_disclosure = text
@@ -2269,7 +2303,7 @@ class TelegramBotChannel(TelegramChannel):
                 text += "\n" + (button["url"] if part.get("plain_fallback") else escape(button["url"]))
             else:
                 shown = list(markup.inline_keyboard) if isinstance(markup, InlineKeyboardMarkup) else []
-                markup = InlineKeyboardMarkup([[InlineKeyboardButton(render_plain(button_label, settings.locale), url=button["url"])], *shown])
+                markup = InlineKeyboardMarkup([[InlineKeyboardButton(render_plain(button_label, settings.locale, product=self._services.product_name), url=button["url"])], *shown])
         if part.get("force_reply"):
             from telegram import ForceReply
 

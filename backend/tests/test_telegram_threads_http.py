@@ -7,6 +7,7 @@ from uuid import uuid4
 
 import httpx
 import pytest
+from _storage_spaces_test_support import task_tables
 from _telegram_repository_test_support import db as db
 from _telegram_repository_test_support import employee_definition_row
 from fastapi import FastAPI
@@ -36,6 +37,7 @@ from deerflow.persistence.run.sql import RunRepository
 from deerflow.persistence.spaces.model import SpaceRow
 from deerflow.persistence.thread_meta.model import ThreadMetaRow
 from deerflow.persistence.thread_meta.sql import ThreadMetaRepository
+from deerflow.persistence.user.access import DisabledIdentityRow
 from deerflow.runtime.runs.manager import RunManager
 from deerflow.spaces.contract import PrincipalRef, ResolvedPrincipal
 
@@ -55,6 +57,9 @@ async def http_environment(db, monkeypatch, *, instance_transport=None):
         ThreadMetaRow.__table__,
         RunRow.__table__,
         RunChangeClockRow.__table__,
+        # Who reads an assignment depends on its scheduled task and on whose account is on.
+        DisabledIdentityRow.__table__,
+        *(row.__table__ for row in task_tables()),
     ]
     async with db.engine.begin() as connection:
         if db.dialect == "sqlite":

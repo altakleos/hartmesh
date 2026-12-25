@@ -1,0 +1,392 @@
+# Every function that can reach what a task holds, by what it asks first.
+# test_who_reads_a_task.py compares this with the code. "h/" is packages/harness/deerflow/.
+# A new function belongs under [asks]. Anywhere else, say to yourself why no person reads through it.
+
+[asks]
+# A person reads or acts through these: they ask the task's rule, or the conversation's, which asks it.
+app/gateway/agent_discovery.py: conversations detail
+app/gateway/authz.py: require_permission
+app/gateway/context_usage.py: build_context_usage
+app/gateway/conversation_file_home.py: _shown
+app/gateway/conversation_file_import.py: _conversation_capture conversation_scope
+app/gateway/conversation_file_tools.py: bind_conversation_files
+app/gateway/extension_agent_runs.py: _BoundAgentRuns._request _BoundAgentRuns._start _BoundAgentRuns.authorize_control _BoundAgentRuns.cancel _BoundAgentRuns.configuration_evidence _BoundAgentRuns.start_batch_followup _BoundAgentRuns.validate_artifact_source
+app/gateway/native_file_sources.py: prepare_feature_source
+app/gateway/routers/agent_work.py: _work_capacity
+app/gateway/routers/console.py: _own_runs _own_threads _visible_batch_usage console_runs console_stats console_usage
+app/gateway/routers/conversation_files.py: list_presented_files
+app/gateway/routers/feedback.py: create_feedback upsert_feedback
+app/gateway/routers/mcp_tasks.py: cancel_mcp_task get_mcp_task
+app/gateway/routers/project_documents.py: promote_thread_file_to_shelf
+app/gateway/routers/project_thread_files.py: list_project_thread_files
+app/gateway/routers/projects.py: list_project_threads
+app/gateway/routers/run_delivery.py: get_run_delivery
+app/gateway/routers/run_output.py: _read_owned
+app/gateway/routers/runs.py: _resolve_run run_messages
+app/gateway/routers/search.py: message_context
+app/gateway/routers/shared.py: _publish
+app/gateway/routers/subagent_batches.py: export_batch_results list_batch_items
+app/gateway/routers/synth_files.py: assignment_file_content assignment_files save_assignment_file
+app/gateway/routers/thread_activity.py: list_thread_activity
+app/gateway/routers/thread_runs.py: cancel_run create_run_artifact_archive get_run get_run_artifact_archive_manifest get_run_workspace_changes join_existing_run_stream join_run list_run_events list_run_messages list_runs_page stream_existing_run
+app/gateway/routers/threads.py: search_threads
+app/gateway/search_corpus.py: GatewaySearchCorpus._page GatewaySearchCorpus.admitted_row GatewaySearchCorpus.latest_rows GatewaySearchCorpus.listed_threads GatewaySearchCorpus.revision GatewaySearchCorpus.seed_legacy_history GatewaySearchCorpus.thread
+app/gateway/search_storage.py: admit_index_write index_heads sql_threads
+app/gateway/snapshot_publication.py: _matches_current own_snapshots prepare
+app/gateway/stream_auth.py: authorize_owned_thread_stream
+app/gateway/synth_branch.py: admit_branch
+app/gateway/transcript.py: read_conversation
+app/scheduler/service.py: ScheduledTaskService._handle_ordinary_run_completion
+h/agent_instances/areas.py: Area.admit
+h/agent_instances/attention.py: Attention._everything Attention._times Attention.opened Attention.page _owned _waiting_times
+h/agent_instances/conversations.py: AgentConversations._may_go_on AgentConversations._read_rule AgentConversations._readable AgentConversations._reads AgentConversations._validate_authority AgentConversations.allowed AgentConversations.clause AgentConversations.context_admission_in_session AgentConversations.create AgentConversations.inspection AgentConversations.locked_permission AgentConversations.open_threads AgentConversations.open_to AgentConversations.readable AgentConversations.readable_threads
+h/agent_instances/file_recovery.py: _readable _view
+h/agent_instances/human_input.py: HumanInput._lookup HumanInput._receipt HumanInput.command HumanInput.create HumanInput.history HumanInput.list HumanInput.list_page HumanInput.respond HumanInput.responses HumanInput.visible
+h/agent_instances/task_switch.py: TaskSwitch.of_task
+h/agent_instances/timed_task_views.py: TimedTaskViews._visible TimedTaskViews.earlier TimedTaskViews.get TimedTaskViews.of_synth of_person
+h/agent_instances/work.py: AgentWork._can_read_source AgentWork._command AgentWork._count_active AgentWork._can_be_given AgentWork._receipt AgentWork.attempt_for_stop AgentWork.command AgentWork.delegate AgentWork.get AgentWork.history AgentWork.list AgentWork.list_page AgentWork.list_state AgentWork.parent_of_task
+h/agent_instances/work_execution.py: WorkExecution.activation_receipt WorkExecution.reserve
+h/agent_instances/work_states.py: read_state
+h/extensions/completed_run_evidence.py: HostCompletedRunEvidenceReader._owned HostCompletedRunEvidenceReader._resolve_snapshot HostCompletedRunEvidenceReader._run HostCompletedRunEvidenceReader.get_snapshot HostCompletedRunEvidenceReader.list_changed_runs HostCompletedRunEvidenceReader.read_events
+h/extensions/run_evidence.py: StoreRunEvidenceReader.get_run_status StoreRunEvidenceReader.list_changed_runs StoreRunEvidenceReader.list_run_events
+
+[own]
+# Chosen by the person's own id: what a store keeps under somebody else's is not found.
+app/gateway/routers/scheduled_tasks.py: _ensure_task_mutable _task_response _with_run_state acknowledge_scheduled_task_notice create_scheduled_task delete_scheduled_task get_scheduled_task list_scheduled_task_notices list_scheduled_task_runs list_scheduled_tasks pause_scheduled_task resume_scheduled_task trigger_scheduled_task update_scheduled_task
+app/gateway/routers/subagent_batches.py: _owned_batch
+app/gateway/routers/synth_tasks.py: list_scheduled_tasks_of_a_person
+app/gateway/run_inputs.py: _own_run _store list_thread_inputs
+app/gateway/scheduled_task_access.py: _SchedulerCapability _SchedulerCapability._create _SchedulerCapability._ensure_mutable _SchedulerCapability._list _SchedulerCapability._note _SchedulerCapability._pause_or_delete _SchedulerCapability._require _SchedulerCapability._resume _SchedulerCapability._task _SchedulerCapability._update _SchedulerCapability._view _SchedulerCapability.stop_current_schedule prepare_scheduler_capability
+app/gateway/scheduled_task_validation.py: validate_scheduled_task_create validate_scheduled_task_update
+h/subagents/batch_service.py: SubagentBatchService.read_batch_item SubagentBatchService.read_browser_batch_item
+
+[conversation]
+# Part of something that has asked for the conversation, or was started in it. Whoever calls one of these functions is in this list, too.
+app/gateway/agent_conversations.py: admit_request resident_run_admission thread_known
+app/gateway/chat_branch.py: _rollback_target native_branch_scope
+app/gateway/context_usage.py: _resolve_thread_model_name
+app/gateway/conversation_access.py: prepare_conversation_reader prepare_scheduled_conversation_reader
+app/gateway/conversation_file_import.py: receipt_paths require_presented_file
+app/gateway/conversation_file_tools.py: _file_page
+app/gateway/conversation_reader.py: default_history_hidden_run_ids read_visible_message_page scan_visible_thread_messages
+app/gateway/conversation_shared_files.py: _presented_paths
+app/gateway/history_seed.py: reserve_history_seed write_history_seed
+app/gateway/message_senders.py: message_sender require_sent_by
+app/gateway/model_lines.py: captions choice_seen decorate decorate_run inherited seed_branch
+app/gateway/native_artifact_archive.py: native_run_archive
+app/gateway/project_rules.py: ProjectRuleSources.clarification_history ProjectRuleSources.message ProjectRuleSources.proposal_sequences
+app/gateway/routers/_artifact_projection.py: _thread_generation project_artifact
+app/gateway/routers/artifacts.py: reserve_artifact_write
+app/gateway/routers/continued_conversations.py: _read_seed continue_conversation
+app/gateway/routers/features.py: list_features
+app/gateway/routers/mcp_tasks.py: _current_thread_incarnation
+app/gateway/routers/runs.py: stateless_stream stateless_wait
+app/gateway/routers/search.py: _corpus search_workspace
+app/gateway/routers/thread_activity.py: thread_activity_available
+app/gateway/routers/thread_runs.py: _add_batch_item_usage _archive_presented_paths _enrich_thread_message_page _find_interrupted_target_run_id _find_target_run_id _legacy_replay_source _prepare_edit_regenerate_payload _regenerate_target _reject_multi_input_replay _require_run_visible_to_scope _require_single_replay_source _require_successful_source_run _run_responses _run_scope_user_id _scan_thread_message_page _scoped_run_record _source_record _stream_existing_run _thread_ownership_established replayed_turn
+app/gateway/routers/threads.py: _branch_sibling_records _branch_thread_with_reservation _empty_bound_conversation _ensure_thread_for_goal _fetch_raw_pending_writes _get_or_create_thread_record _load_run_durations _materialize_branch _materialize_branch_rows _optional_run_event_store _persist_run_history_metadata_background _resolve_existing_thread _write_thread_state delete_thread_remains
+app/gateway/search_corpus.py: GatewaySearchCorpus.__init__
+app/gateway/services.py: _RawCheckpointReadAccessor.__init__ _RawCheckpointReadAccessor.aget _RawCheckpointReadAccessor.ahistory _consume_until_terminal _ensure_thread_metadata _ensure_thread_metadata_locked _network_answer_was_admitted _orphan_recovery_observed_after_heartbeat _output_capture_preflight _read_wait_checkpoint _start_run _validate_scope_thread_binding abuild_checkpoint_state_accessor apply_checkpoint_to_run_config build_checkpoint_state_accessor build_checkpoint_state_mutation_accessor build_thread_checkpoint_state_accessor build_thread_checkpoint_state_mutation_accessor ensure_checkpoint_history_seeded read_wait_run_result reserve_checkpoint_write resolve_thread_assistant_id sse_consumer start_run_reporting_reuse wait_for_run_completion
+app/gateway/snapshot_publication.py: publish_snapshot
+app/gateway/thread_feed.py: feed_messages history_hidden_run_ids
+h/agent_instances/conversations.py: AgentExecution.thread_paths
+h/agent_instances/earlier_files.py: presented_here presented_root
+h/extensions/run_evidence.py: StoreRunEvidenceReader.__init__ StoreRunEvidenceReaderFactory.__init__ StoreRunEvidenceReaderFactory.for_principal
+h/projects/context.py: resolve_project_context
+h/workspace_changes/__init__.py: __getattr__
+h/workspace_changes/api.py: get_workspace_changes_response
+
+[due]
+# Telegram asks these, and with them whoever may use the synth. They ask the rule once Telegram does.
+h/agent_instances/earlier_files.py: for_everyone
+h/agent_instances/human_input.py: HumanInput._eligible
+
+[step]
+# Part of something that has asked, or that only the host does. Everything that uses one is in this list, too.
+app/gateway/routers/console.py: ConsoleRunItem
+app/gateway/work_execution.py: contain_orphaned_work
+app/scheduler/service.py: ScheduledTaskService._enqueue_notice ScheduledTaskService._record_chat_events _origin_thread_share_lock
+h/agent_instances/attention.py: Attention._questions
+h/agent_instances/conversations.py: AgentConversations._bound AgentConversations.admit_file_export AgentConversations.binding AgentConversations.bindings AgentConversations.described AgentConversations.execution AgentConversations.update_run_metadata
+h/agent_instances/earlier_files.py: _began_before
+h/agent_instances/human_input.py: HumanInput._event HumanInput._mutable_work HumanInput._response_ids HumanInput.decision_sources HumanInput.work_transition
+h/agent_instances/timed_acts.py: TimedTasks._new_files TimedTasks._started TimedTasks._synth_of TimedTasks._tell_the_piece TimedTasks.runs_to_stop
+h/agent_instances/timed_pieces.py: TimedPieces._allowed TimedPieces._locked TimedPieces._outcome TimedPieces._run_is_over TimedPieces.goes_on TimedPieces.next_start TimedPieces.paused_first TimedPieces.run_of TimedPieces.start_admission _attempt_of starts_again
+h/agent_instances/timed_task_views.py: _Piece _Piece.state _at _came_last _came_to_something _newest _pieces _rows _started
+h/agent_instances/timed_tasks.py: _in_an_act _naming _not_begun _of_synths _stands end_what_waits forget_person goes_without_review gone_on holds_back last_made listed made_by made_for_a_time note_end owner_away owner_back pass_on require_newest use_up_date
+h/agent_instances/work.py: AgentWork._apply AgentWork._event AgentWork._is_its_own AgentWork._parent AgentWork._project AgentWork._row AgentWork._validate_snapshot AgentWork._with_attempt
+h/agent_instances/work_execution.py: WorkExecution._assess WorkExecution._current WorkExecution._event WorkExecution._followup WorkExecution._locked WorkExecution._request WorkExecution._sources WorkExecution.activation_exists WorkExecution.observe_run WorkExecution.settle_contained
+h/agent_instances/work_files.py: copy_conversation_files
+h/agent_instances/work_states.py: _add_facts _before
+h/persistence/scheduled_task_details/sql.py: ScheduledTaskDetailsRepository.get_time ScheduledTaskDetailsRepository.list_waiting ScheduledTaskDetailsRepository.words_beside first_answer keep_act
+h/persistence/scheduled_task_runs/notices.py: time_ended
+
+[owner]
+# What the owner alone does to a scheduled task.
+app/gateway/routers/synth_tasks.py: _tasks
+h/agent_instances/timed_acts.py: TimedTasks._act TimedTasks.change TimedTasks.make TimedTasks.pause TimedTasks.run_now TimedTasks.withdraw
+
+[host]
+# The host's own work: no person asked, and what comes out holds no word of a task.
+# The name is one that others have as well, so that its users can't be told by it.
+app/gateway/account_ends.py: HereEnds.look
+app/gateway/agent_sharing.py: _runs stop_work_of
+app/gateway/app.py: _channel_services_lifetime _gateway_lifespan _start_scheduled_task_notification_delivery
+app/gateway/checkpoint_retention.py: enforce_completed_run_retention enforce_thread_retention enforce_trailing_duration_retention
+app/gateway/deps.py: <module> _cleanup_recovered_scheduled_goals _drain_inflight_runs _mark_latest_startup_recovered_threads_error _run_admission_hook get_run_context
+# Whoever takes a store from one of these is found by the store's name.
+app/gateway/deps.py: get_scheduled_task_repo get_scheduled_task_run_repo get_subagent_batch_repo get_thread_store
+app/gateway/routers/features.py: _scheduled_tasks_feature
+app/gateway/search_corpus.py: available_message_search_provider
+app/gateway/left_sessions.py: end_left_sessions
+app/gateway/resident_runtime.py: ResidentRuntime._close_for_file_settlement ResidentRuntime._close_incomplete_resident ResidentRuntime._inventory_runs ResidentRuntime._reconcile_rows ResidentRuntime.drain_workers ResidentRuntime.inventory_runs ResidentRuntime.recover_originals ResidentRuntime.seal ResidentRuntime.settle_pending install_resident_runtime
+app/gateway/run_input_cleanup.py: begin_queued_upload_cleanup
+app/gateway/run_inputs.py: _queued_child_succeeded _recover_unpublished_input _recover_unstarted_input dispatch_one_input dispatch_queued_inputs
+app/gateway/search_storage.py: can_list_sql shared_journal
+app/gateway/storage_spaces.py: initialize_storage_spaces
+app/gateway/synth_worker.py: SynthWorker.recover SynthWorker.stop
+app/gateway/work_execution.py: dispatch_work_stop
+app/scheduler/run_time_bound.py: TimeBoundedScheduledTaskService._a_stopped_run_is_still_unwinding TimeBoundedScheduledTaskService._confirm TimeBoundedScheduledTaskService._locally_unwinding_task_run_ids TimeBoundedScheduledTaskService._stop_overdue_runs_of TimeBoundedScheduledTaskService._supervise_retirements
+app/scheduler/service.py: ScheduledTaskService.__init__ ScheduledTaskService._drain_queue ScheduledTaskService._drain_queued_run ScheduledTaskService._expire_waiting_runs ScheduledTaskService._install_finalization_observers ScheduledTaskService._launch_queued_occurrence ScheduledTaskService._record_launched_run ScheduledTaskService._release_admission_lease ScheduledTaskService._scheduled_error ScheduledTaskService.dispatch_task ScheduledTaskService.handle_run_completion ScheduledTaskService.run_once
+app/scheduler/workers.py: RunWorker.__init__ RunWorker._done_when RunWorker._launch RunWorker._reconcile_leases RunWorker._reconcile_this_process RunWorker._sweep_after_restart RunWorker.provenance
+app/subagent_batches/agent_jobs.py: classify_agent_submission
+app/subagent_batches/continuation.py: BatchContinuations._suppress_source_followups BatchContinuations.cancel BatchContinuations.claim_agent_jobs BatchContinuations.dispatch BatchContinuations.source_finished
+app/subagent_batches/execution.py: BoundBatchItems.run_items
+app/subagent_batches/recovery.py: recover_unavailable_batches
+h/agent_instances/residents.py: ResidentRegistry.__init__ ResidentRegistry._run_ended ResidentRegistry.attempts_in_flight ResidentRegistry.in_flight
+h/agent_instances/runtime.py: complete_environment
+h/agent_instances/timed_acts.py: TimedTasks.__init__
+h/agent_instances/timed_pieces.py: TimedPieces.discard TimedPieces.make TimedPieces.read TimedPieces.recover
+h/agent_instances/timed_tasks.py: forget newest settles
+h/agent_instances/work_execution.py: WorkExecution.context WorkExecution.finish WorkExecution.report
+h/persistence/scheduled_task_details/model.py: NewTaskDetails.row
+h/persistence/scheduled_task_details/sql.py: ScheduledTaskDetailsRepository.get
+h/extensions/host_capabilities.py: HostCapabilities.__init__ HostCapabilities.start
+h/runtime/capture_resources.py: OwnedCheckpointSaver.alist
+h/runtime/context_compaction.py: compact_thread_context
+h/runtime/events/message_seq.py: stamp_messages_with_seq
+h/runtime/events/producer.py: run_producer_context
+h/runtime/events/terminal.py: RecoveryTerminalPublisher.__init__ RecoveryTerminalPublisher.lifecycle_guard _RecoveryRunLifecycleGuard _RecoveryRunLifecycleGuard.__call__ _RecoveryRunLifecycleGuard.check_in_session confirm_terminal_event
+h/subagents/checkpoints.py: subagent_checkpoint_runtime
+h/workspace_changes/recorder.py: record_workspace_changes
+h/extensions/completed_run_evidence.py: HostCompletedRunEvidenceReader.__init__ HostCompletedRunEvidenceReader._content_bytes HostCompletedRunEvidenceReader._content_hash HostCompletedRunEvidenceReader._event_conditions
+h/skills/mutations/service.py: HostSkillMutationService._sources_locked
+
+[operator]
+# Commands on the machine: ids, states and numbers.
+app/gateway/agent_operator_actions.py: OperatorActions._close OperatorActions._unfinished_attempts OperatorActions._wait_closed_work
+app/gateway/agent_operator_rollback.py: _exclude_writers check_rollback
+app/gateway/agent_operator_services.py: OperatorCommands._list OperatorCommands._snapshot OperatorCommands._status operator_services
+app/gateway/auth/accounts.py: AccountsCommand._count_schedules AccountsCommand._end_queued_work _run
+app/subagent_batches/operator.py: BatchOperator.__init__ BatchOperator._run_relation BatchOperator.cancel BatchOperator.list
+h/tui/saved_threads.py: SavedThreads._require_empty SavedThreads._roots
+
+[account]
+# A person's deletion, export and access: what is theirs is chosen by the rules, nothing is shown.
+app/gateway/account_data/chats.py: _Chat.unfinished _checkpoints _follow_up_work _history _decide _delete _left _may_still_write _names_go _reserved _runs_in_memory _streams _works whose
+app/gateway/account_data/register.py: <module>
+app/gateway/account_ends.py: account_work_of
+app/gateway/account_data/delete.py: _purge_search_rows with_data
+app/gateway/account_data/removal.py: Removal._named Removal._nobodys Removal._theirs _still_used
+app/gateway/account_data/selection.py: _ended _locks _only_theirs _that_name_chats _unused_definition allowed in_chats_of_nobody still_shared
+app/gateway/account_export.py: AccountExportService._conversations AccountExportService._schedules _telegram_synths
+app/gateway/auth/account_holds.py: return_grants
+app/gateway/auth/account_work.py: AccountWork._ever_ran AccountWork._occurrences Reach _everything_left parts_still_running
+h/agent_instances/ownership.py: conversations_left_empty hand_over
+h/persistence/user/im_notifications.py: ImNotificationPreferencesRepository.patch
+h/persistence/user/preferences.py: UserPreferencesRepository.has_finished_reply
+
+[other]
+# About the synth itself, or about conversations that belong to no task.
+app/connections/personal_grants.py: _accessible
+app/gateway/agent_discovery.py: _conversations _earlier _view
+app/gateway/provider_keys/model_overview.py: _activity
+app/gateway/routers/agent_home.py: home_operation
+app/gateway/routers/agent_instances.py: _present_memory instance_connections
+app/gateway/routers/service_questions.py: _incarnation
+app/gateway/synth_branch.py: SynthBranchSource._guard SynthBranchSource.create
+h/agent_instances/agent_files.py: AgentFiles.status
+h/agent_instances/areas.py: <module> branching
+h/agent_instances/conversation_folders.py: _deleted_among _guard remove_for_thread
+h/agent_instances/conversation_people.py: _locked _nobody_remains add delete_if_nobody_remains nobody_remains participants require_alone
+h/agent_instances/file_recovery.py: _synth
+h/agent_instances/memory.py: InstanceMemory._admitted execution_memory_enabled
+h/agent_instances/owner_gate.py: require_owner
+h/agent_instances/runtime.py: requester_can_manage
+h/agent_instances/service.py: AgentInstances._enroll AgentInstances.creator_or_owner AgentInstances.get AgentInstances.list AgentInstances.owned AgentInstances.require_owner AgentInstances.space_audience_admission
+h/persistence/mcp_tasks/sql.py: _lock_current_thread_incarnation _matches_current_thread_incarnation
+h/persistence/projects/sql.py: ProjectRepository.delete
+h/persistence/service_questions/sql.py: <module> ServiceQuestionRepository.create
+h/projects/memory.py: _ordinary_project_thread
+h/spaces/provision.py: <module>
+h/spaces/upgrade_record.py: <module> resolve
+
+[telegram]
+# Telegram shows and does nothing before its own check, which stands in attention_authority.py.
+app/telegram_bots/agent_list_authority.py: check_targets
+app/telegram_bots/agent_list_source.py: _read_list
+app/telegram_bots/agent_lists.py: select_agents
+app/telegram_bots/assign.py: prepare_due_date
+app/telegram_bots/assignment_prompt_reopen.py: ReopenAdmission.check_with_permissions
+app/telegram_bots/assignment_prompt_sources.py: AssignmentPromptProjection.check_with_permissions
+app/telegram_bots/assignment_retention.py: assignment_dependencies
+app/telegram_bots/assignment_sources.py: AssignmentProjection.extend AssignmentReader.read
+app/telegram_bots/attempt_output.py: attempt_output
+app/telegram_bots/attention_authority.py: prepare_attention
+app/telegram_bots/authority.py: TelegramAuthority._instance_read TelegramAuthority.instance_send_policy
+app/telegram_bots/errors.py: key_for_reader
+app/telegram_bots/file_refusals.py: _RefusalGuard.check
+app/telegram_bots/instance_file_authority.py: _FileWrite._check_snapshot
+app/telegram_bots/instance_file_exports.py: _FileExport._admit prepare_file_export
+app/telegram_bots/links.py: BotLinkRepository.removed_for_owner
+app/telegram_bots/network.py: check_network_manager
+app/telegram_bots/notification_authority.py: authorize_notification
+app/telegram_bots/notification_disposition.py: retire_obsolete_question
+app/telegram_bots/pages.py: page_address
+app/telegram_bots/policy.py: InstancePolicy.counts
+app/telegram_bots/presentation.py: owner_values
+app/telegram_bots/press_permissions.py: _standing
+app/telegram_bots/publication.py: failure_button
+app/telegram_bots/publication_authority.py: _Admission.instance_rows
+app/telegram_bots/rejected_notices.py: RejectedProjection.check RejectedProjection.extend _PlanProjection.check _PlanProjection.extend
+app/telegram_bots/result_notice_sources.py: ResultNoticeProjection.extend
+app/telegram_bots/result_suggestion_drafts.py: ResultSuggestionDrafts.open
+app/telegram_bots/result_suggestion_source.py: SuggestionOriginProjection.check_with_permissions SuggestionOriginProjection.extend
+app/telegram_bots/retention.py: status_cleanup_anchors
+app/telegram_bots/router.py: _instance_target _policy_owner _policy_reader read_policy
+app/telegram_bots/summary_sources.py: selection_query
+app/telegram_bots/task_changes.py: TaskChanges._admission TaskChanges._finish TaskChanges._question TaskChanges._standing _known
+app/telegram_bots/task_resumes.py: unfinished words
+app/telegram_bots/task_time_notices.py: _Time _enqueue _read may_speak still_told tells_of_pause
+app/telegram_bots/work_actions.py: WorkActionMethods._attempt_work WorkActionMethods._inactive_receipt_link
+app/telegram_bots/work_answer_news.py: AnswerNews.extend
+app/telegram_bots/work_attempt_notices.py: AttemptNotice.extend AttemptNotice.qualify
+app/telegram_bots/work_callback_denials.py: DenialProjection.check_with_permissions DenialProjection.extend WorkCallbackDenials.offer
+app/telegram_bots/work_capacity_offers.py: waiting_origin
+app/telegram_bots/work_capacity_reads.py: CapacityProjection.check CapacityProjection.extend
+app/telegram_bots/work_capacity_sources.py: WorkCapacityOfferProjection.extend
+app/telegram_bots/work_card_inputs.py: _CardProjection.extend
+app/telegram_bots/work_chat_runtime.py: WorkChatRuntime._closed_to WorkChatRuntime._unadmitted_lifecycle
+app/telegram_bots/work_command_stop_completion.py: fixed_stop_delivery
+app/telegram_bots/work_command_stop_retention.py: command_stop_dependencies
+app/telegram_bots/work_comment_cards.py: frozen_comment
+app/telegram_bots/work_continuation_sources.py: ActivationParentProjection.extend
+app/telegram_bots/work_continuation_state.py: child_namespace_owned
+app/telegram_bots/work_continuations.py: ContinuationActionMethods.cancel_continuation
+app/telegram_bots/work_delegate_actions.py: DelegateActionMethods._finish_delegate DelegateActionMethods._stage_no_due DelegateProjection.check_with_permissions DelegateProjection.extend
+app/telegram_bots/work_details.py: WorkDetailProjection.extend
+app/telegram_bots/work_digest_members.py: _QuestionProjection.extend
+app/telegram_bots/work_digest_projection.py: _member_base
+app/telegram_bots/work_edit_drafts.py: EditDraftProjection.check_with_permissions EditDraftProjection.extend
+app/telegram_bots/work_effect_authority.py: _EffectProjection.check _EffectProjection.extend
+app/telegram_bots/work_event_cursors.py: WorkEventCursors.seed_bound
+app/telegram_bots/work_event_delivery.py: WorkEventDelivery._materialize _MaterializationProjection.extend
+app/telegram_bots/work_event_facts.py: event_attempt event_request event_response
+app/telegram_bots/work_event_intents.py: _Projection.response _Projection.settled eligible
+app/telegram_bots/work_event_reader.py: WorkEventReader._consume WorkEventReader._due
+app/telegram_bots/work_execution_readiness.py: prepare_refusal_clock
+app/telegram_bots/work_execution_retention.py: execution_dependencies
+app/telegram_bots/work_execution_sources.py: WorkExecutionProjection.check_with_permissions WorkExecutionProjection.extend
+app/telegram_bots/work_file_exports.py: _WorkFileExport.read _WorkFileProjection.extend
+app/telegram_bots/work_management_actions.py: ManagementProjection.check_with_permissions ManagementProjection.extend
+app/telegram_bots/work_management_delivery.py: WorkManagementPlans.open
+app/telegram_bots/work_management_edit_lineage.py: ManagementEditLineage.extend
+app/telegram_bots/work_management_edit_sources.py: ManagementEditFrame.check_with_permissions ManagementEditFrame.extend
+app/telegram_bots/work_management_recovery.py: RecoveryAuthority.check_with_permissions
+app/telegram_bots/work_management_retention.py: expire_management
+app/telegram_bots/work_management_sources.py: WorkManagementProjection.check_with_permissions WorkManagementProjection.extend
+app/telegram_bots/work_management_ui_retention.py: management_dependencies
+app/telegram_bots/work_news_sources.py: WorkNewsProjection.extend
+app/telegram_bots/work_outcome_origins.py: OutcomeOriginProjection.extend
+app/telegram_bots/work_outcome_reads.py: _OutcomeProjection.extend
+app/telegram_bots/work_outcome_retention.py: outcome_primary_acts
+app/telegram_bots/work_outcomes.py: outcome_text
+app/telegram_bots/work_proposal_news.py: ProposalNews.extend
+app/telegram_bots/work_question_updates.py: QuestionUpdateProjection.extend
+app/telegram_bots/work_request_continuation_retention.py: closed_request request_dependencies
+app/telegram_bots/work_request_continuation_sources.py: RequestParentProof.extend RequestPrimaryProof.extend
+app/telegram_bots/work_request_delivery.py: WorkRequestPlans._plan
+app/telegram_bots/work_request_recovery.py: WorkRequestRecovery._replace _RecoveryProjection.extend
+app/telegram_bots/work_request_source.py: _RequestProjection.extend
+app/telegram_bots/work_result_delivery.py: WorkReviewPlans._freeze
+app/telegram_bots/work_result_navigation.py: capture_navigation
+app/telegram_bots/work_result_recovery.py: WorkResultRecovery._source _ResultRecoveryProjection.extend
+app/telegram_bots/work_result_source.py: _ResultProjection.extend
+app/telegram_bots/work_resume_reminders.py: ResumeReminder.extend
+app/telegram_bots/work_retry_denials.py: RetryDenialProjection.extend RetryDenialProjection.prepare_source WorkRetryDenials.offer WorkRetryDenials.prepare_person denial_reason qualify_retry requester_for
+app/telegram_bots/work_review_event_delivery.py: _ReviewMaterializationProjection.extend
+app/telegram_bots/work_review_recovery.py: _ClosedProjection.check _ClosedProjection.extend
+app/telegram_bots/work_saved_assignment_refusals.py: SavedAssignmentProof.extend
+app/telegram_bots/work_saved_composite_refusals.py: SavedCompositeProof.extend SavedCompositeProof.read
+app/telegram_bots/work_saved_management_refusals.py: SavedManagementProof.extend SavedManagementProof.read
+app/telegram_bots/work_saved_refusals.py: SavedStartProof.check SavedStartProof.extend WorkSavedRefusals.metadata
+app/telegram_bots/work_saved_stop_refusals.py: SavedCommandStopProof.prepare SavedStopProof.extend
+app/telegram_bots/work_start_actions.py: ActivationActionMethods._activation_outcome
+app/telegram_bots/work_start_conversation_sources.py: ContextParentProjection.extend
+app/telegram_bots/work_start_conversations.py: close_saved_start fence_context_child operation_absent
+app/telegram_bots/work_start_refresh.py: UnadmittedStartProjection.extend unadmitted_start
+app/telegram_bots/work_start_retention.py: context_facts context_owners reserved_starts
+app/telegram_bots/work_start_review_acts.py: JournalStartProof.extend
+app/telegram_bots/work_start_status.py: seed_activation_status
+app/telegram_bots/work_status.py: StatusProjection.extend
+app/telegram_bots/work_stop_actions.py: StopDispatchProjection.check StopDispatchProjection.extend StopProjection.extend
+app/telegram_bots/work_stop_news.py: StopNews.extend
+app/telegram_bots/work_stop_refusals.py: StopRefusalProof.extend
+app/telegram_bots/work_stop_retention.py: expired_stop_groups
+app/telegram_bots/work_stop_retries.py: capture_stop_scope
+app/telegram_bots/work_suggestion_projection.py: WorkSuggestionProjection.extend
+app/telegram_bots/work_untied_delivery.py: _NoticeProjection.check
+app/telegram_bots/work_views.py: work_buttons
+
+[uses a step]
+# These use a step, or what reads a conversation, after the person was asked about, for the host, or to refuse. They hand out nothing of a task that the reader may not read.
+app/gateway/account_export.py: AccountExportService._build
+app/gateway/agent_conversations.py: execution_for_run inspection_for_read refuse_typing require_conversation
+app/gateway/agent_discovery.py: thread_bindings
+app/gateway/agent_sharing.py: _stop_jobs
+app/gateway/auth/repositories/sqlite.py: SQLiteUserRepository.enable_identity
+app/gateway/auth_middleware.py: AuthMiddleware.dispatch
+app/gateway/channel_execution_reads.py: _thread_scope
+app/gateway/conversation_access.py: _prepare_owner_bound_conversation_reader
+app/gateway/conversation_people.py: add admit_cancel admit_write delete_abandoned_conversations leave require_alone
+app/gateway/conversation_shared_files.py: conversation_shared_files
+app/gateway/deps.py: langgraph_runtime
+app/gateway/extension_agent_runs.py: _BoundAgentRuns.import_artifact _BoundAgentRuns.read_artifact
+app/gateway/extension_file_scope.py: require_legacy_artifact_scope
+app/gateway/message_senders.py: require_own_changes require_own_turn
+app/gateway/native_screenshots.py: publish_screenshot
+app/gateway/project_rules.py: ProjectRuleSources.version
+app/gateway/provider_keys/search_keys.py: _seal
+app/gateway/resident_runtime.py: ResidentRuntime.settle
+app/gateway/routers/agent_home.py: conversation_file_operation
+app/gateway/routers/agent_instances.py: conversation_instance
+app/gateway/routers/continued_conversations.py: _agent_destination _owned_destination_exists _seed
+app/gateway/routers/scheduled_tasks.py: _with_words_beside
+app/gateway/routers/shared.py: private_snapshot_origins
+app/gateway/routers/shared_conversations.py: share
+app/gateway/routers/synth_tasks.py: withdraw_synth_task
+app/gateway/routers/thread_runs.py: _find_base_checkpoint_before_human _prepare_regenerate_payload _resend_source
+app/gateway/routers/threads.py: _create_thread_locked _delete_thread_data_impl
+app/gateway/run_inputs.py: thread_awaiting_reply
+app/gateway/scheduled_task_access.py: _SchedulerCapability._with_done_when
+app/gateway/services.py: _recover_run_knowledge_scope _require_channel_thread _require_current_network_card start_run
+app/gateway/stream_auth.py: thread_owned_by
+app/gateway/synth_worker.py: SynthWorker._activate SynthWorker._start SynthWorker.hold SynthWorker.preflight SynthWorker.start
+app/gateway/work_execution.py: activate_work activate_work_run make_and_start
+app/scheduler/service.py: ScheduledTaskService._on_finalization
+app/subagent_batches/agent_jobs.py: access_loss_reason dispatch_agent_job
+app/subagent_batches/continuation.py: BatchContinuations.admit_submission BatchContinuations.prepare _require_ordinary_source
+app/telegram_bots/instance_conversation.py: conversation_for
+app/telegram_bots/instance_file_exports.py: _FileExport.read
+app/telegram_bots/instance_refusals.py: recheck_creation_refusal
+app/telegram_bots/task_changes.py: result_controls
+app/telegram_bots/threads.py: ThreadCoordinator._read
+app/telegram_bots/work_event_intents.py: _Projection.write
+app/telegram_bots/work_start_actions.py: ActivationActionMethods._attempt_activation ActivationActionMethods.cancel_activation
+h/agent_instances/earlier_files.py: of_conversation
+h/agent_instances/human_input.py: HumanInput._project HumanInput.without_sources
+h/agent_instances/ownership.py: accounts_turned_off seat_released set_owner
+h/agent_instances/timed_pieces.py: TimedPieces._bring TimedPieces._claimed TimedPieces.goes_on_admission
+h/agent_instances/timed_task_views.py: _time state_of
+h/agent_instances/work.py: AgentWork._admit_sources AgentWork._redact
+h/agent_instances/work_execution.py: WorkAttempt.observe_run WorkExecution.bind WorkExecution.validate WorkExecution.workspace_ready

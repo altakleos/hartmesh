@@ -12,6 +12,15 @@ const colleague = { name: "Nova", isOwner: false, owner: "Ana" };
 const ownerless = { name: "Nova", isOwner: false, owner: null };
 
 describe("refusal sentences name only what their reader can do", () => {
+  it("says what a task still waits for when it is to run now", () => {
+    expect(
+      [enUS, zhCN].map((t) => synthRefusal(t, "piece-waits", owner)),
+    ).toEqual([
+      "This task still waits for an answer or for “Resume”. Go on with that first.",
+      "此任务仍在等待回答或“恢复执行”。请先处理。",
+    ]);
+  });
+
   it("has three forms for full files", () => {
     expect(synthRefusal(enUS, "files-full", owner)).toContain(
       "delete files on Nova's Files tab",
@@ -49,6 +58,32 @@ describe("refusal sentences name only what their reader can do", () => {
     expect(synthRefusal(enUS, "no-access", ownerless, details)).toContain(
       "nobody can share Nova",
     );
+  });
+
+  it("says how the newer piece of a task stands, and no more than is known", () => {
+    const told = (because?: unknown, t = enUS) =>
+      synthRefusal(t, "newer-piece", owner, { extra: { because } });
+    const stands = [
+      "result",
+      "done",
+      "working",
+      "question",
+      "resume",
+      "stopped",
+      "unfinished",
+      "made",
+    ];
+    for (const t of [enUS, zhCN])
+      expect(new Set(stands.map((because) => told(because, t))).size).toBe(8);
+    expect(told("working")).toBe(
+      "The task has run again since and is being worked on. Wait for the new result.",
+    );
+    expect(told("resume", zhCN)).toBe(
+      "任务之后又执行了，正在等待“恢复执行”。请从较新的一次继续。",
+    );
+    for (const because of stands) expect(told(because)).not.toMatch(/piece/);
+    for (const unknown of [undefined, "later", "toString", 3])
+      expect(told(unknown)).toBe(told("made"));
   });
 
   it("never asks an owner who is not there", () => {

@@ -40,6 +40,7 @@ def presentation(source, basis, identity):
         concealed=basis["concealed"],
         outbox_id=identity,
         suggestion_controls=basis.get("suggestion_controls") == 1,
+        task_controls=basis.get("task_controls"),
         **result_options(basis["result_files"]),
     )
 
@@ -63,6 +64,9 @@ def frozen_notice(captured, *, acknowledged=False, pending=False):
             | ({"reveal", "cleanup_id"} if basis.get("version") == 2 else set())
             | ({"navigation_origin"} if "navigation_origin" in basis else set())
             | ({"suggestion_controls"} if "suggestion_controls" in basis else set())
+            | ({"task_controls"} if "task_controls" in basis else set())
+            or "task_controls" in basis
+            and set(basis["task_controls"]) != {"url", "product"}
             or "suggestion_controls" in basis
             and (type(basis["suggestion_controls"]) is not int or basis["suggestion_controls"] != 1)
             or type(basis["version"]) is not int
@@ -123,6 +127,8 @@ class ResultNoticePlans:
         return await await_drained(self._materialize(link, identity))
 
     async def _materialize(self, link, identity):
+        from app.telegram_bots.task_changes import result_controls
+
         async with self.outbox.sessions() as reader:
             row = await reader.get(TelegramOutboxRow, identity)
             if row is None or not row.parts and any(getattr(row, field) is not None for field in ("claim_owner", "claim_id", "claimed_at")):
@@ -146,6 +152,7 @@ class ResultNoticePlans:
             basis = {
                 "version": 1,
                 "suggestion_controls": 1,
+                **await result_controls(writer, link, source),
                 "source": asdict(source),
                 "locale": settings.locale,
                 "concealed": source.protected,

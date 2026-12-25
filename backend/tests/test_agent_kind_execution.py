@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock
 import httpx
 import pytest
 from _storage_spaces_test_support import ALICE
-from sqlalchemy import select
+from sqlalchemy import select, update
 from test_agent_instances import instances as instances
 from test_agent_work_records import work as work
 from test_resident_registry import registry as registry
@@ -17,7 +17,7 @@ from test_work_execution import execution as execution
 
 from deerflow.agent_instances.contract import AgentDenied, ExecutionUnavailable
 from deerflow.persistence.agent_instances.model import AgentInstanceRow
-from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow
+from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkRow
 
 
 @pytest.fixture(autouse=True)
@@ -227,7 +227,7 @@ async def test_work_detail_uses_the_current_run_start_and_keeps_the_list_shape(e
 
 @pytest.mark.asyncio
 async def test_work_capacity_counts_hidden_attempts_but_projects_only_inspectable_ones(execution):
-    service, admitted, row, _sf = execution
+    service, admitted, row, sf = execution
     service.agents.residents = SimpleNamespace(
         work_max=lambda: 3,
         attempts_in_flight=lambda: [
@@ -241,6 +241,14 @@ async def test_work_capacity_counts_hidden_attempts_but_projects_only_inspectabl
     capacity = response.json()["work_capacity"]
     assert capacity["max"] == 3 and capacity["in_use"] == 2
     assert capacity["running"] == [{"instance_id": admitted.instance.id, "instance_name": admitted.instance.name, "work_id": row["id"], "objective": row["objective"], "started_at": None, "requester_id": "alice"}]
+
+    # A colleague's own task takes a place like any other, and of it no more is said than whose synth is at work.
+    async with sf() as session, session.begin():
+        await session.execute(update(AgentWorkRow).values(creator_id="bob", open_to_everyone=False))
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=activation_app(service, admitted)), base_url="http://test") as client:
+        listed = (await client.get(f"/api/agent-instances/{admitted.instance.id}/work")).json()
+    assert listed["work"] == [] and listed["work_capacity"]["in_use"] == 2
+    assert listed["work_capacity"]["running"] == [{"instance_id": admitted.instance.id, "instance_name": admitted.instance.name, "work_id": None, "objective": None, "started_at": None, "requester_id": None}]
 
 
 @pytest.mark.asyncio

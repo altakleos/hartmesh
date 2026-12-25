@@ -98,7 +98,7 @@ class _Schedules:
     def __init__(self) -> None:
         self.rows: dict[str, list[dict]] = {}
 
-    async def list_by_user(self, user_id):
+    async def list_by_user_with_synths(self, user_id):
         return self.rows.get(user_id, [])
 
 

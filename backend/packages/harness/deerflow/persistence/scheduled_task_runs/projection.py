@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING
 from sqlalchemy.orm.attributes import flag_modified
 
 from deerflow.persistence.scheduled_task_runs.notices import record_pause
-from deerflow.scheduler.schedules import pauses_unschedulable
+from deerflow.scheduler.schedules import pauses_unschedulable, stored_next_run_at
 
 if TYPE_CHECKING:
     from datetime import datetime
@@ -99,6 +99,45 @@ def account_launch(task: ScheduledTaskRow, occurrence: ScheduledTaskRunRow, run_
     # timestamp. Callers that also project a result explicitly set updated_at.
     flag_modified(task, "updated_at")
     return True
+
+
+def date_used_up(task: ScheduledTaskRow) -> bool:
+    """Whether a synth's one-time task had its time, by its date or by hand. Only a new date gives it another.
+
+    Its date is emptied for no other reason: whatever turns the task off
+    keeps one that is still to come. The schedule goes on naming a used one,
+    so nothing may compute the next date from that without asking here.
+    """
+    from deerflow.persistence.scheduled_tasks.model import SYNTH_CONTEXT_MODE
+
+    return task.context_mode == SYNTH_CONTEXT_MODE and task.schedule_type == "once" and task.next_run_at is None
+
+
+def is_trial(task: ScheduledTaskRow, occurrence: ScheduledTaskRunRow) -> bool:
+    """Whether a time leaves its task as it was: one started by hand, unless that used up a synth's only date."""
+    return occurrence.trigger == "manual" and not date_used_up(task)
+
+
+def after_nothing_started(task: ScheduledTaskRow, *, now: datetime) -> tuple[str, datetime | None, str | None]:
+    """The status and next date after a scheduled time that never started, and why no date computes.
+
+    A synth's task got its next date when the time entered the queue, and its
+    owner can withdraw it meanwhile, or the synth go to another one who finds it
+    off: all of this stays. A one-time task has failed, unless its owner gave it
+    a new date, which is still to come.
+    """
+    from deerflow.persistence.scheduled_tasks.model import SYNTH_CONTEXT_MODE
+
+    if task.context_mode == SYNTH_CONTEXT_MODE:
+        status = task.status
+        if task.schedule_type == "once" and status not in {"cancelled", "paused"}:
+            if task.next_run_at is None:
+                status = "failed"
+            elif status == "completed":
+                status = "enabled"
+        return status, task.next_run_at, None
+    next_at, schedule_error = stored_next_run_at(task.schedule_type, task.schedule_spec, task.timezone, now=now)
+    return "failed" if task.schedule_type == "once" else "enabled", next_at, schedule_error
 
 
 def pause_unschedulable(task: ScheduledTaskRow, schedule_error: str | None, *, notice_at: datetime | None = None) -> None:

@@ -25,6 +25,10 @@ export type ScheduledTask = {
   end_at?: string | null;
   stop_condition?: string | null;
   goal_objective?: string | null;
+  /** These two are sent once synths have tasks. */
+  done_when?: string | null;
+  /** Whether somebody typed the title, which else follows the words. */
+  own_name?: boolean;
   assistant_id?: string | null;
   latest_scheduled_run?: {
     status: "success" | "failed" | "interrupted";
