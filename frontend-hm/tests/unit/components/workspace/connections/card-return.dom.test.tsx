@@ -158,10 +158,7 @@ test("a synth that is out of reach by now has nothing switched on", async () => 
 
 test("a cancelled sign-in changed nothing, and another refusal keeps its reason", async () => {
   expect(
-    await comeBack(
-      { synth: NOVA, switched_on: false, outcome: "declined" },
-      "none",
-    ),
+    await comeBack({ synth: NOVA, outcome: "declined" }, "none"),
   ).toMatchObject({
     synth: NOVA.id,
     connected: false,
@@ -170,12 +167,19 @@ test("a cancelled sign-in changed nothing, and another refusal keeps its reason"
   cleanup();
   mock.tell.mockReset();
   const { text } = await comeBack(
-    { synth: NOVA, switched_on: false, outcome: "exchange-failed" },
+    { synth: NOVA, outcome: "exchange-failed" },
     "none",
   );
   expect(text).toBe(
     "Sample Mail was not connected. Sample Mail did not finish the sign-in, so nothing was connected. Press Connect again.",
   );
+});
+
+test("a switch nobody recorded is claimed neither way", async () => {
+  expect(await comeBack({ synth: NOVA })).toEqual({
+    toast:
+      "Sample Mail is connected as kim@example.test. Ask your question again to use it.",
+  });
 });
 
 test("a sign-in begun elsewhere is told as before", async () => {
