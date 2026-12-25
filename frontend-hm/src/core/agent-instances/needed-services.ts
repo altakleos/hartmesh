@@ -71,6 +71,23 @@ export function tellCard(
   }, wait);
 }
 
+/**
+ * What a person switched for a synth stands on its card and in the list of their
+ * connections. Where both are on one page, the other of the two is read anew.
+ */
+export function readOnOtherList(
+  client: QueryClient,
+  synth: string,
+  list: "needed-services" | "my-connections",
+) {
+  void client.invalidateQueries({
+    predicate: ({ queryKey }) =>
+      queryKey[0] === "agent-instances" &&
+      queryKey.includes(synth) &&
+      queryKey.includes(list),
+  });
+}
+
 export function useNeededServices(synth: string, ids: readonly string[]) {
   const { user } = useAuth();
   const key = [

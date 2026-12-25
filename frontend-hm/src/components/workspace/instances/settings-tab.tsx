@@ -54,6 +54,7 @@ import { useLifecycleActions } from "./lifecycle-actions";
 import { MemorySection } from "./memory-tab";
 import { PeopleSection } from "./people-section";
 import { PersonalConnections } from "./personal-connections";
+import { SettingsJobCard } from "./settings-job-card";
 import { PauseConfirmation, RenameQuestion } from "./settings-questions";
 
 const rowClass =
@@ -418,6 +419,15 @@ export function SettingsTab({
 
   return (
     <div ref={root} className="mx-auto w-full max-w-[720px] lg:px-6">
+      {feature.start && (
+        <div className={cn("mb-6 empty:hidden", selected && "max-lg:hidden")}>
+          <SettingsJobCard
+            key={instance.id}
+            synth={instance}
+            refresh={() => void actions.refresh()}
+          />
+        </div>
+      )}
       {/* 260 px, and a little more with larger text: the longest word stays clear of its arrow. */}
       <div className="grid min-w-0 items-start gap-7 lg:grid-cols-[calc(240px+1.25rem)_minmax(0,1fr)]">
         <div className={cn("min-w-0 space-y-4", selected && "max-lg:hidden")}>

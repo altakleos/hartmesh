@@ -18,6 +18,7 @@ import {
 } from "@/core/agent-instances/connections";
 import {
   cardReturnKey,
+  readOnOtherList,
   tellCard,
   useNeededServices,
   type CardReturn,
@@ -338,10 +339,12 @@ function ServiceRow({
   const connectable = state === "not-connected" || state === "switched-off";
   const reread = () =>
     void client.invalidateQueries({ queryKey: listKey, exact: true });
-  const read = () =>
-    readAgain(client, listKey, (list: NeededServiceList) =>
+  const read = () => {
+    readOnOtherList(client, synth.id, "my-connections");
+    return readAgain(client, listKey, (list: NeededServiceList) =>
       list.services.find(({ service_id }) => service_id === row.service_id),
     );
+  };
 
   async function change(enable: boolean) {
     if (live.current) return;
