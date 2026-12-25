@@ -244,6 +244,7 @@ def test_startup_stamps_legacy_credentials_only_for_known_entries(pack, sessions
                 account_label=None,
                 scopes_granted=[],
                 access_expires_at=None,
+                first_choice="with",
                 wrap_for_id=lambda row_id: (service.store.cipher.wrap(f"service-connection:{row_id}:access", "offline-access"), None),
             )
     with caplog.at_level(logging.INFO):

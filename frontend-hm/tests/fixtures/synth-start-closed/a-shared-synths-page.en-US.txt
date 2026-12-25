@@ -1,0 +1,225 @@
+## brief
+- main:
+  - button "Hide the menu" [expanded]
+  - link "Synths":
+    - /url: /workspace/synths
+  - img "Synth"
+  - heading "Researcher" [level=1]
+  - text: Shared
+  - paragraph:
+    - text: You own this synth ·
+    - link "Shared with 1 person":
+      - /url: /workspace/instances?instance=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&tab=settings&section=people
+  - paragraph: Researcher remembers what it learns in every conversation and assignment, and may use it with anyone it is shared with, now or later. You can see and change what it remembers.
+  - button "New conversation"
+  - button "Share"
+  - tablist "Researcher":
+    - tab "Conversations"
+    - tab "Files"
+    - tab "Assignments"
+    - tab "Settings" [selected]
+  - tabpanel "Settings":
+    - button "Name Researcher"
+    - link "Brief Research carefully and explain evidence.":
+      - /url: /workspace/instances?instance=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&tab=settings&section=brief
+    - link "Shared with 1 person":
+      - /url: /workspace/instances?instance=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&tab=settings&section=people
+    - link "Company connections 1 switched on":
+      - /url: /workspace/instances?instance=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&tab=settings&section=connections
+    - link "Your connections 1 switched on":
+      - /url: /workspace/instances?instance=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&tab=settings&section=my-connections
+    - link "Memory On":
+      - /url: /workspace/instances?instance=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&tab=settings&section=memory
+    - button "Pause… Nobody can talk to it until you resume it"
+    - button "Hand over… Make a colleague its owner"
+    - button "Delete… Removes it, its memory and all its files"
+    - paragraph: Nothing starts Researcher on a schedule. It works when someone sends a message or starts an assignment.
+    - region "Brief":
+      - heading "Brief" [level=2]
+      - text: Brief
+      - textbox "Brief": Research carefully and explain evidence.
+      - paragraph: This brief also guides what Researcher remembers. A line that only says not to pass something on does not keep it from remembering it. If you want something not remembered, say so in the brief.
+      - paragraph: Researcher follows what this brief says about what to keep to itself. It is an instruction, not a lock.
+      - group: Advanced settings
+      - paragraph: Saving the brief stops what Researcher is doing now; the next message starts it again. Open assignments then wait until you confirm them on the Assignments tab.
+      - button "Save brief"
+
+## connections
+- main:
+  - button "Hide the menu" [expanded]
+  - link "Synths":
+    - /url: /workspace/synths
+  - img "Synth"
+  - heading "Researcher" [level=1]
+  - text: Shared
+  - paragraph:
+    - text: You own this synth ·
+    - link "Shared with 1 person":
+      - /url: /workspace/instances?instance=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&tab=settings&section=people
+  - paragraph: Researcher remembers what it learns in every conversation and assignment, and may use it with anyone it is shared with, now or later. You can see and change what it remembers.
+  - button "New conversation"
+  - button "Share"
+  - tablist "Researcher":
+    - tab "Conversations"
+    - tab "Files"
+    - tab "Assignments"
+    - tab "Settings" [selected]
+  - tabpanel "Settings":
+    - button "Name Researcher"
+    - link "Brief Research carefully and explain evidence.":
+      - /url: /workspace/instances?instance=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&tab=settings&section=brief
+    - link "Shared with 1 person":
+      - /url: /workspace/instances?instance=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&tab=settings&section=people
+    - link "Company connections 1 switched on":
+      - /url: /workspace/instances?instance=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&tab=settings&section=connections
+    - link "Your connections 1 switched on":
+      - /url: /workspace/instances?instance=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&tab=settings&section=my-connections
+    - link "Memory On":
+      - /url: /workspace/instances?instance=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&tab=settings&section=memory
+    - button "Pause… Nobody can talk to it until you resume it"
+    - button "Hand over… Make a colleague its owner"
+    - button "Delete… Removes it, its memory and all its files"
+    - paragraph: Nothing starts Researcher on a schedule. It works when someone sends a message or starts an assignment.
+    - region "Company connections":
+      - heading "Company connections" [level=2]
+      - 'button "When you send a message here, Researcher can use: Sample Mail, your Sample Mail. What you write or attach can be sent there."'
+      - paragraph: Switch on a company connection to let Researcher use it in every conversation and assignment. It acts with the company's account.
+      - paragraph: Researcher uses these connections without asking anyone first. Anything in Researcher's library may be sent through them too.
+      - list:
+        - listitem:
+          - text: Sample Mail Switched on by you, Oct 16, 2026
+          - 'button "Details: Sample Mail"': Details
+          - switch "Sample Mail" [checked]
+
+## my-connections
+- main:
+  - button "Hide the menu" [expanded]
+  - link "Synths":
+    - /url: /workspace/synths
+  - img "Synth"
+  - heading "Researcher" [level=1]
+  - text: Shared
+  - paragraph:
+    - text: You own this synth ·
+    - link "Shared with 1 person":
+      - /url: /workspace/instances?instance=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&tab=settings&section=people
+  - paragraph: Researcher remembers what it learns in every conversation and assignment, and may use it with anyone it is shared with, now or later. You can see and change what it remembers.
+  - button "New conversation"
+  - button "Share"
+  - tablist "Researcher":
+    - tab "Conversations"
+    - tab "Files"
+    - tab "Assignments"
+    - tab "Settings" [selected]
+  - tabpanel "Settings":
+    - button "Name Researcher"
+    - link "Brief Research carefully and explain evidence.":
+      - /url: /workspace/instances?instance=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&tab=settings&section=brief
+    - link "Shared with 1 person":
+      - /url: /workspace/instances?instance=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&tab=settings&section=people
+    - link "Company connections 1 switched on":
+      - /url: /workspace/instances?instance=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&tab=settings&section=connections
+    - link "Your connections 1 switched on":
+      - /url: /workspace/instances?instance=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&tab=settings&section=my-connections
+    - link "Memory On":
+      - /url: /workspace/instances?instance=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&tab=settings&section=memory
+    - button "Pause… Nobody can talk to it until you resume it"
+    - button "Hand over… Make a colleague its owner"
+    - button "Delete… Removes it, its memory and all its files"
+    - paragraph: Nothing starts Researcher on a schedule. It works when someone sends a message or starts an assignment.
+    - region "Your connections":
+      - heading "Your connections" [level=2]
+      - paragraph: Switch on one of your own connections to let Researcher use it when you send a message, and only then. It acts as your account. Nobody else sees or changes your switches.
+      - paragraph: "The other people in the conversation, now or later, see what your connections bring back. What Researcher learns from it is treated like something you told it: it joins its memory, and Researcher may use it with anyone it is shared with, now or later."
+      - list:
+        - listitem:
+          - text: Sample Mail toni@example.com · Connected
+          - switch "Let Researcher use your Sample Mail" [checked]
+      - paragraph: Switches are removed when you lose access to Researcher, when your account is turned off, or when you disconnect the service, and are not restored.
+
+## the window that shares it
+- dialog "Share Researcher":
+  - heading "Share Researcher" [level=2]
+  - text: Add people
+  - paragraph: Type the beginning of your colleague's email address.
+  - combobox "Add people"
+  - listbox "Add people"
+  - paragraph: The people you add can talk to Researcher, open its library and see its assignments. They cannot read your conversations, and you cannot read theirs. Sharing gives Researcher none of their files.
+  - paragraph: Researcher remembers what it learns in every conversation and assignment, and may use it with anyone it is shared with, now or later. You can see and change what it remembers.
+  - button "Cancel"
+  - button "Share"
+  - button "Close"
+
+## people
+- main:
+  - button "Hide the menu" [expanded]
+  - link "Synths":
+    - /url: /workspace/synths
+  - img "Synth"
+  - heading "Researcher" [level=1]
+  - text: Shared
+  - paragraph:
+    - text: You own this synth ·
+    - link "Shared with 1 person":
+      - /url: /workspace/instances?instance=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&tab=settings&section=people
+  - paragraph: Researcher remembers what it learns in every conversation and assignment, and may use it with anyone it is shared with, now or later. You can see and change what it remembers.
+  - button "New conversation"
+  - button "Share"
+  - tablist "Researcher":
+    - tab "Conversations"
+    - tab "Files"
+    - tab "Assignments"
+    - tab "Settings" [selected]
+  - tabpanel "Settings":
+    - button "Name Researcher"
+    - link "Brief Research carefully and explain evidence.":
+      - /url: /workspace/instances?instance=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&tab=settings&section=brief
+    - link "Shared with 1 person":
+      - /url: /workspace/instances?instance=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&tab=settings&section=people
+    - link "Company connections 1 switched on":
+      - /url: /workspace/instances?instance=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&tab=settings&section=connections
+    - link "Your connections 1 switched on":
+      - /url: /workspace/instances?instance=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&tab=settings&section=my-connections
+    - link "Memory On":
+      - /url: /workspace/instances?instance=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&tab=settings&section=memory
+    - button "Pause… Nobody can talk to it until you resume it"
+    - button "Hand over… Make a colleague its owner"
+    - button "Delete… Removes it, its memory and all its files"
+    - paragraph: Nothing starts Researcher on a schedule. It works when someone sends a message or starts an assignment.
+    - region "Shared with":
+      - heading "Shared with" [level=2]
+      - list:
+        - listitem: default@test.local (you) Owner
+        - listitem:
+          - text: Alex Rivera alex@example.test
+          - button "Remove Alex Rivera": Remove
+      - button "Add people"
+
+## the window that removes a person
+- dialog "Remove Alex Rivera from Researcher?":
+  - heading "Remove Alex Rivera from Researcher?" [level=2]
+  - text: Alex Rivera alex@example.test
+  - paragraph: They can no longer open Researcher, their conversations with it, or the files of those conversations. A reply running for them stops.
+  - paragraph: If you share Researcher with them again later, their conversations come back.
+  - button "Cancel"
+  - button "Remove"
+  - button "Close"
+
+## asked
+GET /api/agent-instances/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+GET /api/agent-instances/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/connections
+GET /api/agent-instances/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/definition
+GET /api/agent-instances/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/lifecycle
+GET /api/agent-instances/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/memory
+GET /api/agent-instances/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/my-connections
+GET /api/agent-instances/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/sharing
+GET /api/agent-instances/notices
+GET /api/channels/providers
+GET /api/features
+GET /api/human-input
+GET /api/models
+GET /api/plugins
+GET /api/scheduled-tasks/notices
+GET /api/v1/auth/users
+GET /api/v1/themes
+POST /api/langgraph/threads/search

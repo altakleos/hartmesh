@@ -36,6 +36,7 @@ import {
   useLifecycleActions,
   useLifecycleModal,
 } from "./lifecycle-actions";
+import { NARROW_BUTTON } from "./narrow-button";
 
 const EFFORTS = ["low", "medium", "high"];
 
@@ -293,12 +294,12 @@ function BriefEditor({
         )}
       </div>
       <details ref={advanced} className="group space-y-3">
-        <summary className="control-target flex cursor-pointer list-none items-center gap-2 rounded-sm text-sm font-semibold [&::-webkit-details-marker]:hidden">
+        <summary className="control-target flex cursor-pointer list-none items-center gap-2 rounded-sm text-sm font-semibold wrap-anywhere [&::-webkit-details-marker]:hidden">
           <ChevronRight aria-hidden className="size-4 group-open:rotate-90" />
           {words.advanced}
         </summary>
         <p className="text-muted-foreground text-sm">{words.advancedHelp}</p>
-        <div className="grid gap-3">
+        <div className="grid grid-cols-1 gap-3">
           <label className="space-y-1 text-sm">
             <span className="block">{words.model}</span>
             <select
@@ -435,11 +436,18 @@ function BriefEditor({
       ) : error && !invalid ? (
         <p role="alert">{error}</p>
       ) : null}
-      <Button type="button" disabled={!canSave} onClick={() => void apply()}>
-        {retrying || (refused && !namedRefusal)
-          ? copy.retry
-          : settings.saveBrief}
-      </Button>
+      <div className="@container">
+        <Button
+          type="button"
+          className={NARROW_BUTTON}
+          disabled={!canSave}
+          onClick={() => void apply()}
+        >
+          {retrying || (refused && !namedRefusal)
+            ? copy.retry
+            : settings.saveBrief}
+        </Button>
+      </div>
       {saved && <p role="status">{copy.settings.briefApplied}</p>}
     </section>
   );

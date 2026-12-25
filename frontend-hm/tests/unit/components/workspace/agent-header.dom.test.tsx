@@ -4,6 +4,7 @@ import { fireEvent, screen, waitFor } from "@testing-library/react";
 const state = rs.hoisted(() => ({
   feature: {} as Record<string, unknown>,
   role: "user",
+  permissions: ["agents:write", "threads:write"],
   push: rs.fn(),
 }));
 rs.mock("next/navigation", () => ({
@@ -16,7 +17,7 @@ rs.mock("@/core/auth/AuthProvider", () => ({
     user: {
       id: "owner-1",
       system_role: state.role,
-      permissions: ["agents:write", "threads:write"],
+      permissions: state.permissions,
     },
   }),
 }));
@@ -33,6 +34,7 @@ const features = rs.hoisted(() => ({
 }));
 rs.mock("@/core/features", () => features);
 rs.mock("@/core/features/hooks", () => features);
+rs.mock("@/core/features/synth-start", () => ({ useSynthStart: () => false }));
 rs.mock("@/components/workspace/person-name", () => ({
   usePersonName: () => "Kim",
   usePersonNames: (ids: string[]) =>
@@ -79,6 +81,7 @@ const start = () =>
   screen.getByRole<HTMLButtonElement>("button", { name: "New conversation" });
 beforeEach(() => {
   state.role = "user";
+  state.permissions = ["agents:write", "threads:write"];
   state.feature = {
     known: true,
     enabled: true,
@@ -147,6 +150,75 @@ test("the owner of a shared synth shares it from the header, also while nobody w
   fireEvent.click(screen.getByRole("button", { name: copy.select.share }));
   const dialog = await screen.findByRole("dialog");
   expect(dialog.textContent).toContain(copy.share.titleOne("Nova"));
+});
+const copyButton = () =>
+  screen.queryByRole("button", { name: "Make a shared copy" });
+const withStart = (synths = { allowed: 9, inUse: 2, perUser: 5, mine: 1 }) => {
+  state.feature = { ...state.feature, start: true, synths };
+};
+test("the owner of a private synth goes from its header to the page for a shared copy", () => {
+  withStart();
+  show({ sharing: "private" });
+  expect(screen.queryByRole("button", { name: "Share" })).toBeNull();
+  fireEvent.click(copyButton()!);
+  expect(state.push).toHaveBeenCalledWith(
+    `/workspace/synths/copy?instance=${"a".repeat(32)}`,
+  );
+});
+test("without a free place the header says why and stays", () => {
+  withStart({ allowed: 9, inUse: 7, perUser: 5, mine: 5 });
+  const view = show({ sharing: "private" });
+  expect(screen.queryByRole("alert")).toBeNull();
+  fireEvent.click(copyButton()!);
+  const reason = screen.getByRole("alert");
+  expect(reason.textContent).toBe(
+    copy.refusals["synth-owner-limit"].self(5, 5),
+  );
+  expect(copyButton()!.getAttribute("aria-describedby")).toBe(reason.id);
+  expect(state.push).not.toHaveBeenCalled();
+  // A place that becomes free takes the reason away again.
+  withStart();
+  view.show(header({ sharing: "private" }));
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+test("while synths are held no copy is begun, and the block says why", () => {
+  withStart();
+  state.feature = {
+    ...state.feature,
+    execution: "unavailable",
+    reason: "operator-hold",
+  };
+  show({ sharing: "private" });
+  expect(copyButton()!.getAttribute("aria-disabled")).toBe("true");
+  fireEvent.click(copyButton()!);
+  expect(state.push).not.toHaveBeenCalled();
+});
+test.each([
+  ["this release has no copies", { sharing: "private" }, false, false],
+  ["it is shared already", { sharing: "shared" }, true, false],
+  [
+    "it is somebody else's",
+    { sharing: "private", access: "shared" },
+    true,
+    false,
+  ],
+  ["it is being changed or deleted", { sharing: "private" }, true, true],
+  [
+    "it is not finished",
+    { sharing: "private", status: "provisioning" },
+    true,
+    false,
+  ],
+] as const)("no copy is offered when %s", (_case, synth, open, pending) => {
+  if (open) withStart();
+  show(synth, pending);
+  expect(copyButton()).toBeNull();
+});
+test("no copy is offered to a person who may create nothing", () => {
+  withStart();
+  state.permissions = ["threads:write"];
+  show({ sharing: "private" });
+  expect(copyButton()).toBeNull();
 });
 test("nobody else is offered sharing", () => {
   show({ access: "shared", owner_id: "kim" });

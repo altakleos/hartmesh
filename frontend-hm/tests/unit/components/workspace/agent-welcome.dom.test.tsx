@@ -20,6 +20,29 @@ rs.mock("@/components/ai-elements/prompt-input", () => ({
     textInput: { value: state.input, setInput: state.setInput },
   }),
 }));
+const gate = rs.hoisted(() => ({ start: false, asked: rs.fn() }));
+rs.mock("@/core/features/synth-start", () => ({
+  useSynthStart: () => gate.start,
+}));
+rs.mock("@/core/people/hooks", () => ({
+  usePeople: (ids: string[]) => {
+    ids.forEach((id) => gate.asked(id));
+    return new Map(
+      ids.map((id) => [
+        id,
+        {
+          status: "ready",
+          person: {
+            id,
+            name: "Ana",
+            email: `${id}@example.com`,
+            active: true,
+          },
+        },
+      ]),
+    );
+  },
+}));
 rs.mock("@/components/workspace/telegram/instance-controls", () => ({
   TelegramInstanceTip: () => null,
 }));
@@ -72,6 +95,8 @@ const show = (overrides: Partial<SynthDetail> = {}) =>
 beforeEach(() => {
   state.query = "welcome=1";
   state.input = "";
+  gate.start = false;
+  gate.asked.mockReset();
   state.setInput.mockReset().mockImplementation((value: string) => {
     state.input = value;
   });
@@ -135,6 +160,37 @@ test("an existing draft is preserved and welcome still consumes the parameter", 
   expect(location.search).toBe("");
 });
 
+const colleague = { access: "shared", owner_id: "ana" } as const;
+test("until the new beginning is open a colleague's new conversation says nothing of the owner", () => {
+  state.query = "";
+  for (const owner_id of ["ana", null]) {
+    const view = show({ ...colleague, owner_id, ...opened(4) });
+    expect(document.body.textContent).not.toMatch(/Ana|remember/);
+    view.unmount();
+  }
+  expect(gate.asked).not.toHaveBeenCalled();
+});
+test("a colleague reads in every new conversation whose synth it is and who reads its memory", () => {
+  state.query = "";
+  gate.start = true;
+  for (const count of [1, 4]) {
+    const view = show({ ...colleague, ...opened(count) });
+    expect(
+      screen.getAllByText(
+        "Ana shares it with you, and can read what it remembers.",
+      ),
+    ).toHaveLength(1);
+    view.unmount();
+  }
+  const ownerless = show({ ...colleague, owner_id: null, ...opened(4) });
+  expect(
+    screen.getByText(enUS.synths.memoryNoticeOwnerless("Nova")),
+  ).toBeDefined();
+  expect(document.body.textContent).not.toContain("shares it with you");
+  ownerless.unmount();
+  show(opened(4));
+  expect(document.body.textContent).not.toContain("shares it with you");
+});
 test("a colleague sees no sharing invitation at the start", () => {
   state.query = "";
   show({ sharing: "shared", access: "shared", shared_count: 0, ...opened(1) });

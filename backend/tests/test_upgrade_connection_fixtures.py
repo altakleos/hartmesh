@@ -165,6 +165,33 @@ def test_an_added_field_is_overlooked_only_with_the_value_an_upgrade_gives_it(in
         compare_upgrade(saved, {**saved, "tables": stored_snapshot(engine, cipher)})
 
 
+@pytest.mark.parametrize("choice", ["without", None])
+def test_a_switch_from_before_must_still_give_everything(tmp_path, choice):
+    from datetime import UTC, datetime
+
+    import sqlalchemy as sa
+
+    from deerflow.persistence.base import Base
+    from deerflow.persistence.service_connections.model import SynthConnectionGrantRow
+
+    engine = sa.create_engine(f"sqlite:///{tmp_path / 'grants.db'}")
+    older = sa.Table(GRANTS, sa.MetaData(), *(sa.Column(column.name, column.type, primary_key=column.primary_key) for column in SynthConnectionGrantRow.__table__.columns if column.name != "choice"))
+    older.create(engine)
+    Base.metadata.create_all(engine, tables=[Base.metadata.tables[name] for name in CONNECTION_TABLES])
+    with engine.begin() as db:
+        db.execute(older.insert().values(agent_instance_id="one", connection_id="of-ana", user_id="ana", granted_at=datetime(2026, 12, 1, tzinfo=UTC)))
+    saved = {"files": "unchanged", "tables": stored_snapshot(engine, None)}
+    with engine.begin() as db:
+        db.execute(sa.text(f"ALTER TABLE {GRANTS} ADD COLUMN choice VARCHAR(16)"))
+        db.execute(sa.text(f"UPDATE {GRANTS} SET choice = 'with'"))
+    assert compare_upgrade(saved, {**saved, "tables": stored_snapshot(engine, None)})["new_empty_tables"] == []
+    with engine.begin() as db:
+        db.execute(sa.text(f"UPDATE {GRANTS} SET choice = :choice"), {"choice": choice})
+    with pytest.raises(AssertionError, match=f"existing {GRANTS} data changed"):
+        compare_upgrade(saved, {**saved, "tables": stored_snapshot(engine, None)})
+    engine.dispose()
+
+
 def test_a_schema_transition_preserves_existing_tables_and_adds_only_empty_tables():
     old = {"files": "file-one", "tables": {}}
     empty = {name: {"count": 0, "digest": "empty"} for name in CONNECTION_TABLES}

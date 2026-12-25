@@ -1,3 +1,4 @@
+import { ADDED_SENTENCE } from "@/core/agent-instances/added-sentence";
 import { DEFAULT_PRODUCT_NAME } from "@/core/product";
 
 import { chatModelsZh } from "./chat-models-zh";
@@ -385,6 +386,7 @@ export function createZhCN(product: string): Translations {
         bodyMemoryOff: "它会在对话之间保留文件，也可以读取公司共享。",
         onlyYouOwn: "目前只有你可以使用它。",
         shareLater: "你可以现在共享，也可以稍后共享。",
+        sharedBy: (owner) => `${owner} 与你共享了它，并可以查看它记住的内容。`,
         sharedHere: (count) => `已共享给 ${count} 人。`,
         addHereHelp:
           "要让其中一人参与这次对话，请在这里添加对方。对方随后可以看到整个对话。",
@@ -637,6 +639,12 @@ export function createZhCN(product: string): Translations {
         `${name} 的记忆已关闭：它既不会学习新内容，也不会使用已记住的内容。它的下一位所有者可以开启。`,
       avatar: { label: "Synth" },
       sharing: { private: "私有", shared: "共享" },
+      begin: {
+        introduction:
+          "Synth 是负责某一类工作的 AI 同事。它有自己的名字和职责说明，并且会记住内容。",
+        inList:
+          "Synth 是负责某一类工作的 AI 同事。它有自己的名字、职责说明、记忆和文件。",
+      },
       firstOffer: {
         question: "你经常需要做这类事吗？",
         description:
@@ -720,6 +728,8 @@ export function createZhCN(product: string): Translations {
         takeOff: (person) => `将 ${person} 从列表中移除`,
         givesOne: (name) =>
           `添加的人可以与 ${name} 对话、打开它的资料库并查看它的任务。他们无法阅读你的对话，你也无法阅读他们的对话。共享不会将他们的文件交给 ${name}。`,
+        peopleGetOne: (remembers, onlyOpenTasks) =>
+          `你添加的人可以使用它、打开它的资料库、${onlyOpenTasks ? "查看对所有人开放的任务" : "查看它的任务"}并阅读它的职责说明。他们无法打开你的对话${remembers ? "，但它可能会把你告诉它的内容告诉他们" : ""}。`,
         failedOne: (name) => `无法共享 ${name}。请重试。`,
         failedMany: "无法更改共享。请重试。",
         sharedTitle: "已共享",
@@ -728,6 +738,8 @@ export function createZhCN(product: string): Translations {
         tooManyPeople: "一次最多可添加或移除 50 人。",
         gives:
           "你添加的人可以与这些 Synth 对话、打开它们的资料库并查看它们的任务。他们无法阅读你的对话，你也无法阅读他们的对话。共享不会让 Synth 获得对方的任何文件。",
+        peopleGet: (remember) =>
+          `你添加的人可以使用这些 Synth、打开它们的资料库并阅读它们的职责说明。他们无法打开你的对话${remember ? "，但这些 Synth 可能会把你告诉它们的内容告诉他们" : ""}。`,
         removes:
           "被移除的人将无法再打开这些 Synth、与它们的对话以及这些对话的文件。正在为他们运行的回复会停止。如果之后再次共享，他们的对话会恢复。",
         apply: "应用",
@@ -773,8 +785,7 @@ export function createZhCN(product: string): Translations {
           },
           permanent: "之后无法更改此选择。",
         },
-        briefSuggestion:
-          "别人告诉你的关于他们自己或某位同事的事情，不要告诉其他人，除非对方显然希望你转告。",
+        briefSuggestion: ADDED_SENTENCE["zh-CN"],
         briefSuggestionHelp:
           "第一句是建议内容：你可以保留、修改或删除。Synth 会遵循职责说明中关于哪些内容不外传的要求。这是一条指令，并不能强制做到。",
         filesNote: "新 Synth 不会获得你的任何文件。请附加它需要的文件。",
@@ -787,6 +798,7 @@ export function createZhCN(product: string): Translations {
           `${name} 已创建，但未能打开第一个对话。请点击“新对话”重试。`,
       },
       page: {
+        makeCopy: "创建共享副本",
         youOwn: "你是此 Synth 的所有者",
         pausedTitle: (name) => `${name} 已暂停。`,
         pausedOwnerHelp: "在你恢复它之前，任何人都无法与它对话或启动它的任务。",
@@ -912,6 +924,16 @@ export function createZhCN(product: string): Translations {
           "此对话中仍有工作在进行，因此未作任何更改。请在完成后再试。",
         privacy: (name) =>
           `只有本对话中的人可以阅读此对话。${name} 会记住在这里了解到的内容，并可能在与任何共享对象（无论现在还是以后）交谈时用到。`,
+        hearLater: (name) =>
+          `你共享 ${name} 之后，它可能会把你在这里说的内容告诉同事。`,
+        hearOne: (person, name) =>
+          `${person} 无法打开此对话，但 ${name} 可能会把你在这里说的内容告诉对方。`,
+        hearSome: (people, name) =>
+          `${people.slice(0, -1).join("、")} 和 ${people.at(-1)} 无法打开此对话，但 ${name} 可能会把你在这里说的内容告诉他们。`,
+        hearMany: (count, name) =>
+          `有 ${count} 位同事无法打开此对话，但 ${name} 可能会把你在这里说的内容告诉他们。`,
+        hearAll: (name) =>
+          `所有可以使用 ${name} 的人都在此对话中。如果以后共享给其他人，它可能会把你在这里说的内容告诉他们。`,
         privacyMemoryOff: (name) =>
           `只有本对话中的人可以阅读此对话。${name} 的记忆已关闭，关闭期间 ${name} 不会记住这里的内容。`,
         unavailable: "你已无法再使用此对话。",
@@ -2560,6 +2582,7 @@ export function createZhCN(product: string): Translations {
       peopleControl: (n) => `此对话中的人员：${n} 人`,
       peopleCount: (n) => `${n} 人`,
       openSynth: (name) => `打开 ${name} 的页面`,
+      shareSynth: (name) => `共享 ${name}`,
       synthFiles: "此对话的文件",
       leave: "从我的列表中移除…",
       you: "（你）",
@@ -3864,6 +3887,7 @@ export const synthSettingsZhCN: typeof synthSettingsEnUS = {
   removeUnnamed: (name) => `要将这位同事从 ${name} 中移除吗？`,
   removeImpact: (name) =>
     `对方将无法打开 ${name}、与它的对话或这些对话中的文件。正在为对方生成的回复会停止。`,
+  removeKeeps: (first) => `它会保留${first}告诉它的内容。`,
   removeCanShareAgain: (name) =>
     `如果以后再次与对方共享 ${name}，对方的对话会恢复。`,
   removed: (person, name) => `已将 ${person} 从 ${name} 中移除。`,

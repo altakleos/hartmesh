@@ -2,6 +2,7 @@ import { defineConfig, devices } from "@playwright/test";
 
 const fixturePort = process.env.CONNECTION_FIXTURE_PORT ?? "3913";
 const providerAppPort = process.env.PROVIDER_APP_FIXTURE_PORT ?? "3915";
+const choicePort = process.env.SERVICE_CHOICE_FIXTURE_PORT ?? "3916";
 const frontendPort = process.env.E2E_FRONTEND_PORT ?? "3914";
 const baseURL = `http://127.0.0.1:${frontendPort}`;
 
@@ -34,6 +35,19 @@ const config = defineConfig({
         PROVIDER_APP_FIXTURE_PORT: providerAppPort,
       },
       url: `http://127.0.0.1:${providerAppPort}/fixture`,
+      timeout: 90_000,
+      reuseExistingServer: false,
+    },
+    {
+      // The routes of a synth, with what is not opened yet.
+      cwd: "../backend",
+      command:
+        "uv run --no-sync python -m pytest -q -p no:cacheprovider tests/support/service_choice_gateway.py",
+      env: {
+        PYTHONPATH: "tests:.:packages/harness",
+        SERVICE_CHOICE_FIXTURE_PORT: choicePort,
+      },
+      url: `http://127.0.0.1:${choicePort}/health`,
       timeout: 90_000,
       reuseExistingServer: false,
     },

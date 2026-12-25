@@ -9,8 +9,16 @@ import { getPeople } from "@/core/people/api";
 import { usePeople } from "@/core/people/hooks";
 
 const clients: QueryClient[] = [];
-function Probe({ ids, label = "people" }: { ids: string[]; label?: string }) {
-  const people = usePeople(ids);
+function Probe({
+  ids,
+  label = "people",
+  anew,
+}: {
+  ids: string[];
+  label?: string;
+  anew?: string;
+}) {
+  const people = usePeople(ids, { anew });
   return (
     <output data-testid={label}>
       {JSON.stringify(Object.fromEntries(people))}
@@ -90,6 +98,49 @@ test("does not turn lookup failures into former colleagues or retry on mount", a
   view.rerender(tree(<Probe ids={["lee"]} label="second" />));
   await waitFor(() => expect(state("second").lee.status).toBe("error"));
   expect(getPeople).toHaveBeenCalledTimes(1);
+});
+
+test("reads kept people again where it is asked to, and says so while it does", async () => {
+  const answer = (active: boolean) => ({
+    users: [{ id: "ana", email: "ana@example.com", name: null, active }],
+  });
+  rs.mocked(getPeople).mockResolvedValueOnce(answer(true));
+  const { view, tree } = start(["ana"]);
+  await waitFor(() => expect(state().ana.status).toBe("ready"));
+  const show = (anew: string) =>
+    view.rerender(
+      tree(<Probe key="anew" ids={["ana"]} label="anew" anew={anew} />),
+    );
+
+  rs.mocked(getPeople).mockResolvedValueOnce(answer(false));
+  show("1");
+  expect(state("anew").ana).toMatchObject({ status: "ready", reading: true });
+  await waitFor(() => expect(state("anew").ana.person.active).toBe(false));
+  expect(state("anew").ana.reading).toBeUndefined();
+
+  rs.mocked(getPeople).mockResolvedValueOnce(answer(true));
+  show("2");
+  await waitFor(() => expect(state("anew").ana.person.active).toBe(true));
+  show("2");
+  expect(getPeople).toHaveBeenCalledTimes(3);
+});
+
+test("keeps the names it has when they cannot be read again", async () => {
+  const ana = { id: "ana", email: "ana@example.com", name: null, active: true };
+  rs.mocked(getPeople).mockResolvedValueOnce({ users: [ana] });
+  const { view, tree } = start(["ana"]);
+  await waitFor(() => expect(state().ana.status).toBe("ready"));
+  rs.mocked(getPeople).mockRejectedValueOnce(new Error("offline"));
+  view.rerender(
+    tree(
+      <>
+        <Probe ids={["ana"]} />
+        <Probe key="anew" ids={["ana"]} label="anew" anew="1" />
+      </>,
+    ),
+  );
+  await waitFor(() => expect(state("anew").ana.failed).toBe(true));
+  expect(state().ana).toMatchObject({ status: "ready", person: ana });
 });
 
 test.each([

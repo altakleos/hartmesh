@@ -1,3 +1,4 @@
+import { ADDED_SENTENCE } from "@/core/agent-instances/added-sentence";
 import { DEFAULT_PRODUCT_NAME } from "@/core/product";
 
 import { chatModelsEn } from "./chat-models-en";
@@ -400,6 +401,8 @@ export function createEnUS(product: string): Translations {
           "It keeps files from one conversation to the next. It can read Company shared.",
         onlyYouOwn: "So far only you can use it.",
         shareLater: "You can share it now or later.",
+        sharedBy: (owner) =>
+          `${owner} shares it with you, and can read what it remembers.`,
         sharedHere: (count) =>
           count === 1
             ? "Shared with 1 person."
@@ -673,6 +676,12 @@ export function createEnUS(product: string): Translations {
         `${name}'s memory is switched off: it neither learns nor uses what it remembered. Its next owner can switch it on.`,
       avatar: { label: "Synth" },
       sharing: { private: "Private", shared: "Shared" },
+      begin: {
+        introduction:
+          "A synth is an AI colleague for one kind of work. It has a name and its own instructions, and it remembers.",
+        inList:
+          "A synth is an AI colleague for one kind of work. It has a name, its own instructions, a memory and its own files.",
+      },
       firstOffer: {
         question: "Do you ask for this kind of thing often?",
         description:
@@ -761,6 +770,8 @@ export function createEnUS(product: string): Translations {
         takeOff: (person) => `Take ${person} off the list`,
         givesOne: (name) =>
           `The people you add can talk to ${name}, open its library and see its assignments. They cannot read your conversations, and you cannot read theirs. Sharing gives ${name} none of their files.`,
+        peopleGetOne: (remembers, onlyOpenTasks) =>
+          `The people you add can use it, open its library, see ${onlyOpenTasks ? "the tasks that are open to everyone" : "its assignments"} and read its instructions. They can't open your conversations${remembers ? ", but it may tell them things you told it" : ""}.`,
         failedOne: (name) => `${name} could not be shared. Try again.`,
         failedMany: "The sharing could not be changed. Try again.",
         sharedTitle: "Shared",
@@ -772,6 +783,8 @@ export function createEnUS(product: string): Translations {
         tooManyPeople: "You can add or remove at most 50 people at once.",
         gives:
           "The people you add can talk to these synths, open their library and see their assignments. They cannot read your conversations, and you cannot read theirs. Sharing gives the synths none of their files.",
+        peopleGet: (remember) =>
+          `The people you add can use them, open their libraries and read their instructions. They can't open your conversations${remember ? ", but the synths may tell them things you told them" : ""}.`,
         removes:
           "People you remove can no longer open these synths, their conversations with them, or the files of those conversations. A reply running for them stops. If you share again later, their conversations come back.",
         apply: "Apply",
@@ -820,8 +833,7 @@ export function createEnUS(product: string): Translations {
           },
           permanent: "You cannot change this later.",
         },
-        briefSuggestion:
-          "Keep to yourself what a person tells you about themselves or about a colleague, unless they would clearly expect you to pass it on.",
+        briefSuggestion: ADDED_SENTENCE["en-US"],
         briefSuggestionHelp:
           "The first sentence is a suggestion: keep it, change it or delete it. The synth follows what its brief says about what to keep to itself. It is an instruction, not a lock.",
         filesNote:
@@ -835,6 +847,7 @@ export function createEnUS(product: string): Translations {
           `${name} was created. A first conversation could not be opened; press New conversation to try again.`,
       },
       page: {
+        makeCopy: "Make a shared copy",
         youOwn: "You own this synth",
         pausedTitle: (name) => `${name} is paused.`,
         pausedOwnerHelp:
@@ -966,6 +979,16 @@ export function createEnUS(product: string): Translations {
           "Something is still in progress in this conversation, so nothing was changed. Try again when it has finished.",
         privacy: (name) =>
           `Only the people in this conversation can read it. ${name} remembers what it learns here and may use it with anyone it is shared with, now or later.`,
+        hearLater: (name) =>
+          `Once you share ${name}, it may tell your colleagues things you say here.`,
+        hearOne: (person, name, first) =>
+          `${person} can't open this conversation, but ${name} may tell ${first} things you say here.`,
+        hearSome: (people, name) =>
+          `${people.slice(0, -1).join(", ")} and ${people.at(-1)} can't open this conversation, but ${name} may tell them things you say here.`,
+        hearMany: (count, name) =>
+          `${count} colleagues can't open this conversation, but ${name} may tell them things you say here.`,
+        hearAll: (name) =>
+          `Everyone who can use ${name} is in this conversation. If it is shared with others later, it may tell them things you say here.`,
         privacyMemoryOff: (name) =>
           `Only the people in this conversation can read it. ${name}'s memory is switched off: while it is, ${name} learns nothing here.`,
         unavailable: "This conversation is not available to you any more.",
@@ -2804,6 +2827,7 @@ export function createEnUS(product: string): Translations {
       peopleControl: (n) => `People in this conversation: ${n}`,
       peopleCount: (n) => (n === 1 ? "1 person" : `${n} people`),
       openSynth: (name) => `Open ${name}'s page`,
+      shareSynth: (name) => `Share ${name}`,
       synthFiles: "This conversation's files",
       leave: "Remove from my list…",
       you: "(you)",

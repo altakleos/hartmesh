@@ -13,6 +13,9 @@ export interface ConnectionCall {
   reason: string | null;
   owner?: string;
   askAdministrator?: boolean;
+  service?: string;
+  /** Whose choice kept the company's account from the step, where it could be read. */
+  heldBy?: "company" | "synth";
 }
 
 const field = (value: unknown, key: string): unknown =>
@@ -33,6 +36,8 @@ export function connectionCallsOf(
     const outcome = field(changes, "outcome");
     const reason = field(changes, "reason");
     const owner = field(changes, "owner_user_id");
+    const serviceId = field(changes, "service_id");
+    const heldBy = field(changes, "held_by");
     if (
       typeof id === "string" &&
       typeof connection === "string" &&
@@ -44,8 +49,12 @@ export function connectionCallsOf(
           ? {
               owner,
               askAdministrator: field(changes, "ask_administrator") === true,
+              ...(typeof serviceId === "string" && { service: serviceId }),
             }
-          : {}),
+          : (heldBy === "company" || heldBy === "synth") &&
+              typeof serviceId === "string"
+            ? { heldBy, service: serviceId }
+            : {}),
         outcome,
         reason: typeof reason === "string" ? reason : null,
       });
@@ -166,6 +175,8 @@ export function connectionCallText(
     vendor?: string;
     /** Whether another account can be connected at the service now. */
     canSignIn?: boolean;
+    /** What the reader's limiting choice for this service is called. */
+    choice?: string;
   },
 ): string {
   const kept = keptText(t, call, reader);
@@ -179,6 +190,7 @@ export function connectionCallText(
       service: call.connection,
       name,
       product: reader.product,
+      choice: reader.choice ?? copy.choice.limited,
     };
     if (call.outcome !== "refused" && call.outcome !== "failed")
       return fill(own ? copy.usedOwn : copy.usedOther, args);
@@ -205,6 +217,21 @@ export function connectionCallText(
   switch (call.reason) {
     case "needs-reconnect":
       return "";
+    case "held-back": {
+      // Nobody can read the choice: nothing is given then, and it has no name.
+      if (!call.heldBy) return copy.noLongerOffered(call.connection);
+      const said = t.connections.company.choice;
+      return fill(
+        call.heldBy === "company"
+          ? said.callHeldBack
+          : said.callHeldBackBySynth,
+        {
+          service: call.connection,
+          name,
+          choice: reader?.choice ?? t.connections.synth.choice.limited,
+        },
+      );
+    }
     case "no-longer-offered":
       return copy.noLongerOffered(call.connection);
     case "busy":

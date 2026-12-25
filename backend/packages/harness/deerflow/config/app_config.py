@@ -59,6 +59,7 @@ from deerflow.config.subagent_runtime_config import SubagentRuntimeConfig
 from deerflow.config.subagents_config import SubagentsAppConfig, load_subagents_config_from_dict
 from deerflow.config.suggestions_config import SuggestionsConfig
 from deerflow.config.summarization_config import SummarizationConfig, load_summarization_config_from_dict
+from deerflow.config.synth_instructions_config import SynthInstructionsConfig
 from deerflow.config.task_continuity_config import TaskContinuityConfig
 from deerflow.config.tenant_bundle import TenantBundleConfig, check_tenant_bundle_compatibility
 from deerflow.config.title_config import TitleConfig, load_title_config_from_dict
@@ -372,6 +373,7 @@ class AppConfig(BaseModel):
     )
     authorization: AuthorizationConfig = Field(default_factory=AuthorizationConfig, description="Fine-grained resource authorization configuration (RBAC and beyond)")
     input_polish: InputPolishConfig = Field(default_factory=InputPolishConfig, description="Pre-send input polishing configuration.")
+    synth_instructions: SynthInstructionsConfig = Field(default_factory=SynthInstructionsConfig, description="Writing a new synth's instructions from its creator's words.")
     suggestions: SuggestionsConfig = Field(default_factory=SuggestionsConfig, description="Follow-up suggestions configuration.")
     circuit_breaker: CircuitBreakerConfig = Field(default_factory=CircuitBreakerConfig, description="LLM circuit breaker configuration")
     llm_call: LlmCallConfig = Field(default_factory=LlmCallConfig, description="LLM call execution configuration (concurrency / rate shaping)")

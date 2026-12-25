@@ -4,7 +4,7 @@ import asyncio
 import gzip
 import logging
 import time
-from contextlib import asynccontextmanager, suppress
+from contextlib import asynccontextmanager, nullcontext, suppress
 from types import SimpleNamespace
 
 import httpx
@@ -15,7 +15,7 @@ from support.provider_app_company import BOTH_DATABASES
 from support.provider_app_company import company as company
 from support.provider_app_company import database as database
 from support.service_endpoint_stub import Reply
-from support.sign_in_service_stub import UNAVAILABLE, App, refusal
+from support.sign_in_service_stub import UNAVAILABLE, App, refusal, until
 
 from app.connections import lifetime, service_status
 from app.connections.sign_in_service import SignInServiceSettings
@@ -108,13 +108,13 @@ ANSWERS = {
 @pytest.mark.parametrize("what", ANSWERS)
 @pytest.mark.parametrize("word", ["open", "stopped", "ended"])
 async def test_a_question_that_fails_changes_no_word_also_after_a_restart(company, database, monkeypatch, what, word):
-    monkeypatch.setattr(service_status, "ASK_SECONDS", 0.3)
     here = company()
     here.signer.apps["fennel"].state = word
     assert await service_status.ask(here.service)
     again = company()  # The Gateway starts again on the same database.
     again.signer.apps["fennel"].state = "open" if word != "open" else "ended"
     if what == "too late":
+        monkeypatch.setattr(service_status, "ASK_SECONDS", 0.3)
         again.signer.slow["status"] = 1.0
     elif what == "the line is cut":
         again.signer.lost = {"status"}
@@ -200,18 +200,17 @@ async def test_an_id_that_only_one_address_refuses_is_one_line_until_both_accept
 
 
 @pytest.mark.parametrize("late", [Reply(200, {"moss": "open"}), Reply(200, {"fennel": "paused", "moss": "open"}), UNAVAILABLE, refusal(401, "invalid_client")], ids=["missing", "unknown", "silent", "refused"])
-async def test_an_answer_that_was_overtaken_tells_the_operator_nothing(company, caplog, late):
+async def test_an_answer_that_was_overtaken_tells_the_operator_nothing(company, caplog, monkeypatch, late):
     caplog.set_level(logging.INFO)
+    monkeypatch.setattr(service_status, "ASK_SECONDS", 60)
     here = company()
-    here.signer.slow["status"] = 0.6
     here.signer.answer["status"] = late
-    older = asyncio.create_task(service_status.ask(here.service))
-    await _until(lambda: _questions(here) == 1, "The first question is on its way.")
-    await asyncio.sleep(0.2)  # The stand-in has made up its answer.
-    here.signer.slow.clear()
-    here.signer.answer["status"] = Reply(200, {"fennel": "open", "moss": "open", "reed": "open", "brook": "open"})
-    assert await service_status.ask(here.service)
-    caplog.clear()
+    with here.signer.holding("status", once=True) as first:
+        older = asyncio.create_task(service_status.ask(here.service))
+        await until(first.reached.is_set)
+        here.signer.answer["status"] = Reply(200, {"fennel": "open", "moss": "open", "reed": "open", "brook": "open"})
+        assert await service_status.ask(here.service)
+        caplog.clear()
     await older
     assert here.word() == "open" and _lines(caplog, "connections:") == []
 
@@ -261,32 +260,31 @@ async def test_the_operator_reads_once_that_the_service_is_silent_and_each_new_w
 
 
 @BOTH_DATABASES
-async def test_the_answer_to_an_older_question_does_not_win(company, database):
+async def test_the_answer_to_an_older_question_does_not_win(company, database, monkeypatch):
     """The first question waits for its answer while another process asks later and hears first."""
+    monkeypatch.setattr(service_status, "ASK_SECONDS", 60)
     here = company()
     other = here.service
-    here.signer.slow["status"] = 0.8
     here.signer.answer["status"] = Reply(200, {"fennel": "ended", "moss": "open"})
-    older = asyncio.create_task(service_status.ask(here.service))
-    await _until(lambda: _questions(here) == 1, "The first question is on its way.")
-    await asyncio.sleep(0.2)  # The stand-in has made up its answer.
-    here.signer.slow.clear()
-    here.signer.answer.clear()
-    assert await service_status.ask(other) and here.word() == "open"
+    with here.signer.holding("status", once=True) as first:
+        older = asyncio.create_task(service_status.ask(here.service))
+        await until(first.reached.is_set)
+        here.signer.answer.clear()
+        assert await service_status.ask(other) and here.word() == "open"
     assert await older
     assert here.word() == "open"
 
 
 @BOTH_DATABASES
-async def test_nothing_in_the_database_is_held_while_the_service_is_asked(company, database):
+async def test_nothing_in_the_database_is_held_while_the_service_is_asked(company, database, monkeypatch):
+    monkeypatch.setattr(service_status, "ASK_SECONDS", 60)
     here = company()
-    here.signer.slow["status"] = 0.6
     for asking in (service_status.ask(here.service), here.begin("ana")):
-        before = _questions(here)
-        waiting = asyncio.create_task(asking)
-        await _until(lambda before=before: _questions(here) == before + 1, "The service is asked.")
-        assert database.pool.checkedout() == 0 and not waiting.done()
-        here.change("ana", last_ok_at=None)  # Others write meanwhile.
+        with here.signer.holding("status") as question:
+            waiting = asyncio.create_task(asking)
+            await until(question.reached.is_set)
+            assert database.pool.checkedout() == 0 and not waiting.done()
+            here.change("ana", last_ok_at=None)  # Others write meanwhile.
         await waiting
 
 
@@ -341,14 +339,14 @@ async def test_where_the_app_is_not_offered_nothing_is_asked(company, monkeypatc
 
 @pytest.mark.parametrize("moment", ["while it is asked", "between two questions"])
 async def test_the_end_of_the_gateway_ends_the_question(company, monkeypatch, moment):
+    monkeypatch.setattr(service_status, "ASK_SECONDS", 60)
     here = company()
-    if moment == "while it is asked":
-        here.signer.slow["status"] = 4.0
     tasks = asyncio.all_tasks()
-    async with _running(here, monkeypatch):
-        await _until(lambda: _questions(here) == 1 and (moment == "while it is asked" or here.word() == "open"), "It is asked.")
-        began = time.monotonic()
-    assert time.monotonic() - began < 2
+    with here.signer.holding("status") if moment == "while it is asked" else nullcontext() as question:
+        async with _running(here, monkeypatch):
+            await until(question.reached.is_set if question else lambda: here.word() == "open")
+            began = time.monotonic()
+        assert time.monotonic() - began < 20
     assert asyncio.all_tasks() == tasks
 
 

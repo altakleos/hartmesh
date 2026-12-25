@@ -33,6 +33,19 @@ must set that time or clear it. Creation, retries and same-revision saves leave
 it alone. Only the owner's web assignment detail projects it.
 The Gateway's `agent_sharing.stop_work_of` cancels a removed person's work after the commit.
 
+`jobs.py` keeps the job a synth was made from (`agent_instance_jobs`), written only
+while `synth_start` is open. Take its texts from the server's list, never from a
+request; one that no longer has the sent `digest` is `job-changed`. Compare a repeated
+creation by its stored request before that. Only the owner reads what it needs and
+says first: add no field of the row to an answer without asking who reads it.
+Everybody with access sees title and text, in Telegram. A change to another owner and
+a released seat call `leave_owner`; turning an account off and on does not. Every
+deletion of a synth calls `forget`. A shared copy of a private synth takes the needs
+without a time, skills and work policy; store, log and answer nothing that says it is one.
+`own_words.py` has a model write a new synth's name, instructions and needs from its
+creator's words. The answer's `kind` decides, never its text; the words go as data. A
+fault in the form is tried once more and quotes nothing (`test_synth_own_words.py`).
+
 Company grants and registry bindings share the locked extensions-config write.
 Edits, disablement and owner changes preserve the grant. Recreation requires a
 new one. Catalog selections are independent, and embedded clients omit bindings.

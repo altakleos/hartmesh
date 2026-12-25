@@ -77,6 +77,7 @@ def installation(tmp_path, monkeypatch, request):
                     connected_by="admin",
                     connected_at=now,
                     scopes_granted=[],
+                    choice="with",
                     state="connected",
                     state_since=now,
                     access_token_enc=cipher.wrap(f"service-connection:{row_id}:" + ("access" if method == "sign-in" else "key"), "access-seed" if method == "sign-in" else json.dumps(credentials)),

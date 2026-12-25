@@ -316,7 +316,7 @@ def test_a_tools_error_reaches_the_conversation_without_the_key(quoted: str) -> 
 
     address = "https://files.example.com/a/b"
     error = RuntimeError(f"{quoted} at {address}")
-    message = ToolErrorHandlingMiddleware()._build_error_message(SimpleNamespace(tool_call={"name": "t", "id": "c"}), error)
+    message = ToolErrorHandlingMiddleware().build_error_message(SimpleNamespace(tool_call={"name": "t", "id": "c"}), error)
 
     for text in (message.content, _sanitize_error(error)):
         assert KEY not in text
