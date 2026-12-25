@@ -728,8 +728,8 @@ export function createZhCN(product: string): Translations {
         takeOff: (person) => `将 ${person} 从列表中移除`,
         givesOne: (name) =>
           `添加的人可以与 ${name} 对话、打开它的资料库并查看它的任务。他们无法阅读你的对话，你也无法阅读他们的对话。共享不会将他们的文件交给 ${name}。`,
-        peopleGetOne: (remembers) =>
-          `你添加的人可以使用它、打开它的资料库、查看它的任务并阅读它的职责说明。他们无法打开你的对话${remembers ? "，但它可能会把你告诉它的内容告诉他们" : ""}。`,
+        peopleGetOne: (remembers, onlyOpenTasks) =>
+          `你添加的人可以使用它、打开它的资料库、${onlyOpenTasks ? "查看对所有人开放的任务" : "查看它的任务"}并阅读它的职责说明。他们无法打开你的对话${remembers ? "，但它可能会把你告诉它的内容告诉他们" : ""}。`,
         failedOne: (name) => `无法共享 ${name}。请重试。`,
         failedMany: "无法更改共享。请重试。",
         sharedTitle: "已共享",

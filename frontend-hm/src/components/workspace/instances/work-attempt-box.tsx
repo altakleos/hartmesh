@@ -32,6 +32,7 @@ import { pathOfThread } from "@/core/threads/utils";
 
 import { ProviderSupportLink } from "./execution-notice";
 import { StopDialog } from "./stop-dialog";
+import { useStopTold } from "./stop-told";
 import { WorkSources } from "./work-sources";
 
 /** The time of a task that ended without a result, as its page tells it. */
@@ -74,7 +75,6 @@ export function WorkAttemptBox(props: WorkAttemptBoxProps) {
         props.instance.id,
         props.instance.access,
         props.record.id,
-        props.record.attempt?.id,
         props.canStop,
         props.manager,
         props.collaborate,
@@ -183,15 +183,24 @@ function AttemptBox({
   const busyRef = useRef(false);
   const [busy, setBusy] = useState(false);
   const [confirmation, setConfirmation] = useState<WorkRecord | null>(null);
-  const [retry, setRetry] = useState<{
-    record: WorkRecord;
-    command: WorkStopCommand;
-  } | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
-  const [accepted, setAccepted] = useState(false);
+  const [stopped, setStopped] = useState<string>();
   const stopButton = useRef<HTMLButtonElement>(null);
   const status = useRef<HTMLElement>(null);
   const attempt = record.attempt;
+  /** The server took the stop of this work. */
+  const accepted = !!attempt && stopped === attempt.id;
+  const startingOrRunning =
+    attempt?.status === "starting" || attempt?.status === "running";
+  const told = useStopTold<{ record: WorkRecord; command: WorkStopCommand }>(
+    instance.name,
+    {
+      of: record.id,
+      attempt: attempt?.id,
+      over: !startingOrRunning && attempt?.status !== "stopping",
+    },
+    { busy },
+  );
+  const retry = told.said?.again;
   const starter = usePersonName(attempt?.requester_id ?? "", true);
   const ended = useQuery({
     queryKey: [
@@ -239,29 +248,29 @@ function AttemptBox({
     if (busyRef.current || disabled || accepted) return;
     busyRef.current = true;
     setBusy(true);
-    setNotice(null);
+    told.clear();
     const signal = capture();
+    const target = value.attempt?.id;
     try {
       const result = await stopWorkAttempt(instance.id, value, {
         signal,
         retry: command,
       });
       if (signal.aborted) return;
-      setAccepted(result.kind === "stopping");
-      setRetry(
-        result.retry ? { record: result.record, command: result.retry } : null,
-      );
-      setNotice(
-        result.kind === "nothing"
-          ? copy.stopNothing(instance.name)
-          : result.kind === "failed"
-            ? copy.stopFailed
-            : null,
-      );
+      if (result.kind === "stopping") setStopped(target);
+      else if (result.kind === "nothing") told.nothing(target);
+      else
+        told.failed(target, {
+          again: result.retry && {
+            record: result.record,
+            command: result.retry,
+          },
+        });
       setConfirmation(null);
       changed();
     } catch {
-      if (!signal.aborted) setNotice(copy.stopFailed);
+      if (!signal.aborted)
+        told.failed(target, { again: command && { record: value, command } });
     } finally {
       busyRef.current = false;
       if (!signal.aborted) setBusy(false);
@@ -270,8 +279,6 @@ function AttemptBox({
   if (!attempt || !label) return activation ?? null;
   const name = instance.name;
   const gap = locale === "zh-CN" ? "" : " ";
-  const startingOrRunning =
-    attempt.status === "starting" || attempt.status === "running";
   const stopping = label === "stopping" || (accepted && startingOrRunning);
   const started = attempt.started_at ? new Date(attempt.started_at) : null;
   const startedTime =
@@ -382,7 +389,7 @@ function AttemptBox({
       ? ofTask
       : null;
   const page = taskPageTranslations(locale);
-  const told =
+  const lines =
     time?.state === "time_limit"
       ? [
           page.tooLong,
@@ -417,8 +424,8 @@ function AttemptBox({
           className="text-primary absolute top-4 left-4 size-5"
         />
       )}
-      {time && <p>{[time.lead, told?.[0]].filter(Boolean).join(gap)}</p>}
-      {told ? null : attempt.contained &&
+      {time && <p>{[time.lead, lines?.[0]].filter(Boolean).join(gap)}</p>}
+      {lines ? null : attempt.contained &&
         attempt.candidate &&
         !record.outcome ? (
         <p>
@@ -442,14 +449,14 @@ function AttemptBox({
       {stopping && <p role="status">{copy.stopPending(name)}</p>}
       {label === "uncertain" && <p>{pages.uncertain(name)}</p>}
       {recovery}
-      {ending && !told && <div>{ending}</div>}
+      {ending && !lines && <div>{ending}</div>}
       {uncertainEnding && <p>{pages.notRunning(name)}</p>}
       {label === "noResult" &&
         record.status === "open" &&
         !record.human_input_request_id &&
-        !told && <p>{copy.endedWithoutReport(name)}</p>}
-      {time && (told?.[1] ?? time.again) && (
-        <p>{[told?.[1], time.again].filter(Boolean).join(gap)}</p>
+        !lines && <p>{copy.endedWithoutReport(name)}</p>}
+      {time && (lines?.[1] ?? time.again) && (
+        <p>{[lines?.[1], time.again].filter(Boolean).join(gap)}</p>
       )}
       {filesFirst && files}
       {activation}
@@ -495,10 +502,7 @@ function AttemptBox({
           {copy.stop}
         </Button>
       )}
-      {notice &&
-        (!accepted || ["starting", "running"].includes(attempt.status)) && (
-          <p role="status">{notice}</p>
-        )}
+      {told.said && !busy && <p role="status">{told.said.text}</p>}
       {retry && (
         <Button
           disabled={disabled || busy}

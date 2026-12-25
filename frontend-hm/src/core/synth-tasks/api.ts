@@ -193,7 +193,7 @@ export interface OthersTask {
     | "not-resumed";
   /** Since when, or when it did not finish; null where nothing began. */
   at: string | null;
-  /** Which work goes on, for stopping that and no other; null where nothing can be stopped. */
+  /** Which work goes on or is being stopped, for stopping that and no other. */
   attempt: string | null;
 }
 export interface OthersStop {
@@ -203,11 +203,27 @@ export interface OthersStop {
 const othersOf = (instance: string) =>
   `${getBackendBaseURL()}/api/agent-instances/${encodeURIComponent(instance)}/others-tasks`;
 
+export interface OthersPage {
+  tasks: OthersTask[];
+  next_cursor: string | null;
+}
+
 /** Newest first. Only the synth's owner may ask. */
-export async function listOthersTasks(instance: string, signal?: AbortSignal) {
-  return (
-    await request<{ tasks: OthersTask[] }>(othersOf(instance), { signal })
-  ).tasks;
+export async function listOthersTasks(
+  instance: string,
+  cursor: string | null,
+  signal?: AbortSignal,
+): Promise<OthersPage> {
+  for (;;) {
+    const query = cursor ? `?${new URLSearchParams({ cursor })}` : "";
+    const page = await request<OthersPage>(othersOf(instance) + query, {
+      signal,
+    });
+    cursor = page.next_cursor ?? null;
+    // What was stopped is left out, so a page can be empty before the end.
+    if (page.tasks.length || !cursor)
+      return { tasks: page.tasks, next_cursor: cursor };
+  }
 }
 export function stopOthersTask(
   instance: string,
@@ -292,15 +308,16 @@ export function actOnTask(
 /** A task at set times, or work without one. */
 export type SwitchOf = { task: string } | { instance: string; work: string };
 
+const addressOf = (of: SwitchOf) =>
+  "task" in of
+    ? base(of.task)
+    : `${getBackendBaseURL()}/api/agent-instances/${encodeURIComponent(of.instance)}/work/${encodeURIComponent(of.work)}`;
+
 /** It says how the task is to be, so that sending it twice changes nothing more. */
 export function turnSwitch(of: SwitchOf, open: boolean, signal?: AbortSignal) {
-  const address =
-    "task" in of
-      ? base(of.task)
-      : `${getBackendBaseURL()}/api/agent-instances/${encodeURIComponent(of.instance)}/work/${encodeURIComponent(of.work)}`;
-  return write(`${address}/open-to-everyone`, "PUT", { open }, signal);
+  return write(`${addressOf(of)}/open-to-everyone`, "PUT", { open }, signal);
 }
 
-export function markOpened(task: string, key: string) {
-  return write(`${base(task)}/opened`, "POST", { key });
+export function markOpened(of: SwitchOf, key: string) {
+  return write(`${addressOf(of)}/opened`, "POST", { key });
 }

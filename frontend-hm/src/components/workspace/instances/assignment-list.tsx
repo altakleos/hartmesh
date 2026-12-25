@@ -43,6 +43,7 @@ export function AssignmentList({
   showOlder,
   tasks,
   others = [],
+  olderOthers,
   openTask,
 }: {
   reader: RefusalReader;
@@ -51,6 +52,8 @@ export function AssignmentList({
   tasks?: SynthTask[];
   /** Closed tasks of other people, which only the synth's owner hears of. */
   others?: OthersTask[];
+  /** Where there are more of them than these. */
+  olderOthers?: { show: () => void; loading: boolean; failed: boolean };
   /** For one that has no piece of work yet. */
   openTask?: (task: SynthTask) => void;
   loading: boolean;
@@ -134,10 +137,23 @@ export function AssignmentList({
         ?.focus();
     }
   });
+  const othersPressed = useRef<number | null>(null);
+  const othersMore = !!olderOthers;
+  useLayoutEffect(() => {
+    const before = othersPressed.current;
+    if (before === null || (others.length <= before && othersMore)) return;
+    othersPressed.current = null;
+    // The button went with the last page and had the focus.
+    const added = others[before];
+    if (added && !othersMore && document.activeElement === document.body)
+      list.current
+        ?.querySelector<HTMLElement>(`[data-assignment-row="${added.id}"]`)
+        ?.focus();
+  }, [others, othersMore]);
   const groups: {
     id: string;
     title: string;
-    total: number;
+    total: number | string;
     rows: (ListRow | { id: string; others: OthersTask })[];
   }[] = [
     ...waitingFor.map(([whose, rows]) => {
@@ -163,7 +179,7 @@ export function AssignmentList({
     {
       id: "others",
       title: texts.others.title,
-      total: others.length,
+      total: others.length + (olderOthers ? "+" : ""),
       rows: others.map((task) => ({ id: task.id, others: task })),
     },
     {
@@ -389,6 +405,26 @@ export function AssignmentList({
                       );
                     })}
                   </ul>
+                  {group.id === "others" && olderOthers && (
+                    <Button
+                      variant="outline"
+                      className="w-full"
+                      aria-busy={olderOthers.loading}
+                      aria-disabled={olderOthers.loading}
+                      aria-describedby={`${id}-${group.id}`}
+                      onClick={() => {
+                        if (olderOthers.loading) return;
+                        othersPressed.current = others.length;
+                        olderOthers.show();
+                      }}
+                    >
+                      {olderOthers.loading
+                        ? t.common.loading
+                        : olderOthers.failed
+                          ? copy.retry
+                          : copy.showOlder}
+                    </Button>
+                  )}
                   {group.id === "done" &&
                     (olderFailed ? (
                       <LoadFailure text={tasks && texts.loadFailed}>

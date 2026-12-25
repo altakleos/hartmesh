@@ -55,6 +55,8 @@ export const server = {
   works: [] as WorkRecord[],
   /** What the synth's owner hears of other people's closed tasks. */
   others: [] as OthersTask[],
+  /** How many of them are on a page. */
+  othersLimit: 50,
   /** What happened to the work, the last first. */
   events: [] as unknown[],
   /** What it asks, and what was answered. */
@@ -82,6 +84,7 @@ export function serve(fetch: Mock) {
     work: null,
     works: [],
     others: [],
+    othersLimit: 50,
     events: [],
     question: null,
     replies: [],
@@ -139,8 +142,19 @@ export function serve(fetch: Mock) {
           ...server.tasks,
         ],
       });
-    if (pathname.endsWith("/others-tasks"))
-      return json({ tasks: server.others });
+    if (pathname.endsWith("/others-tasks")) {
+      const from = Number(
+        new URL(url, "http://web.example.com").searchParams.get("cursor") ?? 0,
+      );
+      const to = from + server.othersLimit;
+      return json({
+        // Of a page, what was stopped is left out after it was read.
+        tasks: server.others
+          .slice(from, to)
+          .filter(({ id }) => id !== "stopped"),
+        next_cursor: to < server.others.length ? String(to) : null,
+      });
+    }
     if (pathname.endsWith("/history"))
       return json({ events: server.events, has_more: false });
     if (pathname.endsWith("/lifecycle")) return json({ operations: [] });

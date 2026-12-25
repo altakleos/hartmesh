@@ -1,4 +1,11 @@
-import { afterEach, beforeEach, expect, rs, test } from "@rstest/core";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  rs,
+  test,
+} from "@rstest/core";
 import {
   act,
   fireEvent,
@@ -88,7 +95,7 @@ function asks(
     ...question,
   });
 }
-async function show(locale?: "zh-CN", view = "") {
+async function show(locale?: "zh-CN" | "en-US", view = "") {
   const synth = synthDetail({
     id: NOVA,
     name: "Nova",
@@ -96,9 +103,10 @@ async function show(locale?: "zh-CN", view = "") {
     access: nav.user === "casey" ? "owner" : "shared",
   });
   server.synths = [synth];
+  let shown!: ReturnType<typeof renderSynth>;
   await act(
     async () =>
-      void renderSynth(
+      void (shown = renderSynth(
         <WorkPanel
           instance={synth}
           canRead
@@ -110,9 +118,10 @@ async function show(locale?: "zh-CN", view = "") {
           view={view as "edit"}
         />,
         locale,
-      ),
+      )),
   );
   if (!view) await screen.findByText("Which shelves?");
+  return shown;
 }
 const card = () => screen.getByText("Which shelves?").closest("section")!;
 const button = (name: string) => screen.queryByRole("button", { name });
@@ -227,6 +236,91 @@ test("the synth's owner reads an open task of somebody else and only answers", a
     "Withdraw…",
   ])
     expect(button(name)).toBeNull();
+});
+
+describe("the synth's owner, once whoever gave it has left,", () => {
+  const LEFT = /^Waiting for you\. .*so it has come to you\.$/;
+  test.each([
+    [
+      "account-off",
+      "en-US",
+      "Waiting for you. Toni Reed gave this task. Their account is turned off, so it has come to you.",
+    ],
+    [
+      "account-deleted",
+      "en-US",
+      "Waiting for you. The person who gave this task has left, so it has come to you.",
+    ],
+    [
+      "account-off",
+      "zh-CN",
+      "等待你处理。此任务由 Toni Reed 交办。对方的账号已停用，因此转给了你。",
+    ],
+    [
+      "account-deleted",
+      "zh-CN",
+      "等待你处理。交办此任务的人已离开，因此转给了你。",
+    ],
+  ] as const)(
+    "reads at its question why (%s, %s)",
+    async (mine, locale, told) => {
+      nav.user = "casey";
+      asks({ mine, holder_id: "casey" });
+      await show(locale);
+      const line = await within(card()).findByText(told);
+      expect(
+        line.compareDocumentPosition(within(card()).getByRole("textbox")),
+      ).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+      expect(screen.getAllByText(told)).toHaveLength(1);
+    },
+  );
+
+  test("reads it at a result to review, and where the work stands still", async () => {
+    nav.user = "casey";
+    const mine = "account-off" as const;
+    for (const how of [
+      {
+        status: "submitted" as const,
+        review_state: "pending" as const,
+        outcome: {
+          id: "e".repeat(32),
+          statement: "All counted.",
+          evidence_revision: 1,
+          sources: [],
+        },
+      },
+      { status: "open" as const },
+    ]) {
+      asks({ mine, human_input_request_id: null, ...how });
+      await show(undefined, "detail");
+      expect(await screen.findAllByText(LEFT)).toHaveLength(1);
+      cleanSynth();
+    }
+  });
+
+  test("does not read it while the synth works, when it is over, or of an own task", async () => {
+    nav.user = "casey";
+    const mine = "account-off" as const;
+    for (const how of [
+      {
+        mine,
+        status: "open" as const,
+        attempt: { ...workRecord().attempt!, status: "running" as const },
+      },
+      { mine, status: "cancelled" as const },
+      { mine: "giver" as const, status: "open" as const },
+    ]) {
+      asks({
+        objective: "Count the shelves",
+        human_input_request_id: null,
+        ...how,
+      });
+      await show(undefined, "detail");
+      await screen.findByRole("heading", { name: "Count the shelves" });
+      expect(screen.queryByText(LEFT)).toBeNull();
+      cleanSynth();
+    }
+  });
 });
 
 test("a colleague is told for whom it is, and answers", async () => {
@@ -349,6 +443,29 @@ test("somebody who is slower is told who was faster", async () => {
     );
     cleanSynth();
   }
+});
+
+test("a refused answer is not told at the next question", async () => {
+  asks();
+  await show();
+  server.answers = [json({ detail: "x", reason: "unknown" }, 422)];
+  fireEvent.change(await screen.findByRole("textbox"), {
+    target: { value: "The upper ones" },
+  });
+  press("Save and resume");
+  const refused = "That did not work. Refresh the page, then try again.";
+  await screen.findByText(refused);
+  const next = "7".repeat(32);
+  server.work = { ...server.work!, human_input_request_id: next, revision: 9 };
+  server.question = {
+    ...server.question!,
+    id: next,
+    question: "Which wall?",
+  };
+  await waitFor(() => expect(screen.getByText("Which wall?")).toBeTruthy(), {
+    timeout: 8000,
+  });
+  await waitFor(() => expect(screen.queryByText(refused)).toBeNull());
 });
 
 test("an answer from elsewhere is told while one is typed", async () => {
@@ -514,6 +631,45 @@ test.each([
     ).toBeNull();
   },
 );
+
+test("closing whose answer was lost, and was stored, is never told as failed", async () => {
+  asks({ open_to_everyone: true });
+  const view = await show();
+  const control = await screen.findByRole("switch");
+  server.answers = [new Error("lost")];
+  const failed = /^That did not work/;
+  // The server stored it.
+  server.work = { ...server.work!, open_to_everyone: false };
+  // It is read again before the last of the other readings is there.
+  let go = () => undefined as void;
+  const last = new Promise<void>((done) => (go = done));
+  const answers = nav.fetch.getMockImplementation()!;
+  nav.fetch.mockImplementation(async (url: string, init?: RequestInit) => {
+    if (url.includes(`/work/${WORK}/history`)) await last;
+    return answers(url, init) as Promise<Response>;
+  });
+  await act(async () => void fireEvent.click(control));
+  await waitFor(() =>
+    expect(screen.getByRole("switch").getAttribute("aria-checked")).toBe(
+      "false",
+    ),
+  );
+  await act(async () => go());
+  await waitFor(() => expect(control.closest("[aria-busy=true]")).toBeNull());
+  expect(sent().map(({ path }) => path)).toEqual([
+    `/api/agent-instances/${NOVA}/work/${WORK}/open-to-everyone`,
+  ]);
+  expect(server.answers).toEqual([]);
+  expect(screen.queryByText(failed)).toBeNull();
+  server.work = { ...server.work, open_to_everyone: true };
+  await act(async () => void (await view.client.refetchQueries()));
+  await waitFor(() =>
+    expect(screen.getByRole("switch").getAttribute("aria-checked")).toBe(
+      "true",
+    ),
+  );
+  expect(screen.queryByText(failed)).toBeNull();
+});
 
 test("where it is not known whether everyone is asked, the focus is on what is told", async () => {
   asks();

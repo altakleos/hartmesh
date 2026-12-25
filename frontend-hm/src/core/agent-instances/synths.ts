@@ -39,11 +39,12 @@ export interface SynthView {
   before_upgrade: boolean;
 }
 
+/** All null for a task that the reader cannot open. */
 export interface RunningAssignment {
-  work_id: string;
-  objective: string;
-  requester_id: string;
-  started_at: string;
+  work_id: string | null;
+  objective: string | null;
+  requester_id: string | null;
+  started_at: string | null;
 }
 
 export interface SynthDetail extends SynthView {
