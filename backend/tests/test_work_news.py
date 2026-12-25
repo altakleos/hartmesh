@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import pytest
 import pytest_asyncio
 from _storage_spaces_test_support import ALICE, BOB, operation
-from sqlalchemy import delete, event
+from sqlalchemy import delete, event, insert, select
 from test_agent_instances import create
 from test_agent_instances import instances as instances
 from test_agent_work_records import submit_fixture
@@ -29,7 +29,7 @@ from test_work_execution import execution as execution
 from deerflow.agent_instances import timed_tasks
 from deerflow.agent_instances.sharing import change_person
 from deerflow.persistence.agent_instances.model import AgentInstanceRow
-from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkRow
+from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkEventRow, AgentWorkRow
 from deerflow.persistence.user.access import DisabledIdentityRow
 
 pytestmark = pytest.mark.asyncio
@@ -299,6 +299,73 @@ async def test_a_question_says_whose_task_it_is(news, turn):
     await turn_off(news.company, "bob")
     (entry,) = (await news.page(ALICE))["entries"]
     assert (entry["request"]["giver_id"], entry["request"]["mine"]) == ("bob", "account-off")
+
+
+async def as_many(company, work_id, count):
+    """The same assignment again and again, with all that belongs to it."""
+    async with company.sf() as session, session.begin():
+        found = {}
+        for table, key in ((AgentWorkRow, AgentWorkRow.id), (AgentWorkAttemptRow, AgentWorkAttemptRow.work_id), (AgentWorkEventRow, AgentWorkEventRow.work_id)):
+            found[table] = [dict(row._mapping) for row in await session.execute(select(table.__table__).where(key == work_id))]
+        copies = {table: [] for table in found}
+        for _number in range(count):
+            new = {row["id"]: operation() for rows in found.values() for row in rows}
+            for table, rows in found.items():
+                for row in rows:
+                    changed = {name: new.get(row[name], row[name]) for name in ("id", "work_id", "opened_key") if name in row}
+                    copies[table].append(row | changed | ({"operation_id": operation()} if "operation_id" in row else {}))
+        for table, rows in copies.items():
+            if rows:
+                await session.execute(insert(table.__table__), rows)
+
+
+async def _accepted(news):
+    outcome_id = await submit_fixture(news.company.sf, {"id": news.task.id, "sources": []})
+    await news.company.write(AgentWorkAttemptRow, AgentWorkAttemptRow.work_id == news.task.id, settled_at=datetime.now(UTC))
+    await news.task.command(BOB, "accept", outcome_id=outcome_id, evidence_revision=1, basis="outcome_statement", acknowledge_unchecked_sources=True)
+
+
+async def _stopped(news):
+    attempt = await news.work("running")
+    await news.task.command(BOB, "stop", attempt_id=attempt.id)
+    await news.ends(attempt)
+
+
+async def _opened_result(news):
+    await news.opens(await news.reports())
+
+
+async def _opened_failure(news):
+    await news.opens((await news.ended()).id)
+
+
+@pytest.mark.parametrize("past", [_accepted, _stopped, _opened_result, _opened_failure, None], ids=lambda past: past.__name__[1:] if past else "waiting")
+async def test_the_past_costs_no_query_and_no_long_list_of_ids(news, past):
+    engine, asked = news.company.sf.kw["bind"].sync_engine, []
+
+    def keep(_connection, _cursor, _statement, parameters, *_rest):
+        asked.append(len(parameters))
+
+    async def queries(view):
+        asked.clear()
+        event.listen(engine, "before_cursor_execute", keep)
+        try:
+            page = await news.page(BOB, view)
+        finally:
+            event.remove(engine, "before_cursor_execute", keep)
+        return page["counts"]["pending"], len(asked), max(asked)
+
+    await (past(news) if past else news.ended())
+    await as_many(news.company, news.task.id, 2)
+    few = {view: (await queries(view))[:2] for view in ("pending", "all")}
+    await as_many(news.company, news.task.id, 2997)
+    for view in ("pending", "all"):
+        waiting, took, longest = await queries(view)
+        assert longest <= 1100, view
+        if past:
+            assert (waiting, took) == few[view] == (0, few[view][1]), view
+        else:
+            assert waiting == 3000
 
 
 async def test_pages_have_each_once_between_the_questions_and_many_take_no_more_queries_than_one(news, given):

@@ -9,7 +9,7 @@ What the last end was is read from the assignment as it stands now.
 from dataclasses import dataclass
 from datetime import datetime
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import aliased
 
 from deerflow.agent_instances import agent_access, task_access
@@ -20,6 +20,7 @@ from deerflow.persistence.agent_instances.model import AgentInstanceRow
 from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkEventRow, AgentWorkRow
 
 _UNFINISHED = frozenset({"error", "time_limit", "no_report", "paused"})
+_BATCH = 500
 
 
 @dataclass(frozen=True)
@@ -40,9 +41,15 @@ def _ended(user_id: str):
     Not what ended, or began, before such news were kept, and for somebody
     who did not give it also not what began before the synth was theirs.
     """
-    work, synth, attempt = AgentWorkRow, AgentInstanceRow, AgentWorkAttemptRow
-    query = AgentWork._with_attempt(select(work, synth).join(synth, synth.id == work.instance_id))
+    work, synth, attempt, by = AgentWorkRow, AgentInstanceRow, AgentWorkAttemptRow, _ended_by()
+    query = AgentWork._with_attempt(select(work, synth).join(synth, synth.id == work.instance_id)).add_columns(by)
+    # What is accepted, and what somebody stopped themselves, is never opened. Read here it would be read again each time, for ever.
+    accepted = and_(work.status == "completed", work.review_required)
+    stopped = and_(work.status != "completed", attempt.status == "cancelled", attempt.contained_reason.is_distinct_from("lifecycle"))
+    themselves = func.coalesce(by, "").in_((user_id, task_access._given_by))
     return query.where(
+        ~accepted,
+        ~and_(stopped, themselves),
         agent_access.has_access(user_id),
         task_access._in_hand(user_id),
         synth.status.not_in(("provisioning", "deleted")),
@@ -56,26 +63,23 @@ def _ended(user_id: str):
     )
 
 
-async def _stopped_by(session, attempts) -> dict[str, str]:
-    """Who ended each of these first, of those a person ended: a change or a withdrawal ends the work, too."""
-    if not attempts:
-        return {}
-    event, start, attempt = AgentWorkEventRow, aliased(AgentWorkEventRow), AgentWorkAttemptRow
+def _ended_by():
+    """Who ended the attempt first, if a person did: a change or a withdrawal ends the work, too."""
+    event, start, attempt = aliased(AgentWorkEventRow), aliased(AgentWorkEventRow), AgentWorkAttemptRow
     began = select(func.max(start.revision)).where(start.work_id == attempt.work_id, start.operation_id == attempt.activation_id).correlate(attempt).scalar_subquery()
-    query = select(attempt.id, event.actor_id).join(event, event.work_id == attempt.work_id)
-    query = query.where(attempt.id.in_(attempts), event.action.in_(("stop", "edit", "cancel")), event.revision > func.coalesce(began, 0)).order_by(event.revision.desc())
-    return dict((await session.execute(query)).tuples().all())
+    ends = select(event.actor_id).where(event.work_id == attempt.work_id, event.action.in_(("stop", "edit", "cancel")), event.revision > func.coalesce(began, 0))
+    return ends.order_by(event.revision).limit(1).correlate(attempt).scalar_subquery()
 
 
 async def _read(session, user_id: str, query) -> list[tuple[tuple[datetime, str], News | None]]:
-    """The place and the news of each row of ``_ended``, or None where it is none. Many take no more queries than one."""
-    rows = (await session.execute(query)).tuples().all()
-    pieces = await _pieces(session, [work.id for work, _synth, _attempt in rows])
-    states = {work.id: pieces[work.id].state(None) for work, _synth, _attempt in rows}
-    people = await _stopped_by(session, [attempt.id for work, _synth, attempt in rows if states[work.id] == "stopped"])
+    """The place and the news of each row of ``_ended``, or None where it is none. Up to ``_BATCH`` take no more queries than one."""
+    rows, pieces = (await session.execute(query)).tuples().all(), {}
+    for first in range(0, len(rows), _BATCH):
+        # A database takes only so many ids at once.
+        pieces |= await _pieces(session, [work.id for work, *_rest in rows[first : first + _BATCH]])
     found = []
-    for work, synth, attempt in rows:
-        state, by, kind = states[work.id], people.get(attempt.id), None
+    for work, synth, attempt, by in rows:
+        state, kind = pieces[work.id].state(None), None
         if state == "stopped":
             if by is None and (synth.generation, synth.definition_revision) != (attempt.instance_generation, attempt.definition_revision):
                 state = "paused"
@@ -94,8 +98,14 @@ async def _read(session, user_id: str, query) -> list[tuple[tuple[datetime, str]
 
 async def waiting(session, user_id: str, *where) -> list[News]:
     """What waits for this person."""
-    unopened = or_(AgentWorkRow.opened_key.is_(None), AgentWorkRow.opened_by.is_(None), AgentWorkRow.opened_by != user_id, AgentWorkRow.opened_key != func.coalesce(AgentWorkRow.outcome_id, AgentWorkAttemptRow.id))
-    return [news for _place, news in await _read(session, user_id, _ended(user_id).where(unopened, *where)) if news is not None]
+    work, attempt = AgentWorkRow, AgentWorkAttemptRow
+
+    def unopened(key):
+        return or_(work.opened_key.is_(None), work.opened_by.is_(None), work.opened_by != user_id, work.opened_key != key)
+
+    # The results are told apart first, by the assignment alone: they are most of what was opened.
+    query = _ended(user_id).where(or_(work.outcome_id.is_(None), unopened(work.outcome_id)), unopened(func.coalesce(work.outcome_id, attempt.id)))
+    return [news for _place, news in await _read(session, user_id, query.where(*where)) if news is not None]
 
 
 async def all_of(session, user_id: str, limit: int, behind) -> list[News]:

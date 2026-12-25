@@ -122,7 +122,7 @@ h/agent_instances/timed_tasks.py: _in_an_act _naming _not_begun _of_synths _stan
 h/agent_instances/work.py: AgentWork._apply AgentWork._event AgentWork._is_its_own AgentWork._parent AgentWork._project AgentWork._require_may_stop AgentWork._row AgentWork._validate_snapshot AgentWork._with_attempt
 h/agent_instances/work_execution.py: WorkExecution._assess WorkExecution._current WorkExecution._event WorkExecution._followup WorkExecution._locked WorkExecution._request WorkExecution._sources WorkExecution.activation_exists WorkExecution.observe_run WorkExecution.settle_contained
 h/agent_instances/work_files.py: copy_conversation_files
-h/agent_instances/work_news.py: News _read _stopped_by
+h/agent_instances/work_news.py: News _ended_by _read
 h/agent_instances/work_states.py: _add_facts _before
 h/persistence/scheduled_task_details/sql.py: ScheduledTaskDetailsRepository.get_time ScheduledTaskDetailsRepository.list_waiting ScheduledTaskDetailsRepository.words_beside first_answer keep_act
 h/persistence/scheduled_task_runs/notices.py: time_ended
