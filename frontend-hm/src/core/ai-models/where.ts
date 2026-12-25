@@ -11,21 +11,12 @@ import { type Company, companySchema } from "./types";
 const costSchema = z.union([
   z.object({ billed_by: z.string() }),
   z.object({
-    step: z.enum([
-      "much_less",
-      "quarter",
-      "half",
-      "same",
-      "half_more",
-      "times",
-    ]),
-    /** As the server says it: "2" or "2.5". */
-    times: z
-      .string()
-      .regex(/^\d+(\.\d+)?$/)
-      .nullable(),
+    step: z.enum(["much_less", "quarter", "half", "same", "times"]),
+    /** How many times what the default costs, as the server says it: "2" or "2.5". */
+    times: z.string().regex(/^\d+(\.\d)?$/),
+    /** As the default, such a model asks first. */
+    costly: z.boolean(),
     prices_of: z.string().nullable(),
-    included_runs_out_sooner: z.boolean(),
   }),
 ]);
 
@@ -44,6 +35,8 @@ const whereSchema = z.object({
       ),
       adds: z.array(z.string()),
       drops: z.array(z.string()),
+      /** Who built it, where that company gets the text. */
+      maker: z.string().nullable(),
       maker_left_out: z.boolean(),
       cost: costSchema.nullable(),
     }),
@@ -53,6 +46,8 @@ const whereSchema = z.object({
     companySchema.extend({ passes_on: z.boolean() }),
   ),
   included: z.string().nullable(),
+  /** What a model costs comes out of a budget the provider set aside. */
+  budget: z.boolean(),
 });
 
 type Answer = z.infer<typeof whereSchema>;
@@ -68,6 +63,7 @@ export interface ModelWhere {
   ways: Way[];
   adds: Company[];
   drops: Company[];
+  maker: Company | null;
   makerLeftOut: boolean;
   cost: Cost | null;
 }
@@ -77,6 +73,9 @@ export interface Where {
   models: Map<string, ModelWhere>;
   modelProviders: Answer["model_providers"];
   included: string | null;
+  budget: boolean;
+  /** The oldest day of the prices shown; null where one of them has no day. */
+  pricesOf: string | null;
 }
 
 export function read(answer: Answer): Where {
@@ -86,6 +85,9 @@ export function read(answer: Answer): Where {
     if (!company) throw new Error("A company without its facts");
     return company;
   };
+  const days = answer.models.flatMap(({ cost }) =>
+    cost && "step" in cost ? [cost.prices_of] : [],
+  );
   return {
     everyCountryKnown:
       answer.handling.state === "countries" || answer.handling.state === null,
@@ -103,6 +105,7 @@ export function read(answer: Answer): Where {
           }),
           adds: model.adds.map(named),
           drops: model.drops.map(named),
+          maker: model.maker === null ? null : named(model.maker),
           makerLeftOut: model.maker_left_out,
           cost: model.cost,
         },
@@ -110,6 +113,10 @@ export function read(answer: Answer): Where {
     ),
     modelProviders: answer.model_providers,
     included: answer.included,
+    budget: answer.budget,
+    pricesOf: days.includes(null)
+      ? null
+      : ((days as string[]).sort()[0] ?? null),
   };
 }
 

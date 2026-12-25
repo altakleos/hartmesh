@@ -49,6 +49,7 @@ const listing = z.object({
       first: z.string().optional(),
       runs: z.array(z.string()).optional(),
       adds: z.array(z.string()).optional(),
+      maker: z.string().nullish(),
     }),
   ),
   companies: z.array(companySchema).optional(),
@@ -57,17 +58,20 @@ export type Listing = z.infer<typeof listing>;
 export type Choice = Listing["models"][number];
 
 /** Where a model's text would go through this key; null where the server doesn't tell. */
-export function wayOf(listing: Listing, choice: Choice): Way | null {
+export function wayOf(
+  listing: Listing,
+  choice: Choice,
+): { ways: [Way]; maker: Company | null } | null {
   const named = (id: string) =>
     listing.companies?.find((company) => company.id === id);
   const first = choice.first === undefined ? undefined : named(choice.first);
   if (!first) return null;
+  const onward = (choice.runs ?? []).flatMap((id) =>
+    id === first.id ? [] : (named(id) ?? []),
+  );
   return {
-    first,
-    onward: (choice.runs ?? []).flatMap((id) =>
-      id === first.id ? [] : (named(id) ?? []),
-    ),
-    passesOn: false,
+    ways: [{ first, onward, passesOn: false }],
+    maker: choice.maker ? (named(choice.maker) ?? null) : null,
   };
 }
 

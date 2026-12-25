@@ -10,14 +10,15 @@ from types import SimpleNamespace
 import pytest
 from _config_singleton_guard import restore_config_singletons  # noqa: F401 -- autouse fixture
 from support.page_answers import pages_read
-from support.recipient_pack import company
+from support.recipient_pack import company, provider, put
 from test_ai_models_routes import _person, admin, app, gateway, rows  # noqa: F401 - fixtures
 from test_company_model_keys import catalogue as catalogue
 from test_company_model_keys import remote as remote
+from test_model_list_marks import row
 from test_recipients import ELSEWHERE, HERE, Pack, pack  # noqa: F401 - fixture
 
-from app.gateway.where_text_goes import Search, for_a_person, for_an_administrator
-from app.gateway.who_can_see import Here, in_words, tell
+from app.gateway.where_text_goes import Search, builders, for_a_person, for_an_administrator
+from app.gateway.who_can_see import Here, builders_in_words, in_words, rules, tell
 from app.gateway.who_can_see_texts import EN, TEXTS, ZH
 from deerflow.config import where_text_goes
 from deerflow.config.app_config import AppConfig, set_app_config
@@ -320,6 +321,45 @@ def test_in_words_the_ai_reads_what_the_page_shows(pack):  # noqa: F811
         for entry in block.get("companies", ()):
             assert all(f"{label}: {fact}" in text for label, fact in entry["facts"]) and entry["name"] in text
     assert "Speaking" not in text and "- Speaking: " in in_words(parts, speaking=True)
+
+
+def test_who_built_a_model_is_never_taken_from_its_name(tmp_path):
+    put(tmp_path, "makers/orchard.json", {"format": 1, "id": "orchard", "name": "Orchard", "models": ["relay:own", "relay:quiet"]})
+    provider(tmp_path, "relay", "own", "passed", "quiet")
+    company(tmp_path, "newcomer", runs=["relay:own"])
+    company(tmp_path, "orchard-works", makers=["orchard"])
+    pack = Pack(tmp_path)  # noqa: F811
+    # Two of them bear the name of a company that has a file and built neither.
+    pack.models = [row("own", display_name="Newcomer Large"), row("passed", display_name="Newcomer Small"), row("quiet", display_name="Quiet")]
+    pack.off = {"quiet"}
+
+    def told(administrator=False, language="en", own=None):
+        return builders(pack.config(), pack.catalog, administrator=administrator, language=language, provider=own)
+
+    assert {model: named and named["name"] for model, named in told().items()} == {"Newcomer Large": "Orchard Works", "Newcomer Small": None}
+    assert builders_in_words(told(), "en") == "# Who built the models\n- Newcomer Large: Orchard Works\n- Newcomer Small: not known"
+    for administrator in (True, False):
+        text = rules(HERE_NOW, administrator=administrator)
+        assert "A model's name is no evidence" in text and "named after a company, that company built it" not in text
+    # The product's provider stays unnamed for everybody else here, too.
+    own = "Orchard Works"
+    assert own in builders_in_words(told(True, own=own), "en")
+    for language in ("en", "zh"):
+        words = builders_in_words(told(language=language, own=own), language)
+        assert own not in words and TEXTS[language]["provider_for_a_person"] in words
+
+
+def test_two_models_of_one_name_are_told_no_builder_unless_it_is_the_same(tmp_path):
+    put(tmp_path, "makers/orchard.json", {"format": 1, "id": "orchard", "name": "Orchard", "models": ["relay:own", "relay:quiet"]})
+    provider(tmp_path, "relay", "own", "passed", "quiet")
+    pack = Pack(tmp_path)  # noqa: F811
+
+    def of(*names):
+        pack.models = [row(name, display_name="Twin") for name in names]
+        return builders(pack.config(), pack.catalog, administrator=False, language="en", provider=None)
+
+    assert of("own", "quiet") == {"Twin": {"name": "Orchard", "is_your_provider": False}}
+    assert of("own", "passed") == of("passed", "own") == {"Twin": None}
 
 
 def test_the_page_reads_these_very_answers(pack):  # noqa: F811

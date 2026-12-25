@@ -13,7 +13,7 @@ from collections.abc import Iterable
 from typing import Any
 
 from app.gateway.provider_keys import company
-from app.gateway.where_text_goes import Teller, catalog_of, provider_name
+from app.gateway.where_text_goes import Teller, catalog_of, made_by, provider_name
 from deerflow.config.app_config import AppConfig, get_app_config
 from deerflow.config.model_provider_catalog import ProviderCatalog
 from deerflow.config.place_names import language_of
@@ -71,7 +71,8 @@ class Asked:
             # A model somebody switched off stays off, whatever is chosen for a key.
             stays_off = bool(rows) and all(info.off is not None for info in rows)
             adds = [] if stays_off else [party.id for party in parties if party.id not in now]
-            told.append({**model, "first": way.first.id, "runs": [party.id for party in way.runs], "adds": adds})
+            maker = made_by(self._catalog, provider, model["id"])
+            told.append({**model, "first": way.first.id, "runs": [party.id for party in way.runs], "adds": adds, "maker": maker if maker in {party.id for party in parties} else None})
         companies = [{**self._teller.party(party), "gets_text": party.id in now} for party in found.values()]
         return {"models": told, "companies": companies}
 

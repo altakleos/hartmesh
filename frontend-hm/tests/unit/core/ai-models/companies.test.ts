@@ -3,6 +3,8 @@ import { describe, expect, it, rs } from "@rstest/core";
 rs.mock("@/core/ai-models/api", () => ({}));
 
 import {
+  besideHelp,
+  besideText,
   bringsText,
   costText,
   doneText,
@@ -15,7 +17,6 @@ import {
   known,
   readLine,
   rowLine,
-  throughLine,
 } from "@/core/ai-models/companies";
 import { read, type ModelWhere } from "@/core/ai-models/where";
 import { aiModelsEn } from "@/core/i18n/locales/ai-models-en";
@@ -55,57 +56,57 @@ describe("each kind of way", () => {
     [
       "one company alone",
       [[RELAY]],
-      null,
+      "Chats go to Relayco",
       "What people write to it goes to Relayco.",
-      null,
+      "对话会发送给 Relayco",
       "大家写给它的内容会发送给 Relayco。",
     ],
     [
       "one that passes on to a known one",
       [[RELAY, STEADY]],
-      "Steady Works, based in Farshore",
+      "Chats go to Relayco and Steady Works",
       "What people write to it goes to Relayco and Steady Works.",
-      "Steady Works，总部位于Farshore",
+      "对话会发送给 Relayco 和 Steady Works",
       "大家写给它的内容会发送给 Relayco 和 Steady Works。",
     ],
     [
       "with an owner elsewhere",
       [[RELAY, OWNED]],
-      "Twofold, based in the Bay, but its owner is in Farshore",
+      "Chats go to Relayco and Twofold",
       "What people write to it goes to Relayco and Twofold.",
-      "Twofold，总部位于the Bay，但其母公司位于Farshore",
+      "对话会发送给 Relayco 和 Twofold",
       "大家写给它的内容会发送给 Relayco 和 Twofold。",
     ],
     [
       "with an owner, and no head office known",
       [[RELAY, FOREIGN]],
-      "Halfknown, its owner is in Farshore",
+      "Chats go to Relayco and Halfknown",
       "What people write to it goes to Relayco and Halfknown.",
-      "Halfknown，其母公司位于Farshore",
+      "对话会发送给 Relayco 和 Halfknown",
       "大家写给它的内容会发送给 Relayco 和 Halfknown。",
     ],
     [
       "one of two in one country",
       [[RELAY, company("One", { based_in: BAY }), NEWCOMER]],
-      "One of 2 companies, all based in the Bay",
+      "Chats go to Relayco and other companies",
       "What people write to it goes to Relayco, and from there to One or Newcomer.",
-      "2 家公司之一，总部均位于the Bay",
+      "对话会发送给 Relayco 和其他公司",
       "大家写给它的内容会发送给 Relayco，再由它转给 One 或 Newcomer。",
     ],
     [
       "one of two, where one has an owner elsewhere",
       [[RELAY, OWNED, NEWCOMER]],
-      "One of 2 companies",
+      "Chats go to Relayco and other companies",
       "What people write to it goes to Relayco, and from there to Twofold or Newcomer.",
-      "2 家公司之一",
+      "对话会发送给 Relayco 和其他公司",
       "大家写给它的内容会发送给 Relayco，再由它转给 Twofold 或 Newcomer。",
     ],
     [
       "one that passes on to nobody known",
       [[RELAY, ONWARD]],
-      "Goes on to other companies. It isn't known which ones",
+      "Chats go to Relayco and other companies",
       "What people write to it goes to Relayco, and from there to other companies. It isn't known which ones.",
-      "会转交给其他公司，具体是哪些尚不清楚",
+      "对话会发送给 Relayco 和其他公司",
       "大家写给它的内容会发送给 Relayco，再由它转给其他公司，具体是哪些尚不清楚。",
     ],
     [
@@ -119,17 +120,17 @@ describe("each kind of way", () => {
     [
       "two keys",
       [[RELAY, STEADY], [NEWCOMER]],
-      "Steady Works, based in Farshore",
+      "Chats go to Relayco and other companies",
       "What people write to it goes to Relayco, Steady Works, and Newcomer.",
-      "Steady Works，总部位于Farshore",
+      "对话会发送给 Relayco 和其他公司",
       "大家写给它的内容会发送给 Relayco、Steady Works 和 Newcomer。",
     ],
     [
       "two keys, one of which passes on to nobody known",
       [[NEWCOMER], [RELAY, ONWARD]],
-      "Goes on to other companies. It isn't known which ones",
+      "Chats go to Newcomer and other companies",
       "What people write to it goes to Newcomer. What people write to it goes to Relayco, and from there to other companies. It isn't known which ones.",
-      "会转交给其他公司，具体是哪些尚不清楚",
+      "对话会发送给 Newcomer 和其他公司",
       "大家写给它的内容会发送给 Newcomer。大家写给它的内容会发送给 Relayco，再由它转给其他公司，具体是哪些尚不清楚。",
     ],
   ])("%s", (_name, ways, row, sentence, rowZh, sentenceZh) => {
@@ -141,32 +142,48 @@ describe("each kind of way", () => {
   });
 });
 
-describe("the line above the list", () => {
-  it("is there while all go through one, and one of them goes on", () => {
-    expect(
-      throughLine(
-        whereOf({ a: { ways: [[RELAY]] }, b: { ways: [[RELAY, STEADY]] } }),
-        en,
-      ),
-    ).toBe(
-      "All of them go through Relayco. It is based in the Bay. Where a row names a second company, the text goes there, too.",
-    );
-  });
+describe("under a model's name", () => {
+  const THIRD = company("Third Yard");
   it.each([
-    ["nobody goes on", { a: { ways: [[RELAY]] } }],
     [
-      "one goes elsewhere",
-      { a: { ways: [[RELAY, STEADY]] }, b: { ways: [[NEWCOMER]] } },
+      "one of several, the one that built it among them",
+      { ways: [[RELAY, STEADY, NEWCOMER]], maker: NEWCOMER },
+      "Chats go to Relayco, then Newcomer or others",
+      "对话会发送给 Relayco，再转给 Newcomer 或其他公司",
     ],
-  ])("is not there where %s", (_name, models) => {
-    expect(throughLine(whereOf(models), en)).toBeNull();
-  });
-  it("says that a head office isn't known", () => {
-    expect(
-      throughLine(whereOf({ a: { ways: [[FOREIGN, STEADY]] } }), en),
-    ).toContain(
-      "It isn't known where it is based, but its owner is in Farshore.",
-    );
+    [
+      "one of several, with another key beside it",
+      { ways: [[RELAY, STEADY, NEWCOMER], [THIRD]], maker: NEWCOMER },
+      "Chats go to Relayco and other companies",
+      "对话会发送给 Relayco 和其他公司",
+    ],
+    [
+      "the one that built it is the only one that follows",
+      { ways: [[RELAY, NEWCOMER]], maker: NEWCOMER },
+      "Chats go to Relayco and Newcomer",
+      "对话会发送给 Relayco 和 Newcomer",
+    ],
+    [
+      "two keys, each to one company",
+      { ways: [[RELAY], [STEADY]] },
+      "Chats go to Relayco and Steady Works",
+      "对话会发送给 Relayco 和 Steady Works",
+    ],
+    [
+      "two keys to the same company",
+      { ways: [[RELAY], [RELAY]] },
+      "Chats go to Relayco",
+      "对话会发送给 Relayco",
+    ],
+    [
+      "two keys, one to nobody known",
+      { ways: [[RELAY], [UNKNOWN]] },
+      "Chats go to Relayco and other companies",
+      "对话会发送给 Relayco 和其他公司",
+    ],
+  ])("%s", (_name, model, text, chinese) => {
+    expect(rowLine(of(model), en)).toBe(text);
+    expect(rowLine(of(model), zh)).toBe(chinese);
   });
 });
 
@@ -252,6 +269,18 @@ describe("the facts of a company", () => {
       ["Steady Works", null],
     ]);
   });
+  it("tell one of several, which may not get the text, from one that does", () => {
+    const maybe = (...ways: ModelCompanies["ways"]) =>
+      known(of({ ways }).ways, en.copy).map((one) => !!one.maybe);
+    expect(maybe([RELAY, STEADY, NEWCOMER])).toEqual([false, true, true]);
+    expect(maybe([RELAY, STEADY])).toEqual([false, false]);
+    // By another key it does get it.
+    expect(maybe([RELAY, STEADY, NEWCOMER], [RELAY, STEADY])).toEqual([
+      false,
+      false,
+      true,
+    ]);
+  });
   it("were read on the oldest day, wherever the reader sits", () => {
     expect(readLine([RELAY, STEADY, NEWCOMER], en)).toBe(
       "From what the companies themselves publish, read on January 2, 2026.",
@@ -261,49 +290,94 @@ describe("the facts of a company", () => {
 });
 
 describe("the cost", () => {
-  const step = (step: string, times: string | null = null, sooner = false) =>
+  const priced = (step: string, times: string, costly = false) =>
     of({
       ways: [[RELAY]],
-      cost: {
-        step,
-        times,
-        prices_of: "2026-01-02",
-        included_runs_out_sooner: sooner,
-      },
+      cost: { step, times, costly, prices_of: "2026-01-02" },
     }).cost;
   it.each([
     ["much_less", "A usual question costs much less than with Slim."],
     ["quarter", "A usual question costs about a quarter as much as with Slim."],
     ["half", "A usual question costs about half as much as with Slim."],
     ["same", "A usual question costs about the same as with Slim."],
-    [
-      "half_more",
-      "A usual question costs about half as much again as with Slim.",
-    ],
   ])("%s", (name, text) => {
-    expect(costText(step(name), "Slim", en)).toEqual({
+    // A budget is no matter where a model costs about as much, or less.
+    expect(costText(priced(name, "0.4"), "Slim", en, true)).toEqual({
       text,
-      prices: "List prices of January 2, 2026.",
+      prices: "Prices as of January 2, 2026.",
     });
-    expect(isCostly(step(name))).toBe(false);
   });
-  it("in times, and that the included use runs out sooner", () => {
-    expect(costText(step("times", "2.5", true), "Slim", en)?.text).toBe(
-      "A usual question costs about 2.5 times as much as with Slim. The included AI use runs out sooner.",
+  it("in times, and that the budget runs out faster where there is one", () => {
+    const more = priced("times", "1.3");
+    expect(costText(more, "Slim", en, true)?.text).toBe(
+      "A usual question costs about 1.3 times as much as with Slim. The monthly budget runs out faster.",
     );
-    expect(costText(step("times", "7"), "Slim", zh)?.text).toBe(
-      "一个普通问题的费用约为 Slim 的 7 倍。",
+    expect(costText(more, "Slim", en, false)?.text).toBe(
+      "A usual question costs about 1.3 times as much as with Slim.",
     );
-    expect(isCostly(step("times", "2"))).toBe(true);
+    expect(costText(more, "Slim", zh, true)).toEqual({
+      text: "一个普通问题的费用约为 Slim 的 1.3 倍。每月预算会更快用完。",
+      prices: "价格截至 2026年1月2日。",
+    });
+  });
+  it("asks first where the server says so, whatever the number", () => {
+    expect(isCostly(priced("times", "1.7"))).toBe(false);
+    expect(isCostly(priced("times", "1.8", true))).toBe(true);
+    expect(isCostly(null)).toBe(false);
   });
   it("is who bills, or nothing", () => {
     const own = of({ ways: [[RELAY]], cost: { billed_by: "Quillworks" } }).cost;
-    expect(costText(own, "Slim", en)).toEqual({
+    expect(costText(own, "Slim", en, true)).toEqual({
       text: "Quillworks bills your company for each answer.",
       prices: null,
     });
     expect(isCostly(own)).toBe(false);
-    expect(costText(null, "Slim", en)).toBeNull();
+    expect(costText(null, "Slim", en, true)).toBeNull();
+    expect(besideText(own, false, en)).toBeNull();
+    expect(besideText(null, false, en)).toBeNull();
+  });
+  it("stands beside each switch, and is said to who hears it", () => {
+    const bold = priced("times", "4.5", true);
+    expect(besideText(bold, false, en)).toEqual({
+      shown: "4.5×",
+      spoken: "Costs about 4.5 times as much as the default model",
+    });
+    expect(besideText(bold, false, zh)).toEqual({
+      shown: "4.5×",
+      spoken: "费用约为默认模型的 4.5 倍",
+    });
+    expect(besideText(priced("same", "1"), true, en)).toEqual({
+      shown: "1×",
+      spoken: "What the others are compared with",
+    });
+  });
+  it("is explained above the list, with the oldest day", () => {
+    const priced = (...days: (string | null)[]) =>
+      read(
+        whereAnswer(
+          Object.fromEntries(
+            days.map((prices_of, n) => [
+              `m${n}`,
+              {
+                ways: [[RELAY]],
+                cost: { step: "same", times: "1", costly: false, prices_of },
+              },
+            ]),
+          ),
+        ) as Parameters<typeof read>[0],
+      );
+    const old = priced("2026-03-04", "2026-01-02");
+    const plain =
+      "Switch one off and nobody here can use it. **2×** means a question costs about twice as much as with the default model.";
+    expect(besideHelp(old, en)).toBe(`${plain} Prices as of January 2, 2026.`);
+    expect(besideHelp({ ...old, budget: true }, en)).toBe(
+      "Switch one off and nobody here can use it. **2×** means a question costs about twice as much as with the default model, so the budget runs out faster. Prices as of January 2, 2026.",
+    );
+    expect(besideHelp({ ...old, budget: true }, zh)).toBe(
+      "关闭某个模型后，这里的任何人都无法使用它。**2×** 表示一个问题的费用约为默认模型的两倍，因此预算会更快用完。价格截至 2026年1月2日。",
+    );
+    // One without a day: no day is said that isn't true of all.
+    expect(besideHelp(priced("2026-01-02", null), en)).toBe(plain);
   });
 });
 

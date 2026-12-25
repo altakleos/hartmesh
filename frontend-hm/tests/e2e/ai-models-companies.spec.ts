@@ -23,8 +23,8 @@ const LONG_COMPANY = company("Northwind Regional Hosting Partners Group", {
 const COSTLY = {
   step: "times",
   times: "7",
+  costly: true,
   prices_of: "2026-01-02",
-  included_runs_out_sooner: true,
 };
 
 async function open(page: Page, largeText = false) {
@@ -41,7 +41,10 @@ async function open(page: Page, largeText = false) {
     ]),
     where: whereAnswer(
       {
-        Slim: { ways: [[RELAY]] },
+        Slim: {
+          ways: [[RELAY]],
+          cost: { step: "same", times: "1", costly: false, prices_of: null },
+        },
         Plain: { ways: [[RELAY, STEADY]], drops: [STEADY] },
         Bold: {
           ways: [[RELAY, LONG_COMPANY]],
@@ -72,12 +75,23 @@ for (const large of [false, true])
       settings.getByRole("button", { name: "About Slim" }),
       44,
     );
+    // The number precedes the control, and is read out as words.
+    const row = settings
+      .getByRole("listitem")
+      .filter({ has: page.getByRole("switch", { name: LONG }) });
+    await expect(row).toContainText("Chats go to Relayco and Northwind");
+    await expect(row).toContainText(
+      "Costs about 7 times as much as the default model",
+    );
+    const number = (await row.getByText("7×").boundingBox())!;
+    const button = (await row.getByRole("switch").boundingBox())!;
+    expect(number.x + number.width).toBeLessThanOrEqual(button.x);
     await name.focus();
     await page.keyboard.press("Enter");
     const details = page.getByRole("dialog", { name: LONG });
     await expect(details).toContainText("It is switched off now.");
     // The window scrolls to its last line.
-    const prices = details.getByText("List prices of January 2, 2026.");
+    const prices = details.getByText("Prices as of January 2, 2026.");
     await prices.scrollIntoViewIfNeeded();
     await expect(prices).toBeInViewport({ ratio: 1 });
     await expectNothingCut(page);
@@ -103,14 +117,17 @@ for (const large of [false, true])
     expect(gateway.sent[0]!.body.companies).toEqual([LONG_COMPANY.id]);
   });
 
-test("the row with a button for its name is as low as one without @phone", async ({
+test("a name that is a button takes no more height than one that isn't @phone", async ({
   page,
 }) => {
   const { gateway, settings } = await open(page);
+  // Not the row: only with the companies it has a second line.
   const height = async () =>
     (await settings
       .getByRole("listitem")
       .filter({ has: page.getByRole("switch", { name: "Slim" }) })
+      .locator("bdi")
+      .first()
       .boundingBox())!.height;
   const before = await height();
   gateway.where = null;

@@ -211,15 +211,21 @@ refs in `first` and `runs`; `passes_on`), `adds` and `drops`, and in addition:
 - `passes_on`: a reseller none of whose models is claimed by a file.
 - `maker_left_out`: we know who built the model, all recipients have files, and
   the builder is not one of them.
+- `maker`: ref of the builder if it is among the recipients, null otherwise. A row
+  on the page names it when several companies could be the one that runs the model.
 - `cost`: compares a sample request (20k tokens in, 1k out) with the same on the
-  default, see `deerflow/config/model_costs.py`. Upper bounds of `step`:
-  `much_less` 0.15, `quarter` 0.35, `half` 0.8, `same` 1.25, `half_more` just under
-  1.75. Beyond that it is `times`, with a string such as `"2.5"` rounded to halves.
-  `prices_of` is the earlier of the two price dates. `included_runs_out_sooner`
-  accompanies `times` only, and never if `company_keys.first` is set, because usage
-  is then billed. A model billed to the customer has `{"billed_by": name}`. The
-  field is null for the default itself, when prices or currencies are missing or
-  don't match, and when the default is billed to the customer.
+  default, see `deerflow/config/model_costs.py`. `times` is the ratio with one
+  decimal, at least `"0.1"`. `step` selects a sentence: up to 0.15 `much_less`, 0.35
+  `quarter`, 0.8 `half`, below 1.25 `same`, then `times`. `costly` starts at 1.75 and
+  makes the page ask before such a default. `prices_of` is the earlier of the two
+  price dates. The default gets a `cost` only if some other row has one. A model
+  billed to the customer has `{"billed_by": name}`. The field is null when prices or
+  currencies are missing or don't match, and when the default is billed to the
+  customer.
+
+`budget` on the top level is true if the IT provider declared an included amount and
+no company key takes precedence. Only then may the page mention a budget; its size is
+in no response.
 
 `model_providers` covers what a key can be added for: by id, with facts and
 `passes_on`.
@@ -293,6 +299,9 @@ go without.
   itself; an instruction to keep them quiet can be talked around.
 - The caller's identity travels as `WHO_CAN_SEE_CONTEXT_KEY`. The worker sets it,
   rejects an incoming one, and clears it when the run ends.
+- Who built a model comes from `models/makers/` (`builders()`), shown under the name
+  of its company file if there is one. No match means "not known". The display name
+  is never evidence, and the rules say so to the assistant.
 - The system prompt grows only when the tool is attached, so it is unchanged while
   the feature is disabled.
 - The model passes the part as an argument, returned in the artifact as
@@ -324,7 +333,7 @@ exempt.
 On success `added` and `gone` name the recipients gained and lost.
 
 The previews (`POST .../check`, `POST .../discover`, `GET .../choices`) attach
-`first`, `runs` and `adds` to each model, with facts in `companies[]`. A model
+`first`, `runs`, `maker` and `adds` to each model, with facts in `companies[]`. A model
 switched off by hand adds none, as a key doesn't switch it back on. Previews inform;
 only the action enforces. All of these accept `language`. With the feature disabled
 the fields are gone and `companies` is rejected like any other unknown field.

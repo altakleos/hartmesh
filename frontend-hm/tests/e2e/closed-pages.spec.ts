@@ -191,6 +191,19 @@ async function acts(page: Page, words: Words, told: Told) {
       ]),
     }),
   );
+  await page.goto(NEW);
+  const [options] = words.composer.answering("|").split("|");
+  await page.getByRole("button", { name: options }).click();
+  await page.getByRole("combobox").selectOption("orbit-5");
+  await page.keyboard.press("Escape");
+  await page.getByRole("textbox").first().fill("Hello");
+  // The run names the model that was chosen.
+  await send(
+    "POST",
+    /runs\/stream/,
+    page.getByRole("button", { name: "Send", exact: true }).click(),
+  );
+  await page.waitForURL(/chats\/(?!new)/);
   const company = `${NEW}?settings=connections&connections_page=company`;
   const connect = async (name: string) => {
     await page.goto(company);

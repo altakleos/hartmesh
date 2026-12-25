@@ -62,9 +62,9 @@ type Cost =
   | { billed_by: string }
   | {
       step: string;
-      times: string | null;
+      times: string;
+      costly: boolean;
       prices_of: string | null;
-      included_runs_out_sooner: boolean;
     };
 export type ModelCompanies = {
   /** One for each key: who gets the text first, then who gets it from there. */
@@ -72,6 +72,8 @@ export type ModelCompanies = {
   passes_on?: boolean;
   adds?: CompanyFixture[];
   drops?: CompanyFixture[];
+  /** Who built it, where it is one of those in *ways*. */
+  maker?: CompanyFixture;
   maker_left_out?: boolean;
   cost?: Cost | null;
 };
@@ -82,6 +84,7 @@ export function whereAnswer(
   extra: Partial<{
     state: string | null;
     included: string | null;
+    budget: boolean;
     model_providers: Record<string, CompanyFixture & { passes_on: boolean }>;
   }> = {},
 ) {
@@ -103,6 +106,7 @@ export function whereAnswer(
     })),
     adds: (model.adds ?? []).map(ref),
     drops: (model.drops ?? []).map(ref),
+    maker: model.maker ? ref(model.maker) : null,
     maker_left_out: model.maker_left_out ?? false,
     cost: model.cost ?? null,
   }));
@@ -113,5 +117,6 @@ export function whereAnswer(
     model_providers: extra.model_providers ?? {},
     web_search: [],
     included: extra.included ?? null,
+    budget: extra.budget ?? false,
   };
 }

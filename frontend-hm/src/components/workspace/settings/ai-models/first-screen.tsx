@@ -10,10 +10,11 @@ import { Switch } from "@/components/ui/switch";
 import { dateText } from "@/core/agent-instances/dates";
 import { AIModelsRefusal, switchModel } from "@/core/ai-models/api";
 import {
+  besideHelp,
+  besideText,
   doneText,
   dropsText,
   rowLine,
-  throughLine,
 } from "@/core/ai-models/companies";
 import { useSlow } from "@/core/ai-models/hooks";
 import {
@@ -190,9 +191,12 @@ export function FirstScreen(
   const rows = models.rows;
   const chosen = rows.find((row) => row.name === models.default?.name);
   const defaultName = chosen ? shownName(chosen) : "";
-  const said = saidOnce(rows, context);
+  const said = saidOnce(rows, context, told ? copy.companies.above : undefined);
   const modelOf = (row: ModelRow) => where?.models.get(row.name) ?? null;
-  const through = where && throughLine(where, words);
+  const costOf = (row: ModelRow) =>
+    besideText(modelOf(row)?.cost ?? null, row.default, words);
+  const help =
+    where && rows.some(costOf) ? besideHelp(where, words) : copy.listHelp;
   const headings = t.chatOptions.headings;
   const groups = new Map<Heading, ModelRow[]>();
   for (const row of rows) {
@@ -280,6 +284,7 @@ export function FirstScreen(
 
   function item(row: ModelRow) {
     const name = shownName(row);
+    const cost = costOf(row);
     return (
       <LowRow
         key={row.name}
@@ -309,7 +314,19 @@ export function FirstScreen(
             name
           )
         }
-        mark={row.default && <Badge variant="outline">{copy.badge}</Badge>}
+        mark={
+          <>
+            {row.default && <Badge variant="outline">{copy.badge}</Badge>}
+            {/* On the name's line, next to the switch: the companies below
+                keep the whole width. */}
+            {cost && (
+              <span className="text-muted-foreground ms-auto text-xs whitespace-nowrap tabular-nums">
+                <span aria-hidden="true">{cost.shown}</span>
+                <span className="sr-only">{cost.spoken}</span>
+              </span>
+            )}
+          </>
+        }
         state={stateOf(row)}
         control={
           <Switch
@@ -335,7 +352,8 @@ export function FirstScreen(
     if (asked.kind === "about" || asked.kind === "on") {
       // A model that has gone while its window stood open takes it along.
       if (!model) return null;
-      const shared = { name, model, defaultName, words, onClose };
+      const budget = where?.budget ?? false;
+      const shared = { name, model, defaultName, budget, words, onClose };
       if (asked.kind === "about")
         return <ModelDetails {...shared} row={row} returnFocus={about} />;
       const { added, again } = asked;
@@ -434,10 +452,11 @@ export function FirstScreen(
           <h2 id="ai-models-list" className="text-sm font-semibold">
             {copy.list}
           </h2>
-          <p className="text-muted-foreground text-xs">{copy.listHelp}</p>
-          {through && (
-            <p className="text-muted-foreground text-xs">{through}</p>
-          )}
+          <p className="text-muted-foreground text-xs">
+            {help
+              .split("**")
+              .map((text, n) => (n % 2 ? <b key={n}>{text}</b> : text))}
+          </p>
           {said.above && (
             <p className="text-muted-foreground text-xs">{said.above}</p>
           )}

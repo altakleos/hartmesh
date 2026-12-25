@@ -39,10 +39,12 @@ export function DefaultModel(props: ScreenProps & { where: Where | null }) {
   // One question, never two: who pays says already what it costs.
   const cost =
     asking && !paid(asking)
-      ? costText(costOf(asking), named(chosen?.name ?? null), {
-          copy: copy.companies,
-          locale,
-        })
+      ? costText(
+          costOf(asking),
+          named(chosen?.name ?? null),
+          { copy: copy.companies, locale },
+          where?.budget ?? false,
+        )
       : null;
 
   function ask(row: ModelRow) {
