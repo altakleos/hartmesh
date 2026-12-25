@@ -38,11 +38,11 @@ app/gateway/synth_branch.py: admit_branch
 app/gateway/transcript.py: read_conversation
 app/scheduler/service.py: ScheduledTaskService._handle_ordinary_run_completion
 h/agent_instances/areas.py: Area.admit
-h/agent_instances/attention.py: Attention._everything Attention._times Attention.opened Attention.page _owned _waiting_times
+h/agent_instances/attention.py: Attention._everything Attention._times Attention._to_resume Attention.opened Attention.page _owned _waiting_times
 h/agent_instances/conversations.py: AgentConversations._may_go_on AgentConversations._read_rule AgentConversations._readable AgentConversations._reads AgentConversations._validate_authority AgentConversations.allowed AgentConversations.clause AgentConversations.context_admission_in_session AgentConversations.create AgentConversations.inspection AgentConversations.locked_permission AgentConversations.open_threads AgentConversations.open_to AgentConversations.readable AgentConversations.readable_threads
 h/agent_instances/file_recovery.py: _readable _view
 h/agent_instances/human_input.py: HumanInput._lookup HumanInput._receipt HumanInput.command HumanInput.create HumanInput.history HumanInput.list HumanInput.list_page HumanInput.respond HumanInput.responses HumanInput.visible
-h/agent_instances/others_tasks.py: OthersTasks.stop OthersTasks.under_way _found
+h/agent_instances/others_tasks.py: OthersTasks.list OthersTasks.stop OthersTasks.under_way _found
 h/agent_instances/task_switch.py: TaskSwitch.of_task
 h/agent_instances/timed_task_views.py: TimedTaskViews._visible TimedTaskViews.earlier TimedTaskViews.get TimedTaskViews.of_synth of_person
 h/agent_instances/work.py: AgentWork._can_read_source AgentWork._command AgentWork._count_active AgentWork._can_be_given AgentWork._receipt AgentWork.attempt_for_stop AgentWork.command AgentWork.delegate AgentWork.get AgentWork.history AgentWork.list AgentWork.list_page AgentWork.list_state AgentWork.parent_of_task

@@ -10,7 +10,7 @@ from urllib.parse import quote
 import pytest
 import pytest_asyncio
 from _storage_spaces_test_support import ALICE, BOB, operation
-from sqlalchemy import select
+from sqlalchemy import delete, event, select
 from test_agent_instances import instances as instances
 from test_agent_work_records import submit_fixture
 from test_agent_work_records import work as work
@@ -24,6 +24,7 @@ from test_timed_task_acts import ask as ask
 from test_work_execution import execution as execution
 
 from deerflow.agent_instances import timed_tasks
+from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow, AgentInstanceRow
 from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkEventRow, AgentWorkRow
 from deerflow.runtime.runs.manager import RunManager
 from deerflow.runtime.runs.store.memory import MemoryRunStore
@@ -109,7 +110,7 @@ async def test_nobody_but_the_owner_hears_that_there_is_a_list(owner, monkeypatc
 async def test_what_the_owner_reads_is_not_in_it(owner, given, turn, company):
     own = await given(by=ALICE)
     await turn(owner.task.id, True)
-    assert (await owner.asks()).json() == {"tasks": []} and own
+    assert (await owner.asks()).json() == {"tasks": [], "next_cursor": None} and own
     await turn(owner.task.id, False)
     assert await owner.sees() == ("not-started", None)
     await turn_off(company, "bob")
@@ -122,9 +123,42 @@ async def test_the_newest_is_first(owner, given):
     assert [one["id"] for one in (await owner.asks()).json()["tasks"]] == [second, owner.task.id]
 
 
+async def test_it_comes_in_pages_with_the_same_few_queries(owner, given):
+    row = await owner.task.row()
+    same = {column.name: getattr(row, column.name) for column in row.__table__.columns}
+    made = [operation() for _number in range(7)]
+    async with owner.company.sf() as session, session.begin():
+        session.add_all([AgentWorkRow(**same | {"id": work_id, "created_at": row.created_at - timedelta(minutes=number + 1)}) for number, work_id in enumerate(made)])
+    asked, engine = [], owner.company.sf.kw["bind"].sync_engine
+
+    def count(_connection, _cursor, statement, *_rest):
+        asked.append(statement)
+
+    async def page(path):
+        asked.clear()
+        event.listen(engine, "before_cursor_execute", count)
+        try:
+            answered = await owner.ask("GET", path, by=ALICE)
+        finally:
+            event.remove(engine, "before_cursor_execute", count)
+        return answered.json(), len(asked)
+
+    seen, path, queries = [], owner.path + "?limit=3", set()
+    while path is not None:
+        shown, took = await page(path)
+        seen += [one["id"] for one in shown["tasks"]]
+        queries.add(took)
+        path = f"{owner.path}?limit=3&cursor={quote(shown['next_cursor'])}" if shown["next_cursor"] else None
+    assert seen == [row.id, *made] and len(queries) == 1
+    whole, took = await page(owner.path)
+    assert (len(whole["tasks"]), whole["next_cursor"], {took}) == (8, None, queries)
+    for wrong in ("?limit=0", "?limit=101", "?cursor=nothing"):
+        assert (await owner.ask("GET", owner.path + wrong, by=ALICE)).status_code == 422
+
+
 @pytest.mark.parametrize(
     ("status", "state", "since", "can_end"),
-    [("starting", "starting", False, True), ("running", "working", True, True), ("uncertain", "working", True, False), ("stopping", "stopping", False, False), ("failed", "did-not-finish", True, False)],
+    [("starting", "starting", False, True), ("running", "working", True, True), ("uncertain", "working", True, False), ("stopping", "stopping", False, True), ("failed", "did-not-finish", True, False)],
 )
 async def test_how_it_stands_while_and_after_somebody_works_on_it(owner, status, state, since, can_end):
     moment = datetime(2026, 12, 24, 9, tzinfo=UTC)
@@ -191,7 +225,7 @@ async def test_a_finished_task_that_was_closed_is_in_no_later_page_either(owner,
         for again in (path, f"/api/agent-instances/{owner.company.instance.id}/work"):
             answered = await owner.ask("GET", again, by=person)
             assert "Compare list 0" in answered.text and "Compare list 1" not in answered.text and "Compare list 2" not in answered.text
-        assert (await owner.asks()).json() == {"tasks": []}
+        assert (await owner.asks()).json() == {"tasks": [], "next_cursor": None}
         await turn(made[1], True)
         await turn(made[2], True)
 
@@ -214,12 +248,33 @@ async def test_the_owner_stops_what_they_were_shown_unread(owner, monkeypatch):
     key, same = (await owner.told())["attempt"], operation()
     answered = await owner.stops(key, operation_id=same)
     assert answered.status_code == 200, answered.text
-    assert answered.json() == {**(await owner.told()), "state": "stopping", "at": None, "attempt": None}
-    assert cancelled == [run.run_id] and (await owner.sees())[0] == "stopping"
+    assert answered.json() == await owner.told() and (await owner.sees()) == ("stopping", None)
+    assert cancelled == [run.run_id] and answered.json()["attempt"] == key, "it can be sent again when it got stuck"
     # Pressed again, by the same press or by another.
     assert (await owner.stops(key, operation_id=same)).json() == (await owner.stops(key)).json() == answered.json()
     assert await owner.stops_kept() == ["alice"]
     assert (await owner.task.row()).status == "open", "the giver can resume it"
+
+
+async def test_a_stop_is_sent_on_although_the_synth_changes_hands_just_then(owner, monkeypatch):
+    from app.gateway.routers import synth_tasks
+
+    sent, whole = [], synth_tasks.dispatch_work_stop
+
+    async def handed_over(*args, actor, **options):
+        if not sent:
+            async with owner.company.sf() as session, session.begin():
+                synth = await session.get(AgentInstanceRow, owner.company.instance.id)
+                synth.owner_id = "casey"
+                await session.execute(delete(AgentInstanceGrantRow).where(AgentInstanceGrantRow.user_id == "casey"))
+        sent.append(actor.subject_id)
+        return await whole(*args, actor=actor, **options)
+
+    attempt = await owner.work("running")
+    monkeypatch.setattr(synth_tasks, "dispatch_work_stop", handed_over)
+    answered = await owner.stops((await owner.told())["attempt"])
+    assert (answered.status_code, answered.json()["state"]) == (200, "stopping")
+    assert sent == ["alice", "casey"] and await owner.stands(attempt) == "stopping"
 
 
 async def test_a_late_stop_never_reaches_newer_work(owner):

@@ -21,6 +21,7 @@ from deerflow.persistence.agent_instances.human_input import HumanInputEventRow,
 from deerflow.persistence.agent_instances.model import AgentInstanceRow
 from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkEventRow, AgentWorkRow
 from deerflow.persistence.telegram_bots.model import TelegramActRow, TelegramCallbackRow
+from deerflow.persistence.user.directory import reads_as_address
 from deerflow.persistence.user.model import UserRow
 from deerflow.utils.file_io import await_drained
 
@@ -44,6 +45,7 @@ class WorkOutcomeRead:
     origin_proof: dict | None = None
     decided_at: str | None = None
     holder: str | None = None
+    holder_name: str | None = None
 
     @property
     def attempt_unresolved(self):
@@ -109,6 +111,7 @@ class WorkOutcomeReader:
                 primary_work_revision=projection.primary_work_revision,
                 decided_at=projection.decided_at,
                 holder=projection.holder,
+                holder_name=projection.holder_name,
                 detail=detail,
                 detail_reader=self.details,
                 detail_link=link,
@@ -127,7 +130,7 @@ class _OutcomeProjection:
         self.file_answer = file_answer
         self.continued = False
         self.supervisor = None
-        self.primary_work_revision = self.decided_at = self.holder = None
+        self.primary_work_revision = self.decided_at = self.holder = self.holder_name = None
         self.native, self.proof = native, None
 
     def extend(self, query):
@@ -168,7 +171,8 @@ class _OutcomeProjection:
             .outerjoin(supervisor, supervisor.id == AgentInstanceRow.owner_id)
         )
         self.holder_column = len(result.column_descriptions)
-        result = result.add_columns(task_access.who_else(self.act.owner_user_id) if timed_tasks.SYNTH_TASKS_READY else null())
+        elsewhere = [task_access.who_else(self.act.owner_user_id, column) for column in (UserRow.id, UserRow.display_name)] if timed_tasks.SYNTH_TASKS_READY else [null(), null().label("name")]
+        result = result.add_columns(*elsewhere)
         if self.native:
             answer = aliased(HumanInputResponseRow)
             self.answer_column = len(result.column_descriptions)
@@ -187,6 +191,9 @@ class _OutcomeProjection:
         bot, target, permissions, policy = rows[0][:4]
         saved, work, request, event, attempt, effect = rows[0][8:14]
         self.supervisor, self.holder = rows[0][14], rows[0][self.holder_column]
+        name = (rows[0][self.holder_column + 1] or "").strip()
+        # Without a name the web shows the address. Nobody gets one in a chat.
+        self.holder_name = name if name and not reads_as_address(name) else None
         # Journal transitions during read must be observed before wording is
         # chosen. This also covers a completed callback replay after restart.
         if _snapshot(saved) != self.act or not same_body(saved.body, self.act.body) or not same_body(saved.result, self.act.result):

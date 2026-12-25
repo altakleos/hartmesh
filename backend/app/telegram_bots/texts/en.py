@@ -256,6 +256,7 @@ TEXTS: dict[str, str] = {
     "ask.saved_echo": 'Saved as your answer: "{text}"',
     "ask.saved_next": "Saved. {name} has not picked this up yet.",
     "ask.saved_for": "Only {person} can resume it.",
+    "ask.saved_for_nobody": "Nobody can resume it at the moment.",
     "ask.saved_running": "Saved. {name} is working and will read it.",
     "ask.cant_saved": "Noted. The question stays open for someone who can answer.",
     "ask.cant_saved_manager": "Noted. The question stays open. To let {name} go on without this, change the assignment to say so, then resume.",

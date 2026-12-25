@@ -30,7 +30,7 @@ from deerflow.agent_instances.work_execution import WorkExecution
 from deerflow.agent_instances.work_execution_contract import ActivateWork
 from deerflow.config.auth_config import LOCAL_ACCOUNT_ISSUER
 from deerflow.persistence.agent_instances.human_input import HumanInputRequestRow, HumanInputResponseRow
-from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkRow
+from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkEventRow, AgentWorkRow
 from deerflow.persistence.user.access import DisabledIdentityRow
 from deerflow.persistence.user.model import UserRow
 from deerflow.spaces.contract import ResolvedPrincipal
@@ -93,9 +93,17 @@ class Task:
         """Whether it waits for this person: as the page says it, and as the synth's own list does."""
         page = await Attention(self.work).page(actor=person, view=view)
         listed = await self.questions.list(actor=person, view=view)
-        told = [entry["request"]["work_id"] for entry in page["entries"] if entry["kind"] == "request"], [one["work_id"] for one in listed["requests"]]
-        assert told[0] == told[1] and page["counts"][view] == listed["counts"][view] == len(told[0])
-        return self.id in told[0]
+        assert page["counts"][view] == len(page["entries"]) and listed["counts"][view] == len(listed["requests"])
+        # What somebody else has answered already waits on the page alone for being resumed.
+        resumed = {work_id for work_id, *_rest in await self.to_resume(person)}
+        told = [entry["request"]["work_id"] for entry in page["entries"] if entry["kind"] == "request" and "to_resume" not in entry]
+        assert told == [one["work_id"] for one in listed["requests"] if one["work_id"] not in resumed]
+        return self.id in told
+
+    async def to_resume(self, person, view="pending"):
+        """What this person finds of tasks that somebody else's answer lets go on: which, who answered and how the question stands."""
+        page = await Attention(self.work).page(actor=person, view=view)
+        return [(entry["request"]["work_id"], entry["answered_by"], entry["request"]["state"]) for entry in page["entries"] if entry.get("to_resume")]
 
 
 @pytest_asyncio.fixture
@@ -151,12 +159,53 @@ async def test_a_question_of_an_open_task_waits_for_everyone(opened):
     assert [await opened.seen(person) for person in (BOB, ALICE, CASEY)] == [(True, True), (True, False), (True, False)]
 
 
-async def test_after_the_first_answer_it_waits_only_for_whoever_goes_on_with_it(opened):
-    await opened.asks()
-    await opened.answer(CASEY)
-    assert [await opened.waits(person) for person in (BOB, ALICE, CASEY)] == [False, False, False]
-    assert [await opened.waits(person, "answered") for person in (BOB, ALICE, CASEY)] == [True, False, False]
+async def answered_by_casey(opened, purpose):
+    await opened.asks(purpose)
+    if purpose == "decision":
+        await opened.command(CASEY, "decide", **await opened.decision())
+    else:
+        await opened.answer(CASEY)
+    return [(opened.id, "casey", "closed" if purpose == "decision" else "answered")]
+
+
+@pytest.mark.parametrize("purpose", ["information", "decision"])
+async def test_after_the_first_answer_it_waits_only_for_whoever_goes_on_with_it(opened, purpose):
+    found = await answered_by_casey(opened, purpose)
+    assert [await opened.to_resume(person) for person in (BOB, ALICE, CASEY)] == [found, [], []]
+    assert await opened.to_resume(BOB, "all") == found and await opened.to_resume(CASEY, "all") == []
+    for view in ("pending", "answered"):
+        assert [await opened.waits(person, view) for person in (BOB, ALICE, CASEY)] == [False, False, False]
     assert [await opened.seen(person) for person in (BOB, ALICE, CASEY)] == [(False, False)] * 3
+    # It is whoever has the task in hand who goes on with it.
+    await turn_off(opened.company, "bob")
+    assert [await opened.to_resume(person) for person in (ALICE, CASEY)] == [found, []]
+
+
+@pytest.mark.parametrize("purpose", ["information", "decision"])
+@pytest.mark.parametrize("since", ["working", "begun", "edit", "cancel", "closed gate"])
+async def test_what_goes_on_or_was_changed_since_is_not_to_be_resumed(opened, monkeypatch, purpose, since):
+    await answered_by_casey(opened, purpose)
+    if since == "closed gate":
+        monkeypatch.setattr(timed_tasks, "SYNTH_TASKS_READY", False)
+    elif since in {"edit", "cancel"}:
+        await opened.command(BOB, since, **({"objective": "Compare three"} if since == "edit" else {}))
+    else:
+        row = await opened.row()
+        stands = {"assignment_revision": row.assignment_revision, "definition_revision": row.definition_revision}
+        stands |= {"status": "running"} if since == "working" else {"status": "failed", "settled_at": datetime.now(UTC)}
+        attempt = AgentWorkAttemptRow(id=operation(), work_id=row.id, activation_id=operation(), requester_id="bob", instance_generation=1, request={}, **stands)
+        async with opened.company.sf() as session, session.begin():
+            session.add(attempt)
+            if since == "begun":
+                said = {"actor_id": "bob", "actor_kind": "human", "operation_id": attempt.activation_id, "action": "activate", "request": {}, "result": {}}
+                session.add(AgentWorkEventRow(id=operation(), instance_id=row.instance_id, work_id=row.id, revision=row.revision + 1, assignment_revision=row.assignment_revision, **said))
+    assert await opened.to_resume(ALICE) == await opened.to_resume(BOB) == []
+
+
+async def test_what_the_giver_answered_themselves_stays_under_answered(opened):
+    await opened.asks()
+    await opened.answer(BOB)
+    assert (await opened.to_resume(BOB), await opened.waits(BOB, "answered")) == ([], True)
 
 
 async def test_a_question_waits_for_the_owner_while_the_givers_account_is_off(task):

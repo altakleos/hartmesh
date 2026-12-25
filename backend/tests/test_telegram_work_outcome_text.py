@@ -136,8 +136,8 @@ def test_who_answers_somebody_elses_task_is_told_who_can_resume_it(kind, status,
 
     purpose = "decision" if kind == "decide" else "information"
     saved = act(kind, disposition="supplied", text="Answer", note="Note")
-    shown = present_outcome(saved, purpose=purpose, permissions="owner", attempt_status=status, continued=continued, locale="en", values={"name": "Taylor"}, holder="casey@example.com")
-    assert ("Only casey@example.com can resume it." in shown.parts[-1]["visible_text"]) == told
+    shown = present_outcome(saved, purpose=purpose, permissions="owner", attempt_status=status, continued=continued, locale="en", values={"name": "Taylor"}, holder="casey", holder_name="Casey Morgan")
+    assert ("Only Casey Morgan can resume it." in shown.parts[-1]["visible_text"]) == told
     assert not told or not shown.text.open_assignment
 
 

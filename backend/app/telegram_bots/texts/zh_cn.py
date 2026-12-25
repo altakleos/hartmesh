@@ -249,6 +249,7 @@ TEXTS: dict[str, str] = {
     "ask.saved_echo": "已保存为你的回答：“{text}”",
     "ask.saved_next": "已保存。{name} 尚未处理这条回答。",
     "ask.saved_for": "只有 {person} 可以恢复它。",
+    "ask.saved_for_nobody": "目前没有人可以恢复它。",
     "ask.saved_running": "已保存。{name} 正在工作，会阅读这条回答。",
     "ask.cant_saved": "已记录。问题仍然开放，等待能回答的人。",
     "ask.cant_saved_manager": "已记录。问题仍然开放。若要让 {name} 在缺少这些信息的情况下继续，请修改任务说明后再恢复工作。",
