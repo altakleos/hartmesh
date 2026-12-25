@@ -7,7 +7,7 @@ const server = rs.hoisted(() => ({ answer: () => new Response() }));
 rs.mock("@/core/api/fetcher", () => ({ fetch: async () => server.answer() }));
 
 import { AIModelsRefusal, switchModel } from "@/core/ai-models/api";
-import { costText, goesSentence } from "@/core/ai-models/companies";
+import { costText, goesSentence, rowLine } from "@/core/ai-models/companies";
 import {
   editKey,
   loadChoices,
@@ -55,18 +55,19 @@ describe("the pages read what the server gives", () => {
     given("each_model");
     const where = await loadWhere("en-US", signal);
     const cost = (name: string) =>
-      costText(where.models.get(name)!.cost, "Own", en)?.text;
+      costText(where.models.get(name)!.cost, "Own", en, where.budget)?.text;
     expect([...where.models.keys()].map(cost)).toEqual([
-      "A usual question costs about 2.5 times as much as with Own. The included AI use runs out sooner.",
-      undefined,
+      "A usual question costs about 2.5 times as much as with Own. The monthly budget runs out faster.",
+      "A usual question costs about the same as with Own.",
       "A usual question costs much less than with Own.",
-      "A usual question costs about 4 times as much as with Own. The included AI use runs out sooner.",
+      "A usual question costs about 4 times as much as with Own. The monthly budget runs out faster.",
       expect.stringContaining("Direct"),
     ]);
     expect(goesSentence(where.models.get("nobody")!, en)).toBe(
       "What people write to it goes to Rillgate Works, and from there to other companies. It isn't known which ones.",
     );
     expect(where.included).toBe("Enough for all");
+    expect(where.pricesOf).toBe("2026-01-02");
     expect(where.modelProviders.relay).toMatchObject({
       name: "Rillgate Works",
       passes_on: false,
@@ -94,9 +95,9 @@ describe("the pages read what the server gives", () => {
       ...(await loadChoices(saved, "en-US", signal)),
     };
     const second = listing.models.find(({ id }) => id === "model-2")!;
-    expect(wayOf(listing, second)?.onward.map(({ name }) => name)).toEqual([
-      "Newcomer",
-    ]);
+    expect(rowLine(wayOf(listing, second)!, en)).toBe(
+      "Chats go to Rillgate Works and Newcomer",
+    );
     expect(second.adds).toEqual(["company:newcomer"]);
   });
 

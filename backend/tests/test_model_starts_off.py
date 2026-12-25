@@ -23,12 +23,25 @@ from test_model_list_marks import row
 from test_move_saved_keys import install, seeded  # noqa: F401 -- fixture
 
 from app.gateway.provider_keys import company
-from deerflow.config import company_keys
+from deerflow.agents.lead_agent.agent import _resolve_model_name
+from deerflow.config import company_keys, where_text_goes
 from deerflow.config.app_config import get_app_config
 from deerflow.persistence.engine import get_session_factory
 
 # The identifier of the list's model ``small``.
 SMALL = yaml.safe_load(CONFIG)["models"][2]["model"]
+
+
+@pytest.fixture(autouse=True)
+def pages_open(monkeypatch):
+    """A mark counts only then. The tests on the time before close them again."""
+    monkeypatch.setattr(where_text_goes, "WHERE_TEXT_GOES_READY", True)
+
+
+@pytest.fixture
+def closed(monkeypatch, pages_open):
+    monkeypatch.setattr(where_text_goes, "WHERE_TEXT_GOES_READY", False)
+
 
 # ── the merge ─────────────────────────────────────────────────────────────────
 
@@ -112,6 +125,18 @@ def test_voice_notes_never_use_a_model_that_starts_off(lists):  # noqa: F811
     assert [entry.name for entry in voice_rows(get_app_config())] == ["large", "large-precise"]
 
 
+def test_no_mark_counts_while_the_pages_are_closed(lists, closed):  # noqa: F811
+    from app.telegram_bots.voice import voice_rows
+
+    marked(lists, "small", "large-precise")
+    config = get_app_config()
+    assert names(config) == [entry.name for entry in voice_rows(config)] == ROWS
+    assert all(info.on and not info.starts_off for info in infos().values())
+    # What an administrator switched stays off.
+    hold(off=["small"])
+    assert names(get_app_config()) == ["large", "large-precise"]
+
+
 # ── the Gateway's starts and writes ───────────────────────────────────────────
 
 
@@ -168,6 +193,36 @@ def test_an_installation_that_runs_already_gets_the_mark_where_nobody_acted(site
     switch("third", False)
     assert site.start("large", default="small") == ["small"]
     assert site.start(default="small") == ["small", "large"]
+
+
+def test_a_customers_mark_takes_a_model_from_nobody_before_the_pages_open(site, cn, closed, monkeypatch):  # noqa: F811
+    """*large* is what a person picked for a chat, or what a custom agent is set to: both are resolved here."""
+    site.start(default="small")
+    customer = site.install.root / "customer.yaml"
+    customer.write_text(yaml.safe_dump({"format": 2, "models": [row("large", starts_off=True), row("third", starts_off=True)]}), encoding="utf-8")
+    site.install.monkeypatch.setenv("HARTMESH_MODELS_FILE", str(customer))
+    before = events(site.install)
+    assert set(site.start(default="small")) == {"small", "large", "third"}
+    assert _resolve_model_name("large") == "large" and events(site.install) == before
+    _, report = cn()
+    assert "large: on; the model list starts it switched off, which acts only once the pages about it are open" in report["choices"]
+    # An act of this time holds.
+    switch("third", False)
+    switch("third", True)
+
+    monkeypatch.setattr(where_text_goes, "WHERE_TEXT_GOES_READY", True)
+    assert set(site.start(default="small")) == {"small", "third"}
+    assert _resolve_model_name("large") == "small"
+    _, report = cn()
+    assert "large: off, the model list starts it switched off" in report["choices"]
+
+
+def test_ticking_a_marked_model_for_a_key_counts_before_the_pages_open_too(site, closed, monkeypatch):
+    site.start("large", default="small")
+    held = add("large")
+    remove(site.install, held)
+    monkeypatch.setattr(where_text_goes, "WHERE_TEXT_GOES_READY", True)
+    assert set(site.start("large", default="small")) == {"small", "large", "third"}
 
 
 def test_a_marked_model_is_switched_on_and_the_second_administrator_is_told(site):

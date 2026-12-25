@@ -31,7 +31,7 @@ from test_threads_router import _write_checkpoint
 
 from deerflow.agent_instances import timed_tasks
 from deerflow.agent_instances.work import AgentWork
-from deerflow.config import paths
+from deerflow.config import paths, where_text_goes
 from deerflow.config.scheduler_config import SchedulerConfig
 from deerflow.extensions import EMPTY_EXTENSIONS
 from deerflow.persistence import models as _every_table  # noqa: F401
@@ -47,6 +47,7 @@ from deerflow.persistence.scheduled_tasks import ScheduledTaskRepository
 from deerflow.persistence.scheduled_tasks.model import SYNTH_CONTEXT_MODE, ScheduledTaskRow
 from deerflow.persistence.subagent_batches import SubagentBatchRepository
 from deerflow.persistence.thread_meta.model import ThreadMetaRow
+from deerflow.persistence.thread_model_choices import ThreadModelChoices
 from deerflow.persistence.thread_reads import ThreadReadRepository
 from deerflow.persistence.user.model import UserRow
 from deerflow.runtime.runs.manager import RunManager
@@ -269,6 +270,8 @@ async def case(instances, monkeypatch, gateway, tmp_path):
     async with sf() as session, session.begin():
         (await session.get(UserRow, "administrator")).system_role = "admin"
     monkeypatch.setattr(timed_tasks, "SYNTH_TASKS_READY", True)
+    monkeypatch.setattr(where_text_goes, "WHERE_TEXT_GOES_READY", True)
+    state.thread_model_choices = ThreadModelChoices(sf)
     monkeypatch.setattr(console, "get_session_factory", lambda: sf)
     for module in (synth_tasks, scheduled_tasks):
         monkeypatch.setattr(module, "get_config", lambda: SimpleNamespace(scheduler=SchedulerConfig()), raising=False)
@@ -320,11 +323,11 @@ SAYS = {
     WORK + "/files": ANY,
     WORK + "/files/content": ANY,
     SYNTH + "/tasks": ANY,
-    "/api/attention": TIMED,
+    "/api/attention": ANY,
     "/api/tasks/scheduled": TIMED,
     "/api/synth-tasks/{task_id}": TIMED,
     "/api/synth-tasks/{task_id}/earlier": TIMED,
-    "/api/human-input": TIMED,
+    "/api/human-input": ANY,
     "/api/human-input/{request_id}": ANY,
     "/api/human-input/{request_id}/history": ANY,
     "/api/human-input/{request_id}/responses": ANY,
@@ -348,13 +351,13 @@ OWN = {"/api/console/runs", *(THREAD + "/subagent-batches" + rest for rest in ("
 # Asked too, and without words of a task for anybody. What is under a conversation is closed with it (tested below).
 SILENT = {
     THREAD + rest
-    for rest in """/artifacts/{path:path} /goal /inputs /mcp-tasks /mcp-tasks/{task_id} /presented-files /scheduled-task-events /scheduled-tasks
+    for rest in """/artifacts/{path:path} /goal /inputs /mcp-tasks /mcp-tasks/{task_id} /model-choice /presented-files /scheduled-task-events /scheduled-tasks
     /service-questions/{request_id} /shared-files /shared-history /subagent-batches/{batch_id}/items/{position} /token-usage /uploads/limits /uploads/list
     /runs /runs/by-idempotency-key /runs/page /runs/{run_id} /runs/{run_id}/artifacts/archive /runs/{run_id}/delivery /runs/{run_id}/feedback
     /runs/{run_id}/feedback/stats /runs/{run_id}/join /runs/{run_id}/output /runs/{run_id}/stream /runs/{run_id}/workspace-changes""".split()
 } | {
     # The person's own things, the synth itself, its library and its chats.
-    *(SYNTH + rest for rest in ["", *"/connections /conversations /definition /files/recovery /lifecycle /memory /memory/export /my-connections /sharing".split()]),
+    *(SYNTH + rest for rest in ["", *"/connections /conversations /definition /files/recovery /lifecycle /memory /memory/export /my-connections /others-tasks /sharing".split()]),
     *(SYNTH + rest for rest in "/before-upgrade/files /before-upgrade/files/content /home/operations/{operation_id}".split()),
     *(TALK + rest for rest in "/files /files/content /files/operations/{operation_id} /participants".split()),
     *(BROWSER + rest for rest in "/content /folder /selection /text".split()),
@@ -365,13 +368,13 @@ SILENT = {
     *("/api/shared-conversations" + rest for rest in ["", *"/draft /mine /{publication_id} /{publication_id}/members/{member_id}".split()]),
     *("/api/assistants/{assistant_id}" + rest for rest in ("", "/graph", "/schemas")),
     *"/api/account/export /api/account/export/parts/{number} /api/console/stats /api/console/usage /api/files /api/files/{path:path}".split(),
-    *"/api/runs/{run_id}/feedback /api/scheduler /api/spaces /api/suggestions/config /api/thread-activity".split(),
+    *"/api/model-choices/new-chats /api/runs/{run_id}/feedback /api/scheduler /api/spaces /api/suggestions/config /api/thread-activity".split(),
 }
 # These routers know nothing of a synth's tasks; a route of theirs that names one makes this red.
 ELSEWHERE = set(
-    """agents ai_models app auth branding capabilities channel_connections channels company_model_keys connections features im_notification_preferences input_polish
+    """agents ai_models app auth branding capabilities channel_connections channels company_model_keys connections features first_page im_notification_preferences input_polish
     integrations knowledge managed_models mcp memory model_states models password_links people personal_mcp plugins product project_documents project_thread_files projects
-    provider_keys router shared sign_in_routes skill_mutations skills slack_app subagents themes trash user_preferences voice_input""".split()
+    provider_keys router shared sign_in_routes skill_mutations skills slack_app subagents themes trash user_preferences voice_input where_text_goes""".split()
 )
 
 
@@ -387,6 +390,7 @@ ACTS = {
     ("POST", WORK + "/files/save-to-library"): lambda values: {"operation_id": operation(), "path": values["file"]},
     ("POST", WORK + "/requests"): _act(expected_work_revision=2, expected_assignment_revision=1, purpose="information", question="Which?", reason="Why", expected_response="One"),
     ("PUT", WORK + "/open-to-everyone"): lambda _values: {"open": True},
+    ("POST", SYNTH + "/others-tasks/{work_id}/stop"): _act(attempt="b" * 32),
     ("POST", "/api/human-input/{request_id}/commands"): _act(expected_revision=1, action="withdraw", note="No", **_question),
     ("POST", "/api/human-input/{request_id}/read"): lambda _values: {"revision": 1},
     ("POST", "/api/human-input/{request_id}/responses"): _act(expected_assignment_revision=1, text="Yes", **_question),
@@ -413,6 +417,7 @@ FINDS = {
 # What changes a conversation or its files, where a body is asked for before the conversation is.
 _file = {"files": {"file": ("note.txt", b"note")}, "params": {"operation_id": "b" * 32}}
 TALKS = {
+    ("PUT", THREAD + "/model-choice"): {"json": {"model_name": None, "mode": None}},
     ("POST", TALK + "/participants"): {"json": {"user_id": "carol"}},
     ("POST", TALK + "/files"): _file,
     ("POST", TALK + "/files/operations"): _file,
@@ -420,23 +425,25 @@ TALKS = {
     **{("POST", TALK + rest): {"json": {"operation_id": "b" * 32, "path": "uploads/note.txt"}} for rest in ("/files/remove", "/files/from-library", "/files/save-to-library")},
 }
 BODIES = ACTS | FINDS
+# Here the synth's owner learns that there is a task and whose, and nothing else of it.
+THERE = {("GET", SYNTH + "/others-tasks"), ("POST", SYNTH + "/others-tasks/{work_id}/stop")}
 # These change something that is not a task, or make something new.
 CHANGES = {
     f"{method} {path}"
     for method, paths in {
-        "DELETE": """/api/account/export /api/files/{path:path} /api/shared-conversations/{publication_id} S S/connections/{connection_id} S/memory S/memory/facts/{fact_id}
+        "DELETE": """/api/account/export /api/files/{path:path} /api/shared-conversations/{publication_id} S S/connections/{connection_id} S/job/files/{number} S/memory S/memory/facts/{fact_id}
         S/memory/profile S/my-connections/{service_id} S/sharing/{user_id}""",
         "PATCH": "S S/memory/facts/{fact_id} /api/spaces/{space_id}",
-        "PUT": """S/connections/{connection_id} S/connections/{connection_id}/choice S/home/content S/home/operations/content S/my-connections/{service_id}
+        "PUT": """S/connections/{connection_id} S/connections/{connection_id}/choice S/home/content S/home/operations/content S/job/conversation S/job/files/{number} S/job/hidden S/my-connections/{service_id}
         S/my-connections/{service_id}/choice S/sharing/{user_id} /api/spaces/{space_id}/content
-        /api/spaces/{space_id}/grants""",
+        /api/spaces/{space_id}/grants /api/model-choices/new-chats""",
         "POST": """/api/account/export /api/agent-instances /api/agent-instances/company/owner /api/agent-instances/instructions /api/agent-instances/notices/seen
         /api/agent-instances/sharing /api/assistants/search
         S/before-upgrade/files/remove S/before-upgrade/files/save-to-library S/conversations S/files/recovery S/home/files S/home/operations S/library/remove-mine S/lifecycle
         S/lifecycle/abandon S/memory/facts S/memory/import S/owner S/work S/work/start /api/file-browser/v1/shared/remove /api/runs/stream /api/runs/wait /api/scheduled-tasks
         /api/scheduled-tasks/preview-cron /api/shared-conversations /api/shared-conversations/{publication_id}/continue /api/shared-conversations/{publication_id}/undo /api/spaces
         /api/spaces/{space_id}/attachments/retire /api/spaces/{space_id}/files /api/spaces/{space_id}/import /api/spaces/{space_id}/lifecycle /api/spaces/{space_id}/recovery
-        /api/synth-tasks /api/threads""",
+        /api/synth-tasks /api/threads /api/model-choices/from-browser""",
     }.items()
     for path in (SYNTH + path[1:] if path.startswith("S") else path for path in paths.split())
 }
@@ -504,7 +511,9 @@ async def _is_told_nothing(case, given, person):
         where = (person.subject_id, given.word, method, template, answer.status_code, answer.text[:300])
         if (method, template) not in FINDS:
             assert given.word not in answer.text, where
-        if _of_a_conversation(template):
+        if (method, template) in THERE and person == ALICE:
+            assert not [name for name in names - {given.values["work_id"]} if name in answer.text], where
+        elif _of_a_conversation(template):
             assert answer.status_code == 404, where
         elif _names(template) or template == COPY:
             other = await case.ask(person, method, template, unknown)

@@ -549,7 +549,9 @@ function Page({
                   canRead={hasCeiling(user?.permissions, "agents:read")}
                   canWrite={hasCeiling(user?.permissions, "agents:write")}
                   canActivate={
-                    mine && hasCeiling(user?.permissions, "runs:create")
+                    // The work itself says who has it in hand.
+                    (mine || task.mine !== undefined) &&
+                    hasCeiling(user?.permissions, "runs:create")
                   }
                   canStop={hasCeiling(user?.permissions, "runs:cancel")}
                   initialWork={shown}

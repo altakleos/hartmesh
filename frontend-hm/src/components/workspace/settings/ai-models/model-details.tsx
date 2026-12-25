@@ -23,6 +23,8 @@ type Asked = {
   model: ModelWhere;
   /** The default's, in the same way. */
   defaultName: string;
+  /** What it costs comes out of a budget. */
+  budget: boolean;
   words: Words;
   onClose: () => void;
   returnFocus: RefObject<HTMLElement | null>;
@@ -47,11 +49,12 @@ export function ModelDetails({
   name,
   model,
   defaultName,
+  budget,
   words,
   ...question
 }: Asked) {
   const { copy, locale } = words;
-  const cost = costText(model.cost, defaultName, words);
+  const cost = costText(model.cost, defaultName, words, budget);
   return (
     <Question
       title={name}
@@ -90,6 +93,7 @@ export function SwitchOnQuestion({
   model,
   added,
   defaultName,
+  budget,
   words,
   note,
   ...question
@@ -100,7 +104,7 @@ export function SwitchOnQuestion({
   onConfirm: () => void;
 }) {
   const { copy, locale } = words;
-  const cost = costText(model.cost, defaultName, words);
+  const cost = costText(model.cost, defaultName, words, budget);
   return (
     <Question
       title={fillEntry(copy.on.title, { model: name })}

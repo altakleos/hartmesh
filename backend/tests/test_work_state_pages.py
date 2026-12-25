@@ -50,6 +50,18 @@ def ids(page):
     return [row["id"] for row in page["work"]]
 
 
+async def test_a_page_ends_before_finished_work_that_somebody_worked_on(work):
+    service, instance, sf = work
+    made = [await delegate(service, instance), await delegate(service, instance)]
+    for one in made:
+        outcome_id = await submit_fixture(sf, one)
+        accept = command(one, "accept", outcome_id=outcome_id, evidence_revision=1, basis="outcome_statement", acknowledge_unchecked_sources=True)
+        await service.command(actor=ALICE, instance_id=instance.id, work_id=one["id"], request=accept)
+    first = await service.list_state(actor=ALICE, instance_id=instance.id, state="finished", limit=1)
+    second = await service.list_state(actor=ALICE, instance_id=instance.id, state="finished", limit=1, cursor=first["next_cursor"])
+    assert sorted(ids(first) + ids(second)) == sorted(one["id"] for one in made) and second["next_cursor"] is None
+
+
 async def test_complete_lists_and_offset_compatibility(work, monkeypatch):
     opened, done = await seed(work)
     service, instance, _ = work

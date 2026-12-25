@@ -98,6 +98,15 @@ def model_in_words(model: str, answered: str | None) -> str:
     return f"# The model in use\n{model}"
 
 
+def builders_in_words(builders: Mapping[str, Mapping[str, Any] | None], language: Language) -> str:
+    """Who built the models, for the question about a company a model seems to be named after."""
+    lines = []
+    for model, builder in builders.items():
+        name = "not known" if builder is None else builder["name"] or TEXTS[language]["provider_for_a_person"]
+        lines.append(f"- {model}: {name}")
+    return "\n".join(["# Who built the models", *lines])
+
+
 def where_the_page_is(product: str, language: Language) -> str:
     """Directions to the page, for chat apps."""
     return "# Where the person finds this\n" + TEXTS[language]["on_the_web"].format(product=product)
@@ -114,7 +123,8 @@ def rules(here: Here, *, administrator: bool) -> str:
 - List all recipients from above, even if the question is about one model.
 - Asked if some text is safe to enter, never answer yes. There is no guarantee: mention the gaps, and that messages can't be recalled once sent. Advise against entering passwords and access codes. {details}
 - Retention and deletion at the recipients are not known. Removing a chat here has no effect there.
-- If a model is named after a company, that company built it. Begin with this, and continue with whether it also appears as a recipient above."""
+- Who built a model is only what the list of builders above says. A model's name is no evidence: companies unrelated to a model can appear in its name.
+- Asked about a company in a model's name, begin with who built that model, or that this is not known, and continue with whether the company also appears as a recipient above."""
 
 
 def _joined(*sentences: str | None) -> str:

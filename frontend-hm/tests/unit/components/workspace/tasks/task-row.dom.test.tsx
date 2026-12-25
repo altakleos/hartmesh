@@ -210,16 +210,18 @@ describe("the state of a synth's task", () => {
   });
 });
 
-it("names the synth before the schedule, and that it is shared", async () => {
+it("names the synth before the schedule, and that the task is open to everyone", async () => {
   const named = { named: true };
-  expect((await row({}, named))[1]).toBe(
-    "Stock keeper shared · every Monday at 8:00 AM",
+  const everyone = { open_to_everyone: true };
+  expect((await row(everyone, named))[1]).toBe(
+    "Stock keeper open to everyone · every Monday at 8:00 AM",
   );
-  expect((await row({ shared: false }, named))[1]).toBe(
+  // Others see the synth, but not this task of it.
+  expect((await row({ shared: true, open_to_everyone: false }, named))[1]).toBe(
     "Stock keeper · every Monday at 8:00 AM",
   );
-  expect((await row({}, { ...named, locale: "zh-CN" }))[1]).toMatch(
-    /^Stock keeper 已共享 · /,
+  expect((await row(everyone, { ...named, locale: "zh-CN" }))[1]).toMatch(
+    /^Stock keeper 对所有人开放 · /,
   );
   expect((await row({}))[1]).toBe("Every Monday at 8:00 AM");
 });

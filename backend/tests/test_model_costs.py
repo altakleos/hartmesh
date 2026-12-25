@@ -16,33 +16,39 @@ def test_a_usual_question_is_twenty_thousand_in_and_one_thousand_out():
     default = {"currency": "AAA", "input_per_million": 1, "output_per_million": 0}
     # 0.02 for the default. Two for each million out are 0.002 more, 40 are 0.04 more.
     assert compared({**default, "output_per_million": 2}, default).step == "same"
-    assert compared({**default, "output_per_million": 40}, default) == Compared("times", "3", None)
+    assert compared({**default, "output_per_million": 40}, default) == Compared("times", "3", True, None)
 
 
 @pytest.mark.parametrize(
-    "times,step,told",
+    "times,step,told,costly",
     [
-        (0.1, "much_less", None),
-        (0.15, "much_less", None),
-        (0.151, "quarter", None),
-        (0.35, "quarter", None),
-        (0.351, "half", None),
-        (0.8, "half", None),
-        (0.801, "same", None),
-        (1.25, "same", None),
-        (1.251, "half_more", None),
-        (1.749, "half_more", None),
-        (1.75, "times", "2"),
-        (2.24, "times", "2"),
-        (2.25, "times", "2.5"),
-        (2.74, "times", "2.5"),
-        (2.75, "times", "3"),
-        (9.9, "times", "10"),
-        (100, "times", "100"),
+        (0.001, "much_less", "0.1", False),
+        (0.1, "much_less", "0.1", False),
+        (0.149, "much_less", "0.1", False),
+        (0.15, "much_less", "0.2", False),
+        (0.151, "quarter", "0.2", False),
+        (0.35, "quarter", "0.4", False),
+        (0.351, "half", "0.4", False),
+        (0.8, "half", "0.8", False),
+        (0.801, "same", "0.8", False),
+        (0.949, "same", "0.9", False),
+        (0.95, "same", "1", False),
+        (1, "same", "1", False),
+        (1.049, "same", "1", False),
+        (1.05, "same", "1.1", False),
+        (1.249, "same", "1.2", False),
+        (1.25, "times", "1.3", False),
+        (1.749, "times", "1.7", False),
+        (1.75, "times", "1.8", True),
+        (1.949, "times", "1.9", True),
+        (2.04, "times", "2", True),
+        (4.45, "times", "4.5", True),
+        (9.96, "times", "10", True),
+        (100, "times", "100", True),
     ],
 )
-def test_each_step_ends_exactly_where_it_should(times, step, told):
-    assert compared(price(times), price(1)) == Compared(step, told, "2026-12-01")
+def test_each_step_and_each_tenth_end_exactly_where_they_should(times, step, told, costly):
+    assert compared(price(times), price(1)) == Compared(step, told, costly, "2026-12-01")
 
 
 def test_the_day_is_the_older_one_and_absent_where_one_is():
@@ -75,11 +81,12 @@ def test_nothing_is_said_where_one_of_the_two_is_not_known(broken):
 
 
 def test_a_model_that_costs_nothing():
-    assert compared(price(0), price(1)).step == "much_less"
+    # Never "0", which would say that it is free of charge for whoever pays.
+    assert (compared(price(0), price(1)).step, compared(price(0), price(1)).times) == ("much_less", "0.1")
     # Nothing is a number of times nothing.
     assert compared(price(1), price(0)) is None
 
 
 def test_the_same_currency_written_otherwise_and_numbers_as_text():
     assert compared(price(1, currency=" aaa "), price(1)).step == "same"
-    assert compared({"currency": "AAA", "input_per_million": "50", "output_per_million": "1000"}, price(1)) == Compared("times", "2", None)
+    assert compared({"currency": "AAA", "input_per_million": "50", "output_per_million": "1000"}, price(1)) == Compared("times", "2", True, None)

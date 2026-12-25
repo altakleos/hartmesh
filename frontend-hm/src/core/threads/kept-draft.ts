@@ -12,6 +12,10 @@
  * it: a page that loads and finds no session, as after a sign-in at a service
  * that outlasted the session. The same account then finds it within the time,
  * and any other account that signs in drops it.
+ *
+ * The database is made only when something is kept. Until then it is not even
+ * opened: no page waits on it, and no browser holds one. A browser that kept
+ * something once is still looked through where nothing is kept any more.
  */
 
 import type { FileInMessage } from "@/core/messages/utils";
@@ -21,11 +25,15 @@ const DATABASE = "deerflow:kept-draft";
 const STORE = "drafts";
 /** In the session's storage: the record a tab left, and those it was copied. */
 const MARK = "deerflow:kept-draft:";
+/** In the local storage once anything was kept here. */
+const USED = DATABASE;
 
 /** As long as the server accepts the return of a sign-in. */
 const KEPT_FOR_MS = 15 * 60 * 1000;
 /** A database that does not answer must not hold the sign-in back for good. */
 const WAIT_MS = 5000;
+/** Nor a way out of the account, for long. */
+const LEAVING_MS = 1000;
 
 export type Draft = {
   text: string;
@@ -50,6 +58,17 @@ type KeptRecord = Omit<Draft, "files"> & {
     bytes: ArrayBuffer;
   }[];
 };
+
+/** Without the note, the browser is asked what it has; asking makes nothing. */
+async function used() {
+  try {
+    if (window.localStorage.getItem(USED) !== null) return true;
+    const made = await window.indexedDB.databases();
+    return made.some(({ name }) => name === DATABASE);
+  } catch {
+    return false;
+  }
+}
 
 function open() {
   return new Promise<IDBDatabase>((resolve, reject) => {
@@ -80,6 +99,7 @@ async function change<T>(work: (store: IDBObjectStore) => () => T) {
 
 /** Drops the records ``goes`` names; where nothing can be read, nothing is kept. */
 async function dropWhere(goes: (record: KeptRecord) => boolean) {
+  if (!(await used())) return;
   try {
     await change((store) => {
       const request = store.getAll();
@@ -95,13 +115,13 @@ async function dropWhere(goes: (record: KeptRecord) => boolean) {
 }
 
 /** ``late`` where ``work`` takes longer than the database is given. */
-async function within<T>(work: Promise<T>, late: T) {
+async function within<T>(work: Promise<T>, late: T, wait = WAIT_MS) {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     return await Promise.race([
       work,
       new Promise<T>((resolve) => {
-        timer = setTimeout(() => resolve(late), WAIT_MS);
+        timer = setTimeout(() => resolve(late), wait);
       }),
     ]);
   } finally {
@@ -134,6 +154,9 @@ function mark(box: string, value: Marks) {
 }
 
 async function put(owner: string, box: string, draft: Draft) {
+  // Noted first: what is kept without the note would never be dropped. Throws
+  // where it can't be noted, and then nothing is kept.
+  window.localStorage.setItem(USED, "1");
   const { files: chosen, ...rest } = draft;
   // Read first: a transaction closes itself while anything else is awaited.
   const read = await Promise.allSettled(
@@ -190,6 +213,7 @@ export async function takeKeptDraft(
   box: string,
   usable: (agent: string | null) => boolean,
 ): Promise<Draft | null> {
+  if (!(await used())) return null;
   const { left, copied } = marks(box);
   try {
     const found = await change((store) => {
@@ -247,6 +271,7 @@ export function forgetKeptDrafts() {
   return within(
     dropWhere(() => true),
     undefined,
+    LEAVING_MS,
   );
 }
 

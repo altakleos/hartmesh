@@ -102,6 +102,8 @@ class Found[T: Entry]:
     unreadable: bool = False
     #: The file wrote entries, though perhaps none that can be used.
     written: bool = False
+    #: What entries that gave nothing wrote as their id, each once and in any form.
+    left_out: tuple[str, ...] = ()
 
 
 def _pack_bytes(root: Path, path: str, limit: int) -> bytes:
@@ -185,7 +187,8 @@ class PackList[T: Entry]:
                 problems.append(f"{prefix}{'.' if ':' in str(fault) else ': '}{fault}")
             else:
                 kept[entry.id] = entry
-        return Found(tuple(kept.values()), tuple(problems), written=bool(entries))
+        named = dict.fromkeys(raw["id"] for raw in entries if isinstance(raw, dict) and isinstance(raw.get("id"), str))
+        return Found(tuple(kept.values()), tuple(problems), written=bool(entries), left_out=tuple(name for name in named if name not in kept))
 
     def _entries(self, document: object, *, old_form: bool) -> tuple[list, bool]:
         """The file's list, and whether the document had fields of its own that are not read."""
@@ -212,7 +215,7 @@ class PackList[T: Entry]:
             problems.extend(found.problems)
             unreadable = unreadable or found.unreadable
             if not found.unreadable and (found.entries or not found.written or not self.needs_one):
-                return source, Found(found.entries, tuple(problems), unreadable)
+                return source, Found(found.entries, tuple(problems), unreadable, left_out=found.left_out)
         return None, Found((), tuple(problems), unreadable)
 
     def report_lines(self, pack: str | Path | None, customer: str | Path | None) -> list[str]:

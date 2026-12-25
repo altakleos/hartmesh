@@ -27,8 +27,9 @@ from test_synth_service_choice import ACTIONS, offer
 
 from app.connections import sign_in
 from app.connections import sign_in_routes as routes
+from app.connections.store import ConnectionRefusal
 from app.gateway import first_page
-from deerflow.agent_instances.contract import AgentDenied
+from deerflow.agent_instances.contract import AgentDenied, PrincipalRef
 from deerflow.config import agents_api_config, app_config, synth_start
 from deerflow.persistence.postgres_schema import dsn_with_search_path
 from deerflow.persistence.service_connections.model import ConnectionServiceRow, ServiceConnectionRow, ServiceSignInRow, SynthConnectionGrantRow
@@ -440,16 +441,22 @@ async def test_less_that_can_no_longer_be_given_as_less_is_not_given(real, monke
 
 
 @pytest.mark.parametrize("held, allowed", [(BOTH, True), (READ, False), (["agents:write"], False), ([], False)])
-async def test_the_switch_routes_and_the_return_ask_one_rule(held, allowed, monkeypatch):
+async def test_the_return_asks_what_the_switch_s_route_asks(held, allowed, monkeypatch):
     from app.connections import personal_grants
-    from app.gateway.routers import agent_instances as instances
 
     monkeypatch.setattr(agents_api_config, "_agents_api_config", agents_api_config.AgentsApiConfig(enabled=True))
     assert await personal_grants.may_switch(held) is allowed
+
+
+@pytest.mark.parametrize("give", [True, False], ids=["on", "off"])
+async def test_the_switch_s_route_asks_nothing_beyond_its_own_permissions(give, monkeypatch):
+    from app.connections import personal_grants
+    from app.gateway.routers import agent_instances as instances
+
     asked = []
 
     async def change(*args, **kwargs):
-        asked.append(await kwargs["allowed"](None))
+        asked.append(sorted(kwargs))
 
     async def nothing(request):
         return None
@@ -457,6 +464,31 @@ async def test_the_switch_routes_and_the_return_ask_one_rule(held, allowed, monk
     monkeypatch.setattr(personal_grants, "change_personal_grant", change)
     monkeypatch.setattr(instances, "_service", nothing)
     monkeypatch.setattr(instances, "_actor", nothing)
-    request = SimpleNamespace(state=SimpleNamespace(auth=SimpleNamespace(permissions=held)), app=SimpleNamespace(state=SimpleNamespace()))
-    await instances._my_connection(request, SYNTH, SLUG, give=True)
-    assert asked == [allowed]
+    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace()))
+    await instances._my_connection(request, SYNTH, SLUG, give=give)
+    assert asked == [["give"]]
+
+
+@pytest.mark.parametrize("allowed", [True, False], ids=["may", "may not"])
+async def test_a_rule_is_asked_about_switching_on_only_and_after_the_connection(real, allowed):
+    from app.connections import personal_grants
+
+    async def rule(_session):
+        return allowed
+
+    owner = real.world.owner
+    synth = await real.world.synth("private")
+
+    async def change(give):
+        try:
+            await personal_grants.change_personal_grant(real.agents, real.service, PrincipalRef("human", owner), synth.id, SLUG, give=give, allowed=rule)
+        except ConnectionRefusal as refusal:
+            return refusal.status, refusal.reason
+        return 204
+
+    assert await change(True) == (404, "not-connected")
+    assert await change(False) == 204
+    await come_back(real, await begin(real, None, user=owner), user=owner)
+    assert await change(True) == (204 if allowed else (403, "not-allowed"))
+    assert await change(False) == 204
+    assert given(real) == []

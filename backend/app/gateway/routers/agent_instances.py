@@ -10,7 +10,6 @@ from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
 from pydantic import AfterValidator, AwareDatetime, Field, model_validator
 from pydantic_core import PydanticKnownError, core_schema
-from starlette.routing import Match
 
 from app.gateway.agent_discovery import view, views
 from app.gateway.agent_sharing import stop_work_of
@@ -450,18 +449,11 @@ async def remove_instance_connection(instance_id: str, connection_id: str, reque
     return await _change_instance_connection(request, instance_id, connection_id, give=False)
 
 
-class _CardRoute(InstanceRoute):
-    """While ``synth_start`` is closed there is no route: no method is named and no body read."""
-
-    def matches(self, scope):
-        return super().matches(scope) if synth_start.SYNTH_START_READY else (Match.NONE, {})
-
-
 def _card_route(method: str, path: str, **options):
     """The card of a synth's first conversation, saved by its owner and read with the synth."""
 
     def add(endpoint):
-        router.add_api_route(f"/{{instance_id}}/job/{path}", endpoint, methods=[method], route_class_override=_CardRoute, include_in_schema=False, **options)
+        router.add_api_route(f"/{{instance_id}}/job/{path}", endpoint, methods=[method], route_class_override=_RouteOnceOpen, include_in_schema=False, **options)
         return endpoint
 
     return add
@@ -529,14 +521,9 @@ async def my_instance_connections(instance_id: str, request: Request):
 
 
 async def _my_connection(request, instance_id, service_id, *, give):
-    from app.connections.personal_grants import change_personal_grant, may_switch
+    from app.connections.personal_grants import change_personal_grant
 
-    async def allowed(_session):
-        # Nothing was authenticated only where a test calls past the permission checks.
-        auth = getattr(request.state, "auth", None)
-        return auth is None or await may_switch(auth.permissions)
-
-    await change_personal_grant(await _service(request), getattr(request.app.state, "connection_service", None), await _actor(request), instance_id, service_id, give=give, allowed=allowed)
+    await change_personal_grant(await _service(request), getattr(request.app.state, "connection_service", None), await _actor(request), instance_id, service_id, give=give)
     return Response(status_code=204)
 
 
@@ -698,9 +685,10 @@ async def conversation_instance(thread_id: ThreadId, request: Request):
     instance_id = await authority.binding(thread_id) if authority is not None else None
     if instance_id is None:
         from app.gateway.agent_conversations import offers_synths, thread_known
+        from app.gateway.unowned_chats import may_use
 
         threads = getattr(request.app.state, "thread_store", None)
-        if offers_synths(request) and (not await thread_known(request, thread_id) or (threads is not None and not await threads.check_access(thread_id, actor.subject_id))):
+        if offers_synths(request) and (not await thread_known(request, thread_id) or (threads is not None and not await may_use(request, threads, thread_id, [actor.subject_id], require_existing=False))):
             raise AgentDenied("Conversation is unavailable")
         return {"instance": None}
     if not await authority.allowed(actor=actor, thread_id=thread_id):

@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from datetime import timedelta
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import and_, false, literal, select
+from sqlalchemy import and_, false, literal, null, select
 from sqlalchemy.orm import aliased
 
 from app.telegram_bots.attention_authority import current_attention
@@ -15,6 +15,7 @@ from app.telegram_bots.producer import DeliveryRetry, ProductSourceRetired
 from app.telegram_bots.settings import format_work_dates
 from app.telegram_bots.work_actions import same_body
 from app.telegram_bots.work_details import WorkDetailsReader
+from deerflow.agent_instances import task_access, timed_tasks
 from deerflow.agent_instances.work import UNRESOLVED
 from deerflow.persistence.agent_instances.human_input import HumanInputEventRow, HumanInputRequestRow, HumanInputResponseRow
 from deerflow.persistence.agent_instances.model import AgentInstanceRow
@@ -42,6 +43,7 @@ class WorkOutcomeRead:
     detail_dates: dict | None = None
     origin_proof: dict | None = None
     decided_at: str | None = None
+    holder: str | None = None
 
     @property
     def attempt_unresolved(self):
@@ -106,6 +108,7 @@ class WorkOutcomeReader:
                 file_answer,
                 primary_work_revision=projection.primary_work_revision,
                 decided_at=projection.decided_at,
+                holder=projection.holder,
                 detail=detail,
                 detail_reader=self.details,
                 detail_link=link,
@@ -124,7 +127,7 @@ class _OutcomeProjection:
         self.file_answer = file_answer
         self.continued = False
         self.supervisor = None
-        self.primary_work_revision = self.decided_at = None
+        self.primary_work_revision = self.decided_at = self.holder = None
         self.native, self.proof = native, None
 
     def extend(self, query):
@@ -164,6 +167,8 @@ class _OutcomeProjection:
             .outerjoin(effect, and_(effect.instance_id == act.instance_id, effect.operation_id == act.id))
             .outerjoin(supervisor, supervisor.id == AgentInstanceRow.owner_id)
         )
+        self.holder_column = len(result.column_descriptions)
+        result = result.add_columns(task_access.who_else(self.act.owner_user_id) if timed_tasks.SYNTH_TASKS_READY else null())
         if self.native:
             answer = aliased(HumanInputResponseRow)
             self.answer_column = len(result.column_descriptions)
@@ -181,7 +186,7 @@ class _OutcomeProjection:
             self.file_answer.check(rows[0][self.file_evidence_column])
         bot, target, permissions, policy = rows[0][:4]
         saved, work, request, event, attempt, effect = rows[0][8:14]
-        self.supervisor = rows[0][14]
+        self.supervisor, self.holder = rows[0][14], rows[0][self.holder_column]
         # Journal transitions during read must be observed before wording is
         # chosen. This also covers a completed callback replay after restart.
         if _snapshot(saved) != self.act or not same_body(saved.body, self.act.body) or not same_body(saved.result, self.act.result):

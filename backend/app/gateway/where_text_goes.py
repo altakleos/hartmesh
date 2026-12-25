@@ -11,16 +11,16 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from typing import Any
 
 from deerflow.config.app_config import AppConfig
 from deerflow.config.model_choices import RowInfo
 from deerflow.config.model_costs import compared
-from deerflow.config.model_provider_catalog import ProviderCatalog, load_providers, maker_of
+from deerflow.config.model_provider_catalog import Maker, ProviderCatalog, load_providers, maker_of
 from deerflow.config.place_names import Language, place_in_text, place_name
 from deerflow.config.product_identity import identity_for
-from deerflow.config.recipient_catalog import Note, Places
+from deerflow.config.recipient_catalog import Note, Places, Recipient
 from deerflow.config.recipients import MEMORY, ONWARD, Everybody, Handling, Party, Way, address_host, everybody, model_provider, search_companies
 
 # Stands for the product's provider where a sentence of the pack names it.
@@ -234,20 +234,29 @@ def _memory(entries: _Entries, everyone: Everybody) -> None:
         entries.found[MEMORY].gets_text = entries.found[MEMORY].first = True
 
 
+def _budget(config: AppConfig) -> bool:
+    """Whether the use of AI comes out of something the IT provider included.
+
+    Its own line says so. A customer whose own keys go first is charged for each use.
+    """
+    policy = getattr(config, "model_policy", None)
+    if not isinstance(policy, Mapping):
+        return False
+    keys = policy.get("company_keys")
+    return bool(policy.get("included")) and not (isinstance(keys, Mapping) and keys.get("first") is True)
+
+
 def _costs(config: AppConfig, catalog: ProviderCatalog, infos: Iterable[RowInfo]) -> dict[str, dict[str, Any] | None]:
     """What a usual question costs with each model beside the default, or who bills for it; None where nothing can be said.
 
     By the key that is asked first. The lists' prices are those of the provider's own key.
+    The default is the unit of the comparison, so it has an entry only next to one of them.
     """
     infos = {info.name: info for info in infos}
     prices = {row.name: getattr(row, "pricing", None) for row in config.listed_models()}
     default = infos.get(config.default_row() or "")
     if default is not None and default.sources[0].kind == "company":
         default = None
-    policy = getattr(config, "model_policy", None)
-    keys = policy.get("company_keys") if isinstance(policy, Mapping) else None
-    # A customer whose own keys go first is charged for each use, so nothing included runs out.
-    charged = isinstance(keys, Mapping) and keys.get("first") is True
     costs: dict[str, dict[str, Any] | None] = {}
     for name, info in infos.items():
         first = info.sources[0]
@@ -255,17 +264,28 @@ def _costs(config: AppConfig, catalog: ProviderCatalog, infos: Iterable[RowInfo]
         if first.kind == "company":
             address = config._company_destinations.get(first.key)
             costs[name] = {"billed_by": catalog.label(first.model_provider)["name"] if first.model_provider else address_host(address or "")}
-        elif default is not None and name != default.name and (found := compared(prices.get(name), prices.get(default.name))):
-            costs[name] = {"step": found.step, "times": found.times, "prices_of": found.prices_of, "included_runs_out_sooner": found.step == "times" and not charged}
+        elif default is not None and (found := compared(prices.get(name), prices.get(default.name))):
+            costs[name] = asdict(found)
+    if default is not None and not any(cost and "step" in cost for name, cost in costs.items() if name != default.name):
+        costs[default.name] = None
     return costs
+
+
+def _owner(catalog: ProviderCatalog, maker: Maker | None) -> Recipient | None:
+    return next((recipient for recipient in catalog.recipients.values() if maker is not None and maker.id in recipient.makers), None)
+
+
+def made_by(catalog: ProviderCatalog, provider: str | None, model: str) -> str | None:
+    """The id of the company that built a model, among those that can get text; None where that is not known."""
+    owner = _owner(catalog, maker_of(catalog, provider, model))
+    return f"company:{owner.id}" if owner is not None else None
 
 
 def _maker_left_out(catalog: ProviderCatalog, info: RowInfo, ways: Iterable[Way]) -> bool:
     """Whether the company that made a model is known, and known not to get its text: each one on every way has a file."""
     parties = [party for way in ways for party in way.parties()]
-    maker = maker_of(catalog, info.model_provider, info.model_id)
-    owner = next((recipient for recipient in catalog.recipients.values() if maker is not None and maker.id in recipient.makers), None)
-    return owner is not None and all(party.kind == "company" and party.id != f"company:{owner.id}" for party in parties)
+    maker = made_by(catalog, info.model_provider, info.model_id)
+    return maker is not None and all(party.kind == "company" and party.id != maker for party in parties)
 
 
 def _model_providers(teller: Teller, catalog: ProviderCatalog) -> dict[str, dict[str, Any]]:
@@ -275,6 +295,25 @@ def _model_providers(teller: Teller, catalog: ProviderCatalog) -> dict[str, dict
         if catalog.offered(entry, catalog.verification):
             party, passes_on = model_provider(catalog, name)
             found[name] = {**teller.party(party), "passes_on": passes_on}
+    return found
+
+
+def builders(config: AppConfig, catalog: ProviderCatalog, *, administrator: bool, language: Language, provider: str | None) -> dict[str, dict[str, Any] | None]:
+    """Who built each model that is on, by the name people read; None where the pack doesn't say.
+
+    A model's own name is no evidence. The company goes by the name its file has,
+    as everywhere else in the answer.
+    """
+    teller = Teller.of(language, administrator, provider, catalog)
+    found: dict[str, dict[str, Any] | None] = {}
+    for info in config.row_infos():
+        if not info.on:
+            continue
+        maker = maker_of(catalog, info.model_provider, info.model_id)
+        named = _owner(catalog, maker) or maker
+        told = teller.name(named.name) if named is not None else None
+        # Two models can share a name; then neither is told of the other's.
+        found[_label(info)] = told if found.get(_label(info), told) == told else None
     return found
 
 
@@ -305,7 +344,7 @@ def for_an_administrator(config: AppConfig, catalog: ProviderCatalog, searches: 
     for info in infos:
         own = [party for way in everyone.ways[info.name] for party in way.parties()]
 
-        def refs(ids: list[str]) -> list[str]:
+        def refs(ids: list[str | None]) -> list[str]:
             return [entries.ref(party) for party in dict.fromkeys(own) if party.id in ids]
 
         models.append(
@@ -317,6 +356,7 @@ def for_an_administrator(config: AppConfig, catalog: ProviderCatalog, searches: 
                 "ways": ways[info.name],
                 "adds": refs(everyone.adds(info.name)),
                 "drops": refs(everyone.drops(info.name)),
+                "maker": next(iter(refs([made_by(catalog, info.model_provider, info.model_id)])), None),
                 "maker_left_out": _maker_left_out(catalog, info, everyone.ways[info.name]),
                 "cost": costs[info.name],
             }
@@ -330,4 +370,5 @@ def for_an_administrator(config: AppConfig, catalog: ProviderCatalog, searches: 
         "model_providers": _model_providers(teller, catalog),
         "web_search": _searches(teller, catalog, searches),
         "included": included.get(language) if isinstance(included, Mapping) else None,
+        "budget": _budget(config),
     }

@@ -36,7 +36,9 @@ export function CompanyFacts({
           from:
             known.from === null
               ? null
-              : fillEntry(copy.facts.via, { company: known.from }),
+              : fillEntry(known.maybe ? copy.facts.viaMaybe : copy.facts.via, {
+                  company: known.from,
+                }),
           facts: factsOf(known, words),
         }))}
       />

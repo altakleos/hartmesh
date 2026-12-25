@@ -1,28 +1,54 @@
 import type { modelCompaniesEn } from "./model-companies-en";
 
 export const modelCompaniesZh: typeof modelCompaniesEn = {
-  at: {
-    plain: "{company}",
-    based: "{company}，总部位于{country}",
-    owned: "{company}，其母公司位于{owner}",
-    both: "{company}，总部位于{country}，但其母公司位于{owner}",
+  row: {
+    one: "对话会发送给 {company}",
+    two: "对话会发送给 {company} 和 {other}",
+    maker: "对话会发送给 {company}，再转给 {maker} 或其他公司",
+    more: "对话会发送给 {company} 和其他公司",
   },
-  oneOf: {
-    plain: "{n} 家公司之一",
-    based: "{n} 家公司之一，总部均位于{country}",
-  },
-  onward: "会转交给其他公司，具体是哪些尚不清楚",
   nobodyKnows: "尚不清楚内容会发送到哪里",
   unknownCompany: "一家尚不清楚的公司",
   unknownCompanies: "尚不清楚的其他公司",
-  through: {
-    plain:
-      "所有模型都经由 {company}，其总部所在地未知。如果某一行写有第二家公司，内容也会发送给它。",
-    based:
-      "所有模型都经由 {company}，其总部位于{country}。如果某一行写有第二家公司，内容也会发送给它。",
-    owned:
-      "所有模型都经由 {company}，其总部所在地未知，但其母公司位于{owner}。如果某一行写有第二家公司，内容也会发送给它。",
-    both: "所有模型都经由 {company}，其总部位于{country}，但其母公司位于{owner}。如果某一行写有第二家公司，内容也会发送给它。",
+  above: {
+    provider: {
+      named: "除非另有说明，模型均由 {provider} 提供。",
+      unnamed: "除非另有说明，模型均由你的服务提供方提供。",
+    },
+    providerThenKey: {
+      named:
+        "先由 {provider} 提供的模型回答，无法回答时由你的 {modelProvider} 密钥回答。",
+      namedFour:
+        "先由 {provider} 提供的模型回答，无法回答时由你的 {modelProvider} 密钥（尾号 {four}）回答。",
+      unnamed:
+        "先由你的服务提供方提供的模型回答，无法回答时由你的 {modelProvider} 密钥回答。",
+      unnamedFour:
+        "先由你的服务提供方提供的模型回答，无法回答时由你的 {modelProvider} 密钥（尾号 {four}）回答。",
+    },
+    keyThenProvider: {
+      named:
+        "先由你的 {modelProvider} 密钥回答，无法回答时由 {provider} 提供的模型回答。",
+      namedFour:
+        "先由你的 {modelProvider} 密钥（尾号 {four}）回答，无法回答时由 {provider} 提供的模型回答。",
+      unnamed:
+        "先由你的 {modelProvider} 密钥回答，无法回答时由你的服务提供方提供的模型回答。",
+      unnamedFour:
+        "先由你的 {modelProvider} 密钥（尾号 {four}）回答，无法回答时由你的服务提供方提供的模型回答。",
+    },
+    key: {
+      plain: "除非另有说明，均由你的 {modelProvider} 密钥回答。",
+      four: "除非另有说明，均由你的 {modelProvider} 密钥（尾号 {four}）回答。",
+    },
+    twoKeys: {
+      plain:
+        "先由你的 {modelProvider} 密钥回答，无法回答时由你的 {other} 密钥回答。",
+      firstFour:
+        "先由你的 {modelProvider} 密钥（尾号 {four}）回答，无法回答时由你的 {other} 密钥回答。",
+      secondFour:
+        "先由你的 {modelProvider} 密钥回答，无法回答时由你的 {other} 密钥（尾号 {otherFour}）回答。",
+      bothFour:
+        "先由你的 {modelProvider} 密钥（尾号 {four}）回答，无法回答时由你的 {other} 密钥（尾号 {otherFour}）回答。",
+    },
   },
   about: "关于 {model}",
   goes: {
@@ -39,6 +65,7 @@ export const modelCompaniesZh: typeof modelCompaniesEn = {
   },
   facts: {
     via: "从 {company} 收到内容",
+    viaMaybe: "可能从 {company} 收到内容",
     based: "总部所在地",
     handles: "处理地点",
     passes: "是否转交",
@@ -63,11 +90,18 @@ export const modelCompaniesZh: typeof modelCompaniesEn = {
     quarter: "一个普通问题的费用约为 {default} 的四分之一。",
     half: "一个普通问题的费用约为 {default} 的一半。",
     same: "一个普通问题的费用与 {default} 大致相同。",
-    half_more: "一个普通问题的费用约为 {default} 的 1.5 倍。",
     times: "一个普通问题的费用约为 {default} 的 {n} 倍。",
-    sooner: "已包含的 AI 用量会更快用完。",
-    prices: "按 {date} 的标价计算。",
+    budget: "每月预算会更快用完。",
+    prices: "价格截至 {date}。",
     billed: "每次回答都由 {modelProvider} 向你的公司收费。",
+  },
+  beside: {
+    times: "{n}×",
+    spoken: "费用约为默认模型的 {n} 倍",
+    baseline: "其他模型以此为比较基准",
+    help: "关闭某个模型后，这里的任何人都无法使用它。**2×** 表示一个问题的费用约为默认模型的两倍。",
+    helpBudget:
+      "关闭某个模型后，这里的任何人都无法使用它。**2×** 表示一个问题的费用约为默认模型的两倍，因此预算会更快用完。",
   },
   on: {
     title: "要开启 {model} 吗？",

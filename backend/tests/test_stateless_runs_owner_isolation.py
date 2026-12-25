@@ -16,8 +16,8 @@ with 409 before any agent code runs. The two outcomes:
 - 409 + ``create_or_reject`` awaited       -> passed the owner check
 
 The thread store is a real ``MemoryThreadMetaStore`` (not a mock) so the
-``check_access`` semantics under test — missing row allows, ``user_id``
-NULL allows, foreign owner denies — are exercised through real code.
+semantics under test — an id that nothing is saved of allows, a foreign
+owner denies, and so does a row without one — are exercised through real code.
 """
 
 from __future__ import annotations
@@ -39,13 +39,14 @@ from app.gateway.routers import runs
 from deerflow.config.app_config import AppConfig, reset_app_config, set_app_config
 from deerflow.persistence.thread_meta.memory import MemoryThreadMetaStore
 from deerflow.runtime import ConflictError
+from deerflow.runtime.runs.store.memory import MemoryRunStore
 
 USER_A = User(email="owner-a@example.com", password_hash="x", system_role="user", id=uuid4())
 USER_B = User(email="intruder-b@example.com", password_hash="x", system_role="user", id=uuid4())
 INTERNAL_USER = SimpleNamespace(id="default", system_role="internal")
 
 THREAD_A = "thread-owned-by-a"
-THREAD_SHARED = "thread-shared-null-owner"
+THREAD_WITHOUT_OWNER = "thread-null-owner"
 
 
 @pytest.fixture(autouse=True)
@@ -62,7 +63,7 @@ def _make_thread_store() -> MemoryThreadMetaStore:
 
     async def _seed():
         await store.create(THREAD_A, user_id=str(USER_A.id))
-        await store.create(THREAD_SHARED, user_id=None)
+        await store.create(THREAD_WITHOUT_OWNER, user_id=None)
 
     asyncio.run(_seed())
     return store
@@ -90,6 +91,8 @@ def _client(user):
     app.state.run_events_config = None
     app.state.run_event_store = MagicMock()
     app.state.run_event_store.list_messages = AsyncMock(return_value=[])
+    app.state.run_event_store.count_messages = AsyncMock(return_value=0)
+    app.state.run_store = MemoryRunStore()
     run_manager = MagicMock()
     run_manager.create_or_reject = AsyncMock(side_effect=ConflictError("sentinel: owner check passed"))
     app.state.run_manager = run_manager
@@ -127,7 +130,7 @@ def test_wait_cross_user_returns_404_without_channel_values():
 
 
 # ---------------------------------------------------------------------------
-# Allowed: owner, fresh/untracked/shared threads, internal role
+# Allowed: owner, fresh threads, internal role
 # ---------------------------------------------------------------------------
 
 
@@ -154,20 +157,20 @@ def test_stream_without_thread_id_passes_owner_check():
     create_or_reject.assert_awaited()
 
 
-def test_stream_untracked_thread_passes_owner_check():
-    """A thread_id with no thread_meta row (untracked legacy) stays accessible."""
+def test_stream_new_thread_passes_owner_check():
+    """A thread_id that nothing is saved of begins a new conversation."""
     with _client(USER_B) as (client, create_or_reject):
         response = client.post("/api/runs/stream", json=_body("never-created-thread"))
     assert response.status_code == 409
     create_or_reject.assert_awaited()
 
 
-def test_stream_shared_thread_passes_owner_check():
-    """A thread_meta row with user_id NULL (shared / pre-auth data) stays accessible."""
+def test_stream_thread_without_owner_returns_404():
+    """A thread_meta row with user_id NULL (pre-auth data) is nobody's to write in."""
     with _client(USER_B) as (client, create_or_reject):
-        response = client.post("/api/runs/stream", json=_body(THREAD_SHARED))
-    assert response.status_code == 409
-    create_or_reject.assert_awaited()
+        response = client.post("/api/runs/stream", json=_body(THREAD_WITHOUT_OWNER))
+    assert response.status_code == 404
+    create_or_reject.assert_not_awaited()
 
 
 def test_stream_internal_role_scoped_by_owner_header():
@@ -201,11 +204,12 @@ def test_stream_internal_role_with_foreign_owner_header_returns_404():
 
 
 def test_stream_internal_role_without_owner_header_is_scoped_to_internal_user():
-    """Without an owner header internal callers keep access to their own and
-    shared/untracked threads, but not to user-owned threads."""
+    """Without an owner header internal callers may begin threads of their own,
+    but not use those of a user or of nobody."""
     with _client(INTERNAL_USER) as (client, create_or_reject):
-        denied = client.post("/api/runs/stream", json=_body(THREAD_A))
-        allowed = client.post("/api/runs/stream", json=_body(THREAD_SHARED))
-    assert denied.status_code == 404
+        denied = [client.post("/api/runs/stream", json=_body(thread)).status_code for thread in (THREAD_A, THREAD_WITHOUT_OWNER)]
+        create_or_reject.assert_not_awaited()
+        allowed = client.post("/api/runs/stream", json=_body("never-created-thread"))
+    assert denied == [404, 404]
     assert allowed.status_code == 409
     create_or_reject.assert_awaited()

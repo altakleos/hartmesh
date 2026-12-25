@@ -55,12 +55,9 @@ export function ModelChoices({
   );
   const count = checked.length;
   const brings = adds && keyAddsText(adds, words);
-  /** Whom a model's text goes on to. Where nobody can name them, the step before said so. */
-  function onward(m: Choice): string | null {
+  function goesTo(m: Choice): string | null {
     const way = wayOf(listing, m);
-    return way?.onward.length && way.onward.every(({ name }) => name !== null)
-      ? rowLine({ ways: [way] }, words)
-      : null;
+    return way && rowLine(way, words);
   }
   function group(offered: boolean) {
     const items = visible.filter((m) => offered === m.offered);
@@ -80,7 +77,7 @@ export function ModelChoices({
           <ul className={rows}>
             {items.map((m) => {
               const title = m.name ?? m.id;
-              const goes = onward(m);
+              const goes = goesTo(m);
               return (
                 <li key={m.id} className="border-b last:border-b-0">
                   <label className="flex items-center gap-2 py-2">

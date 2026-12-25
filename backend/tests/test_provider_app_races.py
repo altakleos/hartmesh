@@ -14,21 +14,13 @@ from support.provider_app_company import BOTH_DATABASES, Company, open_database,
 from support.provider_app_company import company as company
 from support.provider_app_company import database as database
 from support.service_endpoint_stub import route_service_stubs
-from support.sign_in_service_stub import UNAVAILABLE
+from support.sign_in_service_stub import UNAVAILABLE, until
 
 from deerflow.mcp import service_connections, service_credentials
 from deerflow.persistence.service_connections.model import ServiceConnectionRow
 from deerflow.persistence.service_connections.sql import ServiceConnectionRepository
 
 pytestmark = [pytest.mark.asyncio, BOTH_DATABASES]
-
-
-async def _asked(here, times, *, path="/fennel/token"):
-    """Wait until the sign-in service has been asked so often."""
-    until = time.monotonic() + 10
-    while len(here.signer.requests_to(path)) < times:
-        assert time.monotonic() < until, "The sign-in service was not asked."
-        await asyncio.sleep(0.01)
 
 
 @pytest.mark.parametrize("answer", ["fresh tokens", "a refusal"])
@@ -38,19 +30,18 @@ async def test_the_late_answer_to_a_renewal_does_not_touch_a_new_sign_in(company
     await here.connect("ana")
     tool = await here.tool("ana")
     here.end_access("ana")
-    here.signer.slow["refresh_token"] = 1.0
     if answer == "a refusal":
         here.signer.maker = "refuses the person"
-    renewing = asyncio.create_task(here.use(tool, "ana"))
-    await _asked(here, 2)
-    here.signer.maker = "works"
-    assert await here.connect("ana") == "reconnected"
-    new = here.tokens("ana")
+    with here.signer.holding("refresh_token") as renewal:
+        renewing = asyncio.create_task(here.use(tool, "ana"))
+        await until(renewal.reached.is_set)
+        here.signer.maker = "works"
+        assert await here.connect("ana") == "reconnected"
+        new = here.tokens("ana")
     assert await renewing is None, "The call goes on with the new access."
     row = here.row("ana")
     assert here.tokens("ana") == new
     assert (row.state, row.client_origin, row.refresh_lease_owner) == ("connected", "provider", None)
-    here.signer.slow.clear()
     here.end_access("ana")
     assert await here.call("ana") is None
 
@@ -60,10 +51,10 @@ async def test_a_renewal_under_way_does_not_bring_back_a_disconnected_account(co
     await here.connect("ana")
     tool = await here.tool("ana")
     here.end_access("ana")
-    here.signer.slow["refresh_token"] = 0.6
-    renewing = asyncio.create_task(here.use(tool, "ana"))
-    await _asked(here, 2)
-    assert await here.disconnect("ana") is None
+    with here.signer.holding("refresh_token") as renewal:
+        renewing = asyncio.create_task(here.use(tool, "ana"))
+        await until(renewal.reached.is_set)
+        assert await here.disconnect("ana") is None
     assert (await renewing).reason == "removed" and here.row("ana") is None
 
 
@@ -101,12 +92,12 @@ async def test_a_new_sign_in_without_an_end_counts_after_a_renewal_that_failed(c
     await here.connect("ana")
     tool = await here.tool("ana")
     here.change("ana", access_expires_at=time.time() + 40)
-    here.signer.slow["refresh_token"] = 1.0
     here.signer.answer["refresh_token"] = UNAVAILABLE
-    calling = asyncio.create_task(here.use(tool, "ana"))
-    await _asked(here, 2)
-    here.signer.expires_in = None
-    assert await here.connect("ana") == "reconnected" and here.row("ana").access_expires_at is None
+    with here.signer.holding("refresh_token") as renewal:
+        calling = asyncio.create_task(here.use(tool, "ana"))
+        await until(renewal.reached.is_set)
+        here.signer.expires_in = None
+        assert await here.connect("ana") == "reconnected" and here.row("ana").access_expires_at is None
     assert await calling is None
 
 
@@ -118,17 +109,18 @@ async def test_a_call_that_is_stopped_keeps_the_new_renewal_token(company, datab
     await here.connect("ana")
     tool = await here.tool("ana")
     here.end_access("ana")
-    before, saving, finish = here.tokens("ana"), Event(), service_credentials._finish
+    before, saving, go_on, finish = here.tokens("ana"), Event(), Event(), service_credentials._finish
 
     def slowly(*args):
         saving.set()
-        time.sleep(0.5)
+        assert go_on.wait(20)
         return finish(*args)
 
     monkeypatch.setattr(service_credentials, "_finish", slowly)
     calling = asyncio.create_task(here.use(tool, "ana"))
     assert await asyncio.to_thread(saving.wait, 10)
     calling.cancel()
+    go_on.set()
     with pytest.raises(asyncio.CancelledError):
         await calling
     assert here.tokens("ana")[1] != before[1]
@@ -167,13 +159,13 @@ async def test_a_sign_in_is_saved_only_when_nobody_decides_about_the_client(comp
     here = company()
     back = await here.browse(await here.begin("ana"))
     # Its first step reads and marks the pending sign-in; the change begins while the service answers.
-    here.signer.slow["authorization_code"] = 0.5
-    ending = asyncio.create_task(here.come_back("ana", back))
-    await _asked(here, 1)
-    with here.sessions.begin() as session:
+    with here.signer.holding("authorization_code") as exchange, here.sessions.begin() as session:
+        ending = asyncio.create_task(here.come_back("ana", back))
+        await until(exchange.reached.is_set)
         if session.get_bind().dialect.name == "sqlite":
             session.connection().exec_driver_sql("BEGIN IMMEDIATE")
         ServiceConnectionRepository(session).hold_client(here.key)
+        exchange.go_on.set()
         finished, _ = await asyncio.wait((ending,), timeout=1.5)
         assert not finished and here.row("ana") is None
     await ending
@@ -192,11 +184,18 @@ async def test_the_end_of_a_sign_in_takes_the_person_then_the_client_then_the_co
         with here.sessions.begin() as session:
             return session.scalar(sa.text("SELECT pg_try_advisory_xact_lock(hashtext(:key))"), {"key": key})
 
+    async def come_back():
+        """Up to the answer of the service, so that whatever is held from now on is held at the end."""
+        with here.signer.holding("authorization_code") as exchange:
+            ending = asyncio.create_task(here.come_back("ana", back))
+            await until(exchange.reached.is_set)
+        return ending
+
     with here.sessions.begin() as session:
         session.execute(sa.select(ServiceConnectionRow.id).with_for_update()).all()
-        ending = asyncio.create_task(here.come_back("ana", back))
-        await _asked(here, 2)
-        finished, _ = await asyncio.wait((ending,), timeout=1.5)
+        ending = await come_back()
+        await until(lambda: not free("agent-personal:ana") and not free("connection-client:fennel"))
+        finished, _ = await asyncio.wait((ending,), timeout=0.5)
         assert not finished, "It waits for the connection, and holds the person and the client already."
         assert [free(key) for key in ("agent-personal:ana", "connection-client:fennel", "agent-personal:ben", "connection-client:moss")] == [False, False, True, True]
     await ending
@@ -206,9 +205,9 @@ async def test_the_end_of_a_sign_in_takes_the_person_then_the_client_then_the_co
     back = await here.browse(await here.begin("ana"))
     with here.sessions.begin() as session:
         ServiceConnectionRepository(session).hold_client(here.key)
-        ending = asyncio.create_task(here.come_back("ana", back))
-        await _asked(here, 3)
-        finished, _ = await asyncio.wait((ending,), timeout=1.5)
+        ending = await come_back()
+        await until(lambda: not free("agent-personal:ana"))
+        finished, _ = await asyncio.wait((ending,), timeout=0.5)
         assert not finished and not free("agent-personal:ana")
         assert len(session.execute(sa.select(ServiceConnectionRow.id).with_for_update(nowait=True)).all()) == 1
     await ending

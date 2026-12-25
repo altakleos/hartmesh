@@ -4,30 +4,57 @@
  * wherever nothing is known; `backend/docs/WHERE_TEXT_GOES.md` says from what.
  */
 export const modelCompaniesEn = {
-  /** A company in a row: with where it is based, whose owner is elsewhere. */
-  at: {
-    plain: "{company}",
-    based: "{company}, based in {country}",
-    owned: "{company}, its owner is in {owner}",
-    both: "{company}, based in {country}, but its owner is in {owner}",
+  /** Under a model's name: whom its chats go to. The details name them all. */
+  row: {
+    one: "Chats go to {company}",
+    two: "Chats go to {company} and {other}",
+    maker: "Chats go to {company}, then {maker} or others",
+    more: "Chats go to {company} and other companies",
   },
-  oneOf: {
-    plain: "One of {n} companies",
-    based: "One of {n} companies, all based in {country}",
-  },
-  onward: "Goes on to other companies. It isn't known which ones",
   nobodyKnows: "It isn't known where the text goes",
   /** Stand in a list of names for whom nobody can name. */
   unknownCompany: "a company that isn't known",
   unknownCompanies: "other companies that aren't known",
-  through: {
-    plain:
-      "All of them go through {company}. It isn't known where it is based. Where a row names a second company, the text goes there, too.",
-    based:
-      "All of them go through {company}. It is based in {country}. Where a row names a second company, the text goes there, too.",
-    owned:
-      "All of them go through {company}. It isn't known where it is based, but its owner is in {owner}. Where a row names a second company, the text goes there, too.",
-    both: "All of them go through {company}. It is based in {country}, but its owner is in {owner}. Where a row names a second company, the text goes there, too.",
+  /** Above the list: whose key answers, where most rows would repeat it. */
+  above: {
+    provider: {
+      named: "Unless noted, the models come from {provider}.",
+      unnamed: "Unless noted, the models come from your provider.",
+    },
+    providerThenKey: {
+      named:
+        "{provider}'s models answer first. Your {modelProvider} key answers when they can't.",
+      namedFour:
+        "{provider}'s models answer first. Your {modelProvider} key ending in {four} answers when they can't.",
+      unnamed:
+        "Your provider's models answer first. Your {modelProvider} key answers when they can't.",
+      unnamedFour:
+        "Your provider's models answer first. Your {modelProvider} key ending in {four} answers when they can't.",
+    },
+    keyThenProvider: {
+      named:
+        "Your {modelProvider} key answers first. {provider}'s models answer when it can't.",
+      namedFour:
+        "Your {modelProvider} key ending in {four} answers first. {provider}'s models answer when it can't.",
+      unnamed:
+        "Your {modelProvider} key answers first. Your provider's models answer when it can't.",
+      unnamedFour:
+        "Your {modelProvider} key ending in {four} answers first. Your provider's models answer when it can't.",
+    },
+    key: {
+      plain: "Unless noted, your {modelProvider} key answers.",
+      four: "Unless noted, your {modelProvider} key ending in {four} answers.",
+    },
+    twoKeys: {
+      plain:
+        "Your {modelProvider} key answers first. Your {other} key answers when it can't.",
+      firstFour:
+        "Your {modelProvider} key ending in {four} answers first. Your {other} key answers when it can't.",
+      secondFour:
+        "Your {modelProvider} key answers first. Your {other} key ending in {otherFour} answers when it can't.",
+      bothFour:
+        "Your {modelProvider} key ending in {four} answers first. Your {other} key ending in {otherFour} answers when it can't.",
+    },
   },
   about: "About {model}",
   goes: {
@@ -45,6 +72,7 @@ export const modelCompaniesEn = {
   },
   facts: {
     via: "gets the text from {company}",
+    viaMaybe: "can get the text from {company}",
     based: "Based in",
     handles: "Handles it in",
     passes: "Passes it on",
@@ -70,12 +98,20 @@ export const modelCompaniesEn = {
       "A usual question costs about a quarter as much as with {default}.",
     half: "A usual question costs about half as much as with {default}.",
     same: "A usual question costs about the same as with {default}.",
-    half_more:
-      "A usual question costs about half as much again as with {default}.",
     times: "A usual question costs about {n} times as much as with {default}.",
-    sooner: "The included AI use runs out sooner.",
-    prices: "List prices of {date}.",
+    budget: "The monthly budget runs out faster.",
+    prices: "Prices as of {date}.",
     billed: "{modelProvider} bills your company for each answer.",
+  },
+  /** Beside every switch: how much a model costs, measured by the default. */
+  beside: {
+    times: "{n}×",
+    spoken: "Costs about {n} times as much as the default model",
+    baseline: "What the others are compared with",
+    /** Above the list, in place of the released sentence. ** marks what is bold. */
+    help: "Switch one off and nobody here can use it. **2×** means a question costs about twice as much as with the default model.",
+    helpBudget:
+      "Switch one off and nobody here can use it. **2×** means a question costs about twice as much as with the default model, so the budget runs out faster.",
   },
   on: {
     title: "Switch {model} on?",

@@ -124,7 +124,8 @@ describe("a company connection to a disabled service", () => {
       within(window).getByRole("button", { name: /Continue|前往/ }),
     );
     await waitFor(() => expect(mock.start).toHaveBeenCalled());
-    expect(mock.start.mock.calls[0]![5]).toBe(true);
+    // No choice for the company's account, then the wish.
+    expect(mock.start.mock.calls[0]!.slice(5)).toEqual([undefined, true]);
   });
 
   it("leaves out who else could connect where nobody can", async () => {
@@ -146,7 +147,7 @@ describe("a company connection to a disabled service", () => {
     expect(window.textContent).not.toContain("also switches");
     fireEvent.click(within(window).getByRole("button", { name: /Continue/ }));
     await waitFor(() => expect(mock.start).toHaveBeenCalled());
-    expect(mock.start.mock.calls[0]).toHaveLength(5);
+    expect(mock.start.mock.calls[0]!.slice(5)).toEqual([undefined]);
   });
 
   it("sends the wish with a key", async () => {
@@ -161,7 +162,7 @@ describe("a company connection to a disabled service", () => {
       within(window).getByRole("button", { name: "Save and check" }),
     );
     await waitFor(() => expect(mock.saveKey).toHaveBeenCalled());
-    expect(mock.saveKey.mock.calls[0]![3]).toBe(true);
+    expect(mock.saveKey.mock.calls[0]!.slice(3)).toEqual([undefined, true]);
   });
 
   it.each([
@@ -210,13 +211,13 @@ describe("a company connection to a disabled service", () => {
       confirm(window);
       const sent = id === "sample-pay" ? mock.saveKey : mock.start;
       await waitFor(() => expect(sent).toHaveBeenCalled());
-      expect(sent.mock.calls[0]).toHaveLength(id === "sample-pay" ? 3 : 5);
+      expect(sent.mock.calls[0]).toHaveLength(id === "sample-pay" ? 4 : 6);
     },
   );
 
   it.each([
-    ["switched off", on("sample-mail"), off("sample-mail"), 6],
-    ["switched on", off("sample-mail"), on("sample-mail"), 5],
+    ["switched off", on("sample-mail"), off("sample-mail"), 7],
+    ["switched on", off("sample-mail"), on("sample-mail"), 6],
   ])(
     "asks again about a service %s under an open question",
     async (_, before, after, sent) => {

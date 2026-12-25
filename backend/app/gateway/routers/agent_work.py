@@ -4,6 +4,7 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
+from app.gateway import answer_starts
 from app.gateway.authz import require_permission
 from app.gateway.routers.agent_instances import InstanceRoute, _service
 from app.gateway.routers.spaces import _actor
@@ -142,8 +143,14 @@ async def command_work(instance_id: str, work_id: str, body: WorkCommand, reques
 
     work, actor = AgentWork(await _service(request)), await _actor(request)
     can_stop = await run_cancel_allowed(request)
+
+    async def save():
+        return await work.command(actor=actor, instance_id=instance_id, work_id=work_id, request=body, can_stop=can_stop)
+
     try:
-        result = await work.command(actor=actor, instance_id=instance_id, work_id=work_id, request=body, can_stop=can_stop)
+        if body.action in {"input", "decide"}:
+            return await answer_starts.answer(request, work, actor=actor, instance_id=instance_id, operation_id=body.operation_id, save=save)
+        result = await save()
     except WorkRevisionConflict as exc:
         # The web page needs a distinct reason. Other callers retain their conflict recovery semantics.
         raise AgentConflict(str(exc), reason="work-changed") from exc

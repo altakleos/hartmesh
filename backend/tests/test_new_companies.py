@@ -22,7 +22,7 @@ from test_company_model_keys import remote as remote
 from app.gateway.provider_keys import company, model_choices
 from deerflow.config import where_text_goes
 from deerflow.config.app_config import get_app_config
-from deerflow.config.model_provider_catalog import load_providers
+from deerflow.config.model_provider_catalog import Maker, load_providers
 from deerflow.config.recipient_catalog import Facts, Recipient
 from deerflow.persistence.engine import get_session_factory
 
@@ -204,6 +204,8 @@ def test_a_key_is_checked_before_it_is_kept(admin, key_pack, remote):  # noqa: F
     }
     assert {name: entry["gets_text"] for name, entry in companies.items()} == {"company:rillgate-works": True, "company:steady": True, "company:newcomer": False, "unknown:onward": False}
     assert (companies["company:newcomer"]["based_in"]["code"], companies["unknown:onward"]["kind"]) == ("BV", "unknown_onward")
+    # Nothing in the pack says who built them, whatever their names are.
+    assert {models[name]["maker"] for name in (*IDS, UNNAMED)} == {None}
 
     asked = {**ADD, "models": [*IDS, UNNAMED]}
     for shown in ([], ["unknown:onward"]):
@@ -215,6 +217,15 @@ def test_a_key_is_checked_before_it_is_kept(admin, key_pack, remote):  # noqa: F
     assert last(admin.post(KEYS, json=asked))["code"] == "new_companies"
     added = last(admin.post(KEYS, json={**asked, "companies": ["company:newcomer", "unknown:onward"]}))
     assert added["id"] and "code" not in added and sorted(entry["id"] for entry in added["added"]) == ["company:newcomer", "unknown:onward"]
+
+
+def test_a_key_names_the_maker_only_where_it_gets_the_text(admin, app, key_pack, remote):  # noqa: F811
+    maker = Maker(format=1, id="newmaker", name="Newmaker", models=[f"{ADD['provider']}:"])
+    recipients = {**key_pack.recipients, "newcomer": replace(key_pack.recipients["newcomer"], makers=("newmaker",))}
+    app.state.connection_service.model_providers = replace(key_pack, makers={"newmaker": maker}, recipients=recipients)
+    models, _ = by_id(admin.post(KEYS + "/check", json={name: value for name, value in ADD.items() if name != "models"}).json())
+    # It built both, and runs only the second.
+    assert [models[name]["maker"] for name in IDS] == [None, "company:newcomer"]
 
 
 def test_a_model_that_is_not_kept_brings_nobody(admin, key_pack, remote):  # noqa: F811

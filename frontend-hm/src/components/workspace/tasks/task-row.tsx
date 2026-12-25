@@ -159,6 +159,7 @@ export function SynthTaskRow({
   task,
   mine,
   owner,
+  asked = mine,
   named = false,
   schedulerRunning = true,
   open,
@@ -168,6 +169,8 @@ export function SynthTaskRow({
   /** Whether the reader owns the synth; else its owner's name, null for nobody. */
   mine: boolean;
   owner: string | null;
+  /** Whether its question is asked of the reader, too. */
+  asked?: boolean;
   /** Among tasks of others it says who does it. */
   named?: boolean;
   schedulerRunning?: boolean;
@@ -214,7 +217,7 @@ export function SynthTaskRow({
       case "waiting":
         return [ClockIcon, "plain", copy.waiting];
       case "question":
-        return mine
+        return asked
           ? [
               CircleHelpIcon,
               "ask",
@@ -271,11 +274,11 @@ export function SynthTaskRow({
   const who = named && (
     <>
       {task.synth.name}
-      {task.shared && (
+      {task.open_to_everyone && (
         <>
           {" "}
           <UsersIcon aria-hidden className="inline size-3.5 align-[-0.15em]" />
-          <span className="sr-only">{texts.shared}</span>
+          <span className="sr-only">{texts.openToEveryone}</span>
         </>
       )}
     </>

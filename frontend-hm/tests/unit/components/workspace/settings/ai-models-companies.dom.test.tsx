@@ -51,8 +51,8 @@ type Extra = Parameters<typeof whereAnswer>[1];
 const COSTLY = {
   step: "times",
   times: "7",
+  costly: true,
   prices_of: "2026-01-02",
-  included_runs_out_sooner: true,
 };
 const rows = () => [
   row("Slim", { default: true, ...{ good_for: "most_work" } }),
@@ -186,15 +186,13 @@ describe("the list", () => {
     extra = { state: "anywhere", included: "20 dollars a month are included." };
     show();
     expect((await rowOf("Plain")).textContent).toContain(
-      "Steady Works, based in Farshore",
+      "Chats go to Relayco and Steady Works",
     );
+    // Also of a model that is off.
     expect((await rowOf("Bold")).textContent).toContain(
-      "Newcomer, based in the Bay",
+      "Chats go to Relayco and Newcomer",
     );
-    expect((await rowOf("Slim")).textContent).not.toContain("Relayco");
-    screen.getByText(
-      /^All of them go through Relayco\. It is based in the Bay/,
-    );
+    expect((await rowOf("Slim")).textContent).toContain("Chats go to Relayco");
     screen.getByText("20 dollars a month are included.");
     // Not every country is known: that is nothing to be at ease about.
     expect(document.body.textContent).not.toContain("Nothing here needs doing");
@@ -206,24 +204,24 @@ describe("the list", () => {
     expect(harder!.getAllByRole("switch")).toHaveLength(1);
   });
 
-  it("is at ease where every country is known, and has no line where nobody goes on", async () => {
+  it("is at ease where every country is known and nobody goes on", async () => {
     extra = {};
     where.Plain = where.Bold = { ways: [[RELAY]] };
     show();
     await screen.findByText(/Nothing here needs doing/);
-    expect(document.body.textContent).not.toContain("All of them go through");
+    expect((await rowOf("Bold")).textContent).toContain("Chats go to Relayco");
   });
 
-  it("shows the switch's author unless recipients take the space", async () => {
+  it("has who switched a model off in its details, as the row has the companies", async () => {
     const off = { by: "Ann", at: "2026-01-05T10:00:00Z" };
     models[1]!.on = models[2]!.on = false;
     models[1]!.switched_off = models[2]!.switched_off = off;
-    where.Plain = { ways: [[RELAY]] };
     show();
-    expect((await rowOf("Plain")).textContent).toContain(
-      "Switched off by Ann, Jan 5, 2026",
-    );
-    expect((await rowOf("Bold")).textContent).not.toContain("Ann");
+    for (const name of ["Plain", "Bold"]) {
+      const { textContent } = await rowOf(name);
+      expect(textContent).toContain("Chats go to Relayco");
+      expect(textContent).not.toContain("Ann");
+    }
     await press("About Bold");
     expect((await dialog()).textContent).toContain(
       "Switched off by Ann, Jan 5, 2026.",
@@ -252,8 +250,45 @@ describe("the list", () => {
     models[1]!.asked = [key("k1", "quillworks")];
     show();
     expect((await rowOf("Plain")).textContent).toContain(
-      "Steady Works, based in Farshore · Your Quillworks key",
+      "Chats go to Relayco and Steady Works · Your Quillworks key",
     );
+  });
+
+  it("has the cost beside each switch, and says above what it means", async () => {
+    const one = { step: "same", times: "1", costly: false, prices_of: null };
+    where.Slim!.cost = { ...one, prices_of: "2026-03-04" };
+    extra = { state: "anywhere", budget: true };
+    show();
+    expect((await rowOf("Bold")).textContent).toContain(
+      "7×Costs about 7 times as much as the default model",
+    );
+    expect((await rowOf("Slim")).textContent).toContain(
+      "1×What the others are compared with",
+    );
+    // No price, so no number, and nothing about it.
+    expect((await rowOf("Plain")).textContent).not.toMatch(/×|Costs/);
+    screen.getByText("2×");
+    expect(document.body.textContent).toContain(
+      "2× means a question costs about twice as much as with the default model, so the budget runs out faster. Prices as of January 2, 2026.",
+    );
+    expect(document.body.textContent).not.toContain("a costly one");
+  });
+
+  it("without any price has the released sentence above the list", async () => {
+    delete where.Bold!.cost;
+    show();
+    await screen.findByText(aiModelsEn.listHelp);
+    expect(document.body.textContent).not.toContain("×");
+  });
+
+  it("says above the list whose key answers", async () => {
+    keys = [
+      { id: "k1", provider: "quillworks", address: null, last_four: "AB12" },
+    ];
+    models.push(row("Fourth"));
+    where.Fourth = { ways: [[RELAY]] };
+    show();
+    await screen.findByText("Unless noted, the models come from Hostwell.");
   });
 
   it("says first that a model can't answer", async () => {
@@ -334,6 +369,7 @@ describe("an answer that doesn't come", () => {
 
 describe("the details", () => {
   it("say where the text goes, what is known and what it costs, and give the focus back", async () => {
+    extra = { state: "anywhere", budget: true };
     show();
     const name = await screen.findByRole("button", { name: "About Bold" });
     expect(name.textContent).toBe("Bold");
@@ -346,8 +382,8 @@ describe("the details", () => {
       "Relayco says no",
       "Not known. It could be any country",
       "read on February 3, 2026.",
-      "A usual question costs about 7 times as much as with Slim. The included AI use runs out sooner.",
-      "List prices of January 2, 2026.",
+      "A usual question costs about 7 times as much as with Slim. The monthly budget runs out faster.",
+      "Prices as of January 2, 2026.",
     ])
       expect(text).toContain(part);
     await close();
@@ -390,7 +426,7 @@ describe("a switch", () => {
       "A usual question costs about 7 times",
     ])
       expect(textContent).toContain(part);
-    expect(textContent).not.toContain("List prices");
+    expect(textContent).not.toContain("Prices as of");
     await press("Cancel");
     expect(sent).toEqual([]);
     expect(gateway.said).toEqual([]);
@@ -523,7 +559,7 @@ describe("another default", () => {
   });
 
   it("that costs less than that doesn't ask", async () => {
-    where.Plain!.cost = { ...COSTLY, step: "half_more", times: null };
+    where.Plain!.cost = { ...COSTLY, times: "1.7", costly: false };
     show();
     await choose("Plain");
     await waitFor(() => expect(sent).toHaveLength(1));
@@ -540,7 +576,8 @@ describe("a key", () => {
       ["known", [STEADY.id], []],
       ["fresh", [NEWCOMER.id], [NEWCOMER.id]],
       ["dark", [ONWARD.id], [ONWARD.id]],
-    ].map(([id, runs, adds]) => ({
+      ["shared", [STEADY.id, NEWCOMER.id], [], NEWCOMER.id],
+    ].map(([id, runs, adds, maker = null]) => ({
       id,
       name: id,
       off: false,
@@ -549,6 +586,7 @@ describe("a key", () => {
       first: QUILL.id,
       runs,
       adds,
+      maker,
     })),
   };
   const tick = async (name: string) =>
@@ -571,9 +609,11 @@ describe("a key", () => {
     answers = [() => json(listing)];
     await press("Check the key");
     await tick("known");
-    screen.getByText("Steady Works, based in Farshore");
-    screen.getByText("Newcomer, based in the Bay");
-    expect(document.body.textContent).not.toContain("isn't known");
+    screen.getByText("Chats go to Quill Group and Steady Works");
+    screen.getByText("Chats go to Quill Group and Newcomer");
+    screen.getByText("Chats go to Quill Group and other companies");
+    // Three get the text by one key: the one that built it is named.
+    screen.getByText("Chats go to Quill Group, then Newcomer or others");
     expect(document.body.textContent).not.toContain("can then also go");
     await tick("fresh");
     screen.getByText("Everyone's chats can then also go to Newcomer.");

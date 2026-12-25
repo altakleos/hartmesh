@@ -259,7 +259,7 @@ async def test_cancelled_metadata_waiter_releases_its_lock_entry(thread_store, m
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize("strict", [False, True], ids=["fallback", "strict"])
+@pytest.mark.parametrize("strict", [False, True], ids=["new", "strict"])
 async def test_metadata_setup_budget_includes_create_admission(thread_store, monkeypatch, _stub_app_config, caplog, strict):
     from app.gateway.routers.thread_runs import RunCreateRequest
     from deerflow.runtime.runs.manager import RunStartOutcome
@@ -335,13 +335,11 @@ async def test_metadata_setup_budget_includes_create_admission(thread_store, mon
             assert len(agent_calls) == 1
             outcome, kwargs = agent_calls[0]
             assert "thread_incarnation" not in kwargs
-            assert outcome is (RunStartOutcome.cancelled if strict else RunStartOutcome.started)
-            assert record.status is (RunStatus.error if strict else RunStatus.running)
+            # Whether or not the thread was there before: without its row the agent is not started.
+            assert outcome is RunStartOutcome.cancelled
+            assert record.status is RunStatus.error
             assert (await manager.get(record.run_id)).status is record.status
-            if strict:
-                assert record.error == "Timed out verifying existing thread metadata"
-            else:
-                assert "MCP access will fail closed" in caplog.text
+            assert record.error == "Timed out ensuring thread metadata"
             assert "Timed out ensuring thread_meta" in caplog.text
             assert await thread_store.get(thread_id) == row
         assert not goal._goal_locks._entries_by_loop
