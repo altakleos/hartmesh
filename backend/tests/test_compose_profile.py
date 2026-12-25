@@ -1478,8 +1478,10 @@ def test_the_profile_ships_the_scheduler_on_with_values_chosen_for_two_sandbox_s
     # Wall time: longer than a cold sandbox and a real report build, short enough that a stuck run frees the slot.
     assert scheduler.max_run_seconds == 900
     assert scheduler.max_run_seconds >= 5 * template["sandbox"]["ready_timeout"]
-    # An occurrence queued behind the run ahead of it outlasts several full-length runs before it is failed.
-    assert scheduler.queue_timeout_seconds >= 8 * scheduler.max_run_seconds
+    # A synth's work does more than one question, and still leaves the one place to the others after an hour.
+    assert scheduler.synth_max_run_seconds == 3600
+    # An occurrence queued behind the run ahead of it outlasts several full-length pieces of work before it is failed.
+    assert scheduler.queue_timeout_seconds == 14400 >= 4 * max(scheduler.max_run_seconds, scheduler.synth_max_run_seconds)
     # Model calls: a scheduled run does the work a person would ask for, so it keeps the interactive numbers
     # (the graph's step limit, about 11 steps a model turn on the lead-agent graph, ends a run near 90 turns).
     # The profile changes wall time and concurrency only.

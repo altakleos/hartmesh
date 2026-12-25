@@ -2692,7 +2692,8 @@ tenant's whole hard budget, so each value is a choice:
 | --- | --- | --- |
 | `scheduler.max_concurrent_runs` | 1 | `sandbox.replicas` minus one: the scheduler never holds both slots. |
 | `scheduler.max_run_seconds` | 900 | Longer than a cold sandbox (80 to 91 s measured) and a report build, which has not been measured under a scheduled run; short enough that a run that never finishes frees the slot. |
-| `scheduler.queue_timeout_seconds` | 7200 | Eight full-length runs: how long an occurrence may wait behind the run ahead of it, counted from when it was admitted. |
+| `scheduler.synth_max_run_seconds` | 3600 | The same bound for work a scheduled task starts on a synth, which does more than answer one question. It holds the one place for scheduled runs meanwhile. Work a person starts or resumes has no bound. |
+| `scheduler.queue_timeout_seconds` | 14400 | Four full-length pieces of synth work: how long an occurrence may wait behind the run ahead of it, counted from when it was admitted. One value for every scheduled task, so a task without a synth waits up to four hours, too. |
 | `scheduler.recursion_limit` | 1000 (unchanged) | A scheduled run does the work a person would ask for. The lead-agent graph spends about 11 steps a model turn (counted with a scripted model), so a run ends near 90 turns, before the 500-turn execution budget. A run of a synth's task has the same limit, with or without a scheduler; a synth's task that reaches it stays open and its page says so. |
 
 `backend/tests/test_compose_profile.py` pins these, and derives the first from
@@ -2713,7 +2714,8 @@ both slots, so a person's turn finds one it can take. That is all the profile
 promises. Two slots are two slots: while a scheduled run and one person's turn
 hold both, a second person's sandbox turn waits `SANDBOX_CAPACITY_WAIT_TIMEOUT`
 and is refused, as it is between two people, and it is refused for as long as
-the scheduled run lasts (up to `max_run_seconds`). A scheduled run's new sandbox
+the scheduled run lasts (up to `max_run_seconds`, or `synth_max_run_seconds` for
+work of a synth). A scheduled run's new sandbox
 can also evict a person's idle warm sandbox, so that person's next turn pays a
 cold start (80 to 91 s measured). Scheduled work at round times (a Monday 09:00
 review) overlaps with people opening the app. With room for two scheduled runs
@@ -2737,13 +2739,14 @@ on other browsers. The task's *Last error* and run history explain what happened
 | Bound | Ends as | The page says |
 | --- | --- | --- |
 | Wall time, `max_run_seconds` | occurrence `failed`; the run is asked to stop and ends `interrupted` when the Stop lands | The task exceeded its time limit. Try a shorter task. |
+| Wall time of a synth's work, `synth_max_run_seconds` | the work is asked to stop; the occurrence ends `failed` when it has | It took too long, with the longest time a scheduled task may take. |
 | Step limit, `recursion_limit` | occurrence `failed`; run `error`, `stop_reason: recursion_capped` | `the task used up the number of steps it is allowed, so it stopped before it finished` |
 | A guard (`loop_capped`, `token_capped`, and the like) | occurrence `failed`; run `success` with that `stop_reason` | words about the limit, never the code |
 | No sandbox free | occurrence `failed`; run `success`, `stop_reason: sandbox_capacity_exceeded` | `no sandbox was free when the task ran, so its tools did not run` |
 | Waiting behind the run ahead, `queue_timeout_seconds` | occurrence `failed`, no run | The task waited too long to start. Try again later. |
 
-The wall-time bound ends the occurrence first and then asks the run to stop,
-once; the occurrence is `failed` whether or not the run stops. The bound is
+For a task without a synth, the wall-time bound ends the occurrence first and
+then asks the run to stop, once; the occurrence is `failed` whether or not the run stops. The bound is
 measured from when the run started, so a poll can end it up to 5 s late. After a
 Stop the scheduler launches nothing until the stopped run's worker has finished,
 for up to two minutes, because the run keeps its sandbox until then. A person's
