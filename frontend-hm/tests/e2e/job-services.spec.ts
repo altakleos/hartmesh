@@ -402,6 +402,36 @@ test("a phone that is turned keeps the text and the file of the message @phone",
   }
 });
 
+test("an administrator sees what is switched on for all where they can go on @phone", async ({
+  page,
+  baseURL,
+}) => {
+  const { open } = await arrange(
+    page,
+    baseURL!,
+    shop({ state: "switched-off" }),
+    { sharing: "shared" },
+  );
+  for (const [width, height] of [
+    [390, 844],
+    [360, 640],
+    [1280, 720],
+  ] as const) {
+    await page.setViewportSize({ width, height });
+    await open();
+    await page.getByRole("button", { name: words.en.connect }).click();
+    const window = page.getByRole("dialog", { name: words.en.question });
+    await settled(window);
+    await expect(
+      window.getByRole("button", { name: words.en.next, exact: true }),
+    ).toBeInViewport({ ratio: 1 });
+    await expect(
+      window.getByText(/^As the administrator you also switch/),
+      `${width} by ${height}`,
+    ).toBeInViewport({ ratio: 1 });
+  }
+});
+
 test("what came of the sign-in is told on the card, and not again @phone", async ({
   page,
   baseURL,

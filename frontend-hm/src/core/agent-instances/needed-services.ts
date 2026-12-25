@@ -48,6 +48,8 @@ export interface CardReturn {
   text: string;
   /** The account is there. How it stands with the synth, the card reads anew. */
   connected: boolean;
+  /** Told before, by a card that a new one takes the place of. */
+  again?: boolean;
 }
 
 export const cardReturnKey = (user: string | undefined, synth: string) =>
