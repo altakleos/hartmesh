@@ -64,7 +64,7 @@ class WorkOutcomePresentation:
     parts: tuple[dict, ...]
 
 
-def present_outcome(act, *, purpose, permissions, attempt_status, locale, values, protected=False, continued=False, file_answer=None, holder=None):
+def present_outcome(act, *, purpose, permissions, attempt_status, locale, values, protected=False, continued=False, file_answer=None, holder=None, holder_name=None):
     """Render complete text only; the receipt owner separately installs controls."""
     from app.telegram_bots.render import render
     from app.telegram_bots.split import split_html, visible_text
@@ -78,7 +78,7 @@ def present_outcome(act, *, purpose, permissions, attempt_status, locale, values
     html = render(shown.key, locale, **supplied)
     if holder is not None and attempt_status != "running" and shown.key in {"ask.saved_next", "ask.saved_waiting", "decide.saved_next"}:
         # An empty one cannot use the synth now.
-        html += "\n" + (render("ask.saved_for", locale, person=holder) if holder else render("ask.saved_for_nobody", locale))
+        html += "\n" + (render("ask.saved_for", locale, person=holder_name) if holder else render("ask.saved_for_nobody", locale))
     if act.kind == "decide" and act.state == "done" and "decision_time" in supplied:
         html = render("decide.done_line", locale, time=supplied["decision_time"], decision=act.body["note"]) + "\n\n" + html
     if shown.echo is not None:

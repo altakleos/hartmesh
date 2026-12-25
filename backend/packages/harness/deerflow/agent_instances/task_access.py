@@ -85,15 +85,15 @@ def _in_hand(user_id):
     return or_(and_(~_the_owners(), _given_by == user_id), and_(owner, or_(_the_owners(), _left(_given_by))))
 
 
-def who_else(user_id):
-    """The address of whoever has an assignment in hand instead of this person, empty if that person cannot use the synth now.
+def who_else(user_id, column=UserRow.id):
+    """The id, or something else the account has, of whoever has an assignment in hand instead of this person; empty if they cannot use the synth now.
 
     None for one this person has in hand. For a query on ``AgentWorkRow`` and ``AgentInstanceRow``.
     """
     account, grant = aliased(UserRow), AgentInstanceGrantRow
     holder = case((or_(_the_owners(), _left(_given_by)), AgentInstanceRow.owner_id), else_=_given_by)
     granted = select(grant.user_id).where(grant.instance_id == AgentInstanceRow.id).correlate(AgentInstanceRow)
-    found = select(account.email).where(account.id == holder, or_(account.id == AgentInstanceRow.owner_id, account.id.in_(granted))).correlate_except(account)
+    found = select(getattr(account, column.key)).where(account.id == holder, or_(account.id == AgentInstanceRow.owner_id, account.id.in_(granted))).correlate_except(account)
     return case((_in_hand(user_id), None), else_=func.coalesce(found.scalar_subquery(), ""))
 
 
