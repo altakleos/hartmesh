@@ -457,7 +457,7 @@ function ServiceRow({
           <Button
             type="button"
             variant="link"
-            className="h-auto px-0 whitespace-normal"
+            className="h-auto px-0 whitespace-normal underline"
             {...labelled(copy.synth.choice.change)}
             onClick={(event) => {
               if (!live.current) ask("choice", event.currentTarget);

@@ -411,7 +411,7 @@ function Card({
       <Button
         type="button"
         variant="link"
-        className="px-0"
+        className="px-0 underline"
         // Gone once it is saved: a card that only seemed gone would come back.
         onClick={() =>
           save(
