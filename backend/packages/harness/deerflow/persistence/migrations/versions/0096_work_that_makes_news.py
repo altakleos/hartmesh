@@ -8,8 +8,8 @@ holds no data of its own, so downgrade drops it.
 import sqlalchemy as sa
 from alembic import op
 
-revision = "0094_work_that_makes_news"
-down_revision = "0093_sign_in_choice"
+revision = "0096_work_that_makes_news"
+down_revision = "0095_thread_model_choices"
 branch_labels = None
 depends_on = None
 

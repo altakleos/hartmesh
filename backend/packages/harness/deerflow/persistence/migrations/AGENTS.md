@@ -1,5 +1,7 @@
 Decide new tables and columns in `app/gateway/account_data/register.py`.
 
+`0096_work_that_makes_news`: a partial index on `agent_work`, no data.
+
 `0095_thread_model_choices`: a chosen model or thinking time blocks downgrade.
 
 `0094_first_page`: any row blocks downgrade.
