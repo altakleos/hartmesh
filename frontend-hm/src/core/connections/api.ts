@@ -47,10 +47,12 @@ export async function signIn(
   signal: AbortSignal,
   navigate: (target: string) => void = (target) =>
     window.location.assign(target),
-  /** Only for a first connection of the company's: without it the saved one stays. */
+  /** For a first connection of the company's, or with ``synth``: without it the saved one stays. */
   choice?: ServiceChoice,
   /** Switch the service on together with the connection. */
   switchOn = false,
+  /** The synth to switch the account on for, once it is connected. */
+  synth?: string,
 ) {
   const return_to = signInReturnPath(
     window.location.pathname,
@@ -65,6 +67,7 @@ export async function signIn(
       return_to,
       ...(choice && { choice }),
       ...(switchOn && { switch_on: true }),
+      ...(synth && { synth }),
     },
     signal,
   );

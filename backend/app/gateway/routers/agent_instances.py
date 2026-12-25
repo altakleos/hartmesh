@@ -521,9 +521,14 @@ async def my_instance_connections(instance_id: str, request: Request):
 
 
 async def _my_connection(request, instance_id, service_id, *, give):
-    from app.connections.personal_grants import change_personal_grant
+    from app.connections.personal_grants import change_personal_grant, may_switch
 
-    await change_personal_grant(await _service(request), getattr(request.app.state, "connection_service", None), await _actor(request), instance_id, service_id, give=give)
+    async def allowed(_session):
+        # Nothing was authenticated only where a test calls past the permission checks.
+        auth = getattr(request.state, "auth", None)
+        return auth is None or await may_switch(auth.permissions)
+
+    await change_personal_grant(await _service(request), getattr(request.app.state, "connection_service", None), await _actor(request), instance_id, service_id, give=give, allowed=allowed)
     return Response(status_code=204)
 
 
@@ -553,6 +558,18 @@ async def choose_for_my_connection(instance_id: str, service_id: str, body: Conn
 @require_permission("agents", "write")
 async def choose_for_instance_connection(instance_id: str, connection_id: str, body: ConnectionChoice, request: Request):
     return await _change_instance_connection(request, instance_id, connection_id, choose=body.choice)
+
+
+@require_permission("agents", "read")
+async def needed_services_of_instance(instance_id: str, request: Request, service: Annotated[list[str], Query(min_length=1, max_length=4)]):
+    from app.connections.needed_services import needed_services
+    from app.gateway.deps import is_admin_user
+
+    agents, connections = await _service(request), getattr(request.app.state, "connection_service", None)
+    return {"services": await needed_services(agents, connections, await _actor(request), instance_id, service, administrator=await is_admin_user(request))}
+
+
+router.add_api_route("/{instance_id}/needed-services", needed_services_of_instance, methods=["GET"], include_in_schema=False, route_class_override=_RouteOnceOpen)
 
 
 for path, choose in (("/{instance_id}/my-connections/{service_id}/choice", choose_for_my_connection), ("/{instance_id}/connections/{connection_id}/choice", choose_for_instance_connection)):
