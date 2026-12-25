@@ -41,6 +41,7 @@ import { useArtifacts } from "@/components/workspace/artifacts/context";
 import { useMaybeBrowserView } from "@/components/workspace/browser-view/context";
 import { useConversationExtensionActions } from "@/components/workspace/conversation-extension-actions";
 import { useConversationExport } from "@/components/workspace/export-trigger";
+import { ShareDialog } from "@/components/workspace/instances/share-dialog";
 import { useThread } from "@/components/workspace/messages/context";
 import {
   ConversationShareDialog,
@@ -89,6 +90,7 @@ import {
   mayRemoveConversation,
   RemoveConversationDialog,
 } from "./remove-conversation";
+import { SynthSharingRow } from "./synth-sharing-row";
 
 const ConversationFilesPanel = dynamic(() =>
   import("./conversation-files-panel").then(
@@ -105,6 +107,7 @@ type View =
   | "jobs"
   | "people"
   | "leave"
+  | "share-synth"
   | "share"
   | "unshare";
 
@@ -120,6 +123,7 @@ export function ConversationHeader({
   kind,
   requesterId,
   refreshPeople,
+  refreshSynth,
   reader,
   refreshFiles,
   batchNoticeContainer,
@@ -139,6 +143,7 @@ export function ConversationHeader({
   kind?: ConversationKind | null;
   requesterId?: string | null;
   refreshPeople?: () => void;
+  refreshSynth?: () => void;
   reader?: RefusalReader;
   refreshFiles?: () => void;
   batchNoticeContainer?: HTMLElement | null;
@@ -455,6 +460,13 @@ export function ConversationHeader({
                   {copy.openSynth(binding.name)}
                 </ConversationActionRow>
               )}
+              {synth && (
+                <SynthSharingRow
+                  synth={synth}
+                  share={() => setView("share-synth")}
+                  go={openDestination}
+                />
+              )}
               {synthSettings}
               {mayEdit && metadata && (
                 <>
@@ -742,6 +754,14 @@ export function ConversationHeader({
           changed={() => refreshPeople?.()}
           removed={() => router.replace(newHref)}
           close={close}
+          returnFocus={opener}
+        />
+      )}
+      {view === "share-synth" && synth && (
+        <ShareDialog
+          synths={[synth]}
+          onClose={close}
+          changed={() => refreshSynth?.()}
           returnFocus={opener}
         />
       )}

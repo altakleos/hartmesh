@@ -1215,6 +1215,7 @@ class CompanyServerTools:
     definition: McpServerConfig | None = field(default=None, repr=False)
     reason: str | None = None
     unavailable: "ServiceConnectionUnavailable | None" = field(default=None, repr=False)
+    names: tuple[str, ...] = field(default=(), repr=False)  # All that a catalogue service offers, also what ``tools`` leaves out.
 
 
 @dataclass(frozen=True, slots=True, repr=False)

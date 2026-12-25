@@ -11,6 +11,7 @@ import type {
   PrivateAccounts,
   ProviderApp,
   Scope,
+  ServiceChoice,
   ServiceView,
 } from "./types";
 const base = () => getBackendBaseURL() + "/api/connections";
@@ -45,6 +46,8 @@ export async function signIn(
   signal: AbortSignal,
   navigate: (target: string) => void = (target) =>
     window.location.assign(target),
+  /** Only for a first connection of the company's: without it the saved one stays. */
+  choice?: ServiceChoice,
 ) {
   const return_to = signInReturnPath(
     window.location.pathname,
@@ -54,7 +57,7 @@ export async function signIn(
   const { authorize_url } = await write<{ authorize_url: string }>(
     service(id) + "/sign-in",
     "POST",
-    { scope, return_to },
+    { scope, return_to, ...(choice && { choice }) },
     signal,
   );
   const target = signInTarget(authorize_url);
@@ -82,7 +85,21 @@ export const saveKey = (
   id: string,
   fields: Record<string, string>,
   signal: AbortSignal,
-) => write<Connection | null>(service(id) + "/key", "PUT", fields, signal);
+  choice?: ServiceChoice,
+) =>
+  write<Connection | null>(
+    // The body belongs to the service: it holds its fields and nothing else.
+    service(id) + "/key" + (choice ? "?choice=" + choice : ""),
+    "PUT",
+    fields,
+    signal,
+  );
+/** For a connection that is there; it never makes one. */
+export const chooseForCompany = (
+  id: string,
+  choice: ServiceChoice,
+  signal: AbortSignal,
+) => write<unknown>(service(id) + "/choice", "PUT", { choice }, signal);
 export const switchService = (
   id: string,
   enabled: boolean,

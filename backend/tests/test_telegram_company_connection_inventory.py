@@ -147,7 +147,7 @@ async def test_shared_telegram_synth_uses_only_senders_limited_sample_mail_and_d
                         access_expires_at=None,
                         wrap_for_id=lambda row_id: (store.cipher.wrap(f"service-connection:{row_id}:access", "telegram-access"), None),
                     )
-                    db.add(SynthConnectionGrantRow(agent_instance_id=worker.instance.id, connection_id=row_id, user_id=owner, granted_at=now))
+                    db.add(SynthConnectionGrantRow(agent_instance_id=worker.instance.id, connection_id=row_id, user_id=owner, granted_at=now, choice="with"))
                 if disable_sender:
                     acquiring = asyncio.Event()
 

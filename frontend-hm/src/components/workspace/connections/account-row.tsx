@@ -1,4 +1,5 @@
 "use client";
+import { useQueryClient } from "@tanstack/react-query";
 import { TriangleAlertIcon } from "lucide-react";
 import {
   useEffect,
@@ -21,19 +22,24 @@ import {
 import { Input } from "@/components/ui/input";
 import { closeSettingsLayers } from "@/components/workspace/settings/settings-dialog-store";
 import { dateText } from "@/core/agent-instances/dates";
+import { useAuth } from "@/core/auth/AuthProvider";
 import {
   checkConnection,
+  chooseForCompany,
   disconnect,
   saveKey,
   signIn,
 } from "@/core/connections/api";
 import {
+  connectionKey,
+  readAgain,
   useConnectionAction,
   useConnectionCopy,
   refusal,
 } from "@/core/connections/hooks";
 import {
   canReconnect,
+  choiceName,
   entryText,
   fillEntry,
   signInAgain,
@@ -46,6 +52,8 @@ import type {
   Connection,
   Connections,
   Scope,
+  ServiceChoice,
+  ServiceChoices,
   ServiceView,
   Unavailability,
 } from "@/core/connections/types";
@@ -56,11 +64,13 @@ import { LowRow, type LowRowLink } from "../settings/low-row";
 
 import {
   ActionDialog,
+  CompanyTerms,
   CompanyWarning,
   ServiceLimit,
   ServiceTile,
   WaitingButton,
 } from "./parts";
+import { ChangeServiceChoice, ChoiceMark } from "./service-choice";
 import { ApprovalsSentence } from "./service-notices";
 
 export function stateHelp(
@@ -130,7 +140,10 @@ export function CompanyRow({
   /** `connecting` goes straight to the question or the key. */
   open: (button: HTMLButtonElement, connecting: boolean) => void;
 }) {
-  const { copy, fmt, locale } = useConnectionCopy(row.name, vendorOf(row));
+  const { copy, fmt, locale, language, t } = useConnectionCopy(
+    row.name,
+    vendorOf(row),
+  );
   const c = row.company;
   if (c && !("method" in c)) return null;
   const separator = locale === "zh-CN" ? "：" : ": ";
@@ -168,6 +181,14 @@ export function CompanyRow({
       name={row.name}
       picture={
         <ServiceTile name={row.name} picture={row.picture} glyph={row.glyph} />
+      }
+      mark={
+        <ChoiceMark>
+          {choiceName(row.choices, c?.choice, language, {
+            service: row.name,
+            product: t.pages.appName,
+          })}
+        </ChoiceMark>
       }
       state={
         c
@@ -283,6 +304,69 @@ function SignInAgain({
   );
 }
 
+/** Changes what everybody may do with the company's account. */
+function ChangeCompanyChoice({
+  row,
+  words,
+  connection,
+  returnFocus,
+  onClose,
+}: {
+  row: ServiceView;
+  words: ServiceChoices;
+  connection: Connection;
+  returnFocus: RefObject<HTMLElement | null>;
+  onClose: () => void;
+}) {
+  const { copy, fmt, language } = useConnectionCopy(row.name, vendorOf(row));
+  const { user } = useAuth();
+  const client = useQueryClient();
+  const said = copy.company.choice;
+  const losing = connection.choice === "with" ? connection.losing : undefined;
+  return (
+    <ChangeServiceChoice
+      title={fmt(said.title)}
+      question={said.question}
+      service={row.name}
+      words={words}
+      holds={connection.choice ?? null}
+      counts={(value) =>
+        value === "with"
+          ? said.with
+          : [
+              said.without,
+              losing &&
+                (losing === 1
+                  ? said.losingOne
+                  : fmt(said.losing, { count: losing })),
+            ]
+              .filter(Boolean)
+              .join(language === "zh" ? "" : " ")
+      }
+      read={() =>
+        readAgain(
+          client,
+          connectionKey(user?.id, user?.system_role),
+          (list: Connections) =>
+            list.services.find(
+              ({ service_id }) => service_id === row.service_id,
+            )?.company?.choice,
+        )
+      }
+      save={(choice, signal) =>
+        chooseForCompany(row.service_id, choice, signal)
+      }
+      refused={(failure) =>
+        failure?.reason === "no-choice"
+          ? fmt(copy.synth.choice.refused["no-choice"])
+          : fmt(refusal(copy, failure?.reason, true, failure?.extra))
+      }
+      returnFocus={returnFocus}
+      onClose={onClose}
+    />
+  );
+}
+
 /** The window of one account: a person's own, or the company's. */
 export function AccountRow({
   row,
@@ -320,9 +404,11 @@ export function AccountRow({
   // keeps what it showed until the list says so.
   const c = (row[scope] ?? (company ? opened : null)) as ServiceView["company"];
   const method = c && "method" in c ? c.method : row.offered[scope];
-  const [dialog, setDialog] = useState<"company" | "key" | "disconnect" | null>(
-    connecting ? (method === "key" ? "key" : "company") : null,
-  );
+  const [dialog, setDialog] = useState<
+    "company" | "key" | "disconnect" | "choice" | null
+  >(connecting ? (method === "key" ? "key" : "company") : null);
+  const [choice, setChoice] = useState<ServiceChoice>("without");
+  const choiceLink = useRef<HTMLButtonElement>(null);
   const fieldPrefix = useId();
   const primaryAction = useRef<HTMLButtonElement>(null);
   const againAction = useRef<HTMLButtonElement>(null);
@@ -389,6 +475,16 @@ export function AccountRow({
         };
       }),
     });
+  // Asked once, with the first connection: signing in again keeps what there is.
+  const first =
+    company && !c && row.choices
+      ? { value: choice, onChange: setChoice }
+      : undefined;
+  const named = (value: ServiceChoice | null | undefined) =>
+    choiceName(row.choices, value, language, {
+      service: row.name,
+      product: t.pages.appName,
+    });
   const keptOnly = reason === "no-secret";
   const canCheck = c?.state === "connected" && !keptOnly;
   const date = dateText(c?.connected_at ?? null, locale);
@@ -407,7 +503,8 @@ export function AccountRow({
     const navigate = (target: string) =>
       closeSettingsLayers(() => window.location.assign(target));
     void run(
-      (signal) => signIn(row.service_id, scope, true, signal, navigate),
+      (signal) =>
+        signIn(row.service_id, scope, true, signal, navigate, first?.value),
       close,
       // Nothing changes here yet, and nothing waits for the next read.
       { update: (data) => data },
@@ -467,6 +564,8 @@ export function AccountRow({
     setError("");
     setDialog(method === "key" ? "key" : "company");
   };
+  const set = named(c?.choice);
+  const [before, after] = copy.company.choice.may.split("{choice}");
   const content = (
     <>
       {row.description && (
@@ -483,6 +582,29 @@ export function AccountRow({
           <p>{fmt(copy.company.connectedBy, args)}</p>
           {c.account_label && <p>{fmt(copy.agent.account, args)}</p>}
           {count > 0 && <p>{t.settings.tools.connection.givenCount(count)}</p>}
+        </div>
+      )}
+      {company && c && row.choices && (
+        <div>
+          {set && (
+            <p>
+              {before}
+              <strong>{set}</strong>
+              {after}
+            </p>
+          )}
+          <button
+            ref={choiceLink}
+            type="button"
+            className="control-target text-primary text-left font-medium underline underline-offset-2"
+            onClick={() => {
+              setMessage("");
+              setError("");
+              setDialog("choice");
+            }}
+          >
+            {copy.synth.choice.change}
+          </button>
         </div>
       )}
       {c?.state === "needs-reconnect" ? (
@@ -585,6 +707,7 @@ export function AccountRow({
       {dialog === "company" && (
         <CompanyWarning
           row={row}
+          first={first}
           introduces={introduces}
           returnFocus={asker}
           busy={busy}
@@ -592,6 +715,15 @@ export function AccountRow({
           onConfirm={start}
           error={error}
           approvals
+        />
+      )}
+      {dialog === "choice" && c && row.choices && (
+        <ChangeCompanyChoice
+          row={row}
+          words={row.choices}
+          connection={c}
+          returnFocus={choiceLink}
+          onClose={close}
         />
       )}
       {dialog === "disconnect" && c && (
@@ -660,12 +792,24 @@ export function AccountRow({
           confirm={copy.key.save}
           busy={busy}
           disabled={!row.key_fields?.length}
+          atTitle={!!first}
           returnFocus={asker}
           onClose={close}
           onConfirm={() =>
             void run(
-              (signal) => saveKey(row.service_id, fields, signal),
-              () => setDone(fmt(copy.return.connected)),
+              (signal) => saveKey(row.service_id, fields, signal, first?.value),
+              () =>
+                setDone(
+                  [
+                    fmt(copy.return.connected),
+                    first &&
+                      fmt(copy.company.choice.set, {
+                        choice: named(first.value) ?? "",
+                      }),
+                  ]
+                    .filter(Boolean)
+                    .join(language === "zh" ? "" : " "),
+                ),
               { update: keep((saved) => saved) },
             )
           }
@@ -675,6 +819,9 @@ export function AccountRow({
               <p>{entryText(row.description, language)}</p>
               <ServiceLimit row={row} scope="company" />
             </>
+          )}
+          {row.choices !== undefined && (
+            <CompanyTerms row={row} approvals first={first} />
           )}
           <p>{fmt(copy.key.intro)}</p>
           {row.key_fields?.map((field) => {

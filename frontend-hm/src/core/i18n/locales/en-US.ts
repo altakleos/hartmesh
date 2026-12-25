@@ -51,6 +51,7 @@ export const synthSettingsEnUS = {
   removeUnnamed: (name: string) => `Remove this person from ${name}?`,
   removeImpact: (name: string) =>
     `They can no longer open ${name}, their conversations with it, or the files of those conversations. A reply running for them stops.`,
+  removeKeeps: (first: string) => `It keeps what ${first} told it.`,
   removeCanShareAgain: (name: string) =>
     `If you share ${name} with them again later, their conversations come back.`,
   removed: (person: string, name: string) =>

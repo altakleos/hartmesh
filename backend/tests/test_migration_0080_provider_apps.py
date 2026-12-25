@@ -214,6 +214,9 @@ def test_an_upgraded_database_has_the_shape_of_a_new_one_and_a_second_run_change
     command.stamp(before.config, PREVIOUS)
     before.upgrade(REVISION)
     assert (_layout(before), before.contents()) == (upgraded, contents)
+    # A new database has the shape of the newest release, so the upgrade goes that far, too.
+    before.upgrade("head")
+    upgraded = _layout(before)
 
     def renew(connection):
         for table in ("synth_connection_grants", "service_sign_ins", "service_connections", "provider_apps"):

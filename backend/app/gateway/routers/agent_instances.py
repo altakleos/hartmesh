@@ -2,19 +2,22 @@
 
 import logging
 from datetime import UTC, datetime
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
 from pydantic import AfterValidator, AwareDatetime, Field, model_validator
+from pydantic_core import PydanticKnownError, core_schema
 
 from app.gateway.agent_discovery import view, views
 from app.gateway.agent_sharing import stop_work_of
 from app.gateway.auth.people import UserIdentifier
 from app.gateway.authz import require_permission
+from app.gateway.once_open import OnceOpen
 from app.gateway.refusals import SynthUnavailable, unavailable_response
+from app.gateway.routers.features import DescribedOnceOpen
 from app.gateway.routers.spaces import StrictRequest, _actor, _http_error
 from app.gateway.storable_text import storable_text
 from deerflow.agent_instances import agent_access
@@ -23,7 +26,10 @@ from deerflow.agent_instances.contract import AgentConflict, AgentDenied, Refusa
 from deerflow.agent_instances.service import AgentInstances
 from deerflow.agent_instances.sharing import change_many, change_person, people_of
 from deerflow.agents.memory.manager import MemoryConflictError, MemoryCorruptionError, _get_host_memory_manager
+from deerflow.config import synth_start
 from deerflow.config.agents_api_config import get_agents_api_config
+from deerflow.config.job_catalog import MAX_NEEDS
+from deerflow.config.pack_list import Fault, read_text
 from deerflow.spaces.contract import PrincipalRef, SpaceConflict, SpaceDenied
 from deerflow.spaces.filesystem import FilesystemUnavailable
 from deerflow.utils.file_io import await_drained, run_file_io
@@ -99,6 +105,56 @@ Brief = Annotated[str, Field(max_length=BRIEF_MAX, pattern=r"^[^\x00]*$")]
 Settings = Annotated[dict, AfterValidator(_checked_settings)]
 
 
+def _own_words(text: str) -> str:
+    try:
+        return read_text(text, "text", 60)
+    except Fault as fault:
+        raise ValueError(str(fault)) from None
+
+
+class _OnceOpen(DescribedOnceOpen):
+    """A field of this type that is refused as an unknown one while ``synth_start`` is closed.
+
+    The field itself is annotated ``Any``: FastAPI describes every model it finds in an annotation.
+    """
+
+    def __init__(self, type_):
+        super().__init__(lambda: synth_start.SYNTH_START_READY)
+        self.type = type_
+
+    def __get_pydantic_core_schema__(self, _source, handler):
+        return core_schema.no_info_before_validator_function(self._known, handler(self.type))
+
+    def _known(self, value):
+        if not self.is_open():
+            raise PydanticKnownError("extra_forbidden")
+        return value
+
+
+OwnWords = Annotated[str, AfterValidator(_own_words)]
+JobId = Annotated[str, Field(pattern=r"^[a-z0-9-]{1,40}$")]
+
+
+class ReadJob(StrictRequest):
+    """A job of the list, and the ``digest`` it had when the person read it. The server takes its texts from its own list."""
+
+    id: JobId
+    digest: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+
+class NeededFile(StrictRequest):
+    file: OwnWords
+    use: Literal["message", "library"] = Field(alias="for")
+
+
+class NeededService(StrictRequest):
+    service: JobId
+
+
+class NeededTime(StrictRequest):
+    time: OwnWords
+
+
 class CreateInstance(StrictRequest):
     creation_id: str = Field(pattern=r"^[0-9a-f]{32}$")
     name: str = Field(min_length=1, max_length=128)
@@ -106,6 +162,24 @@ class CreateInstance(StrictRequest):
     sharing: Literal["private", "shared"]
     brief: Brief
     settings: Settings = Field(default_factory=dict)
+    # A job of the list, or what the person's own words named.
+    job: Annotated[Any, _OnceOpen(ReadJob | None)] = None
+    needs: Annotated[Any, _OnceOpen(Annotated[list[NeededFile | NeededService | NeededTime], Field(max_length=MAX_NEEDS)] | None)] = None
+
+    # The caller's private synth that this one is a shared copy of.
+    copy_of: Annotated[Any, _OnceOpen(Annotated[str, Field(pattern=r"^[0-9a-f]{32}$")] | None)] = None
+
+    @model_validator(mode="after")
+    def a_copy_is_shared_and_brings_its_needs(self):
+        if self.copy_of is not None and (self.sharing != "shared" or self.job is not None or self.needs is not None):
+            raise ValueError("a copy is shared, and its needs are those of the synth it is made from")
+        return self
+
+    @model_validator(mode="after")
+    def needs_are_those_of_the_job(self):
+        if self.job is not None and self.needs is not None:
+            raise ValueError("needs go with the person's own words; a job brings its own")
+        return self
 
 
 class RenameInstance(StrictRequest):
@@ -128,10 +202,15 @@ class LeaveConversation(StrictRequest):
 @router.get("/roles")
 @require_permission("agents", "read")
 async def list_roles(request: Request):
-    from deerflow.agent_instances.roles import role_templates
+    from deerflow.agent_instances.roles import role_templates, roles_and_jobs
 
     if not (await run_file_io(get_agents_api_config)).enabled:
         raise HTTPException(403, "Agent management API is disabled")
+    if synth_start.SYNTH_START_READY:
+        from app.gateway.deps import get_config
+        from app.gateway.routers.own_words import own_words_state
+
+        return {**await run_file_io(roles_and_jobs), "own_words": await own_words_state(request, await run_file_io(get_config))}
     return {"roles": await run_file_io(role_templates)}
 
 
@@ -234,7 +313,7 @@ async def create_instance(body: CreateInstance, request: Request):
     service = await _service(request)
     await _require_ready(request, service)
     actor = await _actor(request)
-    instance = await service.create(actor=actor, creation_id=body.creation_id, name=body.name, sharing=body.sharing, brief=body.brief, settings=body.settings)
+    instance = await service.create(actor=actor, creation_id=body.creation_id, name=body.name, sharing=body.sharing, brief=body.brief, settings=body.settings, **body.model_dump(include={"job", "needs", "copy_of"}, by_alias=True))
     return await view(service, actor, instance)
 
 
@@ -316,21 +395,46 @@ async def instance_connections(instance_id: str, request: Request):
     return {"connections": rows}
 
 
-async def _change_instance_connection(request, instance_id, connection_id, *, give):
-    from deerflow.agent_instances.connections import change_grant
+class ConnectionChoice(StrictRequest):
+    choice: Literal["with", "without"]
+
+
+class _RouteOnceOpen(OnceOpen, InstanceRoute):
+    pass
+
+
+async def _change_instance_connection(request, instance_id, connection_id, *, give=True, named=None, choose=None):
+    """``named``: what the synth may do once it is given. ``choose``: only change that, where it is switched on already."""
+    from deerflow.agent_instances.connections import change_grant, choose_for_grant
     from deerflow.agent_instances.owner_gate import require_owner
     from deerflow.config.app_config import agent_connections_enabled
+    from deerflow.persistence.service_questions.sql import ending_for_company
 
     service = await _service(request)
     actor = await _actor(request)
     async with service._sf() as session, session.begin():
         await service._reserve_writer(session)
         await service._human(actor, session=session)
-        await require_owner(session, instance_id, actor.subject_id, directory=service.directory)
+        synth = await require_owner(session, instance_id, actor.subject_id, directory=service.directory)
         if not await run_file_io(agent_connections_enabled):
             raise AgentConflict("Connections for synths are switched off for this installation.", reason="not-available")
-        await await_drained(run_file_io(change_grant, instance_id, connection_id, actor.subject_id, give=give))
+        if choose:
+            saved = await await_drained(run_file_io(choose_for_grant, instance_id, connection_id, choose, synth_name=synth.name))
+        else:
+            saved = await await_drained(run_file_io(change_grant, instance_id, connection_id, actor.subject_id, give=give, choice=named))
+        # The synth's row is still held, so a question that arrives meanwhile reads what was saved.
+        if saved and (ending := ending_for_company(*saved, synth_id=instance_id)) is not None:
+            await session.execute(ending)
     return Response(status_code=204)
+
+
+@require_permission("agents", "write")
+async def give_instance_connection_with_choice(instance_id: str, connection_id: str, request: Request, body: ConnectionChoice | None = None):
+    return await _change_instance_connection(request, instance_id, connection_id, named=body and body.choice)
+
+
+# Before the ordinary one, which it stands in for once it is open.
+router.add_api_route("/{instance_id}/connections/{connection_id}", give_instance_connection_with_choice, methods=["PUT"], status_code=204, include_in_schema=False, route_class_override=_RouteOnceOpen)
 
 
 @router.put("/{instance_id}/connections/{connection_id}", status_code=204)
@@ -373,6 +477,24 @@ async def give_my_connection(instance_id: str, service_id: str, request: Request
 @require_permission("agents", "read")
 async def remove_my_connection(instance_id: str, service_id: str, request: Request):
     return await _my_connection(request, instance_id, service_id, give=False)
+
+
+@require_permission("agents", "write")
+@require_permission("agents", "read")
+async def choose_for_my_connection(instance_id: str, service_id: str, body: ConnectionChoice, request: Request):
+    from app.connections.personal_grants import choose_for_personal_grant
+
+    await choose_for_personal_grant(await _service(request), getattr(request.app.state, "connection_service", None), await _actor(request), instance_id, service_id, choice=body.choice)
+    return Response(status_code=204)
+
+
+@require_permission("agents", "write")
+async def choose_for_instance_connection(instance_id: str, connection_id: str, body: ConnectionChoice, request: Request):
+    return await _change_instance_connection(request, instance_id, connection_id, choose=body.choice)
+
+
+for path, choose in (("/{instance_id}/my-connections/{service_id}/choice", choose_for_my_connection), ("/{instance_id}/connections/{connection_id}/choice", choose_for_instance_connection)):
+    router.add_api_route(path, choose, methods=["PUT"], status_code=204, include_in_schema=False, route_class_override=_RouteOnceOpen)
 
 
 @router.get("/{instance_id}/sharing")

@@ -90,6 +90,7 @@ def service_installation(tmp_path, monkeypatch):
                     connected_by=owner or "admin",
                     connected_at=now,
                     scopes_granted=[],
+                    choice="with" if scope == "company" else None,
                     state="connected",
                     state_since=now,
                     access_token_enc=cipher.wrap(f"service-connection:{row_id}:" + ("access" if method == "sign-in" else "key"), "access-seed" if method == "sign-in" else json.dumps(credentials)),

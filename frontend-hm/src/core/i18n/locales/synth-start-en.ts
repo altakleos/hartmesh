@@ -1,0 +1,81 @@
+/** The words of the pages that make a synth, which no other page loads. */
+export const synthStartEn = {
+  synth: "Synth",
+  instructions: "Its instructions",
+  readRest: "Read the rest, or change them",
+  sentence: {
+    added:
+      "Its instructions now begin with this, so that it keeps private things to itself:",
+    quoted: (sentence: string) => `"${sentence}"`,
+    canSlip: "It can still slip. Don't tell it what a colleague must not know.",
+    takeOut: "Take it out",
+    missing: "Its instructions don't say what it should keep to itself.",
+    add: "Add a sentence about that",
+  },
+  cannotSee:
+    "At first it can't see your own files or your mail, only what is in Company shared.",
+  worksBest: (needs: string) => `This job works best with: ${needs}.`,
+  keptOpen: "What you typed is kept here as long as this page is open.",
+  jobs: "Start from one of these",
+  orJobs: "Or start from one of these",
+  own: {
+    question: "What should it do?",
+    placeholder:
+      "For example: write quotes from my notes, in the form we always use",
+    help: "Two or three sentences are enough. Its instructions are written from them, and you can read them before it is created.",
+    goOn: "Go on",
+    empty: "Say in a few words what it should do.",
+    tooLong: (longest: number) =>
+      `That is too long. Keep it to ${longest.toLocaleString("en-US")} characters.`,
+    writing: "Writing its instructions…",
+    stop: "Stop",
+    asTheyAre: "Use my words as they are",
+    failed: "Its instructions could not be written. Your words are still here.",
+    unanswered:
+      "No AI model can answer right now. Your words are kept here. Ask an administrator.",
+    again: "Try again",
+    noModel: (jobs: boolean) =>
+      `Nothing can be written for you right now, because no AI model is ready. ${jobs ? "Choose a job below, or write its instructions yourself." : "Write its instructions yourself."}`,
+    notAllowed: (jobs: boolean) =>
+      `You can't use the AI model for this. ${jobs ? "Choose a job below, or write its instructions yourself." : "Write its instructions yourself."}`,
+    off: (jobs: boolean) =>
+      `Instructions can no longer be written for you here. ${jobs ? "Choose a job below, or write its instructions yourself." : "Write its instructions yourself."}`,
+    fromWords:
+      "Written from your words. Read them, and change what doesn't fit, now or later.",
+    yourWords: "Your own words.",
+  },
+  byHand: "Write its instructions yourself",
+  purpose: "What it should do",
+  change: "Change",
+  ownInstructions: "You write its instructions yourself.",
+  fromJob: "Read them, and change what doesn't fit, now or later.",
+  inOwnWords:
+    "What it does and how, in a few sentences. You can leave this empty.",
+  namePlaceholder: "For example: Quote writer",
+  jobChanged:
+    "This job has changed. Read it again before you create the synth.",
+  who: {
+    help: 'Not sure? Keep "Only me". You can make a copy for colleagues later.',
+    private: "Nobody else can use it, now or later.",
+    shared:
+      "You choose them once it is created. They can't open your conversations, but it may tell them things you told it. It can't become yours alone later.",
+    administrator:
+      "An administrator of your company can take it over, and then sees what it remembers.",
+  },
+  replace: {
+    title: "Replace its instructions?",
+    help: "You changed them. If you go on, new ones take their place, and your changes are not kept.",
+    keep: "Keep mine",
+    replace: "Replace it",
+  },
+  copy: {
+    title: (name: string) => `A shared copy of ${name}`,
+    who: "You and the colleagues you choose can use the copy. They can't open your conversations, but it may tell them things you told it.",
+    what: (name: string) =>
+      `Only its instructions and what the job needs are copied. ${name} keeps its memory, files, conversations and connections, and stays yours alone.`,
+    readable: "Your colleagues can read them. Take out what is only for you.",
+    named: (name: string) => `${name} (shared)`,
+    onlyPrivate: "Only a private synth can be copied.",
+  },
+};
+export type SynthStartCopy = typeof synthStartEn;

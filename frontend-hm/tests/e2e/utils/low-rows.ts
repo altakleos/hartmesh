@@ -50,6 +50,22 @@ export async function atEverySize(
       await expect
         .poll(() => page.evaluate(() => innerWidth), `${width} px, ${text}`)
         .toBe(width);
+      // Controls grow to their new size over several frames. What sticks out
+      // then sticks out only at the end.
+      await expect
+        .poll(() =>
+          page.evaluate(
+            () =>
+              document
+                .getAnimations()
+                .filter(
+                  (move) =>
+                    move.playState === "running" &&
+                    move.effect?.getComputedTiming().endTime !== Infinity,
+                ).length,
+          ),
+        )
+        .toBe(0);
       await look(width < 768);
     }
   }

@@ -85,7 +85,7 @@ async def test_upgrading_and_reversing_connection_tables_preserves_existing_conf
             await connection.run_sync(Base.metadata.create_all, tables=tables)
             fresh = await connection.run_sync(snapshot)
             await connection.run_sync(Base.metadata.drop_all, tables=tables)
-        await asyncio.to_thread(command.upgrade, config, "0080_provider_apps")
+        await asyncio.to_thread(command.upgrade, config, "head")
         async with engine.connect() as connection:
             assert await connection.run_sync(snapshot) == fresh
 

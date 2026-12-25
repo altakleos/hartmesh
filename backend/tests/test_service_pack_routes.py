@@ -232,6 +232,7 @@ def save_connection(sessions, service, service_id):
             account_label="Example account",
             scopes_granted=[],
             access_expires_at=None,
+            first_choice="with",
             wrap_for_id=lambda ident: (service.store.cipher.wrap(f"service-connection:{ident}:access", "sample-token"), None),
         )
         return connection_id

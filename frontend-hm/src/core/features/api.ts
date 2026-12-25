@@ -135,6 +135,7 @@ export interface FeaturesResponse {
     };
     administrator?: unknown;
   };
+  synth_start?: unknown;
   people_search?: unknown;
   customer_administration?: {
     plugin_management?: boolean;
@@ -333,6 +334,8 @@ export interface AgentInstancesFeature {
   synths: { allowed: number; inUse: number; perUser: number; mine: number };
   /** The caller may see every shared synth's owner and assign owners. */
   administrator?: boolean;
+  /** A synth may be created with what its work needs, or as a shared copy. */
+  start?: boolean;
 }
 
 function wholeCount(value: unknown): number {
@@ -376,6 +379,9 @@ export function selectAgentInstances(
     },
     ...(agents.enabled && agents.administrator === true
       ? { administrator: true }
+      : {}),
+    ...(agents.enabled && features?.synth_start === true
+      ? { start: true }
       : {}),
   };
 }
