@@ -142,6 +142,7 @@ export function AssignmentPageForm({
   const objective = useRef<HTMLTextAreaElement>(null);
   const criteria = useRef<HTMLTextAreaElement>(null);
   const refusal = useRef<HTMLDivElement>(null);
+  const endSaid = useRef<HTMLParagraphElement>(null);
   const opener = useRef<HTMLElement>(null);
   const keepEditing = useRef<HTMLButtonElement>(null);
   const sourcesChanged =
@@ -200,9 +201,13 @@ export function AssignmentPageForm({
     }
   }, [refused, warnAtSave]);
   useLayoutEffect(() => {
-    // Whatever was pressed is gone. Somebody who is typing stays there.
-    if (ended && document.activeElement === document.body)
-      refusal.current?.focus();
+    if (!ended) return;
+    // Whatever had the focus is gone or switched off. Somebody who is typing
+    // stays there, and sees beside the field why nothing more goes in.
+    const at = document.activeElement;
+    if (at === document.body || at?.matches(":disabled"))
+      endSaid.current?.focus({ preventScroll: true });
+    endSaid.current?.scrollIntoView?.({ block: "nearest" });
   }, [ended]);
 
   function edit<K extends keyof typeof initial>(
@@ -300,6 +305,16 @@ export function AssignmentPageForm({
                 </span>
               )}
             </label>
+            {ended && (
+              <p
+                ref={endSaid}
+                tabIndex={-1}
+                role="alert"
+                className="text-destructive scroll-my-4 wrap-anywhere"
+              >
+                {ended}
+              </p>
+            )}
             <label className="block space-y-1 font-medium">
               <span id={`${id}-criteria-label`}>{copy.criteria}</span>
               <textarea
@@ -483,15 +498,15 @@ export function AssignmentPageForm({
         {!basis && (
           <p className="text-muted-foreground text-sm">{copy.saveHelp}</p>
         )}
-        {(!!error || retry !== undefined || ended) && (
+        {(!!error || retry !== undefined) && !ended && (
           <div
             ref={refusal}
             tabIndex={-1}
             role="alert"
             className="text-destructive wrap-anywhere"
           >
-            {retry ? copy.unconfirmed : (ended ?? error)}
-            {warnAtSave && !ended && (
+            {retry ? copy.unconfirmed : error}
+            {warnAtSave && (
               <p className="mt-2 font-medium">{copy.editQuestion}</p>
             )}
           </div>
