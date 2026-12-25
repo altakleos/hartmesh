@@ -553,7 +553,7 @@ async def test_http_export_checks_permission_thread_and_batch_owner(env, monkeyp
 
     # Authentication and the thread store are controlled; the actual permission decorator,
     # route, SQL batch ownership, streaming and serialization remain production code.
-    monkeypatch.setattr(deps, "get_thread_store", lambda request: SimpleNamespace(check_access=AsyncMock(return_value=thread == "thread-1")))
+    monkeypatch.setattr(deps, "get_thread_store", lambda request: SimpleNamespace(check_access=AsyncMock(return_value=thread == "thread-1"), get=AsyncMock(return_value={"user_id": "somebody-else"})))
     monkeypatch.setattr(router, "get_current_user", AsyncMock(return_value=user))
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
         response = await client.get(f"/api/threads/{thread}/subagent-batches/{batch['id']}/results.jsonl")

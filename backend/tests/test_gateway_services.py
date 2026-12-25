@@ -2825,7 +2825,7 @@ async def test_pending_cancel_bypasses_thread_metadata_and_logs_failure(_stub_ap
 
 
 @pytest.mark.asyncio
-async def test_thread_metadata_timeout_logs_and_run_still_starts(_stub_app_config, caplog, monkeypatch):
+async def test_thread_metadata_timeout_logs_and_the_agent_is_not_started(_stub_app_config, caplog, monkeypatch):
     from unittest.mock import AsyncMock, patch
 
     import app.gateway.services as services
@@ -2845,7 +2845,7 @@ async def test_thread_metadata_timeout_logs_and_run_still_starts(_stub_app_confi
     async def fake_run_agent(_bridge, run_manager, record, **_kwargs):
         run_agent_called.set()
         start_outcome = await run_manager.try_start(record.run_id)
-        assert start_outcome is RunStartOutcome.started
+        assert start_outcome is RunStartOutcome.cancelled
 
     monkeypatch.setattr(services, "_THREAD_METADATA_SETUP_TIMEOUT_SECONDS", 0.01)
     run_manager = RunManager(store=MemoryRunStore())
@@ -2870,10 +2870,9 @@ async def test_thread_metadata_timeout_logs_and_run_still_starts(_stub_app_confi
         await asyncio.wait_for(record.task, timeout=1)
 
     assert run_agent_called.is_set()
-    assert record.status == RunStatus.running
-    assert (await run_manager.get(record.run_id)).status == RunStatus.running
+    assert record.status == RunStatus.error
+    assert (await run_manager.get(record.run_id)).status == RunStatus.error
     assert "Timed out ensuring thread_meta for thread-timeout-meta" in caplog.text
-    assert "Thread metadata for thread-timeout-meta is unavailable; MCP access will fail closed" in caplog.text
 
 
 def test_context_merges_into_configurable():
@@ -4622,10 +4621,11 @@ async def test_project_rule_projection_uses_the_source_turn_and_owner_permission
     from deerflow.runtime.checkpoint_state import CheckpointStateAccessor, build_state_mutation_graph
     from deerflow.runtime.context_keys import PROJECT_CONTEXT_KEY
 
-    request, _, _ = _make_start_run_persistence_context()
+    request, _, thread_store = _make_start_run_persistence_context()
     owner = SimpleNamespace(id="u1", system_role="user")
     request.state = SimpleNamespace(auth_source="session", user=owner, auth=AuthContext(owner, ["runs:read"]))
     thread_id = "project-rule-admission"
+    await thread_store.create(thread_id, user_id=owner.id)
     prompt = "Apply the BadgeDesk rule as of 2024-01-15"
     checkpoint = request.app.state.checkpointer
     body = None

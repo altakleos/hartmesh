@@ -478,8 +478,8 @@ def _combined_digest(digests: list[str]) -> str:
     return hashlib.sha256("".join(digests).encode("utf-8")).hexdigest()
 
 
-def _make_gateway_app(saver: Any, mode: str, store: Any) -> Any:
-    """Minimal authed gateway app, mirroring tests/_router_auth_helpers.py.
+async def _make_gateway_app(saver: Any, mode: str, store: Any, thread_id: str) -> Any:
+    """Minimal authed gateway app, mirroring tests/_router_auth_helpers.py, whose one person owns *thread_id*.
 
     Reimplemented inline: benchmark scripts must not import from tests/.
     """
@@ -496,10 +496,10 @@ def _make_gateway_app(saver: Any, mode: str, store: Any) -> Any:
     from deerflow.runtime.user_context import reset_current_user, set_current_user
 
     permissions = [Permissions.THREADS_READ, Permissions.THREADS_WRITE, Permissions.THREADS_DELETE]
+    user = User(email="bench@example.com", password_hash="x", system_role="user", id=uuid4())
 
     class _StubAuthMiddleware(BaseHTTPMiddleware):
         async def dispatch(self, request: Request, call_next: Any) -> Response:
-            user = User(email="bench@example.com", password_hash="x", system_role="user", id=uuid4())
             request.state.user = user
             request.state.auth = AuthContext(user=user, permissions=list(permissions))
             # Mirror the production AuthMiddleware: the user contextvar must be
@@ -515,6 +515,7 @@ def _make_gateway_app(saver: Any, mode: str, store: Any) -> Any:
     app.state.store = store
     app.state.checkpointer = saver
     app.state.thread_store = MemoryThreadMetaStore(store)
+    await app.state.thread_store.create(thread_id, user_id=str(user.id))
     app.state.checkpoint_channel_mode = mode
     app.state.run_event_store = MagicMock()
     app.include_router(threads.router)
@@ -540,7 +541,8 @@ async def _read_phase(case: ProductionCase, saver: Any, timing: _TimingSaver) ->
     from app.gateway import services as gateway_services
 
     store = InMemoryStore()
-    app = _make_gateway_app(saver, case.mode, store)
+    thread_id = _thread_id(case)
+    app = await _make_gateway_app(saver, case.mode, store, thread_id)
 
     graph_build_ms: list[float] = []
     original_resolve = gateway_services.resolve_agent_factory
@@ -564,7 +566,6 @@ async def _read_phase(case: ProductionCase, saver: Any, timing: _TimingSaver) ->
     def _fake_create_chat_model(**kwargs: Any) -> Any:
         return model
 
-    thread_id = _thread_id(case)
     transport = httpx.ASGITransport(app=app)
     result: dict[str, Any] = {}
     try:
