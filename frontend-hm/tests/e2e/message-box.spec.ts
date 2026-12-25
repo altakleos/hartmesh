@@ -37,6 +37,45 @@ function seed(
   });
 }
 
+/** A reply is being written, and stays unfinished. */
+async function keepReplying(page: Page) {
+  const run = "00000000-0000-0000-0000-000000000091";
+  const thread = `/api/langgraph/threads/${MOCK_THREAD_ID}`;
+  await page.route(`**/api/threads/${MOCK_THREAD_ID}/inputs`, (call) =>
+    call.fulfill({ json: { items: [], active_run_id: run } }),
+  );
+  await page.route(new RegExp(`${thread}/runs/${run}(?:\\?|$)`), (call) =>
+    call.fulfill({
+      json: {
+        run_id: run,
+        thread_id: MOCK_THREAD_ID,
+        assistant_id: "lead_agent",
+        status: "running",
+        metadata: {},
+        kwargs: {},
+        created_at: "2026-01-01T00:00:00Z",
+        updated_at: "2026-01-01T00:00:00Z",
+      },
+    }),
+  );
+  await page.route(`**${thread}/runs/*/stream*`, () => undefined);
+}
+
+/** What holds the message box and has to be scrolled, or shows a bar for it. */
+const scrolledAround = (page: Page) =>
+  composer(page).evaluate((box) => {
+    const found: string[] = [];
+    let part = box.closest("form")!.parentElement;
+    for (; part; part = part.parentElement)
+      if (
+        /auto|scroll/.test(getComputedStyle(part).overflowY) &&
+        (part.scrollHeight > part.clientHeight ||
+          part.offsetWidth - part.clientWidth > 2)
+      )
+        found.push(`${part.className} ${part.scrollHeight}`);
+    return found;
+  });
+
 test("@phone the message box has one row of usable controls", async ({
   page,
 }) => {
@@ -248,16 +287,17 @@ test("@phone a long draft leaves the conversation in view and Send within reach"
           ),
         text,
       );
-      // A line of an answer and a control below it have room in it.
-      await expect
-        .poll(async () => (await messages.boundingBox())!.height, at)
-        .toBeGreaterThan(70);
       // What has the focus is in view, in the conversation as well.
       // The page may still be going into its new layout, so each is focused anew.
       const copy = messages.getByRole("button", { name: /^Copy/ }).last();
       // With large text in a low window the way to the newest message takes the
       // room of the list once somebody scrolls up in it.
       const roomy = !text || height > 500;
+      // A line of an answer and a control below it have room in it.
+      if (roomy)
+        await expect
+          .poll(async () => (await messages.boundingBox())!.height, at)
+          .toBeGreaterThan(70);
       for (const [control, size] of [
         ...(roomy ? ([[copy, 24]] as const) : []),
         [pressSend(page), 44],
@@ -339,6 +379,147 @@ test("@phone in a low window the line being typed stays in view, also with files
     expect(line.bottom).toBeLessThanOrEqual(400);
     await expect(pressSend(page)).toBeInViewport({ ratio: 1 });
     await expectPressableTarget(pressSend(page), 44);
+  }
+});
+
+test("@phone in a low window the skills to choose from are all within reach", async ({
+  page,
+}) => {
+  seed(page);
+  await page.setViewportSize({ width: 390, height: 400 });
+  await page.goto(route);
+  await composer(page).focus();
+  await page.keyboard.type("/");
+  const skills = page.getByRole("listbox", { name: "Skill suggestions" });
+  for (const [width, height] of [
+    [390, 400],
+    [640, 360],
+  ] as const) {
+    await page.setViewportSize({ width, height });
+    await expectPressableTarget(skills.getByRole("option").first(), 44);
+  }
+});
+
+test("@phone while a reply is written, Stop and Send are in view in a low window", async ({
+  page,
+}) => {
+  mockLangGraphAPI(page, {
+    features: { runInputs: true },
+    threads: [
+      {
+        thread_id: MOCK_THREAD_ID,
+        title: "Inventory",
+        messages: [{ id: "q", type: "human", content: "Check the shelves." }],
+      },
+    ],
+  });
+  await keepReplying(page);
+  await page.goto(route);
+  const stop = page.getByRole("button", { name: "Stop", exact: true });
+  await expect(stop).toBeVisible();
+  for (const [width, height] of [
+    [640, 360],
+    [844, 390],
+  ] as const) {
+    await page.setViewportSize({ width, height });
+    for (const lines of [1, 40]) {
+      await composer(page).fill("Look at the next one. ".repeat(lines));
+      await expect(
+        page.getByRole("radio", { name: /^Send after this reply/ }),
+      ).toBeVisible();
+      // Typing would scroll them into view, and the choice out of it.
+      await expect.poll(() => scrolledAround(page)).toEqual([]);
+      for (const control of [stop, pressSend(page)])
+        await expect
+          .poll(async () => {
+            const box = (await control.boundingBox())!;
+            return box.y + box.height;
+          }, `${width} by ${height}, ${lines}`)
+          .toBeLessThanOrEqual(height);
+    }
+  }
+});
+
+test("a chat has no second scrollbar where scrollbars take room", async ({
+  playwright,
+  browserName,
+  baseURL,
+}) => {
+  test.skip(browserName !== "chromium", "Only Chromium can show them here.");
+  test.setTimeout(90_000);
+  const browser = await playwright.chromium.launch({
+    ignoreDefaultArgs: ["--hide-scrollbars"],
+  });
+  const turns = (count: number) =>
+    Array.from({ length: count }, (_, turn) => [
+      { id: `q${turn}`, type: "human", content: `Check shelf ${turn}.` },
+      { id: `a${turn}`, type: "ai", content: "That shelf is empty." },
+    ]).flat();
+  try {
+    for (const [chat, messages, running] of [
+      ["empty", [], false],
+      ["short", turns(1), false],
+      ["long", turns(30), false],
+      ["with a reply being written", turns(1), true],
+    ] as const) {
+      const page = await browser.newPage({ baseURL, locale: "en-US" });
+      mockLangGraphAPI(page, {
+        features: { runInputs: true },
+        threads: [
+          {
+            thread_id: MOCK_THREAD_ID,
+            title: "Inventory",
+            messages: [...messages],
+          },
+        ],
+      });
+      if (running) await keepReplying(page);
+      await page.goto(route);
+      await expect(composer(page)).toBeEditable();
+      if (messages.length)
+        await expect(
+          page.getByRole("log").getByText("That shelf is empty.").last(),
+        ).toBeVisible();
+      if (running) {
+        await composer(page).fill("Look at the next one as well");
+        await expect(
+          page.getByRole("radio", { name: /^Send after this reply/ }),
+        ).toBeVisible();
+      }
+      for (const files of [false, true]) {
+        if (files && running) break;
+        if (files) {
+          await page
+            .locator("input[type=file]")
+            .first()
+            .setInputFiles({
+              name: "shelf-one.txt",
+              mimeType: "text/plain",
+              buffer: Buffer.from("1"),
+            });
+          await expect(page.getByText("shelf-one.txt").first()).toBeVisible();
+        }
+        for (const [width, height] of [
+          [1280, 800],
+          [768, 1024],
+        ] as const) {
+          await page.setViewportSize({ width, height });
+          for (const forcedColors of ["none", "active"] as const) {
+            await page.emulateMedia({ forcedColors });
+            await page.evaluate(
+              () => new Promise((done) => requestAnimationFrame(done)),
+            );
+            expect(
+              await scrolledAround(page),
+              `${chat}, files: ${files}, ${width} by ${height}, ${forcedColors}`,
+            ).toEqual([]);
+          }
+        }
+      }
+      await page.close();
+    }
+  } finally {
+    await browser.close();
   }
 });
 
