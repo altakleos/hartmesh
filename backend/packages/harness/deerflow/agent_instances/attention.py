@@ -15,14 +15,15 @@ from itertools import islice
 from sqlalchemy import and_, false, func, or_, select, true
 from sqlalchemy.orm import aliased
 
-from deerflow.agent_instances import task_access
+from deerflow.agent_instances import task_access, timed_tasks
 from deerflow.agent_instances.contract import AgentDenied
 from deerflow.agent_instances.human_input import HumanInput
-from deerflow.agent_instances.timed_task_views import _came_last, _pieces, _time, _utc, is_result, unopened
-from deerflow.agent_instances.work import AgentWork, _date
+from deerflow.agent_instances.timed_task_views import _ORDERS, _came_last, _pieces, _time, _utc, is_result, unopened
+from deerflow.agent_instances.work import UNRESOLVED, AgentWork, _date
 from deerflow.agent_instances.work_states import InvalidPosition, _sign
-from deerflow.persistence.agent_instances.human_input import HumanInputRequestRow
+from deerflow.persistence.agent_instances.human_input import HumanInputEventRow, HumanInputRequestRow
 from deerflow.persistence.agent_instances.model import AgentInstanceRow
+from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkEventRow, AgentWorkRow
 from deerflow.persistence.scheduled_task_details.model import ScheduledTaskDetailsRow, ScheduledTaskPieceRow
 from deerflow.persistence.scheduled_task_runs.model import ScheduledTaskRunRow
 from deerflow.persistence.scheduled_tasks.model import ACTIVE_RUN_STATUSES, SYNTH_CONTEXT_MODE, ScheduledTaskRow
@@ -133,12 +134,14 @@ class Attention:
         async with self._sf() as session:
             waiting = {"pending": await _waiting_times(session, actor.subject_id), "answered": []}
             still = {entry.value["key"] for entry in waiting["pending"]}
-            for entry, bucket in await self._questions(session, actor, self.requests.visible(actor).where(HumanInputRequestRow.state != "closed"), can_write):
+            resumes = await self._to_resume(session, actor) if can_write else {}
+            asked = self.requests.visible(actor).where(or_(HumanInputRequestRow.state != "closed", HumanInputRequestRow.id.in_(resumes)))
+            for entry, bucket in await self._questions(session, actor, asked, can_write, resumes):
                 if bucket is not None:
                     waiting[bucket].append(entry)
             counts = {name: len(entries) for name, entries in waiting.items()}
             if view == "all":
-                page = await self._everything(session, actor, limit + 1, position, can_write)
+                page = await self._everything(session, actor, limit + 1, position, can_write, resumes)
             else:
                 entries = sorted(waiting[view], key=lambda entry: entry.place, reverse=True)
                 behind = (position.at, position.source, position.id) if position is not None else None
@@ -146,7 +149,28 @@ class Attention:
         shown = [entry.value | {"waits": entry.value["key"] in still} if entry.source == _TIME else entry.value for entry in page[:limit]]
         return {"entries": shown, "counts": counts, "next_cursor": _Position.write(scope, page[limit - 1]) if len(page) > limit else None}
 
-    async def _questions(self, session, actor, query, can_write) -> list[tuple[_Entry, str | None]]:
+    async def _to_resume(self, session, actor) -> dict[str, str]:
+        """The questions that somebody else answered or decided where this person has the task in hand, and who did.
+
+        The host starts such work itself. What it could not start waits here
+        until work begins or a person changes the task: nobody else is told.
+        """
+        if not timed_tasks.SYNTH_TASKS_READY:
+            return {}
+        question, work, event, receipt, attempt = HumanInputRequestRow, AgentWorkRow, AgentWorkEventRow, HumanInputEventRow, AgentWorkAttemptRow
+        later = aliased(event)
+        since = select(later.id).where(later.work_id == work.id, later.revision > event.revision, later.action.in_(("activate", "human_response", *_ORDERS))).correlate(work, event).exists()
+        working = select(attempt.id).where(attempt.work_id == work.id, attempt.status.in_(UNRESOLVED)).correlate(work).exists()
+        answered = and_(question.state == "answered", event.action == "human_response")
+        decided = and_(question.state == "closed", question.closed_reason == "resolved", event.action == "decide")
+        query = self.requests.visible(actor).with_only_columns(question.id, work.id, event.actor_id).order_by(None)
+        query = query.join(receipt, receipt.request_id == question.id).join(event, and_(event.instance_id == receipt.instance_id, event.operation_id == receipt.operation_id))
+        query = query.where(work.status.in_(("open", "blocked")), event.actor_id != actor.subject_id, or_(answered, decided), ~since, ~working)
+        found = (await session.execute(query.where(task_access.who_else(actor.subject_id).is_(None)))).tuples().all()
+        gone = await timed_tasks.gone_on(session, {work_id for _request_id, work_id, _person in found})
+        return {request_id: person for request_id, work_id, person in found if work_id not in gone}
+
+    async def _questions(self, session, actor, query, can_write, resumes) -> list[tuple[_Entry, str | None]]:
         """An entry for each question of the query, and the list it waits on. Many take no more queries than one."""
         found = (await session.execute(query)).all()
         piece = ScheduledTaskPieceRow
@@ -155,16 +179,20 @@ class Attention:
         for (row, _synth, work), value in zip(found, await self.requests.without_sources(session, actor, found, can_write=can_write), strict=True):
             at = _utc(row.updated_at)
             entry = _Entry(_REQUEST, row.id, at, {"kind": "request", "key": row.id, "at": _date(at), "task_id": tasks.get(row.work_id), "request": HumanInput.public(value)})
-            entries.append((entry, HumanInput._bucket(value, row)))
+            bucket = HumanInput._bucket(value, row)
+            if row.id in resumes:
+                entry.value.update(to_resume=True, answered_by=resumes[row.id])
+                bucket = "pending"
+            entries.append((entry, bucket))
         return entries
 
-    async def _everything(self, session, actor, limit: int, position: _Position | None, can_write: bool) -> list[_Entry]:
+    async def _everything(self, session, actor, limit: int, position: _Position | None, can_write: bool, resumes: dict[str, str]) -> list[_Entry]:
         """Both sources as the database orders them. Only between the two is compared here: its order of ids can be another than ours."""
         row = HumanInputRequestRow
         query = self.requests.visible(actor)
         if position is not None:
             query = query.where(position.before(_REQUEST, row.updated_at, row.id))
-        requests = [entry for entry, _bucket in await self._questions(session, actor, query.limit(limit), can_write)]
+        requests = [entry for entry, _bucket in await self._questions(session, actor, query.limit(limit), can_write, resumes)]
         times = await self._times(session, actor.subject_id, limit, position)
         return list(islice(merge(requests, times, key=lambda entry: (entry.at, entry.source), reverse=True), limit))
 
