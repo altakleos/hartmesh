@@ -46,7 +46,7 @@ async def test_status_first_delivery_is_silent_and_offers_stop_after_its_full_ac
     assert len(calls) == 1 and calls[0].parameters["disable_notification"] is True
     assert calls[0].parameters["protect_content"] is protected
     if protected:
-        assert calls[0].parameters["text"] == "Work has started on an assignment."
+        assert calls[0].parameters["text"] == "Work has started on a task."
         assert [button["text"] for row in calls[0].parameters["reply_markup"]["inline_keyboard"] for button in row] == ["Show"]
     else:
         assert "Report findings" in calls[0].parameters["text"] and "Starting" in calls[0].parameters["text"]

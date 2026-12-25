@@ -217,7 +217,7 @@ def test_a_run_is_told_its_own_folder_and_the_library_and_no_internal_home_term(
         environment.provider = InstanceSandboxProvider(bound, SimpleNamespace(id="native"))
         files = scope(bound).working_directory(delegated=True)
     required = (
-        f"Your working directory is {'this assignment' if attempt else 'this conversation'}'s folder, `{folder}`; files here persist.",
+        f"Your working directory is {'this task' if attempt else 'this conversation'}'s folder, `{folder}`; files here persist.",
         "deliverables go in `outputs/`, and relative paths work.",
         "The library, `/mnt/spaces/home/library`, holds what everyone you are shared with may open. Put a file there only with `save_to_library`",
         f"Work only in `{folder}` and the library",

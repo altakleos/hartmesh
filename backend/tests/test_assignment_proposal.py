@@ -37,7 +37,7 @@ def test_proposal_is_a_terminal_artifact_without_accessing_a_service():
 def test_newest_visible_human_message_must_support_cards(messages):
     result = invoke(messages)
     assert isinstance(result, ToolMessage) and result.artifact is None
-    assert result.content == "This conversation cannot show an assignment card. Do the request here."
+    assert result.content == "This conversation cannot show a task card. Do the request here."
 
 
 def test_hidden_human_messages_do_not_erase_original_mark():
@@ -50,7 +50,7 @@ def test_just_answer_response_takes_precedence_over_card_mark():
         [HumanMessage(content="Do it here", additional_kwargs={"shows_cards": ["assignment_card"], "assignment_card_response": {"version": 1, "kind": "assignment_card_response", "tool_call_id": "old-call", "choice": "answer_here"}})]
     )
     assert isinstance(result, ToolMessage) and result.artifact is None
-    assert result.content == "The person chose to have this done here. Do it now. Do not propose an assignment for it."
+    assert result.content == "The person chose to have this done here. Do it now. Do not propose a task for it."
 
 
 @pytest.mark.parametrize(

@@ -187,9 +187,9 @@ async def test_press_type_confirm_send(work_delivery, monkeypatch, locale):
     assert buttons(result)[1]["url"] == f"{BASE_URL}/workspace/instances?instance={e.instance.id}&work={chat.work_id}"
     prompt = await chat.asked()
     assert prompt.parameters["text"] == (
-        f"What should change? {name} gets this with the assignment.\nThis changes the result of today only. To change what it does every time, edit the task."
+        f"What should change? {name} gets this with the task.\nThis changes the result of today only. To change what it does every time, edit the scheduled task."
         if english
-        else f"需要修改什么？{name} 会随任务一起收到此内容。\n这只会修改今天的结果。要更改每次执行的内容，请编辑任务。"
+        else f"需要修改什么？{name} 会随任务一起收到此内容。\n这只会修改今天的结果。要更改每次执行的内容，请编辑定时任务。"
     )
     assert prompt.parameters["reply_markup"]["force_reply"] is True
     await chat.say()
@@ -322,7 +322,7 @@ async def test_only_the_synths_owner_asks_for_changes(chat, step):
         await another_owner()
         await chat.press(await chat.button("changes_confirm"))
     assert await chat.changes() == 0
-    assert (await chat.texts())[-1] == f"Only {e.instance.name}'s owner can ask for changes."
+    assert (await chat.texts())[-1] == "Only the person whose task this is can ask for changes."
 
 
 @pytest.mark.asyncio

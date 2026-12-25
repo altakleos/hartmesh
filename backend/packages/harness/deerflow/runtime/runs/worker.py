@@ -4109,7 +4109,7 @@ async def _prepare_goal_continuation_input(
                 evaluation = GoalEvaluation(
                     satisfied=False,
                     blocker="needs_user_input",
-                    reason="The turn ended on an assignment proposal awaiting the user's choice.",
+                    reason="The turn ended on a proposed task awaiting the user's choice.",
                     evidence_summary="",
                 )
             else:

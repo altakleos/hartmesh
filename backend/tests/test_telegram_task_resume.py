@@ -124,7 +124,7 @@ async def test_what_stands_in_the_way_is_said_and_nothing_starts(chat, why):
         "newer": "The task has run again since and is being worked on. Wait for the new result.",
         "changed": "This result has changed since. Open it to see how it stands now.",
         "paused": f"{name} is paused. {name}'s owner can resume it on the web.",
-        "owner": f"Only {name}'s owner can do that.",
+        "owner": "Only the person whose task this is can do that.",
     }[why]
     if why == "newer":
         await chat.newer(status="running")
@@ -152,7 +152,7 @@ async def test_an_account_that_may_not_start_work_gets_no_button_and_no_start(ch
 
     monkeypatch.setattr(task_changes, "ceilings", less)
     await chat.press(await chat.button("work_start"))
-    assert await chat.texts() == ["Permission to start this assignment is missing. Ask an administrator."]
+    assert await chat.texts() == ["Permission to start this task is missing. Ask an administrator."]
     assert chat.e.launches == []
 
 
@@ -235,7 +235,7 @@ async def test_a_cancel_after_a_start_from_the_page_does_not_say_that_nothing_ru
     assert await acts(chat) == ["done", "refused"] and chat.e.launches == []
 
 
-CANCELLED_LATE = "Further starts were cancelled, but the earlier start may have completed. Open the assignment to check."
+CANCELLED_LATE = "Further starts were cancelled, but the earlier start may have completed. Open the task to check."
 
 
 @pytest.mark.asyncio
@@ -350,12 +350,12 @@ async def test_a_right_lost_during_the_wait_is_told_at_once_without_the_button(c
             return frozenset({"agents:read", "agents:write"})
 
         monkeypatch.setattr(task_changes, "ceilings", less)
-        text = "Permission to start this assignment is missing. Ask an administrator."
+        text = "Permission to start this task is missing. Ask an administrator."
     else:
         async with chat.e.db.sessions.begin() as writer:
             (await writer.get(AgentInstanceRow, chat.e.instance.id)).owner_id = "somebody-else"
             await chat.e.db.hold(writer, chat.e.instance.id, chat.e.link.owner_user_id, "shared")
-        text = f"Only {chat.e.instance.name}'s owner can do that."
+        text = "Only the person whose task this is can do that."
     chat.e.clock.advance(seconds)
     await chat.services.task_changes.tick()
     (call,) = await chat.deliver()
@@ -371,11 +371,11 @@ REFUSALS = {
     "something-new": ("That did not go through. Tap again.", True),
     "attempt-running": ("{name} is already working on this.", False),
     "attempt-unsettled": ("{name}'s last work on this is still being closed. Resume when the status says Interrupted or Stopped.", True),
-    "awaiting-review": ("This assignment is waiting for a review, so it cannot be started.", False),
-    "work-closed": ("This assignment is finished or withdrawn. Reopening it is done in HartMesh on the web.", False),
-    "brief-changed": ("{name}'s brief changed after this assignment was saved. {name}'s owner has to confirm on the web that the assignment still fits before {name} can work on it.", False),
-    "source-unavailable": ("A file this assignment refers to is no longer available. Correct the assignment on the web.", False),
-    "source-not-shared": ("A file this assignment refers to is no longer available. Correct the assignment on the web.", False),
+    "awaiting-review": ("This task is waiting for a review, so it cannot be started.", False),
+    "work-closed": ("This task is finished or withdrawn. Reopening it is done in HartMesh on the web.", False),
+    "brief-changed": ("{name}'s brief changed after this task was saved. The person whose task this is has to confirm on the web that it still fits before {name} can work on it.", False),
+    "source-unavailable": ("A file this task refers to is no longer available. Correct the task on the web.", False),
+    "source-not-shared": ("A file this task refers to is no longer available. Correct the task on the web.", False),
     "work-changed": ("This result has changed since. Open it to see how it stands now.", False),
 }
 

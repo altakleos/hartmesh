@@ -296,8 +296,8 @@ and neither follows how many people it is shared with. `page_permissions` suppli
 fresh grants and route ceilings to the shared URL builder; web routes still own
 actual authorization. Instance slash words never fall through to custom skills.
 Public profiles use only the host name, with no role or owner label.
-Profile version 5: instance bots keep work/assign/new/stop/settings/help. Status
-remains a typed alias. Ordinary bots have synths/new/stop/settings/help;
+Profile version 6: instance bots have work/task/new/stop/settings/help. Status
+and assign remain typed aliases. Ordinary bots have synths/new/stop/settings/help;
 custom bots keep new/stop/help. Existing links receive owed menus at their next start.
 
 `profile.py` owns a bot's public name, descriptions, menu and picture. `ProfileSync`

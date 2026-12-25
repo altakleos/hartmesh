@@ -210,7 +210,7 @@ def text_key_for(kind, exc):
             return "link.limited"
         if reason == "attempt-unresolved":
             return "decide.wait" if kind in {"decide", "accept"} else "tap.failed"
-        if reason in {"not-owner", "ownerless"}:
+        if reason in {"not-owner", "ownerless", "not-giver"}:
             return WORK_DENIALS.get(kind, "denied.other")
     if isinstance(exc, AgentDenied):
         return WORK_DENIALS.get(kind, "denied.other")

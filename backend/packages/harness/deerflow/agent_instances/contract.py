@@ -83,7 +83,7 @@ class ResidentBusy(ResidentUnavailable):
 
 class ResidentWorkLimit(ResidentUnavailable):
     reason = "work-limit"
-    template = "As many assignments are running as this deployment runs at once. Start this one when one of them finishes."
+    template = "As many tasks of synths are running as this deployment runs at once. Start this one when one of them finishes."
 
 
 class ResidentRunLimit(ResidentUnavailable):
@@ -383,4 +383,4 @@ class AssignmentConversation(Refusal):
     reason = "assignment-conversation"
 
     def __init__(self, work_id: str):
-        super().__init__("This conversation belongs to an assignment. Use the assignment's actions on the Assignments tab instead.", work_id=work_id)
+        super().__init__("This conversation belongs to a task. Use the task's actions on the Tasks tab instead.", work_id=work_id)

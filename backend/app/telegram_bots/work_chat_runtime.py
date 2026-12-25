@@ -151,20 +151,21 @@ class WorkChatRuntime:
 
     async def handle_command(self, channel, update, word):
         link = channel._admission(update).link
-        if link.agent_kind != "instance" or word not in {"work", "status", "assign"}:
+        if link.agent_kind != "instance" or word not in {"work", "status", "task", "assign"}:
             return False
+        gives = word in {"task", "assign"}
 
         async def perform():
             guard = self.guard(channel, link)
             await guard.prepare()
-            if word == "assign":
+            if gives:
                 origin = await self.assignment_commands.accept(update, link)
             else:
                 origin, _created = await self.host.outbox.inbox.accept(link, update, sanitized_input={"command": "work"})
             if origin.route_complete:
                 return True
             try:
-                if word == "assign":
+                if gives:
                     await self.assignment_commands.submit(link, origin, guard=guard)
                 else:
                     await self.views.command(link, origin, guard=guard)

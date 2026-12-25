@@ -126,7 +126,7 @@ attempt closes. Its displayed date remains the time of withdrawal.
 
 State pages include the open question’s purpose and timestamps, the last
 applicable human action, the withdrawal time and attempt start information
-where recorded. The Assignments tab reads all unfinished pages and the first
+where recorded. The Tasks tab reads all unfinished pages and the first
 five finished records together every five seconds, keeping older pages open.
 Without a state the list keeps its offset pagination and original fields.
 

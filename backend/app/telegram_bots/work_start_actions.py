@@ -81,7 +81,7 @@ class ActivationActionMethods:
             actor = PrincipalRef("human", link.owner_user_id)
             record = await self.work.get(actor=actor, instance_id=link.agent_ref, work_id=work_id)
             if record["assignment_revision"] != assignment_revision:
-                raise AgentConflict("The displayed assignment changed", reason="work-changed")
+                raise AgentConflict("The displayed task changed", reason="work-changed")
             _startable(record)
             body = ActivateWork(operation_id=operation_id, expected_revision=record["revision"], expected_assignment_revision=assignment_revision)
             act = await self._save_work_act(link, kind="activate", request_id=None, work_id=work_id, request=body, admission=admission)
@@ -333,7 +333,7 @@ def _startable(record):
     if record["needs_mandate_reconciliation"]:
         raise AgentDenied("The mandate requires confirmation", reason="brief-changed")
     if record["status"] in {"completed", "cancelled"}:
-        raise AgentDenied("The assignment is closed", reason="work-closed")
+        raise AgentDenied("The task is closed", reason="work-closed")
     if record["status"] == "submitted":
         raise AgentDenied("The result needs review", reason="awaiting-review")
     attempt = record.get("attempt")

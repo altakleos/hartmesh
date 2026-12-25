@@ -63,7 +63,8 @@ MEDIA_UNSUPPORTED_EVERY_SECONDS = 60
 AGENT_OFF_EVERY_SECONDS = 3600
 LIMITED_AFTER_SECONDS = 600
 _SKILL_REPLIES = {"off": "cmd.skill_off", "unavailable": "cmd.skill_unavailable", "failed": "cmd.skill_failed"}
-FIXED_COMMANDS = ("work", "assign", "synths", "new", "stop", "settings", "help", "web", "status", "privacy", "agent", "bootstrap", "goal", "models", "memory")
+# /assign is the older word for /task. It goes on working, and nothing shows it.
+FIXED_COMMANDS = ("work", "task", "assign", "synths", "new", "stop", "settings", "help", "web", "status", "privacy", "agent", "bootstrap", "goal", "models", "memory")
 _TOKEN_PASTED = re.compile(TOKEN_IN_TEXT)
 logger = logging.getLogger(__name__)
 
@@ -1139,7 +1140,7 @@ class TelegramBotChannel(TelegramChannel):
             self._classified(update, remember=True)
         elif getattr(self._services, "work_chat", None) is not None and await self._services.work_chat.handle_command(self, update, word):
             pass
-        elif word in {"work", "assign", "status"} and self._admission(update).link.agent_kind == "lead_agent":
+        elif word in {"work", "task", "assign", "status"} and self._admission(update).link.agent_kind == "lead_agent":
             await self._fixed_reply(update, "cmd.other_chat", word)
         elif word == "agent":
             await self._fixed_reply(update, "cmd.agent", word)

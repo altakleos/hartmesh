@@ -156,7 +156,7 @@ def test_assignment_waits_for_each_new_address_and_for_a_confirmed_refusal(monke
 
         names = ["read_work_context", "report_work", "notices_read_notice"]
         messages = [
-            {"role": "system", "content": "- This run works on an assignment, and no person is waiting in this conversation."},
+            {"role": "system", "content": "- This run works on a task, and no person is waiting in this conversation."},
             {"role": "user", "content": f"--- BEGIN USER INPUT ---\n{ACTIVATION_MESSAGE}\n--- END USER INPUT ---"},
         ]
         for index, content in enumerate((context, *results)):

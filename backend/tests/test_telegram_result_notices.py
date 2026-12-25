@@ -32,7 +32,7 @@ def test_long_result_notice_is_complete_and_protected_teaser_has_no_private_valu
     arguments = dict(key="result.done", name="Private assistant", person=None, protected=True, locale="en", capacity=300, max_bytes=100)
     hidden = present_result(work, concealed=True, outbox_id="a" * 32, **arguments)
     assert len(hidden.parts) == 1
-    assert hidden.parts[0]["visible_text"] == "An assignment is finished."
+    assert hidden.parts[0]["visible_text"] == "A task is finished."
     assert "Private" not in str(hidden) and "report.pdf" not in str(hidden) and "Evidence" not in str(hidden)
     assert hidden.keyboard[0][0]["kind"] == "reveal"
     shown = present_result(work, **arguments)

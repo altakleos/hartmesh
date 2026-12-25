@@ -277,7 +277,7 @@ async def test_protected_reminder_show_stays_silent_even_when_summary_becomes_en
     await e.sender.drain()
     assert not e.dispatch_errors, e.dispatch_errors
     calls = [call for call in e.channel.bot.request.calls if call.endpoint in {"sendMessage", "editMessageText"}]
-    assert len(calls) == 2 and calls[0].parameters["text"] == "There is news about an assignment."
+    assert len(calls) == 2 and calls[0].parameters["text"] == "There is news about a task."
     assert calls[0].parameters["protect_content"] is True and calls[0].parameters["disable_notification"] is True
     assert "Ready to resume:" in calls[-1].parameters["text"]
     async with e.db.sessions() as reader:

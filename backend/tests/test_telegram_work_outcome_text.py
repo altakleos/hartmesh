@@ -6,7 +6,7 @@ import pytest
 
 from app.telegram_bots import errors
 from app.telegram_bots.authority import CeilingRefused
-from deerflow.agent_instances.contract import AgentConflict, AgentDenied
+from deerflow.agent_instances.contract import AgentConflict, AgentDenied, NotGiver
 
 
 class UnprintableDenied(AgentDenied):
@@ -34,9 +34,9 @@ def test_an_account_without_access_says_the_synth_is_not_available(kind):
 
 
 @pytest.mark.parametrize("kind,key", [("respond", "denied.respond"), ("decide", "denied.decide"), ("accept", "denied.accept"), ("changes_requested", "denied.changes")])
-@pytest.mark.parametrize("reason", ["not-owner", "ownerless"])
-def test_the_owner_only_sentences_stay_for_what_only_the_owner_may_do(kind, key, reason):
-    assert errors.text_key_for(kind, AgentDenied("private words", reason=reason)) == key
+@pytest.mark.parametrize("refusal", [AgentDenied("private words", reason="not-owner"), AgentDenied("private words", reason="ownerless"), NotGiver()])
+def test_what_is_not_this_persons_to_do_is_said_and_not_offered_again(kind, key, refusal):
+    assert errors.text_key_for(kind, refusal) == key
 
 
 @pytest.mark.parametrize("kind", ["decide", "accept"])

@@ -94,10 +94,10 @@ def test_skill_presentation_uses_actual_bounded_producer_manifest(reply, wrapped
         reply(wrap_tool_messages(body) if wrapped else body)
 
 
-def work_body(results=(), *, message="Work on the explicitly activated assignment.", tools=("read_work_context", "bash", "report_work")):
+def work_body(results=(), *, message="Work on the explicitly activated task.", tools=("read_work_context", "bash", "report_work"), given="a task"):
     return {
         "messages": [
-            {"role": "system", "content": "- This run works on an assignment, and no person is waiting in this conversation."},
+            {"role": "system", "content": f"- This run works on {given}, and no person is waiting in this conversation."},
             {"role": "user", "content": message},
             *[{"role": "tool", "content": result} for result in results],
         ],
@@ -114,7 +114,14 @@ def tool_call(result):
     return call["name"], json.loads(call["arguments"])
 
 
-@pytest.mark.parametrize("message", ["Work on the explicitly activated assignment.", "acceptance:file", "acceptance:skill:procedure-summary"])
+def test_the_provider_knows_the_real_rule_and_that_of_the_release_before(reply):
+    from deerflow.agents.runtime_scope import ASSIGNMENT_QUESTION_RULE
+
+    assert ASSIGNMENT_QUESTION_RULE.startswith(work_body()["messages"][0]["content"])
+    assert tool_call(reply(work_body(given="an assignment"))) == ("read_work_context", {})
+
+
+@pytest.mark.parametrize("message", ["Work on the explicitly activated task.", "acceptance:file", "acceptance:skill:procedure-summary"])
 def test_work_branch_is_chosen_by_the_offered_report_work_tool(reply, message):
     assert tool_call(reply(work_body(message=message))) == ("read_work_context", {})
 
@@ -205,7 +212,7 @@ def test_work_branch_refuses_a_request_that_offers_ask_clarification_or_lacks_th
     elif invalid == "user-only":
         body["messages"][0]["role"] = "user"
     else:
-        body["messages"][0]["content"] = "- This run works on an assignment."
+        body["messages"][0]["content"] = "- This run works on a task."
     handler = runpy.run_path(str(PROVIDER))["Handler"]
     server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
     worker = threading.Thread(target=server.serve_forever, daemon=True)

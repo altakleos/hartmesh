@@ -120,7 +120,7 @@ async def test_closed_assignment_retires_capacity_wait_without_an_offer(work_del
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(("locale", "teaser"), [("en-US", "A place is free. An assignment can start."), ("zh-CN", "现在有空位，可以开始一项任务。")])
+@pytest.mark.parametrize(("locale", "teaser"), [("en-US", "A place is free. A task can start."), ("zh-CN", "现在有空位，可以开始一项任务。")])
 async def test_protected_offer_reveals_complete_preview_without_starting(work_delivery, monkeypatch, locale, teaser):
     from test_telegram_work_execution_outcomes import dispatch_edit
 

@@ -3220,7 +3220,7 @@ agent_storage:
 #   min_once_delay_seconds: 60   # Floor for one-time run_at offset and interval every_seconds
 #   recursion_limit: 1000        # LangGraph super-step cap for scheduled runs and assignments
 #   max_run_seconds: 900         # Wall-clock bound on one occurrence; unset means no bound (300 to 86400)
-#   synth_max_run_seconds: 3600  # The same for scheduled work of a synth; nothing uses it yet
+#   synth_max_run_seconds: 3600  # The same for scheduled work of a synth; unset means no bound (300 to 86400)
 scheduler:
   enabled: false
   tool_enabled: false          # Offer schedule tools to authorized Gateway conversations

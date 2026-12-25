@@ -8,9 +8,9 @@ from dataclasses import dataclass
 from typing import Literal
 
 ASSIGNMENT_QUESTION_RULE = (
-    "- This run works on an assignment, and no person is waiting in this conversation. "
+    "- This run works on a task, and no person is waiting in this conversation. "
     "When you need information or a decision from a person, call `report_work` with the action `request_input` before you stop: "
-    "that puts your question in front of the synth's owner. "
+    "that puts your question in front of the person whose task this is. "
     "Never end your turn with a question in prose, and a `BLOCKED` result is complete only after that report."
 )
 
@@ -33,12 +33,12 @@ class RuntimeScope:
             folder = folders.get("workspace_path", "/mnt/spaces/home")
             library = folders.get("library_path", "/mnt/spaces/home/library")
             assignment = folders.get("uploads_path") == folder
-            place = "this assignment's folder" if assignment else "this conversation's folder"
+            place = "this task's folder" if assignment else "this conversation's folder"
             inputs = "Its files are your inputs" if assignment else "Inputs the people here attached are in `uploads/`"
             lines += [
                 f"- Your working directory is {place}, `{folder}`; files here persist. {inputs}, deliverables go in `outputs/`, and relative paths work.",
                 f"- The library, `{library}`, holds what everyone you are shared with may open. Put a file there only with `save_to_library`; never write into it otherwise.",
-                f"- Work only in `{folder}` and the library; the other folders under `/mnt/spaces/home` belong to other conversations and assignments. You can show a person only a file of your working directory or of the library.",
+                f"- Work only in `{folder}` and the library; the other folders under `/mnt/spaces/home` belong to other conversations and tasks. You can show a person only a file of your working directory or of the library.",
                 "- Compatibility names: in commands and file paths, `/mnt/user-data/workspace` becomes your working directory and `/mnt/user-data/uploads` and `/mnt/user-data/outputs` its inputs and deliverables. "
                 "Inside a file they are not translated: in a script, use real or relative paths.",
                 "- Shared: `/mnt/user-data/shared`, files anyone at the company published for everyone, read-only. You cannot put anything here; a person uses Share with everyone in the app.",

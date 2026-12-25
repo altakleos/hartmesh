@@ -1024,7 +1024,7 @@ async def test_derived_work_uses_adopted_defaults_and_retains_report_history(exe
     rows = await service.work.list(actor=ALICE, instance_id=admitted.instance.id)
     child = next(r for r in rows if r["id"] != row["id"])
     assert child["priority"] == "high" and child["review_required"] and child["attempt"] is None
-    assert current["next_action"] == "A follow-up assignment was created and has not been started: " + child["id"]
+    assert current["next_action"] == "A follow-up task was created and has not been started: " + child["id"]
     current = await scope.report(admitted, ReportWork(operation_id=operation(), expected_revision=current["revision"], action="outcome", statement="A retained candidate"))
     run.status = "error"
     await scope.finish(admitted, run, settled=True)

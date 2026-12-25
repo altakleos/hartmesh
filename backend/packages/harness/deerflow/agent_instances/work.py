@@ -84,9 +84,9 @@ class AgentWork:
         if parent.status == "active":
             return
         if parent.owner_id is None:
-            doing = f"{parent.name} is paused and has no owner, so its assignments cannot start or change until an administrator assigns an owner who resumes it."
+            doing = f"{parent.name} is paused and has no owner, so its tasks cannot start or change until an administrator assigns an owner who resumes it."
         else:
-            doing = f"{parent.name} is paused, so its assignments cannot start or change until {await self.agents.directory.person_name(parent.owner_id, session)} resumes it."
+            doing = f"{parent.name} is paused, so its tasks cannot start or change until {await self.agents.directory.person_name(parent.owner_id, session)} resumes it."
         raise WorkRefused(doing, reason="agent-not-active")
 
     @staticmethod
@@ -149,7 +149,7 @@ class AgentWork:
                 WorkSource.model_validate(source)
             blocker = WorkBlocker.model_validate(snapshot["blocker"]) if snapshot.get("blocker") is not None else None
             if blocker and blocker.assignment_revision != snapshot["assignment_revision"]:
-                raise ValueError("Blocker assignment changed")
+                raise ValueError("The blocker's task changed")
             outcome = WorkOutcome.model_validate(snapshot["outcome"]) if snapshot.get("outcome") is not None else None
             review = WorkReview.model_validate(snapshot["review"]) if snapshot.get("review") is not None else None
             if outcome:
@@ -493,7 +493,7 @@ class AgentWork:
 
     @staticmethod
     def _not_shared(parent):
-        return WorkRefused(f"Only files from {parent.name}'s library, from its assignments or from Company shared can be given to an assignment. Save the file to the library first.", reason="source-not-shared")
+        return WorkRefused(f"Only files from {parent.name}'s library, from its tasks or from Company shared can be given to a task. Save the file to the library first.", reason="source-not-shared")
 
     async def _blocks_decision(self, session, actor, parent, source):
         """Whether a decision waits for a source the person cannot read.
@@ -731,7 +731,7 @@ class AgentWork:
             row.next_action = "The last work on this was interrupted. Check what it changed before you press Resume."
         elif action in {"edit", "reconcile_mandate"}:
             if row.status not in {"open", "blocked"}:
-                raise AgentConflict("Changes requested or Reopen is required before assignment edits")
+                raise AgentConflict("Changes requested or Reopen is required before the task is edited")
             if action == "edit":
                 if policy.review_required and request.review_required is False:
                     raise AgentConflict("The adopted policy requires review")

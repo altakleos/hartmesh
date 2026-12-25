@@ -185,7 +185,7 @@ async def test_actual_start_delivers_full_current_review_as_reply_with_notificat
             assert row.class_ == "reply" and row.request_id == result["human_input_request_id"]
             assert "result_files" in row.payload["work_request_basis"]
             assert any("The complete current review result." in part.get("html", "") for part in row.parts)
-            assert any("This assignment is waiting for a review" in part.get("html", "") for part in row.parts)
+            assert any("This task is waiting for a review" in part.get("html", "") for part in row.parts)
             controls = list(await reader.scalars(select(TelegramCallbackRow).where(TelegramCallbackRow.payload["anchor_outbox_id"].as_string() == row.id)))
             assert controls and all(control.payload["presentation_pending"] for control in controls)
             assert await reader.get(TelegramActRow, button.id) is None

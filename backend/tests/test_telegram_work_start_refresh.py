@@ -60,7 +60,7 @@ async def test_actual_stale_start_shows_current_assignment_and_needs_a_new_sdk_p
                 if (await reader.get(TelegramOutboxRow, views[0].id)).state == "sent":
                     break
         sent = [call for call in e.channel.bot.request.calls if call.endpoint == "sendMessage"][-1]
-        assert sent.parameters["text"].startswith("This assignment changed.")
+        assert sent.parameters["text"].startswith("This task changed.")
         assert current["objective"] in sent.parameters["text"] and current["success_criteria"] in sent.parameters["text"]
         async with e.db.sessions() as reader:
             fresh = await reader.scalar(select(TelegramCallbackRow).where(TelegramCallbackRow.payload["anchor_outbox_id"].as_string() == views[0].id, TelegramCallbackRow.kind == "work_start"))

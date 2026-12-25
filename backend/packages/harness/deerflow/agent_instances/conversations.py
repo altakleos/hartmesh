@@ -351,7 +351,7 @@ class AgentConversations:
         validate_thread_id(thread_id)
         self.instances.files._operation_id(creation_id)
         if kind not in {"conversation", "telegram", "assignment"} or (kind == "assignment") != (work_id is not None):
-            raise ValueError("A conversation is started on the web, in Telegram or by work on an assignment")
+            raise ValueError("A conversation is started on the web, in Telegram or by work on a task")
         view = await self.instances.get(actor=actor, instance_id=instance_id)
         if view.status != "active":
             raise AgentDenied("Only active instances can start conversations")

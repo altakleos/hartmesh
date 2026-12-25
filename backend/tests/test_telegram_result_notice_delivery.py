@@ -177,7 +177,7 @@ async def test_protected_result_notice_requires_actual_show_and_cleanup_before_f
         assert row.state == "sent", e.dispatch_errors
         show = await reader.scalar(select(TelegramCallbackRow).where(TelegramCallbackRow.group_id == row.parts[-1]["callback_group_id"]))
     calls = [call for call in sdk.calls if call.endpoint == "sendMessage"]
-    assert len(calls) == 1 and calls[0].parameters["text"] == "An assignment is finished."
+    assert len(calls) == 1 and calls[0].parameters["text"] == "A task is finished."
     install_dispatch(e, WorkOutcomePlans(e.plans, admissions(e).acts))
     await press_work(e, show, message_id=981)
     async with e.db.sessions() as reader:

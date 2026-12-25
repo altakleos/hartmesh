@@ -53,7 +53,7 @@ async def test_real_suggestion_over_drafting_limit_gets_one_manual_assign_reply(
         assert await e.sender.tick() == 1
         await e.sender.drain()
         text = [call.parameters["text"] for call in e.channel.bot.request.calls if call.endpoint == "sendMessage"][-1]
-        assert "/assign" in text and str(owner.host.outbox.config.assign.max_chars) in text
+        assert "/task" in text and str(owner.host.outbox.config.assign.max_chars) in text
         assert not calls and not e.dispatch_errors
     finally:
         await owner.stop()

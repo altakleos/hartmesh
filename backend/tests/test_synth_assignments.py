@@ -138,7 +138,7 @@ async def test_nobody_types_renames_or_deletes_in_an_assignments_conversation(sy
     row = await delegate(synth.work, synth.instance)
     thread_id, _admitted = await reserve(synth, ALICE, row)
     threads = ThreadMetaRepository(synth.sf, instance_authority=synth.authority)
-    expected = {"detail": "This conversation belongs to an assignment. Use the assignment's actions on the Assignments tab instead.", "reason": "assignment-conversation", "work_id": row["id"]}
+    expected = {"detail": "This conversation belongs to a task. Use the task's actions on the Tasks tab instead.", "reason": "assignment-conversation", "work_id": row["id"]}
     path = f"/api/threads/{thread_id}"
     writes = [
         ("POST", path + "/runs", {"input": {"messages": []}}),
@@ -260,11 +260,11 @@ async def test_a_paused_synth_starts_nothing_and_says_who_resumes_it(synth):
         with pytest.raises(WorkRefused) as refused:
             await service.require_startable(actor=BOB, instance_id=synth.instance.id, work_id=row["id"], request=named)
         assert (refused.value.reason, refused.value.status) == ("agent-not-active", 409)
-        assert refused.value.detail == "Analyst is paused, so its assignments cannot start or change until alice resumes it."
+        assert refused.value.detail == "Analyst is paused, so its tasks cannot start or change until alice resumes it."
     await leave_ownerless(synth.sf, synth.instance.id)
     with pytest.raises(WorkRefused) as refused:
         await delegate_as(synth, BOB)
-    assert refused.value.detail == "Analyst is paused and has no owner, so its assignments cannot start or change until an administrator assigns an owner who resumes it."
+    assert refused.value.detail == "Analyst is paused and has no owner, so its tasks cannot start or change until an administrator assigns an owner who resumes it."
     # Nothing of a refused start is left behind.
     async with synth.sf() as session:
         assert await session.scalar(select(func.count()).select_from(AgentConversationRow)) == 0
@@ -384,7 +384,7 @@ async def test_a_source_is_given_from_the_library_the_assignments_or_company_sha
         with pytest.raises(WorkRefused) as raised:
             await delegate_as(synth, ALICE, sources=[WorkSource(space_id=space_id, path=path)])
         assert (path, raised.value.reason, raised.value.status) == (path, "source-not-shared", 409)
-        assert raised.value.detail == "Only files from Analyst's library, from its assignments or from Company shared can be given to an assignment. Save the file to the library first."
+        assert raised.value.detail == "Only files from Analyst's library, from its tasks or from Company shared can be given to a task. Save the file to the library first."
     given = [WorkSource(space_id=home, path="library/guides/report.md"), WorkSource(space_id=home, path=f"assignments/{earlier['id']}/outputs/report.md")]
     record = await delegate_as(synth, BOB, sources=given)
     assert [source["path"] for source in record["sources"]] == [source.path for source in given]

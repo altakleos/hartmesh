@@ -359,7 +359,7 @@ async def test_a_change_in_the_last_moment_is_seen_before_it_is_sent(work_delive
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(("outcome", "status", "shown"), [("question", "skipped", "There is news about an assignment."), ("could_not_start", "failed", "An assignment did not start.")])
+@pytest.mark.parametrize(("outcome", "status", "shown"), [("question", "skipped", "There is news about a task."), ("could_not_start", "failed", "A task did not start.")])
 async def test_a_synth_whose_messages_say_nothing_says_nothing_here_either(work_delivery, monkeypatch, outcome, status, shown):
     e = work_delivery
     async with e.db.sessions.begin() as writer:

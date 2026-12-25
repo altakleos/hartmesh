@@ -127,7 +127,7 @@ class DelegateWork(AssignmentFields):
     @model_validator(mode="after")
     def bounded_sources(self):
         if self.conversation_files is not None and len(self.sources or []) + len(self.conversation_files.paths) > 16:
-            raise ValueError("An assignment names at most 16 files")
+            raise ValueError("A task names at most 16 files")
         return self
 
 
@@ -166,7 +166,7 @@ class WorkCommand(AssignmentFields):
         if self.action == "edit":
             allowed |= assignment
             if not supplied & assignment:
-                raise ValueError("An assignment change is required")
+                raise ValueError("A change to the task is required")
             for key in ("objective", "success_criteria", "priority", "review_required", "sources"):
                 if key in supplied and getattr(self, key) is None:
                     raise ValueError(f"{key} cannot be null")

@@ -102,7 +102,7 @@ async def test_attempt_notice_delivers_from_actual_terminal_work_event(work_deli
     current = await e.human.work.get(actor=e.actor, instance_id=e.instance.id, work_id=item.work_id)
     assert current["success_criteria"] in calls[0].parameters["text"]
     if kind == "attempt.failed":
-        assert buttons[1]["text"] == "Open assignment"
+        assert buttons[1]["text"] == "Open task"
     if kind == "attempt.no_result":
         assert buttons[-1]["text"] == "Open conversation" and e.ended_run.thread_id in buttons[-1]["url"]
     async with e.db.sessions() as reader:
@@ -161,7 +161,7 @@ async def test_step_limit_notice_says_so_to_the_owner_and_to_a_colleague(work_de
     await e.sender.drain()
     assert not e.dispatch_errors, e.dispatch_errors
     call = [call for call in e.channel.bot.request.calls if call.endpoint == "sendMessage"][0]
-    edit = ", or edit the assignment to ask for less" if manager else ""
+    edit = ", or edit the task to ask for less" if manager else ""
     assert call.parameters["text"].startswith("Failed: ")
     assert (f"Fixture employee stopped before it finished: it used up the steps one piece of work may take. What it did so far is in its files. Press Resume to go on{edit}.") in call.parameters["text"].replace("&#x27;", "'")
     assert "error" not in call.parameters["text"]
@@ -316,7 +316,7 @@ async def test_protected_interruption_show_uses_acknowledged_teaser(work_deliver
     await e.sender.drain()
     assert not e.dispatch_errors, e.dispatch_errors
     calls = [call for call in e.channel.bot.request.calls if call.endpoint in {"sendMessage", "editMessageText"}]
-    assert len(calls) == 2 and calls[0].parameters["text"] == "An assignment was interrupted."
+    assert len(calls) == 2 and calls[0].parameters["text"] == "A task was interrupted."
     assert calls[0].parameters["protect_content"] is True and calls[-1].parameters["message_id"] == 2831
     assert "The service restarted while" in calls[-1].parameters["text"]
 

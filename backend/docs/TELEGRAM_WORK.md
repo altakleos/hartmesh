@@ -128,7 +128,7 @@ navigation snapshot when the current card changes.
 The runtime installs these initial-delivery components with the other source owners.
 
 New reviewer result cards also show their canonical suggestion and offer Make this
-an assignment. `work_suggestion_projection.py` qualifies the actual latest
+a task. `work_suggestion_projection.py` qualifies the actual latest
 nonhuman report and its recorded attempt during materialization, recovery and
 final SDK admission. The persisted `suggestion_controls:1` generation survives
 Show and refresh; older unflagged cards keep their exact text and keyboard.
@@ -138,7 +138,7 @@ carrier families retain their real ACK, consumed Show and cleanup. Fresh carrier
 facts and the original suggestion receipt share one final joined read after
 the last awaited guard, including during Root conversion.
 
-Giving an assignment is for everyone with access, so a Make this an assignment
+Giving an assignment is for everyone with access, so a Make this a task
 press never asks who owns the synth: `fresh_result_projection` reads the carrier
 with `any_owner`, while its content checks (pending review, revisions, canonical
 suggestion) stay. `CallbackHandler`'s `refusal` hook answers each such press from
@@ -160,7 +160,7 @@ exact recorded attempt provenance, including when the stored suggestion is from
 an earlier attempt. Redaction never substitutes the raw source identity.
 
 `result_notices.py` renders the full statement and optional suggestion, with
-files before the card. New notices offer Make this an assignment after the full
+files before the card. New notices offer Make this a task after the full
 SDK acknowledgement; saved notices without `suggestion_controls:1` retain their
 original keyboard. Rendering performs no extraction. `result_suggestion_drafts.py`
 owns one private drafting attempt per actual callback and canonical suggestion;
@@ -168,7 +168,7 @@ owns one private drafting attempt per actual callback and canonical suggestion;
 and server-owned draft marker through extraction, prompts, editing and Save.
 The marker is recorded only with the first request insert; later writes never
 repair its loss. Protected results retain their consumed Show and exact keyboard
-cleanup. Suggestions above the configured drafting limit get a fixed /assign
+cleanup. Suggestions above the configured drafting limit get a fixed /task
 instruction; the canonical words are never truncated or sent for extraction.
 An explicit later press reconciles its own interrupted extraction into manual
 criteria; it never repeats an unknown provider call or accepts its late result.
@@ -1061,7 +1061,7 @@ and saved response at materialization and final SDK admission. It validates the
 canonical response command, operation, actor, purpose and request/assignment
 revision, including supplied disposition and every saved source. Management
 comments and unsupplied responses cannot become answer news. The original
-requester gets one silent notice; the responder is excluded. Open assignment
+requester gets one silent notice; the responder is excluded. Open task
 is a web link only when no attempt is unresolved, rechecked in the final snapshot.
 
 
@@ -1084,7 +1084,7 @@ attempt and activation, including its original requester and agent principal.
 It does not infer a parent report from timestamps. The child must remain open
 and never have started; the complete current objective and success criteria are
 rechecked at final delivery and refreshed when changed. The full proposal offers
-Open assignment on the web and Not now. Protected proposals first offer Show.
+Open task on the web and Not now. Protected proposals first offer Show.
 Not now consumes only the exact fully acknowledged proposal group and queues
 durable keyboard cleanup in the same guarded transaction. It does not modify,
 withdraw or start Work, and it can clear an old proposal after Work changes.
@@ -1697,7 +1697,7 @@ its immediate host call; its pending Act remains eligible for the existing
 worker. Saved replay observes the original body. An unresolved owner's Start
 suppresses fresh Start controls across current bots. The admitting writer alone
 can exclude its own new Act while proving the original detail. `WorkChatRuntime`
-installs these owners for `/work`, `/status`, `/assign` and their callbacks;
+installs these owners for `/work`, `/status`, `/task` and their callbacks;
 the existing Acts worker performs the admitted commands.
 
 
@@ -2045,8 +2045,11 @@ adopt routed private answers, groups, publication reservations or native operati
 
 `NotificationRuntime._install_work` builds `WorkChatRuntime` from the same Work,
 Act, callback, inbox and outbox owners as notification delivery. Instance chats
-dispatch `/work` and `/status` to one saved list route; `/assign` accepts trailing
+dispatch `/work` and `/status` to one saved list route; `/task` accepts trailing
 words and an owner's quoted text, or opens a fully acknowledged typing prompt.
+`/assign`, its older word, does the same and is shown nowhere. Both are stored as
+the command `assign`. What a person reads always says task; keys, columns and
+stored values keep `assignment` (`tests/test_people_read_task.py`).
 Forwarded or other people's text cannot acquire private assignment provenance.
 The existing extension contract cannot implement these channel admission and
 authentication boundaries; the adapter owns them alongside its other handlers.
