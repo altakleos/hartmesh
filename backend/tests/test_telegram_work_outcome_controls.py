@@ -101,7 +101,8 @@ async def test_the_answer_to_a_colleagues_task_offers_no_resume_and_says_who_can
         assert not [part for part in row.parts if part.get("callback_group_id")]
         text = "\n".join(part["visible_text"] for part in row.parts)
     assert "has not picked this up yet" in text
-    assert ("Only casey@example.com can resume it." in text) == access and ("resume" in text) == access
+    said = ["Only casey@example.com can resume it.", "Nobody can resume it at the moment."]
+    assert [sentence in text for sentence in said] == [access, not access]
 
 
 @pytest.mark.asyncio
