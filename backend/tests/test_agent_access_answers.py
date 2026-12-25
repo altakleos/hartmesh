@@ -24,6 +24,7 @@ from test_telegram_policy import policy_api as policy_api
 from test_telegram_router import api as api
 
 from app.gateway.auth.config import AuthConfig
+from deerflow.agent_instances import timed_tasks
 from deerflow.agent_instances.contract import DefinitionSnapshot, Refusal
 from deerflow.agent_instances.work import AgentWork
 from deerflow.agent_instances.work_contract import DelegateWork
@@ -111,6 +112,9 @@ ROUTES = {
     "change-fact": ("PATCH", AGENT + "/memory/facts/missing", {"json": {"content": "Fact"}}),
     "delete-fact": ("DELETE", AGENT + "/memory/facts/missing", {}),
     "delegate": ("POST", AGENT + "/work", {"json": {"operation_id": CREATION, "objective": "Review", "success_criteria": "Reviewed"}}),
+    "tasks": ("GET", AGENT + "/tasks", {}),
+    "make-and-start": ("POST", AGENT + "/work/start", {"json": {"operation_id": "9" * 32, "objective": "Review", "success_criteria": "Reviewed"}}),
+    "open-to-everyone": ("PUT", AGENT + f"/work/{WORK}/open-to-everyone", {"json": {"open": False}}),
     "command": ("POST", AGENT + f"/work/{WORK}/commands", {"json": {"operation_id": OPERATION, "expected_revision": STALE, "expected_assignment_revision": STALE, "action": "cancel"}}),
     "input": (
         "POST",
@@ -163,6 +167,8 @@ ROUTES = {
     "thread-delete": ("DELETE", "/api/threads/{thread_id}", {}),
     "leave-conversation": ("POST", AGENT + "/conversations/{thread_id}/participants/leave", {"json": {}}),
 }
+# These exist only once synths have tasks at set times, which is so while one of them is asked.
+WITH_SET_TIMES = {"tasks", "make-and-start", "open-to-everyone"}
 
 # These are there only behind the gate; every other route is asked as released.
 ONCE_OPEN = {"needed-services", "choose-for-my-connection", "choose-for-connection", "keep-first-conversation", "note-given-file", "forget-given-file", "hide-card"}
@@ -170,6 +176,7 @@ ONCE_OPEN = {"needed-services", "choose-for-my-connection", "choose-for-connecti
 ANSWERS = {
     "gone": (404, {"detail": "This synth is not available.", "reason": "unavailable"}),
     "not-owner": (403, {"detail": "Only alice, who owns Analyst, can do this.", "reason": "not-owner", "owner_id": "alice"}),
+    "not-giver": (403, {"detail": "Only whoever gave the task decides who sees it.", "reason": "not-giver"}),
     "ownerless": (409, {"detail": "Analyst has no owner right now, so this cannot be changed. An administrator can assign an owner.", "reason": "ownerless"}),
     "pending": (409, {"detail": "Something else is being done to Analyst right now. Try again when it has finished.", "reason": "lifecycle-pending", "operation_id": PENDING}),
     "no-person": (409, {"detail": "carol cannot be chosen, because their account is turned off or no longer exists.", "reason": "person-unavailable", "user_id": "carol"}),
@@ -209,12 +216,13 @@ ANSWERS = {
 
 def _application(agents, authority, threads, monkeypatch):
     from app.gateway.refusals import refusal_handler
-    from app.gateway.routers import agent_home, agent_work, file_browser, human_input, synth_files, uploads
+    from app.gateway.routers import agent_home, agent_work, file_browser, human_input, synth_files, synth_tasks, uploads
 
     app = app_for(agents, authority, threads, monkeypatch, actor=BOB, permissions=PERMISSIONS)
     app.add_exception_handler(Refusal, refusal_handler)
     for module in (agent_home, agent_work, human_input, file_browser, synth_files, uploads):
         app.include_router(module.router)
+    app.include_router(synth_tasks.lists)
     return app
 
 
@@ -317,14 +325,21 @@ def _recorded(response):
     return response.status_code, response.json()
 
 
+async def _asked(client, surface, name, identifier, thread):
+    method, path, options = ROUTES[name]
+    surface.gate(name in ONCE_OPEN)
+    with pytest.MonkeyPatch.context() as patch:
+        if name in WITH_SET_TIMES:
+            patch.setattr(timed_tasks, "SYNTH_TASKS_READY", True)
+        return await client.request(method, path.replace("{instance_id}", identifier).replace("{thread_id}", thread).replace(WORK, surface.work), **_options(options, identifier))
+
+
 async def answers(surface, target):
     identifier, thread = await _target(surface, target)
     found = {}
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=surface.app, raise_app_exceptions=False), base_url="http://test", cookies={"access_token": "fixture"}) as client:
-        for name, (method, path, options) in ROUTES.items():
-            surface.gate(name in ONCE_OPEN)
-            url = path.replace("{instance_id}", identifier).replace("{thread_id}", thread).replace(WORK, surface.work)
-            found[name] = _recorded(await client.request(method, url, **_options(options, identifier)))
+        for name in ROUTES:
+            found[name] = _recorded(await _asked(client, surface, name, identifier, thread))
     return found
 
 
@@ -355,9 +370,7 @@ async def _whole(surface, target, names=tuple(ROUTES)):
     found = {}
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=surface.app, raise_app_exceptions=False), base_url="http://test", cookies={"access_token": "fixture"}) as client:
         for name in names:
-            method, path, options = ROUTES[name]
-            surface.gate(name in ONCE_OPEN)
-            answer = await client.request(method, path.replace("{instance_id}", identifier).replace("{thread_id}", thread).replace(WORK, surface.work), **_options(options, identifier))
+            answer = await _asked(client, surface, name, identifier, thread)
             found[name] = answer.status_code, answer.content, sorted(answer.headers.items())
     return found
 

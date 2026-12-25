@@ -3111,7 +3111,7 @@ async def _start_run(
         owner_user_id = publication_owner
         require_existing_thread = True
     origin = resolve_request_origin(request, body.metadata)
-    instance_execution = await execution_for_run(request, thread_id, require_ready=work_attempt is None)
+    instance_execution = await execution_for_run(request, thread_id, require_ready=work_attempt is None, work=work_attempt)
     agent_job = None
     if getattr(request.state, "durable_batch_followup", False) is True:
         from app.subagent_batches.agent_jobs import require_job_execution

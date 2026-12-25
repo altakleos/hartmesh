@@ -89,6 +89,7 @@ class NotificationRuntime:
         from app.telegram_bots.summary_scheduler import SummaryScheduler
         from app.telegram_bots.summary_sources import SummaryReader
         from app.telegram_bots.summary_views import SummaryViews, SummaryViewSources
+        from app.telegram_bots.task_changes import TaskChanges
         from app.telegram_bots.work_callbacks import WorkCallbacks
         from app.telegram_bots.work_digest_delivery import DigestPlans, DigestSources
         from app.telegram_bots.work_digest_items import DigestItems
@@ -130,6 +131,7 @@ class NotificationRuntime:
         self.summaries = SummaryScheduler(self.summary_plans)
         host.acts.work, host.acts.authority, host.acts.links = work, host.authority, host.links
         self.outcomes = WorkOutcomePlans(self.requests, host.acts, product=host.product_name)
+        self.changes = host.task_changes = TaskChanges(host)
         host.work_callbacks = WorkCallbacks(host, self.outcomes)
         host.work_text_inputs = WorkTextInputs(host, host.work_callbacks)
         from app.telegram_bots.work_chat_runtime import WorkChatRuntime
@@ -364,6 +366,12 @@ class NotificationRuntime:
     async def tick_acts(self):
         if self.available() and self.worker is not None:
             await self.worker.tick()
+            task = asyncio.create_task(self.changes.tick())
+            self._operations.add(task)
+            try:
+                await await_drained(task)
+            finally:
+                self._operations.discard(task)
 
     async def tick_events(self):
         # Event metadata still advances under ordinary send refusals, as before.

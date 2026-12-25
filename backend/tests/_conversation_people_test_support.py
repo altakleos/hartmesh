@@ -37,6 +37,7 @@ class People:
                     id=operation(),
                     instance_id=self.agent.id,
                     creator_id=person.subject_id,
+                    open_to_everyone=True,
                     objective="Review",
                     success_criteria="Reviewed",
                     priority="normal",

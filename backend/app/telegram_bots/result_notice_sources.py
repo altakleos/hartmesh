@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 from types import SimpleNamespace
 
-from sqlalchemy import and_, select
+from sqlalchemy import and_, null, select
 from sqlalchemy.orm import aliased
 
 from app.telegram_bots.attention import AttentionReader
@@ -11,14 +11,18 @@ from app.telegram_bots.attention_authority import _SCOPE, prepare_attention
 from app.telegram_bots.authority import AccessOff, CeilingRefused
 from app.telegram_bots.producer import ProductSourceRetired, _item
 from app.telegram_bots.questions import waits_for
+from app.telegram_bots.scheduled_notices import task_title
 from app.telegram_bots.work_event_source import event_signature
 from app.telegram_bots.work_result_identity import digest, qualify_identity, result_identity
 from app.telegram_bots.work_result_navigation import NavigationOrigin, qualify_navigation, require_navigation
 from app.telegram_bots.work_source_spaces import ReferencedSpaces
+from deerflow.agent_instances import timed_tasks
 from deerflow.agent_instances.contract import AgentConflict, AgentDenied
 from deerflow.persistence.agent_instances.human_input import HumanInputRequestRow
 from deerflow.persistence.agent_instances.model import AgentInstanceRow
 from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkEventRow, AgentWorkRow
+from deerflow.persistence.scheduled_task_details.model import ScheduledTaskPieceRow
+from deerflow.persistence.scheduled_tasks.model import ScheduledTaskRow
 from deerflow.persistence.telegram_bots.model import TelegramBotLinkRow, TelegramOutboxRow
 from deerflow.persistence.user.model import UserRow
 from deerflow.spaces.contract import PrincipalRef
@@ -80,8 +84,12 @@ class ResultNoticeProjection:
         work, event, attempt, request, delivery = AgentWorkRow, AgentWorkEventRow, AgentWorkAttemptRow, HumanInputRequestRow, TelegramOutboxRow
         person, suggestion, candidate, suggestion_attempt = aliased(UserRow), aliased(AgentWorkEventRow), aliased(AgentWorkEventRow), aliased(AgentWorkAttemptRow)
         latest = select(candidate.id).where(candidate.work_id == work.id, candidate.action == "suggest", candidate.actor_kind == "nonhuman").order_by(candidate.revision.desc()).limit(1).correlate(work).scalar_subquery()
+        named = null()
+        if timed_tasks.SYNTH_TASKS_READY:
+            piece = ScheduledTaskPieceRow
+            named = select(ScheduledTaskRow.title).join(piece, piece.task_id == ScheduledTaskRow.id).where(piece.work_id == work.id).correlate(work).scalar_subquery()
         return (
-            query.add_columns(work, event, attempt, request, person.email, suggestion, delivery, self.spaces.expression(), suggestion_attempt)
+            query.add_columns(work, event, attempt, request, person.email, suggestion, delivery, self.spaces.expression(), suggestion_attempt, named)
             .join(work, and_(work.id == self.item.work_id, work.instance_id == TelegramBotLinkRow.agent_ref))
             .join(event, event.id == self.item.event_id)
             .join(attempt, and_(attempt.id == self.item.payload["work_event_intent"].get("attempt_id"), attempt.work_id == work.id))
@@ -95,7 +103,10 @@ class ResultNoticeProjection:
     def check(self, rows):
         bot, instance, _grant, policy = rows[0][:4]
         work, event, attempt, request, person, suggestion, delivery, spaces = rows[0][self.column : self.column + 8]
-        suggestion_attempt = rows[0][self.column + 8]
+        suggestion_attempt, named = rows[0][self.column + 8 : self.column + 10]
+        if self.source is None and named is not None:
+            # A time of a task made it, so the message calls it as the task is called.
+            self.work = {**self.work, "task": task_title(named)}
         intent = self.item.payload.get("work_event_intent", {})
         key = intent.get("key")
         from app.telegram_bots.work_navigation_sources import delivery_scope
@@ -126,6 +137,7 @@ class ResultNoticeProjection:
             or digest({name: value for name, value in self.work["outcome"].items() if name != "sources"}) != digest({name: value for name, value in work.outcome.items() if name != "sources"})
             or any(self.work.get(name) != getattr(work, name) for name in _WORK_FIELDS)
             or self.protected != (policy == "protected")
+            or self.work.get("task") != (task_title(named) if named is not None else None)
         ):
             raise ProductSourceRetired()
         if key == "result.done":

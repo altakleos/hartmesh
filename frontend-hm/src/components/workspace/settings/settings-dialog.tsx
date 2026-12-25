@@ -18,7 +18,13 @@ import {
   PlugIcon,
 } from "lucide-react";
 import dynamic from "next/dynamic";
-import { useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -163,6 +169,12 @@ const AIModelsPage = dynamic(
   { loading: SettingsPageLoading },
 );
 
+/**
+ * The accounts that were shown the list on this page. The server says the same
+ * to somebody who lost the role as one without a People page says to everybody.
+ */
+const listedPeopleTo = new Set<string>();
+
 const SCREEN = "(width >= 768px)";
 const historyScope = {
   open: pushSettingsLayer,
@@ -193,7 +205,7 @@ export function SettingsDialog({
   );
   const { t, locale } = useI18n();
   const { app } = useSettingsDialog();
-  const { user } = useAuth();
+  const { user, refreshUser } = useAuth();
   const administrator = user?.system_role === "admin";
   const { localSkillManagement } = useCustomerAdministration();
   const {
@@ -205,6 +217,10 @@ export function SettingsDialog({
   const { data: peopleListed } = useFeatures(selectPeoplePage);
   const firstPage = useGate("first_page");
   const listsPeople = peopleListed === true && administrator;
+  const olderPeople = peopleListed === false && administrator;
+  // The list was there and is gone: the role ended, and this browser does not
+  // know it yet.
+  const peopleTaken = olderPeople && listedPeopleTo.has(user?.id ?? "");
   const channels = useSettingsChannels(
     defaultSection === "channels",
     defaultSection === "channels" ? app : undefined,
@@ -275,10 +291,7 @@ export function SettingsDialog({
     {
       id: "people",
       // Seats are the administrators' business, also in what others read at this address.
-      label:
-        administrator && peopleListed === false
-          ? labels.people
-          : labels.peopleList,
+      label: olderPeople && !peopleTaken ? labels.people : labels.peopleList,
       icon: UsersRoundIcon,
     },
     { id: "aiModels", label: t.aiModels.section, icon: CpuIcon },
@@ -293,8 +306,9 @@ export function SettingsDialog({
     customAgents: agents.known && agents.enabled,
   });
   const more = additional.filter(({ id }) => offered.more.includes(id));
-  const administration = additional.filter(({ id }) =>
-    offered.administration.includes(id),
+  const administration = additional.filter(
+    ({ id }) =>
+      offered.administration.includes(id) && !(id === "people" && peopleTaken),
   );
   // Until the server offers it, Settings is as it was.
   const own = primary.filter(({ id }) => id !== "who" || firstPage);
@@ -410,6 +424,23 @@ export function SettingsDialog({
       if (contentRef.current) contentRef.current.scrollTop = 0;
     }
   }, [sub, aiLayer, desktop]);
+  useEffect(() => {
+    if (listsPeople && user) listedPeopleTo.add(user.id);
+  }, [listsPeople, user]);
+  // Whether the role is still theirs, only the server knows.
+  const asksWho = active === "people" && olderPeople;
+  useEffect(() => {
+    if (asksWho) void refreshUser();
+  }, [asksWho, refreshUser]);
+  // The row and the list go together, and would take the focus along.
+  useLayoutEffect(() => {
+    if (
+      peopleTaken &&
+      active === "people" &&
+      !document.activeElement?.closest("nav")
+    )
+      (desktop ? innerRef : titleRef).current?.focus({ preventScroll: true });
+  }, [peopleTaken, active, desktop]);
   // Back can leave a list before the page that would return the focus to its
   // row is loaded. Settings keeps the list for it, with the focus on the title.
   const leftList = useRef<ConnectionsPage>(undefined);
@@ -675,7 +706,7 @@ export function SettingsDialog({
                   <SettingsPageUnread focusTitle={focusTitle} />
                 ) : notOffered ? (
                   <p role="status" className="text-sm">
-                    {administrator
+                    {administrator && !(active === "people" && peopleTaken)
                       ? copy.notSwitchedOn(providerName)
                       : copy.notAvailable}
                   </p>

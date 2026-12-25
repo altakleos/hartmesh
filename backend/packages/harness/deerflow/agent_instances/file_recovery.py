@@ -2,7 +2,8 @@
 
 One pending change refuses every run of the synth. A person who may read every
 place a change names accepts the files as they are, and the owner may do so for
-any change, without being shown a conversation he is not in. Anything pending
+any change, without being shown a conversation he is not in or a task that is
+not open to him. Anything pending
 that is not a file change is the operator's to settle.
 """
 
@@ -10,7 +11,7 @@ from datetime import UTC
 
 from sqlalchemy import select
 
-from deerflow.agent_instances import agent_access
+from deerflow.agent_instances import agent_access, task_access
 from deerflow.agent_instances.areas import ASSIGNMENT, BEFORE_UPGRADE, LIBRARY, Place, place
 from deerflow.agent_instances.contract import AgentDenied
 from deerflow.agent_instances.upgrade_move import is_file_change, unfinished
@@ -20,7 +21,7 @@ from deerflow.persistence.spaces.model import SpaceRow
 from deerflow.spaces.contract import HostActor, Permission, SpaceConflict
 from deerflow.spaces.recovery import SpaceRecovery
 
-OTHER_CONVERSATION = "other-conversation"
+OTHER_CONVERSATION, OTHER_TASK = "other-conversation", "other-task"
 
 
 def named(request, home_id):
@@ -39,8 +40,10 @@ async def _readable(authority, session, instance, person, held, path):
     where = place(path)
     if where is None:
         return False
-    if where.kind in (LIBRARY, ASSIGNMENT):
+    if where.kind == LIBRARY:
         return True
+    if where.kind == ASSIGNMENT:
+        return await task_access.may_read(session, where.key, person.subject_id)
     if where.kind == BEFORE_UPGRADE:
         return agent_access.manages(held)
     binding = await session.get(AgentConversationRow, where.key)
@@ -71,7 +74,7 @@ async def _view(authority, session, instance, person, held, operation, moving):
         "generation": operation.generation,
         "action": operation.request["action"],
         "path": paths[0] if shown else None,
-        "place": where.kind if earlier or shown else OTHER_CONVERSATION,
+        "place": where.kind if earlier or shown else OTHER_TASK if where is not None and where.kind == ASSIGNMENT else OTHER_CONVERSATION,
         "created_at": created.isoformat(),
     }
 

@@ -87,6 +87,8 @@ export interface FeaturesResponse {
   first_page?: boolean;
   channel_pictures?: Record<string, string>;
   scheduled_tasks?: { max_active_tasks_per_user?: number };
+  /** Synths do tasks at set times. Left out as long as they are closed. */
+  synth_tasks?: unknown;
   voice_input?: VoiceInputFeature;
   connection_sign_in?: {
     enabled: boolean;
@@ -252,6 +254,10 @@ export function selectAgentsApiEnabled(features: FeaturesResponse): boolean {
 
 export function selectRunInputsEnabled(features: FeaturesResponse): boolean {
   return features.run_inputs === true;
+}
+
+export function selectSynthTasks(features: FeaturesResponse): boolean {
+  return features.synth_tasks === true;
 }
 
 export async function fetchBrowserControlEnabled(): Promise<boolean> {

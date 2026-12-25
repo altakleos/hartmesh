@@ -23,7 +23,6 @@ from deerflow.agent_instances.work import AgentWork
 from deerflow.agent_instances.work_contract import DelegateWork
 from deerflow.agent_instances.work_execution import WorkExecution
 from deerflow.agent_instances.work_execution_contract import ActivateWork
-from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
 from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkEventRow, AgentWorkRow
 from deerflow.persistence.telegram_bots.model import TelegramActRow, TelegramCallbackRow
 from deerflow.persistence.user.model import UserRow
@@ -42,7 +41,7 @@ async def test_stop_reports_foreign_requester_after_manage_loss(capture_environm
         account = await SQLiteUserRepository(e.e.sf).create_user(User(email="other-requester@example.com", password_hash="unusable-fixture", system_role="user"))
         other = PrincipalRef("human", str(account.id))
         async with e.e.sf.begin() as writer:
-            writer.add(AgentInstanceGrantRow(instance_id=e.instance.id, user_id=other.subject_id))
+            await e.hold(writer, e.instance.id, other.subject_id, "shared")
         conversations = e.app.state.agent_conversations
         requester = PrincipalRef("human", e.link.owner_user_id) if change == "own-capability" else other
         conversation = await conversations.create(actor=requester, instance_id=e.instance.id, creation_id=uuid4().hex)

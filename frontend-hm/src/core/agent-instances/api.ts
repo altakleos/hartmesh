@@ -284,6 +284,12 @@ export interface WorkRecord extends Omit<WorkAssignment, "sources"> {
   last_action?: "edit" | "reopen" | "changes_requested" | "decide";
   withdrawn_at?: string;
   human_input_request_id?: string | null;
+  /** What made it at a set time; `time` names which one, once another came after it. */
+  task?: { id: string; time: string | null };
+  /** False while it is its giver's alone; null where the synth is private. */
+  open_to_everyone?: boolean | null;
+  /** Why it is in the reader's hands; null where it is not. */
+  mine?: "giver" | "account-off" | "account-deleted" | null;
   id: string;
   instance_id: string;
   creator_id: string;

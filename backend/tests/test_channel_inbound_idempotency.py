@@ -357,13 +357,94 @@ async def test_reused_stream_with_a_replay_gap_replies_from_thread_state():
     assert [out.text for out in sent if out.is_final] == ["the admitted run's answer"]
 
 
+@pytest.mark.parametrize("written", ["", "I look first."])
+async def test_a_stream_that_lost_every_event_of_a_live_run_says_where_the_answer_will_be(written):
+    msg = _feishu()
+    manager = _manager()
+    manager._client = client = _client()
+
+    async def stream(thread_id, assistant_id, *, on_run_created=None, **kwargs):
+        on_run_created({"thread_id": thread_id, "run_id": "run-1"})
+        yield SimpleNamespace(event="gap", data={"code": "stream_replay_gap", "recovery": "reload_durable_state"})
+
+    client.runs.stream = stream
+    client.runs.get = AsyncMock(return_value={"status": "running"})
+    human = {"type": "human", "id": str(ChannelManager._human_message_id(msg)), "content": "hi"}
+    client.threads.get_state = AsyncMock(return_value={"values": {"messages": [human, *([{"type": "ai", "content": written}] if written else [])]}})
+    sent = _outbounds(manager)
+
+    await manager._handle_message(msg)
+
+    assert [out.text for out in sent if out.is_final] == [f"{written}\n\n{ALREADY_ADMITTED_MESSAGE}".strip()]
+
+
+@pytest.mark.parametrize(
+    ("first_read", "note"),
+    [("works", ALREADY_ADMITTED_MESSAGE), ("fails", "The answer broke off here and may be incomplete.")],
+)
+async def test_a_run_that_ends_while_its_chat_app_looks_it_up_never_passes_off_an_earlier_text_as_the_answer(first_read, note):
+    """Each look sees what is stored by then, and the run ends right after the first one."""
+    msg = _feishu()
+    manager = _manager()
+    manager._client = client = _client()
+    looks = []
+
+    async def stream(thread_id, assistant_id, *, on_run_created=None, **kwargs):
+        on_run_created({"thread_id": thread_id, "run_id": "run-1"})
+        yield SimpleNamespace(event="gap", data={"code": "stream_replay_gap", "recovery": "reload_durable_state"})
+
+    async def get_run(*_args, **_options):
+        looks.append("run")
+        if first_read == "fails" and looks.count("run") == 1:
+            raise OSError("away")
+        return {"status": "running" if len(looks) == 1 else "success"}
+
+    async def get_state(*_args, **_options):
+        looks.append("conversation")
+        # Where the first look fails, the run ends only after the conversation was read.
+        ended = len(looks) > (1 if first_read == "works" else 2)
+        texts = ["I look first.", *(["The whole answer."] if ended else [])]
+        human = {"type": "human", "id": str(ChannelManager._human_message_id(msg)), "content": "hi"}
+        return {"values": {"messages": [human, *({"type": "ai", "content": text} for text in texts)]}}
+
+    client.runs.stream = stream
+    client.runs.get = get_run
+    client.threads.get_state = get_state
+    sent = _outbounds(manager)
+
+    await manager._handle_message(msg)
+
+    text = "The whole answer." if first_read == "works" else "I look first."
+    assert [out.text for out in sent if out.is_final] == [f"{text}\n\n{note}"]
+
+
+@pytest.mark.parametrize("status", ["error", "interrupted"])
+async def test_a_text_of_a_run_that_did_not_end_well_is_not_its_answer_where_every_event_was_lost(status):
+    msg = _feishu()
+    manager = _manager()
+    manager._client = client = _client()
+
+    async def stream(thread_id, assistant_id, *, on_run_created=None, **kwargs):
+        on_run_created({"thread_id": thread_id, "run_id": "run-1"})
+        yield SimpleNamespace(event="gap", data={"code": "stream_replay_gap", "recovery": "reload_durable_state"})
+
+    client.runs.stream = stream
+    client.runs.get = AsyncMock(return_value={"status": status})
+    client.threads.get_state = AsyncMock(return_value=_state_with_turns(msg))
+    sent = _outbounds(manager)
+
+    await manager._handle_message(msg)
+
+    assert [out.text for out in sent if out.is_final] == ["the admitted run's answer\n\nThe answer broke off here and may be incomplete."]
+
+
 @pytest.mark.parametrize("saved", [None, "step"])
 @pytest.mark.parametrize(
     ("run", "state", "expected"),
     [
         ({"status": "success"}, True, "the admitted run's answer"),
         ({"status": "success"}, False, "The first part\n\nThe answer broke off here and may be incomplete."),
-        ({"status": "running"}, True, "The first part\n\nThe answer broke off here and may be incomplete."),
+        ({"status": "running"}, True, "The first part\n\nThis message is already being processed. Its answer will appear in this conversation in HartMesh."),
         ({"status": "error"}, True, "The first part\n\nThe answer broke off here and may be incomplete."),
         (None, True, "The first part\n\nThe answer broke off here and may be incomplete."),
     ],

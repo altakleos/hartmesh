@@ -808,7 +808,10 @@ def test_no_inline_end_condition_completion():
     """Only finalize_occurrence and finish_task_at_end_condition finish a task.
 
     The once-task repair in ``_associate_task_with_run`` mirrors a once run's
-    own outcome (not an end condition) and is the single allowed assignment.
+    own outcome (not an end condition). ``_nothing_starts`` gives a synth's once
+    task back the status it had before a new date came while its earlier work
+    still waits for an answer: no limit was reached and nothing ended, so
+    nobody may be told that the task is finished. No other assignment is allowed.
     """
     import ast
     from pathlib import Path
@@ -840,4 +843,4 @@ def test_no_inline_end_condition_completion():
         finder = Finder()
         finder.visit(ast.parse(Path(module.__file__).read_text(encoding="utf-8")))
         found += [(module.__name__.rsplit(".", 2)[-2], name) for name in finder.found]
-    assert found == [("scheduled_task_runs", "_associate_task_with_run")]
+    assert found == [("scheduled_task_runs", "_associate_task_with_run"), ("scheduled_task_runs", "_nothing_starts")]

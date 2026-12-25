@@ -78,7 +78,7 @@ class PrivateResponses:
 
 def _private(path):
     # While a page is closed, its paths answer exactly as one that doesn't exist.
-    if people_page.PEOPLE_PAGE_READY and (path.startswith(people.PREFIX) or path in (people.ADDING, people.RETURNED)):
+    if people_page.PEOPLE_PAGE_READY and (path.startswith(people.PREFIX) or path in (people.ADDING, people.RETURNED, people.OWN_NAME)):
         return True
     return path.startswith(PRIVATE_PREFIXES) or where_text_goes.WHERE_TEXT_GOES_READY and path in (WHERE_TEXT_GOES, WHO_CAN_SEE)
 

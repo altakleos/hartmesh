@@ -110,7 +110,7 @@ class WorkNewsProjection:
         if self.reminder:
             self.answer = ResumeReminder(link, item)
         self.proposal = ProposalNews(link, item, activation_id=activation_id if origin is not None else None, historical=historical and origin is not None) if item.payload.get("work_event_intent", {}).get("key") == "work.proposed" else None
-        self.notice = AttemptNotice(link, item, provider=getattr(clock, "provider", None)) if item.payload.get("work_event_intent", {}).get("key") in ATTEMPT_KEYS else None
+        self.notice = AttemptNotice(link, item, provider=getattr(clock, "provider", None), clock=clock) if item.payload.get("work_event_intent", {}).get("key") in ATTEMPT_KEYS else None
         from app.telegram_bots.work_details import WorkDetailProjection
         from app.telegram_bots.work_view_sources import detail_read
 

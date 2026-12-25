@@ -1,4 +1,7 @@
-"""Acknowledged quiet-hour prompts and atomic, replay-safe typed preferences."""
+"""Acknowledged quiet-hour prompts and atomic, replay-safe typed preferences.
+
+``task_changes.py`` asks its own question through the same prompt.
+"""
 
 from copy import deepcopy
 from datetime import UTC, datetime, timedelta
@@ -15,18 +18,26 @@ from app.telegram_bots.work_result_identity import digest
 from deerflow.persistence.telegram_bots.model import TelegramActRow, TelegramBotLinkRow, TelegramCallbackRow, TelegramInboundMarkRow, TelegramOutboxRow, TelegramPersonSettingsRow
 from deerflow.utils.file_io import await_drained
 
+# What each prompt asks is for, and the name its message is saved under.
+PROMPTS = {
+    "settings.quiet_prompt": ("quiet_times", "settings-hours:"),
+    "settings.quiet_bad": ("quiet_times", "settings-hours:"),
+    "task.changes_prompt": ("task_changes", "task-changes-prompt:"),
+}
+
 
 def validate_prompt(item, prompt, *, acknowledged=False, arming=False):
     try:
         basis = item.payload["settings_prompt_basis"]
         original = item.payload["product_basis"]
+        purpose, prefix = PROMPTS[basis["key"]]
+        values = original["parts"][0]["source_ref"]["values"] if purpose == "task_changes" else {}
         if (
             type(basis) is not dict
             or set(basis) != {"version", "prompt_id", "key"}
             or type(basis["version"]) is not int
             or basis["version"] != 1
-            or basis["key"] not in {"settings.quiet_prompt", "settings.quiet_bad"}
-            or item.dedupe_key != "notice:settings-hours:" + basis["prompt_id"]
+            or item.dedupe_key != "notice:" + prefix + basis["prompt_id"]
             or item.class_ != "reply"
             or "settings_dispatch_conflict" in item.payload
             or len(item.parts) != 1
@@ -35,7 +46,7 @@ def validate_prompt(item, prompt, *, acknowledged=False, arming=False):
             or prompt.kind != "prompt"
             or prompt.target_kind is not None
             or prompt.target_id is not None
-            or prompt.payload.get("purpose") != "quiet_times"
+            or prompt.payload.get("purpose") != purpose
             or (prompt.link_id, prompt.binding_generation, prompt.chat_id, prompt.message_thread_id) != (item.link_id, item.binding_generation, item.chat_id, item.message_thread_id)
             or prompt.payload.get("anchor_outbox_id") != item.id
             or type(prompt.payload.get("presentation_version")) is not int
@@ -44,7 +55,7 @@ def validate_prompt(item, prompt, *, acknowledged=False, arming=False):
         ):
             raise ValueError()
         part = item.parts[0]
-        recipe = {"kind": "text", "source_ref": {"key": basis["key"], "values": {}}, "force_reply": True}
+        recipe = {"kind": "text", "source_ref": {"key": basis["key"], "values": values}, "force_reply": True}
         if not same_body(original["parts"], [recipe]) or any(not same_body(part.get(key), value) for key, value in recipe.items()) or type(part["presentation_version"]) is not int or part["presentation_version"] != 0:
             raise ValueError()
         if prompt.payload.get("prompt_visibility", {}).get("part_id") != part["part_id"]:
@@ -224,6 +235,8 @@ class ClosedSettingsProjection:
 
 
 class SettingsPrompts:
+    purpose = "quiet_times"
+
     def __init__(self, services):
         self.services = services
         self.prompts, self.inbox = services.prompts, services.outbox.inbox
@@ -231,18 +244,20 @@ class SettingsPrompts:
 
         self.closed = HumanInputs(services, source=object())
 
-    async def _plan(self, writer, link, *, identity, key, guard, origin=None):
-        existing = await writer.scalar(select(TelegramOutboxRow).where(TelegramOutboxRow.link_id == link.id, TelegramOutboxRow.dedupe_key == "notice:settings-hours:" + identity))
+    async def _plan(self, writer, link, *, identity, key, guard, origin=None, values=None, payload=None, topic=None):
+        """``payload`` is what the prompt keeps for its answer, ``values`` what its sentence names."""
+        purpose, prefix = PROMPTS[key]
+        existing = await writer.scalar(select(TelegramOutboxRow).where(TelegramOutboxRow.link_id == link.id, TelegramOutboxRow.dedupe_key == "notice:" + prefix + identity))
         if existing is not None:
             prompt = await writer.get(TelegramCallbackRow, identity)
             validate_prompt(_item(existing), prompt, acknowledged=existing.state == "sent")
             return existing.id
-        topic = origin.message_thread_id if origin is not None else None
-        await self.prompts.open(link, "quiet_times", {}, chat_id=link.chat_id, message_thread_id=topic, message_id=None, prompt_id=identity, guard=guard, session=writer, defer_visibility=True)
+        topic = origin.message_thread_id if origin is not None else topic
+        await self.prompts.open(link, purpose, payload or {}, chat_id=link.chat_id, message_thread_id=topic, message_id=None, prompt_id=identity, guard=guard, session=writer, defer_visibility=True)
         outbox_id = await self.services.outbox.plan_product(
             link,
-            source_id="settings-hours:" + identity,
-            parts=[{"kind": "text", "source_ref": {"key": key, "values": {}}, "force_reply": True}],
+            source_id=prefix + identity,
+            parts=[{"kind": "text", "source_ref": {"key": key, "values": values or {}}, "force_reply": True}],
             inbox_rows=[origin] if origin is not None else [],
             finish_route=origin is not None,
             message_thread_id=topic,
@@ -275,6 +290,32 @@ class SettingsPrompts:
 
         return await await_drained(perform())
 
+    async def _addressed(self, writer, link, message, guard):
+        """The prompt of this kind that a message answers: the one it replies to, or else the one the chat shows."""
+        if message.reply_to_message is not None:
+            from app.telegram_bots.callbacks import _row, normalize_callback_topic
+
+            located = await writer.scalar(
+                select(TelegramCallbackRow)
+                .where(
+                    TelegramCallbackRow.link_id == link.id,
+                    TelegramCallbackRow.chat_id == message.chat_id,
+                    TelegramCallbackRow.binding_generation == link.binding_generation,
+                    TelegramCallbackRow.message_thread_id == normalize_callback_topic(message.message_thread_id),
+                    TelegramCallbackRow.kind == "prompt",
+                    TelegramCallbackRow.message_id == message.reply_to_message.message_id,
+                )
+                .order_by(TelegramCallbackRow.created_at.desc())
+                .limit(1)
+            )
+            prompt = _row(located) if located is not None else None
+        else:
+            prompt = await self.prompts.current(link, message.chat_id, message.message_thread_id, guard=guard, session=writer)
+        return self._mine(prompt)
+
+    def _mine(self, prompt):
+        return prompt if prompt is not None and prompt.payload.get("purpose") == self.purpose and self.prompts.is_visible(prompt) else None
+
     async def handle_text(self, channel, update, *, captured_link=None):
         link, message = deepcopy(captured_link or channel.link), update.message
         if (
@@ -301,27 +342,10 @@ class SettingsPrompts:
                 if mark is not None and mark.route_kind is not None:
                     return mark.route_kind == "settings_input"
                 if mark is not None and type(mark.route_basis.get("settings_prompt_id")) is str:
-                    prompt = await self.prompts.get(link, mark.route_basis["settings_prompt_id"], guard=guard, session=writer)
-                elif message.reply_to_message is not None:
-                    from app.telegram_bots.callbacks import _row, normalize_callback_topic
-
-                    located = await writer.scalar(
-                        select(TelegramCallbackRow)
-                        .where(
-                            TelegramCallbackRow.link_id == link.id,
-                            TelegramCallbackRow.chat_id == message.chat_id,
-                            TelegramCallbackRow.binding_generation == link.binding_generation,
-                            TelegramCallbackRow.message_thread_id == normalize_callback_topic(message.message_thread_id),
-                            TelegramCallbackRow.kind == "prompt",
-                            TelegramCallbackRow.message_id == message.reply_to_message.message_id,
-                        )
-                        .order_by(TelegramCallbackRow.created_at.desc())
-                        .limit(1)
-                    )
-                    prompt = _row(located) if located is not None else None
+                    prompt = self._mine(await self.prompts.get(link, mark.route_basis["settings_prompt_id"], guard=guard, session=writer))
                 else:
-                    prompt = await self.prompts.current(link, message.chat_id, message.message_thread_id, guard=guard, session=writer)
-                if prompt is None or prompt.payload.get("purpose") != "quiet_times" or not self.prompts.is_visible(prompt):
+                    prompt = await self._addressed(writer, link, message, guard)
+                if prompt is None:
                     return False
             value = {"type": "text", "text": message.text}
             if message.reply_to_message is not None:
@@ -341,6 +365,36 @@ class SettingsPrompts:
 
         return await await_drained(perform())
 
+    async def _capture(self, writer, link, origin, prompt_id, guard):
+        """Take one saved answer for its open prompt, or None once it was taken. An answer to a closed prompt is asked about."""
+        mark = (await self.inbox._rows(writer, [origin]))[0]
+        self.inbox._current(link, mark)
+        if mark.route_kind is not None:
+            if mark.route_kind != "settings_input" or mark.route_target_id != prompt_id:
+                raise CallbackRefused()
+            return None
+        if InboxRow.from_row(mark) != origin:
+            raise CallbackRefused()
+        prompt = await writer.get(TelegramCallbackRow, prompt_id, with_for_update=True, populate_existing=True)
+        current = await self.prompts.current(link, origin.chat_id, origin.message_thread_id, guard=guard, session=writer)
+        if (
+            prompt is None
+            or prompt.payload.get("purpose") != self.purpose
+            or (prompt.link_id, prompt.chat_id, prompt.binding_generation, prompt.message_thread_id) != (link.id, origin.chat_id, link.binding_generation, origin.message_thread_id)
+        ):
+            raise CallbackRefused()
+        if current is None or current.id != prompt_id or prompt.consumed_at is not None or not self.prompts.is_visible(current):
+            original = await self.inbox.route(InboxRow.from_row(mark), kind="turn", target_id=link.agent_ref, basis={"input_profile": {"version": 1, "kind": "plain_text", "forwarded": False}}, operation_ids=[], session=writer)
+            await self.closed._closed_notice(link, original, prompt, guard=guard, writer=writer)
+            await writer.flush()
+            await guard.check(writer)
+            return None
+        parent = await writer.get(TelegramOutboxRow, prompt.payload.get("anchor_outbox_id"), with_for_update=True, populate_existing=True)
+        validate_prompt(_item(parent), prompt, acknowledged=True)
+        projection = PromptAnswerProjection(parent, prompt, mark)
+        original = await self.inbox.route(InboxRow.from_row(mark), kind="settings_input", target_id=prompt_id, basis={"prompt_id": prompt_id}, operation_ids=[], session=writer)
+        return prompt, projection, original
+
     async def _apply(self, channel, link, origin, prompt_id, guard):
         context = await self.services.message_settings.context(link)
         await guard.prepare()
@@ -350,35 +404,13 @@ class SettingsPrompts:
             settings = await writer.scalar(select(TelegramPersonSettingsRow).where(TelegramPersonSettingsRow.owner_user_id == link.owner_user_id).with_for_update().execution_options(populate_existing=True))
             await writer.execute(select(TelegramBotLinkRow.id).where(TelegramBotLinkRow.owner_user_id == link.owner_user_id).order_by(TelegramBotLinkRow.id).with_for_update())
             await guard.check(writer)
-            mark = (await self.inbox._rows(writer, [origin]))[0]
-            self.inbox._current(link, mark)
-            if mark.route_kind is not None:
-                if mark.route_kind != "settings_input" or mark.route_target_id != prompt_id:
-                    raise CallbackRefused()
+            captured = await self._capture(writer, link, origin, prompt_id, guard)
+            if captured is None:
                 return
-            if InboxRow.from_row(mark) != origin:
+            if settings is None:
                 raise CallbackRefused()
-            prompt = await writer.get(TelegramCallbackRow, prompt_id, with_for_update=True, populate_existing=True)
-            current = await self.prompts.current(link, origin.chat_id, origin.message_thread_id, guard=guard, session=writer)
-            if (
-                settings is None
-                or prompt is None
-                or prompt.payload.get("purpose") != "quiet_times"
-                or (prompt.link_id, prompt.chat_id, prompt.binding_generation, prompt.message_thread_id) != (link.id, origin.chat_id, link.binding_generation, origin.message_thread_id)
-            ):
-                raise CallbackRefused()
-            if current is None or current.id != prompt_id or prompt.consumed_at is not None or not self.prompts.is_visible(current):
-                original = await self.inbox.route(InboxRow.from_row(mark), kind="turn", target_id=link.agent_ref, basis={"input_profile": {"version": 1, "kind": "plain_text", "forwarded": False}}, operation_ids=[], session=writer)
-                await self.closed._closed_notice(link, original, prompt, guard=guard, writer=writer)
-                await writer.flush()
-                await guard.check(writer)
-                return
-            parent = await writer.get(TelegramOutboxRow, prompt.payload.get("anchor_outbox_id"), with_for_update=True, populate_existing=True)
-            validate_prompt(_item(parent), prompt, acknowledged=True)
-            projection = PromptAnswerProjection(parent, prompt, mark)
-            original = InboxRow.from_row(mark)
+            prompt, projection, original = captured
             value = original.sanitized_input["text"]
-            original = await self.inbox.route(original, kind="settings_input", target_id=prompt_id, basis={"prompt_id": prompt_id}, operation_ids=[], session=writer)
             try:
                 parse_quiet(value)
                 body = choose(settings, "quiet", value)
@@ -419,7 +451,7 @@ class SettingsPrompts:
             return False
         guard = self.services.commands._guard(channel, channel.link)
         prompt = await self.prompts.get(channel.link, row.payload.get("prompt_id"), guard=guard)
-        if prompt.payload.get("purpose") != "quiet_times":
+        if prompt.payload.get("purpose") != self.purpose:
             return False
         link = deepcopy(channel.link)
         guard = ClosedSettingsGuard(guard, self.services.callbacks)
@@ -471,11 +503,15 @@ class SettingsPrompts:
 
                 writer.add(keyboard_cleanup_row(selected, owner_user_id=link.owner_user_id, now=self.services.outbox.clock()))
                 await self.prompts.close(link, link.chat_id, row.message_thread_id, reason="navigation", guard=guard, session=writer)
-                await self._plan(writer, link, identity=digest([row.id, "quiet-reopen"])[:32], key="settings.quiet_prompt", guard=guard, origin=original)
+                await self._plan(writer, link, identity=digest([row.id, "quiet-reopen"])[:32], guard=guard, origin=original, **await self._again(writer, link, prompt))
         if stage is not None:
             guard.current()
             await self.services.turns.accept_staged(channel, stage)
         return True
+
+    async def _again(self, writer, link, prompt):
+        """What to ask when somebody opens this closed prompt again."""
+        return {"key": "settings.quiet_prompt"}
 
     async def recover(self, channel, link, entry, *, guard):
         if len(entry.origins) != 1:
@@ -486,7 +522,7 @@ class SettingsPrompts:
             return False
         async with self.services.callbacks.writer(link, guard) as writer:
             prompt = await writer.get(TelegramCallbackRow, identity, with_for_update=True, populate_existing=True)
-            if prompt is None or prompt.payload.get("purpose") != "quiet_times":
+            if prompt is None or prompt.payload.get("purpose") != self.purpose:
                 return False
             if (prompt.link_id, prompt.chat_id, prompt.binding_generation, prompt.message_thread_id) != (link.id, origin.chat_id, link.binding_generation, origin.message_thread_id):
                 raise CallbackRefused()

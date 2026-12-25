@@ -21,6 +21,7 @@ import {
   selectMcpTasksEnabled,
   selectRunInputsEnabled,
   selectSubagentBatchesCapability,
+  selectSynthTasks,
   selectStorageSpacesEnabled,
   selectStorageState,
   selectSeats,
@@ -115,6 +116,11 @@ export function useDocumentTitle(page: string, productName: string) {
 export function useRunInputsEnabled(enabled = true) {
   const { data } = useFeatures(selectRunInputsEnabled);
   return enabled && data === true;
+}
+
+/** Whether synths do tasks at set times. Closed, every screen stays as released. */
+export function useSynthTasks(): boolean {
+  return useFeatures(selectSynthTasks).data === true;
 }
 
 export function useBrowserControlEnabled() {

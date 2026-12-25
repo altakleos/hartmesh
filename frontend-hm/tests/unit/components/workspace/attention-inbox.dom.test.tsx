@@ -140,6 +140,15 @@ test("closed rows use only their own kind and reason", async () => {
   expect(work.getWork).not.toHaveBeenCalled();
   expect(synths.getSynth).not.toHaveBeenCalled();
 });
+test("an owner who may not answer still reads that the question waits for them", async () => {
+  rs.mocked(synths.getSynth).mockResolvedValue(
+    synthDetail({ owner_id: "reader", access: "owner" }),
+  );
+  answer(inputRequest({ can_answer: false }));
+  show();
+  fireEvent.click(await screen.findByRole("tab", { name: "All" }));
+  await screen.findByText("Waiting for you", { selector: "strong" });
+});
 test.each([
   [null, "pending", false, "Waits for the next owner"],
   ["reader", "pending", false, "Waiting for you"],

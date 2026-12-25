@@ -344,7 +344,27 @@ FORMAT_VERSION = 1
 USER_DATA_AREAS = ("uploads", "outputs", "workspace")
 
 #: What a schedule's definition is; the rest of its row is the scheduler's own bookkeeping.
-SCHEDULE_FIELDS = ("id", "title", "prompt", "schedule_type", "schedule_spec", "timezone", "status", "context_mode", "assistant_id", "thread_id", "overlap_policy", "created_at", "updated_at", "next_run_at", "last_run_at")
+SCHEDULE_FIELDS = (
+    "id",
+    "title",
+    "prompt",
+    "schedule_type",
+    "schedule_spec",
+    "timezone",
+    "status",
+    "context_mode",
+    "assistant_id",
+    "thread_id",
+    "overlap_policy",
+    "created_at",
+    "updated_at",
+    "next_run_at",
+    "last_run_at",
+    "synth",
+    "done_when",
+    "sources",
+    "responsibility",
+)
 PROJECT_FIELDS = ("id", "name", "instructions", "presentation", "status", "created_at", "updated_at")
 DOCUMENT_FIELDS = ("id", "name", "sha256", "size_bytes", "source_thread_id", "source_kind", "source_name", "created_at", "updated_at")
 PREFERENCE_FIELDS = ("notification_enabled", "model_name", "mode", "reasoning_effort", "locale", "first_reply_completed", "theme_id", "first_synth_offer_answered")
@@ -1279,7 +1299,8 @@ class AccountExportService:
         repo = getattr(self._app.state, "scheduled_task_repo", None)
         if repo is None:
             return None
-        return [{key: row.get(key) for key in SCHEDULE_FIELDS if key in row} for row in await repo.list_by_user(user_id)]
+        rows = await repo.list_by_user_with_synths(user_id)
+        return [{key: row.get(key) for key in SCHEDULE_FIELDS if key in row} for row in rows]
 
     @staticmethod
     async def _memory(user_id: str, agent_name: str | None, skipped: list[dict[str, str]]) -> dict[str, Any] | None:

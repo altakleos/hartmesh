@@ -8,7 +8,7 @@ from uuid import uuid4
 
 from sqlalchemy import select
 
-from deerflow.agent_instances import agent_access
+from deerflow.agent_instances import agent_access, task_access, timed_tasks
 from deerflow.agent_instances.contract import AgentConflict, AgentDenied
 from deerflow.agent_instances.human_input_contract import CreateRequest, RequestCommand, Respond
 from deerflow.agent_instances.work import UNRESOLVED, _date
@@ -46,30 +46,39 @@ class HumanInput:
         return work.status == "blocked" and (work.blocker or {}).get("id") == row.basis_id and (work.blocker or {}).get("revision") == row.basis_revision
 
     async def _project(self, session, actor, parent, work, row, *, can_write=True):
-        """A question goes to whoever owns the synth when it is read; everyone with access reads it."""
+        """A question goes to whoever owns the synth when it is read; everyone who reads the task reads it."""
         read = await session.get(HumanInputReadRow, (row.id, actor.subject_id))
         recovers = can_write and await agent_access.owner(session, parent.id, actor.subject_id)
-        answers = bool(recovers and row.state != "closed" and self._source_current(row, work))
+        gone = await timed_tasks.gone_on(session, [work.id]) if recovers and row.state != "closed" else ()
+        return await self.work._redact(session, actor, parent, self._values(parent, work, row, recovers=recovers, read_revision=read.revision if read else 0, gone=gone))
+
+    def _values(self, parent, work, row, *, recovers, read_revision, gone):
+        """All of a question; its sources are still to be redacted. For what is ``gone`` nobody can use an answer."""
+        answers = bool(recovers and row.state != "closed" and self._source_current(row, work) and (row.purpose == "review" or work.id not in gone))
         values = {c.name: _date(v) if isinstance(v, datetime) else v for c in row.__table__.columns if c.name != "recipient_id" and (v := getattr(row, c.name)) is not None}
-        return await self.work._redact(
-            session,
-            actor,
-            parent,
-            {
-                **values,
-                **self._earlier_fields(parent, answers),
-                "closed_reason": row.closed_reason,
-                "instance_name": parent.name,
-                "work_objective": work.objective,
-                "read_revision": read.revision if read else 0,
-                "can_recover_response": bool(recovers),
-                "can_recover_management": bool(recovers),
-                "can_answer": answers,
-                "can_decide": answers,
-                "execution_available": False,
-                "assessment_available": False,
-            },
-        )
+        return {
+            **values,
+            **self._earlier_fields(parent, answers),
+            "closed_reason": row.closed_reason,
+            "instance_name": parent.name,
+            "work_objective": work.objective,
+            "read_revision": read_revision,
+            "can_recover_response": bool(recovers),
+            "can_recover_management": bool(recovers),
+            "can_answer": answers,
+            "can_decide": answers,
+            "execution_available": False,
+            "assessment_available": False,
+        }
+
+    async def without_sources(self, session, actor, found, *, can_write):
+        """These rows of ``visible`` as a list shows them, in one query for all. Each names its files where it is read alone."""
+        read = HumanInputReadRow
+        reads = select(read.request_id, read.revision).where(read.actor_id == actor.subject_id, read.request_id.in_([row.id for row, *_ in found]))
+        seen = {request_id: revision for request_id, revision in await session.execute(reads)}
+        gone = await timed_tasks.gone_on(session, {work.id for row, _parent, work in found if row.state != "closed"})
+        values = [self._values(parent, work, row, recovers=can_write and parent.owner_id == actor.subject_id, read_revision=seen.get(row.id, 0), gone=gone) for row, parent, work in found]
+        return [{key: kept for key, kept in value.items() if key != "sources"} for value in values]
 
     @staticmethod
     def _earlier_fields(parent, answers):
@@ -90,8 +99,13 @@ class HumanInput:
         candidate = await session.get(HumanInputRequestRow, request_id)
         if candidate is None:
             raise AgentDenied("Request is unavailable")
-        parent, _ = await self.work._parent(session, actor, candidate.instance_id, owner=owner, lock=lock)
-        work = await self.work._row(session, parent.id, candidate.work_id, lock=lock)
+        parent, _ = await self.work._parent(session, actor, candidate.instance_id, lock=lock)
+        if not await task_access.may_read(session, candidate.work_id, actor.subject_id):
+            raise AgentDenied("Request is unavailable")
+        if owner:
+            # Only now: being told that it is the owner's would say that there is such a question.
+            await self.work._parent(session, actor, candidate.instance_id, owner=True)
+        work = await self.work._row(session, parent.id, candidate.work_id, reader=actor, lock=lock)
         # The parent lock serializes all writes, including legacy Work commands.
         row = (await session.execute(select(HumanInputRequestRow).where(HumanInputRequestRow.id == request_id).execution_options(populate_existing=True))).scalar_one()
         return parent, work, row
@@ -101,19 +115,24 @@ class HumanInput:
             parent, work, row = await self._lookup(session, actor, request_id)
             return await self._project(session, actor, parent, work, row, can_write=can_write)
 
+    @staticmethod
+    def visible(actor):
+        """The questions of every task the person reads, newest first."""
+        return (
+            select(HumanInputRequestRow, AgentInstanceRow, AgentWorkRow)
+            .join(AgentInstanceRow, AgentInstanceRow.id == HumanInputRequestRow.instance_id)
+            .join(AgentWorkRow, AgentWorkRow.id == HumanInputRequestRow.work_id)
+            .where(task_access.reads(actor.subject_id), AgentInstanceRow.status.not_in(("provisioning", "deleted")))
+            .order_by(HumanInputRequestRow.updated_at.desc(), HumanInputRequestRow.id.desc())
+        )
+
     async def list(self, *, actor, view="pending", instance_id=None, work_id=None, limit=50, offset=0, can_write=True):
         self.work._pagination(limit, offset)
         if view not in {"pending", "answered", "all"}:
             raise ValueError("Unknown Attention view")
         await self.agents._human(actor)
         async with self._sf() as session:
-            query = (
-                select(HumanInputRequestRow, AgentInstanceRow, AgentWorkRow)
-                .join(AgentInstanceRow, AgentInstanceRow.id == HumanInputRequestRow.instance_id)
-                .join(AgentWorkRow, AgentWorkRow.id == HumanInputRequestRow.work_id)
-                .where(agent_access.has_access(actor.subject_id), AgentInstanceRow.status.not_in(("provisioning", "deleted")))
-                .order_by(HumanInputRequestRow.updated_at.desc(), HumanInputRequestRow.id.desc())
-            )
+            query = self.visible(actor)
             if instance_id is not None:
                 query = query.where(HumanInputRequestRow.instance_id == instance_id)
             if work_id is not None:
@@ -157,7 +176,7 @@ class HumanInput:
                         .join(AgentWorkRow, AgentWorkRow.id == HumanInputRequestRow.work_id)
                         .where(
                             HumanInputRequestRow.instance_id == instance_id,
-                            agent_access.has_access(actor.subject_id),
+                            task_access.reads(actor.subject_id),
                             AgentInstanceRow.status.not_in(("provisioning", "deleted")),
                             *scan.where(HumanInputRequestRow),
                         )
@@ -256,7 +275,7 @@ class HumanInput:
                 await self.agents._reserve_writer(session)
                 await self.work._lock_sources(session, request.sources)
                 parent, _ = await self.work._parent(session, actor, instance_id, owner=True, lock=True)
-                work = await self.work._row(session, instance_id, work_id, lock=True)
+                work = await self.work._row(session, instance_id, work_id, reader=actor, lock=True)
                 receipt = await self._receipt(session, actor, instance_id, request, work_id=work_id)
                 if receipt is not None:
                     return receipt
@@ -268,6 +287,8 @@ class HumanInput:
                     raise AgentConflict("Resolve the pending lifecycle operation first")
                 if (work.revision, work.assignment_revision) != (request.expected_work_revision, request.expected_assignment_revision):
                     raise AgentConflict("Work changed; reload before requesting input")
+                if request.purpose != "review":
+                    await timed_tasks.require_newest(session, work.id)
                 if await session.scalar(select(HumanInputRequestRow.id).where(HumanInputRequestRow.work_id == work.id, HumanInputRequestRow.state != "closed")):
                     raise AgentConflict("This Work already has a live request; withdraw or change its scope first")
                 await self.work._admit_sources(session, actor, parent, request.sources)
@@ -332,6 +353,9 @@ class HumanInput:
                     await admission(session)
                 if row.state == "closed" or not self._source_current(row, work) or (row.request_revision, row.assignment_revision) != (request.expected_request_revision, request.expected_assignment_revision):
                     raise AgentConflict("The request changed; reload before replying")
+                if row.purpose != "review":
+                    # Only "Resume" brings an answer to the synth.
+                    await timed_tasks.require_newest(session, work.id)
                 await self._mutable_work(session, parent, work, responding=True)
                 await self.work._admit_sources(session, actor, parent, request.sources)
                 if request.choice is not None and without_nul(request.choice) not in map(without_nul, row.choices):

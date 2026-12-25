@@ -17,6 +17,7 @@ from test_agent_work_records import delegate
 from test_agent_work_records import work as work
 
 from deerflow.agent_instances.conversations import AgentConversations
+from deerflow.persistence.agent_instances.work import AgentWorkRow
 from deerflow.persistence.thread_meta.model import ThreadMetaRow
 
 
@@ -160,6 +161,11 @@ async def test_detail_says_that_the_synth_is_working_and_names_only_its_assignme
             assert body["execution"] == {"execution": "unavailable", "reason": "operator-hold"}
             agents.execution_probe.assert_awaited_once_with(agent.id)
             assert quota.await_count == 1
+            # Closed, a colleague sees only that the synth is working.
+            async with sf() as session, session.begin():
+                await session.execute(update(AgentWorkRow).values(open_to_everyone=False))
+            closed = (await client.get(f"/api/agent-instances/{agent.id}")).json()
+            assert closed["working"] is True and closed["activity"]["assignments"] == [{"work_id": None, "objective": None, "requester_id": None, "started_at": None}]
             quota.return_value = {"available_bytes": 64 << 20, "available_inodes": 512}
             agents.residents = None
             response = await client.get(f"/api/agent-instances/{agent.id}")
