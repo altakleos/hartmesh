@@ -227,7 +227,9 @@ test("Settings has no such page while the new chat is as released", async ({
   mockLangGraphAPI(page, { threads: [] });
   await page.goto("/workspace/chats/new?settings=who");
   const dialog = page.getByRole("dialog");
-  await expect(dialog).toContainText("This page is not switched on");
+  await expect(
+    dialog.getByRole("button", { name: "Account", exact: false }).first(),
+  ).toHaveAttribute("aria-current", "page");
   await expect(
     dialog.getByRole("button", { name: "Who can see what" }),
   ).toHaveCount(0);
@@ -297,9 +299,7 @@ test("Tab goes on from the title and round Settings", async ({ page }) => {
 const GROUPS =
   "If you talk to the AI in a group of a chat app, everyone in that group reads what you write and the answers.";
 
-test("mentions group chats only with an active chat app", async ({
-  page,
-}) => {
+test("mentions group chats only with an active chat app", async ({ page }) => {
   let providers: object[] = [];
   const slack = {
     provider: "slack",

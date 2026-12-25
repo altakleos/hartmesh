@@ -20,9 +20,6 @@ const state = rs.hoisted(() => ({
   summaryReads: 0,
 }));
 
-rs.mock("@/core/first-page/company", () => ({
-  useCompanyPage: () => ({ offered: false, data: undefined }),
-}));
 rs.mock("@/core/auth/AuthProvider", () => ({
   useAuth: () => ({ user: { id: "u1", system_role: state.role } }),
 }));

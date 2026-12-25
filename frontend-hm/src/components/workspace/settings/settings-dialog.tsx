@@ -37,7 +37,8 @@ import {
   useBranding,
   useWorkspacePresentation,
 } from "@/core/features";
-import { selectFirstPage, selectPeoplePage } from "@/core/features/api";
+import { selectPeoplePage } from "@/core/features/api";
+import { useGate } from "@/core/features/gates";
 import {
   useCustomerAdministration,
   useFeatures,
@@ -202,7 +203,7 @@ export function SettingsDialog({
   } = useWorkspacePresentation();
   const { providerName } = useBranding();
   const { data: peopleListed } = useFeatures(selectPeoplePage);
-  const { data: firstPage } = useFeatures(selectFirstPage);
+  const firstPage = useGate("first_page");
   const listsPeople = peopleListed === true && administrator;
   const channels = useSettingsChannels(
     defaultSection === "channels",
@@ -298,11 +299,14 @@ export function SettingsDialog({
   // Until the server offers it, Settings is as it was.
   const own = primary.filter(({ id }) => id !== "who" || firstPage);
   const allRows = [...own, ...more, ...administration];
-  const active = defaultSection === "list" ? "account" : defaultSection;
+  // An unoffered "who" is an unknown address, and those open Account.
+  const active =
+    defaultSection === "list" || (defaultSection === "who" && !firstPage)
+      ? "account"
+      : defaultSection;
   // The address of a page that this person isn't offered says so.
   const notOffered = !allRows.some(({ id }) => id === active);
   // Which of its two pages People is, only the server's answer says.
-  const whoUnknown = active === "who" && firstPage === undefined;
   const waits =
     notOffered || (active === "people" && peopleListed === undefined);
   // The lists of the company's connections, which are pages of Connections.
@@ -620,7 +624,7 @@ export function SettingsDialog({
               {renderRows(own)}
               {renderRows(more, copy.more)}
               {renderRows(administration, copy.administrators)}
-              <CompanyPageRow />
+              {firstPage && <CompanyPageRow />}
             </nav>
           )}
           {showSection && (
@@ -665,7 +669,7 @@ export function SettingsDialog({
               <DialogHistory.Provider value={historyScope}>
                 {/* A page that is offered anyway doesn't wait: it would ask again
                     as it opens, and wait again, for as long as reads fail. */}
-                {waits && (presentationLoading || whoUnknown) ? (
+                {waits && presentationLoading ? (
                   <SettingsPageLoading />
                 ) : waits && presentationUnread ? (
                   <SettingsPageUnread focusTitle={focusTitle} />

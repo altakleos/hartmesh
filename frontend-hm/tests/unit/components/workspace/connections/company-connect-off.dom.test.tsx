@@ -9,7 +9,6 @@ import {
 } from "@testing-library/react";
 
 const mock = rs.hoisted(() => ({
-  open: true,
   load: rs.fn(),
   start: rs.fn(),
   saveKey: rs.fn(),
@@ -18,7 +17,6 @@ rs.mock("@/core/auth/AuthProvider", () => ({
   useAuth: () => ({ user: { id: "default", system_role: "admin" } }),
 }));
 rs.mock("@/core/features/hooks", () => ({
-  useFeatures: () => ({ data: mock.open }),
   useBranding: () => ({
     providerName: "Example",
     providerLabel: "Example",
@@ -41,6 +39,7 @@ rs.mock("@/components/workspace/settings/tool-settings-page", () => ({
 import { ConnectionsSettingsPage } from "@/components/workspace/connections/settings-page";
 import { syncSettingsLocation } from "@/components/workspace/settings/settings-dialog-store";
 import type { ServiceView } from "@/core/connections/types";
+import { noteGates } from "@/core/features/gates";
 
 import { adminService, answer } from "../../../../fixtures/connection-rows";
 
@@ -54,7 +53,7 @@ import {
 } from "./support";
 
 beforeEach(() => {
-  mock.open = true;
+  noteGates({ first_page: true });
   [mock.load, mock.start, mock.saveKey].forEach((call) => call.mockReset());
 });
 afterEach(cleanup);
@@ -99,12 +98,12 @@ const question = async () => screen.findByRole("dialog");
 
 describe("a company connection to a disabled service", () => {
   it("lists it only where the first page is open", async () => {
-    mock.open = false;
+    noteGates({});
     const closed = await list([off("sample-mail")]);
     expect(rowOf(closed, "Sample Mail")).toBeUndefined();
     cleanup();
     leaveAddress();
-    mock.open = true;
+    noteGates({ first_page: true });
     const panel = await list([off("sample-mail")]);
     expect(readRow(panel, "Sample Mail").state).toBe("Not connected");
   });
@@ -200,7 +199,7 @@ describe("a company connection to a disabled service", () => {
   it.each(["sample-mail", "sample-pay"])(
     "closed, sends no wish for %s switched off under an open question",
     async (id) => {
-      mock.open = false;
+      noteGates({});
       const panel = await list([on(id)]);
       const name = on(id).name;
       pressConnect(panel, name);
@@ -268,7 +267,7 @@ describe("what the list and the question must not leave out", () => {
   );
 
   it("adds no mark where the first page is not offered", async () => {
-    mock.open = false;
+    noteGates({});
     const row = adminService("sample-mail", 0, {
       company: null,
       unverified: true,

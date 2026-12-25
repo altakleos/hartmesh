@@ -1,6 +1,8 @@
 import { fetch } from "@/core/api/fetcher";
 import { getBackendBaseURL } from "@/core/config";
 
+import { noteGates } from "./gates";
+
 export interface UiStarter {
   id: string;
   title: string;
@@ -234,7 +236,9 @@ export async function fetchFeatures(): Promise<FeaturesResponse> {
   if (!res.ok) {
     throw new Error(`Failed to load features: ${res.statusText}`);
   }
-  return (await res.json()) as FeaturesResponse;
+  const features = (await res.json()) as FeaturesResponse;
+  noteGates(features);
+  return features;
 }
 
 export async function fetchAgentsApiEnabled(): Promise<boolean> {

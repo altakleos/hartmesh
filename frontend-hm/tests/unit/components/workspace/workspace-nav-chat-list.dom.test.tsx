@@ -8,9 +8,6 @@ const state = rs.hoisted(() => ({
   notices: { newForMe: 0, ownerless: 0 },
   taskNotices: [] as ScheduledTaskNotice[],
 }));
-rs.mock("@/core/first-page/company", () => ({
-  useCompanyPage: () => ({ offered: false, data: undefined }),
-}));
 rs.mock("@/core/features", () => ({
   useAgentInstances: () => state.agents,
   useSpacesPageVisible: () => state.spaces,

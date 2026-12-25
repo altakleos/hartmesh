@@ -115,8 +115,6 @@ async function show(
     if (url.endsWith("/web-search")) return Response.json(builtIn());
     if (url.endsWith("/company-model-keys"))
       return Response.json({ keys, provider_managed: false, problem: null });
-    // This server doesn't tell where the text goes, so nobody may ask.
-    if (url.includes("/where-text-goes")) throw new Error("Asked");
     return Response.json({ providers: [] });
   });
   const client = new QueryClient();

@@ -331,10 +331,10 @@ In `frontend-hm/src/core/ai-models/`, `where.ts` parses the administrators'
 response and `companies.ts` phrases it with `core/i18n/locales/model-companies-*.ts`.
 Neither needs a component to be tested.
 
-- The feature flag `where_text_goes` from `GET /api/features` turns it on. Off
-  means the released page: same requests, same bodies. If the flags are
-  unavailable, the route is probed: 404 is off, other errors are displayed
-  (`core/features/where-text-goes.ts`).
+- The feature flag `where_text_goes` from `GET /api/features` turns it on. Off,
+  unanswered and failed all give the released list. Such flags are read through
+  `useGate` (`core/features/gates.ts`), which makes no request and needs neither a
+  session nor a query client, so tests of released screens need no mock for it.
 - After an error or 8 seconds a retry appears over the list. Models are shown
   without recipients meanwhile. Disabling one works; enabling is blocked, because
   the confirmation would lack its content.

@@ -41,8 +41,7 @@ import {
   stopsSoon,
 } from "@/core/connections/presentation";
 import type { Connections, ServiceView } from "@/core/connections/types";
-import { selectFirstPage } from "@/core/features/api";
-import { useFeatures } from "@/core/features/hooks";
+import { useGate } from "@/core/features/gates";
 import { usePeople } from "@/core/people/hooks";
 
 import { AccountRow, CompanyRow } from "./account-row";
@@ -397,7 +396,7 @@ function Catalogue({
     .map((row) => row.name)
     .sort();
   // Where the first page is offered, one press connects and switches on.
-  const oneAct = useFeatures(selectFirstPage).data === true;
+  const oneAct = useGate("first_page");
   const company = serviceGroups(
     ordered,
     "company",

@@ -29,6 +29,7 @@ rs.mock("@/core/features/hooks", () => ({
 
 import { AIModelsSection } from "@/components/workspace/settings/ai-models/ai-models-section";
 import { closeAIModelsLayer } from "@/components/workspace/settings/ai-models/layer";
+import { noteGates } from "@/core/features/gates";
 import { FileActionLifetimeProvider } from "@/core/file-areas/file-action-lifetime";
 import { I18nContext } from "@/core/i18n/context";
 import { aiModelsEn } from "@/core/i18n/locales/ai-models-en";
@@ -76,7 +77,6 @@ let sent: { url: string; body: Record<string, unknown> }[];
 let answers: (() => Response)[];
 /** What a key's models are said to do, for the screens of a key. */
 let choices: object;
-let features: () => Response;
 
 const json = (data: unknown, status = 200) => Response.json(data, { status });
 const lines = (...all: object[]) =>
@@ -91,7 +91,7 @@ beforeEach(() => {
   keys = [];
   sent = [];
   answers = [];
-  features = () => json({ where_text_goes: true });
+  noteGates({ where_text_goes: true });
   gateway.said = [];
   gateway.respond.mockImplementation(
     async (full: string, init?: RequestInit) => {
@@ -118,8 +118,6 @@ beforeEach(() => {
               keys: keys.length ? [{ id: "k1", state: "working" }] : [],
             }),
           );
-        case "/api/features":
-          return features();
         case "/api/ai-models/where-text-goes":
           return json(whereAnswer(where, extra));
         case "/api/company-model-keys":
@@ -300,40 +298,17 @@ describe("the list", () => {
   });
 });
 
-describe("where the server can't say whether it tells", () => {
-  const whereAnswers = (answer: () => Response) => {
-    const whole = gateway.respond.getMockImplementation()!;
-    features = () => json({}, 503);
-    gateway.respond.mockImplementation(
-      async (url: string, init?: RequestInit) =>
-        url.includes("/where-text-goes") ? answer() : whole(url, init),
-    );
-  };
-  it("the page is as before where the route isn't there", async () => {
-    whereAnswers(() => json({ detail: "Not Found" }, 404));
-    show();
-    await flip("Bold");
-    await waitFor(() => expect(sent).toHaveLength(1));
-    expect(sent[0]).toEqual({
-      url: "/api/ai-models/switch",
-      body: { name: "Bold", on: true },
-    });
-    expect(screen.queryByText(aiModelsEn.companies.missing)).toBeNull();
-    expect(screen.queryByText("Who can see what")).toBeNull();
+it("without an answer on the features the page is the released one", async () => {
+  noteGates({});
+  show();
+  await flip("Bold");
+  await waitFor(() => expect(sent).toHaveLength(1));
+  expect(sent[0]).toEqual({
+    url: "/api/ai-models/switch",
+    body: { name: "Bold", on: true },
   });
-  it("the page tells where the route does", async () => {
-    whereAnswers(() => json(whereAnswer(where, extra)));
-    show();
-    await screen.findByRole("button", { name: "About Bold" });
-  });
-  it("the page says that it isn't known where the route fails, too", async () => {
-    whereAnswers(() => json({}, 503));
-    show();
-    await screen.findByText(aiModelsEn.companies.missing);
-    expect(
-      screen.getByRole<HTMLButtonElement>("switch", { name: "Bold" }).disabled,
-    ).toBe(true);
-  });
+  expect(screen.queryByText(aiModelsEn.companies.missing)).toBeNull();
+  expect(screen.queryByText("Who can see what")).toBeNull();
 });
 
 describe("an answer that doesn't come", () => {
