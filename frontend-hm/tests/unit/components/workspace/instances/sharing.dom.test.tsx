@@ -143,9 +143,7 @@ test("the share dialog promises only the tasks that are open to everyone", async
         /open (its|their) library and see the tasks that are open to everyone\. They cannot read your conversations/,
       ),
     ).toBeDefined();
-    expect(document.body.textContent).not.toMatch(
-      /see (its|their) assignments/,
-    );
+    expect(document.body.textContent).not.toMatch(/see (its|their) tasks/);
     view.unmount();
   }
   gate.open = false;
@@ -177,7 +175,7 @@ test("the share dialog says what people get, and leaves out what a synth without
       memory_enabled,
     }));
   const one =
-    "The people you add can use it, open its library, see its assignments and read its instructions. They can't open your conversations";
+    "The people you add can use it, open its library, see its tasks and read its instructions. They can't open your conversations";
   const several =
     "The people you add can use them, open their libraries and read their instructions. They can't open your conversations";
   for (const [synthsShared, sentence] of [
@@ -202,7 +200,7 @@ test("until the new beginning is open the share dialog says what it said, and re
   const one = openShare([nova]);
   expect(
     screen.getByText(
-      "The people you add can talk to Nova, open its library and see its assignments. They cannot read your conversations, and you cannot read theirs. Sharing gives Nova none of their files.",
+      "The people you add can talk to Nova, open its library and see its tasks. They cannot read your conversations, and you cannot read theirs. Sharing gives Nova none of their files.",
     ),
   ).toBeDefined();
   expect(screen.getByText(copy.memoryNoticeForOwner("Nova"))).toBeDefined();
@@ -210,7 +208,7 @@ test("until the new beginning is open the share dialog says what it said, and re
   openShare([nova, orion]);
   expect(
     screen.getByText(
-      "The people you add can talk to these synths, open their library and see their assignments. They cannot read your conversations, and you cannot read theirs. Sharing gives the synths none of their files.",
+      "The people you add can talk to these synths, open their library and see their tasks. They cannot read your conversations, and you cannot read theirs. Sharing gives the synths none of their files.",
     ),
   ).toBeDefined();
   expect(screen.getByText(copy.memoryNoticeForOwner("Nova"))).toBeDefined();

@@ -586,8 +586,7 @@ it("allows exact containment recovery while its activation acknowledgement remai
 describe("an assignment that ends while it is edited", () => {
   const typed = "Compare it with the lease";
   const over = {
-    cancelled:
-      "This task was withdrawn, so changes can no longer be saved.",
+    cancelled: "This task was withdrawn, so changes can no longer be saved.",
     completed: "This task is done, so changes can no longer be saved.",
   };
   async function change(answer: () => Promise<api.WorkRecord>) {
@@ -602,8 +601,11 @@ describe("an assignment that ends while it is edited", () => {
       target: { value: typed },
     });
     return {
-      end: async (status: keyof typeof over) => {
-        value = record({ revision: 2, status });
+      end: async (
+        status: keyof typeof over,
+        now: Partial<api.WorkRecord> = {},
+      ) => {
+        value = record({ revision: 2, status, ...now });
         await act(() =>
           view.client.invalidateQueries({ queryKey: ["agent-work"] }),
         );
@@ -640,6 +642,34 @@ describe("an assignment that ends while it is edited", () => {
       expect(api.commandWork).toHaveBeenCalledTimes(1);
     },
   );
+  it.each([
+    ["cancelled", "This task was withdrawn."],
+    ["completed", "This task is done."],
+  ] as const)(
+    "says no more than that where what was typed is stored: %s",
+    async (status, sentence) => {
+      const { end } = await change(() => Promise.reject(new TypeError("x")));
+      await press("Save changes");
+      await screen.findByRole("button", { name: "Try again" });
+      await end(status, { objective: typed });
+      await screen.findByText(sentence);
+      expect(screen.queryByText(/no longer be saved|copy what/)).toBeNull();
+      expect(screen.queryByRole("button", { name: "Save changes" })).toBeNull();
+      // Nothing is lost by leaving, so nobody is asked.
+      await press("Cancel");
+      expect(screen.queryByRole("dialog")).toBeNull();
+    },
+  );
+  it("does not call it stored when only a part of it is", async () => {
+    const { end } = await change(() => Promise.reject(new TypeError("x")));
+    fireEvent.change(screen.getByLabelText("Priority"), {
+      target: { value: "urgent" },
+    });
+    await press("Save changes");
+    await screen.findByRole("button", { name: "Try again" });
+    await end("cancelled", { objective: typed });
+    await says("cancelled");
+  });
   it("says so instead of a refusal that comes with it", async () => {
     const changed = await change(() => {
       changed.at("cancelled");

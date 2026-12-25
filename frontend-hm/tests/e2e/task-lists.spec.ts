@@ -321,7 +321,7 @@ test("large text beside the menu leaves room for one of list and task, and Back 
   await open(page, TAB);
   const row = page.locator(`[data-assignment-row="${"8".repeat(32)}"]`);
   const heading = page.getByRole("heading", { name: "Read the new lease" });
-  const back = page.getByRole("link", { name: "Tasks" });
+  const back = page.getByRole("link", { name: "Tasks", exact: true });
   await row.click();
   // With text of the usual size both stand side by side.
   await expect(heading).toBeFocused();
