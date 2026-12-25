@@ -394,6 +394,14 @@ or the checkpoint was pruned, the caller gets status and error fields.
 A failed run also includes the SDK's `__error__` object. Losing access to a
 synth conversation while waiting prevents delivery.
 
+When the Gateway stops while either endpoint waits for an admitted run, the
+answer is 503 with `detail.code` `gateway_stopping`, `detail.thread_id`,
+`detail.run_id` and the run's address in `Content-Location`. Read that run
+before sending the request again: clients that repeat a 503 by themselves start
+a second run, unless they send the same `Idempotency-Key` to the thread-scoped
+endpoint. A request cut off before its run was admitted gets a plain 500
+without that code.
+
 Retrying a finished run whose SSE log is gone emits a `gap` frame
 (`stream_replay_gap`, `recovery: reload_durable_state`) on the creating
 `/runs/stream` endpoint and closes without an `end` frame; reload durable

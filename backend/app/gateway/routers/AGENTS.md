@@ -137,25 +137,10 @@ Stage removals on the same filesystem before updating the immutable ID. Recover 
 record ID and path. On ambiguity refuse access and retain bytes. Drain workers
 before releasing either lock. Qualify filesystem locks for multi-Gateway use.
 
-Work activation uses `start_run` with host-only attempt capability and stable run
-idempotency. Require agents read/write, runs create, access and an existing
-bound conversation; request bodies convey no authority.
-The route delegates orchestration to `gateway.work_execution.activate_work`;
-trusted in-process callers check their human owner's ceilings first and use the
-same binding/replay admission. `activate_work_run` retains launch/cancellation
-ownership and the shared `ACTIVATION_MESSAGE`.
-Trusted callers can compose a borrowed-writer `admission` guard for fresh
-reservations. The host checks it before writes and before commit; exact replay
-retains the original promise. `activation_receipt` is read-only and does not
-treat an unresolved runless reservation as completed run admission.
-Manager edits/cancellation of unresolved Work additionally require runs cancel and
-retry the persisted exact stop intent. Human-input replies never invoke activation.
-`dispatch_work_stop` reports pending/requested/settled for the original attempt,
-rechecking stop authority and captured thread/run guards after host reads. Only
-authoritative Work settlement ends follow-up; no-run and host ACKs do not.
-Trusted callers may supply `before_dispatch` to qualify caller custody with the
-immutable original attempt after host reads. It cannot replace the target; final
-request ceilings and host identity checks still follow it.
+Work activation goes through `gateway.work_execution.activate_work` with a
+host-only attempt capability; request bodies convey no authority. Read before
+changing activation or stops:
+[details](../../../docs/gateway-guidance-details.md#work-activation-and-stop-dispatch).
 
 Artifact range validators and bytes come from one opened file. POSIX streams
 the descriptor. Windows copies only the selected response bytes into a
@@ -183,13 +168,8 @@ Branch metadata inherits valid `assistant_id` values verbatim. Validate with
 `custom_agent_name` and clear invalid legacy values to null in the new row;
 leave the source record unchanged.
 
-Console usage attributes legacy rows without a per-model usage map to
-`model_name`, including their recorded `total_input_tokens`. Accumulate those
-inputs with newer usage buckets for the same model; do not infer cache hits.
-A counter that does not coerce to an integer contributes zero tokens instead
-of aborting the request, and non-finite pricing leaves that model's cost
-unreported; rows whose counters are all unusable still fall back to run-level
-totals. Regression coverage lives in `tests/test_console_router.py`.
+Console usage never fails on a legacy row's unusable counters or prices:
+[details](../../../docs/gateway-guidance-details.md#console-usage-of-legacy-rows).
 
 Shared scheduled-task update validation preserves an unchanged future `once`
 instant on a live task inside `scheduler.min_once_delay_seconds`; new/changed
@@ -291,26 +271,13 @@ tenant branding routes keep their existing authorization.
 are private, no-store. The live tenant logo keeps its own private five-minute cache. Both
 resolve the configured bundle through the shared off-loop reader.
 
-Managed-model `/discover` and `/import` require administrator access before
-reading credentials or making outbound requests. Discovery is read-only and
-bounded (20 seconds, 2 MiB, 2,000 IDs/20 pages); it never follows redirects
-and requests identity encoding, rejecting compressed bodies before decoding.
-Import probes each new profile, saves through the drained writer, and atomically
-deduplicates retries without changing existing disabled profiles. Saved-key reuse
-requires matching connection and revision, checked again under the write lock
-after probing (409 on change); provider errors remain redacted. On a
-tenant-written deployment save (unless switched off), test, discover and import
-pass `_require_allowed_endpoint` for a custom address (422 `endpoint_not_public`).
+Managed-model `/discover` and `/import` require an administrator before reading
+credentials or calling out:
+[details](../../../docs/gateway-guidance-details.md#managed-model-discovery-and-import).
 
-Agent-scoped memory routes take `agent_name` and validate it with
-`AGENT_NAME_PATTERN`; the backend must also declare
-`supports_agent_scoped_management` or the route answers 501. The two routes that
-create the scope — `POST /memory/facts` and `POST /memory/import` — additionally
-reject Windows reserved device names through `windows_incompatible_segment()`.
-The scope is a host directory (`agents/{name}/facts`), so the character class
-alone let the first write fail with `FileNotFoundError` and answer 500. Keep
-reads and deletes permissive: a scope an older release stored under a reserved
-name must stay exportable and clearable. Tests: `test_memory_router.py`.
+Agent-scoped memory routes validate `agent_name`; only the two that create a
+scope reject reserved names, so keep reads and deletes permissive:
+[details](../../../docs/gateway-guidance-details.md#agent-scoped-memory-routes).
 
 Continue under the caller’s capacity and write fence. Verify agent Use/readiness at offer and admission. Seed the requester’s exact destination/incarnation with the state writer and branch feed. Match seed event and message IDs for attribution; filter copied turns at memory enqueue. Distinguish stale choices from interrupted effects. Import via uploads or Home admission; recheck manifest and member inside the Home transaction and reuse its receipt.
 

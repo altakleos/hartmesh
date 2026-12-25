@@ -566,18 +566,10 @@ def _contents_are_shared() -> bool:
 
 async def _sandbox(chat: _Chat) -> None:
     """What still runs for it and has its folder open. Before the files."""
-    from deerflow.sandbox import sandbox_provider
-    from deerflow.sandbox.lease import run_sync_lifecycle_operation
-    from deerflow.sandbox.local.local_sandbox_provider import LocalSandboxProvider
+    from app.gateway.left_sessions import end_sandbox_of
 
-    provider = await run_sync_lifecycle_operation(lambda: sandbox_provider.get_sandbox_provider())
-    if isinstance(provider, LocalSandboxProvider):
-        return  # It runs commands on this machine and keeps nothing running.
-    if not hasattr(provider, "conversation_cleanup_scope"):
-        raise RuntimeError("This kind of sandbox has no way to end the one of a conversation")
     for owner in sorted(chat.owners):
-        async with provider.conversation_cleanup_scope(None, chat.thread_id, user_id=owner, helpers=True):
-            pass
+        await end_sandbox_of(chat.thread_id, user_id=owner)
 
 
 async def _waiting_memory(chat: _Chat) -> None:

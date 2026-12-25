@@ -357,6 +357,40 @@ async def test_reused_stream_with_a_replay_gap_replies_from_thread_state():
     assert [out.text for out in sent if out.is_final] == ["the admitted run's answer"]
 
 
+@pytest.mark.parametrize("saved", [None, "step"])
+@pytest.mark.parametrize(
+    ("run", "state", "expected"),
+    [
+        ({"status": "success"}, True, "the admitted run's answer"),
+        ({"status": "success"}, False, "The first part\n\nThe answer broke off here and may be incomplete."),
+        ({"status": "running"}, True, "The first part\n\nThe answer broke off here and may be incomplete."),
+        ({"status": "error"}, True, "The first part\n\nThe answer broke off here and may be incomplete."),
+        (None, True, "The first part\n\nThe answer broke off here and may be incomplete."),
+    ],
+)
+async def test_a_stream_that_lost_events_after_a_part_of_the_answer_does_not_pass_it_off_as_whole(run, state, expected, saved):
+    """The Gateway drops what a slow reader has not read yet, says so and closes the stream, while the run goes on."""
+    msg = _feishu()
+    manager = _manager()
+    manager._client = client = _client()
+
+    async def stream(thread_id, assistant_id, *, on_run_created=None, **kwargs):
+        on_run_created({"thread_id": thread_id, "run_id": "run-1"})
+        if saved:
+            yield SimpleNamespace(event="values", data={"messages": [{"type": "human", "content": "hi"}, {"type": "ai", "content": "I look first."}]})
+        yield SimpleNamespace(event="messages", data=[{"id": "ai-2", "content": "The first part", "type": "AIMessageChunk"}, {}])
+        yield SimpleNamespace(event="gap", data={"code": "stream_replay_gap", "recovery": "reload_durable_state"})
+
+    client.runs.stream = stream
+    client.runs.get = AsyncMock(return_value=run, side_effect=None if run else OSError("away"))
+    client.threads.get_state = AsyncMock(return_value=_state_with_turns(msg), side_effect=None if state else OSError("away"))
+    sent = _outbounds(manager)
+
+    await manager._handle_message(msg)
+
+    assert [out.text for out in sent if out.is_final] == [expected]
+
+
 @pytest.mark.parametrize(
     "detail",
     [

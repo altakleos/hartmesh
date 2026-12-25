@@ -366,7 +366,7 @@ async def test_from_chat_reports_actual_run_admission(monkeypatch, tmp_path, cha
                 return httpx.Response(failure, json={"detail": "Run admission rejected"})
             values = {"messages": [{"type": "ai", "content": "Done."}]}
             if path.endswith("/stream"):
-                return httpx.Response(200, headers={"content-type": "text/event-stream"}, content="event: values\ndata: " + json.dumps(values) + "\n\n")
+                return httpx.Response(200, headers={"content-type": "text/event-stream"}, content="event: values\ndata: " + json.dumps(values) + "\n\nevent: end\ndata: null\n\n")
             return httpx.Response(200, json=values)
         return httpx.Response(200, json={"metadata": {}})
 

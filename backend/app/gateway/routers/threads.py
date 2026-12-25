@@ -53,6 +53,7 @@ from app.gateway.deps import get_checkpointer, get_config, get_current_user_from
 from app.gateway.hidden_context import hide_context
 from app.gateway.history_seed import reserve_history_seed, write_history_seed
 from app.gateway.internal_auth import get_trusted_internal_owner_user_id
+from app.gateway.left_sessions import end_sessions_of
 from app.gateway.services import (
     abuild_checkpoint_state_accessor,
     build_checkpoint_state_mutation_accessor,
@@ -871,12 +872,18 @@ async def _delete_thread_data_with_reservation(thread_id: str, request: Request)
         else:
             cleanup = await prepare_conversation_cleanup(request, thread_id)
             if cleanup is not None:
+                await end_sessions_of(thread_id, user_id=cleanup._actor.subject_id)
                 provider = await run_sync_lifecycle_operation(get_sandbox_provider)
                 try:
                     async with provider.conversation_cleanup_scope(cleanup.paths, thread_id, user_id=cleanup._actor.subject_id):
                         removed = await cleanup.remove_files()
                         response = ThreadDeleteResponse(success=True, message=f"Deleted conversation files for {thread_id}" if removed else f"No conversation files for {thread_id}")
-                        return await _delete_thread_data_impl(thread_id, request, native_response=response, cleanup_owner=cleanup._actor.subject_id)
+                        response = await _delete_thread_data_impl(thread_id, request, native_response=response, cleanup_owner=cleanup._actor.subject_id)
+                        try:
+                            await cleanup.remove_files()  # What came until the row was gone.
+                        except Exception as error:
+                            logger.warning("Late files of deleted conversation %s could not be removed (%s)", sanitize_log_param(thread_id), type(error).__name__)
+                        return response
                 except InvalidPrincipal:
                     raise HTTPException(401, "Conversation owner is unavailable") from None
                 except (BackingUnavailable, FilesystemUnavailable, UnsafeSpacePath, OSError, RuntimeError):
@@ -934,6 +941,11 @@ async def delete_thread_remains(request: Request, thread_id: str, *, user_id: st
     if batch_repo is not None:
         await batch_repo.suppress_thread_continuations(thread_id, teardown=True)
 
+    # Native files are gone by now, and the sessions with them.
+    has_folder = False
+    if native_response is None:
+        await end_sessions_of(thread_id, user_id=user_id, sandbox=not instance_conversation)
+
     # Legacy IDs may predate the canonical filesystem-safe contract. They can
     # still be removed from metadata/checkpoint stores, but must never be
     # interpolated into a host path during cleanup.
@@ -947,6 +959,7 @@ async def delete_thread_remains(request: Request, thread_id: str, *, user_id: st
         except ValueError:
             response = ThreadDeleteResponse(success=True, message="Skipped local data cleanup for legacy thread ID")
         else:
+            has_folder = True
             # rmtree over a large workspace must not stall the loop. Drained, not
             # bare-awaited: cancelling the await abandons the worker, not the
             # removal, so the reservation would release while files are still
@@ -1052,9 +1065,6 @@ async def delete_thread_remains(request: Request, thread_id: str, *, user_id: st
     except Exception:
         logger.warning("Could not delete service questions for thread %s", sanitize_log_param(thread_id))
 
-    # Tear down any live browser session (best-effort). Sessions are keyed only
-    # by thread_id, so leaving one alive after the owner deletes the thread lets
-    # a later caller who guesses the id reuse the retained page/cookies.
     if instance_conversation:
         # Its working folder goes too, still under this delete's reservation; if this
         # fails, the maintenance pass removes it.
@@ -1067,30 +1077,15 @@ async def delete_thread_remains(request: Request, thread_id: str, *, user_id: st
             except Exception as error:
                 logger.warning("Could not remove the folder of deleted conversation %s yet (%s)", sanitize_log_param(thread_id), type(error).__name__)
         return response
-    try:
-        from deerflow.community.browser_automation import get_browser_session_manager
 
-        await get_browser_session_manager().close_session(thread_id)
-    except ImportError:
-        pass  # Playwright is an optional dependency.
-    except Exception:
-        logger.debug("Could not close browser session for %s (not critical)", sanitize_log_param(thread_id))
-
-    # Tear down persistent MCP sessions scoped to this user/thread (best-effort).
-    # The same invariant as the browser session above applies, and harder: a
-    # persistent stdio MCP server such as Playwright keeps retained pages and
-    # cookies, and its leaked owner task plus subprocess keep holding memory and
-    # file descriptors. Scope keys encode user/thread/incarnation, so the whole
-    # thread identity is closed across every incarnation -- a legacy
-    # (incarnation-less) scope and a newer versioned scope are both stale once
-    # the thread is gone, and reading the current incarnation here would race a
-    # concurrently minted one. See #5188.
-    try:
-        from deerflow.mcp.session_pool import get_session_pool
-
-        await get_session_pool().close_thread_scope(user_id=user_id, thread_id=thread_id)
-    except Exception:
-        logger.debug("Could not close MCP sessions for %s (not critical)", sanitize_log_param(thread_id))
+    # Opening a page and warming up a sandbox ask only for the row, so both could
+    # begin again until it was gone. Now that ends for good, and what it left goes.
+    await end_sessions_of(thread_id, user_id=user_id, sandbox=native_response is None, again=True)
+    if has_folder:
+        try:
+            await await_drained(run_file_io(_delete_thread_data, thread_id, user_id=user_id))
+        except HTTPException:
+            logger.warning("Late files of deleted conversation %s could not be removed", sanitize_log_param(thread_id))
 
     return response
 
