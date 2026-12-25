@@ -138,10 +138,18 @@ interface Outcome {
   start?: { refusal: Refusal; action: string; combined?: boolean };
   retry?: Pending;
 }
-/** Whether the page shows what was asked for. A start that is only reserved may still need its retry. */
+/**
+ * Whether the page shows what was asked for. A start that is only reserved may
+ * still need its retry. An edit is never told from somebody else's, so it is
+ * asked for again; the server answers the same request as it did before.
+ */
 function shows(intent: Pending, lost: boolean, before?: string | null) {
   return ({ record }: Page & { record?: api.WorkRecord }) => {
     if (!record || intent.kind === "delegate") return false;
+    if (intent.kind === "command" && intent.body.action === "reconcile_attempt")
+      return (
+        !unresolved(record) || record.attempt?.id !== intent.body.attempt_id
+      );
     if (intent.kind === "command")
       return intent.body.action === "cancel"
         ? record.status === "cancelled"
@@ -2103,6 +2111,7 @@ function WorkDetail({
         className="empty:-mt-4"
         tabIndex={-1}
         data-assignment-status
+        data-told-next
         aria-live="polite"
       >
         {!task?.withdrawn && record.status === "cancelled" && cancelled && (

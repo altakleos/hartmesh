@@ -1,4 +1,10 @@
-import { useCallback, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 
 /** What a page shows of one work or task, as it was last read. */
 export interface Page {
@@ -40,6 +46,39 @@ function fate<T, P extends Page>(told: Told<T, P>, page: P | undefined) {
     : "shown";
 }
 
+/** Where a screen says how things are now, with what can be done about it. */
+const NEXT = "[data-told-next]";
+
+/** Keeps the focus near when it was in what was said, and goes with it. */
+function useFocusAfter(said: unknown, elsewhere: boolean) {
+  const last = useRef<EventTarget | null>(null);
+  const before = useRef(said);
+  useEffect(() => {
+    const note = ({ target }: FocusEvent) => (last.current = target);
+    document.addEventListener("focusin", note);
+    return () => document.removeEventListener("focusin", note);
+  }, []);
+  useLayoutEffect(() => {
+    const went = before.current !== null && before.current !== said;
+    before.current = said;
+    if (
+      !went ||
+      elsewhere ||
+      document.activeElement !== document.body ||
+      !(last.current instanceof HTMLElement) ||
+      last.current.isConnected
+    )
+      return;
+    const box = document.querySelector<HTMLElement>(NEXT);
+    (
+      box?.querySelector<HTMLElement>("button:not(:disabled)") ??
+      (box?.matches("[tabindex]")
+        ? box
+        : box?.querySelector<HTMLElement>("[tabindex]"))
+    )?.focus();
+  }, [said, elsewhere]);
+}
+
 /**
  * Keeps what is said of the newest act with what it was about. It is told only
  * there, or on a general page while it is not confirmed. It goes for good once
@@ -78,5 +117,7 @@ export function useTold<T, P extends Page>(
     (told: Told<T, P> | null) => setKept(told ? { told } : undefined),
     [],
   );
-  return { said: kept && is !== "elsewhere" ? kept.told.said : null, tell };
+  const said = kept && is !== "elsewhere" ? kept.told.said : null;
+  useFocusAfter(said, is === "elsewhere");
+  return { said, tell };
 }

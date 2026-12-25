@@ -142,6 +142,7 @@ export function AssignmentPageForm({
   const objective = useRef<HTMLTextAreaElement>(null);
   const criteria = useRef<HTMLTextAreaElement>(null);
   const refusal = useRef<HTMLDivElement>(null);
+  const endSaid = useRef<HTMLParagraphElement>(null);
   const opener = useRef<HTMLElement>(null);
   const keepEditing = useRef<HTMLButtonElement>(null);
   const sourcesChanged =
@@ -180,7 +181,15 @@ export function AssignmentPageForm({
     !!record?.human_input_request_id ||
     (!!record?.blocker && !record.blocker.resolution);
   const warnAtSave = openQuestion && error === copy.stale;
-  const refused = !saving && (!!error || !!retry);
+  // It ended meanwhile. While an answer is awaited or missing, that is told first.
+  const ended =
+    basis &&
+    !saving &&
+    !retry &&
+    (record?.status === "cancelled" || record?.status === "completed")
+      ? copy.editEnded[record.status]
+      : null;
+  const refused = !saving && !ended && (!!error || !!retry);
   useLayoutEffect(() => {
     if (refused) refusal.current?.focus({ preventScroll: true });
   }, [refused]);
@@ -191,6 +200,15 @@ export function AssignmentPageForm({
       });
     }
   }, [refused, warnAtSave]);
+  useLayoutEffect(() => {
+    if (!ended) return;
+    // Whatever had the focus is gone or switched off. Somebody who is typing
+    // stays there, and sees beside the field why nothing more goes in.
+    const at = document.activeElement;
+    if (at === document.body || at?.matches(":disabled"))
+      endSaid.current?.focus({ preventScroll: true });
+    endSaid.current?.scrollIntoView?.({ block: "nearest" });
+  }, [ended]);
 
   function edit<K extends keyof typeof initial>(
     field: K,
@@ -203,7 +221,7 @@ export function AssignmentPageForm({
   }
 
   function save() {
-    if (saving || retry) return;
+    if (saving || retry || ended) return;
     setSubmitted(true);
     if (!draft.objective.trim() || !draft.criteria.trim()) {
       const firstInvalid = draft.objective.trim() ? criteria : objective;
@@ -252,201 +270,226 @@ export function AssignmentPageForm({
               {copy.editWorking(instance.name)}
             </p>
           )}
-        {openQuestion && !warnAtSave && (
+        {openQuestion && !warnAtSave && !ended && (
           <p className="flex gap-2 rounded-xl bg-amber-500/10 p-4 wrap-anywhere">
             <TriangleAlert className="size-5 shrink-0" aria-hidden />
             {copy.editQuestion}
           </p>
         )}
-        <fieldset disabled={saving || !!retry} className="min-w-0 space-y-4">
-          <label className="block space-y-1 font-medium">
-            <span id={`${id}-objective-label`}>{copy.objective}</span>
-            <textarea
-              data-theme-part="field"
-              ref={objective}
-              maxLength={4096}
-              value={draft.objective}
-              onChange={(event) => edit("objective", event.target.value)}
-              placeholder={copy.objectiveExample}
-              aria-labelledby={`${id}-objective-label`}
-              aria-required="true"
-              aria-invalid={invalidObjective}
-              aria-describedby={
-                invalidObjective ? `${id}-objective` : undefined
-              }
-              className="border-input bg-card focus-visible:outline-ring aria-invalid:border-destructive min-h-32 w-full rounded-lg border px-3 py-2 font-normal focus-visible:outline-2"
-            />
-            {invalidObjective && (
-              <span
-                id={`${id}-objective`}
-                className="text-destructive block text-sm"
-              >
-                {copy.objectiveRequired}
-              </span>
-            )}
-          </label>
-          <label className="block space-y-1 font-medium">
-            <span id={`${id}-criteria-label`}>{copy.criteria}</span>
-            <textarea
-              data-theme-part="field"
-              ref={criteria}
-              maxLength={4096}
-              value={draft.criteria}
-              onChange={(event) => edit("criteria", event.target.value)}
-              aria-labelledby={`${id}-criteria-label`}
-              aria-required="true"
-              aria-invalid={invalidCriteria}
-              aria-describedby={`${id}-criteria`}
-              className="border-input bg-card focus-visible:outline-ring aria-invalid:border-destructive min-h-24 w-full rounded-lg border px-3 py-2 font-normal focus-visible:outline-2"
-            />
-            <span
-              id={`${id}-criteria`}
-              className={
-                invalidCriteria
-                  ? "text-destructive block text-sm"
-                  : "text-muted-foreground block text-sm"
-              }
-            >
-              {invalidCriteria ? copy.criteriaRequired : copy.criteriaHelp}
-            </span>
-          </label>
-          {!!policy?.responsibilities?.length && (
-            <label className="block space-y-1">
-              {work.responsibility}
-              <select
+        <div className="min-w-0 space-y-4">
+          <fieldset disabled={saving || !!retry} className="min-w-0 space-y-4">
+            <label className="block space-y-1 font-medium">
+              <span id={`${id}-objective-label`}>{copy.objective}</span>
+              <textarea
                 data-theme-part="field"
-                className="control-target border-input bg-card block w-full rounded-lg border px-3"
-                value={draft.responsibility}
-                onChange={(event) => edit("responsibility", event.target.value)}
-              >
-                <option value="">—</option>
-                {policy.responsibilities.map((item) => (
-                  <option key={item.key} value={item.key}>
-                    {item.label}
-                  </option>
-                ))}
-              </select>
+                ref={objective}
+                readOnly={!!ended}
+                maxLength={4096}
+                value={draft.objective}
+                onChange={(event) => edit("objective", event.target.value)}
+                placeholder={copy.objectiveExample}
+                aria-labelledby={`${id}-objective-label`}
+                aria-required="true"
+                aria-invalid={invalidObjective}
+                aria-describedby={
+                  invalidObjective ? `${id}-objective` : undefined
+                }
+                className="border-input bg-card focus-visible:outline-ring aria-invalid:border-destructive min-h-32 w-full rounded-lg border px-3 py-2 font-normal focus-visible:outline-2"
+              />
+              {invalidObjective && (
+                <span
+                  id={`${id}-objective`}
+                  className="text-destructive block text-sm"
+                >
+                  {copy.objectiveRequired}
+                </span>
+              )}
             </label>
-          )}
-          <section className="space-y-2">
-            <h2 className="font-medium">{copy.files}</h2>
-            {basis?.sources.some((source) => source.kind === "unavailable") && (
-              <label className="flex items-center gap-2">
-                <input
-                  type="checkbox"
-                  checked={replaceMissing}
-                  disabled={replaceMissing}
-                  onChange={() => {
-                    setReplaceMissing(true);
-                    setSources((current) =>
-                      current.filter((source) => source.kind !== "unavailable"),
-                    );
-                  }}
-                />
-                {work.replaceUnavailable}
-              </label>
-            )}
-            {sources.length > 0 && (
-              <ul className="space-y-2">
-                {sources.map((source, index) => {
-                  const name =
-                    source.kind === "space_file"
-                      ? (source.path.split("/").at(-1) ?? "")
-                      : work.unavailableSource;
-                  return (
-                    <li
-                      data-theme-part="card"
-                      key={
-                        source.kind === "space_file"
-                          ? `${source.space_id}:${source.path}`
-                          : `unavailable-${index}`
-                      }
-                      className="border-border bg-card flex items-center justify-between gap-2 rounded-lg border p-2"
-                    >
-                      <span className="min-w-0 wrap-anywhere">{name}</span>
-                      <Button
-                        type="button"
-                        variant="outline"
-                        disabled={needsConsent}
-                        aria-label={copy.removeFile(name)}
-                        onClick={() =>
-                          setSources((current) =>
-                            current.filter((_, item) => item !== index),
-                          )
-                        }
-                      >
-                        {work.removeSource}
-                      </Button>
-                    </li>
-                  );
-                })}
-              </ul>
-            )}
-            {unavailable && (
-              <p role="alert" className="text-destructive text-sm">
-                {work.replaceUnavailable}
+            {ended && (
+              <p
+                ref={endSaid}
+                tabIndex={-1}
+                role="alert"
+                className="text-destructive scroll-my-4 wrap-anywhere"
+              >
+                {ended}
               </p>
             )}
-            <AssignmentFilePicker
-              instance={instance}
-              selected={sources.filter(
-                (source) => source.kind === "space_file",
-              )}
-              add={(source) => setSources((current) => [...current, source])}
-            />
-            <p className="text-muted-foreground text-sm">{copy.filesHelp}</p>
-          </section>
-          {manager && (
-            <>
-              <label className="block space-y-1 font-medium">
-                {copy.dueField}
-                <Input
-                  type="datetime-local"
-                  value={draft.due}
-                  onChange={(event) => edit("due", event.target.value)}
-                  aria-describedby={`${id}-due`}
-                />
-                <span
-                  id={`${id}-due`}
-                  className="text-muted-foreground block text-sm font-normal"
-                >
-                  {copy.dueHelp}
-                </span>
-              </label>
-              <label className="block space-y-1 font-medium">
-                {work.priority}
+            <label className="block space-y-1 font-medium">
+              <span id={`${id}-criteria-label`}>{copy.criteria}</span>
+              <textarea
+                data-theme-part="field"
+                ref={criteria}
+                readOnly={!!ended}
+                maxLength={4096}
+                value={draft.criteria}
+                onChange={(event) => edit("criteria", event.target.value)}
+                aria-labelledby={`${id}-criteria-label`}
+                aria-required="true"
+                aria-invalid={invalidCriteria}
+                aria-describedby={`${id}-criteria`}
+                className="border-input bg-card focus-visible:outline-ring aria-invalid:border-destructive min-h-24 w-full rounded-lg border px-3 py-2 font-normal focus-visible:outline-2"
+              />
+              <span
+                id={`${id}-criteria`}
+                className={
+                  invalidCriteria
+                    ? "text-destructive block text-sm"
+                    : "text-muted-foreground block text-sm"
+                }
+              >
+                {invalidCriteria ? copy.criteriaRequired : copy.criteriaHelp}
+              </span>
+            </label>
+          </fieldset>
+          <fieldset
+            disabled={saving || !!retry || !!ended}
+            className="min-w-0 space-y-4"
+          >
+            {!!policy?.responsibilities?.length && (
+              <label className="block space-y-1">
+                {work.responsibility}
                 <select
                   data-theme-part="field"
                   className="control-target border-input bg-card block w-full rounded-lg border px-3"
-                  value={draft.priority}
+                  value={draft.responsibility}
                   onChange={(event) =>
-                    edit("priority", event.target.value as WorkPriority)
+                    edit("responsibility", event.target.value)
                   }
                 >
-                  {(["low", "normal", "high", "urgent"] as const).map(
-                    (priority) => (
-                      <option key={priority} value={priority}>
-                        {work[priority]}
-                      </option>
-                    ),
-                  )}
+                  <option value="">—</option>
+                  {policy.responsibilities.map((item) => (
+                    <option key={item.key} value={item.key}>
+                      {item.label}
+                    </option>
+                  ))}
                 </select>
               </label>
-              {policy?.review_required === false ? (
-                <label className="control-target flex items-center gap-2">
+            )}
+            <section className="space-y-2">
+              <h2 className="font-medium">{copy.files}</h2>
+              {basis?.sources.some(
+                (source) => source.kind === "unavailable",
+              ) && (
+                <label className="flex items-center gap-2">
                   <input
                     type="checkbox"
-                    checked={draft.review}
-                    onChange={(event) => edit("review", event.target.checked)}
+                    checked={replaceMissing}
+                    disabled={replaceMissing}
+                    onChange={() => {
+                      setReplaceMissing(true);
+                      setSources((current) =>
+                        current.filter(
+                          (source) => source.kind !== "unavailable",
+                        ),
+                      );
+                    }}
                   />
-                  {work.reviewRequired}
+                  {work.replaceUnavailable}
                 </label>
-              ) : (
-                <p>{copy.review}</p>
               )}
-            </>
-          )}
-        </fieldset>
+              {sources.length > 0 && (
+                <ul className="space-y-2">
+                  {sources.map((source, index) => {
+                    const name =
+                      source.kind === "space_file"
+                        ? (source.path.split("/").at(-1) ?? "")
+                        : work.unavailableSource;
+                    return (
+                      <li
+                        data-theme-part="card"
+                        key={
+                          source.kind === "space_file"
+                            ? `${source.space_id}:${source.path}`
+                            : `unavailable-${index}`
+                        }
+                        className="border-border bg-card flex items-center justify-between gap-2 rounded-lg border p-2"
+                      >
+                        <span className="min-w-0 wrap-anywhere">{name}</span>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          disabled={needsConsent}
+                          aria-label={copy.removeFile(name)}
+                          onClick={() =>
+                            setSources((current) =>
+                              current.filter((_, item) => item !== index),
+                            )
+                          }
+                        >
+                          {work.removeSource}
+                        </Button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+              {unavailable && (
+                <p role="alert" className="text-destructive text-sm">
+                  {work.replaceUnavailable}
+                </p>
+              )}
+              <AssignmentFilePicker
+                instance={instance}
+                selected={sources.filter(
+                  (source) => source.kind === "space_file",
+                )}
+                add={(source) => setSources((current) => [...current, source])}
+              />
+              <p className="text-muted-foreground text-sm">{copy.filesHelp}</p>
+            </section>
+            {manager && (
+              <>
+                <label className="block space-y-1 font-medium">
+                  {copy.dueField}
+                  <Input
+                    type="datetime-local"
+                    value={draft.due}
+                    onChange={(event) => edit("due", event.target.value)}
+                    aria-describedby={`${id}-due`}
+                  />
+                  <span
+                    id={`${id}-due`}
+                    className="text-muted-foreground block text-sm font-normal"
+                  >
+                    {copy.dueHelp}
+                  </span>
+                </label>
+                <label className="block space-y-1 font-medium">
+                  {work.priority}
+                  <select
+                    data-theme-part="field"
+                    className="control-target border-input bg-card block w-full rounded-lg border px-3"
+                    value={draft.priority}
+                    onChange={(event) =>
+                      edit("priority", event.target.value as WorkPriority)
+                    }
+                  >
+                    {(["low", "normal", "high", "urgent"] as const).map(
+                      (priority) => (
+                        <option key={priority} value={priority}>
+                          {work[priority]}
+                        </option>
+                      ),
+                    )}
+                  </select>
+                </label>
+                {policy?.review_required === false ? (
+                  <label className="control-target flex items-center gap-2">
+                    <input
+                      type="checkbox"
+                      checked={draft.review}
+                      onChange={(event) => edit("review", event.target.checked)}
+                    />
+                    {work.reviewRequired}
+                  </label>
+                ) : (
+                  <p>{copy.review}</p>
+                )}
+              </>
+            )}
+          </fieldset>
+        </div>
         {instance.sharing === "shared" && (
           <p className="text-muted-foreground text-sm wrap-anywhere">
             {work.sharedNotice(instance.name)}
@@ -455,7 +498,7 @@ export function AssignmentPageForm({
         {!basis && (
           <p className="text-muted-foreground text-sm">{copy.saveHelp}</p>
         )}
-        {(!!error || retry !== undefined) && (
+        {(!!error || retry !== undefined) && !ended && (
           <div
             ref={refusal}
             tabIndex={-1}
@@ -480,7 +523,7 @@ export function AssignmentPageForm({
               >
                 {saving ? t.common.loading : copy.retry}
               </Button>
-            ) : (
+            ) : ended ? null : (
               <Button
                 type="submit"
                 className={NARROW_BUTTON}
