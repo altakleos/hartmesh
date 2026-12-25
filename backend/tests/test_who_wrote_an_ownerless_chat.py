@@ -133,6 +133,10 @@ def test_whatever_came_beside_the_replies_leaves_it_in_doubt(house):
         assert asks.patch(f"/api/threads/{chat}", json={"metadata": {"note": WORDS}}).status_code == 200
     house.sql(NO_OWNER, chat=chat)
     assert [house.ask(person, chat, "messages").status_code for person in ("casey", "toni")] == [404, 404]
+    # So does a name that no state has, as when what gave it was lost and the row stayed.
+    chat = house.chat(person="casey")
+    house.sql("UPDATE threads_meta SET display_name = 'Toni named it', user_id = NULL WHERE thread_id = :chat", chat=chat)
+    assert [house.ask(person, chat, "messages").status_code for person in ("casey", "toni")] == [404, 404]
 
 
 def _gets_it(house, chat, what):

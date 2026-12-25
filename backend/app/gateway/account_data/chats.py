@@ -350,7 +350,7 @@ async def whose(app, sf, account_id: str, thread_id: str, reservation: str = "",
     if others or of_nobody or any(person != account_id for _name, _how, person in named):
         return Proof.DOUBT
     if any(name in _REPLIES for name, _how, _person in named):
-        proved = going or _says_nothing(row.metadata_json if row is not None else None)
+        proved = going or row is None or (_says_nothing(row.metadata_json) and await _named_as_saved(app, row))
         return Proof.THEIRS if proved and await _all_from_replies(app, sf, account_id, thread_id, going) else Proof.DOUBT
     if row is not None:
         # Its row may hold a title of somebody's, and only a reply would tell whose.
@@ -369,6 +369,14 @@ _NOTED = {
 
 def _says_nothing(noted: dict | None) -> bool:
     return not noted or (set(noted) <= _NOTED and not noted.get("writes"))
+
+
+async def _named_as_saved(app, row: ThreadMetaRow) -> bool:
+    """Whether the name in the row is the one in the latest state, where it can be told whose it is."""
+    if not row.display_name or (saver := getattr(app.state, "checkpointer", None)) is None:
+        return True
+    found = await saver.aget_tuple({"configurable": {"thread_id": row.thread_id, "checkpoint_ns": ""}})
+    return found is not None and found.checkpoint["channel_values"].get("title") == row.display_name
 
 
 async def _all_from_replies(app, sf, account_id: str, thread_id: str, going: bool) -> bool:
