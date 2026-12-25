@@ -100,8 +100,9 @@ const visits: Record<
       .getByRole("dialog")
       .last()
       .getByRole("button")
+      // In Chinese the window's own button is called the same and comes last.
       .filter({ hasText: /Switch off|关闭/ })
-      .last()
+      .first()
       .click();
     await told("the model switched off");
     await settings(page).getByRole("switch", { name: "Quarry Max" }).click();

@@ -17,7 +17,8 @@ async function whole(page: Page, before?: string) {
       const part = (await windows.count())
         ? windows.last()
         : page.getByRole("main").first();
-      const now = await part.ariaSnapshot();
+      // A window that opens between the two lines hides `main`: look again.
+      const now = await part.ariaSnapshot({ timeout: 2_000 }).catch(() => "");
       const quiet = now === last;
       last = now;
       return quiet ? now : "";
