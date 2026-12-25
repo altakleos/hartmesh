@@ -5,6 +5,7 @@ Casey had the address and wrote there. Neither may get it by asking for it.
 """
 
 import copy
+import json
 import threading
 import time
 import uuid
@@ -14,13 +15,14 @@ from langchain_core.messages import AIMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
 from langgraph.checkpoint.base import uuid6
 from support.real_gateway import ANSWER, AnsweringModel, started_again
-from support.two_people import NO_OWNER, NO_ROW, WORDS, run_with
+from support.two_people import NO_OWNER, NO_ROW, WORDS, requests_for, run_with
 from support.two_people import house as house
 from support.two_people import real_gateway as real_gateway
 
 from app.gateway import unowned_chats
 from app.gateway.account_data.chats import whose as really_whose
 from deerflow.config import app_config
+from deerflow.persistence.scheduled_tasks.model import TERMINAL_RUN_STATUSES
 from deerflow.persistence.thread_meta.memory import THREADS_NS
 from deerflow.runtime import checkpoint_mode
 
@@ -195,6 +197,86 @@ def test_an_ordinary_chat_is_its_writers_however_its_replies_ended(house, monkey
         assert house.ask("casey", chat, "messages").status_code == 404
         house.sql(NO_OWNER, chat=chat)
         assert house.ask("toni", chat, "messages").status_code == 200
+
+
+def _noted(house, chat, table="threads_meta"):
+    """What is noted in the row of a chat, or with each of its replies."""
+    found = [noted for (noted,) in house.sql(f"SELECT metadata_json FROM {table} WHERE thread_id = :chat", chat=chat)]
+    return [json.loads(noted) if isinstance(noted, str) else noted for noted in found]
+
+
+def _notes(house, chat, noted):
+    house.sql("UPDATE threads_meta SET metadata_json = :noted, user_id = NULL WHERE thread_id = :chat", noted=json.dumps(noted), chat=chat)
+
+
+def _scheduled(house, times=1, **more):
+    """The chats a schedule of Toni's began, one each time."""
+    timed = {"title": "Rounds", "prompt": "Go round.", "schedule_type": "cron", "schedule_spec": {"cron": "0 9 1 1 *"}, "timezone": "UTC"}
+    chats = []
+    with house.as_("toni") as asks:
+        made = asks.post("/api/scheduled-tasks", json=timed | more)
+        assert made.status_code in (200, 201), made.text
+        for _ in range(times):
+            begun = asks.post(f"/api/scheduled-tasks/{made.json()['id']}/trigger")
+            assert begun.status_code == 200, begun.text
+            chats.append(begun.json()["thread_id"])
+            until = time.monotonic() + 60
+            # The schedule's own record ends last, and only then can it begin another. With a goal nobody judges here it ends otherwise.
+            while house.sql("SELECT status FROM scheduled_task_runs WHERE thread_id = :chat", chat=chats[-1])[0][0] not in TERMINAL_RUN_STATUSES:
+                assert time.monotonic() < until
+                time.sleep(0.1)
+    return chats
+
+
+def test_a_chat_a_schedule_began_is_its_persons(house):
+    first, chat = _scheduled(house, times=2)
+    [noted] = _noted(house, chat)
+    assert noted["scheduled_previous_thread_id"] == first
+
+    others = {
+        "another task": noted | {"scheduled_task_id": "task-made-up"},
+        "another time of the same task": _noted(house, first)[0],
+        "a goal": noted | {"scheduled_goal_objective": WORDS},
+        "one note more": noted | {"note": WORDS},
+    }
+    for what, instead in others.items():
+        _notes(house, chat, instead)
+        assert [house.ask(person, chat, "messages").status_code for person in ("casey", "toni")] == [404, 404], what
+        assert house.owner(chat) is None, what
+    _notes(house, chat, noted)
+    _gets_it(house, chat, "begun by a schedule")
+
+    # The same notes with somebody else's reply prove nothing for either of them.
+    house.sql("UPDATE runs SET user_id = :casey WHERE thread_id = :chat", casey=house.ids["casey"], chat=first)
+    house.sql(NO_OWNER, chat=first)
+    assert [house.ask(person, first, "messages").status_code for person in ("casey", "toni")] == [404, 404]
+
+    # A goal is saved beside the replies, also a schedule's own.
+    [chat] = _scheduled(house, goal_objective="All rooms seen")
+    assert _noted(house, chat)[0]["scheduled_goal_objective"] == "All rooms seen"
+    _nobodys(house, chat, "a schedule with a goal")
+
+
+def test_nobody_can_send_the_notes_of_a_schedule_with_a_reply(house):
+    _first, chat = _scheduled(house, times=2)
+    theirs = {key: value for key, value in _noted(house, chat)[0].items() if key != "deerflow_origin"}
+    assert {"scheduled_task_id", "scheduled_task_run_id", "scheduled_previous_thread_id"} <= set(theirs)
+    forged = theirs | {"scheduled_goal_objective": WORDS, "scheduled_tool_created": True}
+
+    for name in ("run", "stream", "run named in the body", "stream named in the body"):
+        chat = _begun(house, "casey")
+        method, path, body = requests_for(chat)[name]
+        configured = body.get("config", {}) | {"metadata": forged}
+        with house.as_("casey") as asks:
+            answered = asks.request(method, path, json=body | {"metadata": forged | {"note": "mine"}, "config": configured})
+            assert answered.status_code == 200 and ANSWER in answered.text, (name, answered.text)
+            # In the row anybody may enter them, for their own chat.
+            assert asks.patch(f"/api/threads/{chat}", json={"metadata": theirs}).status_code == 200
+        [reply] = _noted(house, chat, "runs")
+        assert reply["note"] == "mine" and not set(forged) & set(reply), name
+        assert theirs.items() <= _noted(house, chat)[0].items()
+        house.sql(NO_OWNER, chat=chat)
+        assert house.ask("casey", chat, "messages").status_code == 404, name
 
 
 def test_a_chat_saved_in_steps_is_its_writers_too(house, tmp_path, monkeypatch):

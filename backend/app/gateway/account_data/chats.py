@@ -350,7 +350,7 @@ async def whose(app, sf, account_id: str, thread_id: str, reservation: str = "",
     if others or of_nobody or any(person != account_id for _name, _how, person in named):
         return Proof.DOUBT
     if any(name in _REPLIES for name, _how, _person in named):
-        proved = going or row is None or (_says_nothing(row.metadata_json) and await _named_as_saved(app, row))
+        proved = going or row is None or (await _noted_with_a_reply(sf, account_id, row) and await _named_as_saved(app, row))
         return Proof.THEIRS if proved and await _all_from_replies(app, sf, account_id, thread_id, going) else Proof.DOUBT
     if row is not None:
         # Its row may hold a title of somebody's, and only a reply would tell whose.
@@ -367,8 +367,21 @@ _NOTED = {
 }
 
 
-def _says_nothing(noted: dict | None) -> bool:
-    return not noted or (set(noted) <= _NOTED and not noted.get("writes"))
+def _not_the_products(noted: dict | None) -> dict:
+    return {key: value for key, value in (noted or {}).items() if key not in _NOTED or (key == "writes" and value)}
+
+
+async def _noted_with_a_reply(sf, account_id: str, row: ThreadMetaRow) -> bool:
+    """Whether all that was sent for the row came with one reply of the person's in this conversation.
+
+    A reply that begins a conversation leaves what is noted about itself in the row too,
+    as a schedule's does. The names of the notes tell nothing, anybody could enter those.
+    """
+    if not (sent := _not_the_products(row.metadata_json)):
+        return True
+    async with sf() as session:
+        replies = await session.scalars(sa.select(RunRow.metadata_json).where(RunRow.thread_id == row.thread_id, RunRow.user_id == account_id, RunRow.operation_kind == "run"))
+        return any(isinstance(noted, dict) and sent.items() <= noted.items() for noted in replies)
 
 
 async def _named_as_saved(app, row: ThreadMetaRow) -> bool:
@@ -406,7 +419,7 @@ async def _all_from_replies(app, sf, account_id: str, thread_id: str, going: boo
         if nearest >= 0 and time <= written[nearest][1]:
             continue
         found = await saver.aget_tuple({"configurable": {"thread_id": thread_id, "checkpoint_ns": ns, "checkpoint_id": own}})
-        if found is None or found.checkpoint.get("channel_values") or found.checkpoint.get("channel_versions") or found.pending_writes or not _says_nothing(found.metadata):
+        if found is None or found.checkpoint.get("channel_values") or found.checkpoint.get("channel_versions") or found.pending_writes or _not_the_products(found.metadata):
             return False
     return True
 
