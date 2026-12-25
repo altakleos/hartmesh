@@ -179,7 +179,7 @@ const table: [string, Partial<NeededService>, string, string[]][] = [
   [
     "connected and off here",
     { state: "not-in-use" },
-    "Your account kim@example.test is connected. Switch it on here to let Nova use it. Without it, paste them.",
+    "Your account kim@example.test is connected. Switch it on here to let Nova use it. It can do everything Sample Mail offers. Without it, paste them.",
     ["Let Nova use your Sample Mail"],
   ],
   [
@@ -330,6 +330,20 @@ test.each(reasons)(
     }
   },
 );
+
+test("a switch with nothing to choose says that it gives everything, unless the provider limits it", async () => {
+  const everything = "It can do everything Sample Mail offers.";
+  for (const [changes, expected] of [
+    [{}, true],
+    [{ choices: choiceWords }, false],
+    [{ limited: true }, false],
+  ] as const) {
+    rows = [service({ state: "not-in-use", ...changes })];
+    show();
+    expect((await said())?.includes(everything)).toBe(expected);
+    cleanSynth();
+  }
+});
 
 test("with a shared synth the two rows with a switch, and the question, say what colleagues hear", async () => {
   for (const here of ["in-use", "not-in-use"] as const) {

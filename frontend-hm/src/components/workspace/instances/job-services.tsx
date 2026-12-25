@@ -398,7 +398,12 @@ function ServiceRow({
     });
   const sentences = {
     "in-use": [gives, fmt(has ? words.uses : words.usesNameless, args)],
-    "not-in-use": [fmt(has ? words.off : words.offNameless, args), without],
+    // With nothing to choose the switch gives all of it, and says so before it is pressed.
+    "not-in-use": [
+      fmt(has ? words.off : words.offNameless, args),
+      ...(row.choices || row.limited ? [] : [fmt(words.everything)]),
+      without,
+    ],
     "needs-reconnect": [fmt(reconnectText(t, row.reason))],
     "not-connected": [gives, without],
     // Of an account that is there it says that nothing uses it now.

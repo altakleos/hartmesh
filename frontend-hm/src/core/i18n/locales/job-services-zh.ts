@@ -12,6 +12,7 @@ export const jobServicesZh: JobServicesCopy = {
     "同事无法使用你的账号，但 {name} 可能会把在其中看到的内容告诉他们。",
   off: "你的账号 {account} 已连接。在这里开启后，{name} 才能使用它。",
   offNameless: "你的账号已连接。在这里开启后，{name} 才能使用它。",
+  everything: "它可以使用 {service} 提供的所有功能。",
   ask: "你的公司尚未开启此服务。请联系管理员。",
   setUpFirst: "你的公司尚未设置此服务。只需为所有人设置一次。",
   question: {
