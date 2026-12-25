@@ -172,6 +172,8 @@ function useActs(task: SynthTaskDetail, done: () => void) {
     (refused.stood !== stands || !task.acts.includes(refused.act))
   )
     setRefused(undefined);
+  // It was done after all, or cannot be done any more.
+  if (lost && !busy && !task.acts.includes(lost.act)) setLost(undefined);
   const said = refused?.error;
   useEffect(() => {
     if (!said) return;

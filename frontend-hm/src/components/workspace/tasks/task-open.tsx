@@ -218,18 +218,24 @@ export function TaskSwitch({
 /**
  * Turns the switch of a stored task, and has every screen say what is stored.
  * `sent` is what was sent until then. `turn` tells whether it was stored.
+ * `failed` goes once the task is known to stand as it was meant to.
  */
-export function useTurning(target: SwitchOf, open: boolean) {
+export function useTurning(target: SwitchOf, open: boolean, stale: boolean) {
   const client = useQueryClient();
   const capture = useSpaceActionSignal();
   const busy = useRef(false);
   const [sent, setSent] = useState<boolean>();
-  const [failed, setFailed] = useState(false);
+  const [failed, setFailed] = useState<{ next: boolean; stood?: true }>();
+  // Without an answer it counts as open until it was read again. Only what was
+  // read as it had been, and is as it was meant to be now, was done elsewhere.
+  if (failed && !failed.stood && failed.next !== open)
+    setFailed({ ...failed, stood: true });
+  if (failed?.stood && failed.next === open && !stale) setFailed(undefined);
   async function turn(next: boolean) {
     if (busy.current) return false;
     busy.current = true;
     const signal = capture();
-    setFailed(false);
+    setFailed(undefined);
     setSent(next);
     const error: unknown = await turnSwitch(target, next, signal).then(
       () => null,
@@ -261,10 +267,10 @@ export function useTurning(target: SwitchOf, open: boolean) {
     busy.current = false;
     if (signal.aborted) return false;
     setSent(undefined);
-    setFailed(!!error);
+    setFailed(error ? { next } : undefined);
     return !error;
   }
-  return { sent, failed, turn };
+  return { sent, failed: !!failed && (stale || failed.next !== open), turn };
 }
 
 /** At a question of a closed task: asks the giver, and then everyone. */
@@ -329,7 +335,7 @@ function SavedSwitch({
   const control = useRef<HTMLButtonElement>(null);
   const [asking, setAsking] = useState(false);
   const [heard, setHeard] = useState("");
-  const { sent, failed, turn } = useTurning(target, open);
+  const { sent, failed, turn } = useTurning(target, open, stale);
   const now = sent === true || open;
   const line = (on: boolean) => (on ? copy.everyone(synth.name) : copy.onlyYou);
   async function send(next: boolean) {

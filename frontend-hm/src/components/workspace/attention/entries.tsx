@@ -98,6 +98,7 @@ export function EntryList({ selected, open }: ListProps) {
   const mayOpen = useStillOpen(opened);
   const tabs = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLUListElement>(null);
+  const nothing = useRef<HTMLParagraphElement>(null);
   const restore = useRef(false);
   /** How many rows there were when older ones were asked for. */
   const asked = useRef<number | null>(null);
@@ -151,6 +152,24 @@ export function EntryList({ selected, open }: ListProps) {
       [asked.current]?.focus();
     asked.current = null;
   }, [rows.length]);
+  const had = useRef<string>(undefined);
+  const order = useRef<string[]>([]);
+  useLayoutEffect(() => {
+    const before = order.current;
+    order.current = rows.map(({ key }) => key);
+    const at = before.indexOf(had.current ?? "");
+    if (at < 0 || order.current.includes(had.current!)) return;
+    had.current = undefined;
+    if (document.activeElement !== document.body) return;
+    // The row that had the focus is gone.
+    const next =
+      before.slice(at).find((key) => order.current.includes(key)) ??
+      order.current.at(-1);
+    (next
+      ? list.current?.querySelector<HTMLElement>(`[data-input-row="${next}"]`)
+      : nothing.current
+    )?.focus();
+  });
 
   if (loading) return <LoadingAttention />;
   const first = pages[0];
@@ -188,7 +207,13 @@ export function EntryList({ selected, open }: ListProps) {
         {!rows.length ? (
           view === "pending" ? (
             <>
-              <p className="text-base font-semibold">{c.emptyPending}</p>
+              <p
+                ref={nothing}
+                tabIndex={-1}
+                className="text-base font-semibold outline-none"
+              >
+                {c.emptyPending}
+              </p>
               <p>{c.emptyTasksHelp}</p>
             </>
           ) : (
@@ -199,7 +224,16 @@ export function EntryList({ selected, open }: ListProps) {
             {view === "answered" && (
               <p className="text-muted-foreground">{c.answeredHelp}</p>
             )}
-            <ul ref={list} className="divide-y border-y">
+            <ul
+              ref={list}
+              className="divide-y border-y"
+              onFocus={({ target }) => {
+                had.current = target.dataset.inputRow;
+              }}
+              onBlur={({ target }) => {
+                if (target.isConnected) had.current = undefined;
+              }}
+            >
               {rows.map((entry) => (
                 <li key={entry.key}>
                   <EntryRow

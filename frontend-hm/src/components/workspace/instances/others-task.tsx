@@ -134,7 +134,12 @@ export function OthersTaskDetail({
   const capture = useSpaceActionSignal();
   const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [notice, setNotice] = useState<{
+    text: string;
+    /** The work whose stop it speaks of. */
+    attempt: string;
+    about: "failed" | "ended" | "newer";
+  } | null>(null);
   // Names the work that was shown when Stop was pressed. Kept until the server
   // answered, so that asking again about the same work is the same request.
   const request = useRef<OthersStop>(undefined);
@@ -148,7 +153,23 @@ export function OthersTaskDetail({
     listed &&
     canStop &&
     !!task.attempt &&
-    (!stopping || late || notice === copy.stopFailed);
+    (!stopping ||
+      late ||
+      (notice?.about === "failed" && notice.attempt === task.attempt));
+  // It goes with the work it speaks of, and does not come back.
+  if (notice && !busy) {
+    const replaced = !!task.attempt && notice.attempt !== task.attempt;
+    if (notice.about === "failed" && listed && replaced)
+      setNotice({
+        text: texts.newerWork(instance.name),
+        attempt: notice.attempt,
+        about: "newer",
+      });
+    else if (
+      notice.about === "ended" ? listed && replaced : !listed || !task.attempt
+    )
+      setNotice(null);
+  }
   const offered = useRef(stoppable);
   useLayoutEffect(() => {
     // Stop had the focus and went with it.
@@ -168,6 +189,7 @@ export function OthersTaskDetail({
   }
   async function stop() {
     if (!request.current) return;
+    const { attempt } = request.current;
     const signal = capture();
     setBusy(true);
     setNotice(null);
@@ -196,17 +218,29 @@ export function OthersTaskDetail({
     } catch (error) {
       if (signal.aborted) return;
       if (!(error instanceof InstanceApiError) || error.status >= 500) {
-        setNotice(copy.stopFailed);
+        setNotice({ text: copy.stopFailed, attempt, about: "failed" });
         return;
       }
       request.current = undefined;
       if (error.reason === "newer-work")
-        setNotice(texts.newerWork(instance.name));
+        setNotice({
+          text: texts.newerWork(instance.name),
+          attempt,
+          about: "newer",
+        });
       else if (error.status === 404 || error.reason === "already-ended")
-        setNotice(copy.stopNothing(instance.name));
+        setNotice({
+          text: copy.stopNothing(instance.name),
+          attempt,
+          about: "ended",
+        });
       // Opened by its giver meanwhile, its own page comes here.
       else if (error.reason !== "task-open")
-        setNotice(t.agentInstances.operationError);
+        setNotice({
+          text: t.agentInstances.operationError,
+          attempt,
+          about: "failed",
+        });
     } finally {
       if (!signal.aborted) {
         setBusy(false);
@@ -259,7 +293,7 @@ export function OthersTaskDetail({
             {copy.stop}
           </Button>
         )}
-        {notice && <p role="status">{notice}</p>}
+        {notice && <p role="status">{notice.text}</p>}
       </div>
       <StopDialog
         open={asking}

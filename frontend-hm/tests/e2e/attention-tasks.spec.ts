@@ -127,3 +127,29 @@ for (const locale of ["en-US", "zh-CN"] as const)
         });
     }
   });
+
+test("when the row with the focus leaves, the next one has it, and then what is told @phone", async ({
+  page,
+}) => {
+  const state = await prepareTaskAttention(page);
+  await page.goto("/workspace/attention");
+  const rows = page.locator("[data-input-row]");
+  await expect(rows).toHaveCount(3);
+  const [first, second, third] = await rows.evaluateAll((all) =>
+    all.map((row) => row.getAttribute("data-input-row")),
+  );
+  const without = async (key: string | null | undefined, left: number) => {
+    state.entries = state.entries.filter((entry) => entry.key !== key);
+    await page.evaluate(() =>
+      window.dispatchEvent(new Event("visibilitychange")),
+    );
+    await expect(rows).toHaveCount(left);
+  };
+  await rows.nth(1).focus();
+  await without(second, 2);
+  await expect(page.locator(`[data-input-row="${third}"]`)).toBeFocused();
+  await without(third, 1);
+  await expect(page.locator(`[data-input-row="${first}"]`)).toBeFocused();
+  await without(first, 0);
+  await expect(page.getByText("Nothing needs your input.")).toBeFocused();
+});

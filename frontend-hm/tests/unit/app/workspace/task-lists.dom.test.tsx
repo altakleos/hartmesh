@@ -786,7 +786,10 @@ describe("other people's closed tasks", () => {
     server.others = [other({ state: "working", at: since, attempt: "second" })];
     await act(async () => void (await client.refetchQueries()));
     await press("Stop now");
-    await screen.findByText("The work could not be stopped. Try again.");
+    const newer =
+      "The work you wanted to stop has already ended. Nova is working on this again.";
+    await screen.findByText(newer);
+    expect(screen.queryByText(/could not be stopped/)).toBeNull();
     // Asked about the newer one, it is another request.
     await press("Stop");
     server.others = [other({ state: "working", at: since, attempt: "third" })];
@@ -907,6 +910,37 @@ describe("other people's closed tasks", () => {
     await act(async () => void (await client.refetchQueries()));
     await waitFor(() => expect(box()).toMatch(/^Waiting for Bo Lind/));
     expect(document.activeElement).toBe(row);
+  });
+
+  test.each([
+    ["it ends", () => [other({ state: "did-not-finish", at: since })]],
+    ["it waits", () => [other()]],
+    ["it is over", () => []],
+    [
+      "newer work begins",
+      () => [other({ state: "working", at: since, attempt: "second" })],
+    ],
+  ])("say no longer that a stop failed once %s", async (when, later) => {
+    const press = async (name: string) =>
+      act(
+        async () => void fireEvent.click(screen.getByRole("button", { name })),
+      );
+    const failed = "The work could not be stopped. Try again.";
+    server.others = [other({ state: "working", at: since })];
+    server.answers = [json({ detail: "x" }, 503)];
+    const { client } = await tab({}, undefined, id);
+    await screen.findByRole("button", { name: "Stop" });
+    await press("Stop");
+    await press("Stop now");
+    await screen.findByText(failed);
+    // Read again, it still works, and it can still be tried.
+    await act(async () => void (await client.refetchQueries()));
+    expect(screen.getByText(failed)).toBeTruthy();
+    server.others = later();
+    await act(async () => void (await client.refetchQueries()));
+    await waitFor(() => expect(screen.queryByText(failed)).toBeNull());
+    const newer = screen.queryByText(/has already ended\. Nova is working/);
+    expect(!!newer).toBe(when === "newer work begins");
   });
 
   test("whose stop got stuck can be stopped again, after a failure and after a while", async () => {

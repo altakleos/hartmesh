@@ -39,6 +39,20 @@ export function useSubmission(
   const [sending, setSending] = useState<Submission>();
   const [retry, setRetry] = useState<Submission>();
   const [failure, setFailure] = useState("");
+  /** How things stood when the failure was first shown. */
+  const [failedAt, setFailedAt] = useState<string>();
+  const stands = JSON.stringify([
+    record.id,
+    record.status,
+    record.attempt?.id,
+    record.attempt?.status,
+    request?.id,
+    request?.state,
+  ]);
+  if (failure && !sending) {
+    if (failedAt === undefined) setFailedAt(stands);
+    else if (failedAt !== stands) setFailure("");
+  } else if (!failure && failedAt !== undefined) setFailedAt(undefined);
   const [stale, setStale] = useState(false);
   const [legacyAnswered, setLegacyAnswered] = useState<string>();
   const [changeRequest, setChangeRequest] = useState<{

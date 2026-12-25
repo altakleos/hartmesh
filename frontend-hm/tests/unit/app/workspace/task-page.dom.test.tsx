@@ -741,6 +741,19 @@ describe("what its owner does with it", () => {
     expect(other).toEqual(one);
   });
 
+  test("a lost answer is not asked for again once the page shows it was done", async () => {
+    given();
+    server.answers = [json({}), new TypeError("offline")];
+    await open();
+    await waitFor(() => expect(server.sent).toHaveLength(1));
+    await more(/^Run now/);
+    await screen.findByRole("button", { name: "Try again" });
+    server.timed = { ...server.timed!, acts: ["change", "withdraw", "pause"] };
+    await news();
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+  });
+
   test("a refusal says why, and nothing is asked again", async () => {
     given({ status: "paused", acts: ["change", "withdraw", "resume"] });
     server.answers = [

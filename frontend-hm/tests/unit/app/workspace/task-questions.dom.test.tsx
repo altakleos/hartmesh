@@ -443,6 +443,29 @@ test("somebody who is slower is told who was faster", async () => {
   }
 });
 
+test("a refused answer is not told at the next question", async () => {
+  asks();
+  await show();
+  server.answers = [json({ detail: "x", reason: "unknown" }, 422)];
+  fireEvent.change(await screen.findByRole("textbox"), {
+    target: { value: "The upper ones" },
+  });
+  press("Save and resume");
+  const refused = "That did not work. Refresh the page, then try again.";
+  await screen.findByText(refused);
+  const next = "7".repeat(32);
+  server.work = { ...server.work!, human_input_request_id: next, revision: 9 };
+  server.question = {
+    ...server.question!,
+    id: next,
+    question: "Which wall?",
+  };
+  await waitFor(() => expect(screen.getByText("Which wall?")).toBeTruthy(), {
+    timeout: 8000,
+  });
+  await waitFor(() => expect(screen.queryByText(refused)).toBeNull());
+});
+
 test("an answer from elsewhere is told while one is typed", async () => {
   colleague();
   await show();
