@@ -9,6 +9,7 @@ import {
   type WorkCapacity,
 } from "@/core/agent-instances/api";
 import { readAccessible } from "@/core/attention/read";
+import { listAllOf, type SynthTask } from "@/core/synth-tasks/api";
 
 interface List {
   active: WorkRecord[];
@@ -19,19 +20,27 @@ interface List {
   failed?: WorkPageRequest;
   restart?: boolean;
   finishedRead: boolean;
+  /** Those at set times, where synths have them. */
+  tasks?: SynthTask[];
 }
 
-async function unfinished(instance: string, signal: AbortSignal) {
+async function unfinished(
+  read: typeof listAllOf,
+  instance: string,
+  signal: AbortSignal,
+) {
   const work: WorkRecord[] = [];
+  let tasks: SynthTask[] | undefined;
   let cursor: string | null = null;
   for (;;) {
-    const page = await listWork(
+    const page = await read(
       instance,
       { state: "unfinished", limit: 100, cursor },
       signal,
     );
     work.push(...page.work);
-    if (!page.next_cursor) return { ...page, work };
+    tasks ??= page.tasks;
+    if (!page.next_cursor) return { ...page, work, tasks };
     cursor = page.next_cursor;
   }
 }
@@ -51,6 +60,7 @@ const first: WorkPageRequest = { state: "finished", limit: 5, cursor: null };
 // row before splicing in the retained tail, or rebuild the whole visible
 // window from a fresh position after the service rejects an old cursor.
 async function finishedWindow(
+  read: typeof listAllOf,
   instance: string,
   previous: WorkRecord[] | undefined,
   extendBy = 0,
@@ -67,7 +77,7 @@ async function finishedWindow(
       : cursor
         ? 20
         : first.limit;
-    const page = await listWork(
+    const page = await read(
       instance,
       { state: "finished", cursor, limit },
       signal,
@@ -89,13 +99,45 @@ async function finishedWindow(
   }
 }
 
+// Somebody can close a task that was open to everyone. Then it has to go from
+// what is shown, so everything on the screen comes from the server each time.
+async function finishedAgain(
+  read: typeof listAllOf,
+  instance: string,
+  previous: WorkRecord[] | undefined,
+  signal: AbortSignal,
+) {
+  const ids = new Set(previous?.map((row) => row.id));
+  const work: WorkRecord[] = [];
+  const size = Math.max(previous?.length ?? 0, first.limit);
+  let missing = size;
+  let cursor: string | null = null;
+  let total: number | undefined;
+  for (;;) {
+    const page = await read(
+      instance,
+      { state: "finished", cursor, limit: Math.min(100, missing) },
+      signal,
+    );
+    work.push(...page.work);
+    total = page.total ?? total;
+    cursor = page.next_cursor ?? null;
+    // What ended since stands above the others and pushes none of them out.
+    const above = work.findIndex((row) => ids.has(row.id));
+    missing = size + Math.max(above, 0) - work.length;
+    if (!cursor || missing <= 0) return { work, total, next_cursor: cursor };
+  }
+}
+
 export function useAssignmentList(
   key: QueryKey,
   instance: string,
   enabled: boolean,
+  withTasks = false,
 ) {
   const client = useQueryClient();
-  const queryKey = [...key, "list"];
+  const queryKey = [...key, "list", withTasks];
+  const read: typeof listAllOf = withTasks ? listAllOf : listWork;
   const lock = useRef(false);
   const [loadingOlder, setLoading] = useState(false);
   const query = useQuery<List | null>({
@@ -108,15 +150,13 @@ export function useAssignmentList(
     queryFn: async ({ signal }) => {
       // Publish both groups together, even when a scan needs several pages.
       const cached = client.getQueryData<List>(queryKey);
+      const shown = cached?.finishedRead ? cached.done : undefined;
       const [pending, finished] = await Promise.allSettled([
-        readAccessible(unfinished(instance, signal)),
+        readAccessible(unfinished(read, instance, signal)),
         readAccessible(
-          finishedWindow(
-            instance,
-            cached?.finishedRead ? cached.done : undefined,
-            0,
-            signal,
-          ),
+          withTasks
+            ? finishedAgain(read, instance, shown, signal)
+            : finishedWindow(read, instance, shown, 0, signal),
         ),
       ]);
       if (finished.status === "fulfilled" && !finished.value) return null;
@@ -127,19 +167,33 @@ export function useAssignmentList(
       const old = client.getQueryData<List>(queryKey);
       const head = finished.status === "fulfilled" ? finished.value : undefined;
       const done = unique(
-        [...(head?.work ?? []), ...(old?.done ?? [])],
+        [
+          ...(head?.work ?? []),
+          ...(head && withTasks ? [] : (old?.done ?? [])),
+        ],
         active,
       );
       const expanded = old?.done.some((row) => done.includes(row));
+      const cursor = expanded && old ? old.cursor : (head?.next_cursor ?? null);
       return {
         active,
         done,
         capacity: page.work_capacity,
         total: head?.total ?? old?.total ?? done.length,
-        cursor: expanded && old ? old.cursor : (head?.next_cursor ?? null),
-        failed: old?.failed?.cursor ? old.failed : head ? undefined : first,
+        cursor,
+        failed: !old?.failed?.cursor
+          ? head
+            ? undefined
+            : first
+          : head && withTasks
+            ? // It goes on where the list ends now.
+              cursor
+              ? { ...old.failed, cursor }
+              : undefined
+            : old.failed,
         restart: old?.restart,
         finishedRead: !!head || !!old?.finishedRead,
+        tasks: withTasks ? (page.tasks ?? []) : undefined,
       };
     },
   });
@@ -164,7 +218,7 @@ export function useAssignmentList(
         (async () => {
           if (!restart) {
             try {
-              return await listWork(instance, request);
+              return await read(instance, request);
             } catch (error) {
               if (
                 !(
@@ -177,13 +231,15 @@ export function useAssignmentList(
               restart = true;
             }
           }
-          return finishedWindow(instance, data.done, request.limit);
+          return finishedWindow(read, instance, data.done, request.limit);
         })(),
       );
       if (!page) {
         client.setQueryData(queryKey, null);
         return;
       }
+      // What is being read again would end where the list ended before.
+      if (withTasks) await client.cancelQueries({ queryKey });
       client.setQueryData<List>(
         queryKey,
         (old) =>

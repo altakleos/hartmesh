@@ -58,7 +58,7 @@ WORK_REQUEST_KEYS = frozenset(
         "voice.confirm_answer voice.discarded voice.transcript_part voice.answer_too_long ask.answer_too_long "
         "decide.done_line concealed.place_free "
         "ask.saved decide.saved review.changes_recorded ask.saved_echo ask.saved_file ask.saved_next ask.saved_running ask.saved_waiting ask.cant_saved ask.cant_saved_manager decide.saved_next decide.wait decide.comment_saved "
-        "review.done_line review.changes_saved denied.respond denied.decide denied.accept denied.changes denied.other denied.permission stale.changed_resend stale.closed stale.replaced stale.withdrawn act.unconfirmed"
+        "ask.saved_for review.done_line review.changes_saved denied.respond denied.decide denied.accept denied.changes denied.other denied.permission stale.changed_resend stale.closed stale.replaced stale.withdrawn act.unconfirmed"
     ).split()
 )
 
@@ -140,6 +140,13 @@ MANAGEMENT_KEYS = frozenset(
 
 
 SCHEDULED_NOTICE_KEYS = frozenset({"scheduled.failed", "scheduled.paused"})
+TASK_FIRST_KEYS = frozenset({"task.unfinished", "task.skipped"})
+TASK_KEYS = TASK_FIRST_KEYS | frozenset(
+    "task.again task.next task.why.error task.why.limit task.why.paused task.why.paused_before task.why.file_gone task.why.waited task.why.not_started "
+    "task.held.question task.held.answered task.held.changes task.hour task.hours task.minutes task.today task.yesterday "
+    "task.changes_prompt task.changes_confirm task.changes_saved task.changes_confirm_long task.changes_saved_long task.changes_typed task.changes_changed task.changes_unsent "
+    "task.newer.result task.newer.done task.newer.working task.newer.question task.newer.resume task.newer.stopped task.newer.unfinished task.newer.coming task.newer.withdrawn".split()
+)
 
 
 def test_text_catalog_locales_have_equal_keys():
@@ -160,6 +167,7 @@ def test_text_catalog_locales_have_equal_keys():
         | INSTANCE_FAILURE_KEYS
         | INSTANCE_AVAILABILITY_KEYS
         | SCHEDULED_NOTICE_KEYS
+        | TASK_KEYS
         | {"error.model_unanswered_admin", "error.no_model", "error.no_model_admin", "error.model_too_long"}
         == {key for key in catalog("en") if not key.startswith(("label.", "menu."))}
     )
@@ -241,6 +249,9 @@ def test_chat_texts_use_no_internal_term():
         if key == "scheduled.paused":
             assert "will not run until you resume it" in verbs_removed
             verbs_removed = verbs_removed.replace("will not run until you resume it", "", 1)
+        if key.startswith("task.newer."):
+            # A task runs, here as on its page; only the noun is ours.
+            verbs_removed = re.sub(r"\b(?:has run again|about to run again|run the task again|Run it again)\b", "", verbs_removed)
         assert not re.search(r"\bruns?\b", verbs_removed)
 
 
@@ -290,7 +301,7 @@ def test_alert_texts_fit_200_characters():
 
 
 def test_first_keys_are_exact_fixed_notice_subset():
-    assert FIRST_KEYS == WORK_NEWS_FIRST_KEYS | POLICY_KEYS | SCHEDULED_NOTICE_KEYS | {
+    assert FIRST_KEYS == WORK_NEWS_FIRST_KEYS | POLICY_KEYS | SCHEDULED_NOTICE_KEYS | TASK_FIRST_KEYS | {
         "ask.info",
         "ask.decision",
         "review.ready",

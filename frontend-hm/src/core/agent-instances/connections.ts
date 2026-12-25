@@ -4,10 +4,12 @@ import { useAuth } from "@/core/auth/AuthProvider";
 import type {
   ConnectionState,
   Localized,
+  ServiceChoice,
+  ServiceChoices,
   ServiceMark,
 } from "@/core/connections/types";
 
-import { instanceBaseURL, request } from "./api";
+import { instanceBaseURL, request, write } from "./api";
 import { hasCeiling } from "./presentation";
 
 export type ConnectionReason =
@@ -25,6 +27,19 @@ export type ConnectionReason =
 interface VisibleConnection extends ServiceMark {
   name: string;
   service_name?: string | null;
+  /** What the owner chose, or null while it is off or nothing readable is there. */
+  choice?: ServiceChoice | null;
+  /** What an administrator chose for the company's account. */
+  company_choice?: ServiceChoice | null;
+  /** The words for both, where this service has a choice. */
+  choices?: ServiceChoices | null;
+}
+/** What really holds: the stricter of both, or null where that is not known. */
+export function heldChoice(
+  row: Pick<AgentConnection, "choice" | "company_choice">,
+): ServiceChoice | null {
+  if (!row.choice || !row.company_choice) return null;
+  return row.choice === "with" ? row.company_choice : "without";
 }
 export interface ManagedConnection extends VisibleConnection {
   id: string;
@@ -49,10 +64,13 @@ export interface ConnectionList {
 export function isManaged(row: AgentConnection): row is ManagedConnection {
   return "id" in row;
 }
+export function activeConnections(rows: AgentConnection[]) {
+  return rows.filter(
+    (row) => !isManaged(row) || (row.given && row.reason === null),
+  );
+}
 export function activeConnectionNames(rows: AgentConnection[]) {
-  return rows
-    .filter((row) => !isManaged(row) || (row.given && row.reason === null))
-    .map((row) => row.service_name ?? row.name);
+  return activeConnections(rows).map((row) => row.service_name ?? row.name);
 }
 export function useInstanceConnections(
   instance: { id: string; generation: number; access?: string },
@@ -92,10 +110,30 @@ export function setConnection(
   id: string,
   give: boolean,
   signal: AbortSignal,
+  choice?: ServiceChoice,
 ) {
-  return request<void>(
-    instanceBaseURL(instance) + "/connections/" + encodeURIComponent(id),
-    { method: give ? "PUT" : "DELETE", signal },
+  const url =
+    instanceBaseURL(instance) + "/connections/" + encodeURIComponent(id);
+  return give && choice
+    ? write<void>(url, "PUT", { choice }, signal)
+    : request<void>(url, { method: give ? "PUT" : "DELETE", signal });
+}
+
+/** For a connection that is switched on; it never switches one on. */
+export function chooseConnection(
+  instance: string,
+  id: string,
+  choice: ServiceChoice,
+  signal: AbortSignal,
+) {
+  return write<void>(
+    instanceBaseURL(instance) +
+      "/connections/" +
+      encodeURIComponent(id) +
+      "/choice",
+    "PUT",
+    { choice },
+    signal,
   );
 }
 
@@ -106,6 +144,10 @@ export interface PersonalGrant extends ServiceMark {
   state: ConnectionState;
   granted: boolean;
   granted_at: string | null;
+  /** What was saved, or null where nothing readable is. Absent from a Gateway without choices. */
+  choice?: ServiceChoice | null;
+  /** The words for both, where this service has a choice. */
+  choices?: ServiceChoices | null;
   limited: boolean;
   limit_note?: Localized | null;
 }
@@ -115,8 +157,9 @@ export interface PersonalGrantList {
 }
 
 export function usePersonalGrants(
-  instance: { id: string; generation: number; access?: string },
+  instance: { id: string; generation?: number; access?: string },
   refreshWhileVisible = false,
+  enabled = true,
 ) {
   const { user } = useAuth();
   const key = [
@@ -130,7 +173,7 @@ export function usePersonalGrants(
   ] as const;
   const query = useQuery({
     queryKey: key,
-    enabled: !!user && hasCeiling(user.permissions, "agents:read"),
+    enabled: enabled && !!user && hasCeiling(user.permissions, "agents:read"),
     queryFn: ({ signal }) =>
       request<PersonalGrantList>(
         instanceBaseURL(instance.id) + "/my-connections",
@@ -157,5 +200,23 @@ export function changePersonalGrant(
       "/my-connections/" +
       encodeURIComponent(service),
     { method: granted ? "PUT" : "DELETE", signal },
+  );
+}
+
+/** For an account that is switched on; it never switches one on. */
+export function choosePersonalGrant(
+  instance: string,
+  service: string,
+  choice: ServiceChoice,
+  signal: AbortSignal,
+) {
+  return write<void>(
+    instanceBaseURL(instance) +
+      "/my-connections/" +
+      encodeURIComponent(service) +
+      "/choice",
+    "PUT",
+    { choice },
+    signal,
   );
 }

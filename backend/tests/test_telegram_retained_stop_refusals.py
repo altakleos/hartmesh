@@ -23,7 +23,7 @@ from deerflow.agent_instances.work import AgentWork
 from deerflow.agent_instances.work_contract import DelegateWork
 from deerflow.agent_instances.work_execution import WorkExecution
 from deerflow.agent_instances.work_execution_contract import ActivateWork
-from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow, AgentInstanceRow
+from deerflow.persistence.agent_instances.model import AgentInstanceRow
 from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkEventRow, AgentWorkRow
 from deerflow.persistence.telegram_bots.model import TelegramActRow, TelegramInboundMarkRow, TelegramOutboxRow
 from deerflow.spaces.contract import PrincipalRef
@@ -55,7 +55,7 @@ async def test_saved_stop_reports_current_permission(capture_environment, monkey
             account = await SQLiteUserRepository(e.e.sf).create_user(User(email="other-requester@example.com", password_hash="unusable-fixture", system_role="user"))
             actor = PrincipalRef("human", str(account.id))
             async with e.e.sf.begin() as writer:
-                writer.add(AgentInstanceGrantRow(instance_id=e.instance.id, user_id=actor.subject_id))
+                await e.hold(writer, e.instance.id, actor.subject_id, "shared")
         conversation = await e.app.state.agent_conversations.create(actor=actor, instance_id=e.instance.id, creation_id=uuid4().hex)
         execution = await e.app.state.agent_conversations.execution(actor=actor, thread_id=conversation["thread_id"])
         original = await WorkExecution(human.work).reserve(

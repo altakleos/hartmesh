@@ -251,6 +251,18 @@ def format_time(
     return f"{_WEEKDAYS[local.weekday()]} {day}, {clock}"
 
 
+def format_day(moment: datetime, settings: PersonSettings, *, now: datetime, zone: ZoneInfo) -> str:
+    """A past day within a sentence, in the reader's calendar."""
+    from app.telegram_bots.render import render_plain
+
+    local = _aware(moment).astimezone(zone)
+    ago = (_aware(now).astimezone(zone).date() - local.date()).days
+    if ago in {0, 1}:
+        return render_plain("task.yesterday" if ago else "task.today", settings.locale)
+    day = _chat_day(local, settings.locale)
+    return f"周{'一二三四五六日'[local.weekday()]} {day}" if settings.locale == "zh-CN" else f"{_WEEKDAYS[local.weekday()]} {day}"
+
+
 def format_work_dates(record, settings: PersonSettings, *, zone: ZoneInfo) -> dict[str, str | None]:
     """Keep dates printed on an assignment stable when the day changes."""
     created, due = record["created_at"], record["due_at"]

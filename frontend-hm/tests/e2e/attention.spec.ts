@@ -354,3 +354,23 @@ test("history returns to the question and an answered row gives focus back to it
   ).toBeFocused();
   expect(state.reads).toEqual([state.rows[0]!.id]);
 });
+
+test("large text beside the menu leaves room for one of list and question", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1120, height: 800 });
+  await prepareAttention(page, 3);
+  await page.goto(home);
+  const row = page.locator(rows).first();
+  await row.click();
+  const heading = page.getByRole("heading", { name: "Check shipment 1" });
+  await expect(heading).toBeVisible();
+  await expect(row).toBeVisible();
+  await page.addStyleTag({ content: "html{font-size:200%!important}" });
+  await expect(row).toBeHidden();
+  const { width } = (await heading.boundingBox())!;
+  expect(width).toBeGreaterThan(400);
+  await page.getByRole("button", { name: "Attention" }).click();
+  await expect(row).toBeVisible();
+  await expect(heading).toBeHidden();
+});

@@ -147,5 +147,48 @@ a tool that neither list names as critical. `display.choices` words the choice:
 `without` and `with`, each a `name` (40) and a `text` (160), and an optional `note`
 (300), as `{en, zh}` with `{service}` and `{product}`; one wrong word gives both
 sides the general ones. The reader is `deerflow/mcp/service_pack.py`, only while
-`synth_start.SYNTH_START_READY`; closed, `actions` is an unknown field. Nothing
-limits a tool by it yet (`test_service_actions.py`).
+`synth_start.SYNTH_START_READY`; closed, `actions` is an unknown field
+(`test_service_actions.py`).
+
+A synth's switch for a person's own account keeps a `choice`. `with` gives what
+`tools` offers, `without` the ordinary tools among them. Anything else gives
+nothing, and so does `without` once the service sorts no tools (`choice_problem`).
+Whoever writes a grant row, a held one too, passes the choice on. `_read` works the
+limit out from the locked row before every call and after a renewed sign-in; never
+trust the definition's list there. Switching on names no choice: `without` where the
+tools are sorted, else `with`, so closed it is always `with`. Only the person reads
+their choice (`test_synth_service_choice.py`).
+
+The company's connection keeps its own `choice` in its row, for everybody and
+everything that uses it, and the synth's switch for it another one in the extensions
+file, beside `given_by`. At each call the stricter of the two holds (`strictest`), and
+neither changes the other. An entry without a choice is from before and counts as
+`with`; a connection added by address never has one. `stored_definitions` and `_read`
+apply the row's, so do not build a definition elsewhere. `_read` also reads the file
+again for the synth in `calling_synth`; a definition holds the limit but never whose it
+is, so that synths share a list of tools. `save_connection` needs a `first_choice`,
+which only a new company connection gets. Only an administrator changes the company's
+(`company_choice.py`), only the synth's owner the synth's (`choose_for_grant`, or named while switching on), which is
+never `with` while the company's is not. Closed, neither address exists and the file gets
+no choice (`test_company_service_choice.py`, `test_company_choice_saved.py`).
+Connecting may name the choice, in the sign-in's body or, as a service names its own
+key fields, as `?choice=` with a key; it is saved with the new access, and without one a
+connection in place keeps its own (`test_company_choice_connecting.py`). Whoever saves
+one, named or not, ends the waiting questions it keeps back, with `ending_for_company`
+in the same transaction; `held_by` in the question's row says whose choice it was
+(`test_company_choice_ends_questions.py`). An administrator also reads `losing`: how many
+shared synths have `with` or no choice, never a word of a private one
+(`test_service_connection_setup.py`).
+
+A model may call a tool it was not given. Where the name stands under a connection
+whose choice limits it, `InstanceAuthorityMiddleware` refuses that one step, before
+anything that would ask for approval, and the model writes on. A made-up name from
+anywhere else still stops the run. The synth learns the choice's name and the tools it lacks from
+the inventory note, which only the model is sent. Never put the choice into a stored
+refusal or event: others in the conversation read those. For the company's connection
+`service_choice_notes.py` writes the note, which names who can change it, and the
+block in an ordinary chat's prompt; the event says `held_by`
+(`test_company_choice_told.py`). The log names each tool once
+per start that the pack does not sort or that an account's list lacks; the check in
+verification mode returns both, and tools whose own marks do not fit their list. The
+marks decide nothing (`test_synth_refused_step.py`).

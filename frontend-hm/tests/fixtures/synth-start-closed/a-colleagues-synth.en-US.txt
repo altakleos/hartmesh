@@ -1,0 +1,103 @@
+## the conversation
+- main:
+  - heading "Guide discussion" [level=1]
+  - button "Hide the menu" [expanded]
+  - button "Guide discussion": Researcher Shared Guide discussion
+  - 'button "People in this conversation: 1"': "1"
+  - button "More for this conversation"
+  - status
+  - img "Synth"
+  - heading "Researcher is ready" [level=2]
+  - paragraph: It keeps files and a memory from one conversation to the next. It can read Company shared.
+  - list:
+    - listitem: Attach a file to give it to Researcher.
+    - listitem:
+      - link "Give it an assignment on its Assignments tab.":
+        - /url: /workspace/instances?instance=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&tab=work
+  - group:
+    - group
+    - textbox "Message":
+      - /placeholder: Type your message
+    - group:
+      - button "Attach"
+      - button "Speak your message"
+      - button "Options for this message"
+      - button "Send" [disabled]
+  - paragraph: Only the people in this conversation can read it. Researcher remembers what it learns here and may use it with anyone it is shared with, now or later.
+  - separator [disabled]
+
+## its menu
+- dialog "Guide discussion":
+  - heading "Guide discussion" [level=2]
+  - button "This conversation's files"
+  - button "People in this conversation 1 person"
+  - button "Open Researcher's page"
+  - 'button "When you send a message here, Researcher can use: Sample Mail, your Sample Mail. What you write or attach can be sent there."'
+  - button "Rename"
+  - button "Pin chat"
+  - button "Remove from my list…"
+  - button "Close"
+
+## its settings
+- main:
+  - button "Hide the menu" [expanded]
+  - link "Synths":
+    - /url: /workspace/synths
+  - img "Synth"
+  - heading "Researcher" [level=1]
+  - text: Shared
+  - paragraph:
+    - text: "Owner: Alex Rivera ·"
+    - link "Shared with nobody":
+      - /url: /workspace/instances?instance=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&tab=settings&section=people
+  - paragraph: Researcher remembers what it learns in every conversation and assignment, and may use it with anyone it is shared with, now or later. Alex Rivera can see and change what it remembers.
+  - button "New conversation"
+  - tablist "Researcher":
+    - tab "Conversations"
+    - tab "Files"
+    - tab "Assignments"
+    - tab "Settings" [selected]
+  - tabpanel "Settings":
+    - link "Brief Research carefully and explain evidence.":
+      - /url: /workspace/instances?instance=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&tab=settings&section=brief
+    - link "Shared with Nobody yet":
+      - /url: /workspace/instances?instance=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&tab=settings&section=people
+    - link "Company connections 1 switched on":
+      - /url: /workspace/instances?instance=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&tab=settings&section=connections
+    - link "Your connections 1 switched on":
+      - /url: /workspace/instances?instance=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&tab=settings&section=my-connections
+    - paragraph: Nothing starts Researcher on a schedule. It works when someone sends a message or starts an assignment.
+    - region "Brief":
+      - heading "Brief" [level=2]
+      - paragraph: The standing instructions Alex Rivera gave Researcher. Only its owner can change them.
+      - paragraph: Research carefully and explain evidence.
+
+## asked
+GET /api/agent-instances/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+GET /api/agent-instances/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/connections
+GET /api/agent-instances/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/conversations/00000000-0000-0000-0000-000000000001/participants
+GET /api/agent-instances/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/definition
+GET /api/agent-instances/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/my-connections
+GET /api/agent-instances/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/sharing
+GET /api/agent-instances/notices
+GET /api/ai-models/summary
+GET /api/channels/providers
+GET /api/features
+GET /api/human-input
+GET /api/langgraph/threads/00000000-0000-0000-0000-000000000001
+GET /api/langgraph/threads/00000000-0000-0000-0000-000000000001/runs
+GET /api/models
+GET /api/plugins
+GET /api/scheduled-tasks/notices
+GET /api/skills
+GET /api/suggestions/config
+GET /api/threads/00000000-0000-0000-0000-000000000001/messages/page
+GET /api/threads/00000000-0000-0000-0000-000000000001/runs/page
+GET /api/threads/00000000-0000-0000-0000-000000000001/shared-files
+GET /api/threads/00000000-0000-0000-0000-000000000001/token-usage
+GET /api/threads/00000000-0000-0000-0000-000000000001/uploads/limits
+GET /api/v1/auth/me
+GET /api/v1/auth/users
+GET /api/v1/themes
+POST /api/langgraph/threads/00000000-0000-0000-0000-000000000001/history
+POST /api/langgraph/threads/search

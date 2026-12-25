@@ -1,3 +1,4 @@
+import { ADDED_SENTENCE } from "@/core/agent-instances/added-sentence";
 import { DEFAULT_PRODUCT_NAME } from "@/core/product";
 
 import { chatModelsEn } from "./chat-models-en";
@@ -36,6 +37,17 @@ export function createEnUS(product: string): Translations {
       unknown: "a colleague",
     },
     attention: {
+      newResult: "New result",
+      unfinished: "Did not finish",
+      result: "Result",
+      emptyEverything: "No questions or results yet.",
+      emptyTasksHelp: "Questions and results of your synths appear here.",
+      navWaiting: (pending) => `${pending} waiting for you`,
+      menuWaiting: (pending) => `Open the menu, ${pending} waiting for you`,
+      opened: "opened",
+      notStarted: (day) => `It did not start ${day}.`,
+      pausedThen: (day, name) =>
+        `It did not run ${day}, because ${name} was paused.`,
       navCount: (pending) => `${pending} waiting for your reply`,
       title: "Attention",
       question: "Question",
@@ -391,6 +403,8 @@ export function createEnUS(product: string): Translations {
           "It keeps files from one conversation to the next. It can read Company shared.",
         onlyYouOwn: "So far only you can use it.",
         shareLater: "You can share it now or later.",
+        sharedBy: (owner) =>
+          `${owner} shares it with you, and can read what it remembers.`,
         sharedHere: (count) =>
           count === 1
             ? "Shared with 1 person."
@@ -431,6 +445,8 @@ export function createEnUS(product: string): Translations {
             `${name}'s files are waiting for a change to be settled. If this does not clear, ask an administrator to assign an owner to ${name}.`,
           otherConversation:
             "A file change in a conversation you are not in did not finish. You can accept the files as they are.",
+          otherTask:
+            "A file change in somebody else's task did not finish. You can accept the files as they are.",
           pending: (name) =>
             `A change to ${name}'s files is still pending. New work that needs these files may have to wait.`,
           save: (path) => `Unfinished: saving ${path}`,
@@ -438,8 +454,8 @@ export function createEnUS(product: string): Translations {
           remove: (path) => `Unfinished: deleting ${path}`,
           copy: (path) => `Unfinished: copying a file to ${path}`,
           accept: "Accept the files as they are",
-          confirm: (name) =>
-            `${product} cannot confirm whether this change happened. Accepting stops what ${name} is doing now and keeps the files as they are. A running program stops and may leave a file unfinished. A reply already in progress may still arrive. For an assignment, check its status before continuing.`,
+          confirm: (name, closed) =>
+            `${product} cannot confirm whether this change happened. Accepting stops what ${name} is doing now and keeps the files as they are. A running program stops and may leave a file unfinished. A reply already in progress may still arrive.${closed ? "" : " For an assignment, check its status before continuing."}`,
           acknowledge: "I understand that the file change may be unfinished.",
           settled:
             "The service settled this file change. Check the files before continuing.",
@@ -662,6 +678,12 @@ export function createEnUS(product: string): Translations {
         `${name}'s memory is switched off: it neither learns nor uses what it remembered. Its next owner can switch it on.`,
       avatar: { label: "Synth" },
       sharing: { private: "Private", shared: "Shared" },
+      begin: {
+        introduction:
+          "A synth is an AI colleague for one kind of work. It has a name and its own instructions, and it remembers.",
+        inList:
+          "A synth is an AI colleague for one kind of work. It has a name, its own instructions, a memory and its own files.",
+      },
       firstOffer: {
         question: "Do you ask for this kind of thing often?",
         description:
@@ -750,6 +772,8 @@ export function createEnUS(product: string): Translations {
         takeOff: (person) => `Take ${person} off the list`,
         givesOne: (name) =>
           `The people you add can talk to ${name}, open its library and see its assignments. They cannot read your conversations, and you cannot read theirs. Sharing gives ${name} none of their files.`,
+        peopleGetOne: (remembers) =>
+          `The people you add can use it, open its library, see its assignments and read its instructions. They can't open your conversations${remembers ? ", but it may tell them things you told it" : ""}.`,
         failedOne: (name) => `${name} could not be shared. Try again.`,
         failedMany: "The sharing could not be changed. Try again.",
         sharedTitle: "Shared",
@@ -761,6 +785,8 @@ export function createEnUS(product: string): Translations {
         tooManyPeople: "You can add or remove at most 50 people at once.",
         gives:
           "The people you add can talk to these synths, open their library and see their assignments. They cannot read your conversations, and you cannot read theirs. Sharing gives the synths none of their files.",
+        peopleGet: (remember) =>
+          `The people you add can use them, open their libraries and read their instructions. They can't open your conversations${remember ? ", but the synths may tell them things you told them" : ""}.`,
         removes:
           "People you remove can no longer open these synths, their conversations with them, or the files of those conversations. A reply running for them stops. If you share again later, their conversations come back.",
         apply: "Apply",
@@ -809,8 +835,7 @@ export function createEnUS(product: string): Translations {
           },
           permanent: "You cannot change this later.",
         },
-        briefSuggestion:
-          "Keep to yourself what a person tells you about themselves or about a colleague, unless they would clearly expect you to pass it on.",
+        briefSuggestion: ADDED_SENTENCE["en-US"],
         briefSuggestionHelp:
           "The first sentence is a suggestion: keep it, change it or delete it. The synth follows what its brief says about what to keep to itself. It is an instruction, not a lock.",
         filesNote:
@@ -824,6 +849,7 @@ export function createEnUS(product: string): Translations {
           `${name} was created. A first conversation could not be opened; press New conversation to try again.`,
       },
       page: {
+        makeCopy: "Make a shared copy",
         youOwn: "You own this synth",
         pausedTitle: (name) => `${name} is paused.`,
         pausedOwnerHelp:
@@ -955,6 +981,16 @@ export function createEnUS(product: string): Translations {
           "Something is still in progress in this conversation, so nothing was changed. Try again when it has finished.",
         privacy: (name) =>
           `Only the people in this conversation can read it. ${name} remembers what it learns here and may use it with anyone it is shared with, now or later.`,
+        hearLater: (name) =>
+          `Once you share ${name}, it may tell your colleagues things you say here.`,
+        hearOne: (person, name, first) =>
+          `${person} can't open this conversation, but ${name} may tell ${first} things you say here.`,
+        hearSome: (people, name) =>
+          `${people.slice(0, -1).join(", ")} and ${people.at(-1)} can't open this conversation, but ${name} may tell them things you say here.`,
+        hearMany: (count, name) =>
+          `${count} colleagues can't open this conversation, but ${name} may tell them things you say here.`,
+        hearAll: (name) =>
+          `Everyone who can use ${name} is in this conversation. If it is shared with others later, it may tell them things you say here.`,
         privacyMemoryOff: (name) =>
           `Only the people in this conversation can read it. ${name}'s memory is switched off: while it is, ${name} learns nothing here.`,
         unavailable: "This conversation is not available to you any more.",
@@ -1201,6 +1237,25 @@ export function createEnUS(product: string): Translations {
           "This conversation belongs to an assignment. Nobody can be added to it or write in it.",
         "not-alone":
           "Someone else is in this conversation now, so it was not deleted. Press Remove from my list again to take it off your list only.",
+        "newer-piece": {
+          result: "A newer result has come since. Ask for changes to that one.",
+          done: "A newer result has come since. Reopen that one if it has to change.",
+          working:
+            "The task has run again since and is being worked on. Wait for the new result.",
+          question:
+            "The task has run again since and asks a question. Answer that one first.",
+          resume:
+            "The task has run again since and waits for “Resume”. Go on with the newer one.",
+          stopped:
+            "The task has run again since and was stopped. Run it again if you still need a result.",
+          unfinished:
+            "The task has run again since and did not finish. Resume that one, or run the task again.",
+          made: "The task has run again since, so nobody works on this earlier one any more.",
+        },
+        "piece-working":
+          "The task is about to run again. Wait for the new result.",
+        "piece-waits":
+          "This task still waits for an answer or for “Resume”. Go on with that first.",
         "not-in-folder": (file) =>
           `${file} is not in this conversation's files or in the library, so it cannot be shown or saved here.`,
         "files-full": {
@@ -2783,6 +2838,7 @@ export function createEnUS(product: string): Translations {
       peopleControl: (n) => `People in this conversation: ${n}`,
       peopleCount: (n) => (n === 1 ? "1 person" : `${n} people`),
       openSynth: (name) => `Open ${name}'s page`,
+      shareSynth: (name) => `Share ${name}`,
       synthFiles: "This conversation's files",
       leave: "Remove from my list…",
       you: "(you)",

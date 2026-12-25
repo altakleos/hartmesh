@@ -10,8 +10,8 @@ from alembic import op
 
 from deerflow.persistence.migrations._helpers import safe_add_column
 
-revision = "0089_first_page"
-down_revision = "0088_stored_nul"
+revision = "0094_first_page"
+down_revision = "0093_sign_in_choice"
 branch_labels = None
 depends_on = None
 

@@ -19,7 +19,9 @@ async def freeze_notice(owner, writer, link, row, source, settings, origin, *, f
         parts, keyboard = recipes(source, basis, row.id, link)
     elif family == "result_notice_basis":
         from app.telegram_bots.result_notice_delivery import recipes
+        from app.telegram_bots.task_changes import result_controls
 
+        basis.update(await result_controls(writer, link, source))
         basis["result_files"] = {"version": 1, "capacity": owner.outbox.config.files.in_memory_max_bytes, "max_bytes": owner.outbox.config.files.max_outbound_bytes}
         parts, keyboard = recipes(source, basis, row.id)
         row.payload = {**row.payload, "work_result_identity": source.identity, "work_result_navigation": source.navigation}

@@ -11,6 +11,7 @@ import type {
   PrivateAccounts,
   ProviderApp,
   Scope,
+  ServiceChoice,
   ServiceView,
 } from "./types";
 const base = () => getBackendBaseURL() + "/api/connections";
@@ -45,6 +46,8 @@ export async function signIn(
   signal: AbortSignal,
   navigate: (target: string) => void = (target) =>
     window.location.assign(target),
+  /** Only for a first connection of the company's: without it the saved one stays. */
+  choice?: ServiceChoice,
   /** Switch the service on together with the connection. */
   switchOn = false,
 ) {
@@ -56,7 +59,12 @@ export async function signIn(
   const { authorize_url } = await write<{ authorize_url: string }>(
     service(id) + "/sign-in",
     "POST",
-    { scope, return_to, ...(switchOn && { switch_on: true }) },
+    {
+      scope,
+      return_to,
+      ...(choice && { choice }),
+      ...(switchOn && { switch_on: true }),
+    },
     signal,
   );
   const target = signInTarget(authorize_url);
@@ -84,14 +92,27 @@ export const saveKey = (
   id: string,
   fields: Record<string, string>,
   signal: AbortSignal,
+  choice?: ServiceChoice,
   switchOn = false,
-) =>
-  write<Connection | null>(
-    service(id) + "/key" + (switchOn ? "?switch_on=true" : ""),
+) => {
+  const named = new URLSearchParams({
+    ...(choice && { choice }),
+    ...(switchOn && { switch_on: "true" }),
+  }).toString();
+  return write<Connection | null>(
+    // The body belongs to the service: it holds its fields and nothing else.
+    service(id) + "/key" + (named && "?" + named),
     "PUT",
     fields,
     signal,
   );
+};
+/** For a connection that is there; it never makes one. */
+export const chooseForCompany = (
+  id: string,
+  choice: ServiceChoice,
+  signal: AbortSignal,
+) => write<unknown>(service(id) + "/choice", "PUT", { choice }, signal);
 export const switchService = (
   id: string,
   enabled: boolean,

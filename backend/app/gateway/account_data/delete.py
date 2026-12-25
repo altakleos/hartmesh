@@ -276,7 +276,10 @@ async def delete_account(
         if first or await account_acts.last(session, account_id, account_acts.DELETED) is None:
             # An account an earlier release let go is deleted only now that somebody asks for it.
             account_acts.record(session, account_acts.DELETED, actor=actor, account_id=account_id, identity=identity, at=now, act_id=asked.act_id if asked is not None else None)
-        await _delete_synths(session, deleted, spaces, account_id, now)
+        # The person's own connections before the tasks of the synths, as everybody locks them.
+        await session.execute(delete(SynthConnectionGrantRow).where(SynthConnectionGrantRow.user_id == account_id))
+        removed, cancellations = await session.run_sync(_remove_connections, account_id, connections)
+        await _delete_synths(session, deleted, spaces, account_id, now, others=[row.id for row in synths])
         counts: dict[str, Any] = {
             "synths": {
                 "deleted": len(deleted),
@@ -290,8 +293,6 @@ async def delete_account(
         counts["conversations"] = {"to_delete": await ownership.conversations_left_empty(session, account_id)}
         gone = [row.id for row in owned if row in deleted or row.status == "deleted"]
         await _purge_search_rows(session, account_id, gone)
-        await session.execute(delete(SynthConnectionGrantRow).where(SynthConnectionGrantRow.user_id == account_id))
-        removed, cancellations = await session.run_sync(_remove_connections, account_id, connections)
         counts["connections"] = {"deleted": removed}
         await session.execute(delete(UserPreferenceRow).where(UserPreferenceRow.user_id == account_id, UserPreferenceRow.key == FIRST_SYNTH_OFFER_ANSWERED))
         await session.execute(delete(McpOAuthTokenRow).where(McpOAuthTokenRow.owner_user_id == account_id))
@@ -331,8 +332,8 @@ def _mark_deleted(session, space, account_id) -> None:
     SpaceRecovery._advance(session, space, PrincipalRef("human", account_id), "delete", {"retained_backups": False, "retained_binding": True, "by": "host", "cause": "seat-released"})
 
 
-async def _delete_synths(session, deleted, spaces, account_id, now) -> None:
-    await ownership.forget(session, [row.id for row in deleted])
+async def _delete_synths(session, deleted, spaces, account_id, now, *, others) -> None:
+    await ownership.forget(session, [row.id for row in deleted], person=account_id, others=others)
     for synth in deleted:
         if synth.home_id is None:
             if synth.status != "provisioning":

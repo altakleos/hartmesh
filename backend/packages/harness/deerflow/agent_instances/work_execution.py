@@ -11,7 +11,8 @@ from uuid import uuid4
 
 from sqlalchemy import func, select
 
-from deerflow.agent_instances.contract import AgentConflict, AgentDenied, WorkRefused
+from deerflow.agent_instances import task_access, timed_tasks
+from deerflow.agent_instances.contract import AgentConflict, AgentDenied, NotGiver, WorkRefused
 from deerflow.agent_instances.human_input import HumanInput
 from deerflow.agent_instances.work import UNRESOLVED, AgentWork, _date
 from deerflow.agent_instances.work_contract import WorkSource
@@ -25,6 +26,9 @@ from deerflow.runtime.runs.schemas import MODEL_STREAM_INTERRUPTED_STOP_REASON
 from deerflow.utils.file_io import await_drained
 
 logger = logging.getLogger(__name__)
+
+# Why an attempt ended that the host stopped at the time limit of its task.
+TIME_LIMIT = "time-limit"
 
 
 @asynccontextmanager
@@ -97,9 +101,13 @@ class WorkExecution:
         return sources
 
     async def _locked(self, session, execution, work_id, *, extra_sources=()):
-        """Resource → thread → instance → Work; repeat the source snapshot under locks."""
+        """Resource → thread → instance → Work; repeat the source snapshot under locks.
+
+        Its person needs the synth here. Only ``reserve`` asks whether they read
+        the assignment: work that has begun goes on without that.
+        """
         await self.agents._reserve_writer(session)
-        initial = await self.work._row(session, execution.instance.id, work_id)
+        initial = await self.work._row(session, execution.instance.id, work_id, reader=None)
         sources = await self._sources(session, initial)
         # Home belongs to the same ordered resource lock domain as source Spaces.
         # Include it without manufacturing a file locator.
@@ -109,10 +117,10 @@ class WorkExecution:
             await session.execute(select(SpaceRow).where(SpaceRow.id == space_id).with_for_update())
         thread = (await session.execute(select(ThreadMetaRow).where(ThreadMetaRow.thread_id == execution.thread_id).with_for_update())).scalar_one_or_none()
         parent, _ = await self.work._parent(session, execution.requester, execution.instance.id, lock=True)
-        row = (await session.execute(select(AgentWorkRow).where(AgentWorkRow.id == work_id, AgentWorkRow.instance_id == parent.id).with_for_update().execution_options(populate_existing=True))).scalar_one_or_none()
+        row = await self.work._row(session, parent.id, work_id, reader=None, lock=True)
         binding = await session.get(AgentConversationRow, execution.thread_id)
         bound = binding is not None and binding.instance_id == parent.id and (binding.kind != "assignment" or binding.work_id == work_id)
-        if row is None or thread is None or thread.incarnation != execution.thread_incarnation or not bound:
+        if thread is None or thread.incarnation != execution.thread_incarnation or not bound:
             raise AgentDenied("Work conversation binding changed", reason="conversation-changed")
         home = await session.get(SpaceRow, execution.instance.home_id)
         if home is None or home.status != "active" or home.generation != execution.home_generation:
@@ -149,8 +157,10 @@ class WorkExecution:
     async def require_startable(self, *, actor, instance_id, work_id, request: ActivateWork | None):
         """Refuse before a conversation is started what ``reserve`` would refuse; a replay names no request."""
         async with self._sf() as session:
-            parent, _ = await self.work._parent(session, actor, instance_id)
-            row = await self.work._row(session, instance_id, work_id)
+            parent, view = await self.work._parent(session, actor, instance_id)
+            row = await self.work._row(session, instance_id, work_id, reader=actor)
+            if request is not None and timed_tasks.SYNTH_TASKS_READY:
+                await self.work._require_in_hand(session, actor, view, work_id)
             await self.work.require_active(session, parent)
             if request is not None:
                 await self._require_open(session, parent, row)
@@ -167,6 +177,8 @@ class WorkExecution:
         async def perform():
             async with self._sf() as session, _activation_transaction(session, on_rollback):
                 parent, row = await self._locked(session, execution, work_id)
+                if not await task_access.may_read(session, row.id, execution.requester.subject_id):
+                    raise AgentDenied("Work is unavailable")
                 attempt = await session.scalar(select(AgentWorkAttemptRow).where(AgentWorkAttemptRow.work_id == row.id, AgentWorkAttemptRow.activation_id == request.operation_id))
                 if attempt is not None:
                     if attempt.requester_id != execution.requester.subject_id or attempt.request != request.model_dump(mode="json"):
@@ -176,13 +188,17 @@ class WorkExecution:
                         # caller's final consent must survive exact replay too.
                         await admission(session)
                     return WorkAttempt(self, row.id, attempt.id, attempt.run_id, attempt.status not in UNRESOLVED)
+                if timed_tasks.SYNTH_TASKS_READY and row.id not in await task_access.held_by(session, [row.id], execution.requester.subject_id):
+                    raise NotGiver
                 if admission is not None:
                     await admission(session)
                 await self._admit(session, execution, parent, row)
+                await timed_tasks.require_newest(session, row.id, starts=request.operation_id)
                 self._require_current(row, request)
                 unresolved = await session.scalar(select(AgentWorkAttemptRow.status).where(AgentWorkAttemptRow.work_id == row.id, AgentWorkAttemptRow.status.in_(UNRESOLVED)))
                 if unresolved is not None:
                     raise AgentConflict("Reconcile the prior attempt before activating", reason="attempt-running" if unresolved in {"starting", "running"} else "attempt-unsettled")
+                await timed_tasks.use_up_date(session, row.id)
                 attempt_id = uuid4().hex
                 # Exact replay and current authority precede this pure host
                 # predicate. Capacity/physical work belongs outside SQL; bind
@@ -258,7 +274,7 @@ class WorkExecution:
                 raise AgentConflict("Activation receipt binding changed", reason="operation-mismatch")
             if attempt.run_id is None and attempt.status in UNRESOLVED:
                 return None
-            row = await self.work._row(session, instance_id, work_id)
+            row = await self.work._row(session, instance_id, work_id, reader=actor)
             result = await self.work._project(session, actor, parent, self.work._snapshot(row), attempt=attempt)
             return {**result, "activation_receipt": {"operation_id": request.operation_id, "attempt_id": attempt.id}}
 
@@ -337,7 +353,7 @@ class WorkExecution:
                 ).all()
                 now = datetime.now(UTC)
                 for attempt_id, work_id in candidates:
-                    row = await self.work._row(session, instance_id, work_id, lock=True)
+                    row = await self.work._row(session, instance_id, work_id, reader=None, lock=True)
                     attempt = await session.get(AgentWorkAttemptRow, attempt_id, populate_existing=True)
                     if live_attempts is not None:
                         current_live = live_attempts()
@@ -363,7 +379,10 @@ class WorkExecution:
                         contained_reason = "lifecycle"
                     else:
                         contained_reason = "run-orphaned" if reason == "run-orphaned" else "start-failed"
+                    if await timed_tasks.settles(session, attempt, parent):
+                        contained_reason = TIME_LIMIT
                     attempt.status, attempt.settled_at, attempt.contained_reason = "failed", now, contained_reason
+                    await timed_tasks.note_end(session, attempt)
                     self._advance(row)
                     session.add(
                         AgentWorkEventRow(
@@ -420,7 +439,7 @@ class WorkExecution:
                 from deerflow.persistence.agent_instances.model import AgentInstanceRow
 
                 await session.execute(select(AgentInstanceRow).where(AgentInstanceRow.id == execution.instance.id).with_for_update())
-                row = await self.work._row(session, execution.instance.id, scope.work_id, lock=True)
+                row = await self.work._row(session, execution.instance.id, scope.work_id, reader=None, lock=True)
                 attempt = await session.get(AgentWorkAttemptRow, scope.attempt_id)
                 if (
                     attempt is None
@@ -448,7 +467,7 @@ class WorkExecution:
 
     async def _told(self, session, execution, parent, snapshot):
         """The Work as the synth reads it; an empty finish line is not mentioned."""
-        shown = await self.work._project(session, execution.requester, parent, snapshot)
+        shown = await self.work._project(session, execution.requester, parent, snapshot, at_work=snapshot["id"])
         return {key: value for key, value in shown.items() if key != "success_criteria" or value}
 
     async def context(self, execution, scope, *, response_offset=0):
@@ -497,7 +516,7 @@ class WorkExecution:
                 elif request.action == "outcome":
                     if row.status != "open":
                         raise AgentConflict("Resolve the current blocker before reporting completion")
-                    await self.work._admit_sources(session, execution.requester, parent, request.sources)
+                    await self.work._admit_sources(session, execution.requester, parent, request.sources, at_work=row.id)
                     attempt.candidate = {
                         "id": uuid4().hex,
                         "attempt_id": attempt.id,
@@ -507,7 +526,7 @@ class WorkExecution:
                         "sources": [s.model_dump() for s in request.sources],
                     }
                 elif request.action in {"request_input", "revise_input"}:
-                    await self.work._admit_sources(session, execution.requester, parent, request.sources)
+                    await self.work._admit_sources(session, execution.requester, parent, request.sources, at_work=row.id)
                     if request.action == "revise_input":
                         await self._assess(session, parent, row, request, revise=True)
                     await self._request(session, parent, row, request, creator=parent.principal_id)
@@ -638,10 +657,14 @@ class WorkExecution:
         if count >= policy.max_derived_per_activation:
             raise AgentConflict("Derived Work limit reached for this activation")
         self.work._responsibility(policy, request.responsibility)
+        # It goes back to whoever has the work it came from, and is as open as that is now.
+        held = await task_access.standing(session, row.id)
         child = AgentWorkRow(
             id=uuid4().hex,
             instance_id=parent.id,
             creator_id=parent.principal_id,
+            giver_id=held.giver_id or held.holder_id,
+            open_to_everyone=self.work.opened(parent, held.open),
             objective=request.statement,
             success_criteria=request.success_criteria,
             responsibility=request.responsibility,
@@ -667,7 +690,7 @@ class WorkExecution:
                 from deerflow.persistence.agent_instances.model import AgentInstanceRow
                 from deerflow.persistence.spaces.model import SpaceRow
 
-                initial = await self.work._row(session, execution.instance.id, scope.work_id)
+                initial = await self.work._row(session, execution.instance.id, scope.work_id, reader=None)
                 sources = await self._sources(session, initial)
                 for space_id in sorted({execution.instance.home_id} | {s["space_id"] for s in sources}):
                     await session.execute(select(SpaceRow).where(SpaceRow.id == space_id).with_for_update())
@@ -675,7 +698,7 @@ class WorkExecution:
                 parent = await session.scalar(select(AgentInstanceRow).where(AgentInstanceRow.id == execution.instance.id).with_for_update())
                 if parent is None:
                     return
-                row = await self.work._row(session, parent.id, scope.work_id, lock=True)
+                row = await self.work._row(session, parent.id, scope.work_id, reader=None, lock=True)
                 attempt = await session.get(AgentWorkAttemptRow, scope.attempt_id)
                 if not attempt or attempt.work_id != row.id or attempt.run_id != record.run_id or attempt.thread_id != record.thread_id:
                     return
@@ -696,7 +719,11 @@ class WorkExecution:
                     succeeded = status == "success" and getattr(record, "stop_reason", None) != MODEL_STREAM_INTERRUPTED_STOP_REASON
                     cancelled = stale or status == "interrupted" or (attempt.status == "stopping" and not succeeded)
                     attempt.status = "cancelled" if cancelled else "succeeded" if succeeded else "failed"
+                    if await timed_tasks.settles(session, attempt, parent):
+                        # The limit was written first, so it decides whatever the run made of its stop.
+                        attempt.status, attempt.contained_reason = "failed", TIME_LIMIT
                     attempt.settled_at = datetime.now(UTC)
+                    await timed_tasks.note_end(session, attempt)
                     promote = attempt.status == "succeeded" and attempt.candidate and row.status == "open"
                     if promote:
                         try:
@@ -718,7 +745,7 @@ class WorkExecution:
                             if sources != list(row.sources) + (row.blocker or {}).get("sources", []) + await HumanInput.decision_sources(session, row) + (attempt.candidate or {}).get("sources", []):
                                 raise AgentConflict("Work sources changed")
                             await self._admit(session, execution, parent, row)
-                            await self.work._admit_sources(session, execution.requester, parent, [WorkSource.model_validate(s) for s in attempt.candidate.get("sources", [])])
+                            await self.work._admit_sources(session, execution.requester, parent, [WorkSource.model_validate(s) for s in attempt.candidate.get("sources", [])], at_work=row.id)
                         except (AgentDenied, AgentConflict) as error:
                             logger.info("agents: Work outcome stays a candidate attempt=%s reason=%s", attempt.id, type(error).__name__)
                             promote = False

@@ -91,6 +91,7 @@ def _seed(session, identifier, *, service="sample-mail", owner=None, secret=SECR
         connected_at=NOW,
         account_label="Private display name",
         scopes_granted=["read"],
+        choice="with" if owner is None else None,
         state="needs-reconnect" if reason else "connected",
         state_reason=reason,
         state_since=NOW,
@@ -148,6 +149,32 @@ def test_a_company_connection_counts_only_shared_synths(installation):
     raw["agentConnections"] = {"agents": {synth: {catalogue_binding("company"): grant} for synth in ("hers", "ours", "sales", "gone")}}
     rows = {row["service_id"]: row for row in read_connections(service, "admin", True)["services"]}
     assert rows["sample-mail"]["company"]["agent_count"] == 2
+    assert "losing" not in rows["sample-mail"]["company"]
+
+
+def test_an_administrator_reads_how_many_shared_synths_can_do_everything_with_the_companys_account(installation, monkeypatch):
+    """These would lose something. A private one changes nothing in the answer, whatever its owner chose."""
+    monkeypatch.setattr("deerflow.config.synth_start.SYNTH_START_READY", True)
+    build, sessions, raw = installation
+    service = build()
+    service.set_enabled("sample-mail", True, "host:operator", operator=True)
+    with sessions.begin() as session:
+        _seed(session, "company")
+        session.execute(sa.text("CREATE TABLE agent_instances (id TEXT PRIMARY KEY, status TEXT NOT NULL, sharing TEXT NOT NULL)"))
+        session.execute(sa.text("INSERT INTO agent_instances VALUES ('hers','active','private'),('ours','active','shared'),('sales','active','shared'),('desk','active','shared'),('gone','deleted','shared')"))
+
+    def company(user="admin", administrator=True, **choices):
+        grant = {"given_by": "admin", "given_at": "2026-01-01T00:00:00Z"}
+        raw["agentConnections"] = {"agents": {synth: {catalogue_binding("company"): {**grant, **({"choice": choice} if choice != "from before" else {})}} for synth, choice in choices.items()}}
+        rows = {row["service_id"]: row for row in read_connections(service, user, administrator)["services"]}
+        return rows["sample-mail"]["company"]
+
+    assert company()["losing"] == 0 and company(ours="without", sales="unreadable")["losing"] == 0
+    assert company(ours="with", sales="without")["losing"] == 1
+    several = company(ours="with", sales="from before", desk="without", gone="with")
+    assert (several["losing"], several["agent_count"]) == (2, 3)
+    assert company(ours="with", sales="from before", desk="without", gone="with", hers="with") == several
+    assert company("ana", False, ours="with").keys() == {"state", "choice"}
 
 
 def test_unverified_removed_and_colliding_services_have_distinct_operator_outcomes(installation):

@@ -22,6 +22,7 @@ from test_agent_work_records import work as work
 
 from app.gateway.auth.login_throttle import set_login_throttle_store
 from app.gateway.storable_text import unstorable_handler
+from deerflow.config import synth_start
 from deerflow.config.app_config import get_app_config, reset_app_config
 from deerflow.config.scheduler_config import SchedulerConfig
 
@@ -563,12 +564,41 @@ def routes(of):
 
 
 async def test_the_table_has_every_route_that_cleans_text(installation):
-    sent = [(method, path.replace("{", "").replace("}", "")) for method, path, _body in (EVERY_PERSONAL | EVERY_SYNTH).values()]
+    # Those of a synth's tasks are tried in test_timed_task_acts.py and test_make_and_start.py.
+    tasks = [("POST", "/api/synth-tasks"), ("PATCH", "/api/synth-tasks/task"), ("POST", "/api/agent-instances/instance/work/start")]
+    sent = tasks + [(method, path.replace("{", "").replace("}", "")) for method, path, _body in (EVERY_PERSONAL | EVERY_SYNTH).values()]
     cleaning = [route for route in routes(installation.app.routes) if any(hasattr(part.call, "free_fields") for part in route.dependant.dependencies)]
     assert cleaning
     missing = [(route.path, route.methods) for route in cleaning if route.body_field and not any(method in route.methods and route.path_regex.match(path) for method, path in sent)]
-    # Their bodies have no text.
-    assert [path.rsplit("/", 1)[-1] for path, _methods in missing] == ["leave", "read", "memory"]
+    # Their bodies have no text, or an ID or a key alone. A task's switch takes yes or no: test_task_switch.py sends it a text.
+    # A choice is one of two words, see below.
+    chosen = [path for path, _methods in missing if path.removeprefix("/api/agent-instances/{instance_id}/") in CHOICES]
+    assert len(chosen) == len(CHOICES)
+    without_text = ["leave", "memory", "open-to-everyone", "open-to-everyone", "opened", "pause", "read", "resume", "run", "stop", "withdraw"]
+    assert sorted(path.rsplit("/", 1)[-1] for path, _methods in missing if path not in chosen) == without_text
+
+
+CHOICES = ("connections/{connection_id}", "my-connections/{service_id}/choice", "connections/{connection_id}/choice")
+
+
+async def test_what_a_new_synth_and_a_choice_bring_is_refused_with_a_nul(person, monkeypatch):
+    """These are there only once ``synth_start`` is open. None of it is free text, so nothing is cleaned."""
+    monkeypatch.setattr(synth_start, "SYNTH_START_READY", True)
+    browser, _ids = person
+    for path in CHOICES:
+        for sent in ("wi\x00th", "with\ud800"):
+            answered = await browser.put("/api/agent-instances/" + "f" * 32 + "/" + path.format(connection_id="one", service_id="one"), content=json.dumps({"choice": sent}), headers={"content-type": "application/json"})
+            assert answered.status_code == 422, (path, answered.text)
+    synth = {"creation_id": operation(), "name": "Analyst", "sharing": "private", "brief": "Look"}
+    for more in (
+        {"needs": [{"file": "A m\x00ap", "for": "message"}]},
+        {"needs": [{"time": "Mon\x00day"}]},
+        {"needs": [{"service": "ma\x00il"}]},
+        {"job": {"id": "ma\x00ps", "digest": "a" * 64}},
+        {"sharing": "shared", "copy_of": "f" * 31 + "\x00"},
+    ):
+        answered = await browser.post("/api/agent-instances", json=synth | more)
+        assert answered.status_code == 422, (more, answered.text)
 
 
 async def test_a_type_written_in_capitals_is_json_too(person):

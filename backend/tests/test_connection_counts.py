@@ -56,6 +56,7 @@ def _connection(service_id, owner, *, refused=False):
         connected_at=NOW,
         account_label=f"{owner or 'office'}@example.test",
         scopes_granted=[],
+        choice=None if owner else "with",
         state="needs-reconnect" if refused else "connected",
         state_reason="token-refused" if refused else None,
         state_since=NOW,

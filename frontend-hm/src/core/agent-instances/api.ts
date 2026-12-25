@@ -83,9 +83,13 @@ export function instanceBaseURL(id?: string) {
   return base(id);
 }
 
-export async function request<T>(url: string, init?: RequestInit): Promise<T> {
+export async function request<T>(
+  url: string,
+  init?: RequestInit,
+  limit = 20_000,
+): Promise<T> {
   const signal = AbortSignal.any([
-    AbortSignal.timeout(20_000),
+    AbortSignal.timeout(limit),
     ...(init?.signal ? [init.signal] : []),
   ]);
   const response = await awaitAbortable(
@@ -113,13 +117,18 @@ export function write<T>(
   method: string,
   body: unknown,
   signal?: AbortSignal,
+  limit?: number,
 ) {
-  return request<T>(url, {
-    method,
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-    signal,
-  });
+  return request<T>(
+    url,
+    {
+      method,
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+      signal,
+    },
+    limit,
+  );
 }
 
 export function operationID() {
@@ -275,6 +284,18 @@ export interface WorkRecord extends Omit<WorkAssignment, "sources"> {
   last_action?: "edit" | "reopen" | "changes_requested" | "decide";
   withdrawn_at?: string;
   human_input_request_id?: string | null;
+  /** What made it at a set time; `time` names which one, once another came after it. */
+  task?: { id: string; time: string | null };
+  /** False while it is its giver's alone; null where the synth is private. */
+  open_to_everyone?: boolean | null;
+  giver_id?: string | null;
+  /** Why it is in the reader's hands; null where it is not. */
+  mine?: "giver" | "account-off" | "account-deleted" | null;
+  /** In whose hands it is: its giver's, or the synth's owner's once the giver has left; null for nobody. */
+  holder_id?: string | null;
+  /** Only in the reply to a decision by somebody it is not in the hands of; see `Handed`. */
+  started?: boolean;
+  waits_for?: string | null;
   id: string;
   instance_id: string;
   creator_id: string;

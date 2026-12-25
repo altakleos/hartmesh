@@ -34,7 +34,7 @@ from app.gateway.search_corpus import available_message_search_provider
 from app.telegram_bots.router import telegram_feature
 from deerflow.agent_instances import timed_tasks
 from deerflow.agent_instances.service import NOT_DELETED
-from deerflow.config import where_text_goes
+from deerflow.config import synth_start, where_text_goes
 from deerflow.config.app_config import AppConfig
 from deerflow.config.scheduler_config import DEFAULT_MAX_ACTIVE_TASKS_PER_USER
 from deerflow.config.tenant_bundle import MAX_COMPANY_NAME_CHARS, MAX_SUPPORT_URL_CHARS, TenantBundle, configured_tenant_bundle
@@ -305,14 +305,14 @@ class VoiceInputFeature(BaseModel):
     max_duration_seconds: int = 0
 
 
-class _DescribedOnceOpen:
+class DescribedOnceOpen:
     """Leaves a field out of the API description while what it tells of is closed."""
 
-    def __init__(self, is_open: Callable[[], bool]) -> None:
-        self._is_open = is_open
+    def __init__(self, is_open: Callable[[], bool]):
+        self.is_open = is_open
 
     def __get_pydantic_json_schema__(self, schema, handler):
-        if not self._is_open():
+        if not self.is_open():
             raise PydanticOmit
         return handler(schema)
 
@@ -339,9 +339,9 @@ class FeaturesResponse(BaseModel):
     password_links: PasswordLinksFeature | None = Field(default=None, exclude_if=lambda value: value is None)
     returned_work: bool | None = Field(default=None, exclude_if=lambda value: value is None)
     # Each person's model and thinking time for a chat is kept here, not in their browser.
-    chat_model_choice: Annotated[bool | None, _DescribedOnceOpen(lambda: where_text_goes.WHERE_TEXT_GOES_READY)] = Field(default=None, exclude_if=lambda value: value is None)
+    chat_model_choice: Annotated[bool | None, DescribedOnceOpen(lambda: where_text_goes.WHERE_TEXT_GOES_READY)] = Field(default=None, exclude_if=lambda value: value is None)
     # The routes about the recipients of messages answer.
-    where_text_goes: Annotated[bool | None, _DescribedOnceOpen(lambda: where_text_goes.WHERE_TEXT_GOES_READY)] = Field(default=None, exclude_if=lambda value: value is None)
+    where_text_goes: Annotated[bool | None, DescribedOnceOpen(lambda: where_text_goes.WHERE_TEXT_GOES_READY)] = Field(default=None, exclude_if=lambda value: value is None)
     customer_administration: CustomerAdministrationFeature = Field(default_factory=CustomerAdministrationFeature)
     connection_sign_in: ConnectionSignInFeature = Field(default_factory=ConnectionSignInFeature)
     file_browser: FileBrowserFeature
@@ -361,7 +361,8 @@ class FeaturesResponse(BaseModel):
     telegram: TelegramFeature | None = None
     first_page: Annotated[bool, _DescribedOnceThePageIsOpen()] = Field(default=False, exclude_if=lambda value: not value)
     scheduled_tasks: ScheduledTasksFeature
-    synth_tasks: Annotated[bool, _DescribedOnceOpen(lambda: timed_tasks.SYNTH_TASKS_READY)] = Field(default=False, exclude_if=lambda value: not value)
+    synth_tasks: Annotated[bool, DescribedOnceOpen(lambda: timed_tasks.SYNTH_TASKS_READY)] = Field(default=False, exclude_if=lambda value: not value)
+    synth_start: Annotated[bool, DescribedOnceOpen(lambda: synth_start.SYNTH_START_READY)] = Field(default=False, exclude_if=lambda value: not value)
     thread_activity: ThreadActivityFeature
     run_inputs: bool = False
     message_search: bool = False
@@ -468,6 +469,7 @@ async def list_features(request: Request, response: Response, config: AppConfig 
         ),
         scheduled_tasks=_scheduled_tasks_feature(request, config),
         synth_tasks=timed_tasks.SYNTH_TASKS_READY,
+        synth_start=synth_start.SYNTH_START_READY,
         # Startup-scoped: the read repository exists only with SQL persistence.
         thread_activity=ThreadActivityFeature(available=thread_activity_available(request.app.state)),
         # Presentation the frontend cannot decide for itself: the profile is

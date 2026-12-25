@@ -11,9 +11,12 @@ import {
   AttentionList,
   LoadingAttention,
   closedLabel,
+  type Selected,
 } from "@/components/workspace/attention/inbox";
+import { TaskTimeNotice } from "@/components/workspace/attention/task-time";
 import { AssignmentRefresh } from "@/components/workspace/instances/assignment-refresh";
 import { WorkPanel } from "@/components/workspace/instances/work-panel";
+import { useKept } from "@/components/workspace/tasks/use-kept";
 import {
   WorkspaceBody,
   WorkspaceContainer,
@@ -27,16 +30,37 @@ import { getInput, listInput } from "@/core/attention/api";
 import { readAccessible } from "@/core/attention/read";
 import { useAuth } from "@/core/auth/AuthProvider";
 import { useAgentInstances, useDocumentTitle } from "@/core/features";
+import { useSynthTasks } from "@/core/features/hooks";
 import { useI18n } from "@/core/i18n/hooks";
 import { assignmentPagesTranslations } from "@/core/i18n/locales/assignment-pages";
-import { useIsMobile } from "@/hooks/use-mobile";
+import { getTime } from "@/core/synth-tasks/api";
+import { useOneColumn } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
 
 const home = "/workspace/attention";
 
+function readSelected(
+  search: { get(name: string): string | null },
+  tasks: boolean,
+): Selected {
+  const read = (name: string) => search.get(name) ?? undefined;
+  const request = read("request");
+  if (request) return { request };
+  const work = read("work");
+  if (work) return { synth: tasks ? read("synth") : undefined, work };
+  const task = tasks ? read("task") : undefined;
+  const time = read("time");
+  return task && time ? { task, time } : {};
+}
+function addressOf(selected: Selected) {
+  const query = new URLSearchParams();
+  for (const [name, value] of Object.entries(selected))
+    if (value) query.set(name, value);
+  return query.size ? `${home}?${query}` : null;
+}
+
 function useDestination(
-  request: string | undefined,
-  work: string | undefined,
+  { request, work, synth: owner, task, time }: Selected,
   enabled: boolean,
 ) {
   const { user } = useAuth();
@@ -46,7 +70,7 @@ function useDestination(
   const entry = useQuery({
     ...read,
     queryKey: ["attention-entry", ...person, request, work],
-    enabled: enabled && !!(request ?? work),
+    enabled: enabled && !owner && !!(request ?? work),
     staleTime: Infinity,
     queryFn: ({ signal }) =>
       readAccessible(
@@ -57,8 +81,21 @@ function useDestination(
             ),
       ),
   });
+  const moment = useQuery({
+    ...read,
+    queryKey: ["attention-time", ...person, task, time],
+    enabled: enabled && !!task && !!time,
+    staleTime: Infinity,
+    queryFn: ({ signal }) => readAccessible(getTime(task!, time!, signal)),
+  });
+  // A piece of a task asks nobody, so its address names it itself.
   const row = entry.data;
-  const id = row?.instance_id;
+  const place =
+    row ??
+    (enabled && owner && work
+      ? { instance_id: owner, work_id: work }
+      : undefined);
+  const id = place?.instance_id;
   const key = ["attention-synth", ...person, id];
   const synth = useQuery({
     ...read,
@@ -75,10 +112,11 @@ function useDestination(
       id,
       synth.data?.access,
       "record",
-      row?.work_id,
+      place?.work_id,
     ],
     enabled: !!synth.data,
-    queryFn: ({ signal }) => readAccessible(getWork(id!, row!.work_id, signal)),
+    queryFn: ({ signal }) =>
+      readAccessible(getWork(id!, place!.work_id, signal)),
   });
   const definition = useQuery({
     ...read,
@@ -93,11 +131,13 @@ function useDestination(
     queryFn: ({ signal }) => getInstanceLifecycle(id!, signal),
     refetchInterval: 5000,
   });
-  const reads = [entry, synth, detail];
+  const reads = [entry, moment, synth, detail];
   const failure = reads.find((q) => q.isLoadingError);
   const missing = reads.some((q) => q.data === null);
   return {
     row,
+    place,
+    moment: moment.data,
     missing,
     failure,
     refresh: [entry, synth].find((q) => q.isRefetchError),
@@ -117,30 +157,44 @@ export default function AttentionPage() {
   const agents = useAgentInstances();
   const canRead = !!user && hasCeiling(user.permissions, "agents:read");
   const enabled = canRead && agents.known && agents.enabled;
-  const narrow = useIsMobile(1024);
+  const narrow = useOneColumn();
   const search = useSearchParams();
-  const request = search.get("request") ?? undefined;
-  const work = request ? undefined : (search.get("work") ?? undefined);
+  const tasks = useSynthTasks();
+  const selected = readSelected(search, tasks);
+  const { request } = selected;
   const action = search.get("assignment");
   const view =
     action === "history" || action === "edit" || action === "close"
       ? action
       : null;
-  const href = request
-    ? home + "?request=" + encodeURIComponent(request)
-    : work
-      ? home + "?work=" + encodeURIComponent(work)
-      : null;
+  const href = addressOf(selected);
+  const found = useDestination(selected, enabled);
+  // An open form stays as it was opened, also when its synth or task cannot be read any more.
+  const opened = useKept(
+    tasks && view === "edit" ? href : null,
+    found.ready && found.instance && !found.missing
+      ? {
+          row: found.row,
+          place: found.place,
+          instance: found.instance,
+          ready: true,
+          missing: false,
+          failure: undefined,
+        }
+      : null,
+  );
   const {
     missing,
     row,
+    place,
+    moment,
     instance,
     ready,
     operations,
     policy,
     failure,
     refresh,
-  } = useDestination(request, work, enabled);
+  } = { ...found, ...opened };
   const list = useRef<HTMLDivElement>(null);
   const bar = useRef<HTMLElement>(null);
   const unavailable = useRef<HTMLHeadingElement>(null);
@@ -226,7 +280,7 @@ export default function AttentionPage() {
           <div
             className={cn(
               "grid h-full min-h-0 w-full grid-cols-1",
-              !missing && "lg:grid-cols-[380px_minmax(0,1fr)]",
+              !missing && !narrow && "lg:grid-cols-[380px_minmax(0,1fr)]",
             )}
           >
             <div
@@ -234,7 +288,7 @@ export default function AttentionPage() {
               className={cn(
                 "min-h-0 overflow-y-auto lg:pl-2",
                 href && "max-lg:hidden",
-                missing && "hidden",
+                (missing || (href && narrow)) && "hidden",
               )}
             >
               {agents.isLoading ? (
@@ -251,16 +305,16 @@ export default function AttentionPage() {
                       user?.system_role,
                       version,
                     ])}
-                    selected={href ? { request, work } : null}
-                    open={(input) => {
+                    selected={href ? selected : null}
+                    open={(id, address) => {
                       origin.current = {
                         top: list.current?.scrollTop ?? 0,
-                        id: input.id,
+                        id,
                       };
                       window.history.pushState(
                         { attentionParent: true },
                         "",
-                        home + "?request=" + encodeURIComponent(input.id),
+                        addressOf(address),
                       );
                     }}
                   />
@@ -272,6 +326,7 @@ export default function AttentionPage() {
               className={cn(
                 "min-h-0 min-w-0 overflow-y-auto px-4 py-5 lg:py-7 lg:pr-6 lg:pl-2",
                 !href && "max-lg:hidden",
+                !href && narrow && "hidden",
                 !missing && "lg:bg-background",
               )}
             >
@@ -299,7 +354,9 @@ export default function AttentionPage() {
                 </div>
               ) : failure ? (
                 <AttentionFailure retry={() => void failure.refetch()} />
-              ) : !ready || !instance || !row ? (
+              ) : moment ? (
+                <TaskTimeNotice {...moment} narrow={narrow} />
+              ) : !ready || !instance || !place ? (
                 <LoadingAttention />
               ) : (
                 <>
@@ -316,7 +373,7 @@ export default function AttentionPage() {
                     key={href}
                     attention={{
                       href,
-                      request: request ? row : undefined,
+                      request: request ? (row ?? undefined) : undefined,
                       notice,
                     }}
                     instance={instance}
@@ -326,7 +383,7 @@ export default function AttentionPage() {
                     canWrite={hasCeiling(user?.permissions, "agents:write")}
                     canActivate={hasCeiling(user?.permissions, "runs:create")}
                     canStop={hasCeiling(user?.permissions, "runs:cancel")}
-                    initialWork={row.work_id}
+                    initialWork={place.work_id}
                     view={view}
                     lifecycleOperations={operations}
                     lifecyclePending={operations.some((op) => !op.complete)}

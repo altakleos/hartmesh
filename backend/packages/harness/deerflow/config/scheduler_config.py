@@ -32,6 +32,16 @@ class SchedulerConfig(BaseModel):
             "calls, not its clock. A run holds one of max_concurrent_runs slots until it ends. Captured at startup."
         ),
     )
+    synth_max_run_seconds: int | None = Field(
+        default=None,
+        ge=300,
+        le=86400,
+        description=(
+            "The same bound for work that a scheduled task starts on a synth. Past it the host asks the work to stop, and "
+            "the occurrence ends when the work has. Work a person starts or resumes has no bound. No scheduled task "
+            "starts work on a synth yet, so nothing uses this. Captured at startup."
+        ),
+    )
     min_once_delay_seconds: int = Field(default=60, ge=1, le=86400)
     recursion_limit: int = Field(
         default=1000,

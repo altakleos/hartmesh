@@ -231,6 +231,11 @@ class WorkActionMethods(ContinuationActionMethods, ManagementActionMethods, Stop
             if state == "done":
                 return await self._complete_activation(captured, result)
             return await self._activation_outcome(captured, state=state, reason=reason, result=result)
+        if captured.kind in {"respond", "decide"} and state == "done":
+            from app.gateway.answer_starts import go_on
+
+            # The answer is saved. Before the act is done, so that a restart in between comes here again.
+            await go_on(self.authority.app, self.work, actor=PrincipalRef("human", captured.owner_user_id), instance_id=captured.instance_id, operation_id=captured.id)
         from app.telegram_bots.acts import _snapshot
 
         async with self.outbox._writer(captured.link_id) as (session, link):

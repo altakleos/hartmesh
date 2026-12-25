@@ -106,3 +106,8 @@ export function synthURL(
     if (value) query.set(key, value);
   return `/workspace/instances?${query}`;
 }
+
+/** The page that makes a shared copy of a private synth. */
+export function synthCopyURL(id: string): string {
+  return `/workspace/synths/copy?${new URLSearchParams({ instance: id })}`;
+}

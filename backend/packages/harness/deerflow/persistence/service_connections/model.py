@@ -89,6 +89,8 @@ class ServiceConnectionRow(Base):
     client_origin: Mapped[str] = mapped_column(String(16), server_default="own")
     # Judged at each sign-in with the provider's app; empty means never judged.
     private_account: Mapped[bool | None] = mapped_column(Boolean)
+    # What everybody may do with the company's account, ``WITH`` or ``WITHOUT``. A person's own has none here.
+    choice: Mapped[str | None] = mapped_column(String(16))
 
 
 class ServiceSignInRow(Base):
@@ -119,6 +121,14 @@ class ServiceSignInRow(Base):
     # Whether it is to enable the service, and the switch's time as the attempt began.
     switches_on: Mapped[bool] = mapped_column(Boolean, server_default=false())
     switch_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # What an administrator named for the company's connection before signing in. Empty: a connection in place keeps its own.
+    choice: Mapped[str | None] = mapped_column(String(16))
+
+
+# What may be done with an account: everything the service offers here, or only the tools the provider sorted as
+# ordinary. It is saved with a person's switch for a synth, with the company's connection, and with its switch for
+# a synth in the extensions file. Anything else, an empty value too, gives nothing.
+WITH, WITHOUT = "with", "without"
 
 
 class SynthConnectionGrantRow(Base):
@@ -131,3 +141,4 @@ class SynthConnectionGrantRow(Base):
     connection_id: Mapped[str] = mapped_column(String(32), ForeignKey("service_connections.id", ondelete="CASCADE"), primary_key=True)
     user_id: Mapped[str] = mapped_column(String(64))
     granted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    choice: Mapped[str | None] = mapped_column(String(16))

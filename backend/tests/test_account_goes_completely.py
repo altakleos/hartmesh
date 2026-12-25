@@ -37,7 +37,10 @@ from deerflow.config.auth_config import LOCAL_ACCOUNT_ISSUER
 from deerflow.persistence.base import Base
 from deerflow.persistence.channel_connections import ChannelConnectionRepository
 from deerflow.persistence.mcp_tasks import McpTaskRepository
+from deerflow.persistence.scheduled_task_details.model import ScheduledTaskActRow, ScheduledTaskDetailsRow, ScheduledTaskPieceRow
+from deerflow.persistence.scheduled_task_runs.model import ScheduledTaskRunRow
 from deerflow.persistence.scheduled_tasks import ScheduledTaskRepository
+from deerflow.persistence.scheduled_tasks.model import SYNTH_CONTEXT_MODE, ScheduledTaskRow
 from deerflow.persistence.subagent_batches import SubagentBatchItemRow, SubagentBatchRow
 from deerflow.persistence.user.access import DisabledIdentityRow
 
@@ -158,7 +161,37 @@ async def company(database, home, monkeypatch, *, contents=False, **options):
         await made.write("UPDATE hm_storage_feature_links SET namespace = 'hm.user-space', key = 'human:ann' WHERE space_id = 'u-ann'")
         async with made.sf.begin() as session:
             session.add(DisabledIdentityRow(issuer=LOCAL_ACCOUNT_ISSUER, subject="ann", disabled_at=NOW))
+        await _give_the_shared_synth_a_task(made.sf)
         yield Company(made, monkeypatch, **options)
+
+
+# A task of the shared synth stays with it: the row, what stands beside it, its last time and what Ben did to it.
+TEAM_TASK = {("scheduled_tasks", "of-team"), ("scheduled_task_details", "of-team"), ("scheduled_task_pieces", "of-team"), ("scheduled_task_acts", "s-team", "by-ben")}
+
+
+async def _give_the_shared_synth_a_task(sf):
+    """Ann owns it, and every column that can name a person names her."""
+    async with sf.begin() as session:
+        session.add(ScheduledTaskRow(id="of-team", user_id="ann", context_mode=SYNTH_CONTEXT_MODE, title="t", prompt=WORDS, schedule_type="cron", schedule_spec={"cron": "0 9 * * 1"}, timezone="UTC", next_run_at=NOW))
+        await session.flush()
+        session.add(ScheduledTaskRunRow(id="of-team", task_id="of-team", thread_id="t-job", scheduled_for=NOW, trigger="manual", status="success"))
+        named = dict.fromkeys(("given_by", "previous_owner", "withdrawn_by", "opened_by"), "ann")
+        session.add(ScheduledTaskDetailsRow(task_id="of-team", instance_id="s-team", own_name=True, given_at=NOW, results_from=NOW, opened_key="k", opened_at=NOW, **named))
+        await session.flush()
+        session.add(ScheduledTaskPieceRow(occurrence_id="of-team", task_id="of-team", repeats=True, due_at=NOW, pressed_by="ann"))
+        for person in ("ann", "ben"):
+            answer = {"id": "of-team", "previous": {"id": "ann"}, "people": ["ann", "ben"]}
+            session.add(ScheduledTaskActRow(instance_id="s-team", operation_id="by-" + person, task_id="of-team", actor_id=person, action="resume", request={"from": "ann"}, result=answer))
+
+
+def _the_team_keeps_its_task(rows, after):
+    """It waits for the next owner of the synth, and nothing about it says whose it was."""
+    task, details, piece, act = ("scheduled_tasks", "of-team"), ("scheduled_task_details", "of-team"), ("scheduled_task_pieces", "of-team"), ("scheduled_task_acts", "s-team", "by-ben")
+    assert [json.loads(after[task][column]) for column in ("user_id", "status", "next_run_at", "prompt")] == ["synth:s-team", "paused", None, WORDS]
+    assert {column for column, value in after[details].items() if value == "null"} >= {"given_by", "previous_owner", "withdrawn_by", "opened_by", "opened_key", "opened_at"}
+    assert after[piece] == {**rows[piece], "pressed_by": "null"}
+    assert (json.loads(after[act]["request"]), json.loads(after[act]["result"])) == ({"from": None}, {"id": "of-team", "previous": {"id": None}, "people": [None, "ben"]})
+    assert ("scheduled_task_acts", "s-team", "by-ann") not in after
 
 
 async def _delete(made):
@@ -201,14 +234,19 @@ def _check(home, rows, files, rows_after, files_after):
     for key, row in rows_after.items():
         said = json.dumps(row)
         assert ADDRESS not in said and NAME not in said, f"{key} still names the person"
-    left = {key for key in rows if key in rows_after and _is_hers(key, rows[key])}
+    _the_team_keeps_its_task(rows, rows_after)
+    left = {key for key in rows if key in rows_after and _is_hers(key, rows[key])} - TEAM_TASK
     assert left == set(), f"Left behind: {sorted(left)}"
     taken = {key for key in rows if key not in rows_after and not _may_go(key, rows[key], rows)}
     assert taken == set(), f"Taken from others: {sorted(taken)}"
     changed = {key for key in rows if key in rows_after and rows[key] != rows_after[key]}
-    # The shared synth only loses its owner, and with that the change of it that she had begun.
-    shared = {("agent_instances", "s-team"), ("agent_lifecycle_operations", "s-team", "adopt")}
+    # The shared synth only loses its owner, and with that the change of it that she had begun and what she did of its job.
+    job = ("agent_instance_jobs", "s-team")
+    shared = {("agent_instances", "s-team"), ("agent_lifecycle_operations", "s-team", "adopt"), job, *TEAM_TASK}
     assert shared <= changed
+    hers = {"first", "first_thread_id", "given", "hidden_at"}
+    assert {column: rows_after[job][column] for column in hers} == dict.fromkeys(hers, "null")
+    assert {column for column, value in rows[job].items() if rows_after[job][column] != value} <= hers | {"needs"}
     owner = {"owner_id", "previous_owner_id", "ownerless_since", "ownerless_reason", "status", "updated_at"}
     assert {column for column, value in rows["agent_instances", "s-team"].items() if rows_after["agent_instances", "s-team"][column] != value} <= owner
     assert {key[0] for key in changed - shared} == {name for name, entry in ENTRIES.items() if entry.removed}

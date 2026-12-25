@@ -8,8 +8,13 @@ holds no row and there is no level. `agent_access.py` alone reads those rows:
 `has_access` and `file_rights` for SQL, `everyone`. Unknown synths and synths the
 person has no access to answer alike. `AgentConversations` (`clause`, `allowed`,
 `locked_permission`) decides who reads a conversation: a person with access who is
-in it (`agent_conversation_participants`, not left), or anyone with access when its
-kind is `assignment`. Callers keep their own refusals, locks and transactions.
+in it (`agent_conversation_participants`, not left), or whoever reads the assignment
+when its kind is `assignment`. `task_access.py` alone decides who reads a task; ask
+it, never only `agent_access`, and list new readers in `tests/support/task_ways.txt`
+(`test_nobody_reads_anothers_task.py` asks every route). `others_tasks.py` tells the
+synth's owner only whose tasks they cannot read and how each stands, and stops the
+attempt whose key was shown. A reserved attempt needs
+only the synth: it goes on when its person no longer reads the task. Callers keep their own refusals, locks and transactions.
 A Home is in company custody and holds one grant, the resident's (19). `area` is
 the host acting on it for one person with the rights their access gives
 (`home_rights`); what is stored keeps the person, and a lifecycle fence stays
@@ -27,6 +32,19 @@ Keep `brief_changed_at` on the synth. A transaction changing its brief revision
 must set that time or clear it. Creation, retries and same-revision saves leave
 it alone. Only the owner's web assignment detail projects it.
 The Gateway's `agent_sharing.stop_work_of` cancels a removed person's work after the commit.
+
+`jobs.py` keeps the job a synth was made from (`agent_instance_jobs`), written only
+while `synth_start` is open. Take its texts from the server's list, never from a
+request; one that no longer has the sent `digest` is `job-changed`. Compare a repeated
+creation by its stored request before that. Only the owner reads what it needs and
+says first: add no field of the row to an answer without asking who reads it.
+Everybody with access sees title and text, in Telegram. A change to another owner and
+a released seat call `leave_owner`; turning an account off and on does not. Every
+deletion of a synth calls `forget`. A shared copy of a private synth takes the needs
+without a time, skills and work policy; store, log and answer nothing that says it is one.
+`own_words.py` has a model write a new synth's name, instructions and needs from its
+creator's words. The answer's `kind` decides, never its text; the words go as data. A
+fault in the form is tried once more and quotes nothing (`test_synth_own_words.py`).
 
 Company grants and registry bindings share the locked extensions-config write.
 Edits, disablement and owner changes preserve the grant. Recreation requires a
@@ -406,7 +424,21 @@ Model self-update cannot change it or synthesize defaults into old snapshots.
 and `test_synth_tasks_closed.py` compares whole released answers. Open, a person's
 `success_criteria` may be `""` (`FinishLine`; never null): no reader shows a heading
 for it, and the synth's Work context leaves it out. `derive` still demands one, and so
-does a new Telegram draft.
+does a new Telegram draft. `ownership.py` changes a synth's tasks in its own transaction
+(`timed_tasks.pass_on`): each is off until the new owner resumes it. That, a deletion
+and the account archive never ask the switch. Acts are
+`timed_acts.TimedTasks`: rights before the kept answer, which names no person; limit lock,
+Spaces, synth, task, times, Work, in that order. Only the owner goes on with a task's Work,
+and only with its newest (`timed_tasks.require_newest`); of a repeating task `changes_requested`
+is also allowed on a result nobody reviews. The date of a one-time task resumes work that waits
+for Resume, and Resume uses up that date (`use_up_date`, in `reserve`). `timed_task_views` reads their state
+from the newest Work, as `holds_back` does, in a fixed number of queries. `attention.Attention`
+merges questions with results and failed times, which wait until the owner opens their `key`.
+`task_name` alone names a task from its words. `POST …/work/start` (`make_and_start`) derives its
+start from the Work, so a repeat finds both; once the Work exists, a refusal is in the answer.
+`app/gateway/answer_starts.py` starts what somebody else than the holder answered, as the holder's.
+The assistant's tasks: an empty title names one after its words, `done_when` is no goal; both
+stand in `ScheduledTaskDetailsRow`, and a task without a row has a name of its own. An `operation_id` makes one task (`create_once`).
 
 `AgentConversations.assignment` finds or starts an assignment's one conversation
 (kind `assignment`, no participant); `activate_work` runs every attempt there after
@@ -437,8 +469,8 @@ Mutations reserve the SQLite writer or lock sorted source resources → instance
 → Work. Capture persisted decision sources before locking and compare them again
 under the parent/Work locks. Idempotency binds instance/actor-kind/actor/Work/exact
 request and rechecks current authority before returning a redacted receipt.
-Sources are bounded Space locators, given only under `library/`, an assignment's
-folder or `shared/` in the linked company Space, readable by everyone with access (`source-not-shared`); what an
+Sources are bounded Space locators, given only under `library/`, the folder of an
+assignment the giver reads or `shared/` in the linked company Space (`source-not-shared`); what an
 assignment holds already is not tested again and stops nothing.
 Every current/history/retry projection rechecks source READ. No file-version claim. Plain-text human input is an explicit
 shared disclosure, never a canonical decision by implication.

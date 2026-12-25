@@ -115,7 +115,8 @@ class DigestMembers:
         source = await self.results.read(link, item)
         if source.event_signature != previous.event_signature or source.identity != previous.identity:
             raise ProductSourceRetired()
-        title = render_plain(source.key, locale, objective=source.work["objective"], name=source.name, statement=source.work["outcome"]["statement"], person=source.person or render_plain("label.colleague", locale)).splitlines()[0]
+        title, person = source.work.get("task") or source.work["objective"], source.person or render_plain("label.colleague", locale)
+        title = render_plain(source.key, locale, objective=title, name=source.name, statement=source.work["outcome"]["statement"], person=person).splitlines()[0]
         entry = DigestEntry(item.id, item.class_, "news", first_line=title)
         projection = ResultNoticeProjection(self.results, link, item, source)
         return DigestMember(item, entry, source, source.protected, _ClaimProjection(projection, claim, lambda: projection.column + 6))

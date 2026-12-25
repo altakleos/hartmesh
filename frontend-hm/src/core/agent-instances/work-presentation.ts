@@ -151,9 +151,21 @@ function assignmentListState(
     : { state: "notStarted", date: record.created_at };
 }
 
-function openRowRank(row: AssignmentRow): number {
+export function openRowRank(row: AssignmentRow): number {
   if (inFlight.has(row.state)) return 0;
   return row.state === "notStarted" || row.state === "due" ? 2 : 1;
+}
+
+/**
+ * Whom to name as the one a task waits for; null only where its synth has no
+ * owner either. A giver without access has it back once they have that again.
+ */
+export function holderOf(
+  record: Pick<WorkRecord, "holder_id" | "giver_id">,
+  owned: boolean,
+): string | null {
+  const { holder_id: holder, giver_id: giver } = record;
+  return holder ?? (holder === undefined || owned ? (giver ?? null) : null);
 }
 
 export function groupAssignments(

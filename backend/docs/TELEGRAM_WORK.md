@@ -1345,6 +1345,44 @@ boundary; the admitted edit drains cancellation.
 A missing edit target is superseded without sending a new summary.
 
 
+## Times of a synth's task
+
+Not released: while `timed_tasks.SYNTH_TASKS_READY` is false no synth has such a task,
+and nothing of this section is sent.
+
+News about an attempt a task's time caused is `attempt.failed`, `result.done` and the
+like as always; `AttemptNotice` and `ResultNoticeProjection` join the time by its
+Work and use the task's title. Questions and reviews keep the assignment's own words.
+Nothing is said about an attempt when the scheduler starts the same time again.
+
+A time that never had a run has no Work event. Whoever ends a time calls
+`time_ended` in that transaction; the observer it finds in the session is
+`task_time_notices.py`, which queues the occurrence id alone. The words, the owner and
+the reason are read when it is sent and once more at the final SQL snapshot.
+One question, answer or change holding a task back is one message however many
+times it skips. A paused synth's bot sends only the message about the pause.
+
+`task_changes.py` owns "Request changes" under the result of a repeating task,
+which has no review and so no request row. The prompt is a `settings_prompts.py`
+prompt with its own purpose. The typed note is shown again and sent only after
+the confirmation, as a `task_changes` act whose ID is the operation ID of the
+one `changes_requested` command the web also uses. A pending act is retried from
+`tick_acts`. That command decides in its own transaction who may ask and whether
+the result is still the newest; the checks before it only spare typing.
+That the synth is paused goes out as a status notice, because every other
+message of its bot waits until it is resumed.
+
+The answer that the changes were asked for carries "Resume". Its press is a
+`task_changes` act too, with a `resume` body: `task_resumes.py` calls
+`activate_work` under the act's ID, so a repeat after a restart finds the same
+attempt. It does not use the `activate` acts, whose origin must be a card with the
+whole assignment. With no room (`busy`, `work-limit`) the chat is told once and the
+start is tried again for `queue.max_wait_seconds`; nothing starts later than that.
+"Cancel" under that message ends the wait; a start already under way is stopped by
+`cancel_requested_at` unless it was admitted before, so the chat says it may have
+completed. Each try first tells what room would not change, such as a lost right. A refusal that passes by itself offers the button again. A start that went through
+says nothing here: the `status.starting` message of its Work event does.
+
 ## Assignment inventory and view primitives
 
 `AttentionReader.open_list` scans the complete owner-visible Work inventory

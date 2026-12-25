@@ -14,6 +14,7 @@ rs.mock("@/core/features", () => ({
     state.admin ? { administrator: true, providerLabel: "Sample Host" } : {},
   useStorage: () => ({ reason: null }),
 }));
+rs.mock("@/core/features/hooks", () => ({ useSynthTasks: () => false }));
 rs.mock("@/core/agent-instances/agent-files", { spy: true });
 rs.mock("@/core/attention/api", () => ({
   respond: rs.fn(),

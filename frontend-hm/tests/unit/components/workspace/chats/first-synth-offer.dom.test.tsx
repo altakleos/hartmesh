@@ -45,6 +45,20 @@ test("requires both permissions and offers again when no synth is owned", () => 
   expect(canOfferFirstSynth(ready, ["agents:read", "agents:write"])).toBe(true);
 });
 
+test("explains a synth by its work where creating one begins with a job", () => {
+  const { unmount } = render(
+    <I18nProvider initialLocale="en-US">
+      <FirstSynthOffer start create={rs.fn()} dismiss={rs.fn()} />
+    </I18nProvider>,
+  );
+  expect(
+    screen.getByTestId("first-synth-offer").querySelector("p")?.textContent,
+  ).toBe(
+    "Do you ask for this kind of thing often? A synth is an AI colleague for one kind of work. It has a name and its own instructions, and it remembers.",
+  );
+  unmount();
+});
+
 test("reads the offer in order without announcing its decorative icon or a status", () => {
   const create = rs.fn();
   const dismiss = rs.fn();

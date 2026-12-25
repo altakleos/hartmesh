@@ -19,7 +19,7 @@ from datetime import UTC, datetime
 from sqlalchemy import and_, delete, func, or_, select
 from sqlalchemy.orm import aliased
 
-from deerflow.agent_instances import agent_access
+from deerflow.agent_instances import agent_access, jobs, timed_tasks
 from deerflow.agent_instances.contract import PRIVATE, SHARED, AgentConflict, AgentDenied, IsOwner, PersonUnavailable, SynthOwnerLimit, SynthPrivate
 from deerflow.agent_instances.directory import InstanceDirectory
 from deerflow.config import agents_api_config
@@ -151,7 +151,12 @@ def _without_owner(row, reason, now) -> None:
 
 
 async def set_owner(session, row, owner_id, *, how, by, seen, now) -> None:
-    """Make a person the owner of a locked synth. The owner holds no sharing row."""
+    """Make a person the owner of a locked synth and of its tasks. The owner holds no sharing row.
+
+    One ``returned`` to its owner had kept its tasks: ``timed_tasks.owner_back`` sees to those of all their synths.
+    """
+    if owner_id != (row.owner_id or row.previous_owner_id):
+        await jobs.leave_owner(session, [row.id])
     row.owner_id = owner_id
     row.previous_owner_id = row.ownerless_since = row.ownerless_reason = None
     row.owner_since, row.owner_set_by, row.owner_set_how, row.owner_seen_at = now, by, how, seen
@@ -159,6 +164,8 @@ async def set_owner(session, row, owner_id, *, how, by, seen, now) -> None:
     held = await session.get(AgentInstanceGrantRow, (row.id, owner_id), with_for_update=True, populate_existing=True)
     if held is not None:
         await session.delete(held)
+    if how != "returned":
+        await timed_tasks.pass_on(session, row.id, owner_id, now=now)
 
 
 async def keep_access(session, row, user_id, *, by, now) -> None:
@@ -257,7 +264,7 @@ async def keep_connection_grants(session, issuer, subject, user_ids) -> None:
     grant = SynthConnectionGrantRow
     rows = select(grant).where(grant.user_id.in_(user_ids)).order_by(grant.agent_instance_id, grant.connection_id).with_for_update().execution_options(populate_existing=True)
     for row in (await session.scalars(rows)).all():
-        await session.merge(HeldConnectionGrantRow(issuer=issuer, subject=subject, instance_id=row.agent_instance_id, connection_id=row.connection_id, account_id=row.user_id, granted_at=row.granted_at))
+        await session.merge(HeldConnectionGrantRow(issuer=issuer, subject=subject, instance_id=row.agent_instance_id, connection_id=row.connection_id, account_id=row.user_id, granted_at=row.granted_at, choice=row.choice))
     await session.flush()
 
 
@@ -265,6 +272,7 @@ async def accounts_turned_off(session, user_ids, *, now: datetime, identity: tup
     """Every shared synth of these people loses its owner, and the operations they began are given up.
 
     The connections they switched on for synths are recorded for ``identity`` and taken away.
+    Without one the account is being deleted, and ``seat_released`` gives their tasks to nobody.
 
     A private synth waits for its owner; one still being created is left to be
     removed as unfinished. No synth that loses its owner keeps a pending operation,
@@ -286,6 +294,8 @@ async def accounts_turned_off(session, user_ids, *, now: datetime, identity: tup
         await keep_connection_grants(session, *identity, ids)
     await session.execute(delete(SynthConnectionGrantRow).where(SynthConnectionGrantRow.user_id.in_(ids)))
     await session.flush()
+    if identity is not None:
+        await timed_tasks.owner_away(session, [row.id for row in lost], ids, now=now)
     count = select(func.count()).select_from(AgentInstanceRow).where(AgentInstanceRow.previous_owner_id.in_(ids), AgentInstanceRow.ownerless_reason == ACCOUNT_OFF, AgentInstanceRow.status.in_(LIVE))
     return OwnersLost(await session.scalar(count), abandoned)
 
@@ -333,6 +343,10 @@ async def seat_released(session, rows, user_id, *, now: datetime) -> int:
         _without_owner(row, SEAT_RELEASED, now)
     for row in waiting:
         row.ownerless_reason, row.updated_at = SEAT_RELEASED, now
+    await jobs.leave_owner(session, [row.id for row in (*owned, *waiting)])
+    for row in sorted(owned + waiting, key=lambda row: row.id):
+        await timed_tasks.pass_on(session, row.id, None, now=now)
+    await timed_tasks.forget_person(session, user_id)
     return len(owned) + len(waiting)
 
 
@@ -344,9 +358,14 @@ async def remove_sharing(session, user_id) -> int:
     return len(rows)
 
 
-async def forget(session, instance_ids) -> None:
-    """Remove a deleted synth's memories, library entries and personal connection grants, also those waiting for an account."""
+async def forget(session, instance_ids, *, person: str | None = None, others=()) -> None:
+    """Remove a deleted synth's tasks, memories, library entries, kept job and personal connection grants, also those waiting for an account.
+
+    A ``person`` who leaves with it names the ``others`` they were the owner of, see ``timed_tasks.forget``.
+    """
+    await jobs.forget(session, instance_ids)
     await session.execute(delete(SynthConnectionGrantRow).where(SynthConnectionGrantRow.agent_instance_id.in_(instance_ids)))
+    await timed_tasks.forget(session, instance_ids, person=person, others=others)
     for model in (AgentMemoryRow, SynthLibraryEntryRow, HeldConnectionGrantRow):
         await session.execute(delete(model).where(model.instance_id.in_(instance_ids)))
 

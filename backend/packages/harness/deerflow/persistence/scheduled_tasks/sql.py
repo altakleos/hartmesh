@@ -9,19 +9,34 @@ from typing import Any
 from sqlalchemy import and_, case, delete, exists, func, or_, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from deerflow.agent_instances.task_name import task_name
 from deerflow.config.scheduler_config import DEFAULT_MAX_ACTIVE_TASKS_PER_USER
+from deerflow.persistence.agent_instances.model import AgentInstanceRow
 from deerflow.persistence.run import RunRepository
 from deerflow.persistence.run.model import RunRow
+from deerflow.persistence.scheduled_task_details.model import NEW_OWNER, NewTaskDetails, ScheduledTaskDetailsRow, ScheduledTaskPieceRow
 from deerflow.persistence.scheduled_task_runs.finalization import FinalizationObserver, automatic_runs_used, end_condition_reached, finalize_occurrence, finish_task_at_end_condition, is_host_pause_marker, utc
 from deerflow.persistence.scheduled_task_runs.model import ScheduledTaskRunRow
 from deerflow.persistence.scheduled_task_runs.notices import WebNoticeObserver, changes_failure_mark, observe_web_notice, record_failure, record_pause
-from deerflow.persistence.scheduled_task_runs.projection import account_launch, can_project, keeps_pause, run_metadata_links_occurrence, run_metadata_matches_occurrence
+from deerflow.persistence.scheduled_task_runs.projection import account_launch, can_project, date_used_up, keeps_pause, run_metadata_links_occurrence, run_metadata_matches_occurrence
 from deerflow.persistence.scheduled_task_runs.retirement import EXECUTION_RETIREMENT_PENDING, holds_occurrence, retirement_pending
-from deerflow.persistence.scheduled_tasks.model import ACTIVE_RUN_STATUSES, ONCE_TASK_STATUS_BY_RUN_STATUS, RUN_CONTEXT_MODES, TERMINAL_RUN_STATUSES, TERMINAL_TASK_STATUSES, ScheduledTaskRow, occurrence_is_of
+from deerflow.persistence.scheduled_tasks.model import (
+    ACTIVE_RUN_STATUSES,
+    ALL_CONTEXT_MODES,
+    ONCE_TASK_STATUS_BY_RUN_STATUS,
+    RUN_CONTEXT_MODES,
+    SYNTH_CONTEXT_MODE,
+    TERMINAL_RUN_STATUSES,
+    TERMINAL_TASK_STATUSES,
+    ScheduledTaskRow,
+    occurrence_is_of,
+    shown_to,
+    task_shown_to,
+)
 from deerflow.persistence.user.access import SCHEDULE_HOLD, AccountIsOff, IdentityHoldRow, account_stays_on
 from deerflow.runtime.events.terminal import RecoveryTerminalPublisher, RecoveryTerminalTarget
 from deerflow.scheduler.host_notes import RUN_ERROR_END_REACHED, RUN_ERROR_INTERRUPTED
-from deerflow.scheduler.schedules import UNSCHEDULABLE_ERROR_PREFIX, canonical_once_run_at
+from deerflow.scheduler.schedules import UNSCHEDULABLE_ERROR_PREFIX, canonical_once_run_at, synth_schedule_allowed
 from deerflow.scheduler.schedules import next_run_at as compute_next_run_at
 from deerflow.utils.goal_objective import normalize_goal_objective
 from deerflow.utils.time import coerce_iso
@@ -105,6 +120,13 @@ class ActiveScheduledTaskMutationConflict(Exception):
         super().__init__(f"scheduled task has an active {status} occurrence")
 
 
+class ScheduledTaskTooOften(ValueError):
+    """A synth's task would come more than once on a day."""
+
+    def __init__(self) -> None:
+        super().__init__("A synth's task comes once, or at one time of the day.")
+
+
 class ScheduledTaskChanged(ValueError):
     """The schedule or limits used to validate a task edit have changed."""
 
@@ -159,8 +181,9 @@ class ScheduledTaskRepository:
         self._web_notice_observer: WebNoticeObserver | None = None
         # ``once`` parents whose startup reconciliation failed. No later
         # single-instance poll calls ``cancel_stuck_once_tasks`` again, so the
-        # service retries these exact task ids.
-        self._startup_once_pending: list[str] = []
+        # service retries these exact task ids. By the kinds the sweep looked
+        # at, so that one worker's sweep does not drop what another has left.
+        self._startup_once_pending: dict[frozenset[str], list[str]] = {}
 
     def set_finalization_observer(self, callback: FinalizationObserver | None) -> None:
         self._finalization_observer = callback
@@ -230,7 +253,21 @@ class ScheduledTaskRepository:
         standing_notes: list[str] | None = None,
         stop_condition: str | None = None,
         notification_group_connection_id: str | None = None,
+        details: NewTaskDetails | None = None,
+        session: AsyncSession | None = None,
     ) -> dict[str, Any]:
+        """Make a task, and ``details`` beside it in the same transaction.
+
+        With a ``session`` that is the caller's, who took the owner's quota lock before any other
+        and then the row of a synth of theirs: turning the account off waits for that one.
+
+        A synth's task (``SYNTH_CONTEXT_MODE``) always has details that name the synth.
+        """
+        for_synth = context_mode == SYNTH_CONTEXT_MODE
+        if for_synth != (details is not None and details.instance_id is not None):
+            raise ValueError("a synth's task has details that name the synth, and no other task has")
+        if for_synth and not synth_schedule_allowed(schedule_type, schedule_spec):
+            raise ScheduledTaskTooOften()
         if goal_objective is not None:
             normalize_goal_objective(goal_objective)
         if goal_objective is not None and context_mode != "fresh_thread_per_run":
@@ -262,21 +299,58 @@ class ScheduledTaskRepository:
             created_at=now,
             updated_at=now,
         )
+
+        async def add(session: AsyncSession) -> None:
+            await self._check_owner_quota(session, user_id)
+            session.add(row)
+            await session.flush()
+            if details is not None:
+                session.add(details.row(task_id, now=now))
+
+        if session is not None:
+            await add(session)
+            return self._row_to_dict(row)
         async with self._sf() as session:
             if not await self._hold_owner(session, user_id):
                 raise AccountIsOff("This account is off")
-            await self._check_owner_quota(session, user_id)
-            session.add(row)
+            await add(session)
             await session.commit()
             await session.refresh(row)
             return self._row_to_dict(row)
 
-    async def get(self, task_id: str, *, user_id: str) -> dict[str, Any] | None:
+    async def made_before(self, request: dict[str, Any], *, session: AsyncSession | None = None) -> dict[str, Any] | None:
+        """The task this request of a person made. ``request`` is what ``first_answer`` takes; other content is refused there."""
+        from deerflow.persistence.scheduled_task_details.sql import first_answer
+
+        if session is None:
+            async with self._sf() as session:
+                return await self.made_before(request, session=session)
+        made = await first_answer(session, **request)
+        row = await session.get(ScheduledTaskRow, made["id"]) if made is not None else None
+        return self._row_to_dict(row) if row is not None else None
+
+    async def create_once(self, request: dict[str, Any], *, task_id: str, user_id: str, **task: Any) -> dict[str, Any]:
+        """``create``, unless the same request has made its task already."""
+        from deerflow.persistence.scheduled_task_details.sql import keep_act
+
+        async with self._sf() as session:
+            # Under this lock two of them come one after the other.
+            await self._serialize_owner_quota(session, user_id)
+            made = await self.made_before(request, session=session)
+            if made is None:
+                made = await self.create(task_id=task_id, user_id=user_id, session=session, **task)
+                await keep_act(session, **request, task_id=task_id, result={"id": task_id})
+                await session.commit()
+            return made
+
+    @staticmethod
+    def _is_theirs(task: ScheduledTaskRow | None, user_id: str, kinds: Collection[str] = RUN_CONTEXT_MODES) -> bool:
+        return task is not None and task.user_id == user_id and shown_to(kinds, task.context_mode)
+
+    async def get(self, task_id: str, *, user_id: str, kinds: Collection[str] = RUN_CONTEXT_MODES) -> dict[str, Any] | None:
         async with self._sf() as session:
             row = await session.get(ScheduledTaskRow, task_id)
-            if row is None or row.user_id != user_id:
-                return None
-            return self._row_to_dict(row)
+            return self._row_to_dict(row) if self._is_theirs(row, user_id, kinds) else None
 
     async def get_internal(self, task_id: str) -> dict[str, Any] | None:
         """Load a task for the internal queue worker without an auth boundary."""
@@ -284,11 +358,23 @@ class ScheduledTaskRepository:
             row = await session.get(ScheduledTaskRow, task_id)
             return self._row_to_dict(row) if row is not None else None
 
-    async def list_by_user(self, user_id: str) -> list[dict[str, Any]]:
-        stmt = select(ScheduledTaskRow).where(ScheduledTaskRow.user_id == user_id).order_by(ScheduledTaskRow.created_at.desc(), ScheduledTaskRow.id.desc())
+    async def list_by_user(self, user_id: str, *, kinds: Collection[str] = RUN_CONTEXT_MODES) -> list[dict[str, Any]]:
+        stmt = select(ScheduledTaskRow).where(ScheduledTaskRow.user_id == user_id, task_shown_to(kinds)).order_by(ScheduledTaskRow.created_at.desc(), ScheduledTaskRow.id.desc())
         async with self._sf() as session:
             result = await session.execute(stmt)
             return [self._row_to_dict(row) for row in result.scalars()]
+
+    async def list_by_user_with_synths(self, user_id: str) -> list[dict[str, Any]]:
+        """Every task of a person with what else they gave with it; one that a synth does also says which."""
+        rows = await self.list_by_user(user_id, kinds=ALL_CONTEXT_MODES)
+        details, synth = ScheduledTaskDetailsRow, AgentInstanceRow
+        given = select(details, synth.name).outerjoin(synth, synth.id == details.instance_id).where(details.task_id.in_([row["id"] for row in rows]))
+        beside = {}
+        async with self._sf() as session:
+            for row, name in (await session.execute(given)).all():
+                does = {"synth": {"id": row.instance_id, "name": name}} if row.instance_id is not None else {}
+                beside[row.task_id] = {**does, "done_when": row.done_when, "sources": row.sources, "responsibility": row.responsibility}
+        return [row | beside.get(row["id"], {}) for row in rows]
 
     async def get_active_run_status(self, task_id: str) -> str | None:
         stmt = (
@@ -347,7 +433,7 @@ class ScheduledTaskRepository:
         async with self._sf() as session:
             on = await self._hold_owner(session, user_id)
             task = await self._lock_task(session, task_id)
-            if task is None or task.user_id != user_id:
+            if not self._is_theirs(task, user_id):
                 await session.rollback()
                 return "not_found"
             if task.status in TERMINAL_TASK_STATUSES:
@@ -402,7 +488,7 @@ class ScheduledTaskRepository:
         """
         async with self._sf() as session:
             task = await self._lock_task(session, task_id)
-            if task is None or task.user_id != user_id:
+            if not self._is_theirs(task, user_id):
                 await session.rollback()
                 return "not_found"
             run = (
@@ -433,6 +519,30 @@ class ScheduledTaskRepository:
             await session.commit()
             return "deleted"
 
+    @staticmethod
+    async def _name_and_end(session: AsyncSession, row: ScheduledTaskRow, updates: dict[str, Any]) -> tuple[dict[str, Any], bool]:
+        """Keep when an assistant's task is done, and give it the name it has now.
+
+        An empty title takes the typed name away: from then on the name comes
+        from the words, until another one is typed. Returns what is left to
+        change on the task itself, and whether its work ends otherwise.
+        """
+        updates = dict(updates)
+        details = await session.get(ScheduledTaskDetailsRow, row.id, with_for_update=True)
+        own_name = details is None or details.own_name
+        done_when = kept = details.done_when if details is not None else None
+        if "done_when" in updates:
+            done_when = updates.pop("done_when")
+        if "title" in updates and updates["title"] != row.title:
+            own_name = bool(updates["title"])
+        if not own_name:
+            updates["title"] = task_name(updates.get("prompt", row.prompt)) or row.title
+        if details is not None:
+            details.own_name, details.done_when = own_name, done_when
+        elif not own_name or done_when is not None:
+            session.add(NewTaskDetails(given_by=row.user_id, own_name=own_name, done_when=done_when).row(row.id, now=datetime.now(UTC)))
+        return updates, done_when != kept
+
     async def update(
         self,
         task_id: str,
@@ -441,6 +551,7 @@ class ScheduledTaskRepository:
         updates: dict[str, Any],
         require_mutable: bool = False,
         expected_schedule: dict[str, Any] | None = None,
+        kinds: Collection[str] = RUN_CONTEXT_MODES,
     ) -> dict[str, Any] | None:
         if updates.get("goal_objective") is not None:
             normalize_goal_objective(updates["goal_objective"])
@@ -453,12 +564,19 @@ class ScheduledTaskRepository:
                 on = await self._hold_owner(session, user_id)
                 if quota_transition and not on:
                     raise AccountIsOff("This account is off")
-            definition_changed = bool({"context_mode", "goal_objective", "prompt", "stop_condition"} & updates.keys())
+            definition_changed = bool({"context_mode", "goal_objective", "prompt", "stop_condition", "done_when"} & updates.keys())
             reactivation_requested = updates.get("status") == "enabled"
             lock_required = require_mutable or expected_schedule is not None or quota_transition or definition_changed or reactivation_requested
             row = await self._lock_task(session, task_id) if lock_required else await session.get(ScheduledTaskRow, task_id)
-            if row is None or row.user_id != user_id:
+            if not self._is_theirs(row, user_id, kinds):
                 return None
+            for_synth = row.context_mode == SYNTH_CONTEXT_MODE
+            if (updates.get("context_mode", row.context_mode) == SYNTH_CONTEXT_MODE) != for_synth:
+                raise ValueError("a task cannot be moved to a synth or away from it")
+            schedule = updates.get("schedule_type", row.schedule_type), updates.get("schedule_spec", row.schedule_spec)
+            if for_synth and not synth_schedule_allowed(*schedule):
+                raise ScheduledTaskTooOften()
+            new_words_or_times = for_synth and any(key in updates and updates[key] != getattr(row, key) for key in ("title", "prompt", "schedule_type", "schedule_spec", "timezone"))
             reactivating = reactivation_requested and row.status != "enabled"
             # A goal, instruction or stop-rule change starts a new unmet count:
             # every occurrence so far was judged against the old definition
@@ -491,6 +609,9 @@ class ScheduledTaskRepository:
                     raise ScheduledTaskChanged("Scheduled task changed during validation. Refresh and try again.")
             if quota_transition and row.status not in ACTIVE_TASK_STATUSES:
                 await self._check_owner_quota(session, user_id)
+            if not for_synth and {"title", "prompt", "done_when"} & updates.keys():
+                updates, ends_otherwise = await self._name_and_end(session, row, updates)
+                moves_boundary = moves_boundary or ends_otherwise
             for key, value in updates.items():
                 if hasattr(row, key):
                     if key == "schedule_spec":
@@ -501,6 +622,9 @@ class ScheduledTaskRepository:
                     setattr(row, key, _coerce_datetime(value) if key in _TIMESTAMP_KEYS else value)
             if moves_boundary:
                 row.unmet_streak_after_seq = row.last_occurrence_seq
+            if new_words_or_times:
+                # In one statement, for the lock above is not taken for every change.
+                await session.execute(update(ScheduledTaskDetailsRow).where(ScheduledTaskDetailsRow.task_id == task_id).values(revision=ScheduledTaskDetailsRow.revision + 1))
             if reactivating:
                 # Single choke point for every reactivation (REST resume, PATCH
                 # re-arm, chat update/resume). Renewal fields were applied
@@ -544,13 +668,18 @@ class ScheduledTaskRepository:
             )
             if limit <= 0:
                 return []
+            if session.get_bind().dialect.name == "sqlite":
+                # SQLite ignores FOR UPDATE: a task paused or handed over after
+                # this read would be written back to running.
+                await session.execute(text("BEGIN IMMEDIATE"))
             stmt = (
                 select(ScheduledTaskRow)
                 .where(
                     ScheduledTaskRow.next_run_at.is_not(None),
                     ScheduledTaskRow.next_run_at <= now,
                     ScheduledTaskRow.context_mode.in_(kinds),
-                    ~active_run_for_task,
+                    # A synth's date that meets the time before is recorded as skipped.
+                    or_(~active_run_for_task, and_(ScheduledTaskRow.context_mode == SYNTH_CONTEXT_MODE, ScheduledTaskRow.schedule_type != "once")),
                     # A due task in "running" with no live lease and no active
                     # occurrence runs nowhere: the claiming process died before
                     # dispatch. It must stay reclaimable or the task is dead
@@ -579,14 +708,15 @@ class ScheduledTaskRepository:
     async def list_web_notices(self, user_id: str) -> list[dict[str, Any]]:
         task = ScheduledTaskRow
         async with self._sf() as session:
-            rows = (await session.execute(select(task.id, task.title, task.timezone, task.web_notice).where(task.user_id == user_id, task.web_notice.is_not(None)).order_by(task.id))).all()
+            rows = (await session.execute(select(task.id, task.title, task.timezone, task.web_notice).where(task.user_id == user_id, task_shown_to(RUN_CONTEXT_MODES), task.web_notice.is_not(None)).order_by(task.id))).all()
         return [{**notice, "task_id": task_id, "title": title, "timezone": timezone} for task_id, title, timezone, notice in rows if notice]
 
     async def acknowledge_web_notice(self, user_id: str, task_id: str, notice_id: str) -> bool:
         """Clear only the version the owner saw, even if another run just ended."""
         task = ScheduledTaskRow
         async with self._sf() as session:
-            result = await session.execute(update(task).where(task.id == task_id, task.user_id == user_id, task.web_notice["id"].as_string() == notice_id).values(web_notice=None, updated_at=task.updated_at))
+            theirs = task.id == task_id, task.user_id == user_id, task_shown_to(RUN_CONTEXT_MODES)
+            result = await session.execute(update(task).where(*theirs, task.web_notice["id"].as_string() == notice_id).values(web_notice=None, updated_at=task.updated_at))
             await session.commit()
             return result.rowcount == 1
 
@@ -733,6 +863,12 @@ class ScheduledTaskRepository:
                 if not can_project(row, occurrence):
                     await session.commit()
                     return True
+            if row.context_mode == SYNTH_CONTEXT_MODE and last_run_id is not None:
+                # Its date moved when the time entered the queue and its status
+                # when the assignment was made; both may have changed since.
+                row.last_run_at, row.last_run_id, row.last_thread_id, row.last_error = _coerce_datetime(last_run_at), last_run_id, last_thread_id, None
+                await session.commit()
+                return True
             previous_status = row.status
             if protect_terminal and (row.status in TERMINAL_TASK_STATUSES or (occurrence is not None and occurrence.status in TERMINAL_RUN_STATUSES)):
                 # A fast-failing run can reach handle_run_completion (which
@@ -831,7 +967,7 @@ class ScheduledTaskRepository:
         ended = 0
         for run_id, task_id in occurrences:
             async with self._sf() as session:
-                await self._lock_task(session, task_id)
+                task = await self._lock_task(session, task_id)
                 run = await session.get(ScheduledTaskRunRow, run_id, with_for_update=True)
                 if run is None or run.status != "queued":
                     await session.rollback()
@@ -841,6 +977,8 @@ class ScheduledTaskRepository:
                 run.finished_at = now
                 run.lease_owner = None
                 run.lease_expires_at = None
+                if task is not None and task.context_mode == SYNTH_CONTEXT_MODE:
+                    await session.execute(update(ScheduledTaskPieceRow).where(ScheduledTaskPieceRow.occurrence_id == run_id).values(outcome="stopped"))
                 await session.commit()
                 ended += 1
         return ended
@@ -858,7 +996,8 @@ class ScheduledTaskRepository:
 
         Returns ``restored``; ``time_passed`` for a ``once`` task whose time
         went by during the hold, which stays paused; ``changed_since`` for a
-        task no longer paused; ``gone`` for one deleted or not ``user_id``'s.
+        task no longer paused, or one of a synth that had another owner
+        meanwhile; ``gone`` for one deleted or not ``user_id``'s.
         In the caller's transaction when it lends its ``session``.
         """
         if session is None:
@@ -867,10 +1006,11 @@ class ScheduledTaskRepository:
         task = await self._lock_task(session, task_id)
         if task is None or task.user_id != user_id:
             return "gone"
-        if task.status != "paused":
+        passed_on = task.context_mode == SYNTH_CONTEXT_MODE and await session.scalar(select(ScheduledTaskDetailsRow.off_reason).where(ScheduledTaskDetailsRow.task_id == task_id)) == NEW_OWNER
+        if task.status != "paused" or passed_on:
             return "changed_since"
         upcoming = compute_next_run_at(task.schedule_type, task.schedule_spec, task.timezone, now=now)
-        if upcoming is None:
+        if upcoming is None or date_used_up(task):
             return "time_passed"
         task.status = "enabled"
         task.next_run_at = upcoming
@@ -1058,6 +1198,7 @@ class ScheduledTaskRepository:
             select(ScheduledTaskRow)
             .where(
                 ScheduledTaskRow.user_id == user_id,
+                task_shown_to(RUN_CONTEXT_MODES),
                 or_(ScheduledTaskRow.thread_id == thread_id, ScheduledTaskRow.origin_thread_id == thread_id, ran_in_thread),
             )
             .order_by(ScheduledTaskRow.created_at.desc(), ScheduledTaskRow.id.desc())
@@ -1095,14 +1236,16 @@ class ScheduledTaskRepository:
         return {"run_number": int(run_number) if run_number is not None else None, "trigger": trigger, "scheduled_for": coerce_iso(utc(scheduled_for)), "status": status}
 
     async def list_by_origin_thread(self, user_id: str, origin_thread_id: str) -> list[dict[str, Any]]:
+        theirs = ScheduledTaskRow.user_id == user_id, task_shown_to(RUN_CONTEXT_MODES)
         async with self._sf() as session:
-            rows = await session.execute(select(ScheduledTaskRow).where(ScheduledTaskRow.user_id == user_id, ScheduledTaskRow.origin_thread_id == origin_thread_id).order_by(ScheduledTaskRow.created_at.desc(), ScheduledTaskRow.id.desc()))
+            rows = await session.execute(select(ScheduledTaskRow).where(*theirs, ScheduledTaskRow.origin_thread_id == origin_thread_id).order_by(ScheduledTaskRow.created_at.desc(), ScheduledTaskRow.id.desc()))
             return [self._row_to_dict(row) for row in rows.scalars()]
 
     async def list_manageable_from_thread(self, user_id: str, thread_id: str) -> list[dict[str, Any]]:
         """Tasks a conversation may manage: created in it, or whose run it is."""
         ran_in_thread = exists(select(ScheduledTaskRunRow.id).where(ScheduledTaskRunRow.task_id == ScheduledTaskRow.id, ScheduledTaskRunRow.thread_id == thread_id))
-        stmt = select(ScheduledTaskRow).where(ScheduledTaskRow.user_id == user_id, or_(ScheduledTaskRow.origin_thread_id == thread_id, ran_in_thread)).order_by(ScheduledTaskRow.created_at.desc(), ScheduledTaskRow.id.desc())
+        theirs = ScheduledTaskRow.user_id == user_id, task_shown_to(RUN_CONTEXT_MODES)
+        stmt = select(ScheduledTaskRow).where(*theirs, or_(ScheduledTaskRow.origin_thread_id == thread_id, ran_in_thread)).order_by(ScheduledTaskRow.created_at.desc(), ScheduledTaskRow.id.desc())
         async with self._sf() as session:
             return [self._row_to_dict(row) for row in (await session.execute(stmt)).scalars()]
 
@@ -1112,7 +1255,7 @@ class ScheduledTaskRepository:
             raise ValueError("a standing note must contain 1 to 500 characters")
         async with self._sf() as session:
             task = await self._lock_task(session, task_id)
-            if task is None or task.user_id != user_id or (origin_thread_id is not None and task.origin_thread_id != origin_thread_id):
+            if not self._is_theirs(task, user_id) or (origin_thread_id is not None and task.origin_thread_id != origin_thread_id):
                 return None
             active = await session.scalar(select(ScheduledTaskRunRow.status).where(ScheduledTaskRunRow.task_id == task_id, ScheduledTaskRunRow.status.in_(ACTIVE_RUN_STATUSES)).limit(1))
             if active is not None or task.status == "running":
@@ -1280,21 +1423,21 @@ class ScheduledTaskRepository:
         # Single-instance startup is the only pass that repairs these tasks; a
         # task whose repair failed stays running with no lease, which neither
         # terminal-run reconciliation nor admission revisits.
-        self._startup_once_pending = failed
+        self._startup_once_pending[frozenset(kinds)] = failed
         return reconciled
 
-    async def retry_pending_startup_once_tasks(self, *, error: str, now: datetime) -> int:
+    async def retry_pending_startup_once_tasks(self, *, error: str, now: datetime, kinds: Collection[str] = RUN_CONTEXT_MODES) -> int:
         """Retry the stuck ``once`` tasks whose startup reconciliation failed.
 
         Only ids that failed at startup are revisited. The per-row lock and
         status checks skip a task another pass already finalised, so the retry
         cannot touch live work.
         """
-        pending = list(self._startup_once_pending)
+        pending = self._startup_once_pending.get(frozenset(kinds))
         if not pending:
             return 0
         reconciled, failed = await self._cancel_stuck_once_task_ids(pending, error=error, now=now, phase="on startup retry")
-        self._startup_once_pending = failed
+        self._startup_once_pending[frozenset(kinds)] = failed
         return reconciled
 
     async def _cancel_stuck_once_task_ids(self, task_ids: list[str], *, error: str, now: datetime, phase: str) -> tuple[int, list[str]]:

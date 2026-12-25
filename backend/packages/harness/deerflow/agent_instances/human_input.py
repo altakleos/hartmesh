@@ -6,10 +6,10 @@ No run admission or filesystem effects belong here. A reference never mounts dat
 from datetime import UTC, datetime
 from uuid import uuid4
 
-from sqlalchemy import select
+from sqlalchemy import and_, select
 
-from deerflow.agent_instances import agent_access
-from deerflow.agent_instances.contract import AgentConflict, AgentDenied
+from deerflow.agent_instances import agent_access, task_access, timed_tasks
+from deerflow.agent_instances.contract import AgentConflict, AgentDenied, AlreadyAnswered, NotGiver
 from deerflow.agent_instances.human_input_contract import CreateRequest, RequestCommand, Respond
 from deerflow.agent_instances.work import UNRESOLVED, _date
 from deerflow.persistence.agent_instances.human_input import HumanInputEventRow, HumanInputReadRow, HumanInputRequestRow, HumanInputResponseRow
@@ -45,53 +45,103 @@ class HumanInput:
             return work.status == "submitted" and work.outcome_id == row.basis_id and (work.outcome or {}).get("evidence_revision") == row.basis_revision
         return work.status == "blocked" and (work.blocker or {}).get("id") == row.basis_id and (work.blocker or {}).get("revision") == row.basis_revision
 
-    async def _project(self, session, actor, parent, work, row, *, can_write=True):
-        """A question goes to whoever owns the synth when it is read; everyone with access reads it."""
-        read = await session.get(HumanInputReadRow, (row.id, actor.subject_id))
-        recovers = can_write and await agent_access.owner(session, parent.id, actor.subject_id)
-        answers = bool(recovers and row.state != "closed" and self._source_current(row, work))
-        values = {c.name: _date(v) if isinstance(v, datetime) else v for c in row.__table__.columns if c.name != "recipient_id" and (v := getattr(row, c.name)) is not None}
-        return await self.work._redact(
-            session,
-            actor,
-            parent,
-            {
-                **values,
-                **self._earlier_fields(parent, answers),
-                "closed_reason": row.closed_reason,
-                "instance_name": parent.name,
-                "work_objective": work.objective,
-                "read_revision": read.revision if read else 0,
-                "can_recover_response": bool(recovers),
-                "can_recover_management": bool(recovers),
-                "can_answer": answers,
-                "can_decide": answers,
-                "execution_available": False,
-                "assessment_available": False,
-            },
-        )
+    @staticmethod
+    async def _holds(session, actor, parent, work) -> bool:
+        """Whether this person has the task in hand. Until scheduled tasks are ready the synth's owner has them all."""
+        if not timed_tasks.SYNTH_TASKS_READY:
+            return await agent_access.owner(session, parent.id, actor.subject_id)
+        return work.id in await task_access.held_by(session, [work.id], actor.subject_id)
 
     @staticmethod
-    def _earlier_fields(parent, answers):
+    async def _answered_first(session, request_ids) -> dict[str, str]:
+        """Who answered each of these questions for information first. "I can't answer" is none."""
+        if not timed_tasks.SYNTH_TASKS_READY:
+            return {}
+        row, response = HumanInputRequestRow, HumanInputResponseRow
+        query = select(row.id, response.actor_id).join(response, and_(response.request_id == row.id, response.request_revision == row.request_revision))
+        query = query.where(row.id.in_(request_ids), row.purpose == "information", response.disposition == "supplied")
+        found = (await session.execute(query.order_by(response.created_at.desc(), response.id.desc()))).tuples().all()
+        return dict(found)
+
+    async def _project(self, session, actor, parent, work, row, *, can_write=True):
+        """A question goes to whoever has the task in hand when it is read, and one of an open task to everybody; everyone who reads the task reads it."""
+        read = await session.get(HumanInputReadRow, (row.id, actor.subject_id))
+        holds = can_write and await self._holds(session, actor, parent, work)
+        gone = await timed_tasks.gone_on(session, [work.id]) if can_write and row.state != "closed" else ()
+        first = (await self._answered_first(session, [row.id])).get(row.id)
+        values = self._values(actor, parent, work, row, can_write=can_write, holds=holds, first=first, read_revision=read.revision if read else 0, gone=gone)
+        return await self.work._redact(session, actor, parent, values)
+
+    def _values(self, actor, parent, work, row, *, can_write, holds, first, read_revision, gone):
+        """All of a question, for somebody who reads the task; its sources are still to be redacted.
+
+        For what is ``gone`` nobody can use an answer. ``first`` is who answered
+        it already: whoever has the task in hand adds only to their own answer.
+        """
+        recovers = can_write and holds
+        current = can_write and row.state != "closed" and self._source_current(row, work) and (row.purpose == "review" or work.id not in gone)
+        if holds:
+            answers = decides = current and first in {None, actor.subject_id}
+        else:
+            asked = current and timed_tasks.SYNTH_TASKS_READY and row.state == "pending"
+            answers, decides = asked and row.purpose == "information", asked and row.purpose == "decision"
+        values = {c.name: _date(v) if isinstance(v, datetime) else v for c in row.__table__.columns if c.name != "recipient_id" and (v := getattr(row, c.name)) is not None}
+        return {
+            **values,
+            **self._earlier_fields(parent, answers, decides),
+            "waits": bool(current and holds or answers or decides),
+            "closed_reason": row.closed_reason,
+            "instance_name": parent.name,
+            "work_objective": work.objective,
+            "read_revision": read_revision,
+            "can_recover_response": bool(recovers),
+            "can_recover_management": bool(recovers),
+            "can_answer": bool(answers),
+            "can_decide": bool(decides),
+            "execution_available": False,
+            "assessment_available": False,
+        }
+
+    async def without_sources(self, session, actor, found, *, can_write):
+        """These rows of ``visible`` as a list shows them, in one query for all. Each names its files where it is read alone."""
+        read = HumanInputReadRow
+        reads = select(read.request_id, read.revision).where(read.actor_id == actor.subject_id, read.request_id.in_([row.id for row, *_ in found]))
+        seen = {request_id: revision for request_id, revision in await session.execute(reads)}
+        gone = await timed_tasks.gone_on(session, {work.id for row, _parent, work in found if row.state != "closed"})
+        if timed_tasks.SYNTH_TASKS_READY:
+            held = await task_access.held_by(session, {work.id for _row, _parent, work in found}, actor.subject_id)
+        else:
+            held = {work.id for _row, parent, work in found if parent.owner_id == actor.subject_id}
+        first = await self._answered_first(session, [row.id for row, *_ in found])
+        values = [self._values(actor, parent, work, row, can_write=can_write, holds=work.id in held, first=first.get(row.id), read_revision=seen.get(row.id, 0), gone=gone) for row, parent, work in found]
+        return [{key: kept for key, kept in value.items() if key != "sources"} for value in values]
+
+    @staticmethod
+    def _earlier_fields(parent, answers, decides):
         """What the Telegram cards still read of a question, in the words they know. No route returns it."""
-        return {"recipient_id": parent.owner_id, "needs_routing": False, "can_respond": answers, "can_manage": answers}
+        return {"recipient_id": parent.owner_id, "needs_routing": False, "can_respond": bool(answers), "can_manage": bool(decides)}
 
     @staticmethod
     def public(value):
-        """A question as the routes return it: who it goes to is the owner, and is not a field of it."""
-        return {key: kept for key, kept in value.items() if key not in {"recipient_id", "needs_routing", "can_respond", "can_manage"}}
+        """A question as the routes return it: who it goes to follows from the task, and is not a field of it."""
+        return {key: kept for key, kept in value.items() if key not in {"recipient_id", "needs_routing", "can_respond", "can_manage", "waits"}}
 
     @staticmethod
     def _bucket(value, row):
-        """The list of the owner's that a question is on: waiting for a reply, or answered and not checked yet."""
-        return row.state if value["can_answer"] and row.state in {"pending", "answered"} else None
+        """The person's list that a question is on: waiting for a reply, or answered and not checked yet."""
+        return row.state if value["waits"] and row.state in {"pending", "answered"} else None
 
-    async def _lookup(self, session, actor, request_id, *, owner=False, lock=False):
+    async def _lookup(self, session, actor, request_id, *, in_hand=False, lock=False):
         candidate = await session.get(HumanInputRequestRow, request_id)
         if candidate is None:
             raise AgentDenied("Request is unavailable")
-        parent, _ = await self.work._parent(session, actor, candidate.instance_id, owner=owner, lock=lock)
-        work = await self.work._row(session, parent.id, candidate.work_id, lock=lock)
+        parent, view = await self.work._parent(session, actor, candidate.instance_id, lock=lock)
+        if not await task_access.may_read(session, candidate.work_id, actor.subject_id):
+            raise AgentDenied("Request is unavailable")
+        if in_hand:
+            # Only now: being told whose it is would say that there is such a question.
+            await self.work._require_in_hand(session, actor, view, candidate.work_id)
+        work = await self.work._row(session, parent.id, candidate.work_id, reader=actor, lock=lock)
         # The parent lock serializes all writes, including legacy Work commands.
         row = (await session.execute(select(HumanInputRequestRow).where(HumanInputRequestRow.id == request_id).execution_options(populate_existing=True))).scalar_one()
         return parent, work, row
@@ -101,19 +151,24 @@ class HumanInput:
             parent, work, row = await self._lookup(session, actor, request_id)
             return await self._project(session, actor, parent, work, row, can_write=can_write)
 
+    @staticmethod
+    def visible(actor):
+        """The questions of every task the person reads, newest first."""
+        return (
+            select(HumanInputRequestRow, AgentInstanceRow, AgentWorkRow)
+            .join(AgentInstanceRow, AgentInstanceRow.id == HumanInputRequestRow.instance_id)
+            .join(AgentWorkRow, AgentWorkRow.id == HumanInputRequestRow.work_id)
+            .where(task_access.reads(actor.subject_id), AgentInstanceRow.status.not_in(("provisioning", "deleted")))
+            .order_by(HumanInputRequestRow.updated_at.desc(), HumanInputRequestRow.id.desc())
+        )
+
     async def list(self, *, actor, view="pending", instance_id=None, work_id=None, limit=50, offset=0, can_write=True):
         self.work._pagination(limit, offset)
         if view not in {"pending", "answered", "all"}:
             raise ValueError("Unknown Attention view")
         await self.agents._human(actor)
         async with self._sf() as session:
-            query = (
-                select(HumanInputRequestRow, AgentInstanceRow, AgentWorkRow)
-                .join(AgentInstanceRow, AgentInstanceRow.id == HumanInputRequestRow.instance_id)
-                .join(AgentWorkRow, AgentWorkRow.id == HumanInputRequestRow.work_id)
-                .where(agent_access.has_access(actor.subject_id), AgentInstanceRow.status.not_in(("provisioning", "deleted")))
-                .order_by(HumanInputRequestRow.updated_at.desc(), HumanInputRequestRow.id.desc())
-            )
+            query = self.visible(actor)
             if instance_id is not None:
                 query = query.where(HumanInputRequestRow.instance_id == instance_id)
             if work_id is not None:
@@ -157,7 +212,7 @@ class HumanInput:
                         .join(AgentWorkRow, AgentWorkRow.id == HumanInputRequestRow.work_id)
                         .where(
                             HumanInputRequestRow.instance_id == instance_id,
-                            agent_access.has_access(actor.subject_id),
+                            task_access.reads(actor.subject_id),
                             AgentInstanceRow.status.not_in(("provisioning", "deleted")),
                             *scan.where(HumanInputRequestRow),
                         )
@@ -255,8 +310,9 @@ class HumanInput:
             async with self._sf() as session, session.begin():
                 await self.agents._reserve_writer(session)
                 await self.work._lock_sources(session, request.sources)
-                parent, _ = await self.work._parent(session, actor, instance_id, owner=True, lock=True)
-                work = await self.work._row(session, instance_id, work_id, lock=True)
+                parent, view = await self.work._parent(session, actor, instance_id, owner=not timed_tasks.SYNTH_TASKS_READY, lock=True)
+                work = await self.work._row(session, instance_id, work_id, reader=actor, lock=True)
+                await self.work._require_in_hand(session, actor, view, work_id)
                 receipt = await self._receipt(session, actor, instance_id, request, work_id=work_id)
                 if receipt is not None:
                     return receipt
@@ -268,6 +324,8 @@ class HumanInput:
                     raise AgentConflict("Resolve the pending lifecycle operation first")
                 if (work.revision, work.assignment_revision) != (request.expected_work_revision, request.expected_assignment_revision):
                     raise AgentConflict("Work changed; reload before requesting input")
+                if request.purpose != "review":
+                    await timed_tasks.require_newest(session, work.id)
                 if await session.scalar(select(HumanInputRequestRow.id).where(HumanInputRequestRow.work_id == work.id, HumanInputRequestRow.state != "closed")):
                     raise AgentConflict("This Work already has a live request; withdraw or change its scope first")
                 await self.work._admit_sources(session, actor, parent, request.sources)
@@ -317,6 +375,38 @@ class HumanInput:
 
         return await await_drained(perform())
 
+    async def _require_first(self, session, actor, parent, work, row, request):
+        """The first answer counts, also once the work has gone on with it. Who only reads the task answers what it asks, and nothing else."""
+        holds = await self._holds(session, actor, parent, work)
+        if row.request_revision == request.expected_request_revision and row.closed_reason != "withdrawn":
+            self._refuse_later(actor, holds, (await self._answered_first(session, [row.id])).get(row.id))
+        if not holds and (row.purpose != "information" or request.disposition != "supplied"):
+            raise NotGiver
+
+    async def require_may_answer(self, session, actor, parent, work, basis):
+        """The same for an answer given as a command on the task: a decision, which closes its question.
+
+        A question from before there were requests names none. The synth's
+        owner answers it as well as whoever has the task in hand;
+        ``work_transition`` refuses that way for any other question.
+        """
+        holds = await self._holds(session, actor, parent, work)
+        if basis is None:
+            if not holds and parent.owner_id != actor.subject_id:
+                raise NotGiver
+            return
+        row = await session.get(HumanInputRequestRow, basis.id)
+        if row is not None and (row.work_id, row.purpose, row.request_revision) == (work.id, "decision", basis.request_revision):
+            event = HumanInputEventRow
+            self._refuse_later(actor, holds, await session.scalar(select(event.actor_id).where(event.request_id == row.id, event.action == "decide")))
+        elif not holds:
+            raise NotGiver
+
+    @staticmethod
+    def _refuse_later(actor, holds, first):
+        if first is not None and not (holds and first == actor.subject_id):
+            raise AlreadyAnswered(first)
+
     async def respond(self, *, actor, request_id, request: Respond, admission=None):
         request = Respond.model_validate(request.model_dump(exclude_unset=True))
 
@@ -324,14 +414,19 @@ class HumanInput:
             async with self._sf() as session, session.begin():
                 await self.agents._reserve_writer(session)
                 await self.work._lock_sources(session, request.sources)
-                parent, work, row = await self._lookup(session, actor, request_id, owner=True, lock=True)
+                parent, work, row = await self._lookup(session, actor, request_id, in_hand=not timed_tasks.SYNTH_TASKS_READY, lock=True)
                 receipt = await self._receipt(session, actor, parent.id, request, request_id)
                 if receipt is not None:
                     return receipt
+                if timed_tasks.SYNTH_TASKS_READY:
+                    await self._require_first(session, actor, parent, work, row, request)
                 if admission is not None:
                     await admission(session)
                 if row.state == "closed" or not self._source_current(row, work) or (row.request_revision, row.assignment_revision) != (request.expected_request_revision, request.expected_assignment_revision):
                     raise AgentConflict("The request changed; reload before replying")
+                if row.purpose != "review":
+                    # Only "Resume" brings an answer to the synth.
+                    await timed_tasks.require_newest(session, work.id)
                 await self._mutable_work(session, parent, work, responding=True)
                 await self.work._admit_sources(session, actor, parent, request.sources)
                 if request.choice is not None and without_nul(request.choice) not in map(without_nul, row.choices):
@@ -375,7 +470,7 @@ class HumanInput:
         async def perform():
             async with self._sf() as session, session.begin():
                 await self.agents._reserve_writer(session)
-                parent, work, row = await self._lookup(session, actor, request_id, owner=True, lock=True)
+                parent, work, row = await self._lookup(session, actor, request_id, in_hand=True, lock=True)
                 receipt = await self._receipt(session, actor, parent.id, request, request_id)
                 if receipt is not None:
                     return receipt

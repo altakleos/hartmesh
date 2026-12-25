@@ -28,6 +28,7 @@ import {
 } from "@/components/workspace/instances/settings-tab";
 import { UnfinishedCard } from "@/components/workspace/instances/unfinished-card";
 import { WorkPanel } from "@/components/workspace/instances/work-panel";
+import { useKept } from "@/components/workspace/tasks/use-kept";
 import {
   WorkspaceBody,
   WorkspaceContainer,
@@ -51,10 +52,15 @@ import {
 import type { WorkPolicy } from "@/core/agents/types";
 import { readAccessible } from "@/core/attention/read";
 import { useAuth } from "@/core/auth/AuthProvider";
-import { useAgentInstances, useDocumentTitle } from "@/core/features";
+import {
+  useAgentInstances,
+  useDocumentTitle,
+  useFeatures,
+} from "@/core/features";
+import { selectSynthTasks } from "@/core/features/api";
 import { useI18n } from "@/core/i18n/hooks";
 import { assignmentPagesTranslations } from "@/core/i18n/locales/assignment-pages";
-import { useIsMobile } from "@/hooks/use-mobile";
+import { useIsMobile, useOneColumn } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
 
 export default function InstancesPage() {
@@ -116,6 +122,7 @@ function SynthPageFrame({
   assignmentBack?: { href: string; label: string; mobileOnly: boolean };
 }) {
   const { t } = useI18n();
+  const oneColumn = useOneColumn();
   const navigationGuard = useWorkspaceNavigationGuard();
   return (
     <WorkspaceContainer className="h-auto min-h-0 flex-1">
@@ -129,7 +136,9 @@ function SynthPageFrame({
                 BACK,
                 (!!settingsHref || assignmentBack?.mobileOnly) &&
                   "max-lg:hidden",
-                assignmentBack && !assignmentBack.mobileOnly && "hidden",
+                assignmentBack &&
+                  (!assignmentBack.mobileOnly || oneColumn) &&
+                  "hidden",
               )}
             >
               <Link href="/workspace/synths">
@@ -164,7 +173,10 @@ function SynthPageFrame({
               <Button
                 asChild
                 variant="ghost"
-                className={cn(BACK, assignmentBack.mobileOnly && "lg:hidden")}
+                className={cn(
+                  BACK,
+                  assignmentBack.mobileOnly && !oneColumn && "lg:hidden",
+                )}
               >
                 <Link
                   href={assignmentBack.href}
@@ -227,7 +239,11 @@ function InstanceDetail({ id }: { id: string }) {
   const { t } = useI18n();
   const client = useQueryClient();
   const focusAfterHandOver = useRef(false);
-  const { tab } = readSynthAddress(useSearchParams());
+  const search = useSearchParams();
+  const { tab } = readSynthAddress(search);
+  const view = tab === "work" ? readAssignmentView(search) : null;
+  const synthTasks = useFeatures(selectSynthTasks).data === true;
+  const form = synthTasks && (view === "new" || view === "edit");
   const key = [
     "agent-instances",
     user?.id,
@@ -243,10 +259,12 @@ function InstanceDetail({ id }: { id: string }) {
     retry: false,
     staleTime: 0,
   });
-  const current =
+  const found =
     (!detail.isError || tab === "work") && detail.data?.status !== "deleted"
       ? (detail.data ?? undefined)
       : undefined;
+  // Another access, or none, would close the form with what was typed.
+  const current = useKept(form ? id : null, found) ?? found;
   const name = current?.name;
   useDocumentTitle(name ?? t.synths.list.title, t.pages.appName);
   const readable = !!current && current.status !== "provisioning";
@@ -320,6 +338,7 @@ function InstanceContent({
   const search = useSearchParams();
   const feature = useAgentInstances();
   const narrow = useIsMobile(1024);
+  const oneColumn = useOneColumn();
   const actions = useLifecycleActions();
   const changing = actions.pending;
   const address = readSynthAddress(search);
@@ -345,7 +364,7 @@ function InstanceContent({
           mobileOnly: !assignmentView,
         }
       : undefined;
-  const assignmentScreen = assignmentForm || (!!assignmentBack && narrow);
+  const assignmentScreen = assignmentForm || (!!assignmentBack && oneColumn);
   useLayoutEffect(() => {
     if (
       !focusAfterHandOver.current ||
@@ -412,6 +431,7 @@ function InstanceContent({
           settingsSection && "max-lg:hidden",
           assignmentForm && "hidden",
           assignmentBack && "max-lg:hidden",
+          assignmentBack && oneColumn && "hidden",
         )}
       >
         <AgentHeader

@@ -31,9 +31,11 @@ import {
 } from "@/core/agent-instances/connections";
 import { agentBlock } from "@/core/agent-instances/presentation";
 import { isOwner } from "@/core/agent-instances/synths";
-import { useAgentInstances } from "@/core/features";
+import { useAgentInstances, useFeatures } from "@/core/features";
+import { selectSynthTasks } from "@/core/features/api";
 import { useI18n } from "@/core/i18n/hooks";
 import { synthSettingsTranslations } from "@/core/i18n/locales/synth-settings";
+import { taskListsTranslations } from "@/core/i18n/locales/task-lists";
 import {
   telegramNeedsCompanySetup,
   telegramPaused,
@@ -298,6 +300,7 @@ export function SettingsTab({
   const { t, locale } = useI18n();
   const copy = synthSettingsTranslations(locale);
   const feature = useAgentInstances();
+  const synthTasks = useFeatures(selectSynthTasks).data === true;
   const { telegram, bot, readingBots } = useInstanceTelegram(instance);
   const narrow = useIsMobile(1024);
   const owner = isOwner(instance);
@@ -418,7 +421,8 @@ export function SettingsTab({
 
   return (
     <div ref={root} className="mx-auto w-full max-w-[720px] lg:px-6">
-      <div className="grid min-w-0 items-start gap-7 lg:grid-cols-[260px_minmax(0,1fr)]">
+      {/* 260 px, and a little more with larger text: the longest word stays clear of its arrow. */}
+      <div className="grid min-w-0 items-start gap-7 lg:grid-cols-[calc(240px+1.25rem)_minmax(0,1fr)]">
         <div className={cn("min-w-0 space-y-4", selected && "max-lg:hidden")}>
           {owner && block && (
             <div id={blockId}>
@@ -521,7 +525,9 @@ export function SettingsTab({
             </div>
           )}
           <p className="text-muted-foreground text-sm">
-            {copy.automatic(instance.name)}
+            {synthTasks
+              ? taskListsTranslations(locale).worksWhen(instance.name)
+              : copy.automatic(instance.name)}
           </p>
         </div>
         <div className={cn("min-w-0", !selected && "max-lg:hidden")}>

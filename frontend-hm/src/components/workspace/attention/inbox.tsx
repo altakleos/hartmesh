@@ -2,7 +2,7 @@
 
 import { useQuery } from "@tanstack/react-query";
 import { ChevronRight, TriangleAlert } from "lucide-react";
-import { useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState, type Ref } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -11,11 +11,15 @@ import { usePersonName } from "@/components/workspace/person-name";
 import { getWork } from "@/core/agent-instances/api";
 import { getSynth } from "@/core/agent-instances/synths";
 import { assignmentTitle } from "@/core/agent-instances/work-presentation";
-import type { InboxView, InputRequest } from "@/core/attention/api";
+import type { InboxView } from "@/core/attention/api";
+import type { AttentionQuestion } from "@/core/attention/entries";
 import { useAttention } from "@/core/attention/hooks";
 import { useAuth } from "@/core/auth/AuthProvider";
+import { useSynthTasks } from "@/core/features/hooks";
 import { useI18n } from "@/core/i18n/hooks";
 import { cn } from "@/lib/utils";
+
+import { EntryList } from "./entries";
 
 export function LoadingAttention() {
   const { t } = useI18n();
@@ -45,7 +49,7 @@ export function AttentionFailure({ retry }: { retry: () => void }) {
     </div>
   );
 }
-export function closedLabel(row: InputRequest) {
+export function closedLabel(row: AttentionQuestion) {
   if (row.closed_reason === "withdrawn") return "withdrawn";
   if (row.closed_reason === "superseded")
     return row.purpose === "review" ? "rejected" : "replaced";
@@ -56,7 +60,16 @@ export function closedLabel(row: InputRequest) {
       : "checked";
 }
 
-function State({ row, view }: { row: InputRequest; view: InboxView }) {
+export function State({
+  row,
+  view,
+  usable = true,
+}: {
+  row: AttentionQuestion;
+  view: InboxView;
+  /** Whether its owner's answer would still be taken; without one nobody waits for it. */
+  usable?: boolean;
+}) {
   const {
     t: { attention: c },
   } = useI18n();
@@ -82,6 +95,7 @@ function State({ row, view }: { row: InputRequest; view: InboxView }) {
     queryFn: ({ signal }) => getWork(row.instance_id, row.work_id, signal),
     enabled: view !== "pending" && row.state === "answered",
     retry: false,
+    gcTime: 0,
     refetchInterval: 30000,
   });
   const owner = usePersonName(
@@ -97,7 +111,7 @@ function State({ row, view }: { row: InputRequest; view: InboxView }) {
       return running === "running" || running === "starting"
         ? c.working(row.instance_name)
         : c.notResumed;
-    if (synth.data?.access === "owner") return c.pending;
+    if (synth.data?.access === "owner") return usable ? c.pending : null;
     if (owner) return c.waiting(owner);
     return null;
   }
@@ -109,12 +123,77 @@ function State({ row, view }: { row: InputRequest; view: InboxView }) {
   ) : null;
 }
 
-type ListProps = {
-  selected: { request?: string; work?: string } | null;
-  open: (row: InputRequest) => void;
+/** What the address of the page names. */
+export type Selected = {
+  request?: string;
+  work?: string;
+  synth?: string;
+  task?: string;
+  time?: string;
+};
+export type ListProps = {
+  selected: Selected | null;
+  open: (row: string, address: Selected) => void;
 };
 const views = ["pending", "answered", "all"] as const;
-export function AttentionList({ selected, open }: ListProps) {
+
+export function AttentionTabs({
+  ref,
+  view,
+  count,
+  choose,
+}: {
+  ref: Ref<HTMLDivElement>;
+  view: InboxView;
+  count: number;
+  choose: (view: InboxView) => void;
+}) {
+  const {
+    t: { attention: c },
+  } = useI18n();
+  return (
+    <div
+      ref={ref}
+      role="tablist"
+      aria-label={c.title}
+      className="flex w-full shrink-0 justify-between overflow-x-auto border-b px-3 pt-4 text-sm"
+    >
+      {views.map((name, i) => (
+        <button
+          type="button"
+          key={name}
+          role="tab"
+          aria-selected={name === view}
+          aria-controls="attention-rows"
+          tabIndex={name === view ? 0 : -1}
+          className={cn(
+            "control-target shrink-0 border-b-2 px-2 whitespace-nowrap",
+            name === view
+              ? "border-primary text-foreground font-semibold"
+              : "text-muted-foreground border-transparent",
+          )}
+          onClick={() => choose(name)}
+          onKeyDown={(event) => {
+            if (event.key !== "ArrowRight" && event.key !== "ArrowLeft") return;
+            event.preventDefault();
+            choose(views[(i + (event.key === "ArrowLeft" ? 2 : 1)) % 3]!);
+          }}
+        >
+          {c[name]}
+          {name === "pending" && count > 0 && (
+            <span className="ml-1 font-normal"> {count}</span>
+          )}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+export function AttentionList(props: ListProps) {
+  return useSynthTasks() ? <EntryList {...props} /> : <Questions {...props} />;
+}
+
+function Questions({ selected, open }: ListProps) {
   const {
     locale,
     t: { attention: c },
@@ -156,41 +235,7 @@ export function AttentionList({ selected, open }: ListProps) {
       {query.isRefetchError && (
         <AssignmentRefresh retry={() => void query.refetch()} />
       )}
-      <div
-        ref={tabs}
-        role="tablist"
-        aria-label={c.title}
-        className="flex w-full shrink-0 justify-between overflow-x-auto border-b px-3 pt-4 text-sm"
-      >
-        {views.map((name, i) => (
-          <button
-            type="button"
-            key={name}
-            role="tab"
-            aria-selected={name === view}
-            aria-controls="attention-rows"
-            tabIndex={name === view ? 0 : -1}
-            className={cn(
-              "control-target shrink-0 border-b-2 px-2 whitespace-nowrap",
-              name === view
-                ? "border-primary text-foreground font-semibold"
-                : "text-muted-foreground border-transparent",
-            )}
-            onClick={() => choose(name)}
-            onKeyDown={(event) => {
-              if (event.key !== "ArrowRight" && event.key !== "ArrowLeft")
-                return;
-              event.preventDefault();
-              choose(views[(i + (event.key === "ArrowLeft" ? 2 : 1)) % 3]!);
-            }}
-          >
-            {c[name]}
-            {name === "pending" && count > 0 && (
-              <span className="ml-1 font-normal"> {count}</span>
-            )}
-          </button>
-        ))}
-      </div>
+      <AttentionTabs ref={tabs} view={view} count={count} choose={choose} />
       <section
         id="attention-rows"
         role="tabpanel"
@@ -285,7 +330,7 @@ function Rows(
             data-input-row={row.id}
             key={row.id}
             aria-current={current || undefined}
-            onClick={() => open(row)}
+            onClick={() => open(row.id, { request: row.id })}
             className={cn(
               "control-target bg-card flex w-full items-center justify-between gap-3 rounded-xl border px-3 py-3 text-left wrap-anywhere",
               current && "border-primary bg-accent",

@@ -1,0 +1,196 @@
+"""Who reads a task of a synth, and in whose hands it is.
+
+Access to the synth (``agent_access``) is not enough to read a task that
+somebody else gave it. Whoever gave it reads it, and everybody who can use the
+synth does while the task is open to them. The synth's owner stands in for a
+person whose account is off or deleted, but not for one who only lost the access.
+
+An assignment made at a set time has no value and no giver of its own: its task
+has the switch, and belongs to whoever owns the synth. Nothing written on a
+shared synth's task reads as closed. A private synth has only its owner.
+
+Every reader of a task goes through this module: a list with ``reads`` or
+``reads_task`` in its query, before it counts or cuts pages, and everything
+else with ``may_read`` or ``may_read_task``. Each includes the access to the
+synth. As in ``agent_access`` the callers check that the reader's own account
+is on, and keep their refusals, locks and transactions. Whether synths have
+scheduled tasks yet is not asked here: a closed task stays closed.
+"""
+
+from dataclasses import dataclass
+
+from sqlalchemy import and_, case, func, or_, select
+from sqlalchemy.orm import aliased
+
+from deerflow.agent_instances import agent_access
+from deerflow.config.auth_config import LOCAL_ACCOUNT_ISSUER
+from deerflow.persistence.agent_instances.model import AgentInstanceRow
+from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkRow
+from deerflow.persistence.scheduled_task_details.model import ScheduledTaskDetailsRow, ScheduledTaskPieceRow
+from deerflow.persistence.user.access import DisabledIdentityRow
+from deerflow.persistence.user.model import UserRow
+
+# Why a task is in somebody's hands.
+GIVER, ACCOUNT_OFF, ACCOUNT_DELETED = "giver", "account-off", "account-deleted"
+
+
+def _of_task(column):
+    """A column of the scheduled task this assignment was made for, if it was."""
+    piece, details = aliased(ScheduledTaskPieceRow), aliased(ScheduledTaskDetailsRow)
+    value = select(getattr(details, column)).select_from(piece).join(details, details.task_id == piece.task_id).where(piece.work_id == AgentWorkRow.id)
+    return value.correlate_except(piece, details)
+
+
+def _made_for_a_time():
+    piece = aliased(ScheduledTaskPieceRow)
+    return select(piece.occurrence_id).where(piece.work_id == AgentWorkRow.id).correlate_except(piece).exists()
+
+
+def _the_owners():
+    return or_(AgentInstanceRow.sharing == "private", _made_for_a_time())
+
+
+_given_by = func.coalesce(AgentWorkRow.giver_id, AgentWorkRow.creator_id)
+
+
+def _deleted(person):
+    account = aliased(UserRow)
+    return select(account.id).where(account.id == person, account.released_at.is_not(None)).correlate_except(account).exists()
+
+
+def _turned_off(person):
+    """``user.access.disabled_at`` in SQL: a local account by its id, any other by its subject, and by its issuer if that is known."""
+    account, fact = aliased(UserRow), DisabledIdentityRow
+    subject, issuer = func.coalesce(account.oauth_id, ""), func.coalesce(account.oauth_issuer, "")
+    local = or_(func.coalesce(account.oauth_provider, "") == "", subject == "")
+    at_provider = and_(~local, fact.issuer != LOCAL_ACCOUNT_ISSUER, fact.subject == subject, or_(issuer == "", fact.issuer == func.rtrim(func.trim(issuer), "/")))
+    here = and_(local, fact.issuer == LOCAL_ACCOUNT_ISSUER, fact.subject == account.id)
+    return select(account.id).join(fact, or_(here, at_provider)).where(account.id == person).correlate_except(account, fact).exists()
+
+
+def _left(person):
+    """Without an account of their own only somebody where nobody signs in is still there; a synth is nobody."""
+    return or_(person.startswith("agent:"), _deleted(person), _turned_off(person))
+
+
+def reads(user_id):
+    """Who reads an assignment and everything of it, for a query on ``AgentWorkRow`` and ``AgentInstanceRow``."""
+    opened = or_(AgentWorkRow.open_to_everyone.is_(True), _of_task("open_to_everyone").scalar_subquery().is_(True))
+    return and_(agent_access.has_access(user_id), or_(opened, _in_hand(user_id)))
+
+
+def _in_hand(user_id):
+    """``Standing.holder_id`` of one who has access to the synth, in SQL."""
+    owner = AgentInstanceRow.owner_id == user_id
+    return or_(and_(~_the_owners(), _given_by == user_id), and_(owner, or_(_the_owners(), _left(_given_by))))
+
+
+def who_else(user_id):
+    """The address of whoever has an assignment in hand instead of this person, empty if that person cannot use the synth now.
+
+    None for one this person has in hand. For a query on ``AgentWorkRow`` and ``AgentInstanceRow``.
+    """
+    account = aliased(UserRow)
+    holder = case((or_(_the_owners(), _left(_given_by)), AgentInstanceRow.owner_id), else_=_given_by)
+    found = select(account.email).where(account.id == holder, agent_access.has_access(account.id)).correlate_except(account)
+    return case((_in_hand(user_id), None), else_=func.coalesce(found.scalar_subquery(), ""))
+
+
+async def held_by(session, work_ids, user_id) -> set[str]:
+    """Those of these assignments that this person has in hand, in one query for all."""
+    query = select(AgentWorkRow.id).join(AgentInstanceRow, AgentInstanceRow.id == AgentWorkRow.instance_id)
+    return set(await session.scalars(query.where(AgentWorkRow.id.in_(work_ids), agent_access.has_access(user_id), _in_hand(user_id))))
+
+
+def reads_task(user_id):
+    """Who reads a scheduled task and what was made for it, for a query on ``ScheduledTaskDetailsRow`` and ``AgentInstanceRow``."""
+    return and_(agent_access.has_access(user_id), or_(ScheduledTaskDetailsRow.open_to_everyone.is_(True), holds_task(user_id)))
+
+
+def holds_task(user_id):
+    """In whose hands a scheduled task is, for a query on ``AgentInstanceRow``."""
+    return AgentInstanceRow.owner_id == user_id
+
+
+def reads_of(work_id, user_id):
+    """Whether the assignment a row names by ``work_id`` is read, for a query on ``AgentInstanceRow`` that does not read ``AgentWorkRow``."""
+    return select(AgentWorkRow.id).where(AgentWorkRow.id == work_id, AgentWorkRow.instance_id == AgentInstanceRow.id, reads(user_id)).correlate_except(AgentWorkRow).exists()
+
+
+async def may_read(session, work_id, user_id) -> bool:
+    query = select(AgentWorkRow.id).join(AgentInstanceRow, AgentInstanceRow.id == AgentWorkRow.instance_id)
+    return await session.scalar(query.where(AgentWorkRow.id == work_id, reads(user_id))) is not None
+
+
+async def may_read_task(session, task_id, user_id) -> bool:
+    query = select(ScheduledTaskDetailsRow.task_id).join(AgentInstanceRow, AgentInstanceRow.id == ScheduledTaskDetailsRow.instance_id)
+    return await session.scalar(query.where(ScheduledTaskDetailsRow.task_id == task_id, reads_task(user_id))) is not None
+
+
+async def may_be_told(session, user_id, *, work_id=None, run_id=None, group=False) -> bool:
+    """Whether somebody hears outside the app of what a run did. A run that worked on no assignment is not this module's.
+
+    A chat group is never told of a closed task: whoever is in it reads along.
+    """
+    if work_id is None:
+        work_id = await session.scalar(select(AgentWorkAttemptRow.work_id).where(AgentWorkAttemptRow.run_id == run_id)) if run_id else None
+        if work_id is None:
+            return True
+    if not await may_read(session, work_id, user_id):
+        return False
+    return not group or (await standing(session, work_id)).open is not False
+
+
+@dataclass(frozen=True)
+class Standing:
+    """Whose a task is, who has it in hand and why, and whether it is open. ``open`` is None where there is no switch."""
+
+    open: bool | None
+    giver_id: str | None
+    holder_id: str | None
+    why: str | None
+    # The scheduled task it was made for, which has the switch.
+    task_id: str | None = None
+
+    def seen_by(self, user_id) -> dict:
+        """What an answer says of it to somebody who reads it. Without a holder it waits for nobody."""
+        return {"open_to_everyone": self.open, "giver_id": self.giver_id, "holder_id": self.holder_id, "mine": self.why if self.holder_id == user_id else None}
+
+
+async def standing(session, work_id) -> Standing | None:
+    owners = _the_owners()
+    query = (
+        select(
+            AgentInstanceRow.sharing,
+            AgentInstanceRow.owner_id,
+            case((owners, True), else_=False),
+            _given_by,
+            AgentWorkRow.open_to_everyone,
+            _of_task("open_to_everyone").scalar_subquery(),
+            _of_task("task_id").scalar_subquery(),
+            case((_deleted(_given_by), ACCOUNT_DELETED), (_left(_given_by), ACCOUNT_OFF), else_=None),
+            AgentInstanceRow.id,
+        )
+        .join(AgentInstanceRow, AgentInstanceRow.id == AgentWorkRow.instance_id)
+        .where(AgentWorkRow.id == work_id)
+    )
+    found = (await session.execute(query)).one_or_none()
+    if found is None:
+        return None
+    sharing, owner_id, of_owner, giver_id, own, of_task, task_id, left, instance_id = found
+    opened = None if sharing == "private" else bool(own or of_task)
+    if of_owner:
+        return Standing(opened, owner_id, owner_id, GIVER if owner_id else None, task_id)
+    if giver_id.startswith("agent:"):
+        # What a synth made for nobody we know of is the owner's as if they had given it.
+        return Standing(opened, None, owner_id, GIVER if owner_id else None)
+    if left is not None:
+        return Standing(opened, giver_id, owner_id, left if owner_id else None)
+    here = await agent_access.access(session, instance_id, giver_id) is not None
+    return Standing(opened, giver_id, giver_id if here else None, GIVER if here else None)
+
+
+def standing_of_task(details, synth) -> Standing:
+    """``standing`` of a scheduled task, from its rows."""
+    opened = None if synth.sharing == "private" else bool(details.open_to_everyone)
+    return Standing(opened, synth.owner_id, synth.owner_id, GIVER if synth.owner_id else None, details.task_id)

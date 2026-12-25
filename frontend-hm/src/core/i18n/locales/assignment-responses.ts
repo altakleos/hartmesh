@@ -39,6 +39,7 @@ const en = {
   explain: "Write a few words.",
   whyHelp: (name: string) =>
     `This is saved with the question, where everyone ${name} is shared with can read it.`,
+  whyHelpAlone: "This is saved with the question.",
   decision: "Your decision",
   other: "Something else",
   words: "Your decision, in your words",
@@ -59,6 +60,8 @@ const en = {
     `Accepting marks the assignment done. You accept what ${name} reported; open the files first if they matter.`,
   change: "What should change?",
   changeHelp: (name: string) => `${name} gets this with the assignment.`,
+  changeOnce: (day: string) =>
+    `This changes the result of ${day} only. To change what it does every time, edit the task.`,
   changeEmpty: "Say what should change.",
   send: "Send only",
   sendResume: "Send and resume",
@@ -116,6 +119,7 @@ const zh: typeof en = {
   explain: "请写几句话。",
   whyHelp: (name) =>
     `原因将随问题一起保存，所有获准共享 ${name} 的人都可以阅读。`,
+  whyHelpAlone: "原因将随问题一起保存。",
   decision: "你的决定",
   other: "其他",
   words: "用自己的话写下决定",
@@ -135,6 +139,8 @@ const zh: typeof en = {
     `接受后任务将标为完成。你接受的是 ${name} 报告的内容，若文件重要，请先打开查看。`,
   change: "需要修改什么？",
   changeHelp: (name) => `${name} 将随任务一起收到此要求。`,
+  changeOnce: (day) =>
+    `这只会修改${day}的结果。要更改每次执行的内容，请编辑任务。`,
   changeEmpty: "请说明要修改什么。",
   send: "仅发送",
   sendResume: "发送并恢复执行",

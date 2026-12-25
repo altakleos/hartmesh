@@ -15,7 +15,7 @@ from app.gateway.authz import (
 )
 from app.gateway.deps import get_config, get_optional_user_from_request, is_admin_user
 from app.gateway.internal_auth import get_trusted_internal_owner_user_id
-from app.gateway.routers.features import _DescribedOnceOpen
+from app.gateway.routers.features import DescribedOnceOpen
 from deerflow.config import where_text_goes
 from deerflow.config.app_config import AppConfig
 from deerflow.config.model_choices import Heading, rank
@@ -75,7 +75,7 @@ class ModelResponse(BaseModel):
     reasoning: ReasoningCapabilitiesResponse = Field(..., description="Normalized reasoning capability contract")
     default: bool = Field(default=False, description="Effective default for this user, taking model permissions into account")
     answering: bool = Field(default=False, description="Whether a key of this row can be asked now")
-    good_for: Annotated[Heading | None, _DescribedOnceOpen(lambda: where_text_goes.WHERE_TEXT_GOES_READY)] = Field(default=None, description="The heading people find the model under; absent for a model without one")
+    good_for: Annotated[Heading | None, DescribedOnceOpen(lambda: where_text_goes.WHERE_TEXT_GOES_READY)] = Field(default=None, description="The heading people find the model under; absent for a model without one")
 
 
 def _heading(model: ModelConfig, config: AppConfig) -> str | None:

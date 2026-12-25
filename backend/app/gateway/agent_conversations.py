@@ -212,13 +212,14 @@ def guard_response(request, response):
     return response
 
 
-async def execution_for_run(request, thread_id, *, require_ready=False):
+async def execution_for_run(request, thread_id, *, require_ready=False, work=None):
+    """``work`` is the reserved attempt a run is started for."""
     authority = _authority(request)
     if not isinstance(authority, AgentConversations) or await authority.binding(thread_id) is None:
         return None
     actor = await _actor(request)
     try:
-        return await authority.execution(actor=actor, thread_id=thread_id, require_ready=require_ready)
+        return await authority.execution(actor=actor, thread_id=thread_id, require_ready=require_ready, work=work)
     except AgentDenied:
         conversation = await authority.described(thread_id)
         if conversation is not None and conversation.status == "suspended" and await authority.allowed(actor=actor, thread_id=thread_id):

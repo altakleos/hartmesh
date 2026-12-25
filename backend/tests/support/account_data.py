@@ -25,7 +25,7 @@ SPACES = {"p-ann": {"ann"}, "u-ann": {"ann"}, "p-team": {"ann", "ben"}, "p-compa
 PEOPLE = ("ann", "ben")
 PERSON_COLUMNS = {"user_id", "owner_user_id", "owner_id", "requester_id", "actor_id", "creator_id", "recipient_id", "author_id", "custodian_id", "subject_id", "saved_by", "published_by", "connected_by"}
 # Part of another table's row, though no foreign key says so.
-PARTS = {"completed_run_snapshots": ("run_id", "runs", "run_id"), "run_model_answers": ("run_id", "runs", "run_id"), "scheduled_task_runs": ("task_id", "scheduled_tasks", "id")}
+PARTS = {"completed_run_snapshots": ("run_id", "runs", "run_id"), "run_model_answers": ("run_id", "runs", "run_id")}
 WORDS = "private words"
 NOW = datetime.datetime(2030, 1, 1, tzinfo=datetime.UTC)
 
@@ -150,7 +150,10 @@ class Company:
         for chat, users in CHATS.items():
             for person in users:
                 # Only the person sees their task, also one that writes to a conversation with others.
-                add("scheduled_tasks", {person}, person, user_id=person, thread_id=chat)
+                name = f"{chat}-{person}"
+                add("scheduled_tasks", {person}, person, id=name, user_id=person, thread_id=chat)
+                add("scheduled_task_runs", {person}, id=name, task_id=name)
+                add("scheduled_task_pieces", {person}, occurrence_id=name, task_id=name, pressed_by=person, detail={"file": WORDS})
             begun_by = "ben" if chat in ("t-ben", "t-last") else "ann"
             if chat != "t-old":
                 add("threads_meta", users, begun_by, thread_id=chat, user_id=begun_by, display_name=WORDS)

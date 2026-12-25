@@ -9,8 +9,8 @@ from test_migration_0059_synths import template as template
 from deerflow.persistence import models  # noqa: F401 -- register the application schema
 from deerflow.persistence.base import Base
 
-PREVIOUS = "0089_first_page"
-REVISION = "0090_thread_model_choices"
+PREVIOUS = "0094_first_page"
+REVISION = "0095_thread_model_choices"
 TABLE = "thread_model_choices"
 
 

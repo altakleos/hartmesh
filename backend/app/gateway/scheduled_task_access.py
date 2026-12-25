@@ -27,7 +27,9 @@ from app.gateway.deps import get_config, get_local_provider, get_scheduled_task_
 from app.gateway.internal_auth import INTERNAL_SYSTEM_ROLE
 from app.gateway.scheduled_task_errors import active_occurrence_error, repository_error, scheduler_error, tool_error_payload
 from app.gateway.scheduled_task_validation import expected_schedule_for_update, prepare_resume_updates, validate_scheduled_task_create, validate_scheduled_task_update
+from deerflow.agent_instances import timed_tasks
 from deerflow.agents.interaction_policy import RunInteractionMode, RunInteractionPolicy
+from deerflow.persistence.scheduled_task_details import ScheduledTaskDetailsRepository
 from deerflow.persistence.scheduled_tasks import ActiveScheduledTaskMutationConflict
 from deerflow.scheduler import host_notes
 from deerflow.scheduler.runtime import SchedulerCapabilityMode, SchedulerRunCapability, scheduler_tools_enabled
@@ -158,6 +160,8 @@ def _task_view(
             "standing_notes": list(task.get("standing_notes") or []),
         }
     )
+    if task.get("done_when"):
+        view["done_when"] = task["done_when"]
     if include_last_run:
         view["last_run"] = _last_run_view(last_run, timezone)
     return view
@@ -273,8 +277,13 @@ class _SchedulerCapability:
                 raise scheduler_error(404, "task_not_found", "Scheduled task not found")
         return task
 
+    async def _with_done_when(self, tasks: list[Any]) -> list[Any]:
+        """The agent has no field to change it, but must see it, or new words could contradict it."""
+        return await ScheduledTaskDetailsRepository(self._task_repo._sf).words_beside(tasks) if timed_tasks.SYNTH_TASKS_READY else tasks
+
     async def _view(self, task: Mapping[str, Any], **extra: Any) -> dict[str, Any]:
         task_id = task["id"]
+        (task,) = await self._with_done_when([task])
         used = (await self._task_repo.automatic_runs_used_for([task_id])).get(task_id, 0)
         active = await self._task_repo.get_active_run_status(task_id)
         return _task_view(task, used=used, active_run_status=active, **extra)
@@ -324,6 +333,7 @@ class _SchedulerCapability:
 
     async def _list(self) -> dict[str, Any]:
         tasks = [task for task in await self._task_repo.list_manageable_from_thread(self._owner_id, self._origin_thread_id) if task.get("user_id") == self._owner_id]
+        tasks = await self._with_done_when(tasks)
         ids = [task["id"] for task in tasks]
         used = await self._task_repo.automatic_runs_used_for(ids) if ids else {}
         active = await self._task_repo.active_run_status_for(ids) if ids else {}

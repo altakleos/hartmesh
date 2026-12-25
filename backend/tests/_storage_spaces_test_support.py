@@ -139,14 +139,24 @@ async def make_storage_fixture(tmp_path, request):
                 await admin.dispose()
 
 
+def task_tables():
+    """What is read whenever a synth changes its owner or goes: its tasks, their times and what these started."""
+    from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow
+    from deerflow.persistence.scheduled_task_details.model import ScheduledTaskActRow, ScheduledTaskDetailsRow, ScheduledTaskPieceRow
+    from deerflow.persistence.scheduled_task_runs.model import ScheduledTaskRunRow
+    from deerflow.persistence.scheduled_tasks.model import ScheduledTaskRow
+
+    return (AgentWorkAttemptRow, ScheduledTaskRow, ScheduledTaskRunRow, ScheduledTaskDetailsRow, ScheduledTaskPieceRow, ScheduledTaskActRow)
+
+
 async def create_synth_tables(connection):
     """Tables the account commands use alongside the synths of a person."""
     from deerflow.persistence.agent_instances import model
     from deerflow.persistence.agent_instances.work import AgentWorkRow
     from deerflow.persistence.channel_connections.model import ChannelConnectionRow, ChannelOAuthStateRow
     from deerflow.persistence.personal_access_tokens import PersonalAccessTokenRow
-    from deerflow.persistence.scheduled_tasks.model import ScheduledTaskRow
     from deerflow.persistence.service_connections.model import ServiceConnectionRow, SynthConnectionGrantRow
+    from deerflow.persistence.service_questions.model import ServiceQuestionRow
     from deerflow.persistence.thread_meta.model import ThreadMetaRow
     from deerflow.persistence.user.access import AccountReturnedWorkRow, AccountWorkRow, HeldConnectionGrantRow
 
@@ -158,6 +168,7 @@ async def create_synth_tables(connection):
         model.AgentDefinitionRevisionRow,
         model.AgentInstanceRow,
         model.AgentInstanceGrantRow,
+        model.AgentInstanceJobRow,
         model.AgentLifecycleRow,
         model.AgentConversationRow,
         model.AgentConversationParticipantRow,
@@ -166,9 +177,10 @@ async def create_synth_tables(connection):
         ServiceConnectionRow,
         SynthConnectionGrantRow,
         HeldConnectionGrantRow,
+        ServiceQuestionRow,
         AccountReturnedWorkRow,
         AccountWorkRow,
-        ScheduledTaskRow,
+        *task_tables(),
         ChannelConnectionRow,
         PersonalAccessTokenRow,
     )

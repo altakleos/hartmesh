@@ -4,6 +4,7 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
+from app.gateway import answer_starts
 from app.gateway.authz import require_permission
 from app.gateway.routers.agent_instances import InstanceRoute, _service
 from app.gateway.routers.spaces import _actor
@@ -19,9 +20,9 @@ router = APIRouter(prefix="/api/agent-instances", tags=["agent-work"], route_cla
 
 
 async def _work_capacity(agents, actor):
-    from sqlalchemy import or_, select
+    from sqlalchemy import case, or_, select
 
-    from deerflow.agent_instances import agent_access
+    from deerflow.agent_instances import agent_access, task_access
     from deerflow.persistence.agent_instances.model import AgentInstanceRow
     from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkRow
 
@@ -41,7 +42,16 @@ async def _work_capacity(agents, actor):
     async with agents._sf() as session:
         rows = (
             await session.execute(
-                select(AgentWorkRow.id, AgentWorkRow.instance_id, AgentInstanceRow.name, AgentWorkRow.objective, AgentWorkAttemptRow.id, AgentWorkAttemptRow.requester_id, AgentWorkAttemptRow.created_at)
+                select(
+                    AgentWorkRow.id,
+                    AgentWorkRow.instance_id,
+                    AgentInstanceRow.name,
+                    AgentWorkRow.objective,
+                    AgentWorkAttemptRow.id,
+                    AgentWorkAttemptRow.requester_id,
+                    AgentWorkAttemptRow.created_at,
+                    case((task_access.reads(actor.subject_id), True), else_=False),
+                )
                 .join(AgentInstanceRow, AgentInstanceRow.id == AgentWorkRow.instance_id)
                 .outerjoin(AgentWorkAttemptRow, AgentWorkAttemptRow.work_id == AgentWorkRow.id)
                 .where(
@@ -59,9 +69,9 @@ async def _work_capacity(agents, actor):
         # Task facts are authoritative, even when missing or falsey. A bound
         # launch reservation may fill facts only from its exact attempt.
         reservation = item.get("run_id") is None and item.get("attempt_id") is not None
-        capacity["running"].append(
-            {"instance_id": row[1], "instance_name": row[2], "work_id": row[0], "objective": row[3], "started_at": row[6] if reservation else item.get("started_at"), "requester_id": row[5] if reservation else item.get("requester_id")}
-        )
+        facts = {"work_id": row[0], "objective": row[3], "started_at": row[6] if reservation else item.get("started_at"), "requester_id": row[5] if reservation else item.get("requester_id")}
+        # Of a task the reader does not read only the synth at work is named.
+        capacity["running"].append({"instance_id": row[1], "instance_name": row[2], **(facts if row[7] else dict.fromkeys(facts))})
     return capacity
 
 
@@ -133,8 +143,14 @@ async def command_work(instance_id: str, work_id: str, body: WorkCommand, reques
 
     work, actor = AgentWork(await _service(request)), await _actor(request)
     can_stop = await run_cancel_allowed(request)
+
+    async def save():
+        return await work.command(actor=actor, instance_id=instance_id, work_id=work_id, request=body, can_stop=can_stop)
+
     try:
-        result = await work.command(actor=actor, instance_id=instance_id, work_id=work_id, request=body, can_stop=can_stop)
+        if body.action in {"input", "decide"}:
+            return await answer_starts.answer(request, work, actor=actor, instance_id=instance_id, operation_id=body.operation_id, save=save)
+        result = await save()
     except WorkRevisionConflict as exc:
         # The web page needs a distinct reason. Other callers retain their conflict recovery semantics.
         raise AgentConflict(str(exc), reason="work-changed") from exc

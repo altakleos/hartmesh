@@ -21,6 +21,7 @@ from deerflow.persistence.agent_instances.model import (
     AgentConversationRow,
     AgentDefinitionRevisionRow,
     AgentInstanceGrantRow,
+    AgentInstanceJobRow,
     AgentInstanceRow,
     AgentLifecycleRow,
     AgentMemoryRow,
@@ -56,6 +57,7 @@ from deerflow.persistence.personal_access_tokens.model import PersonalAccessToke
 from deerflow.persistence.projects.model import ProjectDocumentRow, ProjectRow
 from deerflow.persistence.provider_keys.model import ProviderKeyEventRow, ProviderKeyRow
 from deerflow.persistence.run.model import RunChangeClockRow, RunRow
+from deerflow.persistence.scheduled_task_details.model import ScheduledTaskActRow, ScheduledTaskDetailsRow, ScheduledTaskPieceRow
 from deerflow.persistence.scheduled_task_events.model import ScheduledTaskEventRow
 from deerflow.persistence.scheduled_task_runs.model import ScheduledTaskRunRow
 from deerflow.persistence.scheduled_tasks.model import ScheduledTaskRow
@@ -114,6 +116,7 @@ __all__ = [
     "AgentInstanceRow",
     "AgentLifecycleRow",
     "AgentProposalRow",
+    "AgentInstanceJobRow",
     "AgentMemoryRow",
     "AgentConversationParticipantRow",
     "SynthLibraryEntryRow",
@@ -171,7 +174,10 @@ __all__ = [
     "SkillOperationRow",
     "SkillOwnerRow",
     "SkillProposalRow",
+    "ScheduledTaskActRow",
+    "ScheduledTaskDetailsRow",
     "ScheduledTaskEventRow",
+    "ScheduledTaskPieceRow",
     "ScheduledTaskRow",
     "ScheduledTaskRunRow",
     "ConnectionClientRow",

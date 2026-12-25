@@ -1084,5 +1084,616 @@
     "提议：一项新任务\n要做：Review the &lt;guide&gt;\n完成标准：List\nthe gaps\n尚未开始。"
    ]
   }
+ },
+ "the assistant's tasks": {
+  "description": {
+   "ScheduledTaskCreateRequest": {
+    "properties": {
+     "assistant_id": {
+      "anyOf": [
+       {
+        "minLength": 1,
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Assistant Id"
+     },
+     "context_mode": {
+      "default": "fresh_thread_per_run",
+      "title": "Context Mode",
+      "type": "string"
+     },
+     "end_at": {
+      "anyOf": [
+       {
+        "format": "date-time",
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "End At"
+     },
+     "goal_objective": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Goal Objective"
+     },
+     "max_runs": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Max Runs"
+     },
+     "notification_group_connection_id": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Notification Group Connection Id"
+     },
+     "prompt": {
+      "minLength": 1,
+      "title": "Prompt",
+      "type": "string"
+     },
+     "schedule_spec": {
+      "additionalProperties": true,
+      "title": "Schedule Spec",
+      "type": "object"
+     },
+     "schedule_type": {
+      "title": "Schedule Type",
+      "type": "string"
+     },
+     "stop_condition": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Stop Condition"
+     },
+     "thread_id": {
+      "anyOf": [
+       {
+        "maxLength": 64,
+        "minLength": 1,
+        "pattern": "^[A-Za-z0-9_-]{1,64}$",
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Thread Id"
+     },
+     "timezone": {
+      "title": "Timezone",
+      "type": "string"
+     },
+     "title": {
+      "minLength": 1,
+      "title": "Title",
+      "type": "string"
+     }
+    },
+    "required": [
+     "title",
+     "prompt",
+     "schedule_type",
+     "schedule_spec",
+     "timezone"
+    ],
+    "title": "ScheduledTaskCreateRequest",
+    "type": "object"
+   },
+   "ScheduledTaskUpdateRequest": {
+    "properties": {
+     "assistant_id": {
+      "anyOf": [
+       {
+        "minLength": 1,
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Assistant Id"
+     },
+     "context_mode": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Context Mode"
+     },
+     "end_at": {
+      "anyOf": [
+       {
+        "format": "date-time",
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "End At"
+     },
+     "goal_objective": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Goal Objective"
+     },
+     "max_runs": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Max Runs"
+     },
+     "notification_group_connection_id": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Notification Group Connection Id"
+     },
+     "prompt": {
+      "anyOf": [
+       {
+        "minLength": 1,
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Prompt"
+     },
+     "schedule_spec": {
+      "anyOf": [
+       {
+        "additionalProperties": true,
+        "type": "object"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Schedule Spec"
+     },
+     "schedule_type": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Schedule Type"
+     },
+     "stop_condition": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Stop Condition"
+     },
+     "thread_id": {
+      "anyOf": [
+       {
+        "maxLength": 64,
+        "minLength": 1,
+        "pattern": "^[A-Za-z0-9_-]{1,64}$",
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Thread Id"
+     },
+     "timezone": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Timezone"
+     },
+     "title": {
+      "anyOf": [
+       {
+        "minLength": 1,
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Title"
+     }
+    },
+    "title": "ScheduledTaskUpdateRequest",
+    "type": "object"
+   }
+  },
+  "made": [
+   200,
+   {
+    "active_run_status": null,
+    "assistant_id": "lead_agent",
+    "automatic_runs_used": 0,
+    "context_mode": "fresh_thread_per_run",
+    "created_at": "<moment>",
+    "end_at": null,
+    "goal_objective": null,
+    "id": "task-<id 2>",
+    "last_error": null,
+    "last_run_at": null,
+    "last_run_id": null,
+    "last_thread_id": null,
+    "lease_expires_at": null,
+    "lease_owner": null,
+    "max_runs": null,
+    "next_run_at": "<moment>",
+    "notification_group_connection_id": null,
+    "origin_thread_id": null,
+    "overlap_policy": "enqueue",
+    "prompt": "Compare the prices of tea. List them.",
+    "run_count": 0,
+    "schedule_spec": {
+     "cron": "0 9 * * 1"
+    },
+    "schedule_type": "cron",
+    "standing_notes": null,
+    "status": "enabled",
+    "stop_condition": null,
+    "thread_id": null,
+    "timezone": "UTC",
+    "title": "Tea",
+    "updated_at": "<moment>",
+    "user_id": "00000000-0000-0000-0000-000000000111"
+   }
+  ],
+  "made with a blank name": [
+   200,
+   {
+    "active_run_status": null,
+    "assistant_id": "lead_agent",
+    "automatic_runs_used": 0,
+    "context_mode": "fresh_thread_per_run",
+    "created_at": "<moment>",
+    "end_at": null,
+    "goal_objective": null,
+    "id": "task-<id 1>",
+    "last_error": null,
+    "last_run_at": null,
+    "last_run_id": null,
+    "last_thread_id": null,
+    "lease_expires_at": null,
+    "lease_owner": null,
+    "max_runs": null,
+    "next_run_at": "<moment>",
+    "notification_group_connection_id": null,
+    "origin_thread_id": null,
+    "overlap_policy": "enqueue",
+    "prompt": "Compare the prices of tea. List them.",
+    "run_count": 0,
+    "schedule_spec": {
+     "cron": "0 9 * * 1"
+    },
+    "schedule_type": "cron",
+    "standing_notes": null,
+    "status": "enabled",
+    "stop_condition": null,
+    "thread_id": null,
+    "timezone": "UTC",
+    "title": " ",
+    "updated_at": "<moment>",
+    "user_id": "00000000-0000-0000-0000-000000000111"
+   }
+  ],
+  "made with a number as its name": [
+   422,
+   {
+    "detail": [
+     {
+      "input": 7,
+      "loc": [
+       "body",
+       "title"
+      ],
+      "msg": "Input should be a valid string",
+      "type": "string_type"
+     }
+    ]
+   }
+  ],
+  "made with an empty one as its name": [
+   422,
+   {
+    "detail": [
+     {
+      "ctx": {
+       "min_length": 1
+      },
+      "input": "",
+      "loc": [
+       "body",
+       "title"
+      ],
+      "msg": "String should have at least 1 character",
+      "type": "string_too_short"
+     }
+    ]
+   }
+  ],
+  "made with nothing as its name": [
+   422,
+   {
+    "detail": [
+     {
+      "input": {
+       "prompt": "Compare the prices of tea. List them.",
+       "schedule_spec": {
+        "cron": "0 9 * * 1"
+       },
+       "schedule_type": "cron",
+       "timezone": "UTC"
+      },
+      "loc": [
+       "body",
+       "title"
+      ],
+      "msg": "Field required",
+      "type": "missing"
+     }
+    ]
+   }
+  ],
+  "made with null as its name": [
+   422,
+   {
+    "detail": [
+     {
+      "input": null,
+      "loc": [
+       "body",
+       "title"
+      ],
+      "msg": "Input should be a valid string",
+      "type": "string_type"
+     }
+    ]
+   }
+  ],
+  "other words": [
+   200,
+   {
+    "active_run_status": null,
+    "assistant_id": "lead_agent",
+    "automatic_runs_used": 0,
+    "context_mode": "fresh_thread_per_run",
+    "created_at": "<moment>",
+    "end_at": null,
+    "goal_objective": null,
+    "id": "task-<id 2>",
+    "last_error": null,
+    "last_run_at": null,
+    "last_run_id": null,
+    "last_thread_id": null,
+    "lease_expires_at": null,
+    "lease_owner": null,
+    "max_runs": null,
+    "next_run_at": "<moment>",
+    "notification_group_connection_id": null,
+    "origin_thread_id": null,
+    "overlap_policy": "enqueue",
+    "prompt": "Send reminders. Be kind.",
+    "run_count": 0,
+    "schedule_spec": {
+     "cron": "0 9 * * 1"
+    },
+    "schedule_type": "cron",
+    "standing_notes": null,
+    "status": "enabled",
+    "stop_condition": null,
+    "thread_id": null,
+    "timezone": "UTC",
+    "title": "Coffee",
+    "updated_at": "<moment>",
+    "user_id": "00000000-0000-0000-0000-000000000111"
+   }
+  ],
+  "read": [
+   200,
+   {
+    "active_run_status": null,
+    "assistant_id": "lead_agent",
+    "automatic_runs_used": 0,
+    "context_mode": "fresh_thread_per_run",
+    "created_at": "<moment>",
+    "end_at": null,
+    "goal_objective": null,
+    "id": "task-<id 2>",
+    "last_error": null,
+    "last_run_at": null,
+    "last_run_id": null,
+    "last_thread_id": null,
+    "lease_expires_at": null,
+    "lease_owner": null,
+    "max_runs": null,
+    "next_run_at": "<moment>",
+    "notification_group_connection_id": null,
+    "origin_thread_id": null,
+    "overlap_policy": "enqueue",
+    "prompt": "Send reminders. Be kind.",
+    "run_count": 0,
+    "schedule_spec": {
+     "cron": "0 9 * * 1"
+    },
+    "schedule_type": "cron",
+    "standing_notes": null,
+    "status": "enabled",
+    "stop_condition": null,
+    "thread_id": null,
+    "timezone": "UTC",
+    "title": "Coffee",
+    "updated_at": "<moment>",
+    "user_id": "00000000-0000-0000-0000-000000000111"
+   }
+  ],
+  "renamed to another": [
+   200,
+   {
+    "active_run_status": null,
+    "assistant_id": "lead_agent",
+    "automatic_runs_used": 0,
+    "context_mode": "fresh_thread_per_run",
+    "created_at": "<moment>",
+    "end_at": null,
+    "goal_objective": null,
+    "id": "task-<id 2>",
+    "last_error": null,
+    "last_run_at": null,
+    "last_run_id": null,
+    "last_thread_id": null,
+    "lease_expires_at": null,
+    "lease_owner": null,
+    "max_runs": null,
+    "next_run_at": "<moment>",
+    "notification_group_connection_id": null,
+    "origin_thread_id": null,
+    "overlap_policy": "enqueue",
+    "prompt": "Compare the prices of tea. List them.",
+    "run_count": 0,
+    "schedule_spec": {
+     "cron": "0 9 * * 1"
+    },
+    "schedule_type": "cron",
+    "standing_notes": null,
+    "status": "enabled",
+    "stop_condition": null,
+    "thread_id": null,
+    "timezone": "UTC",
+    "title": "Coffee",
+    "updated_at": "<moment>",
+    "user_id": "00000000-0000-0000-0000-000000000111"
+   }
+  ],
+  "renamed to empty": [
+   422,
+   {
+    "detail": [
+     {
+      "ctx": {
+       "min_length": 1
+      },
+      "input": "",
+      "loc": [
+       "body",
+       "title"
+      ],
+      "msg": "String should have at least 1 character",
+      "type": "string_too_short"
+     }
+    ]
+   }
+  ],
+  "renamed to null": [
+   200,
+   {
+    "active_run_status": null,
+    "assistant_id": "lead_agent",
+    "automatic_runs_used": 0,
+    "context_mode": "fresh_thread_per_run",
+    "created_at": "<moment>",
+    "end_at": null,
+    "goal_objective": null,
+    "id": "task-<id 2>",
+    "last_error": null,
+    "last_run_at": null,
+    "last_run_id": null,
+    "last_thread_id": null,
+    "lease_expires_at": null,
+    "lease_owner": null,
+    "max_runs": null,
+    "next_run_at": "<moment>",
+    "notification_group_connection_id": null,
+    "origin_thread_id": null,
+    "overlap_policy": "enqueue",
+    "prompt": "Compare the prices of tea. List them.",
+    "run_count": 0,
+    "schedule_spec": {
+     "cron": "0 9 * * 1"
+    },
+    "schedule_type": "cron",
+    "standing_notes": null,
+    "status": "enabled",
+    "stop_condition": null,
+    "thread_id": null,
+    "timezone": "UTC",
+    "title": "Tea",
+    "updated_at": "<moment>",
+    "user_id": "00000000-0000-0000-0000-000000000111"
+   }
+  ]
  }
 }

@@ -60,7 +60,8 @@ send to a new person yourself.
 **With a password.** Choose **Add a person** and type the email address and, if
 you like, a name. You get a message with a link, and send it yourself: HartMesh
 sends no email. The person opens the link and chooses a password. You never see
-that password.
+that password. A person with a password can later set or clear their name under
+**Settings → Account**; other names are corrected on this page.
 
 ## Links
 

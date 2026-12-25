@@ -8,7 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 import pytest_asyncio
-from _storage_spaces_test_support import make_storage_fixture, operation
+from _storage_spaces_test_support import make_storage_fixture, operation, task_tables
 from sqlalchemy import select
 from test_agent_instances import definition, host
 from test_native_create_bridge import fixture as fixture
@@ -19,7 +19,7 @@ from app.gateway.storage_spaces import build_storage_services
 from deerflow.config.agents_api_config import AgentsApiConfig
 from deerflow.config.storage_spaces_config import StoragePlan, StorageSpacesConfig
 from deerflow.features.resources import StorageFeatureLinkRow
-from deerflow.persistence.agent_instances.model import AgentDefinitionRevisionRow, AgentInstanceGrantRow, AgentInstanceRow, AgentLifecycleRow, AgentMemoryRow, SynthLibraryEntryRow
+from deerflow.persistence.agent_instances.model import AgentDefinitionRevisionRow, AgentInstanceGrantRow, AgentInstanceJobRow, AgentInstanceRow, AgentLifecycleRow, AgentMemoryRow, SynthLibraryEntryRow
 from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkEventRow, AgentWorkRow
 from deerflow.persistence.base import Base
 from deerflow.persistence.run.model import RunChangeClockRow, RunRow
@@ -51,6 +51,7 @@ async def operator(tmp_path, request, monkeypatch):
             AgentDefinitionRevisionRow,
             AgentInstanceRow,
             AgentInstanceGrantRow,
+            AgentInstanceJobRow,
             AgentLifecycleRow,
             AgentMemoryRow,
             ServiceConnectionRow,
@@ -58,8 +59,8 @@ async def operator(tmp_path, request, monkeypatch):
             HeldConnectionGrantRow,
             SynthLibraryEntryRow,
             AgentWorkRow,
-            AgentWorkAttemptRow,
             AgentWorkEventRow,
+            *task_tables(),
             RunRow,
             RunChangeClockRow,
         ]

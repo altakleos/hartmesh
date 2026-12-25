@@ -15,7 +15,8 @@ The generic layout is:
 * ``starters.json`` -- Home's starter list, the same shape ``ui.starters``
   takes in ``config.yaml`` and validated by the same rules, because it is the
   same list arriving from a different file;
-* ``roles.json`` -- optional agent briefs, validated as ``ui.roles``;
+* ``roles.json`` -- optional agent briefs, validated as ``ui.roles``; ``job_catalog.py``
+  reads it once jobs are open;
 
 Skills own additional resources and validation; this loader never enumerates them.
 
@@ -34,13 +35,14 @@ from __future__ import annotations
 import json
 import logging
 import os
-from collections.abc import Mapping
+from collections.abc import Container, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
+from deerflow.config import synth_start
 from deerflow.config.ui_config import RoleConfig, StarterConfig, UiConfig, first_control_or_reordering_character
 
 logger = logging.getLogger(__name__)
@@ -133,7 +135,8 @@ def load_tenant_bundle(path: str | Path | None) -> TenantBundle:
         company_name, primary, secondary, logo = _read_brand(root, problems)
         provider_name, support_url = _read_provider(root, problems)
         starters = _read_starters(root, problems)
-        roles = _read_roles(root, problems)
+        # Once jobs are open, ``job_catalog`` reads the file, and it takes more than this form.
+        roles = None if synth_start.SYNTH_START_READY else _read_roles(root, problems)
     except OSError:
         return _unusable(root, "tenant bundle directory cannot be read")
     return TenantBundle(
@@ -283,14 +286,13 @@ def _read_starters(root: Path, problems: list[str]) -> tuple[StarterConfig, ...]
         # Entry index, field and rule type only. Pydantic's `input` is the
         # operator's text, and so is an unknown key's name in `loc`, which is
         # why the location keeps only the index and a field the schema knows.
-        problems.append(f"starters.json: {_starter_rules(error)}")
+        problems.append(f"starters.json: {schema_rules(error, StarterConfig.model_fields)}")
         return None
     return tuple(resolved)
 
 
-def _starter_rules(error: ValidationError) -> str:
-    """``<index>.<field>: <rule>`` per error, or ``<rule>`` for the list as a whole."""
-    known = set(StarterConfig.model_fields)
+def schema_rules(error: ValidationError, known: Container[str]) -> str:
+    """``<index>.<field>: <rule>`` per error, or ``<rule>`` for the list as a whole; names only the ``known`` fields."""
     rules = []
     for item in error.errors(include_input=False, include_url=False):
         loc = ".".join(str(part) for part in item["loc"] if isinstance(part, int) or part in known)
@@ -308,12 +310,7 @@ def _read_roles(root: Path, problems: list[str]) -> tuple[RoleConfig, ...] | Non
     try:
         resolved = UiConfig.model_validate({"roles": data}).roles
     except ValidationError as error:
-        known = set(RoleConfig.model_fields)
-        rules = []
-        for item in error.errors(include_input=False, include_url=False):
-            loc = ".".join(str(part) for part in item["loc"] if isinstance(part, int) or part in known)
-            rules.append(f"{loc}: {item['type']}" if loc else item["type"])
-        problems.append("roles.json: " + "; ".join(rules))
+        problems.append(f"roles.json: {schema_rules(error, RoleConfig.model_fields)}")
         return None
     return tuple(resolved)
 

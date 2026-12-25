@@ -116,6 +116,7 @@ function ScopedSynthList() {
   const copy = t.synths.list;
   const selectCopy = t.synths.select;
   const feature = useAgentInstances();
+  const introduction = feature.start ? t.synths.begin.inList : copy.description;
   const branding = useBranding();
   const storage = useStorage();
   const client = useQueryClient();
@@ -525,14 +526,14 @@ function ScopedSynthList() {
                       {(companyCounts?.ownerless ?? 0) > 0 && companyLine}
                       {!canWrite && enabled && !loadingLists && owned === 0 && (
                         <p className="text-[15px] leading-[22px]">
-                          {copy.description}
+                          {introduction}
                         </p>
                       )}
                       {canWrite && !loadingLists && state !== "off" && (
                         <div className="space-y-2">
                           {owned === 0 && (
                             <p className="text-[15px] leading-[22px]">
-                              {copy.description}
+                              {introduction}
                             </p>
                           )}
                           <Button

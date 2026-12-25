@@ -7,6 +7,8 @@ import type {
   ServiceCategory,
   ReconnectCard,
   Scope,
+  ServiceChoice,
+  ServiceChoices,
   ServiceView,
   Unavailability,
 } from "./types";
@@ -228,6 +230,16 @@ export function fillEntry(
   );
 }
 export const fill = fillEntry;
+/** What a choice is called, where it is known and its service has words for it. */
+export const choiceName = (
+  words: ServiceChoices | null | undefined,
+  choice: ServiceChoice | null | undefined,
+  language: keyof Localized,
+  values: { service: string; product: string },
+) =>
+  words && choice
+    ? fillEntry(entryText(words[choice].name, language) ?? "", values)
+    : undefined;
 
 export function valueIn<T>(
   map: Record<string, T>,

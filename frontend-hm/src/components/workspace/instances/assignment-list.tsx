@@ -1,18 +1,30 @@
 "use client";
 
 import { ChevronRight, Plus, TriangleAlert } from "lucide-react";
-import { useId, useRef, useLayoutEffect } from "react";
+import { useId, useRef, useLayoutEffect, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
+import { usePersonNames } from "@/components/workspace/person-name";
 import type { WorkRecord } from "@/core/agent-instances/api";
 import type { RefusalReader } from "@/core/agent-instances/refusals";
 import { groupAssignments } from "@/core/agent-instances/work-presentation";
+import { useAuth } from "@/core/auth/AuthProvider";
 import { useI18n } from "@/core/i18n/hooks";
 import { assignmentPagesTranslations } from "@/core/i18n/locales/assignment-pages";
+import { taskFormTranslations } from "@/core/i18n/locales/task-form";
+import { taskListsTranslations } from "@/core/i18n/locales/task-lists";
+import type { OthersTask, SynthTask } from "@/core/synth-tasks/api";
 import { cn } from "@/lib/utils";
 
 import { NARROW_BUTTON } from "./narrow-button";
+import { OthersTaskRow } from "./others-task";
+import {
+  mergeTasks,
+  TaskListRow,
+  waitsFor,
+  type ListRow,
+} from "./task-list-rows";
 
 export function AssignmentList({
   reader,
@@ -29,9 +41,18 @@ export function AssignmentList({
   olderFailed,
   loadingOlder,
   showOlder,
+  tasks,
+  others = [],
+  openTask,
 }: {
   reader: RefusalReader;
   records: readonly WorkRecord[];
+  /** Those at set times. Without them the list stays as released. */
+  tasks?: SynthTask[];
+  /** Closed tasks of other people, which only the synth's owner hears of. */
+  others?: OthersTask[];
+  /** For one that has no piece of work yet. */
+  openTask?: (task: SynthTask) => void;
   loading: boolean;
   failed: boolean;
   retry: () => void;
@@ -46,10 +67,56 @@ export function AssignmentList({
   showOlder: () => Promise<void>;
 }) {
   const { locale, t } = useI18n();
-  const copy = assignmentPagesTranslations(locale);
+  const { user } = useAuth();
+  const texts = taskListsTranslations(locale);
+  const released = assignmentPagesTranslations(locale);
+  const copy = tasks
+    ? {
+        ...released,
+        newAssignment: taskFormTranslations(locale).newTask,
+        loading: texts.loading,
+        empty: texts.noTasks,
+      }
+    : released;
   const id = useId();
-  const { waiting, open, done } = groupAssignments(records, true);
-  const hidden = Math.max(0, finishedCount - done.length);
+  const [shown, setShown] = useState(5);
+  const work = groupAssignments(records, true);
+  const { waiting, scheduled, open, done, ended } = tasks
+    ? mergeTasks(tasks, work, finishedCount, shown)
+    : { ...work, scheduled: [], ended: finishedCount };
+  const givers = new Map<string, string>();
+  for (const { id, giver_id, creator_id } of tasks ? records : []) {
+    const giver = giver_id ?? creator_id;
+    if (giver !== user?.id) givers.set(id, giver);
+  }
+  const recordOf = new Map(records.map((record) => [record.id, record]));
+  const whom = (row: ListRow) =>
+    waitsFor(row, recordOf.get(row.id), user?.id, reader);
+  // Those that wait for the reader first, then person by person.
+  const waitingBy = new Map<string | null | undefined, ListRow[]>();
+  for (const row of waiting) {
+    const id = whom(row);
+    waitingBy.set(id, [...(waitingBy.get(id) ?? []), row]);
+  }
+  const waitingFor = [...waitingBy].sort(
+    ([one], [other]) => Number(other === user?.id) - Number(one === user?.id),
+  );
+  const names = usePersonNames([
+    ...new Set([
+      ...givers.values(),
+      ...[...waitingBy.keys()].flatMap((id) =>
+        id && id !== user?.id ? [id] : [],
+      ),
+    ]),
+  ]);
+  const waitsOf = (id: string | null | undefined) =>
+    id === undefined
+      ? { forYou: reader.isOwner, name: reader.owner }
+      : {
+          forYou: id === user?.id,
+          name: id && (names.get(id) ?? "…"),
+        };
+  const hidden = Math.max(0, ended - done.length);
   const list = useRef<HTMLElement>(null);
   const button = useRef<HTMLButtonElement>(null);
   const pressed = useRef<Set<string> | null>(null);
@@ -60,28 +127,49 @@ export function AssignmentList({
     if (!added && !olderFailed) return;
     pressed.current = null;
     if (button.current) button.current.focus({ preventScroll: true });
-    else if (added)
+    else if (added) {
+      const id = "task" in added ? added.task.id : added.id;
       list.current
-        ?.querySelector<HTMLElement>(`[data-assignment-row="${added.id}"]`)
+        ?.querySelector<HTMLElement>(`[data-assignment-row="${id}"]`)
         ?.focus();
+    }
   });
-  const waitingTitle = reader.isOwner
-    ? copy.waitingForYou
-    : reader.owner === null
-      ? copy.waitingForOwner
-      : copy.waitingFor(reader.owner);
-  const groups = [
+  const groups: {
+    id: string;
+    title: string;
+    total: number;
+    rows: (ListRow | { id: string; others: OthersTask })[];
+  }[] = [
+    ...waitingFor.map(([whose, rows]) => {
+      const { forYou, name } = waitsOf(whose);
+      return {
+        id: whose ? `waiting-${whose}` : "waiting",
+        title: forYou
+          ? copy.waitingForYou
+          : name === null
+            ? copy.waitingForOwner
+            : copy.waitingFor(name),
+        total: rows.length,
+        rows,
+      };
+    }),
     {
-      id: "waiting",
-      title: waitingTitle,
-      total: waiting.length,
-      rows: waiting,
+      id: "scheduled",
+      title: texts.scheduled,
+      total: scheduled.length,
+      rows: scheduled,
     },
     { id: "open", title: copy.open, total: open.length, rows: open },
     {
+      id: "others",
+      title: texts.others.title,
+      total: others.length,
+      rows: others.map((task) => ({ id: task.id, others: task })),
+    },
+    {
       id: "done",
       title: copy.done,
-      total: finishedCount,
+      total: ended,
       rows: done,
     },
   ];
@@ -100,7 +188,9 @@ export function AssignmentList({
       onClick={() => {
         if (loadingOlder) return;
         pressed.current = new Set(done.map((row) => row.id));
-        void showOlder();
+        setShown(done.length + (done.length < 25 ? 5 : 20));
+        if (!tasks || olderFailed || work.done.length < finishedCount)
+          void showOlder();
       }}
     >
       {loadingOlder
@@ -116,7 +206,7 @@ export function AssignmentList({
   );
   return (
     <section
-      aria-label={t.agentWork.title}
+      aria-label={tasks ? texts.tasks : t.agentWork.title}
       className="min-w-0 space-y-5"
       tabIndex={-1}
       ref={list}
@@ -152,7 +242,7 @@ export function AssignmentList({
           <Skeleton className="h-16 rounded-xl" />
         </div>
       ) : failed ? (
-        <LoadFailure>
+        <LoadFailure text={tasks && texts.loadFailed}>
           <Button variant="outline" onClick={retry}>
             {copy.retry}
           </Button>
@@ -164,17 +254,32 @@ export function AssignmentList({
               {copy.ownerless(reader.name)}
             </p>
           )}
-          {records.length === 0 && !olderFailed && (
-            <div className="space-y-1">
-              <h2 className="font-semibold">{copy.empty}</h2>
-              <p className="text-muted-foreground text-sm wrap-anywhere">
-                {copy.emptyHelp(reader.name)}{" "}
-                {reader.isOwner
-                  ? copy.questionsForYou
-                  : reader.owner && copy.questionsForOwner(reader.owner)}
-              </p>
-            </div>
-          )}
+          {records.length === 0 &&
+            !tasks?.length &&
+            !others.length &&
+            !olderFailed && (
+              <div className="space-y-1">
+                <h2 className="font-semibold">{copy.empty}</h2>
+                <p className="text-muted-foreground text-sm wrap-anywhere">
+                  {tasks ? (
+                    reader.isOwner ? (
+                      texts.whatForOwner(reader.name)
+                    ) : reader.owner ? (
+                      texts.whatForOthers(reader.name, reader.owner)
+                    ) : (
+                      texts.what(reader.name)
+                    )
+                  ) : (
+                    <>
+                      {copy.emptyHelp(reader.name)}{" "}
+                      {reader.isOwner
+                        ? copy.questionsForYou
+                        : reader.owner && copy.questionsForOwner(reader.owner)}
+                    </>
+                  )}
+                </p>
+              </div>
+            )}
           {groups.map(
             (group) =>
               (group.rows.length > 0 ||
@@ -193,9 +298,35 @@ export function AssignmentList({
                   </h2>
                   <ul
                     aria-labelledby={`${id}-${group.id}`}
-                    className="space-y-2"
+                    className={tasks ? "divide-y border-y" : "space-y-2"}
                   >
                     {group.rows.map((row) => {
+                      if ("others" in row)
+                        return (
+                          <li key={row.id}>
+                            <OthersTaskRow
+                              task={row.others}
+                              current={row.id === selected}
+                              select={select}
+                            />
+                          </li>
+                        );
+                      if (tasks || "task" in row)
+                        return (
+                          <li key={"task" in row ? row.task.id : row.id}>
+                            <TaskListRow
+                              row={row}
+                              reader={reader}
+                              waits={waitsOf(whom(row))}
+                              giver={
+                                names.get(givers.get(row.id) ?? "") ?? null
+                              }
+                              current={row.id === selected}
+                              select={select}
+                              open={(task) => openTask?.(task)}
+                            />
+                          </li>
+                        );
                       const date = row.date
                         ? dates.format(new Date(row.date))
                         : null;
@@ -260,12 +391,19 @@ export function AssignmentList({
                   </ul>
                   {group.id === "done" &&
                     (olderFailed ? (
-                      <LoadFailure>{olderButton}</LoadFailure>
+                      <LoadFailure text={tasks && texts.loadFailed}>
+                        {olderButton}
+                      </LoadFailure>
                     ) : hidden > 0 ? (
                       olderButton
                     ) : null)}
                 </div>
               ),
+          )}
+          {tasks && !reader.isOwner && (
+            <p className="text-muted-foreground text-sm wrap-anywhere">
+              {texts.yours}
+            </p>
           )}
         </>
       )}
@@ -273,7 +411,13 @@ export function AssignmentList({
   );
 }
 
-function LoadFailure({ children }: { children: React.ReactNode }) {
+function LoadFailure({
+  text,
+  children,
+}: {
+  text?: string;
+  children: React.ReactNode;
+}) {
   const { locale } = useI18n();
   const copy = assignmentPagesTranslations(locale);
   return (
@@ -283,7 +427,7 @@ function LoadFailure({ children }: { children: React.ReactNode }) {
         className="text-destructive absolute top-4 left-4 size-5"
       />
       <p role="alert" className="font-semibold">
-        {copy.loadFailed}
+        {text ?? copy.loadFailed}
       </p>
       {children}
     </div>

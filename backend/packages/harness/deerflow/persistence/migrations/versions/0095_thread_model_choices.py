@@ -1,6 +1,6 @@
 """Each person's model and thinking time for each chat.
 
-`0090_thread_model_choices` starts with an empty table; browsers hand over
+`0095_thread_model_choices` starts with an empty table; browsers hand over
 later what they kept themselves. No foreign key: the rows go with their chat or
 their account. Downgrade refuses while anybody has a choice, as the release
 before would answer their chats with another model. A row without a choice only
@@ -10,8 +10,8 @@ says that there is none.
 import sqlalchemy as sa
 from alembic import op
 
-revision = "0090_thread_model_choices"
-down_revision = "0089_first_page"
+revision = "0095_thread_model_choices"
+down_revision = "0094_first_page"
 branch_labels = None
 depends_on = None
 

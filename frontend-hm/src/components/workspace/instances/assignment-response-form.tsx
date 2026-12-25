@@ -67,7 +67,16 @@ export function AssignmentResponseForm({
   refreshing,
   retryRead,
   draftKey,
+  resultOf,
+  holds,
+  askEveryone,
 }: {
+  /** The reader has the task in hand. Others can only answer, and it goes on. */
+  holds: boolean;
+  /** Stands beside the ways to answer. */
+  askEveryone?: React.ReactNode;
+  /** The day of a result nobody has to review: all that can be asked for is a change of this one. */
+  resultOf?: string;
   activation: WorkActivationProps;
   request?: InputRequest;
   responses: InputResponse[];
@@ -87,7 +96,9 @@ export function AssignmentResponseForm({
     Trigger = mobile ? SheetTrigger : DialogTrigger;
   const purpose =
     request?.purpose ??
-    (record.status === "submitted" ? "review" : record.blocker?.kind);
+    (record.status === "submitted" || resultOf !== undefined
+      ? "review"
+      : record.blocker?.kind);
   const decision = purpose === "decision",
     review = purpose === "review",
     info = purpose === "information";
@@ -401,7 +412,7 @@ export function AssignmentResponseForm({
           className={
             review
               ? "h-auto flex-auto px-2 whitespace-normal md:flex-none md:px-4"
-              : "text-primary"
+              : "text-primary h-auto shrink whitespace-normal"
           }
           variant={review ? "outline" : "ghost"}
           disabled={locked}
@@ -428,7 +439,10 @@ export function AssignmentResponseForm({
             ref={why}
             className={input}
             aria-invalid={!!invalid}
-            aria-describedby={invalid ? id + "error" : id + "help"}
+            aria-describedby={
+              (invalid ? id + "error" : id + "help") +
+              (resultOf === undefined ? "" : ` ${id}once`)
+            }
             disabled={locked}
             maxLength={4096}
             value={reason}
@@ -440,8 +454,18 @@ export function AssignmentResponseForm({
         </label>
         {open && error}
         <p className="text-muted-foreground -mt-2 text-sm" id={id + "help"}>
-          {review ? copy.changeHelp(name) : copy.whyHelp(name)}
+          {review
+            ? copy.changeHelp(name)
+            : // Nobody else can open a task that is closed or of a private synth.
+              record.open_to_everyone === undefined || record.open_to_everyone
+              ? copy.whyHelp(name)
+              : copy.whyHelpAlone}
         </p>
+        {resultOf !== undefined && (
+          <p className="text-muted-foreground -mt-2 text-sm" id={id + "once"}>
+            {copy.changeOnce(resultOf)}
+          </p>
+        )}
         {review && restriction}
         {open && readFailure}
         {open && notice}
@@ -476,6 +500,13 @@ export function AssignmentResponseForm({
       </Content>
     </Modal>
   );
+  if (resultOf !== undefined)
+    return (
+      <div className="space-y-3 border-t pt-3">
+        {!open && notice}
+        {(open ? undefined : retryButton) ?? modal}
+      </div>
+    );
   if (review)
     return (
       <div className="space-y-3 border-t pt-2 lg:space-y-2 lg:pt-1">
@@ -649,12 +680,12 @@ export function AssignmentResponseForm({
             decision ? (
               <>
                 {button("decide", copy.decideResume, true)}
-                {button("decide", copy.decideOnly, false, true)}
+                {holds && button("decide", copy.decideOnly, false, true)}
               </>
             ) : (
               <>
                 {button("answer", copy.saveResume, true)}
-                {button("answer", copy.saveOnly, false, true)}
+                {holds && button("answer", copy.saveOnly, false, true)}
               </>
             )
           ) : decision ? (
@@ -662,11 +693,13 @@ export function AssignmentResponseForm({
           ) : (
             button("answer", copy.save)
           ))}
+        {!retry && askEveryone}
       </div>
       {working && info && (
         <p className="text-muted-foreground text-sm">{copy.working(name)}</p>
       )}
       {info &&
+        holds &&
         request &&
         responses.at(-1)?.disposition !== "cannot_provide" &&
         (!retry || open) &&

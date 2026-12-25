@@ -20,6 +20,7 @@ _PROTECTED_PARAMS = {"response_type", "client_id", "redirect_uri", "scope", "sta
 _REGISTRATION_FIELDS = ("client", "authorization_endpoint", "token_endpoint", "registration_endpoint", "revocation_endpoint", "token_endpoint_auth_method")
 Identifier = Annotated[str, Field(pattern=_ID)]
 ShortText = Annotated[str, Field(min_length=1, max_length=160, pattern=r"^[^\r\n]+$")]
+TOOL_NAME = re.compile(r"[A-Za-z0-9_-]+")
 ToolName = Annotated[str, Field(pattern=r"^[A-Za-z0-9_-]+$")]
 ToolList = Annotated[tuple[ToolName, ...], Field(min_length=1)]
 
@@ -227,7 +228,7 @@ class ServiceEntry(_Model):
     kinds: ConnectionKinds
     key_fields: tuple[KeyField, ...] | None = None
     tools: ConnectionTools
-    # Read from a pack only once ``synth_start`` is open. Nothing limits a synth by it yet.
+    # Read from a pack only once ``synth_start`` is open.
     actions: ServiceActions | None = None
     verified: str | None = None
     omitted: ServiceOmitted | None = None

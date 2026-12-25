@@ -83,6 +83,7 @@ class Replay:
     binding: str
     round: int
     sent: list = field(default_factory=list)  # Not empty once the answer was handed to the service, which may have acted on it.
+    harmless: bool = False  # The person declined, and no earlier answer was lost: whatever comes back, nothing was done.
 
 
 replaying: ContextVar[Replay | None] = ContextVar("deerflow_mcp_replaying", default=None)

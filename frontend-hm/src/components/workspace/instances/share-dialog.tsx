@@ -27,7 +27,9 @@ import {
 } from "@/core/agent-instances/synths";
 import { awaitAbortable } from "@/core/api/abort";
 import { useAuth } from "@/core/auth/AuthProvider";
+import { useSynthStart } from "@/core/features/synth-start";
 import { useI18n } from "@/core/i18n/hooks";
+import { usePeople } from "@/core/people/hooks";
 import { useSpaceActionSignal } from "@/core/spaces/lifetime";
 import { cn } from "@/lib/utils";
 
@@ -112,6 +114,9 @@ export function ShareDialog({
     for (const person of answer.people)
       people.set(person.user_id, (people.get(person.user_id) ?? 0) + 1);
   }
+  // An account may have been turned off or on since its name was kept.
+  const start = useSynthStart();
+  usePeople(start ? [...people.keys()] : [], { anew: "opened" });
   const onAll = [...people]
     .filter(([, count]) => count === synths.length)
     .map(([person]) => person);
@@ -394,15 +399,24 @@ export function ShareDialog({
               </fieldset>
             )}
             <div className="text-muted-foreground space-y-2 text-[13px] leading-5 wrap-anywhere">
-              <p>{single ? copy.givesOne(single.name) : copy.gives}</p>
+              <p>
+                {start
+                  ? (single ? copy.peopleGetOne : copy.peopleGet)(
+                      synths.some((synth) => synth.memory_enabled !== false),
+                    )
+                  : single
+                    ? copy.givesOne(single.name)
+                    : copy.gives}
+              </p>
               {remove.length > 0 && <p>{copy.removes}</p>}
-              {synths.map((synth) => (
-                <p key={synth.id}>
-                  {synth.memory_enabled === false
-                    ? t.synths.memoryOffForOwner(synth.name)
-                    : t.synths.memoryNoticeForOwner(synth.name)}
-                </p>
-              ))}
+              {!start &&
+                synths.map((synth) => (
+                  <p key={synth.id}>
+                    {synth.memory_enabled === false
+                      ? t.synths.memoryOffForOwner(synth.name)
+                      : t.synths.memoryNoticeForOwner(synth.name)}
+                  </p>
+                ))}
             </div>
             {tooMany && (
               <p role="alert" className="text-bad">

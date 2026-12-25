@@ -190,6 +190,7 @@ class HeldConnectionGrantRow(Base):
     connection_id: Mapped[str] = mapped_column(String(32), primary_key=True)
     account_id: Mapped[str] = mapped_column(String(36), nullable=False)
     granted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    choice: Mapped[str | None] = mapped_column(String(16), nullable=True)
 
 
 class AccountReturnedWorkRow(Base):

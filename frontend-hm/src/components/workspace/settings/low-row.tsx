@@ -30,6 +30,7 @@ export function LowRow({
   aside,
   state,
   links = [],
+  linksBelow = false,
   linkSubject,
   separator = ": ",
   control,
@@ -49,6 +50,8 @@ export function LowRow({
   linkSubject?: string;
   separator?: string;
   links?: LowRowLink[];
+  /** The links stand under the state, also where both would fit in one line. */
+  linksBelow?: boolean;
   control?: ReactNode;
   warning?: ReactNode;
   refusal?: ReactNode;
@@ -103,7 +106,12 @@ export function LowRow({
           {(Boolean(state) || links.length > 0) && (
             <div className="flex flex-wrap items-center gap-x-[12px]">
               {state && (
-                <span className="text-muted-foreground min-w-0 text-xs [overflow-wrap:anywhere]">
+                <span
+                  className={cn(
+                    "text-muted-foreground min-w-0 text-xs [overflow-wrap:anywhere]",
+                    linksBelow && "basis-full",
+                  )}
+                >
                   {state}
                 </span>
               )}

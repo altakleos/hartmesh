@@ -576,6 +576,44 @@ async def test_each_person_is_shown_and_accepts_the_changes_in_places_they_read(
 
 
 @pytest.mark.asyncio
+async def test_the_owner_settles_a_change_in_a_task_that_is_closed_to_him_without_reading_its_name(surface):
+    work = await surface.assignment(by=BOB, open_to_everyone=False)
+    key = await surface.pending({"action": "put", "path": f"assignments/{work}/salaries.csv", "sha256": "0" * 64})
+
+    async def shown(person):
+        return [(row["place"], row["path"]) for row in (await surface.get(person, "/files/recovery")).json()["operations"]]
+
+    assert await shown(BOB) == [("assignment", f"assignments/{work}/salaries.csv")]
+    assert await shown(CAROL) == []
+    assert await shown(ALICE) == [("other-task", None)]
+    body = {"operation_id": key, "generation": (await surface.operation(key)).generation, "acknowledge_uncertain_outcome": True}
+    assert (await surface.post(CAROL, "/files/recovery", **body)).json()["reason"] == "not-found"
+    assert (await surface.post(ALICE, "/files/recovery", **body)).status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_a_closed_tasks_folder_opens_only_for_whoever_gave_it(surface):
+    work, unknown = await surface.assignment(by=BOB, open_to_everyone=False), operation()
+    await surface.put(f"assignments/{work}/outputs/salaries.csv", b"result")
+
+    async def asked(person, work_id):
+        source = {"kind": "synth_assignment", "instance_id": surface.agent.id, "work_id": work_id, "path": "outputs/salaries.csv"}
+        return [
+            await surface.get(person, f"/work/{work_id}/files", path="outputs"),
+            await surface.get(person, f"/work/{work_id}/files/content", path="outputs/salaries.csv"),
+            await surface.post(person, f"/work/{work_id}/files/save-to-library", operation_id=operation(), path="outputs/salaries.csv"),
+            await surface.post(person, "/files/copy-to-my-files", source=source),
+        ]
+
+    for person in (ALICE, CAROL):
+        assert [(answer.status_code, answer.text) for answer in await asked(person, work)] == [(answer.status_code, answer.text) for answer in await asked(person, unknown)]
+    listed, content, saved, _copied = await asked(BOB, work)
+    assert "salaries.csv" in listed.text and content.content == b"result" and saved.status_code == 201, saved.text
+    # What was saved to the synth's own files is everybody's.
+    assert (await surface.get(CAROL, f"/api/file-browser/v1/agents/{surface.agent.id}/content", path=saved.json()["library_path"])).content == b"result"
+
+
+@pytest.mark.asyncio
 async def test_an_interrupted_attach_is_accepted_by_a_participant(surface, monkeypatch):
     thread = await surface.chat(BOB, CAROL)
     files, confirm = surface.agents.files, surface.agents.files._confirm
