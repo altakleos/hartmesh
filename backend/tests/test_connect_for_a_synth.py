@@ -29,7 +29,7 @@ from app.connections import sign_in
 from app.connections import sign_in_routes as routes
 from app.gateway import first_page
 from deerflow.agent_instances.contract import AgentDenied
-from deerflow.config import app_config, synth_start
+from deerflow.config import agents_api_config, app_config, synth_start
 from deerflow.persistence.postgres_schema import dsn_with_search_path
 from deerflow.persistence.service_connections.model import ConnectionServiceRow, ServiceConnectionRow, ServiceSignInRow, SynthConnectionGrantRow
 
@@ -64,7 +64,7 @@ def here(tmp_path, monkeypatch, database):
     """A switched-on service and nobody signed in yet."""
     switched = []
 
-    async def switch(agents, service, actor, instance_id, service_id, *, give, choice=None):
+    async def switch(agents, service, actor, instance_id, service_id, *, give, choice=None, allowed=None):
         await agents.get(actor=actor, instance_id=instance_id)
         switched.append((instance_id, actor.subject_id, choice))
 
@@ -342,6 +342,7 @@ async def test_closed_a_synth_is_an_unknown_field(here, monkeypatch):
 async def real(world, monkeypatch, tmp_path):
     """The same service beside the person's real synths."""
     monkeypatch.setattr(app_config, "agent_connections_enabled", lambda: True)
+    monkeypatch.setattr(agents_api_config, "_agents_api_config", agents_api_config.AgentsApiConfig(enabled=True))
     bind = world.sf.kw["bind"]
     if bind.dialect.name == "sqlite":
         url = bind.url.set(drivername="sqlite")
@@ -380,3 +381,82 @@ async def test_somebody_elses_private_synth_gets_no_switch_and_no_name(real, mon
         assert db.scalars(sa.select(ServiceConnectionRow.owner_user_id)).all() == [peer]
     line = await told(real, user=peer, monkeypatch=monkeypatch)
     assert (line["outcome"], line["switched_on"], line["synth"]) == ("connected", False, None)
+
+
+def given(here):
+    with here.sessions() as db:
+        return db.scalars(sa.select(SynthConnectionGrantRow.choice)).all()
+
+
+async def connected_but_not_switched_on(real, person, monkeypatch):
+    assert given(real) == []
+    with real.sessions() as db:
+        assert db.scalars(sa.select(ServiceConnectionRow.owner_user_id)).all() == [person]
+    line = await told(real, user=person, monkeypatch=monkeypatch)
+    assert (line["outcome"], line["switched_on"]) == ("connected", False)
+
+
+def holding(monkeypatch, *answers):
+    """What the person's role allows, one answer for each time it is asked; the last one stays."""
+    left = list(answers)
+
+    async def permissions(user, **_):
+        return left.pop(0) if len(left) > 1 else left[0]
+
+    monkeypatch.setattr("app.connections.personal_grants.resolve_route_permissions", permissions, raising=False)
+    return left
+
+
+BOTH, READ = ["agents:read", "agents:write"], ["agents:read"]
+
+
+@pytest.mark.parametrize("answers", [[READ], [BOTH, READ]], ids=["before", "while the switch is made"])
+async def test_a_role_that_may_not_switch_on_brings_no_switch_by_signing_in(real, answers, monkeypatch):
+    left = holding(monkeypatch, *answers)
+    owner = real.world.owner
+    synth = await real.world.synth("private")
+    await come_back(real, await begin(real, synth.id, user=owner), user=owner)
+    assert left == [READ]
+    await connected_but_not_switched_on(real, owner, monkeypatch)
+
+
+async def test_without_the_agents_api_signing_in_switches_nothing_on(real, monkeypatch):
+    owner = real.world.owner
+    synth = await real.world.synth("private")
+    url = await begin(real, synth.id, user=owner)
+    monkeypatch.setattr(agents_api_config, "_agents_api_config", agents_api_config.AgentsApiConfig(enabled=False))
+    await come_back(real, url, user=owner)
+    await connected_but_not_switched_on(real, owner, monkeypatch)
+
+
+async def test_less_that_can_no_longer_be_given_as_less_is_not_given(real, monkeypatch):
+    owner = real.world.owner
+    synth = await real.world.synth("private")
+    url = await begin(real, synth.id, choice="without", user=owner)
+    # The lists are gone by the time the person comes back: nothing is held back any more.
+    offer(real.service.catalog, actions=None)
+    await come_back(real, url, user=owner)
+    await connected_but_not_switched_on(real, owner, monkeypatch)
+
+
+@pytest.mark.parametrize("held, allowed", [(BOTH, True), (READ, False), (["agents:write"], False), ([], False)])
+async def test_the_switch_routes_and_the_return_ask_one_rule(held, allowed, monkeypatch):
+    from app.connections import personal_grants
+    from app.gateway.routers import agent_instances as instances
+
+    monkeypatch.setattr(agents_api_config, "_agents_api_config", agents_api_config.AgentsApiConfig(enabled=True))
+    assert await personal_grants.may_switch(held) is allowed
+    asked = []
+
+    async def change(*args, **kwargs):
+        asked.append(await kwargs["allowed"](None))
+
+    async def nothing(request):
+        return None
+
+    monkeypatch.setattr(personal_grants, "change_personal_grant", change)
+    monkeypatch.setattr(instances, "_service", nothing)
+    monkeypatch.setattr(instances, "_actor", nothing)
+    request = SimpleNamespace(state=SimpleNamespace(auth=SimpleNamespace(permissions=held)), app=SimpleNamespace(state=SimpleNamespace()))
+    await instances._my_connection(request, SYNTH, SLUG, give=True)
+    assert asked == [allowed]

@@ -442,13 +442,12 @@ class ForSynth(NamedTuple):
 
 async def _switch_on_for(service, agents, hashed, user, entry, wanted):
     """The account is connected whatever happens here; the line on return says how the switch went."""
-    from app.connections.personal_grants import change_personal_grant
+    from app.connections.personal_grants import by_current_role, change_personal_grant
 
     on = False
     if agents is not None:
-        choice = wanted.choice if entry.actions else None
         try:
-            await change_personal_grant(agents, service, PrincipalRef("human", user), wanted.synth_id, entry.id, give=True, choice=choice)
+            await change_personal_grant(agents, service, PrincipalRef("human", user), wanted.synth_id, entry.id, give=True, choice=wanted.choice, allowed=by_current_role(user))
             on = True
         except Exception:
             logger.warning("A new connection was not switched on for its synth", exc_info=True)

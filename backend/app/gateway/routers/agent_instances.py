@@ -529,9 +529,14 @@ async def my_instance_connections(instance_id: str, request: Request):
 
 
 async def _my_connection(request, instance_id, service_id, *, give):
-    from app.connections.personal_grants import change_personal_grant
+    from app.connections.personal_grants import change_personal_grant, may_switch
 
-    await change_personal_grant(await _service(request), getattr(request.app.state, "connection_service", None), await _actor(request), instance_id, service_id, give=give)
+    async def allowed(_session):
+        # Nothing was authenticated only where a test calls past the permission checks.
+        auth = getattr(request.state, "auth", None)
+        return auth is None or await may_switch(auth.permissions)
+
+    await change_personal_grant(await _service(request), getattr(request.app.state, "connection_service", None), await _actor(request), instance_id, service_id, give=give, allowed=allowed)
     return Response(status_code=204)
 
 
