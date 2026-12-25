@@ -5990,6 +5990,20 @@ Enable background polling with `config.yaml -> scheduler.enabled`. Manual trigge
 
 In the task form, switching an hourly, daily, weekly, or monthly schedule to **Custom cron** starts from its current timing, including selected weekdays or day of the month. Switching back to Custom cron after preset edits uses those edits rather than an older expression.
 
+### Tasks of your synths
+
+A scheduled task can also be done by one of your synths. In **New scheduled
+task**, choose who does it, then **Once** or **Repeats**, at most once a day.
+The synth works on its own, with its brief, memory, files and connections, and
+only its owner sets its times. Each result of a repeating task waits in
+**Attention** until you open it.
+
+A task is yours alone unless you switch on **Open to everyone**. Then everyone
+who can use the synth can open it and answer its questions, and the first
+answer counts. A synth's owner sees that other people's closed tasks exist and
+can stop one that is being worked on, but cannot read it. See
+[the guide](docs/guide/scheduled-tasks.md#tasks-of-your-synths).
+
 ### Control proactive IM notifications
 
 Open **Settings → Notifications → IM notifications** to turn scheduled-task
