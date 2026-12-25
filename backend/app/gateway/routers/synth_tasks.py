@@ -18,6 +18,7 @@ from app.gateway.scheduled_task_errors import scheduler_error
 from app.gateway.scheduled_task_validation import _validate_schedule, prepare_resume_updates, validate_scheduled_task_update
 from app.gateway.storable_text import storable_text
 from app.gateway.stored_sources import with_sources
+from app.gateway.synth_worker import with_rights
 from app.gateway.work_execution import dispatch_work_stop, make_and_start, run_cancel_allowed
 from deerflow.agent_instances import timed_tasks
 from deerflow.agent_instances.attention import Attention
@@ -95,7 +96,8 @@ async def make_synth_task(body: MakeTask, request: Request):
 @with_sources
 async def get_synth_task(task_id: str, request: Request):
     """Its words, times, state and newest piece."""
-    return await TimedTaskViews(AgentWork(await _service(request))).get(actor=await _actor(request), task_id=task_id)
+    (task,) = await with_rights([await TimedTaskViews(AgentWork(await _service(request))).get(actor=await _actor(request), task_id=task_id)])
+    return task
 
 
 @router.get("/{task_id}/earlier")
@@ -117,6 +119,7 @@ async def list_scheduled_tasks_of_a_person(request: Request):
     own = await _with_run_state(request, repo, await repo.list_by_user(actor.subject_id))
     async with repo._sf() as session:
         synths = await of_person(session, actor.subject_id)
+    synths = await with_rights(synths)
     return {"tasks": [*({**task, "synth": None, "shared": False} for task in own), *synths]}
 
 
@@ -130,7 +133,7 @@ async def list_tasks_of_a_synth(instance_id: str, request: Request, state: Liter
         page = await work.list_state(actor=actor, instance_id=instance_id, state=state, limit=limit, cursor=cursor, timed=False)
     except InvalidPosition as exc:
         raise HTTPException(422, "Invalid position") from exc
-    return page | ({"tasks": await TimedTaskViews(work).of_synth(actor=actor, instance_id=instance_id)} if cursor is None else {})
+    return page | ({"tasks": await with_rights(await TimedTaskViews(work).of_synth(actor=actor, instance_id=instance_id))} if cursor is None else {})
 
 
 @lists.post("/api/agent-instances/{instance_id}/work/start", status_code=201)

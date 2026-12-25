@@ -198,6 +198,7 @@ describe("the state of a synth's task", () => {
   });
 
   it("does not promise a time while nothing runs", async () => {
+    expect((await row({ next_blocked: "ceiling" }))[2]).toBe("Not running now");
     expect((await row({}, { schedulerRunning: false }))[2]).toBe(
       "Not running now",
     );

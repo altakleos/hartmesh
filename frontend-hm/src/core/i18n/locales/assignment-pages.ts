@@ -148,6 +148,8 @@ const assignmentPagesEnglish = {
   working: (name: string) => `${name} is working on this.`,
   startedAt: (time: string, person: string) =>
     `Started at ${time} by ${person}.`,
+  startedBySchedule: (time: string) =>
+    `Started at ${time} by itself, as scheduled.`,
   uncertain: (name: string) =>
     `${name}'s last step did not report back. Its workspace is being closed safely; this usually takes under a minute.`,
   stopTitle: "Stop this work?",
@@ -353,6 +355,7 @@ const assignmentPagesChinese: typeof assignmentPagesEnglish = {
   notRunning: (name) => `当前未运行。有人点击“恢复执行”后，${name}会继续。`,
   working: (name) => `${name}正在处理此任务。`,
   startedAt: (time, person) => `由${person}于${time}启动。`,
+  startedBySchedule: (time) => `已于${time}按计划自动启动。`,
   uncertain: (name) =>
     `${name}的最后一步没有返回结果。正在安全关闭其工作环境，通常不到一分钟。`,
   stopTitle: "停止这项工作？",

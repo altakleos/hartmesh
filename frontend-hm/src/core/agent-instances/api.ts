@@ -347,6 +347,8 @@ export interface WorkRecord extends Omit<WorkAssignment, "sources"> {
     activation_request?: WorkActivation;
     requester_id?: string;
     started_at?: string;
+    /** Sent where its time came and nobody pressed anything. */
+    by_schedule?: boolean;
     did_not_start?: boolean;
     /** Sent for one end only, to everybody who reads the assignment. */
     stop_reason?: "recursion_capped";

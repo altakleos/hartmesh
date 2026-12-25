@@ -442,7 +442,8 @@ function AttemptBox({
       {startingOrRunning && !stopping && (
         <p>
           {pages.working(name)}
-          {startedTime && ` ${pages.startedAt(startedTime, starter ?? "…")}`}
+          {startedTime &&
+            ` ${attempt.by_schedule ? pages.startedBySchedule(startedTime) : pages.startedAt(startedTime, starter ?? "…")}`}
           {readAnswer && " " + pages.readAnswer}
         </p>
       )}

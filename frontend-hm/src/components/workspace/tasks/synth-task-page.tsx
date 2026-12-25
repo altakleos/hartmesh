@@ -322,7 +322,7 @@ function Page({
   const repeats = task.schedule_type !== "once";
   const goesOn = task.status === "enabled" && !task.off && !task.withdrawn;
   const next =
-    goesOn && task.synth.status === "active" && task.next_run_at
+    goesOn && !task.next_blocked && task.next_run_at
       ? page.runsAgain(when(task.next_run_at))
       : undefined;
   const { state, last } = task;
@@ -349,7 +349,8 @@ function Page({
     operatorHold && goesOn && said?.kind !== "synthPaused"
       ? ({ kind: "held" } as const)
       : // Nothing that would run next runs without the scheduler.
-        schedulerNotice && (said?.kind === "next" || said?.kind === "first")
+        schedulerNotice &&
+          ["next", "first", "holding", "notAllowed"].includes(said?.kind ?? "")
         ? null
         : said;
   const can = (act: TaskAct) => task.acts.includes(act);

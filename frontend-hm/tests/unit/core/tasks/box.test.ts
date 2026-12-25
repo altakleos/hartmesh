@@ -104,8 +104,37 @@ it.each<[string, Partial<SynthTask>, ReturnType<typeof taskBox>]>([
   ],
   [
     "asks, and nothing was skipped",
-    { state: "question", last: last("question") },
+    { state: "question", last: last("question"), next_blocked: "question" },
+    { kind: "holding", because: "question" },
+  ],
+  [
+    "answered, and not resumed",
+    { state: "answered", last: last("answered"), next_blocked: "answered" },
+    { kind: "holding", because: "answered" },
+  ],
+  [
+    "answered, and its new date goes on with it",
+    { schedule_type: "once", state: "answered", last: last("answered") },
     { kind: "next", at: NEXT, last: null },
+  ],
+  [
+    "asks, and has no next time",
+    { ...once, state: "question", last: last("question") },
+    null,
+  ],
+  [
+    "its owner may not start work",
+    { state: "result", last: last("result"), next_blocked: "ceiling" },
+    { kind: "notAllowed", at: NEXT },
+  ],
+  [
+    "the same, and it was tried",
+    {
+      state: "could_not_start",
+      last: last("could_not_start"),
+      next_blocked: "ceiling",
+    },
+    { kind: "didNotStart", why: "could_not_start", at: AT, once: false },
   ],
   // The box of the work says it, with the next time.
   ["at work", { state: "working", last: last("working") }, null],

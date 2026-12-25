@@ -433,7 +433,8 @@ Spaces, synth, task, times, Work, in that order. Only the owner goes on with a t
 and only with its newest (`timed_tasks.require_newest`); of a repeating task `changes_requested`
 is also allowed on a result nobody reviews. The date of a one-time task resumes work that waits
 for Resume, and Resume uses up that date (`use_up_date`, in `reserve`). `timed_task_views` reads their state
-from the newest Work, as `holds_back` does, in a fixed number of queries. `attention.Attention`
+from the newest Work, as `holds_back` does, in a fixed number of queries; `next_blocked` is
+why the next time would start nothing (`synth_worker.with_rights` adds the owner's rights). `attention.Attention`
 merges questions with results and failed times, which wait until the owner opens their `key`.
 `task_name` alone names a task from its words. `POST …/work/start` (`make_and_start`) derives its
 start from the Work, so a repeat finds both; once the Work exists, a refusal is in the answer.

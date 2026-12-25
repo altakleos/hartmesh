@@ -18,7 +18,7 @@ from deerflow.agent_instances.work_states import _before, _sign
 from deerflow.persistence.agent_instances.human_input import HumanInputRequestRow
 from deerflow.persistence.agent_instances.model import AgentInstanceRow
 from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkEventRow, AgentWorkRow
-from deerflow.persistence.scheduled_task_details.model import ScheduledTaskDetailsRow, ScheduledTaskPieceRow
+from deerflow.persistence.scheduled_task_details.model import Held, ScheduledTaskDetailsRow, ScheduledTaskPieceRow
 from deerflow.persistence.scheduled_task_runs.model import ScheduledTaskRunRow
 from deerflow.persistence.scheduled_task_runs.projection import date_used_up
 from deerflow.persistence.scheduled_tasks.model import ACTIVE_RUN_STATUSES, SYNTH_CONTEXT_MODE, ScheduledTaskRow
@@ -186,6 +186,17 @@ def _acts(task, synth, state) -> list[str]:
     return acts
 
 
+def _next_blocked(task, synth, state) -> str | None:
+    """Why its next time will not start work as things stand now, as ``timed_tasks.holds_back`` finds it; None if it will, or there is none."""
+    if task.status not in {"enabled", "running"} or task.next_run_at is None:
+        return None
+    if synth.status != "active":
+        return "synth_paused"
+    # What is about to start will be at work.
+    state = "working" if state == "waiting" else state
+    return state if state in HOLD and Held(state).ends(repeats=task.schedule_type != "once") else None
+
+
 def _end(beside, pieces) -> str | None:
     """When a time was over, as the list of assignments has it: a reviewed one with its acceptance, a resumed one with its last attempt."""
     piece = pieces.get(beside.work_id)
@@ -216,6 +227,7 @@ def _row(task, details, synth, newest, started, came, pieces, reader: str) -> di
         "schedule_spec": task.schedule_spec,
         "timezone": task.timezone,
         "next_run_at": _date(task.next_run_at) if task.next_run_at is not None else None,
+        "next_blocked": _next_blocked(task, synth, state),
         "revision": details.revision,
         "off": {"reason": details.off_reason, "at": _date(details.off_at), "previous_owner": details.previous_owner} if details.off_reason is not None else None,
         "withdrawn": withdrawn,
