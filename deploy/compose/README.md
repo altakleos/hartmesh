@@ -2693,7 +2693,7 @@ tenant's whole hard budget, so each value is a choice:
 | `scheduler.max_concurrent_runs` | 1 | `sandbox.replicas` minus one: the scheduler never holds both slots. |
 | `scheduler.max_run_seconds` | 900 | Longer than a cold sandbox (80 to 91 s measured) and a report build, which has not been measured under a scheduled run; short enough that a run that never finishes frees the slot. |
 | `scheduler.queue_timeout_seconds` | 7200 | Eight full-length runs: how long an occurrence may wait behind the run ahead of it, counted from when it was admitted. |
-| `scheduler.recursion_limit` | 1000 (unchanged) | A scheduled run does the work a person would ask for. The lead-agent graph spends about 11 steps a model turn (counted with a scripted model), so a run ends near 90 turns, before the 500-turn execution budget. An assignment's run has the same limit, with or without a scheduler; an assignment that reaches it stays open and its page says so. |
+| `scheduler.recursion_limit` | 1000 (unchanged) | A scheduled run does the work a person would ask for. The lead-agent graph spends about 11 steps a model turn (counted with a scripted model), so a run ends near 90 turns, before the 500-turn execution budget. A run of a synth's task has the same limit, with or without a scheduler; a synth's task that reaches it stays open and its page says so. |
 
 `backend/tests/test_compose_profile.py` pins these, and derives the first from
 the replicas. `recursion_limit` reaches the run through the launch intent; a run
@@ -2787,7 +2787,7 @@ one-at-a-time budget and shows `queued` while it waits. Not measured: an
 unattended run against the tenant's own model route on a leased guest, and the
 Gateway's memory under scheduled work.
 
-An assignment is separate from the scheduled queue. A scheduled run and a Work
+A synth's task is separate from the scheduled queue. A scheduled run and a Work
 attempt can occupy both sandbox slots; scheduler concurrency does not count Work.
 
 ## Storage and agents
