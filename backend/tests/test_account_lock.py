@@ -169,6 +169,8 @@ LOCKS = (
     # A person's own connections and where they are used: one thing, under that person's key.
     ("own connections", r"FROM service_connections.* FOR |^(DELETE FROM|INSERT INTO) synth_connection_grants|FROM synth_connection_grants.* FOR "),
     ("schedules", r"^UPDATE scheduled_tasks |FROM scheduled_tasks.* FOR "),
+    # What a synth's task has beside its row, its times and what these were for.
+    ("beside schedules", r"^(UPDATE|DELETE FROM) scheduled_task_\w+|FROM scheduled_task_\w+.* FOR "),
     ("chat apps", r"^UPDATE channel_connections|FROM channel_connections.* FOR "),
     ("what is held", r"^(DELETE FROM|INSERT INTO) (identity_holds|account_returned_work)"),
     ("access tokens", r"^UPDATE personal_access_tokens"),

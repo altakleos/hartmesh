@@ -63,11 +63,13 @@ ending sessions do not. Order: Space allocation, installation, first
 administrator, Space roles, identity, `disabled_identities` and `role_limits`,
 connect codes, person keys, Spaces by id, conversations (`threads_meta`),
 `users` by id, synths by id, a person's own connections and their grants,
-`scheduled_tasks` by id, `channel_connections` by id, hold records, access
-tokens, `password_links`, `administrator_sources`. Schedules
-come before the connections because a schedule's notice holds its schedule and
-then takes a bot's link, and whoever holds a link takes its connection. That holds
-only as long as a conversation with a synth has no schedule of its own. For the
+`scheduled_tasks` by id, then their `scheduled_task_details`, times and
+`scheduled_task_pieces`, `channel_connections` by id, hold records, access
+tokens, `password_links`, `administrator_sources`. A synth has tasks of its own, so whoever changes its
+owner or deletes it locks all their rows in one pass after it, before anything
+beside them (`timed_tasks._lock_tasks`; forced in `test_synth_task_locks_forced.py`).
+Schedules come before the connections because a schedule's notice holds its schedule and
+then takes a bot's link, and whoever holds a link takes its connection. For the
 same reason connecting a bot takes the owner's `users` row before the link, and
 the refusal never waits for a link or for a bot's connect code. This is the one order for everybody, also where no account changes; a
 path may leave steps out, never go back. Whoever looks at a second Space after a

@@ -72,6 +72,7 @@ function describe(
   copy: ReturnType<typeof useI18n>["t"]["agentInstances"]["files"]["recovery"],
 ): string {
   const path = operation.path;
+  if (operation.place === "other-task") return copy.otherTask;
   if (path === null || operation.place === "other-conversation")
     return copy.otherConversation;
   switch (operation.action) {
@@ -171,7 +172,9 @@ export function FileRecoveryNotice({
         {selected && (
           <DialogContent showCloseButton={!busy}>
             <DialogTitle>{copy.accept}</DialogTitle>
-            <DialogDescription>{copy.confirm(instance.name)}</DialogDescription>
+            <DialogDescription>
+              {copy.confirm(instance.name, selected.place === "other-task")}
+            </DialogDescription>
             <p className="break-words">{describe(selected, copy)}</p>
             <label className="flex items-center gap-2">
               <input

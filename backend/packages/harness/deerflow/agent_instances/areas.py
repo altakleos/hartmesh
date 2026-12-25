@@ -10,7 +10,7 @@ from dataclasses import dataclass, replace
 
 from sqlalchemy import select
 
-from deerflow.agent_instances import agent_access, upgrade_move
+from deerflow.agent_instances import agent_access, task_access, upgrade_move
 from deerflow.agent_instances.contract import AgentDenied, InstanceIdentity, Refusal, ResidentFilesBusy
 from deerflow.persistence.agent_instances.model import AgentConversationRow, AgentInstanceRow
 from deerflow.persistence.agent_instances.work import AgentWorkRow
@@ -221,8 +221,10 @@ class Area:
             binding = await session.get(AgentConversationRow, self.key)
             if binding is None or binding.instance_id != row.id or not await self.authority._reads(session, self.key, self.person.subject_id):
                 raise AgentDenied("This conversation is unavailable")
-        if self.kind == ASSIGNMENT and await session.scalar(select(AgentWorkRow.id).where(AgentWorkRow.id == self.key, AgentWorkRow.instance_id == row.id)) is None:
-            raise AgentDenied("This assignment is unavailable")
+        if self.kind == ASSIGNMENT:
+            here = await session.scalar(select(AgentWorkRow.id).where(AgentWorkRow.id == self.key, AgentWorkRow.instance_id == row.id)) is not None
+            if not here or not await task_access.may_read(session, self.key, self.person.subject_id):
+                raise AgentDenied("This assignment is unavailable")
         if self.kind == BEFORE_UPGRADE or (self.kind == LIBRARY and change and not self.as_member):
             if not agent_access.manages(held):
                 raise await not_owner(session, row)

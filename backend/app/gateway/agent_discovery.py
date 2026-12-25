@@ -9,8 +9,8 @@ from fastapi.encoders import jsonable_encoder
 from sqlalchemy import func, select
 from sqlalchemy.orm import aliased
 
-from deerflow.agent_instances import agent_access, conversation_people, upgrade_move
-from deerflow.persistence.agent_instances.model import AgentConversationRow, AgentDefinitionRevisionRow
+from deerflow.agent_instances import agent_access, conversation_people, task_access, upgrade_move
+from deerflow.persistence.agent_instances.model import AgentConversationRow, AgentDefinitionRevisionRow, AgentInstanceRow
 from deerflow.persistence.spaces.model import SpaceRow
 from deerflow.persistence.thread_meta.model import ThreadMetaRow
 from deerflow.spaces.backings import BackingUnavailable
@@ -167,10 +167,14 @@ async def detail(app, service, instance, *, actor):
             from deerflow.persistence.agent_instances.work import AgentWorkRow
 
             async with service._sf() as session:
-                objectives = dict((await session.execute(select(AgentWorkRow.id, AgentWorkRow.objective).where(AgentWorkRow.id.in_({row["metadata"]["agent_work_id"] for row in attempts}), AgentWorkRow.instance_id == instance.id))).all())
+                found = select(AgentWorkRow.id, AgentWorkRow.objective).join(AgentInstanceRow, AgentInstanceRow.id == AgentWorkRow.instance_id)
+                found = found.where(AgentWorkRow.id.in_({row["metadata"]["agent_work_id"] for row in attempts}), AgentWorkRow.instance_id == instance.id, task_access.reads(actor.subject_id))
+                objectives = dict((await session.execute(found)).all())
         for row in attempts:
             work_id = row["metadata"]["agent_work_id"]
-            assignments.append({"work_id": work_id, "objective": objectives.get(work_id), "requester_id": row["metadata"].get("requester_id", row["user_id"]), "started_at": row["created_at"]})
+            facts = {"work_id": work_id, "objective": objectives.get(work_id), "requester_id": row["metadata"].get("requester_id", row["user_id"]), "started_at": row["created_at"]}
+            # Of a task the reader does not read only that the synth works on one.
+            assignments.append(facts if work_id in objectives else dict.fromkeys(facts))
     if service.execution_probe is not None:
         state = await service.execution_probe(instance.id)
     else:

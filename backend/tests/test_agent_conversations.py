@@ -2,6 +2,7 @@
 
 import asyncio
 from datetime import UTC, datetime
+from types import SimpleNamespace
 
 import pytest
 from _storage_spaces_test_support import ALICE, BOB, operation
@@ -219,6 +220,20 @@ async def test_malformed_persisted_identity_is_not_conversation_authority(instan
         await authority.execution(actor=BOB, thread_id=chat["thread_id"])
     await threads.update_metadata(chat["thread_id"], {"changed": True}, user_id="bob")
     assert "changed" not in (await threads.get(chat["thread_id"], user_id=None))["metadata"]
+
+
+@pytest.mark.asyncio
+async def test_a_damaged_synth_is_refused_to_a_run_of_its_assignment_as_well(work):
+    service, agent, sf = work
+    agents, authority, _threads, sf = await conversations((service.agents, service.agents.files, sf, None))
+    record = await delegate(service, agent)
+    chat = await authority.assignment(actor=BOB, instance_id=agent.id, work_id=record["id"])
+    attempt = SimpleNamespace(work_id=record["id"])
+    assert (await authority.execution(actor=BOB, thread_id=chat["thread_id"], work=attempt)).requester == BOB
+    async with sf() as session, session.begin():
+        (await session.get(AgentInstanceRow, agent.id)).owner_id = "invalid id"
+    with pytest.raises(AgentDenied):
+        await authority.execution(actor=BOB, thread_id=chat["thread_id"], work=attempt)
 
 
 @pytest.mark.asyncio

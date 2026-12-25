@@ -37,6 +37,17 @@ export function createZhCN(product: string): Translations {
       unknown: "一位同事",
     },
     attention: {
+      newResult: "新结果",
+      unfinished: "未完成",
+      result: "结果",
+      emptyEverything: "暂无问题或结果。",
+      emptyTasksHelp: "你的 Synth 提出的问题和给出的结果会显示在这里。",
+      navWaiting: (pending) => `${pending} 条等你处理`,
+      menuWaiting: (pending) => `打开菜单，${pending} 条等你处理`,
+      opened: "已打开",
+      notStarted: (day) => `${day}未能开始。`,
+      pausedThen: (day, name) =>
+        `${day}未执行，因为 ${name} 当时处于暂停状态。`,
       navCount: (pending) => `${pending} 条等待你回复`,
       title: "关注事项",
       question: "问题",
@@ -409,6 +420,8 @@ export function createZhCN(product: string): Translations {
             `${name} 的文件仍有一项变更待确认。如果一直没有进展，请联系管理员为 ${name} 指定所有者。`,
           otherConversation:
             "你未参与的某个对话中有一项文件更改未完成。你可以按现状接受这些文件。",
+          otherTask:
+            "其他人的某个任务中有一项文件更改未完成。你可以按现状接受这些文件。",
           pending: (name) =>
             `${name} 的文件仍有一项变更待确认。需要用到这些文件的新工作可能要稍候。`,
           save: (path) => `尚未完成：保存 ${path}`,
@@ -416,8 +429,8 @@ export function createZhCN(product: string): Translations {
           remove: (path) => `尚未完成：删除 ${path}`,
           copy: (path) => `尚未完成：将文件复制到 ${path}`,
           accept: "接受文件现状",
-          confirm: (name) =>
-            `${product} 无法确认这项变更是否已完成。接受后会停止 ${name} 当前的工作，文件将保持现状。正在运行的程序会停止，文件可能不完整。已经开始的回复仍可能送达。如果涉及任务，请先检查任务状态，再继续。`,
+          confirm: (name, closed) =>
+            `${product} 无法确认这项变更是否已完成。接受后会停止 ${name} 当前的工作，文件将保持现状。正在运行的程序会停止，文件可能不完整。已经开始的回复仍可能送达。${closed ? "" : "如果涉及任务，请先检查任务状态，再继续。"}`,
           acknowledge: "我了解这项文件变更可能尚未完成。",
           settled: "服务已处理这项文件变更。请先检查文件，再继续。",
           unknown: "无法确认这项变更的结果。",
@@ -1128,6 +1141,19 @@ export function createZhCN(product: string): Translations {
           "此对话属于一个任务，任何人都不能被添加或在其中发言。",
         "not-alone":
           "此对话中现在还有其他人，因此未被删除。再次点击“从我的列表中移除”，只会将它从你的列表中移除。",
+        "newer-piece": {
+          result: "之后已有更新的结果。请对最新的结果提出修改。",
+          done: "之后已有更新的结果。如需修改，请重新打开最新的结果。",
+          working: "任务之后又执行了，目前正在处理。请等待新的结果。",
+          question: "任务之后又执行了，并提出了一个问题。请先回答那个问题。",
+          resume: "任务之后又执行了，正在等待“恢复执行”。请从较新的一次继续。",
+          stopped: "任务之后又执行了，但已停止。如果仍需要结果，请重新执行。",
+          unfinished:
+            "任务之后又执行了，但未完成。请恢复那一次，或重新执行任务。",
+          made: "任务之后又执行了，因此不会再处理这次较早的工作。",
+        },
+        "piece-working": "任务即将再次执行。请等待新的结果。",
+        "piece-waits": "此任务仍在等待回答或“恢复执行”。请先处理。",
         "not-in-folder": (file) =>
           `${file} 不在本对话的文件或资料库中，因此无法在此显示或保存。`,
         "files-full": {

@@ -8,7 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 import pytest_asyncio
-from _storage_spaces_test_support import make_storage_fixture, operation
+from _storage_spaces_test_support import make_storage_fixture, operation, task_tables
 from sqlalchemy import select
 from test_agent_instances import definition, host
 from test_native_create_bridge import fixture as fixture
@@ -58,8 +58,8 @@ async def operator(tmp_path, request, monkeypatch):
             HeldConnectionGrantRow,
             SynthLibraryEntryRow,
             AgentWorkRow,
-            AgentWorkAttemptRow,
             AgentWorkEventRow,
+            *task_tables(),
             RunRow,
             RunChangeClockRow,
         ]

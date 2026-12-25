@@ -15,6 +15,7 @@ from app.telegram_bots.work_actions import same_body
 from app.telegram_bots.work_event_facts import event_attempt, event_request, event_response
 from deerflow.agent_instances import agent_access
 from deerflow.agent_instances.contract import AgentDenied
+from deerflow.agent_instances.timed_pieces import starts_again
 from deerflow.agent_instances.work import UNRESOLVED
 from deerflow.persistence.agent_instances.model import AgentInstanceRow
 from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkEventRow
@@ -246,7 +247,8 @@ class _Projection:
             await self.progress("status.checking")
         elif action == "attempt_contained":
             await self.progress("status.ended")
-            await self.save("interrupted", "interrupt", recipient=self.requester)
+            if self.attempt is None or not await starts_again(self.writer, self.attempt):
+                await self.save("interrupted", "interrupt", recipient=self.requester)
         elif action == "attempt_settled":
             await self.settled()
         elif action in {"decide", "changes_requested", "derived"}:

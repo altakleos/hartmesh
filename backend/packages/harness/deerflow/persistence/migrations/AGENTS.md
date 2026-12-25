@@ -1,5 +1,7 @@
 Decide new tables and columns in `app/gateway/account_data/register.py`.
 
+`0089_tasks_of_synths`: 3 tables. Rows or synths' tasks block downgrade.
+
 `0088_stored_nul`: PostgreSQL only; removes stored NULs from the JSON columns that queries open.
 A new query on another free-text JSON column needs the same repair.
 

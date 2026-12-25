@@ -5,6 +5,9 @@ from html import escape
 from string import Formatter
 from typing import Any
 
+from deerflow.agent_instances import timed_tasks
+from deerflow.agent_instances.task_name import task_name
+
 from .texts import FIRST_KEYS, catalog, forms, words
 
 FIRST_LINE_MAX = 60
@@ -106,7 +109,8 @@ def _render(
         colleague = vocabulary["colleague"]
         values["person"] = colleague[0].upper() + colleague[1:] if template.lstrip().startswith("{person}") else colleague
     if "objective" in values:
-        values["objective"] = _clip(str(values["objective"]), OBJECTIVE_TITLE_MAX, at_word=True)
+        objective = str(values["objective"])
+        values["objective"] = (task_name(objective) if timed_tasks.SYNTH_TASKS_READY else None) or _clip(objective, OBJECTIVE_TITLE_MAX, at_word=True)
 
     if key == "unavailable.next" and not reader_is_administrator:
         template = texts["unavailable.ask_admin"]

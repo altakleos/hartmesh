@@ -181,7 +181,7 @@ class ResultNoticeRecovery:
                 part["state"] = "retired"
         fresh_basis = {
             "version": 2,
-            **({"suggestion_controls": basis["suggestion_controls"]} if "suggestion_controls" in basis else {}),
+            **{key: basis[key] for key in ("suggestion_controls", "task_controls") if key in basis},
             "source": asdict(source),
             "locale": settings.locale,
             "concealed": source.protected and origin is None and navigation_origin is None,

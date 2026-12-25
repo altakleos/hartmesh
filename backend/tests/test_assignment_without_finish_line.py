@@ -36,9 +36,19 @@ from deerflow.agent_instances import timed_tasks
 from deerflow.agent_instances.work_contract import DelegateWork, WorkCommand
 from deerflow.agent_instances.work_execution_contract import ReportWork
 from deerflow.persistence.agent_instances.work import AgentWorkRow
+from deerflow.persistence.scheduled_task_details.model import ScheduledTaskPieceRow
+from deerflow.persistence.scheduled_task_runs.model import ScheduledTaskRunRow
+from deerflow.persistence.scheduled_tasks.model import ScheduledTaskRow
 from deerflow.persistence.telegram_bots.model import TelegramActRow
 
 HEADINGS = ("Done when", "完成标准")
+
+
+async def add_task_tables(sessions):
+    """With the gate open the lists ask which assignments were made for a set time."""
+    async with sessions.kw["bind"].begin() as connection:
+        for model in (ScheduledTaskRow, ScheduledTaskRunRow, ScheduledTaskPieceRow):
+            await connection.run_sync(model.__table__.create, checkfirst=True)
 
 
 @pytest.fixture(autouse=True)
@@ -164,6 +174,7 @@ async def test_a_change_in_telegram_keeps_the_finish_line_empty(actions):
 @pytest.mark.asyncio
 async def test_words_typed_in_telegram_change_an_assignment_without_a_finish_line(work_delivery, monkeypatch):
     e = work_delivery
+    await add_task_tables(e.db.sessions)
     await clear_finish_line(e)
     cards, edits, parent_id, _edit = await editing(e)
     monkeypatch.setattr("app.telegram_bots.assign.get_app_config", lambda: e.live.config)

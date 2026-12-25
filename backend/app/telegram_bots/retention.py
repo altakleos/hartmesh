@@ -122,7 +122,7 @@ async def status_cleanup_anchors(session):
 
 
 async def settings_prompt_dependencies(session):
-    """Unsettled quiet-hour capture/choice retains only its original scope."""
+    """An unsettled typed answer to one of these prompts retains only its original scope."""
     mark, prompt, link = TelegramInboundMarkRow, TelegramCallbackRow, TelegramBotLinkRow
     identity = func.coalesce(mark.route_basis["settings_prompt_id"].as_string(), mark.route_basis["human_input_ui"]["held_prompt_id"].as_string())
     return (
@@ -134,7 +134,7 @@ async def settings_prompt_dependencies(session):
                 mark.state != "done",
                 prompt.id == identity,
                 prompt.kind == "prompt",
-                prompt.payload["purpose"].as_string() == "quiet_times",
+                prompt.payload["purpose"].as_string().in_(("quiet_times", "task_changes")),
                 prompt.binding_generation == mark.binding_generation,
                 mark.binding_generation == link.binding_generation,
                 prompt.chat_id == mark.chat_id,

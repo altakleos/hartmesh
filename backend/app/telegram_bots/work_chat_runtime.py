@@ -15,6 +15,7 @@ from app.telegram_bots.assignment_prompt_sources import AssignmentPromptReader
 from app.telegram_bots.assignment_sources import AssignmentReader
 from app.telegram_bots.assignment_voice_inputs import AssignmentVoiceInputs
 from app.telegram_bots.authority import CeilingRefused
+from app.telegram_bots.callbacks import CallbackRefused
 from app.telegram_bots.notification_runtime import _RuntimeGuard
 from app.telegram_bots.producer import ProductSourceRetired
 from app.telegram_bots.voice_inputs import VoiceInputRouter
@@ -34,6 +35,7 @@ from app.telegram_bots.work_stop_controls import WorkStopAdmissions
 from app.telegram_bots.work_view_delivery import WorkViewPlans
 from app.telegram_bots.work_view_reviews import WorkViewReviews
 from app.telegram_bots.work_view_sources import WorkViewReader
+from deerflow.agent_instances import agent_access, task_access
 from deerflow.agent_instances.contract import AgentConflict, AgentDenied, NotOwner, Ownerless
 from deerflow.utils.file_io import await_drained
 
@@ -304,6 +306,9 @@ class WorkChatRuntime:
             await guard.prepare()
             if await self._unadmitted_lifecycle(link, row):
                 return True
+            if await self._closed_to(link, row):
+                # Pressing again can't help, and what the task is about is no longer this person's to hear.
+                raise CallbackRefused("stale.not_waiting")
             scope = dict(chat_id=row.chat_id, message_id=row.message_id, message_thread_id=row.message_thread_id, guard=guard)
             if row.kind == "work_start" and "assignment_revision" not in row.payload:
                 await self.views.open(link, row.id, query_id=query_id, refusal=True, **scope)
@@ -424,3 +429,10 @@ class WorkChatRuntime:
             return True
 
         return await await_drained(perform())
+
+    async def _closed_to(self, link, row) -> bool:
+        """Whether this button is one of a task that whoever pressed it may not read any more, though they may use the synth."""
+        if row.kind not in {"work_details", "work_start", "work_change", "work_withdraw"} or "work_action_id" in row.payload:
+            return False
+        async with self.host.outbox.sessions() as reader:
+            return await agent_access.access(reader, link.agent_ref, link.owner_user_id) is not None and not await task_access.may_read(reader, row.target_id, link.owner_user_id)

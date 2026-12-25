@@ -24,7 +24,7 @@ from test_threads_router import _RawStateAccessor, _write_checkpoint
 
 from app.gateway import (
     services,
-    transcript,  # noqa: F401 - it takes the accessor by name, so it has to be loaded before a test replaces that
+    transcript,  # noqa: F401 -- imported while the fixture's stand-in is in place, it would keep that for every later test
 )
 from app.gateway.auth.models import User
 from app.gateway.routers import threads

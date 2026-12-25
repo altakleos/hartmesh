@@ -151,7 +151,7 @@ function assignmentListState(
     : { state: "notStarted", date: record.created_at };
 }
 
-function openRowRank(row: AssignmentRow): number {
+export function openRowRank(row: AssignmentRow): number {
   if (inFlight.has(row.state)) return 0;
   return row.state === "notStarted" || row.state === "due" ? 2 : 1;
 }

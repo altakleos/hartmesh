@@ -12,6 +12,11 @@ from deerflow.persistence.base import Base
 # The kinds of task that a run of the agent carries out. ``context_mode`` names
 # the kind; what is written for runs looks at these and leaves any other alone.
 RUN_CONTEXT_MODES: frozenset[str] = frozenset({"fresh_thread_per_run", "reuse_thread"})
+# A task a synth carries out as an assignment. It has a row in
+# ``scheduled_task_details``, and each of its times one in ``scheduled_task_pieces``.
+SYNTH_CONTEXT_MODE = "agent_work"
+# For what concerns a person's account, whoever does the task.
+ALL_CONTEXT_MODES: frozenset[str] = RUN_CONTEXT_MODES | {SYNTH_CONTEXT_MODE}
 
 
 class ScheduledTaskRow(Base):
@@ -58,6 +63,21 @@ class ScheduledTaskRow(Base):
         default=lambda: datetime.now(UTC),
         onupdate=lambda: datetime.now(UTC),
     )
+
+
+def shown_to(kinds: Collection[str], context_mode: str) -> bool:
+    """Whether a view of these kinds shows a task of kind ``context_mode``.
+
+    A kind no worker knows is shown with the runs: its owner still sees it, and
+    turning the account off still holds it.
+    """
+    return context_mode in kinds or (context_mode != SYNTH_CONTEXT_MODE and not RUN_CONTEXT_MODES.isdisjoint(kinds))
+
+
+def task_shown_to(kinds: Collection[str]):
+    """``shown_to`` as a SQL condition on ``ScheduledTaskRow``."""
+    kind = ScheduledTaskRow.context_mode
+    return kind.in_(kinds) if RUN_CONTEXT_MODES.isdisjoint(kinds) else or_(kind.in_(kinds), kind != SYNTH_CONTEXT_MODE)
 
 
 def occurrence_is_of(run, kinds: Collection[str]):

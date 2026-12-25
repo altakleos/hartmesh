@@ -320,7 +320,8 @@ class ResidentRegistry:
     def work_max(self) -> int:
         return max(1, self.replicas - 1)
 
-    async def admit(self, instance: InstanceIdentity, *, work: bool, run_id: str | None = None) -> WorkReservation | None:
+    def require_room(self, instance: InstanceIdentity, *, work: bool, run_id: str | None = None) -> None:
+        """Refuse what ``admit`` would refuse before it asks the provider for a place; reserves nothing."""
         self._require_restored(instance)
         entry = self.entry(instance)
         attempts = self.attempts_in_flight()
@@ -331,10 +332,14 @@ class ResidentRegistry:
         promised = sum(1 for reservation in self.reservations.values() if reservation.instance_id == instance.id and (reservation.attempt_id is None or reservation.attempt_id not in active_attempts))
         if (run_id is None and len(runs) + promised >= MAX_RUNS_PER_WORKSPACE) or (run_id in runs and runs.index(run_id) >= MAX_RUNS_PER_WORKSPACE):
             raise ResidentRunLimit(instance.name)
+        if work and len(attempts) >= self.work_max():
+            raise ResidentWorkLimit(instance.name)
+
+    async def admit(self, instance: InstanceIdentity, *, work: bool, run_id: str | None = None) -> WorkReservation | None:
+        self.require_room(instance, work=work, run_id=run_id)
         if not work:
             return None
-        if len(attempts) >= self.work_max():
-            raise ResidentWorkLimit(instance.name)
+        entry = self.entry(instance)
         reservation = WorkReservation(uuid4().hex, instance.id, entry.home_id, self.clock() + self.provider.sandbox_ready_timeout())
         self.reservations[reservation.id] = reservation
         try:
