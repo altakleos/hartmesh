@@ -100,9 +100,13 @@ def _unproved(house, *names):
 
 def test_where_no_single_author_is_proved_nobody_gets_it(house):
     chats = _unproved(house, *UNPROVED)
+    renamed = chats["renamed between replies"] = house.chat()
+    assert house.ask("toni", renamed, "write").status_code == 200
+    house.sql(NO_OWNER, chat=renamed)
     listed, _changed = _listed(house)
     assert set(listed) == set(chats.values())
     assert all(entry["why"] and "author" not in entry for entry in listed.values())
+    assert "a new title or a goal" in listed[renamed]["why"]
 
 
 def test_the_operator_lists_them_and_decides(house):

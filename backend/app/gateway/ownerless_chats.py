@@ -129,7 +129,7 @@ def _why(owner: str | bool, people: list[str], unnamed: bool, deleted: set[str])
         return "no reply is recorded for a person"
     if unnamed:
         return "some replies are recorded for nobody"
-    return "something in it is older than the first reply of the person named, or is another's or nobody's"
+    return "something in it came before or beside the replies of the person named, like a new title or a goal, or is another's or nobody's"
 
 
 async def assign(app, sf, chat: str, account: str) -> dict[str, Any]:
