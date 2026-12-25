@@ -65,6 +65,7 @@ from app.gateway.github import run_policy as _github_run_policy  # noqa: F401
 from app.gateway.internal_auth import create_internal_auth_headers
 from app.gateway.path_utils import resolve_outputs_confined_path
 from deerflow.agents.human_input import read_human_input_response
+from deerflow.config import where_text_goes
 from deerflow.config.agents_config import list_custom_agents, load_agent_config
 from deerflow.config.paths import make_safe_user_id
 from deerflow.config.ui_config import DEFAULT_PRODUCT_NAME
@@ -1562,6 +1563,10 @@ def _run_origin(msg: InboundMessage) -> dict[str, str] | None:
 def _apply_run_origin(run_kwargs: dict[str, Any], msg: InboundMessage) -> None:
     if (origin := _run_origin(msg)) is not None:
         run_kwargs["metadata"] = {DEERFLOW_ORIGIN_KEY: origin}
+
+
+def _model_choice_path(thread_id: str) -> str:
+    return f"/api/threads/{quote(thread_id, safe='')}/model-choice"
 
 
 def _owner_headers(msg: InboundMessage) -> dict[str, str] | None:
@@ -3268,7 +3273,20 @@ class ChannelManager:
         self._remember_thread_agent(thread_id, agent_name)
         return agent_name
 
+    async def _kept_model_choice(self, msg: InboundMessage, thread_id: str) -> dict[str, Any]:
+        """What the person chose for the conversation, here or in the browser; read each time."""
+        return await self._fetch_gateway_json(_model_choice_path(thread_id), msg=msg)
+
+    async def _keep_model_choice(self, msg: InboundMessage, thread_id: str, model_name: str | None) -> None:
+        """Choose the model and leave the thinking time, which only the browser offers, as it is."""
+        body = {"model_name": model_name, "mode": (await self._kept_model_choice(msg, thread_id)).get("mode")}
+        headers = {**(_owner_headers(msg) or create_internal_auth_headers()), **self._csrf_headers()}
+        async with _make_gateway_client(self._gateway_url) as http:
+            (await http.put(f"{self._gateway_url}{_model_choice_path(thread_id)}", json=body, timeout=10, headers=headers)).raise_for_status()
+
     def _remember_thread_model(self, thread_id: str, model_name: str | None) -> None:
+        if where_text_goes.WHERE_TEXT_GOES_READY:
+            return  # A copy would miss what is chosen in the browser.
         self._model_cache_generation += 1
         if len(self._thread_model_names) > IN_PROCESS_CACHE_MAX_ENTRIES:
             self._thread_model_names.clear()
@@ -3289,7 +3307,12 @@ class ChannelManager:
         write and the cache publication stay atomic against a cold load's
         older snapshot — and the post-GET re-check below then sees the fresh
         value, so the older snapshot loses.
+
+        Once choices are kept for each person, none of this applies: the choice
+        is read from there, and the Gateway gives it to the run by itself.
         """
+        if where_text_goes.WHERE_TEXT_GOES_READY:
+            return (await self._kept_model_choice(msg, thread_id)).get("model_name")
         if thread_id in self._thread_model_names:
             return self._thread_model_names[thread_id]
 
@@ -3338,7 +3361,10 @@ class ChannelManager:
         if owner_headers := _owner_headers(msg):
             update_kwargs["headers"] = owner_headers
         try:
-            await client.threads.update(thread_id, **update_kwargs)
+            if where_text_goes.WHERE_TEXT_GOES_READY:
+                await self._keep_model_choice(msg, thread_id, model_name)
+            else:
+                await client.threads.update(thread_id, **update_kwargs)
         except Exception:
             logger.exception(
                 "[Manager] failed to persist model pin (model_name=%s) for thread_id=%s",
@@ -3650,7 +3676,8 @@ class ChannelManager:
             await self._update_thread_channel_metadata(client, msg, thread_id)
             await self._load_thread_agent(client, msg, thread_id)
             try:
-                await self._load_thread_model(client, msg, thread_id)
+                if not where_text_goes.WHERE_TEXT_GOES_READY:
+                    await self._load_thread_model(client, msg, thread_id)
             except Exception:
                 # A transient threads.get failure must not turn an ordinary
                 # chat message into the generic error reply: nothing is cached

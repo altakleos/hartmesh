@@ -45,6 +45,8 @@ export async function signIn(
   signal: AbortSignal,
   navigate: (target: string) => void = (target) =>
     window.location.assign(target),
+  /** Switch the service on together with the connection. */
+  switchOn = false,
 ) {
   const return_to = signInReturnPath(
     window.location.pathname,
@@ -54,7 +56,7 @@ export async function signIn(
   const { authorize_url } = await write<{ authorize_url: string }>(
     service(id) + "/sign-in",
     "POST",
-    { scope, return_to },
+    { scope, return_to, ...(switchOn && { switch_on: true }) },
     signal,
   );
   const target = signInTarget(authorize_url);
@@ -82,7 +84,14 @@ export const saveKey = (
   id: string,
   fields: Record<string, string>,
   signal: AbortSignal,
-) => write<Connection | null>(service(id) + "/key", "PUT", fields, signal);
+  switchOn = false,
+) =>
+  write<Connection | null>(
+    service(id) + "/key" + (switchOn ? "?switch_on=true" : ""),
+    "PUT",
+    fields,
+    signal,
+  );
 export const switchService = (
   id: string,
   enabled: boolean,

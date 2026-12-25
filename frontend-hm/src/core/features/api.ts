@@ -81,6 +81,8 @@ export function selectVoiceInput(
 }
 
 export interface FeaturesResponse {
+  /** Present, and true, only where the new chat's rows are offered. */
+  first_page?: boolean;
   channel_pictures?: Record<string, string>;
   scheduled_tasks?: { max_active_tasks_per_user?: number };
   voice_input?: VoiceInputFeature;
@@ -168,6 +170,18 @@ export interface FeaturesResponse {
   returned_work?: unknown;
   /** Whoever signs in with a password, while links for that can be made. */
   password_links?: unknown;
+  /** The server keeps each person's model and thinking time for a chat. */
+  chat_model_choice?: unknown;
+  /** The routes about recipients of messages are available. */
+  where_text_goes?: unknown;
+}
+
+export function selectWhereTextGoes(features: FeaturesResponse): boolean {
+  return features.where_text_goes === true;
+}
+
+export function selectChatModelChoice(features: FeaturesResponse): boolean {
+  return features.chat_model_choice === true;
 }
 
 export function selectReturnedWork(features: FeaturesResponse): boolean {
@@ -243,6 +257,10 @@ export function selectBrowserControlEnabled(
   features: FeaturesResponse,
 ): boolean {
   return features.browser_control?.enabled ?? false;
+}
+
+export function selectFirstPage(features: FeaturesResponse): boolean {
+  return features.first_page === true;
 }
 
 /** A null, missing or unreadable key renders nothing about Telegram. */

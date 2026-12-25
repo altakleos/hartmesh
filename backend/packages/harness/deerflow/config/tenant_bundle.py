@@ -269,7 +269,8 @@ def _inside(path: Path, root: Path) -> bool:
 
 def _read_starters(root: Path, problems: list[str]) -> tuple[StarterConfig, ...] | None:
     data = _read_json(root / "starters.json", problems)
-    if data is None:
+    # A document with a ``format`` is the newer list, which ``starter_catalog`` reads.
+    if data is None or (isinstance(data, dict) and "format" in data):
         return None
     if data is _MALFORMED or not isinstance(data, list):
         problems.append("starters.json: not a JSON list")

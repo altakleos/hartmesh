@@ -20,6 +20,7 @@ import {
 } from "lucide-react";
 import Image from "next/image";
 import {
+  Fragment,
   useCallback,
   useEffect,
   useId,
@@ -30,6 +31,7 @@ import {
   type RefObject,
 } from "react";
 
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -409,6 +411,26 @@ export function ServiceLimit({
   );
 }
 
+/** Takes the focus as it appears, so that it has been in view. */
+export function ChangedMeanwhile({ text }: { text: string }) {
+  const said = useRef<HTMLParagraphElement>(null);
+  useEffect(() => said.current?.focus(), []);
+  return (
+    <p ref={said} role="alert" tabIndex={-1} className="font-medium">
+      {text}
+    </p>
+  );
+}
+
+export function NotTested() {
+  const { copy } = useConnectionCopy();
+  return (
+    <Badge variant="outline" className="w-fit max-w-full whitespace-normal">
+      {copy.services.unverified}
+    </Badge>
+  );
+}
+
 export function CompanyWarning({
   row,
   busy,
@@ -418,8 +440,17 @@ export function CompanyWarning({
   approvals = false,
   introduces = false,
   returnFocus,
+  notice,
+  also,
+  untested = false,
 }: {
   row: ServiceView;
+  /** Said before everything else. */
+  notice?: ReactNode;
+  /** What else confirming does. */
+  also?: string;
+  /** Say that nobody has tried this service. */
+  untested?: boolean;
   /** Say first what the service does. */
   introduces?: boolean;
   returnFocus?: RefObject<HTMLElement | null>;
@@ -444,12 +475,16 @@ export function CompanyWarning({
       busy={busy}
       returnFocus={returnFocus}
     >
+      {notice}
       {introduces && <p>{entryText(row.description, language)}</p>}
+      {untested && <NotTested />}
       {[copy.company.warnEveryone, ...agents, copy.company.warnAccount].map(
-        (line) => (
-          <p key={line}>
-            {fmt(line, { vendor: row.shared?.vendor ?? row.name })}
-          </p>
+        (line, index) => (
+          <Fragment key={line}>
+            <p>{fmt(line, { vendor: row.shared?.vendor ?? row.name })}</p>
+            {/* Second, so that it is read before the button is in reach. */}
+            {index === 0 && also && <p>{also}</p>}
+          </Fragment>
         ),
       )}
       <ServiceLimit row={row} scope="company" />

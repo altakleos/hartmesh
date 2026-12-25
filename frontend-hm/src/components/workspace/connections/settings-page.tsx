@@ -33,6 +33,7 @@ import {
 } from "@/core/connections/hooks";
 import {
   entryText,
+  needsSetUp,
   serviceGroups,
   signInAgain,
   signInOpen,
@@ -40,6 +41,8 @@ import {
   stopsSoon,
 } from "@/core/connections/presentation";
 import type { Connections, ServiceView } from "@/core/connections/types";
+import { selectFirstPage } from "@/core/features/api";
+import { useFeatures } from "@/core/features/hooks";
 import { usePeople } from "@/core/people/hooks";
 
 import { AccountRow, CompanyRow } from "./account-row";
@@ -311,6 +314,8 @@ function Catalogue({
     connecting: boolean;
   } | null>(null);
   const listPage = useRef<HTMLDivElement>(null);
+  /** The service whose set-up steps somebody was led to. */
+  const [stepsOf, setStepsOf] = useState<string | null>(null);
   const accountOpener = useRef<HTMLButtonElement>(null);
   /** The first link of a service's row, or the title of the page without one. */
   const rowLink = (id: string | undefined) =>
@@ -391,10 +396,16 @@ function Catalogue({
     )
     .map((row) => row.name)
     .sort();
+  // Where the first page is offered, one press connects and switches on.
+  const oneAct = useFeatures(selectFirstPage).data === true;
   const company = serviceGroups(
     ordered,
     "company",
     data?.reason ?? null,
+    [],
+    // As released where it isn't offered.
+    oneAct ? locale : undefined,
+    oneAct,
   ).flatMap(([, groupRows]) => groupRows);
   const switchedOn = ordered.filter(
     (row) => row.status === "on" || row.status === "being-set-up",
@@ -431,6 +442,15 @@ function Catalogue({
       ...account.row,
       company: null,
     });
+  useEffect(() => {
+    if (!stepsOf || group !== "services") return;
+    const frame = requestAnimationFrame(() => {
+      rowLink(stepsOf)?.focus();
+      setStepsOf(null);
+    });
+    return () => cancelAnimationFrame(frame);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- rowLink reads refs
+  }, [stepsOf, group]);
   // Somebody came back from signing in for the company.
   useEffect(() => {
     if (!notice?.company || !admin || focusedNotice.current === notice) return;
@@ -742,7 +762,19 @@ function Catalogue({
                       key={row.service_id}
                       row={row}
                       reason={data?.reason ?? null}
+                      oneAct={oneAct}
                       open={(button, connecting) => {
+                        if (
+                          oneAct &&
+                          connecting &&
+                          !row.company &&
+                          needsSetUp(row)
+                        ) {
+                          // Its set-up steps are with the services.
+                          setStepsOf(row.service_id);
+                          openChatApp("services", "connections");
+                          return;
+                        }
                         accountOpener.current = button;
                         setAccount({ row, connecting });
                       }}
@@ -750,7 +782,14 @@ function Catalogue({
                   ))}
                 </ul>
               ) : issue ? null : (
-                <p>{copy.company.empty}</p>
+                <p>
+                  {!oneAct
+                    ? copy.company.empty
+                    : data?.reason
+                      ? // Services may exist; what is missing is said instead.
+                        availabilityText(copy, data.reason, true)
+                      : copy.company.noneOffered}
+                </p>
               )}
               {openAccount && (
                 <AccountRow
@@ -758,6 +797,7 @@ function Catalogue({
                   row={openAccount}
                   scope="company"
                   connecting={account?.connecting}
+                  oneAct={oneAct}
                   reason={data?.reason ?? null}
                   admin={admin}
                   person={person}

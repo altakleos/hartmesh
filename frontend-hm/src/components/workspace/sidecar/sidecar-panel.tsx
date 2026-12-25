@@ -73,6 +73,7 @@ import {
 import { useModelRecovery, useModels } from "@/core/models/hooks";
 import {
   pickModel,
+  pickedName,
   runModelContext,
   shownModel,
   withoutPick,
@@ -208,7 +209,13 @@ export function SidecarPanel({ className }: { className?: string }) {
   // The side panel shares the conversation's stored pick with the composer,
   // so one pick holds in both; its mode and effort stay its own.
   const [parentSettings] = useThreadSettings(sidecar.parentThreadId);
-  const pick = parentSettings.context.model_name ?? undefined;
+  const { chatChoice } = sidecar;
+  // The server does not know which chat this one is beside, so it waits.
+  const choiceUnread = chatChoice?.isUnread === true;
+  const choiceLoading = choiceUnread || chatChoice?.isLoading === true;
+  const pick =
+    (chatChoice ? chatChoice.context : parentSettings.context).model_name ??
+    undefined;
   // In an agent chat a run with no pick is answered by the agent's model.
   const { agent } = useAgent(
     typeof sidecar.context.agent_name === "string"
@@ -217,12 +224,17 @@ export function SidecarPanel({ className }: { className?: string }) {
   );
   const agentModel = agent?.model ?? null;
   const selectedModel = useMemo(
-    () => shownModel(models, pick, agentModel),
-    [models, pick, agentModel],
+    () => (choiceLoading ? undefined : shownModel(models, pick, agentModel)),
+    [choiceLoading, models, pick, agentModel],
   );
   const runContext = useMemo(
-    () => ({ ...withoutPick(sidecar.context), model_name: pick }),
-    [sidecar.context, pick],
+    () => ({
+      ...withoutPick(sidecar.context),
+      model_name: pick,
+      // What it goes with is the chat's, and is kept there.
+      ...(chatChoice ? { model_choice: {} } : {}),
+    }),
+    [sidecar.context, pick, chatChoice],
   );
   const noModel =
     user?.system_role === "admin"
@@ -260,13 +272,15 @@ export function SidecarPanel({ className }: { className?: string }) {
     clearComposerSendFailure,
   );
   const modelSubmitError =
-    refused || (!selectedModel && hasLoadedModels)
+    refused || (!selectedModel && hasLoadedModels && !choiceLoading)
       ? noModel
       : selectedModel
         ? null
-        : modelsError
-          ? t.inputBox.modelsLoadFailed
-          : t.inputBox.modelsLoading;
+        : choiceUnread
+          ? t.chatOptions.sideNotKnown
+          : modelsError
+            ? t.inputBox.modelsLoadFailed
+            : t.inputBox.modelsLoading;
 
   const referenceCountLabel = useMemo(() => {
     const count = sidecar.activeReferences.length;
@@ -338,7 +352,11 @@ export function SidecarPanel({ className }: { className?: string }) {
       if (!model) {
         return;
       }
-      pickModel(sidecar.parentThreadId, modelName, models, agentModel);
+      if (chatChoice)
+        chatChoice.choose({
+          model_name: pickedName(models, modelName, agentModel) ?? null,
+        });
+      else pickModel(sidecar.parentThreadId, modelName, models, agentModel);
       const nextMode = resolveChatMode(sidecar.context.mode, model);
       const modeChanged = sidecar.context.mode !== nextMode;
       sidecar.setContext({
@@ -350,7 +368,7 @@ export function SidecarPanel({ className }: { className?: string }) {
       });
       setModelDialogOpen(false);
     },
-    [agentModel, models, sidecar],
+    [agentModel, chatChoice, models, sidecar],
   );
 
   const handleModeSelect = useCallback(

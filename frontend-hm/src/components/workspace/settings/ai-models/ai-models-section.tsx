@@ -46,7 +46,7 @@ function Screens({ onTitle, onPosition }: TitleProps) {
   const { user } = useAuth();
   const layer = useAIModelsLayer(true);
   const editing = layer === "models" || layer === "replace";
-  const query = useAIModels(editing || layer === "detail");
+  const query = useAIModels(editing || layer === "detail", true, true);
   const slow = useSlow(query.isFetching);
   const [changed, setChanged] = useState(false);
   const conflicted = useRef(false);
@@ -145,12 +145,13 @@ function Screens({ onTitle, onPosition }: TitleProps) {
       </p>
     );
   } else {
-    const { models, keys } = query.data;
+    const { models, keys, where, told } = query.data;
     const context: SourceContext = {
       copy,
       provider: providerName ?? null,
       keys: keys.keys,
       providers: models.model_providers,
+      language: told ? locale : undefined,
     };
     const shared = {
       models,
@@ -180,12 +181,13 @@ function Screens({ onTitle, onPosition }: TitleProps) {
       ) : layer === "add" || layer === "check" || layer === "choose" ? (
         <AddKey
           layer={layer}
+          language={context.language}
+          modelProviders={where?.modelProviders}
           setAdding={setAdding}
           refresh={() => {
             void refresh();
             void client.invalidateQueries({
               queryKey: ["ai-models", user?.id],
-              exact: true,
               refetchType: "none",
             });
           }}
@@ -198,10 +200,12 @@ function Screens({ onTitle, onPosition }: TitleProps) {
           }
         />
       ) : layer === "default" ? (
-        <DefaultModel {...shared} />
+        <DefaultModel {...shared} where={where} />
       ) : (
         <FirstScreen
           {...shared}
+          where={where}
+          told={told}
           onOpen={openAIModelsLayer}
           restricted={keys.provider_managed || !!keys.problem}
           replace={(id) => {
@@ -213,6 +217,11 @@ function Screens({ onTitle, onPosition }: TitleProps) {
       );
   }
 
+  // The pages of a key get theirs with the key's models.
+  const missing =
+    query.data?.told &&
+    !query.data.where &&
+    (!layer || layer === "default" || layer === "add" || layer === "check");
   return (
     <div
       ref={root}
@@ -237,6 +246,19 @@ function Screens({ onTitle, onPosition }: TitleProps) {
         </p>
       )}
       {query.isError && query.data && keep && failed}
+      {missing && !query.isError && (
+        <Notice title={copy.companies.missing}>
+          {!layer && <p>{copy.companies.onlyOff}</p>}
+          <Button
+            type="button"
+            variant="outline"
+            disabled={query.isFetching}
+            onClick={() => void query.refetch()}
+          >
+            {query.isFetching ? copy.load.loading : copy.load.retry}
+          </Button>
+        </Notice>
+      )}
       {removed && layer === "keys" && (
         <p role="status">{copy.company.removed}</p>
       )}

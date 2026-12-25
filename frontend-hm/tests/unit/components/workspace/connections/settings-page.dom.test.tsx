@@ -79,6 +79,7 @@ rs.mock("@/core/auth/AuthProvider", () => ({
   useAuth: () => ({ user: { id: mock.id, system_role: mock.role } }),
 }));
 rs.mock("@/core/features/hooks", () => ({
+  useFeatures: () => ({ data: false }),
   useBranding: () => ({
     providerName: mock.role === "admin" ? "Example" : null,
     providerLabel: mock.role === "admin" ? "Example" : null,

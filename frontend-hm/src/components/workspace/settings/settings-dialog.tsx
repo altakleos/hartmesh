@@ -8,6 +8,7 @@ import {
   CableIcon,
   InfoIcon,
   CpuIcon,
+  EyeIcon,
   XIcon,
   BrainIcon,
   PaletteIcon,
@@ -36,7 +37,7 @@ import {
   useBranding,
   useWorkspacePresentation,
 } from "@/core/features";
-import { selectPeoplePage } from "@/core/features/api";
+import { selectFirstPage, selectPeoplePage } from "@/core/features/api";
 import {
   useCustomerAdministration,
   useFeatures,
@@ -50,6 +51,8 @@ import { cn } from "@/lib/utils";
 
 import { accountSummary, channelHeading } from "../channels/labels";
 import { ChannelMark } from "../channels/parts";
+import { useCompanySetupCopy } from "../company-setup/copy";
+import { CompanyPageRow } from "../company-setup/settings-row";
 import { useAttention } from "../use-attention";
 
 import {
@@ -73,6 +76,7 @@ import { SettingsPageLoading, SettingsPageUnread } from "./settings-page-state";
 import { useSettingsRowValues } from "./settings-row-values";
 import { offeredSections, type SettingsSectionId } from "./settings-sections";
 import { useSettingsChannels } from "./use-settings-channels";
+import { WhoCanSeePage } from "./who-can-see-page";
 
 const AccountSettingsPage = dynamic(
   () =>
@@ -198,6 +202,7 @@ export function SettingsDialog({
   } = useWorkspacePresentation();
   const { providerName } = useBranding();
   const { data: peopleListed } = useFeatures(selectPeoplePage);
+  const { data: firstPage } = useFeatures(selectFirstPage);
   const listsPeople = peopleListed === true && administrator;
   const channels = useSettingsChannels(
     defaultSection === "channels",
@@ -224,10 +229,12 @@ export function SettingsDialog({
   const botsReady =
     telegram.enabled && telegram.bots === "ready" && !telegramPaused(telegram);
   // A bot count or status says nothing about other personal channel bindings.
+  const { copy: setup } = useCompanySetupCopy();
   const values = telegramOnly
-    ? rowValues
+    ? { ...rowValues, who: setup.whoSecond }
     : {
         ...rowValues,
+        who: setup.whoSecond,
         channels:
           needs.channels ??
           (channels.shared && !channels.loading && !channels.error
@@ -260,6 +267,7 @@ export function SettingsDialog({
     { id: "channels", label: channelLabel, icon: CableIcon },
     { id: "memory", label: labels.memory, icon: BrainIcon },
     { id: "connections", label: t.connections.section, icon: PlugIcon },
+    { id: "who", label: setup.whoTitle, icon: EyeIcon },
     { id: "about", label: labels.about, icon: InfoIcon },
   ] as const;
   const additional = [
@@ -287,11 +295,14 @@ export function SettingsDialog({
   const administration = additional.filter(({ id }) =>
     offered.administration.includes(id),
   );
-  const allRows = [...primary, ...more, ...administration];
+  // Until the server offers it, Settings is as it was.
+  const own = primary.filter(({ id }) => id !== "who" || firstPage);
+  const allRows = [...own, ...more, ...administration];
   const active = defaultSection === "list" ? "account" : defaultSection;
   // The address of a page that this person isn't offered says so.
   const notOffered = !allRows.some(({ id }) => id === active);
   // Which of its two pages People is, only the server's answer says.
+  const whoUnknown = active === "who" && firstPage === undefined;
   const waits =
     notOffered || (active === "people" && peopleListed === undefined);
   // The lists of the company's connections, which are pages of Connections.
@@ -415,6 +426,10 @@ export function SettingsDialog({
     previousLocation.current = defaultSection;
     if (desktop) {
       if (contentRef.current) contentRef.current.scrollTop = 0;
+      // Led here from another section, whose pressed button is gone.
+      if (defaultSection === "who" || previous === "who")
+        if (!document.activeElement?.closest("nav"))
+          innerRef.current?.focus({ preventScroll: true });
       return;
     }
     if (defaultSection === "list") {
@@ -471,6 +486,7 @@ export function SettingsDialog({
                     <span
                       className={cn(
                         "block text-xs",
+                        id === "who" && "whitespace-normal",
                         // The names of what to check are read whole.
                         (id === "channels" && needs.channels) ||
                           (id === "connections" && needs.connections)
@@ -526,8 +542,9 @@ export function SettingsDialog({
           event.preventDefault();
           // A list or an app's page opened by its address can be there at once:
           // its title has the focus, not the section at the left. So has a page
-          // without a row.
-          const row = sub ? undefined : rowRefs.current.get(active);
+          // without a row, and "Who can see what", which is led to for itself.
+          const row =
+            sub || active === "who" ? undefined : rowRefs.current.get(active);
           const focus = desktop ? (row ?? innerRef.current) : titleRef.current;
           focus?.focus({ preventScroll: true });
         }}
@@ -600,9 +617,10 @@ export function SettingsDialog({
               aria-label={copy.sectionsLabel}
               className="min-h-0 overflow-y-auto overscroll-contain px-4 pt-2 pb-4 md:border-r md:px-2"
             >
-              {renderRows(primary)}
+              {renderRows(own)}
               {renderRows(more, copy.more)}
               {renderRows(administration, copy.administrators)}
+              <CompanyPageRow />
             </nav>
           )}
           {showSection && (
@@ -647,7 +665,7 @@ export function SettingsDialog({
               <DialogHistory.Provider value={historyScope}>
                 {/* A page that is offered anyway doesn't wait: it would ask again
                     as it opens, and wait again, for as long as reads fail. */}
-                {waits && presentationLoading ? (
+                {waits && (presentationLoading || whoUnknown) ? (
                   <SettingsPageLoading />
                 ) : waits && presentationUnread ? (
                   <SettingsPageUnread focusTitle={focusTitle} />
@@ -687,6 +705,7 @@ export function SettingsDialog({
                         focusSection={() => focusSection("channels")}
                       />
                     )}
+                    {active === "who" && <WhoCanSeePage />}
                     {active === "about" && (
                       <AboutSettingsPage focusTitle={focusTitle} />
                     )}

@@ -1,4 +1,5 @@
 import type { ChatModelsTranslations } from "./chat-models-en";
+import type { ChatOptionsTranslations } from "./chat-options-en";
 import type { connectionsEn } from "./connections-en";
 import type { interruptedReplyEn } from "./interrupted-reply";
 import type { modelSummaryEn } from "./model-summary-en";
@@ -26,6 +27,7 @@ export type LinkMaker = { kind: string; name?: string | null };
 export interface Translations {
   aiModels: typeof modelSummaryEn;
   chatModels: ChatModelsTranslations;
+  chatOptions: ChatOptionsTranslations;
   connections: Omit<typeof connectionsEn, "refusals"> & {
     refusals: Record<string, string>;
   };
@@ -2026,6 +2028,13 @@ export interface Translations {
     voiceDetail: string;
     type: string;
     typeDetail: string;
+    startAnother: string;
+    answerPlaceholder: string;
+    useApp: (product: string, app: string) => string;
+    useAppDetail: string;
+    useChatApp: (product: string) => string;
+    appsEither: (apps: string[]) => string;
+    appsAndMore: (first: string, second: string, total: number) => string;
   };
   composer: {
     message: string;

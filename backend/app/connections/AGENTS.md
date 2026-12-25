@@ -11,6 +11,11 @@ values and expired sign-ins after migrations. Compute attention for the caller:
 each faulty service once, by name, and only what that person can repair.
 New company address definitions reserve catalogue IDs and the `my_` prefix.
 
+While `first_page.FIRST_PAGE_READY` holds, an administrator connecting for the
+company may ask (`switch_on`) for an off service to be enabled by it. Such an
+attempt is let past "switched off" only while the switch is unmoved (`Switching`), and the switch is written in
+the transaction that stores the connection (`switch_on_with_connection`).
+
 The provider's app (`shared`, `sign_in_service.py`) is offered once the pack has
 its test day and the service's address, and the settings its ID and secret.
 `tests/test_provider_app_as_before.py` compares whole recorded answers: while one
@@ -105,6 +110,8 @@ its own first line and `failing`. A state or note of a key that serves only
 rows switched off is marked not in use and is not `failing`. `--check` adds
 `warnings`: the candidate file with the stored switches leaving no row on, or
 leaving out the default an administrator chose.
+`model_recipients.py` adds `where_text_goes`, `marks` and `companies` to `models`,
+`models --check` and `pack --candidate` (`backend/docs/WHERE_TEXT_GOES.md`).
 `cn models check SETTING` takes the key where `reach` does, checks it through
 the setting's first row (`model_checks.send`, the client proven to carry the
 key), and on success ends the key's state with `end_now` (`by: operator`)

@@ -2,7 +2,13 @@ import { z } from "zod";
 
 import { AIModelsRefusal, call, request } from "./api";
 import { readLines } from "./ndjson";
-import { modelProviderSchema, type CompanyKey } from "./types";
+import {
+  companySchema,
+  modelProviderSchema,
+  type Company,
+  type CompanyKey,
+} from "./types";
+import type { Way } from "./where";
 
 const entry = modelProviderSchema.extend({
   id: z.string(),
@@ -39,11 +45,49 @@ const listing = z.object({
       off: z.boolean(),
       offered: z.boolean(),
       logo: modelProviderSchema.omit({ name: true }),
+      /** By their ids: who gets the text first, who from there, who is new. */
+      first: z.string().optional(),
+      runs: z.array(z.string()).optional(),
+      adds: z.array(z.string()).optional(),
     }),
   ),
+  companies: z.array(companySchema).optional(),
 });
 export type Listing = z.infer<typeof listing>;
 export type Choice = Listing["models"][number];
+
+/** Where a model's text would go through this key; null where the server doesn't tell. */
+export function wayOf(listing: Listing, choice: Choice): Way | null {
+  const named = (id: string) =>
+    listing.companies?.find((company) => company.id === id);
+  const first = choice.first === undefined ? undefined : named(choice.first);
+  if (!first) return null;
+  return {
+    first,
+    onward: (choice.runs ?? []).flatMap((id) =>
+      id === first.id ? [] : (named(id) ?? []),
+    ),
+    passesOn: false,
+  };
+}
+
+/**
+ * Those that get everybody's chats through the models chosen, and got none
+ * until now. *told*: all of them as the server named them since.
+ */
+export function keyAdds(
+  listing: Listing,
+  checked: string[],
+  told: Company[] | null,
+): Company[] {
+  if (told) return told;
+  const ids = new Set(
+    listing.models.flatMap((m) =>
+      checked.includes(m.id) ? (m.adds ?? []) : [],
+    ),
+  );
+  return (listing.companies ?? []).filter(({ id }) => ids.has(id));
+}
 
 const result = z.discriminatedUnion("ok", [
   z.object({ id: z.string(), ok: z.literal(true) }),
@@ -65,6 +109,9 @@ const summary = z.object({
   id: z.string().nullable(),
   results: z.array(result),
   code: z.string().optional(),
+  companies: z.array(companySchema).optional(),
+  /** Whom a saved key brought. */
+  added: z.array(companySchema).optional(),
 });
 export type Result = z.infer<typeof result>;
 
@@ -74,6 +121,7 @@ function post(
   { entry, address, key }: Draft,
   signal: AbortSignal,
   models?: string[],
+  shown?: Company[],
 ) {
   return {
     signal,
@@ -83,20 +131,38 @@ function post(
       ...(entry ? { provider: entry.id } : { address: address.trim() }),
       key: key.trim(),
       models,
+      companies: shown?.map(({ id }) => id),
     }),
   };
 }
-export function checkKey(draft: Draft, signal: AbortSignal) {
-  return call(path + "/check", listing, post(draft, signal));
+/** Only for a server that tells who gets the text, and names it in a language. */
+const inLanguage = (language?: string) =>
+  language ? "?language=" + encodeURIComponent(language) : "";
+export function checkKey(
+  draft: Draft,
+  language: string | undefined,
+  signal: AbortSignal,
+) {
+  return call(
+    path + "/check" + inLanguage(language),
+    listing,
+    post(draft, signal),
+  );
 }
 
 export async function addKey(
   draft: Draft,
   models: string[],
+  /** The companies the page named; undefined where the server tells of none. */
+  shown: Company[] | undefined,
+  language: string | undefined,
   signal: AbortSignal,
   report: (item: Result) => void,
 ) {
-  const response = await request(path, post(draft, signal, models));
+  const response = await request(
+    path + inLanguage(language),
+    post(draft, signal, models, shown),
+  );
   const waiting = new Set(models);
   for await (const line of readLines(response)) {
     signal.throwIfAborted();
@@ -106,7 +172,8 @@ export async function addKey(
       continue;
     }
     const end = summary.parse(line);
-    if (end.code) throw new AIModelsRefusal(end.code, response.status);
+    if (end.code)
+      throw new AIModelsRefusal(end.code, response.status, end.companies);
     if (
       waiting.size ||
       end.results.length !== models.length ||
@@ -123,13 +190,23 @@ export type SavedKey = CompanyKey & { version: number; models: string[] };
 const route = (item: CompanyKey) => path + "/" + encodeURIComponent(item.id);
 const inventory = listing.omit({ first: true });
 
-export function loadChoices(item: CompanyKey, signal: AbortSignal) {
-  return call(route(item) + "/choices", inventory, { signal });
+export function loadChoices(
+  item: CompanyKey,
+  language: string | undefined,
+  signal: AbortSignal,
+) {
+  return call(route(item) + "/choices" + inLanguage(language), inventory, {
+    signal,
+  });
 }
 
-export function discover(item: CompanyKey, signal: AbortSignal) {
+export function discover(
+  item: CompanyKey,
+  language: string | undefined,
+  signal: AbortSignal,
+) {
   return call(
-    route(item) + "/discover",
+    route(item) + "/discover" + inLanguage(language),
     inventory.extend({
       new: z.array(z.string()),
       since: z.string().nullable(),
@@ -175,8 +252,9 @@ const outcome = summary.extend({
 export async function editKey(
   item: SavedKey,
   change:
-    | { key: string; models?: string[] }
-    | { models: string[]; last_model?: boolean },
+    | { key: string; models?: string[]; companies?: string[] }
+    | { models: string[]; last_model?: boolean; companies?: string[] },
+  language: string | undefined,
   signal: AbortSignal,
   report: (test: Result) => void,
 ) {
@@ -185,7 +263,7 @@ export async function editKey(
     ? item.models.filter((id) => !change.models || change.models.includes(id))
     : change.models.filter((id) => !item.models.includes(id));
   const response = await request(
-    route(item) + (replacing ? "" : "/models"),
+    route(item) + (replacing ? "" : "/models") + inLanguage(language),
     update(item, change, signal),
   );
   const waiting = [...expected];
@@ -200,7 +278,8 @@ export async function editKey(
       continue;
     }
     const end = outcome.parse(line);
-    if (end.code) throw new AIModelsRefusal(end.code, response.status);
+    if (end.code)
+      throw new AIModelsRefusal(end.code, response.status, end.companies);
     if (
       end.id !== item.id ||
       waiting.length ||

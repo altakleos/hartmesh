@@ -17,16 +17,16 @@ export const listPage = (page: Page) => page.locator("[data-connections-page]");
 export async function connections(
   page: Page,
   services: ServiceView[],
-  options: { zh?: boolean } & Partial<Connections> = {},
+  options: { zh?: boolean; firstPage?: boolean } & Partial<Connections> = {},
 ) {
-  const { zh = false, ...changes } = options;
+  const { zh = false, firstPage, ...changes } = options;
   const state = {
     view: answer(services, changes),
     calls: [] as { path: string; method: string; body?: unknown }[],
     /** Answers, holds or refuses the next change. */
     onChange: async (_route: Route): Promise<boolean> => false,
   };
-  mockLangGraphAPI(page, { threads: [] });
+  mockLangGraphAPI(page, { threads: [], features: { firstPage } });
   await page.addInitScript(
     (value) => {
       document.cookie = `locale=${value}; path=/`;

@@ -27,7 +27,7 @@ EXPECTED_ISSUED_HOSTS = {
 # Fields a release added to rows that were already there, with the only value an upgrade may give them.
 ADDED_FIELDS = {
     "service_connections": {"client_origin": "own", "private_account": None},
-    "service_sign_ins": {"client_origin": "own", "outcome_account": None},
+    "service_sign_ins": {"client_origin": "own", "outcome_account": None, "switches_on": False, "switch_seen_at": None},
 }
 
 

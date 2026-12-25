@@ -1,7 +1,7 @@
 "use client";
 
 import { useQueryClient } from "@tanstack/react-query";
-import { notFound, useRouter } from "next/navigation";
+import { notFound, useRouter, useSearchParams } from "next/navigation";
 import {
   lazy,
   Suspense,
@@ -70,6 +70,8 @@ import {
   useStorage,
   useBranding,
 } from "@/core/features";
+import { selectFirstPage } from "@/core/features/api";
+import { useFeatures } from "@/core/features/hooks";
 import { fileAreaNotice } from "@/core/file-areas/storage-state";
 import { useI18n } from "@/core/i18n/hooks";
 import {
@@ -81,6 +83,7 @@ import {
 import { readerTextOfMessage } from "@/core/messages/model-failure";
 import { isHiddenFromUIMessage } from "@/core/messages/utils";
 import { useTokenCounts } from "@/core/models/token-counts";
+import { useChatChoice } from "@/core/models/use-chat-choice";
 import { useNotification } from "@/core/notification/hooks";
 import { useThreadSettings } from "@/core/settings";
 import { subagentBatchesKey } from "@/core/subagent-batches";
@@ -178,11 +181,21 @@ export default function ChatPage() {
   // the moment the user submits so the UI animates immediately, even though
   // `isNewThread` stays true until the backend actually creates the thread.
   const [isWelcomeMode, setIsWelcomeMode] = useState(isNewThread);
-  const { isFirstVisit } = useFirstReply(
+  const firstPageOffered = useFeatures(selectFirstPage).data === true;
+  const isSkillMode = useSearchParams().get("mode") === "skill";
+  const { isFirstVisit, isNewPerson, isRead } = useFirstReply(
     isMock ? undefined : user?.id,
     isWelcomeMode,
   );
   const [settings, setSettings] = useThreadSettings(threadId);
+  const chatChoice = useChatChoice(threadId, {
+    isNew: isNewThread,
+    isOff: isMock,
+  });
+  const chatContext = useMemo(
+    () => ({ ...settings.context, ...chatChoice?.context }),
+    [settings.context, chatChoice?.context],
+  );
   const { enabled: browserControlEnabled } = useBrowserControlEnabled();
   const storage = useStorage();
   const branding = useBranding();
@@ -273,7 +286,7 @@ export default function ChatPage() {
     threadId: isNewThread ? undefined : threadId,
     displayThreadId: threadId,
     agentInstanceId: binding?.id,
-    context: settings.context,
+    context: chatContext,
     isMock,
     runInputs: runInputsEnabled && user?.id ? { account: user.id } : null,
     // onSend only animates the UI; do NOT flip `isNewThread` here — the
@@ -284,8 +297,9 @@ export default function ChatPage() {
       stopCallbacks.current?.clear();
       setIsWelcomeMode(false);
     },
-    onAdmitted: (createdThreadId, runId) => {
+    onAdmitted: (createdThreadId, runId, choice) => {
       newestRunCallbacks.current?.admitted(createdThreadId, runId);
+      chatChoice?.admitted(createdThreadId, choice);
     },
     onStart: (createdThreadId) => {
       if (isNewThread) locallyCreated.current = createdThreadId;
@@ -625,7 +639,8 @@ export default function ChatPage() {
       <ThreadContext.Provider value={{ thread, isMock }}>
         <SidecarProvider
           parentThreadId={threadId}
-          context={settings.context}
+          context={chatContext}
+          chatChoice={chatChoice}
           isMock={isMock}
           enabled={legacyCapabilities}
         >
@@ -1045,7 +1060,12 @@ export default function ChatPage() {
                                     ? "error"
                                     : "ready"
                               }
-                              context={settings.context}
+                              context={chatContext}
+                              newPerson={
+                                !isWelcomeMode || isRead
+                                  ? isWelcomeMode && isNewPerson
+                                  : null
+                              }
                               firstVisit={isWelcomeMode && isFirstVisit}
                               newChatHeading={
                                 isWelcomeMode ? t.newChat.heading : undefined
@@ -1056,8 +1076,15 @@ export default function ChatPage() {
                                   <ScheduledTaskNoticeSlot />
                                 ) : undefined
                               }
+                              offerStarterRows={
+                                isWelcomeMode &&
+                                !binding &&
+                                !isMock &&
+                                !isSkillMode
+                              }
                               extraFooter={
                                 isWelcomeMode &&
+                                !firstPageOffered &&
                                 !hasGoal &&
                                 !hasTodos && <TelegramWelcomeCard />
                               }
@@ -1071,6 +1098,7 @@ export default function ChatPage() {
                                 (stop.busy && !thread.isLoading) ||
                                 conversationLoad === "loading"
                               }
+                              chatChoice={chatChoice}
                               onContextChange={(context) =>
                                 setSettings("context", context)
                               }

@@ -1,6 +1,6 @@
 import asyncio
 import logging
-from typing import Literal
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import RedirectResponse
@@ -15,7 +15,10 @@ from app.gateway.authz import (
 )
 from app.gateway.deps import get_config, get_optional_user_from_request, is_admin_user
 from app.gateway.internal_auth import get_trusted_internal_owner_user_id
+from app.gateway.routers.features import _DescribedOnceOpen
+from deerflow.config import where_text_goes
 from deerflow.config.app_config import AppConfig
+from deerflow.config.model_choices import Heading, rank
 from deerflow.config.model_config import ModelConfig
 from deerflow.models.reasoning import reasoning_capabilities_payload, resolve_reasoning_contract
 from deerflow.models.selection import ModelScope, resolve_model_control
@@ -72,11 +75,28 @@ class ModelResponse(BaseModel):
     reasoning: ReasoningCapabilitiesResponse = Field(..., description="Normalized reasoning capability contract")
     default: bool = Field(default=False, description="Effective default for this user, taking model permissions into account")
     answering: bool = Field(default=False, description="Whether a key of this row can be asked now")
+    good_for: Annotated[Heading | None, _DescribedOnceOpen(lambda: where_text_goes.WHERE_TEXT_GOES_READY)] = Field(default=None, description="The heading people find the model under; absent for a model without one")
+
+
+def _heading(model: ModelConfig, config: AppConfig) -> str | None:
+    return next((info.good_for for info in config.row_infos() if info.name == model.name), None)
+
+
+def _for_people(models: list[ModelConfig], config: AppConfig, default: str | None) -> list[ModelConfig]:
+    """``row_infos`` order, except that the default leads its group, or the whole list if there are no groups."""
+    infos = config.row_infos()
+    headings = {info.name: info.good_for for info in infos}
+    if not any(headings.values()):
+        return sorted(models, key=lambda row: row.name != default)
+    places = {info.name: place for place, info in enumerate(infos)}
+    return sorted(models, key=lambda row: (rank(headings.get(row.name)), row.name != default, places.get(row.name, len(places))))
 
 
 def _model_response(model: ModelConfig, config: AppConfig, *, admin: bool, default: str | None) -> ModelResponse:
     # ``provider`` is set for an administrator alone; the routes leave out fields never set.
     shown = {"provider": model._managed_provider} if admin else {}
+    if heading := _heading(model, config):
+        shown["good_for"] = heading
     return ModelResponse(
         name=model.name,
         model=(config.row_model_id(model.name) or model.model) if admin else model.name,
@@ -240,7 +260,7 @@ async def list_models(
                     visible_models = [] if fail_closed else rows
 
     admin, default = await _reader(request, config)
-    visible_models = sorted(visible_models, key=lambda row: row.name != default)
+    visible_models = _for_people(visible_models, config, default)
     models = [_model_response(model, config, admin=admin, default=default) for model in visible_models]
     return ModelsListResponse(
         models=models,

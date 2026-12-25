@@ -33,6 +33,9 @@ const channels = rs.hoisted(() => ({
   providers: [] as { provider: string; enabled: boolean }[],
 }));
 
+rs.mock("@/core/first-page/company", () => ({
+  useCompanyPage: () => ({ offered: false, data: undefined }),
+}));
 rs.mock("@/core/features", () => ({
   useBranding: () => ({ providerName: presentation.providerName }),
   useWorkspacePresentation: () => presentation,

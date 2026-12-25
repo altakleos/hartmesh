@@ -231,7 +231,7 @@ def test_what_leads_to_other_files_goes_after_them():
 
 # Found by the person although the row also names a conversation: only this person
 # uses the row, so it goes even from a conversation that stays.
-THEIR_OWN_IN_ANY_CONVERSATION = {"feedback", "thread_read_markers", "tool_approvals", "service_questions", "scheduled_tasks", "scheduled_task_events", "channel_conversations"}
+THEIR_OWN_IN_ANY_CONVERSATION = {"feedback", "thread_model_choices", "thread_read_markers", "tool_approvals", "service_questions", "scheduled_tasks", "scheduled_task_events", "channel_conversations"}
 
 
 def test_what_belongs_to_a_conversation_is_not_found_by_the_person(database):
@@ -299,6 +299,8 @@ ROWS = (
     ("agent_conversation_participants", {"thread_id": "t-both", "user_id": "ann"}, False),
     ("agent_conversation_participants", {"thread_id": "t-both", "user_id": "ben", "added_by": "ann"}, False),
     ("agent_conversations", {"thread_id": "t-ann", "requester_id": "ann"}, False),
+    ("thread_model_choices", {"user_id": "ann", "thread_id": "t-both"}, True),
+    ("thread_model_choices", {"user_id": "ben", "thread_id": "t-both"}, False),
     ("thread_read_markers", {"user_id": "ann", "thread_id": "t-both"}, True),
     ("thread_read_markers", {"user_id": "ben", "thread_id": "t-both"}, False),
     ("feedback", {"feedback_id": "1", "user_id": "ben", "thread_id": "t-both"}, False),

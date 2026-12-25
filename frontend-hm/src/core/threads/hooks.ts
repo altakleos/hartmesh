@@ -75,6 +75,7 @@ import {
   UPLOAD_PLACEHOLDER_ID_PREFIX,
 } from "../messages/utils";
 import type { FileInMessage } from "../messages/utils";
+import type { ChoiceContext } from "../models/chat-choice";
 import { MODELS_QUERY_KEY } from "../models/hooks";
 import { isNoModelRefusal } from "../models/refusal";
 import type { LocalSettings } from "../settings";
@@ -95,7 +96,7 @@ import {
 } from "./api";
 import { useFirstReply } from "./first-reply";
 import { recentChatReadStatus } from "./recent-read-status";
-import { runFlagsForThread } from "./run-context";
+import { runFlagsForContext } from "./run-context";
 import {
   fetchRunInputState,
   isOpeningHuman,
@@ -146,7 +147,12 @@ export type ThreadStreamOptions = {
   firstReplyAccount?: string;
   onStart?: (threadId: string, runId: string) => void;
   /** Every admitted run; onStart retains its once-per-conversation behavior. */
-  onAdmitted?: (threadId: string, runId: string) => void;
+  onAdmitted?: (
+    threadId: string,
+    runId: string,
+    /** What the message told of the person's choice of a model; absent for a run not sent from here. */
+    choice?: ChoiceContext["model_choice"],
+  ) => void;
   onFinish?: (state: AgentThreadState) => void;
   /**
    * Queue/Steer for an active run, owned by this signed-in account. The page
@@ -2199,6 +2205,7 @@ export function useThreadStream({
       })
     | null
   >(null);
+  const sentChoice = useRef<ChoiceContext["model_choice"]>(undefined);
   const admittedSubmissions = useRef(
     new Map<string, NonNullable<typeof pendingSend.current>>(),
   );
@@ -2306,7 +2313,9 @@ export function useThreadStream({
     const admissionKey = JSON.stringify([_threadId, _runId]);
     if (!announcedRuns.current.has(admissionKey)) {
       announcedRuns.current.add(admissionKey);
-      listeners.current.onAdmitted?.(_threadId, _runId);
+      const choice = sentChoice.current;
+      sentChoice.current = undefined;
+      listeners.current.onAdmitted?.(_threadId, _runId, choice);
     }
     if (!startedRef.current) {
       listeners.current.onStart?.(_threadId, _runId);
@@ -2768,6 +2777,8 @@ export function useThreadStream({
         meta.thread_id !== currentViewThreadIdRef.current
       )
         return;
+      // Nothing was admitted: the next run may be another page's.
+      if (!meta) sentChoice.current = undefined;
       if (threadIdRef.current) clearTurnProgress(threadIdRef.current);
       setOptimisticMessages([]);
       setOptimisticThreadId(null);
@@ -3057,7 +3068,8 @@ export function useThreadStream({
                   ? {
                       ...context,
                       ...modelContext,
-                      ...runFlagsForThread(
+                      ...runFlagsForContext(
+                        context,
                         modelContext?.mode ?? context.mode,
                         getThreadEffortOverride(targetThread),
                       ),
@@ -3641,6 +3653,8 @@ export function useThreadStream({
           }),
         };
         const metadata = {};
+        sentChoice.current =
+          context.model_choice as ChoiceContext["model_choice"];
         observeSubmission(input, metadata, {
           origin: pending,
           created(meta) {
@@ -3696,7 +3710,8 @@ export function useThreadStream({
               ? { conversation_references: options.conversationReferences }
               : {}),
             ...options?.modelContext,
-            ...runFlagsForThread(
+            ...runFlagsForContext(
+              context,
               options?.modelContext?.mode ?? context.mode,
               getThreadEffortOverride(threadId),
               extraContext,
@@ -3728,6 +3743,7 @@ export function useThreadStream({
           recordAgentRefusal(error, "send", undefined, pending) ||
           recordStorageRefusal(error, pending.phase, undefined, pending);
         if (pending.retired || pendingSend.current !== pending) throw error;
+        sentChoice.current = undefined;
         // Admission may reject before the SDK's later onError callback. Report
         // from this still-owned attempt before finally retires its pointer.
         if (
@@ -3861,6 +3877,8 @@ export function useThreadStream({
         // Saved context can contain references from an earlier send.
         // Replay only the input granted by the preparation response.
         const replayContext = { ...context };
+        sentChoice.current =
+          context.model_choice as ChoiceContext["model_choice"];
         delete replayContext.conversation_references;
         await thread.submit(prepared.input, {
           threadId,
@@ -3873,7 +3891,8 @@ export function useThreadStream({
           },
           context: {
             ...replayContext,
-            ...runFlagsForThread(
+            ...runFlagsForContext(
+              context,
               context.mode,
               getThreadEffortOverride(threadId),
             ),
@@ -3894,6 +3913,7 @@ export function useThreadStream({
         });
         return true;
       } catch (error) {
+        sentChoice.current = undefined;
         setOptimisticMessages([]);
         setOptimisticThreadId(null);
         setLiveMessagesThreadId(null);
@@ -4181,6 +4201,7 @@ export function useThreadStream({
           text: string;
           files: FileInMessage[];
           knowledge_scope: Record<string, unknown> | null;
+          starter?: string | null;
         };
         if (
           typeof source.text !== "string" ||
@@ -4204,6 +4225,7 @@ export function useThreadStream({
             ...(source.files.length ? { files: source.files } : {}),
             // Null explicitly preserves an unscoped turn if an agent acquired a default.
             knowledge_scope: source.knowledge_scope,
+            ...(source.starter ? { starter: source.starter } : {}),
             resend_of: notice,
           },
         });

@@ -253,6 +253,12 @@ export const connectionsEn = {
     warnAccount:
       "Sign in with an account that belongs to the company, not your personal one. The connection stays when you leave the company.",
     continue: "Continue to {service}",
+    alsoOn:
+      "This also switches {service} on here, so that people can connect their own account.",
+    alsoOnCompanyOnly: "This also switches {service} on here.",
+    switchMoved:
+      "Whether {service} is switched on here has changed meanwhile. Read this again, then continue.",
+    noneOffered: "No service here offers a company connection.",
     disconnectBody:
       "{product} deletes the company's {service} connection. Nobody's chats can use it any more.",
     disconnectAgents: "{count} shared synths lose it now.",

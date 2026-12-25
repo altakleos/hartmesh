@@ -43,6 +43,7 @@ from deerflow.persistence.channel_thread_bindings.model import ChannelThreadBind
 from deerflow.persistence.company_models import CompanyModelCheck, CompanyModelEvent, CompanyModelKey
 from deerflow.persistence.extension_leases.model import ExtensionExecutionLeaseRow
 from deerflow.persistence.feedback.model import FeedbackRow
+from deerflow.persistence.first_page.model import FirstPageRow
 from deerflow.persistence.login_throttle.model import LoginThrottleRow
 from deerflow.persistence.managed_subagents.model import ManagedSubagentRow
 from deerflow.persistence.mcp_oauth_tokens.model import McpOAuthTokenRow
@@ -84,6 +85,7 @@ from deerflow.persistence.telegram_bots import (
     TelegramWorkTopicRow,
 )
 from deerflow.persistence.thread_meta.model import ThreadMetaRow
+from deerflow.persistence.thread_model_choices import ThreadModelChoiceRow
 from deerflow.persistence.thread_reads.model import ThreadReadMarkerRow, ThreadReadVersionRow
 from deerflow.persistence.thread_shares.model import ShareArtifactRow, ThreadShareRow
 from deerflow.persistence.tool_approvals.model import ToolApprovalRow
@@ -192,9 +194,11 @@ __all__ = [
     "SubagentBatchRow",
     "SubagentBatchItemRow",
     "ThreadMetaRow",
+    "ThreadModelChoiceRow",
     "ThreadReadMarkerRow",
     "ThreadReadVersionRow",
     "UserPreferenceRow",
+    "FirstPageRow",
     "AccountActRow",
     "AccountReturnedWorkRow",
     "AccountWorkRow",

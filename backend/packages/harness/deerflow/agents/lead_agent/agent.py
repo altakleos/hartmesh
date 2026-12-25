@@ -614,6 +614,12 @@ def build_middlewares(
         )
     )
 
+    # The rows of a new chat are the main assistant's alone.
+    if agent_name is None and not _get_runtime_config(config).get("is_bootstrap"):
+        from deerflow.agents.middlewares.starter_question_middleware import StarterQuestionMiddleware
+
+        middlewares.append(StarterQuestionMiddleware(resolved_app_config))
+
     # Deterministically load a full SKILL.md when the user starts the turn with
     # /skill-name. This keeps the base system prompt metadata-only while giving
     # explicit user activation priority over model-side relevance guessing.
@@ -1124,6 +1130,7 @@ def _qualify_inventory_profile(graph, *, state_schema, middlewares, tools, mode,
     from deerflow.agents.middlewares.service_question_middleware import ServiceQuestionMiddleware
     from deerflow.agents.middlewares.skill_activation_middleware import SkillActivationMiddleware
     from deerflow.agents.middlewares.skill_load_order_middleware import SkillLoadOrderMiddleware
+    from deerflow.agents.middlewares.starter_question_middleware import StarterQuestionMiddleware
     from deerflow.agents.middlewares.system_message_coalescing_middleware import SystemMessageCoalescingMiddleware
     from deerflow.agents.middlewares.thread_data_middleware import ThreadDataMiddleware
     from deerflow.agents.middlewares.token_budget_middleware import TokenBudgetMiddleware
@@ -1177,6 +1184,8 @@ def _qualify_inventory_profile(graph, *, state_schema, middlewares, tools, mode,
         ServiceQuestionMiddleware,
         SkillActivationMiddleware,
         SkillLoadOrderMiddleware,
+        # Adds a note to the model request only: it writes no state and no message, so it has no output of its own.
+        StarterQuestionMiddleware,
         SubagentLimitMiddleware,
         SystemMessageCoalescingMiddleware,
         TerminalResponseMiddleware,
@@ -1327,6 +1336,7 @@ def _assemble_lead_agent(config: RunnableConfig, *, app_config: AppConfig, skill
 
 def _assemble_lead_agent_body(config: RunnableConfig, *, app_config: AppConfig, skill_storage: SkillStorage | None = None) -> LeadAgentAssembly:
     # Lazy import to avoid circular dependency
+    from deerflow.constants import WHO_CAN_SEE_CONTEXT_KEY
     from deerflow.tools import get_available_tools
     from deerflow.tools.builtins import setup_agent, update_agent
     from deerflow.tools.builtins.tool_search import assemble_deferred_tools, build_mcp_routing_middleware, get_mcp_routing_hints_prompt_section
@@ -1780,6 +1790,14 @@ def _assemble_lead_agent_body(config: RunnableConfig, *, app_config: AppConfig, 
         suggestion, suggestion_prompt = connection_suggestion(resolved_user_id, product=product_name(resolved_app_config), channel=channel_name)
         if suggestion is not None:
             extra_tools.append(suggestion)
+    who_can_see = None
+    if callable(read_who_can_see := cfg.get(WHO_CAN_SEE_CONTEXT_KEY)) and not cfg.get("is_subagent"):
+        from deerflow.config.ui_config import product_name
+        from deerflow.tools.builtins.who_can_see_tool import who_can_see_tool
+
+        named = resolved_app_config.get_model_config(model_name)
+        who_can_see = who_can_see_tool(read_who_can_see, model=(named and named.display_name) or model_name, channel=channel_name)
+        extra_tools.append(who_can_see)
     # Resolve the model once so tool guidance uses the same effective settings.
     chat_model = create_chat_model(
         name=model_name,
@@ -1946,6 +1964,10 @@ def _assemble_lead_agent_body(config: RunnableConfig, *, app_config: AppConfig, 
         system_prompt += _reconnect_prompt(resolved_user_id)
         if suggestion is not None and any(tool is suggestion for tool in authorized_tools):
             system_prompt += suggestion_prompt
+    if who_can_see is not None and any(tool is who_can_see for tool in authorized_tools):
+        from deerflow.tools.builtins.who_can_see_tool import WHO_CAN_SEE_PROMPT
+
+        system_prompt += WHO_CAN_SEE_PROMPT
     if instance_execution:
         graph_middlewares[0].allowed_tool_names = instance_tool_names(final_tools, graph_middlewares, external_positions)
         if instance_execution.execution_allowed:

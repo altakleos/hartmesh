@@ -21,6 +21,8 @@ export interface SourceContext {
   keys: CompanyKey[];
   /** Provider display data from the Gateway. */
   providers: Record<string, ModelProvider>;
+  /** The reader's, where the server tells who gets a model's text. */
+  language?: string;
 }
 
 interface Form {
@@ -166,12 +168,18 @@ export function topSentence(
     silent: boolean;
     noneOn: boolean;
     searchSays: boolean;
+    /** At least one recipient has an incomplete list of countries. */
+    placesOpen?: boolean;
   },
   copy: Copy,
 ): string {
   if (facts.hasKey) return copy.top.general;
   const quiet =
-    !facts.notices && !facts.silent && !facts.noneOn && !facts.searchSays;
+    !facts.notices &&
+    !facts.silent &&
+    !facts.noneOn &&
+    !facts.searchSays &&
+    !facts.placesOpen;
   const named = facts.provider !== null;
   const entry = quiet
     ? named

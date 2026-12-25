@@ -1,6 +1,7 @@
 import { DEFAULT_PRODUCT_NAME } from "@/core/product";
 
 import { chatModelsZh } from "./chat-models-zh";
+import { chatOptionsZh } from "./chat-options-zh";
 import { connectionsZh } from "./connections-zh";
 import type { synthSettingsEnUS, workspaceFilesEnUS } from "./en-US";
 import { interruptedReplyZh } from "./interrupted-reply";
@@ -28,6 +29,7 @@ export function createZhCN(product: string): Translations {
   return {
     aiModels: modelSummaryZh,
     chatModels: chatModelsZh,
+    chatOptions: chatOptionsZh,
     connections: connectionsZh,
     people: {
       you: "你",
@@ -2436,6 +2438,15 @@ export function createZhCN(product: string): Translations {
       voiceDetail: "你的话会转成文字显示在输入框中，供你检查",
       type: "输入问题",
       typeDetail: "用自己的话提问",
+      startAnother: "换一种方式开始",
+      answerPlaceholder: "输入你的回答",
+      useApp: (product: string, app: string) => `在 ${app} 中使用 ${product}`,
+      useAppDetail: "在手机上提问、发送文件并接收回答",
+      useChatApp: (product: string) => `在聊天应用中使用 ${product}`,
+      appsEither: (apps: string[]) =>
+        `${apps.slice(0, -1).join("、")} 或 ${apps.at(-1)}`,
+      appsAndMore: (first: string, second: string, total: number) =>
+        `${first}、${second} 等 ${total} 个应用`,
     },
     composer: {
       message: "消息",

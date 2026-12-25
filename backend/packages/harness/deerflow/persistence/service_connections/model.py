@@ -116,6 +116,9 @@ class ServiceSignInRow(Base):
     client_origin: Mapped[str] = mapped_column(String(16), server_default="own")
     # The refused account's name, for the person who signed in; emptied when it is read.
     outcome_account: Mapped[str | None] = mapped_column(String(200))
+    # Whether it is to enable the service, and the switch's time as the attempt began.
+    switches_on: Mapped[bool] = mapped_column(Boolean, server_default=false())
+    switch_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class SynthConnectionGrantRow(Base):

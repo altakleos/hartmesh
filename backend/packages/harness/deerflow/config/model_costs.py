@@ -1,0 +1,70 @@
+"""Price of a sample request on one model relative to another, using ``pricing``.
+
+For administrators alone. Prices are the providers' list prices, so the answer
+is a step and no number of money. Where one of the two is not known, or the
+currencies differ, there is no answer.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from dataclasses import dataclass
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
+from typing import Any, Literal
+
+# Tokens of the sample request. Prices are per million.
+_IN, _OUT = 20_000, 1_000
+
+Step = Literal["much_less", "quarter", "half", "same", "half_more", "times"]
+# Up to and with each number of times.
+_STEPS: tuple[tuple[Decimal, Step], ...] = ((Decimal("0.15"), "much_less"), (Decimal("0.35"), "quarter"), (Decimal("0.8"), "half"), (Decimal("1.25"), "same"))
+# From here on the number itself is told, and such a default asks first.
+COSTLY = Decimal("1.75")
+
+
+@dataclass(frozen=True)
+class Compared:
+    step: Step
+    # Only for the step ``times``: how many, to the nearest half, as "2" or "2.5".
+    times: str | None
+    # The day of the prices, the older of the two; None where one has none.
+    prices_of: str | None
+
+
+def _amount(value: Any) -> Decimal | None:
+    if isinstance(value, bool) or not isinstance(value, int | float | str):
+        return None
+    try:
+        # Through its text: 0.15 is meant, not the nearest binary fraction.
+        amount = Decimal(str(value))
+    except InvalidOperation:
+        return None
+    return amount if amount.is_finite() and amount >= 0 else None
+
+
+def _question(pricing: Any) -> tuple[str, Decimal] | None:
+    """Currency, and price of the sample request scaled by a million."""
+    if not isinstance(pricing, Mapping):
+        return None
+    currency = pricing.get("currency")
+    asked, answered = _amount(pricing.get("input_per_million")), _amount(pricing.get("output_per_million"))
+    if not isinstance(currency, str) or not currency.strip() or asked is None or answered is None:
+        return None
+    return currency.strip().upper(), asked * _IN + answered * _OUT
+
+
+def compared(pricing: Any, default: Any) -> Compared | None:
+    """The cost by *pricing* beside that by *default*, the prices of the default model."""
+    one, other = _question(pricing), _question(default)
+    if one is None or other is None or one[0] != other[0] or not other[1]:
+        return None
+    ratio = one[1] / other[1]
+    days = [pricing.get("listed"), default.get("listed")]
+    prices_of = min(days) if all(isinstance(day, str) for day in days) else None
+    for end, step in _STEPS:
+        if ratio <= end:
+            return Compared(step, None, prices_of)
+    if ratio < COSTLY:
+        return Compared("half_more", None, prices_of)
+    halves = (ratio * 2).quantize(Decimal(1), ROUND_HALF_UP)
+    return Compared("times", f"{halves / 2:f}", prices_of)

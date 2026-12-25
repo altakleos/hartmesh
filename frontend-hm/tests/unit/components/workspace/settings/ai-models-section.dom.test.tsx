@@ -37,6 +37,10 @@ rs.mock("@/core/features/hooks", () => ({
   useBranding: () => ({ providerName: gateway.provider }),
   useFeatures: () => ({ data: false }),
 }));
+rs.mock("@/core/api/fetcher", () => ({
+  // For what the server offers: nothing on where the text goes.
+  fetch: async () => Response.json({}),
+}));
 rs.mock("@/core/ai-models/api", () => {
   class AIModelsRefusal extends Error {
     constructor(
@@ -65,6 +69,8 @@ rs.mock("@/core/ai-models/api", () => {
         return gateway.search ?? { ...builtIn(), offers: [offer] };
       }
       if (route.endsWith("/catalog")) return { providers: [] };
+      // This server doesn't tell where the text goes, so nobody may ask.
+      if (route.includes("/where-text-goes")) throw new Error("Asked");
       gateway.posts.push(init);
       return {
         first: false,
@@ -103,7 +109,10 @@ rs.mock("@/core/ai-models/api", () => {
       asks_for_administrator: false,
       notices: [],
     }),
-    switchModel: (name: string, on: boolean) => answer("switch", { name, on }),
+    switchModel: async (name: string, on: boolean) => {
+      await answer("switch", { name, on });
+      return { gone: [] };
+    },
     chooseDefault: (name: string, from: string | null, pays: boolean) =>
       answer("default", { name, from, pays }),
   };

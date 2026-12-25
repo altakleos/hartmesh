@@ -29,6 +29,35 @@ export const modelRowSchema = z.object({
   people_last_30_days: z.number().int().nonnegative(),
   custom_agents: z.number().int().nonnegative(),
   subagents: z.number().int().nonnegative(),
+  /** The heading a model stands under, where the server has one. */
+  good_for: z.enum(["most_work", "harder_work"]).optional().catch(undefined),
+});
+
+const placeSchema = z.object({
+  code: z.string(),
+  name: z.string(),
+  /** The name inside a sentence. */
+  in_text: z.string(),
+});
+
+/** A company that gets text. What is null or empty is not known. */
+export const companySchema = z.object({
+  id: z.string(),
+  /** A kind this page doesn't know counts by its name alone. */
+  kind: z.string(),
+  name: z.string().nullable(),
+  based_in: placeSchema.nullable(),
+  owner_in: placeSchema.nullable(),
+  handles_in: z
+    .object({
+      places: z.array(placeSchema),
+      mostly: z.boolean(),
+      note: z.string().nullable(),
+    })
+    .nullable(),
+  trains: z.string().nullable(),
+  trains_note: z.string().nullable(),
+  read: z.string().nullable(),
 });
 
 export const keyStateSchema = z.enum([
@@ -141,6 +170,7 @@ export const companyKeysSchema = z.object({
   problem: z.string().nullable(),
 });
 
+export type Company = z.infer<typeof companySchema>;
 export type Asked = z.infer<typeof askedSchema>;
 export type ModelRow = z.infer<typeof modelRowSchema>;
 export type AIModels = z.infer<typeof aiModelsSchema>;

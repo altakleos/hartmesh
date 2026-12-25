@@ -14,6 +14,7 @@ from fastapi import FastAPI
 
 import deerflow.runtime as runtime_module
 from app.gateway import deps as gateway_deps
+from app.gateway import first_page
 from deerflow.config.run_ownership_config import RunOwnershipConfig
 from deerflow.persistence import engine as engine_module
 from deerflow.persistence import thread_meta as thread_meta_module
@@ -388,6 +389,7 @@ async def test_sql_runtime_shares_run_repository_with_scheduler(monkeypatch):
 
     async with gateway_deps.langgraph_runtime(app, config):
         assert app.state.scheduled_task_repo._run_repository is app.state.run_store
+        assert app.state.run_store._on_run_admitted is first_page.note_admitted
         assert app.state.scheduled_task_run_repo._run_repository is app.state.run_store
         assert app.state.scheduled_task_repo._recovery_terminal_publisher is app.state.recovery_terminal_publisher
         assert app.state.scheduled_task_run_repo._recovery_terminal_publisher is app.state.recovery_terminal_publisher

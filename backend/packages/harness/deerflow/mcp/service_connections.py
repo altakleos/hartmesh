@@ -552,7 +552,7 @@ async def discover_service_connection(name, *, expected_definition, fresh=False)
         return CompanyServerTools(reason=await _listing_failure(exc, expected_definition, listed_before=cached is not None))
 
 
-async def probe_service_key(service_id, values):
+async def probe_service_key(service_id, values, *, while_off=False):
     """List names before saving a typed company credential. A probe cannot publish callable tools."""
     store = get_connection_store()
     if store is None:
@@ -564,7 +564,7 @@ async def probe_service_key(service_id, values):
     def enabled():
         with store.transaction() as db:
             switch = db.get(ConnectionServiceRow, service_id)
-            return store.cipher is not None and switch is not None and switch.enabled
+            return store.cipher is not None and (while_off or switch is not None and switch.enabled)
 
     if not await asyncio.to_thread(enabled):
         raise ServiceConnectionUnavailable("switched-off")

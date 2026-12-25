@@ -219,6 +219,9 @@ def test_an_upgraded_database_has_the_shape_of_a_new_one_and_a_second_run_change
         for table in ("synth_connection_grants", "service_sign_ins", "service_connections", "provider_apps"):
             connection.execute(sa.text(f"DROP TABLE {table}"))
         Base.metadata.create_all(connection, tables=[Base.metadata.tables[table] for table in (*ADDED, "provider_apps")])
+        # What came to the models after this revision.
+        for column in ("switches_on", "switch_seen_at"):
+            connection.execute(sa.text(f"ALTER TABLE service_sign_ins DROP COLUMN {column}"))
 
     before.run(renew)
     assert _layout(before) == upgraded

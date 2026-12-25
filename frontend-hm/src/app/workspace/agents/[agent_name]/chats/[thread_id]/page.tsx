@@ -43,6 +43,7 @@ import {
 import { readerTextOfMessage } from "@/core/messages/model-failure";
 import { isHiddenFromUIMessage } from "@/core/messages/utils";
 import { useTokenCounts } from "@/core/models/token-counts";
+import { useChatChoice } from "@/core/models/use-chat-choice";
 import { useNotification } from "@/core/notification/hooks";
 import { useThreadSettings } from "@/core/settings";
 import { useThreadMetadata, useThreadStream } from "@/core/threads/hooks";
@@ -57,7 +58,11 @@ export default function AgentChatPage() {
     agent_name: string;
   }>();
 
-  const { agent, isLoading: isAgentLoading } = useAgent(agent_name);
+  const {
+    agent,
+    isLoading: isAgentLoading,
+    error: agentError,
+  } = useAgent(agent_name);
 
   const { user } = useAuth();
   const runInputsEnabled = useRunInputsEnabled(!!user);
@@ -72,6 +77,17 @@ export default function AgentChatPage() {
   // it can flip immediately on submit without triggering eager history loads.
   const [isWelcomeMode, setIsWelcomeMode] = useState(isNewThread);
   const [settings, setSettings] = useThreadSettings(threadId);
+  const chatChoice = useChatChoice(threadId, {
+    isNew: isNewThread,
+    agentModel: agent?.model,
+    isLoading: isAgentLoading,
+    isUnread: !agent && !!agentError,
+    isOff: isMock,
+  });
+  const chatContext = useMemo(
+    () => ({ ...settings.context, ...chatChoice?.context }),
+    [settings.context, chatChoice?.context],
+  );
   const { enabled: browserControlEnabled } = useBrowserControlEnabled();
   const tokenUsageInlineMode = useTokenCounts();
   const threadMetadata = useThreadMetadata(threadId, {
@@ -114,12 +130,14 @@ export default function AgentChatPage() {
     conversationView: true,
     threadId: isNewThread ? undefined : threadId,
     displayThreadId: threadId,
-    context: { ...settings.context, agent_name: agent_name },
+    context: { ...chatContext, agent_name: agent_name },
     isMock,
     runInputs: runInputsEnabled && user?.id ? { account: user.id } : null,
     onSend: () => {
       setIsWelcomeMode(false);
     },
+    onAdmitted: (createdThreadId, _runId, choice) =>
+      chatChoice?.admitted(createdThreadId, choice),
     onStart: (createdThreadId) => {
       // ! Important: Never use next.js router for navigation in this case, otherwise it will cause the thread to re-mount and lose all states. Use native history API instead.
       history.replaceState(
@@ -260,7 +278,8 @@ export default function AgentChatPage() {
     <ThreadContext.Provider value={{ thread, isMock }}>
       <SidecarProvider
         parentThreadId={threadId}
-        context={{ ...settings.context, agent_name }}
+        context={{ ...chatContext, agent_name }}
+        chatChoice={chatChoice}
         isMock={isMock}
       >
         <ChatBox threadId={threadId} browserEnabled={browserEnabled}>
@@ -403,7 +422,7 @@ export default function AgentChatPage() {
                               ? "streaming"
                               : "ready"
                         }
-                        context={settings.context}
+                        context={chatContext}
                         extraHeader={
                           isWelcomeMode &&
                           !hasGoal &&
@@ -419,6 +438,7 @@ export default function AgentChatPage() {
                           isUploading ||
                           conversationLoad === "loading"
                         }
+                        chatChoice={chatChoice}
                         onContextChange={(context) =>
                           setSettings("context", context)
                         }

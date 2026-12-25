@@ -2,6 +2,7 @@
 
 import {
   BotIcon,
+  Building2Icon,
   CalendarClock,
   FolderIcon,
   MessagesSquare,
@@ -20,9 +21,12 @@ import {
 import { AttentionNav } from "@/components/workspace/attention/nav";
 import { useSynthNotices } from "@/core/agent-instances/notices";
 import { useAgentInstances, useSpacesPageVisible } from "@/core/features";
+import { useCompanyPage } from "@/core/first-page/company";
 import { useI18n } from "@/core/i18n/hooks";
 import { useScheduledTaskNotices } from "@/core/scheduled-tasks/hooks";
 import { scheduledTaskNoticeMark } from "@/core/scheduled-tasks/presentation";
+
+import { useCompanySetupCopy } from "./company-setup/copy";
 
 function Entry({
   href,
@@ -90,6 +94,8 @@ export function WorkspaceNavChatList() {
     ((agents.execution === "ready" && agents.synths.allowed === 0) ||
       agents.reason === "agents-none");
   const marked = newForMe + ownerless;
+  const setup = useCompanyPage();
+  const { copy, product } = useCompanySetupCopy();
   return (
     <SidebarGroup className="px-1 pt-0">
       <SidebarMenu className="gap-0">
@@ -128,6 +134,13 @@ export function WorkspaceNavChatList() {
           icon={CalendarClock}
           mark={scheduledTaskNoticeMark(taskNotices ?? [], t)}
         />
+        {setup.data?.away === false && (
+          <Entry
+            href="/workspace/setup"
+            label={copy.entry(product)}
+            icon={Building2Icon}
+          />
+        )}
         {/* Last, so that its arrival with the answer moves nothing. */}
         {spacesVisible && (
           <Entry

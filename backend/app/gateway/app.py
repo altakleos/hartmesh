@@ -17,6 +17,7 @@ from fastapi import FastAPI, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 
+from app.gateway import first_page
 from app.gateway.auth_disabled import AUTH_SOURCE_INTERNAL, AUTH_SOURCE_PAT, warn_if_auth_disabled_enabled
 from app.gateway.auth_middleware import AuthMiddleware
 from app.gateway.browser_capability import ensure_browser_runtime_available
@@ -91,6 +92,7 @@ from app.gateway.routers import (
     user_preferences,
     voice_input,
 )
+from app.gateway.routers import first_page as first_page_routes
 from app.gateway.trace_middleware import TraceMiddleware
 from app.telegram_bots.router import router as telegram_bots_router
 from deerflow.config import app_config as deerflow_app_config
@@ -1579,7 +1581,7 @@ This gateway provides runtime endpoints for agent runs plus custom endpoints for
 
     # CSRF: Double Submit Cookie pattern for state-changing requests
     app.add_middleware(CSRFMiddleware)
-    from app.gateway.routers import ai_models, company_model_keys, model_states
+    from app.gateway.routers import ai_models, chat_model_choice, company_model_keys, model_states, where_text_goes
 
     app.add_middleware(company_model_keys.PrivateResponses)
     # Outside of everything that asks a database, so strangers get its answer too.
@@ -1588,6 +1590,8 @@ This gateway provides runtime endpoints for agent runs plus custom endpoints for
     app.include_router(company_model_keys.router)
     app.include_router(model_states.router)
     app.include_router(ai_models.router)
+    app.include_router(where_text_goes.router)
+    app.include_router(chat_model_choice.router)
 
     # CORS: the unified nginx endpoint is same-origin by default. Split-origin
     # browser clients must opt in with this explicit Gateway allowlist so CORS
@@ -1812,6 +1816,8 @@ This gateway provides runtime endpoints for agent runs plus custom endpoints for
     app.include_router(password_links.router)
     app.include_router(password_links.my_links)
     app.include_router(user_preferences.router)
+    if first_page.FIRST_PAGE_READY:
+        app.include_router(first_page_routes.router)
     app.include_router(telegram_bots_router)
     app.include_router(im_notification_preferences.router)
 

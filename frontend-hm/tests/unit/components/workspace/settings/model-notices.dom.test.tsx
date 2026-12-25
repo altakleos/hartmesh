@@ -140,6 +140,8 @@ beforeEach(() => {
         problem: state.problem,
       });
     if (path.endsWith("/web-search")) return reply(builtIn());
+    // This server doesn't tell where the text goes, so nobody may ask.
+    if (path.includes("/where-text-goes")) throw new Error("Asked");
     if (path.endsWith("/catalog"))
       return reply({
         providers: state.catalog

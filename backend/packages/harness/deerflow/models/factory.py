@@ -46,6 +46,10 @@ _MODEL_METADATA_FIELDS: frozenset[str] = frozenset(
         # display) — must never reach the provider client, which would
         # forward unknown kwargs into the completion request payload.
         "pricing",
+        # What a list says about a model. A versioned list keeps both off the
+        # row (``model_lists._marks``); a file of the earlier form does not.
+        "starts_off",
+        "good_for",
         # Assembly-time provider-availability policy; the middleware resolves
         # it, and a provider client would forward it into the request payload.
         "model_provider",
