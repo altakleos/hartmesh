@@ -263,6 +263,7 @@ def test_a_field_the_document_does_not_have_is_said_and_the_rows_are_read(tmp_pa
 
 
 def test_the_pack_report_names_the_rows_and_their_faults(tmp_path, capsys, monkeypatch):
+    monkeypatch.setattr("app.gateway.first_page.FIRST_PAGE_READY", False)
     pack_report.main([str(tmp_path)])
     assert "starters:" not in capsys.readouterr().out
 
