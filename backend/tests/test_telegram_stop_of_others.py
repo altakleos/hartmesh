@@ -251,6 +251,32 @@ async def test_what_was_interrupted_goes_on_by_itself(chat, monkeypatch):
     assert chat.stopped == [run_id] and await chat.replies() == ["stop.others"] and (await chat.mark(7041)).route_complete
 
 
+@pytest.mark.parametrize("closes", [False, True])
+async def test_a_stop_without_a_question_goes_on_after_an_interruption_also_if_its_task_closed(chat, monkeypatch, closes):
+    from app.telegram_bots import work_command_stop_others
+
+    work, attempt_id, run_id = await chat.colleague_gives(opened=True)
+    chat.e.clock.advance(60)
+    with monkeypatch.context() as patch:
+        patch.setattr(work_command_stop_others, "stop_one", AsyncMock(side_effect=RuntimeError("Synthetic interruption")))
+        await chat.says(7091, "/stop")
+    assert (await chat.mark(7091)).route_kind == "command_stop" and await chat.stands(attempt_id) == "running"
+    if closes:
+        async with chat.e.db.sessions.begin() as session:
+            (await session.get(AgentWorkRow, work["id"])).open_to_everyone = False
+    await chat.owner.recover_inputs(lambda: True, link_id=chat.e.link.id)
+    assert chat.stopped == [run_id] and await chat.stands(attempt_id) == "stopping"
+    assert await chat.replies() == ["stop.others"] and await chat.acts() == [] and (await chat.mark(7091)).route_complete
+
+
+async def test_a_stop_of_the_owners_own_task_still_names_it(chat):
+    attempt_id, run_id = await chat.begins(chat.e.work)
+    chat.e.clock.advance(60)
+    await chat.says(7095, "/stop")
+    assert chat.stopped == [run_id] and await chat.stands(attempt_id) == "stopping"
+    assert [act.work_id for act in await chat.acts()] == [chat.e.work["id"]] and await chat.replies() == []
+
+
 async def test_a_colleague_learns_of_no_closed_task(chat):
     _work, attempt_id, _run_id = await chat.colleague_gives()
     async with chat.e.db.sessions.begin() as session:

@@ -95,6 +95,18 @@ async def test_a_giver_whose_account_is_turned_off_passes_the_question_to_the_sy
     assert await closed.tick() == 1 and told(await intents(closed.e)) == {"ask.info"}
 
 
+async def test_a_new_owner_is_asked_what_waits_for_the_synths_owner(closed):
+    e = closed.e
+    async with e.db.sessions.begin() as writer:
+        await e.db.hold(writer, e.instance.id, e.actor.subject_id, "shared", next_owner="bo")
+    await closed.account(closed.peer, off=True)
+    assert await closed.tick() == 0 and await intents(e) == []
+    async with e.db.sessions.begin() as writer:
+        await e.db.hold(writer, e.instance.id, e.actor.subject_id, "owner")
+    assert await closed.tick() == 1 and told(await intents(e)) == {"ask.info"}
+    assert await closed.tick() == 0
+
+
 async def test_an_account_that_is_on_again_is_asked_what_waits_since(closed):
     await closed.account(closed.e.actor, off=True)
     await closed.opens()

@@ -76,7 +76,7 @@ def command_basis(mark):
         return basis
     if type(selection) is not dict or selection.get("kind") not in {"command", "callback"} or set(selection) - {"work"} != {"kind", "choice"} | ({"origin"} if selection["kind"] == "callback" else set()):
         raise ProductSourceRetired()
-    if selection["kind"] == "command" and (basis["answer"] is not None or "others" in basis or len(targets) != 1 or selection["choice"] != "attempt:" + targets[0]["attempt_id"]):
+    if selection["kind"] == "command" and (basis["answer"] is not None or len(targets) != 1 or selection["choice"] != "attempt:" + targets[0]["attempt_id"]):
         raise ProductSourceRetired()
     if list(mark.operation_ids) != [operation_id(basis["input"], target) for target in selected_targets(basis)]:
         raise ProductSourceRetired()

@@ -13,7 +13,7 @@ from app.telegram_bots.work_actions import thaw
 from app.telegram_bots.work_album_inputs import album_context
 from app.telegram_bots.work_file_albums import album_manifest
 from app.telegram_bots.work_input_lifetime import input_current
-from deerflow.agent_instances.contract import AgentConflict, AgentDenied
+from deerflow.agent_instances.contract import AgentConflict, AgentDenied, NotGiver
 from deerflow.persistence.telegram_bots.model import TelegramInboundMarkRow
 from deerflow.utils.file_io import await_drained
 
@@ -31,7 +31,7 @@ class WorkAlbumAnswers:
             except ValidationError:
                 await WorkAlbumRecovery(self.files).offer(channel, origin, too_long=True, recovery_guard=recovery_guard)
                 return True
-            except (CallbackRefused, ProductSourceRetired, AgentConflict, AgentDenied):
+            except (CallbackRefused, ProductSourceRetired, AgentConflict, AgentDenied, NotGiver):
                 await WorkAlbumRecovery(self.files).offer(channel, origin, recovery_guard=recovery_guard)
                 return True
 

@@ -9,6 +9,7 @@ from app.telegram_bots.assignment_drafts import origin_facts
 from app.telegram_bots.callbacks import CallbackRefused, _validate_rows
 from app.telegram_bots.inbox import InboxRow
 from app.telegram_bots.producer import ProductSourceRetired, _item, keyboard_cleanup_row
+from app.telegram_bots.task_relations import has_in_hand
 from app.telegram_bots.work_actions import same_body
 from app.telegram_bots.work_command_stop_choices import CommandStopChoicePlans, CommandStopChoiceReader, choice_intent
 from app.telegram_bots.work_command_stop_origins import CommandStopProof, command_basis, operation_id, selected_targets
@@ -19,6 +20,7 @@ from app.telegram_bots.work_view_origins import anchor_signature
 from app.telegram_bots.work_views import work_buttons
 from deerflow.agent_instances import timed_tasks
 from deerflow.agent_instances.contract import AgentDenied
+from deerflow.agent_instances.others_tasks import work_key
 from deerflow.persistence.telegram_bots.model import TelegramActRow, TelegramCallbackRow, TelegramInboundMarkRow, TelegramOutboxRow
 from deerflow.utils.file_io import await_drained
 
@@ -69,7 +71,7 @@ class WorkCommandStops:
                     snapshot = await self.chat.views.reader.collect(link, as_of=self.outbox.clock())
                 except AgentDenied:
                     return False
-                targets = []
+                targets, in_hand = [], True
                 for record in snapshot["work"]:
                     if (record.get("attempt") or {}).get("status") not in {"starting", "running"}:
                         continue
@@ -77,6 +79,7 @@ class WorkCommandStops:
                     buttons = work_buttons(detail.record, owner_id=link.owner_user_id, permissions=detail.permissions, held=detail.held, request=detail.request)
                     for line in buttons:
                         targets.extend({"work_id": detail.record["id"], "attempt_id": button["target_id"]} for button in line if button.get("kind") == "stop_attempt")
+                    in_hand = in_hand and has_in_hand(detail.held)
                 others = await capture_others(self.chat.views.reader.work, link)
                 unread = others is not None and others["unread"]
                 if not targets and not unread:
@@ -85,6 +88,10 @@ class WorkCommandStops:
                 basis = {"version": 1, "input": origin_facts(origin), "owner_user_id": link.owner_user_id, "instance_id": link.agent_ref, "answer": answer, "targets": targets, "selection": selection}
                 if others is not None and selection is None:
                     basis["others"] = others
+                elif others is not None and not in_hand:
+                    # It can close before it is stopped, and then a saved act of theirs would find no task to read.
+                    basis["others"] = others
+                    selection["work"] = [{"work_id": targets[0]["work_id"], "key": work_key(targets[0]["attempt_id"])}]
                 async with self.callbacks.writer(link, guard) as writer:
                     mark = (await self.outbox.inbox._rows(writer, [origin]))[0]
                     self.outbox.inbox._current(link, mark)
@@ -95,7 +102,7 @@ class WorkCommandStops:
                         kind="command_stop",
                         target_id=digest(["command-stop", basis["input"]])[:32],
                         basis={"stop_command": basis},
-                        operation_ids=[operation_id(basis["input"], targets[0])] if selection is not None else [],
+                        operation_ids=[operation_id(basis["input"], target) for target in selected_targets(basis)],
                         session=writer,
                     )
             self.answers.remember(origin, basis, original)
