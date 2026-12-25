@@ -101,6 +101,10 @@ export const synthStartEn = {
       `It has ${file} for this conversation. Attach it again in another one.`,
     keeps: "It keeps the file for every conversation.",
     kept: (file: string) => `It has ${file}, in every conversation.`,
+    time: "A time to start by itself",
+    /** Until a synth can be given a task at set times. */
+    notByItself: (words: string) =>
+      `You said "${words}". It can't start by itself yet: write to it when you want the work done.`,
     add: "Add a file",
     remove: "Remove",
     hide: "Hide this",

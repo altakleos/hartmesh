@@ -144,7 +144,9 @@ export function AgentWelcome({
 
   if (start)
     return (
-      <section className="mx-auto flex w-full max-w-2xl flex-col gap-3 overflow-y-auto px-4 pt-4 pb-6 md:px-6 md:pt-5">
+      // Padding above and below would keep this from getting lower than the two of
+      // them, and its end would lie under the message box.
+      <section className="mx-auto flex w-full max-w-2xl flex-col gap-3 overflow-y-auto px-4 md:px-6 [&>:first-child]:mt-4 md:[&>:first-child]:mt-5 [&>:last-child]:mb-6">
         <div className="bg-accent rounded-[var(--card-radius)] p-3">
           <div className="flex items-center gap-3">
             <AgentAvatar instance={binding} />

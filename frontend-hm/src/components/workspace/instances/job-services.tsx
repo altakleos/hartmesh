@@ -18,6 +18,8 @@ import {
 } from "@/core/agent-instances/connections";
 import {
   cardReturnKey,
+  readOnOtherList,
+  tellCard,
   useNeededServices,
   type CardReturn,
   type NeededService,
@@ -125,6 +127,24 @@ export function useServiceNeeds(synth: Synth, needs: readonly ServiceNeed[]) {
   useEffect(() => {
     if (line && !holds) setLine(null);
   }, [line, holds]);
+  // A page that is laid out anew builds the card again, which then tells it.
+  const person = user?.id;
+  const telling = useRef<CardReturn | null>(null);
+  telling.current = holds ? line.from : null;
+  useEffect(
+    () => () => {
+      if (person && telling.current)
+        tellCard(
+          client,
+          person,
+          synth.id,
+          telling.current,
+          () => undefined,
+          1000,
+        );
+    },
+    [client, person, synth.id],
+  );
 
   let state: ServicesState = "given";
   if (!ids.length || (data && !rows.length)) state = "none";
@@ -191,6 +211,12 @@ export function ServiceReturn({ services }: { services: ServiceNeeds }) {
     const later = setTimeout(() => setHeard(true), 100);
     return () => clearTimeout(later);
   }, []);
+  const place = useRef<HTMLDivElement>(null);
+  const told = heard && returned?.from;
+  useEffect(() => {
+    // It stands below the card's rows, often under the edge of a phone.
+    if (told) place.current?.scrollIntoView({ block: "nearest" });
+  }, [told]);
   let text = "";
   if (returned) {
     const { from, row } = returned;
@@ -207,7 +233,7 @@ export function ServiceReturn({ services }: { services: ServiceNeeds }) {
       : from.text;
   }
   return (
-    <div role="status">
+    <div ref={place} role="status">
       {returned && heard && (
         <StatusBlock
           kind={returned.from.connected ? "kept" : "incomplete"}
@@ -313,10 +339,12 @@ function ServiceRow({
   const connectable = state === "not-connected" || state === "switched-off";
   const reread = () =>
     void client.invalidateQueries({ queryKey: listKey, exact: true });
-  const read = () =>
-    readAgain(client, listKey, (list: NeededServiceList) =>
+  const read = () => {
+    readOnOtherList(client, synth.id, "my-connections");
+    return readAgain(client, listKey, (list: NeededServiceList) =>
       list.services.find(({ service_id }) => service_id === row.service_id),
     );
+  };
 
   async function change(enable: boolean) {
     if (live.current) return;
@@ -432,7 +460,7 @@ function ServiceRow({
           <Button
             type="button"
             variant="link"
-            className="h-auto px-0 whitespace-normal"
+            className="h-auto px-0 whitespace-normal underline"
             {...labelled(copy.synth.choice.change)}
             onClick={(event) => {
               if (!live.current) ask("choice", event.currentTarget);

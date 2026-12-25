@@ -2,7 +2,9 @@ import { mkdirSync } from "node:fs";
 
 import { expect, test, type Locator, type Page } from "@playwright/test";
 
+import { synthURL } from "../../src/core/agent-instances/addresses";
 import type { NeededService } from "../../src/core/agent-instances/needed-services";
+import type { SynthNeed } from "../../src/core/agent-instances/synths";
 import {
   agent,
   MOCK_THREAD_ID,
@@ -18,6 +20,7 @@ import { expectUncoveredFocus } from "./utils/uncovered-focus";
 
 const SYNTH = agent().id;
 const PATH = `/workspace/chats/${MOCK_THREAD_ID}`;
+const SETTINGS = synthURL(SYNTH, { tab: "settings" });
 const NEED = {
   service: "sample-shop",
   with: {
@@ -71,6 +74,15 @@ const shop = (changes: Partial<NeededService> = {}): NeededService => ({
 });
 const connected = { account_label: "toni@example.com" };
 
+const LIST: SynthNeed = {
+  file: { en: "A seed list", zh: "种子清单" },
+  for: "message",
+};
+const FORM: SynthNeed = {
+  file: { en: "The order form", zh: "订货单" },
+  for: "library",
+};
+
 async function arrange(
   page: Page,
   baseURL: string,
@@ -81,6 +93,8 @@ async function arrange(
     more = false,
     sharing = "private" as "private" | "shared",
     returned = null as object | null,
+    needs = undefined as SynthNeed[] | undefined,
+    given = {} as Record<string, string>,
   } = {},
 ) {
   await page
@@ -91,15 +105,10 @@ async function arrange(
       name: "Gardener",
       sharing,
       job: {
-        needs: more
-          ? [
-              { file: { en: "A seed list", zh: "种子清单" }, for: "message" },
-              NEED,
-            ]
-          : [NEED],
+        needs: needs ?? (more ? [LIST, NEED] : [NEED]),
         first: null,
         conversation: MOCK_THREAD_ID,
-        given: {},
+        given,
         hidden: false,
       },
     }),
@@ -110,6 +119,26 @@ async function arrange(
   await page.route("**/api/agent-instances/*/needed-services?**", (route) =>
     route.fulfill({ json: { services: [now.row] } }),
   );
+  // The list of a person's connections tells the same of the service.
+  await page.route("**/api/agent-instances/*/my-connections", (route) => {
+    const { service_id, name, picture, glyph, account_label } = now.row;
+    return route.fulfill({
+      json: {
+        connections: [
+          {
+            service_id,
+            name,
+            picture,
+            glyph,
+            account_label,
+            state: "connected",
+            granted: now.row.state === "in-use",
+            limited: false,
+          },
+        ],
+      },
+    });
+  });
   await page.route("**/api/agent-instances/*/my-connections/**", (route) => {
     const request = route.request();
     const choice = request.url().endsWith("/choice");
@@ -140,10 +169,10 @@ async function arrange(
   await page.route("https://sign-in.example.test/**", (route) =>
     route.fulfill({ contentType: "text/html", body: "<h1>Allow it?</h1>" }),
   );
-  let told = false;
+  const told = { once: false, again: () => (told.once = false) };
   await page.route(/\/api\/connections(?:\?.*)?$/, (route) => {
-    const once = route.request().url().includes("returned=1") && !told;
-    if (once) told = true;
+    const once = route.request().url().includes("returned=1") && !told.once;
+    if (once) told.once = true;
     return route.fulfill({
       json: {
         services: [],
@@ -158,7 +187,7 @@ async function arrange(
     });
   });
   const open = (more = "") => page.goto(PATH + more);
-  return { now, writes, open };
+  return { now, writes, open, told };
 }
 
 const card = (page: Page) =>
@@ -286,11 +315,98 @@ test("the account is switched on, allowed more and switched off by keyboard @pho
   expect(writes).toEqual(["PUT", 'PUT {"choice":"with"}', "DELETE"]);
 });
 
+test("with a long message in the box, all of the card can be seen and pressed @phone", async ({
+  page,
+  baseURL,
+  isMobile,
+}) => {
+  test.skip(!isMobile, "The two smallest screens.");
+  test.setTimeout(60_000);
+  const { open } = await arrange(page, baseURL!, shop());
+  await open();
+  const box = page.getByRole("textbox", { name: "Message", exact: true });
+  await box.fill("Look at the shelves once more. ".repeat(20));
+  const send = page.getByRole("button", { name: "Send", exact: true });
+  for (const [width, height] of [
+    [320, 568],
+    [360, 640],
+  ] as const) {
+    await page.setViewportSize({ width, height });
+    await page.evaluate(() =>
+      document.documentElement.style.setProperty(
+        "font-size",
+        "200%",
+        "important",
+      ),
+    );
+    const at = `${width} by ${height}`;
+    await expect(send, at).toBeInViewport({ ratio: 1 });
+    // Everything in it, not only what has the focus, comes clear of the box.
+    for (const part of await card(page).locator("button, p, h2, h3").all()) {
+      if (!(await part.isVisible())) continue;
+      await expect(async () => {
+        await part.evaluate((item) => item.scrollIntoView({ block: "end" }));
+        const clear = await part.evaluate((item) => {
+          const seen = item.getBoundingClientRect();
+          const under = document
+            .querySelector("[data-message-box]")!
+            .closest("form")!
+            .getBoundingClientRect();
+          return Math.round(under.top - seen.bottom);
+        });
+        expect(clear, `${at}: ${await part.textContent()}`).toBeGreaterThan(-1);
+      }).toPass({ timeout: 5000 });
+    }
+    const connect = card(page).getByRole("button", { name: /^Connect/ });
+    await expect(async () => {
+      await box.focus();
+      await connect.focus();
+      await connect.evaluate((item) =>
+        item.scrollIntoView({ block: "nearest" }),
+      );
+      await expectPressableTarget(connect, 24);
+    }).toPass({ timeout: 10_000 });
+    await expectPressableTarget(send, 44);
+  }
+});
+
+test("a phone that is turned keeps the text and the file of the message @phone", async ({
+  page,
+  baseURL,
+}) => {
+  const { open } = await arrange(page, baseURL!, shop());
+  await page.setViewportSize({ width: 390, height: 844 });
+  await open();
+  await expect(card(page)).toBeVisible();
+  const box = page.getByRole("textbox", { name: "Message", exact: true });
+  await expect(box).toBeEditable();
+  await box.fill("Look at these shelves");
+  await page
+    .locator("input[type='file'][multiple]")
+    .first()
+    .setInputFiles({
+      name: "shelf-one.txt",
+      mimeType: "text/plain",
+      buffer: Buffer.from("1"),
+    });
+  const file = page.locator("form").getByText("shelf-one.txt").first();
+  await expect(file).toBeVisible();
+  for (const [width, height] of [
+    [844, 390],
+    [390, 844],
+  ] as const) {
+    await page.setViewportSize({ width, height });
+    await page.waitForTimeout(500);
+    await expect(box, `${width}`).toHaveValue("Look at these shelves");
+    await expect(file, `${width}`).toBeVisible();
+  }
+});
+
 test("what came of the sign-in is told on the card, and not again @phone", async ({
   page,
   baseURL,
 }) => {
-  const { open } = await arrange(
+  const { open, told } = await arrange(
     page,
     baseURL!,
     shop({ state: "in-use", choice: "without", ...connected }),
@@ -314,6 +430,23 @@ test("what came of the sign-in is told on the card, and not again @phone", async
   await expect(line).toContainText(
     "Sample Shop is connected as toni@example.com. Gardener can use it from your next message on.",
   );
+  // The line stands below the row, and is in view without a hand on a phone.
+  await page.setViewportSize({ width: 360, height: 720 });
+  await page.goto(PATH);
+  told.again();
+  await open("?connection_return=1");
+  await expect(line).toContainText("Sample Shop is connected");
+  await expect(line).toBeInViewport({ ratio: 0.95 });
+  await expectPressableTarget(line, 24);
+  // Laid out anew on a wider screen, the card still tells of it.
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await expect(line).toContainText("Sample Shop is connected");
+  const change = card(page).getByRole("button", {
+    name: "Change what it may do",
+  });
+  await change.focus();
+  await page.setViewportSize({ width: 360, height: 720 });
+  await expect(change).toBeFocused();
   await picture(page, "returned");
   await expect(page).not.toHaveURL(/connection_return/);
   await page.reload();
@@ -376,13 +509,6 @@ for (const [language, copy] of Object.entries(words) as [string, Copy][]) {
             }),
           )
           .toBe(true);
-        // Large text on the smallest screen leaves the conversation less height
-        // than a finger's target: the message box and its hint take the rest.
-        const cramped = await page.evaluate(
-          () =>
-            innerWidth === 320 &&
-            document.documentElement.style.fontSize === "200%",
-        );
         for (const control of await card(page)
           .locator("button:not([data-slot=switch])")
           .all()) {
@@ -394,7 +520,7 @@ for (const [language, copy] of Object.entries(words) as [string, Copy][]) {
             );
             await expectPressableTarget(
               control,
-              small && isMobile && !inText && !cramped ? 44 : 24,
+              small && isMobile && !inText ? 44 : 24,
             );
           }).toPass({ timeout: 15_000 });
         }
@@ -444,3 +570,149 @@ for (const [language, copy] of Object.entries(words) as [string, Copy][]) {
     await picture(page, `question-${language}`, connect);
   });
 }
+
+for (const [language, copy] of Object.entries(words) as ["en" | "zh", Copy][]) {
+  const said = {
+    en: {
+      title: "A time to start by itself",
+      text: `You said "every evening". It can't start by itself yet: write to it when you want the work done.`,
+      hide: "Hide this",
+      has: "It has what this job needs",
+      needs: "Give it what this job needs",
+    },
+    zh: {
+      title: "自动开始的时间",
+      text: "你提到了“every evening”。它目前还不能自动开始：需要它工作时，请给它发消息。",
+      hide: "隐藏",
+      has: "这项工作需要的内容已齐全",
+      needs: "提供这项工作需要的内容",
+    },
+  }[language];
+
+  test(`a time that was named is on the card, with nothing to press, ${language} @phone`, async ({
+    page,
+    baseURL,
+  }) => {
+    test.setTimeout(60_000);
+    const { open } = await arrange(page, baseURL!, shop(), {
+      copy,
+      needs: [{ time: "every evening" }],
+    });
+    await open();
+    const row = card(page).getByRole("listitem");
+    await expect(row).toHaveCount(1);
+    await expect(row).toContainText(said.title);
+    await expect(row).toContainText(said.text);
+    await expect(card(page).getByRole("button")).toHaveText([said.hide]);
+    await atEverySize(page, async () => {
+      expect(await wide(page)).toBeLessThanOrEqual(0);
+      expect(await cutOff(card(page))).toEqual([]);
+    });
+    await picture(page, `time-${language}`);
+  });
+
+  test(`the settings begin with the card, which stays, ${language} @phone @workspace-smoke`, async ({
+    page,
+    baseURL,
+    isMobile,
+  }) => {
+    test.setTimeout(90_000);
+    const { now } = await arrange(
+      page,
+      baseURL!,
+      shop({ state: "in-use", choice: "without", ...connected }),
+      {
+        copy,
+        sharing: "shared",
+        needs: [LIST, FORM, NEED, { time: "every evening" }],
+      },
+    );
+    await page.goto(SETTINGS);
+    await expect(
+      page.getByRole("region", { name: said.needs, exact: true }),
+    ).toBeVisible();
+    // Neither what goes with a message nor a time, and no way to put it away.
+    await expect(card(page).getByRole("listitem")).toHaveCount(2);
+    await expect(
+      card(page).getByRole("button", { name: said.hide }),
+    ).toHaveCount(0);
+    await atEverySize(page, async (small) => {
+      expect(await wide(page)).toBeLessThanOrEqual(0);
+      expect(await cutOff(card(page))).toEqual([]);
+      for (const control of await card(page)
+        .locator("button:not([data-slot=switch])")
+        .all()) {
+        const inText = (await control.getAttribute("data-variant")) === "link";
+        await expectPressableTarget(
+          control,
+          small && isMobile && !inText ? 44 : 24,
+        );
+      }
+    });
+    await picture(page, `settings-${language}`);
+    now.row = shop({ state: "not-connected" });
+    await page.reload();
+    await expect(
+      card(page).getByRole("button", { name: copy.connect }),
+    ).toBeVisible();
+  });
+}
+
+test("the card in the settings and the connections below it show the same @phone", async ({
+  page,
+  baseURL,
+}) => {
+  await arrange(
+    page,
+    baseURL!,
+    shop({ state: "in-use", choice: "without", ...connected }),
+  );
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto(
+    synthURL(SYNTH, { tab: "settings", section: "my-connections" }),
+  );
+  const above = page.getByRole("region", {
+    name: "It has what this job needs",
+  });
+  const switches = page.getByRole("switch");
+  await expect(switches).toHaveCount(2);
+  await above.getByRole("switch").press("Space");
+  await expect(card(page)).toHaveAccessibleName("Give it what this job needs");
+  for (const one of await switches.all()) await expect(one).not.toBeChecked();
+  await expect(card(page).getByRole("switch")).toBeFocused();
+  await switches.last().press("Space");
+  await expect(above).toBeVisible();
+  for (const one of await switches.all()) await expect(one).toBeChecked();
+});
+
+test("back from a sign-in that began in the settings, the card there tells of it @phone", async ({
+  page,
+  baseURL,
+}) => {
+  const { now, writes } = await arrange(page, baseURL!, shop(), {
+    returned: {
+      service_id: "sample-shop",
+      scope: "personal",
+      outcome: "connected",
+      detail: null,
+      synth: { id: SYNTH, name: "Gardener" },
+      switched_on: true,
+    },
+  });
+  await page.goto(SETTINGS);
+  await card(page).getByRole("button", { name: words.en.connect }).click();
+  await page
+    .getByRole("dialog", { name: words.en.question })
+    .getByRole("button", { name: words.en.next, exact: true })
+    .click();
+  await expect(page.getByText("Allow it?")).toBeVisible();
+  expect(JSON.parse(writes[0]!)).toMatchObject({
+    return_to: SETTINGS,
+    synth: SYNTH,
+  });
+  now.row = shop({ state: "in-use", choice: "without", ...connected });
+  await page.goto(`${SETTINGS}&connection_return=1`);
+  await expect(card(page).getByRole("status")).toContainText(
+    "Sample Shop is connected as toni@example.com. Gardener can use it from your next message on.",
+  );
+});

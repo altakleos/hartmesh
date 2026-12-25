@@ -13,6 +13,7 @@ import {
   type PersonalGrant,
   type PersonalGrantList,
 } from "@/core/agent-instances/connections";
+import { readOnOtherList } from "@/core/agent-instances/needed-services";
 import type { SynthView } from "@/core/agent-instances/synths";
 import { useAuth } from "@/core/auth/AuthProvider";
 import { refusal, useConnectionCopy } from "@/core/connections/hooks";
@@ -98,6 +99,7 @@ function Controls({
       if (reason === "not-connected")
         await client.invalidateQueries({ queryKey: grants.key, exact: true });
     } finally {
+      readOnOtherList(client, instance.id, "needed-services");
       if (!owner.signal.aborted) {
         live.current = null;
         setPending(false);

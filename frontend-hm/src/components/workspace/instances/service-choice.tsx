@@ -14,6 +14,7 @@ import {
   type PersonalGrant,
   type PersonalGrantList,
 } from "@/core/agent-instances/connections";
+import { readOnOtherList } from "@/core/agent-instances/needed-services";
 import { useAuth } from "@/core/auth/AuthProvider";
 import {
   readAgain,
@@ -84,14 +85,15 @@ export function ChangePersonalChoice({
       service={row.name}
       holds={row.choice ?? null}
       counts={() => copy.synth.choice.counts}
-      read={() =>
-        readAgain(client, listKey, (list: PersonalGrantList) => {
+      read={() => {
+        readOnOtherList(client, instance.id, "needed-services");
+        return readAgain(client, listKey, (list: PersonalGrantList) => {
           const now = list.connections.find(
             ({ service_id }) => service_id === row.service_id,
           );
           return now?.granted ? now.choice : null;
-        })
-      }
+        });
+      }}
       save={(choice, signal) =>
         choosePersonalGrant(instance.id, row.service_id, choice, signal)
       }

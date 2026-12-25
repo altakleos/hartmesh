@@ -98,7 +98,8 @@ import {
 import { env } from "@/env";
 import { cn } from "@/lib/utils";
 
-import { JobCard, useCardUploads } from "../instances/job-card";
+import { JobCard } from "../instances/job-card";
+import { useCardUploads } from "../instances/job-files";
 
 import { AgentWelcome, PrefilledMessageNotice } from "./agent-welcome";
 import { branchRefusal } from "./branch-refusal";
@@ -728,7 +729,14 @@ export default function ChatPage() {
                   />
                 </Suspense>
               )}
-              <div className="flex min-h-0 max-w-full grow flex-col">
+              <div
+                className={cn(
+                  "flex min-h-0 max-w-full grow flex-col",
+                  // Where even the message box doesn't fit, its end is reached
+                  // by scrolling.
+                  !isWelcomeMode && "overflow-x-clip overflow-y-auto",
+                )}
+              >
                 {conversationLoad === "failed" ? (
                   <>
                     <ConversationLoadNotice />
