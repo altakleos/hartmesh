@@ -1,6 +1,6 @@
 "use client";
 
-import { useQueryClient } from "@tanstack/react-query";
+import { useQueryClient, type InfiniteData } from "@tanstack/react-query";
 import { ClockIcon, Square, UsersIcon } from "lucide-react";
 import { useLayoutEffect, useRef, useState } from "react";
 
@@ -17,6 +17,7 @@ import { sentenceSubject } from "@/core/i18n/sentence-subject";
 import { useSpaceActionSignal } from "@/core/spaces/lifetime";
 import {
   stopOthersTask,
+  type OthersPage,
   type OthersStop,
   type OthersTask,
 } from "@/core/synth-tasks/api";
@@ -126,7 +127,8 @@ export function OthersTaskDetail({
   const button = useRef<HTMLButtonElement>(null);
   const box = useRef<HTMLDivElement>(null);
 
-  const stoppable = listed && canStop && !!task.attempt;
+  const stoppable =
+    listed && canStop && !!task.attempt && task.state !== "stopping";
   const offered = useRef(stoppable);
   useLayoutEffect(() => {
     // Stop had the focus and went with it.
@@ -158,8 +160,18 @@ export function OthersTaskDetail({
       );
       request.current = undefined;
       await client.cancelQueries({ queryKey });
-      client.setQueryData<OthersTask[]>(queryKey, (tasks) =>
-        tasks?.map((one) => (one.id === task.id ? stopping : one)),
+      client.setQueryData<InfiniteData<OthersPage>>(
+        queryKey,
+        (data) =>
+          data && {
+            ...data,
+            pages: data.pages.map((page) => ({
+              ...page,
+              tasks: page.tasks.map((one) =>
+                one.id === task.id ? stopping : one,
+              ),
+            })),
+          },
       );
     } catch (error) {
       if (signal.aborted) return;

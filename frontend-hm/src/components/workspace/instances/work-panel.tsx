@@ -325,7 +325,8 @@ function WorkControls({
     inspect && taskForm && !attention && isOwner(instance),
   );
   const listPending = records.isPending || others.isLoading;
-  const listedOther = others.data?.find(({ id }) => id === selected);
+  const otherTasks = others.data?.pages.flatMap(({ tasks }) => tasks);
+  const listedOther = otherTasks?.find(({ id }) => id === selected);
   const detail = useQuery({
     queryKey: [...key, "record", selected],
     queryFn: ({ signal }) =>
@@ -344,7 +345,16 @@ function WorkControls({
   const knownOther = useKept(selected, listedOther);
   const other = detail.data === null ? (listedOther ?? knownOther) : undefined;
   const othersTitle = useOthersTitle(other);
-  const searching = !other && detail.data === null && others.isLoading;
+  const searching =
+    !other && detail.data === null && (others.isLoading || others.hasNextPage);
+  const { fetchNextPage: nextOthers } = others;
+  // An address can name one of a page that nobody asked for yet.
+  const searched = others.data?.pages.length;
+  const searchFurther =
+    searching && !!searched && !others.isFetching && !others.isError;
+  useEffect(() => {
+    if (searchFurther) void nextOthers();
+  }, [searchFurther, searched, nextOthers]);
   const whose = detail.data ?? known;
   const held = whose && holderOf(whose, reader.owner !== null);
   const heldBy = usePersonName(held ?? "", true);
@@ -698,7 +708,8 @@ function WorkControls({
     >
       {detail.isRefetchError && !detailUnavailable ? (
         <AssignmentRefresh retry={() => void detail.refetch()} />
-      ) : (records.isError || others.isError) &&
+      ) : (records.isError ||
+          (others.isError && !others.isFetchNextPageError)) &&
         !detailUnavailable &&
         (selected || records.data) ? (
         <AssignmentRefresh
@@ -755,7 +766,16 @@ function WorkControls({
             <AssignmentList
               reader={reader}
               tasks={taskForm ? (records.data?.tasks ?? []) : undefined}
-              others={others.data}
+              others={otherTasks}
+              olderOthers={
+                others.hasNextPage
+                  ? {
+                      show: () => void others.fetchNextPage(),
+                      loading: others.isFetchingNextPage,
+                      failed: others.isFetchNextPageError,
+                    }
+                  : undefined
+              }
               openTask={(task) => router.push(taskURL(task.id, instance.id))}
               records={records.rows}
               loading={listPending}

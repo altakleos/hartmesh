@@ -1,4 +1,9 @@
-import { useQuery, useQueryClient, type QueryKey } from "@tanstack/react-query";
+import {
+  useInfiniteQuery,
+  useQuery,
+  useQueryClient,
+  type QueryKey,
+} from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
 
 import type { WorkRecord } from "@/core/agent-instances/api";
@@ -10,16 +15,24 @@ import { useSynthTasks } from "@/core/features/hooks";
 
 import { listOthersTasks, listTasksOf, markOpened } from "./api";
 
-/** Other people's closed tasks of a synth. A server that has none to tell of counts as none. */
+/**
+ * Other people's closed tasks of a synth, and all pages of them that were asked
+ * for again each time. A server that has none to tell of counts as none.
+ */
 export function useOthersTasks(
   queryKey: QueryKey,
   instance: string,
   enabled: boolean,
 ) {
-  return useQuery({
+  return useInfiniteQuery({
     queryKey,
-    queryFn: async ({ signal }) =>
-      (await readAccessible(listOthersTasks(instance, signal))) ?? [],
+    queryFn: async ({ pageParam, signal }) =>
+      (await readAccessible(listOthersTasks(instance, pageParam, signal))) ?? {
+        tasks: [],
+        next_cursor: null,
+      },
+    initialPageParam: null as string | null,
+    getNextPageParam: ({ next_cursor }) => next_cursor,
     enabled,
     retry: false,
     staleTime: 0,

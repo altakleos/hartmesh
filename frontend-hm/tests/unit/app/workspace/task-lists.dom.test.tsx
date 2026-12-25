@@ -756,7 +756,7 @@ describe("other people's closed tasks", () => {
       await screen.findByText("The work could not be stopped. Try again."),
     ).toBeTruthy();
     await press("Stop");
-    server.others = [other({ state: "stopping", at: null })];
+    server.others = [other({ state: "stopping", at: null, attempt: "first" })];
     await press("Stop now");
     await waitFor(() => expect(box()).toMatch(/^Stopping Nova\./));
     expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
@@ -907,6 +907,100 @@ describe("other people's closed tasks", () => {
     await act(async () => void (await client.refetchQueries()));
     await waitFor(() => expect(box()).toMatch(/^Waiting for Bo Lind/));
     expect(document.activeElement).toBe(row);
+  });
+
+  const many = (count: number) =>
+    Array.from({ length: count }, (_, at) =>
+      other({ id: `${at}`.padStart(32, "c"), state: "not-started", at: null }),
+    );
+  const readOthers = () => asked().filter((url) => url.includes("/others-"));
+  const others = () =>
+    screen
+      .getByRole("heading", { name: /^Other people's tasks/ })
+      .closest("div")!;
+
+  test("come a page at a time, and all that is shown is read again", async () => {
+    server.othersLimit = 2;
+    server.others = many(5);
+    const { client } = await tab();
+    const older = await screen.findByRole("button", { name: "Show older" });
+    expect(groups()).toEqual({
+      "Other people's tasks 2+": ["Bo Lind's task", "Bo Lind's task"],
+    });
+    act(() => older.focus());
+    fireEvent.click(older);
+    await waitFor(() =>
+      expect(within(others()).getAllByRole("listitem")).toHaveLength(4),
+    );
+    expect(document.activeElement).toBe(older);
+    fireEvent.click(older);
+    await waitFor(() =>
+      expect(within(others()).getAllByRole("listitem")).toHaveLength(5),
+    );
+    // The button went. The first that it brought has the focus.
+    expect(within(others()).queryByRole("button", { name: "Show older" })).toBe(
+      null,
+    );
+    expect(Object.keys(groups())).toEqual(["Other people's tasks 5"]);
+    expect(document.activeElement?.getAttribute("data-assignment-row")).toBe(
+      server.others[4]!.id,
+    );
+    // One of an older page is over.
+    server.others = server.others.filter((_, at) => at !== 3);
+    await act(async () => void (await client.refetchQueries()));
+    await waitFor(() =>
+      expect(within(others()).getAllByRole("listitem")).toHaveLength(4),
+    );
+  });
+
+  test("are read by the first page alone until more is asked for", async () => {
+    server.othersLimit = 2;
+    server.others = many(5);
+    const { client } = await tab();
+    await screen.findByRole("button", { name: "Show older" });
+    await act(async () => void (await client.refetchQueries()));
+    expect(readOthers().length).toBeGreaterThan(1);
+    expect(readOthers().filter((url) => url.includes("cursor="))).toEqual([]);
+  });
+
+  test("are found although a page has none that go on", async () => {
+    server.othersLimit = 2;
+    server.others = [
+      ...[1, 2, 3, 4].map(() => other({ id: "stopped" })),
+      other(),
+    ];
+    await tab();
+    expect(await screen.findByText("Bo Lind's task")).toBeTruthy();
+    expect(Object.keys(groups())).toEqual(["Other people's tasks 1"]);
+  });
+
+  test("are found by their address on a later page", async () => {
+    server.othersLimit = 2;
+    server.others = [...many(4), other()];
+    await tab({}, undefined, id);
+    await waitFor(() => expect(box()).toMatch(/^Waiting for Bo Lind/));
+    expect(readOthers().length).toBeLessThan(6);
+  });
+
+  test("offer another try when an older page does not come", async () => {
+    server.othersLimit = 2;
+    server.others = many(3);
+    await tab();
+    const older = await screen.findByRole("button", { name: "Show older" });
+    const answer = nav.fetch.getMockImplementation()!;
+    nav.fetch.mockImplementation(async (url: string, init?: RequestInit) =>
+      url.includes("cursor=")
+        ? json({ detail: "x" }, 422)
+        : ((await answer(url, init)) as Response),
+    );
+    fireEvent.click(older);
+    await waitFor(() => expect(older.textContent).toBe("Try again"));
+    expect(within(others()).getAllByRole("listitem")).toHaveLength(2);
+    nav.fetch.mockImplementation(answer);
+    fireEvent.click(older);
+    await waitFor(() =>
+      expect(within(others()).getAllByRole("listitem")).toHaveLength(3),
+    );
   });
 
   test("of somebody unknown still make a sentence", async () => {
