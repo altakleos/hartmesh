@@ -9,13 +9,13 @@ from _storage_spaces_test_support import ALICE, BOB, operation
 from sqlalchemy import func, select
 from test_agent_instances import instances as instances
 from test_agent_instances import set_access
-from test_agent_work_records import NOT_THEIRS, command, delegate
+from test_agent_work_records import command, delegate
 from test_agent_work_records import work as work
 from test_work_execution import _running_stop_attempt, activation, run_record
 from test_work_execution import execution as execution
 
 from app.gateway.authz import AuthContext
-from deerflow.agent_instances.contract import AgentDenied, Refusal
+from deerflow.agent_instances.contract import AgentDenied, NotGiver, Refusal
 from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkEventRow, AgentWorkRow
 from deerflow.runtime.runs.manager import CancelOutcome
 
@@ -46,7 +46,7 @@ async def test_original_attempt_read_requires_current_stop_authority(execution, 
         assert (result["id"], result["thread_id"], result["run_id"], result["status"], result["requester_id"]) == (scope.attempt_id, admitted.thread_id, record.run_id, "stopping", "alice")
         assert result["settled_at"] is None
     else:
-        with pytest.raises(AgentDenied if held is None else NOT_THEIRS):
+        with pytest.raises(AgentDenied if held is None else NotGiver):
             await service.work.attempt_for_stop(**options)
     async with sf() as session:
         assert await session.scalar(select(func.count()).select_from(AgentWorkEventRow)) == before
@@ -258,7 +258,9 @@ async def test_factual_input_is_the_owners_and_does_not_dispatch_an_earlier_stop
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
             response = await client.post(path, json=payload)
         answers[person.subject_id] = (response.status_code, response.json().get("reason"))
-    assert answers["bob"] in ((403, "not-owner"), (403, "not-giver")) and answers["alice"] == (200, None)
+    # Sent again by somebody else, it is no replay; the plugin's route names no reason for a conflict.
+    refused = (409, None if surface == "plugin" else "operation-mismatch") if replay else (403, "not-giver")
+    assert answers == {"bob": refused, "alice": (200, None)}
     manager.get.assert_not_awaited()
     manager.cancel.assert_not_awaited()
     async with sf() as session:

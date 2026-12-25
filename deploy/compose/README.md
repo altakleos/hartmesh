@@ -3371,6 +3371,14 @@ secret to return to the earlier bundle.
    If the required exclusion, inventory or old-build check cannot be established,
    use the verified pre-upgrade snapshot and matching bundle to roll back.
 
+Returning to a release before tasks of synths needs the data-disk snapshot taken
+before that upgrade; there is no other way. An earlier Gateway refuses to start
+on the database head `0097_results_count_from_now`. Restore the snapshot with
+the stack stopped (§ "Backup and restore") and start the matching bundle.
+Everything done since the snapshot is lost. A scheduled task whose next time has
+passed by then runs once at that start, even if it already ran after the
+snapshot was taken (§ "Scheduled tasks").
+
 Returning to a release before synths requires restoring the data-disk snapshot taken before the upgrade to synths. Replacing the bundle cannot undo it: an earlier Gateway refuses to start on the database head `0059_synths`, and earlier bundles do not know the relabelled slots or the moved files. `ai check-rollback` says so in its note. Everything done since the upgrade is lost. To restore:
 
 1. Stop the stack with `hm down` and remove the holders (§ "Upgrading a guest that already runs sandboxes"). Run `si quiesce` from the new bundle, still at `/opt/hartmesh`, because the earlier bundle's inventory loader rejects the slot kind `synth`. Go on only when it exits 0 and reports no holders and no busy loop devices.

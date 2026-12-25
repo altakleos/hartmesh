@@ -9,10 +9,10 @@ from _storage_spaces_test_support import ALICE, BOB, operation
 from support.run_config import run_model
 from test_agent_instances import instances as instances
 from test_agent_instances import set_access
-from test_agent_work_records import NOT_THEIRS, command, delegate, in_hand_of
+from test_agent_work_records import command, delegate, in_hand_of
 from test_agent_work_records import work as work
 
-from deerflow.agent_instances.contract import AgentConflict, AgentDenied, AssignmentConversation
+from deerflow.agent_instances.contract import AgentConflict, AgentDenied, AssignmentConversation, NotGiver
 from deerflow.agent_instances.conversations import AgentConversations
 from deerflow.agent_instances.work_execution import WorkExecution
 from deerflow.agent_instances.work_execution_contract import ActivateWork, ReportWork
@@ -312,7 +312,7 @@ async def test_stop_is_admitted_to_the_requester_and_to_the_owner_only(execution
         assert result["assignment_revision"] == current["assignment_revision"] and result["status"] == current["status"]
         assert result["next_action"] == current["next_action"]
     else:
-        with pytest.raises(NOT_THEIRS if held is not None else AgentDenied):
+        with pytest.raises(NotGiver if held is not None else AgentDenied):
             await service.work.command(actor=actor, instance_id=admitted.instance.id, work_id=current["id"], request=body, can_stop=True)
         async with sf() as session:
             assert (await session.get(AgentWorkAttemptRow, scope.attempt_id)).status == "running"
@@ -510,7 +510,7 @@ async def test_stop_replay_rechecks_current_rights_and_cancellation_ceiling(exec
     await set_access(sf, admitted.instance.id, actor, "owner")
     await service.work.command(actor=actor, instance_id=admitted.instance.id, work_id=current["id"], request=body, can_stop=True)
     await set_access(sf, admitted.instance.id, actor, held)
-    with pytest.raises(NOT_THEIRS if held == "shared" else AgentDenied):
+    with pytest.raises(NotGiver if held == "shared" else AgentDenied):
         await service.work.command(actor=actor, instance_id=admitted.instance.id, work_id=current["id"], request=body, can_stop=can_stop)
 
 

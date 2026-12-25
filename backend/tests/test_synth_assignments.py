@@ -14,7 +14,7 @@ from sqlalchemy import func, select
 from test_agent_conversation_http import app_for
 from test_agent_instances import create, request_app, set_access
 from test_agent_instances import instances as instances
-from test_agent_work_records import NOT_THEIRS, command, delegate, in_hand_of
+from test_agent_work_records import command, delegate, in_hand_of
 from test_agent_work_records import work as work
 from test_work_execution import activation, run_record
 from test_work_execution import execution as execution
@@ -22,7 +22,7 @@ from test_work_human_input import leave_ownerless
 
 from app.gateway.refusals import refusal_handler
 from app.gateway.routers import synth_files
-from deerflow.agent_instances.contract import AgentDenied, NotGiver, Ownerless, Refusal, ResidentFilesBusy, WorkRefused
+from deerflow.agent_instances.contract import AgentDenied, NotGiver, Refusal, ResidentFilesBusy, WorkRefused
 from deerflow.agent_instances.conversations import AgentConversations
 from deerflow.agent_instances.human_input import HumanInput
 from deerflow.agent_instances.human_input_contract import CreateRequest
@@ -33,6 +33,7 @@ from deerflow.agent_instances.work_execution_contract import ReportWork
 from deerflow.persistence.agent_instances.human_input import HumanInputRequestRow
 from deerflow.persistence.agent_instances.model import AgentConversationParticipantRow, AgentConversationRow
 from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkRow
+from deerflow.persistence.run.model import RunRow
 from deerflow.persistence.spaces.files import SpaceFileOperationRow
 from deerflow.persistence.thread_meta.model import ThreadMetaRow
 from deerflow.persistence.thread_meta.sql import ThreadMetaRepository
@@ -49,7 +50,7 @@ async def synth(work):
     """A shared synth of alice's, shared with bob, with the tables of its conversations."""
     service, instance, sf = work
     async with sf.kw["bind"].begin() as connection:
-        for model in (UserRow, ThreadMetaRow, AgentConversationRow, AgentConversationParticipantRow):
+        for model in (UserRow, ThreadMetaRow, RunRow, AgentConversationRow, AgentConversationParticipantRow):
             await connection.run_sync(lambda c, table=model.__table__: table.create(c, checkfirst=True))
     return SimpleNamespace(work=service, instance=instance, sf=sf, agents=service.agents, authority=AgentConversations(service.agents))
 
@@ -184,8 +185,7 @@ async def test_a_run_in_an_assignments_conversation_is_cancelled_by_its_requeste
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test", cookies={"access_token": "fixture"}) as client:
             answer = await client.post(f"/api/threads/{thread_id}/runs/{run.run_id}/cancel")
             answers[name] = (answer.status_code, answer.json()["reason"] if answer.status_code >= 400 else None)
-    assert answers.pop("colleague") in ((403, "not-owner"), (403, "not-giver"))
-    assert answers == {"requester": (202, None), "owner": (202, None)}
+    assert answers == {"requester": (202, None), "owner": (202, None), "colleague": (403, "not-owner")}
 
 
 @pytest.mark.asyncio
@@ -231,7 +231,7 @@ async def test_everyone_with_access_sees_gives_and_starts_assignments_and_nobody
         await in_hand_of(synth.sf, given, ALICE)
         for action in ({"action": "edit", "objective": "Other"}, {"action": "cancel"}, {"action": "reopen", "note": "n"}, {"action": "changes_requested", "note": "n"}, {"action": "reconcile_mandate", "note": "n"}):
             refused = await bob.post(f"{path}/{given['id']}/commands", json={"operation_id": operation(), "expected_revision": 2, "expected_assignment_revision": 1, **action})
-            assert (refused.status_code, refused.json()["reason"], refused.json().get("owner_id")) in ((403, "not-owner", "alice"), (403, "not-giver", None))
+            assert (refused.status_code, refused.json()["reason"], "owner_id" in refused.json()) == (403, "not-giver", False)
         priority = await bob.post(path, json={"operation_id": operation(), "objective": "Review", "success_criteria": "Explain", "priority": "urgent"})
         assert (priority.status_code, priority.json()["reason"]) == (403, "not-owner")
     for person in (ALICE, BOB):
@@ -302,14 +302,17 @@ async def test_every_question_of_an_assignment_is_created_for_nobody_by_name(syn
     own = await delegate(synth.work, synth.instance)
     body = CreateRequest(operation_id=operation(), expected_work_revision=1, expected_assignment_revision=1, purpose="decision", question="Which?", reason="Scope", expected_response="A choice")
     requests.append((await human.create(actor=ALICE, instance_id=synth.instance.id, work_id=own["id"], request=body))["id"])
-    with pytest.raises(NOT_THEIRS):
+    with pytest.raises(NotGiver):
         await human.create(actor=BOB, instance_id=synth.instance.id, work_id=own["id"], request=body.model_copy(update={"operation_id": operation()}))
     async with synth.sf() as session:
         assert set(await session.scalars(select(HumanInputRequestRow.stored_recipient_id))) == {None}
-    assert (await human.list(actor=ALICE))["counts"]["pending"] == 3 and (await human.list(actor=BOB))["counts"]["pending"] == 0
+    # Whoever reads the task may answer or comment; its result waits for whoever has it in hand alone.
+    question, _review, decision = requests
+    assert {item["id"] for item in (await human.list(actor=ALICE))["requests"]} == set(requests)
+    assert {item["id"] for item in (await human.list(actor=BOB))["requests"]} == {question, decision}
     assert {item["id"] for item in (await human.list(actor=BOB, view="all"))["requests"]} == set(requests)
     await leave_ownerless(synth.sf, synth.instance.id)
-    with pytest.raises((Ownerless, NotGiver)):
+    with pytest.raises(NotGiver):
         await synth.work.command(actor=BOB, instance_id=synth.instance.id, work_id=own["id"], request=command(own, "cancel"))
     async with synth.sf() as session, session.begin():
         from deerflow.persistence.agent_instances.model import AgentInstanceRow

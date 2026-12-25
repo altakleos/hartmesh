@@ -422,8 +422,8 @@ is human-managed and becomes effective only through existing definition adoption
 its `enabled` is not read and a brief without one has its defaults.
 Model self-update cannot change it or synthesize defaults into old snapshots.
 
-`timed_tasks.SYNTH_TASKS_READY` is false: tasks at set times are built behind it,
-and `test_synth_tasks_closed.py` compares whole released answers. The Gateway gives
+`timed_tasks.SYNTH_TASKS_READY` opens tasks of synths; `test_synth_tasks_closed.py`
+compares whole answers of a Gateway where it is false. The Gateway gives
 the scheduler `SynthWorker` at its start only while it is true. Open, a person's
 `success_criteria` may be `""` (`FinishLine`; never null): no reader shows a heading
 for it, and the synth's Work context leaves it out. `derive` still demands one, and so

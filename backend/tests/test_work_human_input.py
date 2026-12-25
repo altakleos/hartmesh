@@ -10,7 +10,7 @@ from test_agent_instances import set_access
 from test_agent_work_records import command, delegate, in_hand_of
 from test_agent_work_records import work as work
 
-from deerflow.agent_instances.contract import AgentConflict, AgentDenied, NotOwner, Ownerless
+from deerflow.agent_instances.contract import AgentConflict, AgentDenied, NotGiver
 from deerflow.agent_instances.human_input import HumanInput
 from deerflow.agent_instances.human_input_contract import CreateRequest, RequestCommand, Respond
 
@@ -61,7 +61,7 @@ async def test_addressed_discovery_and_concurrent_attributed_replies(attention):
     request = await ask(attention)
     assert request["state"] == "pending"
     assert (await service.list(actor=BOB))["counts"]["pending"] == 1
-    assert (await service.list(actor=ALICE))["counts"]["pending"] == 0
+    assert (await service.list(actor=ALICE))["counts"]["pending"] == 1, "the task is open to everyone"
     bodies = [reply(request), reply(request)]
     results = await asyncio.gather(*(service.respond(actor=BOB, request_id=request["id"], request=body) for body in bodies))
     assert len({r["receipt"]["response_id"] for r in results}) == 2
@@ -79,27 +79,36 @@ async def test_addressed_discovery_and_concurrent_attributed_replies(attention):
 
 @pytest.mark.asyncio
 async def test_a_question_follows_the_synth_to_its_next_owner_and_leaves_the_one_before(attention):
-    """Nobody passes it on: who owns the synth when it is read answers it, with no change to the question."""
+    """Nobody passes it on: once the giver's account is off, who owns the synth decides on it, with no change to the question."""
+    from datetime import UTC, datetime
+
+    from deerflow.config.auth_config import LOCAL_ACCOUNT_ISSUER
     from deerflow.persistence.agent_instances.model import AgentInstanceRow
+    from deerflow.persistence.user.access import DisabledIdentityRow
+    from deerflow.persistence.user.model import UserRow
 
     service, instance, work, sf = attention
     request = await ask(attention)
     await leave_ownerless(sf, instance.id)
+    async with sf() as session, session.begin():
+        session.add(UserRow(id=BOB.subject_id, email="bob@example.com"))
+        session.add(DisabledIdentityRow(issuer=LOCAL_ACCOUNT_ISSUER, subject=BOB.subject_id, disabled_at=datetime.now(UTC)))
     assert (await service.list(actor=BOB))["counts"]["pending"] == 0
     with pytest.raises(AgentDenied):
         await service.respond(actor=BOB, request_id=request["id"], request=reply(request))
-    # Nobody owns it: everybody else reads the question, and nobody answers it.
-    assert (await service.list(actor=ALICE))["counts"]["pending"] == 0
+    # Nobody owns it: everybody else may answer, as on every open task, and nobody decides or withdraws.
+    withdraw = RequestCommand(operation_id=operation(), action="withdraw", note="Not needed", expected_revision=1, expected_request_revision=1)
+    assert (await service.list(actor=ALICE))["counts"]["pending"] == 1
     shown = await service.get(actor=ALICE, request_id=request["id"])
-    assert shown["state"] == "pending" and not shown["can_answer"] and not shown["can_decide"]
-    with pytest.raises(Ownerless) as refused:
-        await service.respond(actor=ALICE, request_id=request["id"], request=reply(request))
-    assert refused.value.reason == "ownerless" and refused.value.status == 409
+    assert (shown["state"], shown["can_answer"], shown["can_decide"]) == ("pending", True, False)
+    with pytest.raises(NotGiver):
+        await service.command(actor=ALICE, request_id=request["id"], request=withdraw)
     async with sf() as session, session.begin():
         row = await session.get(AgentInstanceRow, instance.id)
         row.owner_id, row.previous_owner_id, row.ownerless_reason, row.ownerless_since = ALICE.subject_id, None, None, None
     await set_access(sf, instance.id, ALICE, "owner")
     assert (await service.list(actor=ALICE))["counts"]["pending"] == 1
+    assert (await service.get(actor=ALICE, request_id=request["id"]))["can_decide"]
     assert (await service.respond(actor=ALICE, request_id=request["id"], request=reply(request)))["state"] == "answered"
     with pytest.raises(AgentDenied):
         await service.get(actor=BOB, request_id=request["id"])
@@ -307,14 +316,13 @@ async def test_http_request_permissions_discovery_and_no_execution(attention, mo
 
 
 @pytest.mark.asyncio
-async def test_only_the_owner_answers_decides_and_withdraws_and_everyone_with_access_reads(attention):
-    """A person the synth is shared with sees the question and is told whose it is."""
+async def test_only_whoever_has_the_task_decides_and_withdraws_and_everyone_who_reads_it_answers(attention):
     from deerflow.persistence.agent_instances.human_input import HumanInputRequestRow
 
     service, instance, work, sf = attention
     req = await ask(attention)
     shown = await service.get(actor=ALICE, request_id=req["id"])
-    assert not any(shown[flag] for flag in ("can_answer", "can_decide", "can_recover_response", "can_recover_management"))
+    assert [shown[flag] for flag in ("can_answer", "can_decide", "can_recover_response", "can_recover_management")] == [True, False, False, False]
     assert all(req[flag] for flag in ("can_answer", "can_decide", "can_recover_response", "can_recover_management"))
     unwritten = await service.get(actor=BOB, request_id=req["id"], can_write=False)
     assert not any(unwritten[flag] for flag in ("can_answer", "can_decide", "can_recover_response", "can_recover_management"))
@@ -322,13 +330,13 @@ async def test_only_the_owner_answers_decides_and_withdraws_and_everyone_with_ac
     withdraw = RequestCommand(operation_id=operation(), action="withdraw", note="Not needed", expected_revision=1, expected_request_revision=1)
     decide = command(current, "decide", blocker_id=req["basis_id"], blocker_revision=1, note="Proceed")
     for refused in (
-        service.respond(actor=ALICE, request_id=req["id"], request=reply(req)),
+        service.respond(actor=ALICE, request_id=req["id"], request=reply(req, disposition="cannot_provide")),
         service.command(actor=ALICE, request_id=req["id"], request=withdraw),
         service.work.command(actor=ALICE, instance_id=instance.id, work_id=work["id"], request=decide),
     ):
-        with pytest.raises(NotOwner) as raised:
+        with pytest.raises(NotGiver) as raised:
             await refused
-        assert (raised.value.reason, raised.value.status, raised.value.extra) == ("not-owner", 403, {"owner_id": "bob"})
+        assert (raised.value.reason, raised.value.status, raised.value.extra) == ("not-giver", 403, {})
     assert [item["id"] for item in (await service.list(actor=ALICE, view="all"))["requests"]] == [req["id"]]
     async with sf() as session:
         assert (await session.get(HumanInputRequestRow, req["id"])).stored_recipient_id is None
@@ -397,10 +405,10 @@ async def test_closed_history_is_excluded_from_action_poll_and_receipt_recovery_
     assert (await service.list(actor=BOB))["counts"] == dict(pending=0, answered=0)
     monkeypatch.setattr(service, "_project", original)
     assert (await service.command(actor=BOB, request_id=req["id"], request=body))["receipt"] == closed["receipt"]
-    await set_access(sf, instance.id, BOB, "shared")
+    await in_hand_of(sf, work, ALICE)
     shown = await service.get(actor=BOB, request_id=req["id"])
     assert not shown["can_recover_management"]
-    with pytest.raises(NotOwner):
+    with pytest.raises(NotGiver):
         await service.command(actor=BOB, request_id=req["id"], request=body)
 
 

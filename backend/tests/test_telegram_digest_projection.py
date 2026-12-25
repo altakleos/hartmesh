@@ -42,7 +42,8 @@ async def test_digest_composes_distinct_member_queries_with_final_provider_check
             await admission(projection=projection)
     else:
         await admission(projection=projection)
-        assert projection.widths == [3, 3]
+        # Columns of the one query: a member's own three, and whose its task is.
+        assert projection.widths == [4, 4]
 
 
 @pytest.mark.asyncio
@@ -91,7 +92,7 @@ async def test_digest_preserves_aliased_news_actor_and_request_models(work_deliv
             await admission(projection=projection)
     else:
         await admission(projection=projection)
-        assert projection.widths == [6, 3]
+        assert projection.widths == [7, 4]
 
 
 @pytest.mark.asyncio

@@ -13,9 +13,6 @@ from deerflow.persistence.agent_instances.human_input import HumanInputEventRow,
 from deerflow.persistence.agent_instances.model import AgentConversationParticipantRow, AgentConversationRow, AgentInstanceGrantRow
 from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkEventRow, AgentWorkRow
 
-# Who may not act on a task they read: as released all but the synth's owner, with tasks at set times all but whoever gave it.
-NOT_THEIRS = (NotOwner, NotGiver)
-
 
 @pytest_asyncio.fixture
 async def work(instances):
@@ -180,7 +177,7 @@ async def test_defaults_and_current_authority_hold_on_retry(work):
     with pytest.raises(NotOwner):
         await service.delegate(actor=BOB, instance_id=instance.id, request=body.model_copy(update={"operation_id": operation(), "priority": "urgent"}))
     await in_hand_of(sf, first, ALICE)
-    with pytest.raises(NOT_THEIRS):
+    with pytest.raises(NotGiver):
         await service.command(actor=BOB, instance_id=instance.id, work_id=first["id"], request=command(first, "cancel"))
     assert (await service.get(actor=BOB, instance_id=instance.id, work_id=first["id"]))["id"] == first["id"]
     async with sf() as session, session.begin():
@@ -258,11 +255,11 @@ async def test_factual_input_does_not_become_decision_or_clear_blocker(work):
         row.status = "blocked"
         row.blocker = {"id": blocker_id, "revision": 1, "assignment_revision": 1, "kind": "decision", "question": "Which document is the priority?", "sources": []}
     args = {"blocker_id": blocker_id, "blocker_revision": 1, "note": "The guide was updated."}
-    with pytest.raises(NOT_THEIRS):
+    with pytest.raises(NotGiver):
         await service.command(actor=BOB, instance_id=instance.id, work_id=first["id"], request=command(first, "input", **args))
     given = await service.command(actor=ALICE, instance_id=instance.id, work_id=first["id"], request=command(first, "input", **args))
     assert given["status"] == "blocked" and given["assignment_revision"] == 1 and given["revision"] == 2
-    with pytest.raises(NOT_THEIRS):
+    with pytest.raises(NotGiver):
         await service.command(actor=BOB, instance_id=instance.id, work_id=first["id"], request=command(given, "decide", **args))
     with pytest.raises(AgentConflict):
         await service.command(actor=ALICE, instance_id=instance.id, work_id=first["id"], request=command(given, "decide", **{**args, "blocker_revision": 2}))
@@ -506,7 +503,7 @@ async def test_decision_locks_persisted_sources_before_instance_and_rechecks_rev
             await owned_by(service.agents, instance, BOB)
             await in_hand_of(sf, first, BOB)
             resume.set()
-            with pytest.raises(NOT_THEIRS):
+            with pytest.raises(NotGiver):
                 await action
     finally:
         resume.set()

@@ -136,8 +136,9 @@ async def test_refreshed_start_keeps_each_real_carrier_proof(work_delivery, monk
 
 
 @pytest.mark.asyncio
-async def test_management_origin_allows_current_read_after_manage_is_revoked(work_delivery, monkeypatch):
-
+@pytest.mark.parametrize("theirs", [False, True], ids=["reads", "in-hand"])
+async def test_management_origin_allows_current_read_after_manage_is_revoked(work_delivery, monkeypatch, theirs):
+    """Without the synth a person still reads the task, and acts on it only if they gave it."""
     e = work_delivery
     owner = await runtime(e, preserve=True)
     view_sources = owner.host.work_view_sources
@@ -147,7 +148,7 @@ async def test_management_origin_allows_current_read_after_manage_is_revoked(wor
         current = await e.human.work.get(actor=e.actor, instance_id=e.link.agent_ref, work_id=old.target_id)
         current = await e.human.work.command(actor=e.actor, instance_id=e.link.agent_ref, work_id=old.target_id, request=command(current, "edit", objective="Current assignment for a read-only person"))
         async with e.db.sessions.begin() as writer:
-            await e.db.hold(writer, e.link.agent_ref, e.link.owner_user_id, "shared")
+            await e.db.hold(writer, e.link.agent_ref, e.link.owner_user_id, "shared", with_tasks=not theirs)
         e.channel.bot.request.enqueue("answerCallbackQuery", result=True)
         assert await e.channel.handle_update(press(e, 3598, old.id, message_id=old.message_id))
         await e.channel._drain_ingress()
@@ -156,7 +157,8 @@ async def test_management_origin_allows_current_read_after_manage_is_revoked(wor
             assert len(views) == 1
             assert current["objective"] in "".join(part["visible_text"] for part in views[0].parts)
             kinds = {spec["kind"] for line in views[0].payload["product_keyboard_basis"] for spec in line}
-            assert "work_start" in kinds and not kinds.intersection({"work_change", "work_withdraw"})
+            acts = {"work_start", "work_change", "work_withdraw"}
+            assert kinds & acts == (acts if theirs else set())
             assert await reader.get(TelegramActRow, old.id) is None
     finally:
         await owner.stop()

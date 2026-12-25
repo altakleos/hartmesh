@@ -1,4 +1,4 @@
-"""Nobody meets anything of tasks at set times while they are built in parts.
+"""Tasks at set times are open; where the gate is closed, nobody meets anything of them.
 
 ``fixtures/synth_tasks_closed.json`` holds what the release before this work
 answered. The whole answers are compared, so one added field fails. If another
@@ -61,8 +61,16 @@ def _settled(answers):
     return json.loads(re.sub(r"\d{4}-\d\d-\d\dT[\d:.]+(?:Z|[+-]\d\d:\d\d)", "<moment>", text))
 
 
-def test_this_release_keeps_tasks_at_set_times_closed():
-    assert timed_tasks.SYNTH_TASKS_READY is False
+RELEASED = timed_tasks.SYNTH_TASKS_READY
+
+
+@pytest.fixture(autouse=True)
+def closed(monkeypatch):
+    monkeypatch.setattr(timed_tasks, "SYNTH_TASKS_READY", False)
+
+
+def test_this_release_opens_tasks_at_set_times():
+    assert RELEASED is True
 
 
 @pytest.mark.asyncio
@@ -162,7 +170,7 @@ def test_the_description_of_the_gateway_names_them_only_while_the_gate_is_open(m
 
 
 def test_the_features_say_nothing_of_them(monkeypatch):
-    """The whole closed answer stands in ``test_features_router``; open, one field comes to it."""
+    """The whole answer stands in ``test_features_router``; closed, it lacks one field."""
     from app.gateway.routers import features
 
     monkeypatch.setattr(features, "local_registration_open", lambda: False)
