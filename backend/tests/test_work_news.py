@@ -232,14 +232,29 @@ async def _stop(news):
     await news.ends(attempt)
 
 
+async def opens_tasks(news):
+    """The update to the release that shows news."""
+    async with news.company.sf() as session, session.begin():
+        await (await session.connection()).run_sync(OPENING.count_from_now)
+
+
+async def test_work_that_goes_on_across_the_update_is_news_when_it_ends(news):
+    """Also when the update itself is what ends it."""
+    await news.ended()
+    attempt = await news.work("running")
+    await opens_tasks(news)
+    assert await news.entries(BOB, "all") == []
+    await news.ends(attempt, "failed")
+    assert await news.waits(BOB) == FAILED
+
+
 @pytest.mark.parametrize("end", [_result, _failure, _stop], ids=lambda end: end.__name__[1:])
 async def test_the_release_that_shows_news_begins_with_none(news, turn, end):
     """Whatever an assignment came to before, its next end is the first that waits."""
     await turn(news.task.id, True)
     await end(news)
     assert len(await news.waits(BOB)) == 1
-    async with news.company.sf() as session, session.begin():
-        await (await session.connection()).run_sync(OPENING.count_from_now)
+    await opens_tasks(news)
     assert await news.told() == [[], [], []] and await news.entries(BOB, "all") == []
     reopened = dict(status="open", review_state="none", outcome_id=None, outcome_assignment_revision=None, outcome=None)
     await news.company.write(AgentWorkRow, AgentWorkRow.id == news.task.id, **reopened)

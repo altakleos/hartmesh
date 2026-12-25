@@ -4,6 +4,8 @@
 were then, and later ones got it when they were made or, in the first releases
 after it, not at all. No release before this one shows anybody a result, a
 failure or a stop as new, so whatever ended until now would appear all at once.
+Work that still goes on is not over: there it counts from the beginning of that
+work, so that its end is told, also when this update is what ends it.
 
 Only this column is written, and not for an assignment made at a set time, which
 never has it. What such a task came to, a question and a review each wait by a
@@ -25,9 +27,16 @@ work = sa.table("agent_work", sa.column("id"), sa.column("news_from", sa.DateTim
 pieces = sa.table("scheduled_task_pieces", sa.column("work_id"))
 
 
+attempts = sa.table("agent_work_attempts", sa.column("work_id"), sa.column("status"), sa.column("created_at", sa.DateTime(timezone=True)))
+GOES_ON = ("starting", "running", "stopping", "uncertain")
+
+
 def count_from_now(connection) -> None:
     at_a_set_time = sa.exists().where(pieces.c.work_id == work.c.id)
-    connection.execute(work.update().where(~at_a_set_time).values(news_from=datetime.now(UTC)))
+    # An assignment has at most one of these, begun after all that ended.
+    going_on = sa.select(attempts.c.created_at).where(attempts.c.work_id == work.c.id, attempts.c.status.in_(GOES_ON)).scalar_subquery()
+    now = sa.literal(datetime.now(UTC), sa.DateTime(timezone=True))
+    connection.execute(work.update().where(~at_a_set_time).values(news_from=sa.func.coalesce(going_on, now)))
 
 
 def upgrade() -> None:

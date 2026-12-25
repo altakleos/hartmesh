@@ -16,6 +16,7 @@ from test_migration_tasks_of_synths import REVISION as COLUMNS_ADDED
 from test_migration_tasks_of_synths import SYNTH_TASK, _add, _assign, _details, _work
 from test_migration_tasks_of_synths import before as before
 
+from deerflow.agent_instances.work import UNRESOLVED
 from deerflow.persistence import bootstrap
 
 (FILE,) = (path.stem for path in (bootstrap._MIGRATIONS_DIR / "versions").glob("*_results_count_from_now.py"))
@@ -52,6 +53,18 @@ def test_nothing_from_before_is_new_also_when_it_was_given_after_the_columns_cam
     between.upgrade(REVISION)
     assert set(_since(between)) == {"work", "since"}
     assert all(start <= since <= datetime.now(UTC) for since in _since(between).values())
+
+
+@pytest.mark.parametrize("status", UNRESOLVED)
+def test_where_work_goes_on_it_counts_from_the_beginning_of_that_work(between, status):
+    began = EARLIER + timedelta(days=1)
+    for attempt_id, at, state in (("over", EARLIER, "failed"), ("now", began, status)):
+        attempt = dict(activation_id=attempt_id, requester_id="ana", assignment_revision=1, instance_generation=1, definition_revision="brief", request={}, created_at=at)
+        _add(between, "agent_work_attempts", id=attempt_id, work_id="since", status=state, settled_at=at if state == "failed" else None, **attempt)
+    start = datetime.now(UTC)
+    between.upgrade(REVISION)
+    since = _since(between)
+    assert since["since"] == began and since["work"] >= start
 
 
 def test_what_was_made_at_a_set_time_goes_on_without_it(between):
