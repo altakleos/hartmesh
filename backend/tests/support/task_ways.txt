@@ -24,6 +24,7 @@ app/gateway/routers/run_delivery.py: get_run_delivery
 app/gateway/routers/run_output.py: _read_owned
 app/gateway/routers/runs.py: _resolve_run run_messages
 app/gateway/routers/search.py: message_context
+app/gateway/routers/service_questions.py: read_service_question
 app/gateway/routers/shared.py: _publish
 app/gateway/routers/subagent_batches.py: export_batch_results list_batch_items
 app/gateway/routers/synth_files.py: assignment_file_content assignment_files save_assignment_file
@@ -82,6 +83,7 @@ app/gateway/routers/features.py: list_features
 app/gateway/routers/mcp_tasks.py: _current_thread_incarnation
 app/gateway/routers/runs.py: stateless_stream stateless_wait
 app/gateway/routers/search.py: _corpus search_workspace
+app/gateway/routers/service_questions.py: _kept
 app/gateway/routers/thread_activity.py: thread_activity_available
 app/gateway/routers/thread_runs.py: _add_batch_item_usage _archive_presented_paths _enrich_thread_message_page _find_interrupted_target_run_id _find_target_run_id _legacy_replay_source _prepare_edit_regenerate_payload _regenerate_target _reject_multi_input_replay _require_run_visible_to_scope _require_single_replay_source _require_successful_source_run _run_responses _run_scope_user_id _scan_thread_message_page _scoped_run_record _source_record _stream_existing_run _thread_ownership_established replayed_turn
 app/gateway/routers/threads.py: _branch_sibling_records _branch_thread_with_reservation _empty_bound_conversation _ensure_thread_for_goal _fetch_raw_pending_writes _get_or_create_thread_record _load_run_durations _materialize_branch _materialize_branch_rows _optional_run_event_store _persist_run_history_metadata_background _resolve_existing_thread _write_thread_state delete_thread_remains
@@ -216,7 +218,7 @@ h/agent_instances/runtime.py: requester_can_manage
 h/agent_instances/service.py: AgentInstances._enroll AgentInstances.creator_or_owner AgentInstances.get AgentInstances.list AgentInstances.owned AgentInstances.require_owner AgentInstances.space_audience_admission
 h/persistence/mcp_tasks/sql.py: _lock_current_thread_incarnation _matches_current_thread_incarnation
 h/persistence/projects/sql.py: ProjectRepository.delete
-h/persistence/service_questions/sql.py: <module> ServiceQuestionRepository.create
+h/persistence/service_questions/sql.py: <module> ServiceQuestionRepository.create _conversations
 h/projects/memory.py: _ordinary_project_thread
 h/spaces/provision.py: <module>
 h/spaces/upgrade_record.py: <module> resolve
