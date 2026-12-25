@@ -146,6 +146,30 @@ test("the cost makes no row higher and never has a line of its own @phone", asyn
   expect(shown).toBe(await height());
 });
 
+test("very large text on a narrow screen keeps words of a long name whole beside its cost @phone", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 640 });
+  const { gateway, settings } = await open(page, true);
+  const model = gateway.where!.models.find(({ name }) => name === "Bold")!;
+  const name = settings.getByRole("button", { name: `About ${LONG}` });
+  const measured = async (cost: typeof model.cost) => {
+    model.cost = cost;
+    await page.reload();
+    await page.addStyleTag({ content: "html { font-size: 200% !important; }" });
+    await expect(settings.getByText("12.5×", { exact: true })).toHaveCount(
+      cost ? 1 : 0,
+    );
+    await expect(name).toBeVisible();
+    return (await name.boundingBox())!;
+  };
+  const alone = await measured(null);
+  const beside = await measured({ ...COSTLY, times: "12.5" });
+  // The cost has given way: the name has all its width.
+  expect(beside.height).toBe(alone.height);
+  await expectNothingCut(page);
+});
+
 test("a name that is a button takes no more height than one that isn't @phone", async ({
   page,
 }) => {

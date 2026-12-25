@@ -42,7 +42,7 @@ export function LowRow({
   name: ReactNode;
   picture?: ReactNode;
   mark?: ReactNode;
-  /** At the end of the name's first line, never on one of its own. */
+  /** At the end of the name's first line; below it only where the name has no room. */
   aside?: ReactNode;
   state?: ReactNode;
   /** Named after each link for a screen reader, where rows repeat a label. */
@@ -60,7 +60,9 @@ export function LowRow({
     <div
       className={cn(
         "flex flex-wrap items-center gap-x-[8px] gap-y-[4px]",
-        aside && "min-w-0 flex-1",
+        // Grows with the text: large on a narrow screen, `aside` goes below
+        // instead of leaving the name a letter a line.
+        aside && "min-w-[min(100%,8rem)] flex-1",
       )}
     >
       <bdi className="min-w-0 text-sm font-medium [overflow-wrap:anywhere]">
@@ -91,9 +93,9 @@ export function LowRow({
         <div className="min-w-0">
           {aside ? (
             // Not by the baseline: of a button with several lines, WebKit takes the last.
-            <div className="flex items-start gap-x-[8px]">
+            <div className="flex flex-wrap items-start gap-x-[8px]">
               {title}
-              <span className="shrink-0 text-sm">{aside}</span>
+              <span className="ms-auto shrink-0 text-sm">{aside}</span>
             </div>
           ) : (
             title
