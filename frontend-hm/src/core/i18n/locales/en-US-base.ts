@@ -2,6 +2,7 @@ import { ADDED_SENTENCE } from "@/core/agent-instances/added-sentence";
 import { DEFAULT_PRODUCT_NAME } from "@/core/product";
 
 import { chatModelsEn } from "./chat-models-en";
+import { chatOptionsEn } from "./chat-options-en";
 import { connectionsEn } from "./connections-en";
 import { interruptedReplyEn } from "./interrupted-reply";
 import { modelSummaryEn } from "./model-summary-en";
@@ -26,6 +27,7 @@ export function createEnUS(product: string): Translations {
   return {
     aiModels: modelSummaryEn,
     chatModels: chatModelsEn,
+    chatOptions: chatOptionsEn,
     connections: connectionsEn,
     people: {
       you: "You",
@@ -2717,6 +2719,15 @@ export function createEnUS(product: string): Translations {
       voiceDetail: "Your words are typed into the box for you to check",
       type: "Type a question",
       typeDetail: "Ask in your own words",
+      startAnother: "Start another way",
+      answerPlaceholder: "Type your answer",
+      useApp: (product: string, app: string) => `Use ${product} in ${app}`,
+      useAppDetail: "Ask, send files and get answers on your phone",
+      useChatApp: (product: string) => `Use ${product} in a chat app`,
+      appsEither: (apps: string[]) =>
+        `${apps.slice(0, -1).join(", ")} or ${apps.at(-1)}`,
+      appsAndMore: (first: string, second: string, total: number) =>
+        `${first}, ${second} and ${total - 2} more`,
     },
     composer: {
       message: "Message",

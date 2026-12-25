@@ -20,6 +20,7 @@ import {
 } from "lucide-react";
 import Image from "next/image";
 import {
+  Fragment,
   useCallback,
   useEffect,
   useId,
@@ -30,6 +31,7 @@ import {
   type RefObject,
 } from "react";
 
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -421,6 +423,26 @@ export function ServiceLimit({
   );
 }
 
+/** Takes the focus as it appears, so that it has been in view. */
+export function ChangedMeanwhile({ text }: { text: string }) {
+  const said = useRef<HTMLParagraphElement>(null);
+  useEffect(() => said.current?.focus(), []);
+  return (
+    <p ref={said} role="alert" tabIndex={-1} className="font-medium">
+      {text}
+    </p>
+  );
+}
+
+export function NotTested() {
+  const { copy } = useConnectionCopy();
+  return (
+    <Badge variant="outline" className="w-fit max-w-full whitespace-normal">
+      {copy.services.unverified}
+    </Badge>
+  );
+}
+
 /** What is asked with a first connection of the company's. */
 export interface FirstChoice {
   value: ServiceChoice;
@@ -435,10 +457,13 @@ export function CompanyTerms({
   row,
   approvals,
   first,
+  also,
 }: {
   row: ServiceView;
   approvals: boolean;
   first?: FirstChoice;
+  /** What else confirming does. */
+  also?: string;
 }) {
   const { copy, fmt, language, t } = useConnectionCopy(row.name);
   const words = row.choices;
@@ -451,6 +476,8 @@ export function CompanyTerms({
   return (
     <>
       <p>{fmt(copy.company.warnEveryone)}</p>
+      {/* Second, so that it is read before the button is in reach. */}
+      {also && <p>{also}</p>}
       <p>{asked ? copy.answers.companyActs : copy.company.warnAgents}</p>
       {first && words ? (
         <div className="space-y-2">
@@ -489,9 +516,18 @@ export function CompanyWarning({
   approvals = false,
   introduces = false,
   returnFocus,
+  notice,
+  also,
+  untested = false,
 }: {
   row: ServiceView;
   first?: FirstChoice;
+  /** Said before everything else. */
+  notice?: ReactNode;
+  /** What else confirming does. */
+  also?: string;
+  /** Say that nobody has tried this service. */
+  untested?: boolean;
   /** Say first what the service does. */
   introduces?: boolean;
   returnFocus?: RefObject<HTMLElement | null>;
@@ -514,8 +550,10 @@ export function CompanyWarning({
       // There is something to read before the choice.
       atTitle={!!first}
     >
+      {notice}
       {introduces && <p>{entryText(row.description, language)}</p>}
-      <CompanyTerms row={row} approvals={approvals} first={first} />
+      {untested && <NotTested />}
+      <CompanyTerms row={row} approvals={approvals} first={first} also={also} />
       <p>{copy.company.warnAccount}</p>
       <ServiceLimit row={row} scope="company" />
       {error && <p role="alert">{error}</p>}

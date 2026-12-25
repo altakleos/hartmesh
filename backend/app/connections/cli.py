@@ -87,6 +87,15 @@ def _execute(service, options, secret):
                 raise _CommandError("the candidate pack must resolve inside the operator directory")
             catalogue = load_service_pack(candidate, verification=service.verification)
         result = {"pack": service.pack(catalogue)}
+        if options.candidate:
+            from app.connections.model_command import inspect_pack
+            from deerflow.config import where_text_goes
+
+            models, refused = inspect_pack(candidate)
+            result["pack"].update(models)
+            if refused and where_text_goes.WHERE_TEXT_GOES_READY:
+                # The Gateway would not start with this list.
+                result["pack"].update(models_refused=refused, verdict="attention")
         note = pack_summary(catalogue)
     else:
         if command in ("enable", "disable"):

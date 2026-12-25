@@ -111,6 +111,11 @@ class TracingConfig(BaseModel):
             enabled.append("langfuse")
         return enabled
 
+    @property
+    def leaves_the_server(self) -> bool:
+        """Whether any run record is exported beyond local files and the console."""
+        return self.is_configured or (self.monocle.is_enabled and any(exporter not in ("file", "console") for exporter in self.monocle.exporter_list))
+
     def validate_enabled(self) -> None:
         self.langsmith.validate()
         self.langfuse.validate()

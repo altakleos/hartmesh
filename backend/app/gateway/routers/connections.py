@@ -129,7 +129,8 @@ async def save_company_key(service_id: str, body: dict[str, Annotated[str, Field
 
     service, actor = await _administrator(request)
     try:
-        return await put_key(service, service_id, actor, body, choice=_named_choice(request))
+        # Read here, not declared: a declared parameter would refuse values that are ignored while the gate is closed.
+        return await put_key(service, service_id, actor, body, choice=_named_choice(request), switch_on=request.query_params.get("switch_on") == "true")
     except InvalidConnectionFields:
         raise HTTPException(422, "Invalid connection fields.") from None
 

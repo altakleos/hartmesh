@@ -30,7 +30,7 @@ def _refusal(reason, name):
     return ConnectionRefusal("unreachable", f"{name} could not be reached. Try again in a few minutes.", status=502)
 
 
-def _enabled(service, db, service_id, *, writing=False):
+def _enabled(service, db, service_id, *, writing=False, switching=None):
     entry = service.catalog.entry(service_id)
     if entry is None:
         existing = db.scalar(select(ServiceConnectionRow.id).where(ServiceConnectionRow.service_id == service_id).limit(1))
@@ -39,27 +39,33 @@ def _enabled(service, db, service_id, *, writing=False):
         raise ConnectionRefusal("service-unknown", "This service is not on the list of services.", status=404)
     switch = db.get(ConnectionServiceRow, service_id, with_for_update=writing)
     if not switch or not switch.enabled:
-        raise _refusal("service-off", entry.name)
+        if switching is None or (switch.enabled_at if switch else None) != switching.seen:
+            raise _refusal("service-off", entry.name)
+        service.refuse_taken_name(service_id)
     return entry
 
 
-def _key_target(service, db, service_id, *, writing=False):
-    entry = _enabled(service, db, service_id, writing=writing)
+def _key_target(service, db, service_id, *, writing=False, switching=None):
+    entry = _enabled(service, db, service_id, writing=writing, switching=switching)
     if entry.kinds.company != "key":
         raise ConnectionRefusal("kind-not-offered", f"{entry.name} cannot be connected this way.", scope="company")
     return entry
 
 
-def _key_name(service, service_id):
-    with service.store.transaction() as db:
-        return _key_target(service, db, service_id).name
+def _key_start(service, service_id, switch_on):
+    # Writing: an attempt that is to switch the service on holds its row.
+    with service.store.transaction(write=switch_on) as db:
+        switching = service.switching(db, service_id, switch_on, "company", True)
+        return _key_target(service, db, service_id, switching=switching).name, switching
 
 
-def _save_key(service, service_id, actor, values, choice):
+def _save_key(service, service_id, actor, values, choice, switching=None):
     with service.store.transaction(write=True) as db:
         if not lock_company_administrator(db, actor):
             raise ConnectionRefusal("not-administrator", "Only an administrator can do this.", status=403)
-        entry = _key_target(service, db, service_id, writing=True)
+        entry = _key_target(service, db, service_id, writing=True, switching=switching)
+        if switching is not None:
+            service.switch_on_with_connection(db, service_id, actor, switching)
         ServiceConnectionRepository(db).save_connection(
             issued_hosts=connection_hosts(entry),
             service_id=service_id,
@@ -80,18 +86,18 @@ def _save_key(service, service_id, actor, values, choice):
     return service.service_view(service_id, actor, True)["company"]
 
 
-async def put_key(service, service_id, actor, values, *, choice=None):
+async def put_key(service, service_id, actor, values, *, choice=None, switch_on=False):
     """``choice``: what everybody may do with it. Without one, a connection in place keeps its own."""
     if service.reason in {"no-secret", "no-database"}:
         raise unavailable(service.reason)
-    name = await run_file_io(_key_name, service, service_id)
+    name, switching = await run_file_io(_key_start, service, service_id, switch_on)
     try:
-        await probe_service_key(service_id, values)
+        await probe_service_key(service_id, values, **({} if switching is None else {"while_off": True}))
     except ValueError:
         raise InvalidConnectionFields("Invalid connection fields.") from None
     except ServiceConnectionUnavailable as exc:
         raise _refusal(exc.reason, name) from None
-    return await run_drained_write("save checked company key", _save_key, (ConnectionRefusal,), service, service_id, actor, values, choice)
+    return await run_drained_write("save checked company key", _save_key, (ConnectionRefusal,), service, service_id, actor, values, choice, switching)
 
 
 def _check_target(service, service_id, scope, owner):

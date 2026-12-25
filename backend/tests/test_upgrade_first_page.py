@@ -1,0 +1,62 @@
+"""From the release before the new chat's rows to this one, and back from a copy.
+
+The database is built by Alembic at the released revision and filled through
+its own tables, so it can stand in a rehearsal of the upgrade.
+"""
+
+import os
+
+import pytest
+from test_first_page_routes import write_list
+from test_gateway_services import _RUN_MODEL
+from test_migration_0059_synths import EARLIER, Seed, Template
+
+from deerflow.config.app_config import AppConfig
+
+RELEASED = "0086_password_links"
+
+
+@pytest.fixture(scope="module", params=["sqlite", "postgres"])
+def released(request, tmp_path_factory):
+    """An installation of the release: somebody who had a reply, somebody new, and a chat nobody owns."""
+    if request.param == "postgres" and not os.environ.get("TEST_POSTGRES_URI"):
+        pytest.skip("requires TEST_POSTGRES_URI")
+    made = Template(request.param, tmp_path_factory.mktemp("first-page"))
+    try:
+        database = made.copy()
+        database.upgrade(RELEASED)
+        seed = Seed(database)
+        seed.person("ana")
+        seed.person("ben")
+        seed.add("runs", run_id="run-1", thread_id="old", user_id="ana", status="success", operation_kind="run", first_human_message="Hello", last_ai_message="Hi", metadata_json={}, created_at=EARLIER)
+        seed.add("threads_meta", thread_id="ownerless", user_id=None, status="idle", metadata_json={}, created_at=EARLIER)
+        seed.flush()
+        yield made, database
+    finally:
+        made.close()
+
+
+def test_the_upgrade_keeps_what_is_there_and_a_copy_brings_the_release_back(released, tmp_path):
+    made, database = released
+    before = database.contents()
+    copy = made.copy(database)
+    upgraded = made.copy(database)
+
+    upgraded.upgrade("head")
+
+    after = upgraded.contents()
+    changed = {name for name in before if before[name] != after[name]}
+    assert changed == {"alembic_version"}
+
+    # The list a configuration of the release could hold is read as before.
+    write_list(tmp_path)
+    planted = {"sandbox": {"use": "deerflow.sandbox.local:LocalSandboxProvider"}, "models": [_RUN_MODEL], "tenant_bundle": {"path": str(tmp_path)}, "ui": {"starters": [{"id": "old", "title": "Old", "prompt": "Old."}]}}
+    config = AppConfig.model_validate(planted)
+    assert [starter.id for starter in config.ui.starters] == ["old"]
+
+    # Closed, the page has nothing on anybody, so an export of their data is as before.
+    assert after["first_page_rows"] == []
+
+    # Going back is the copy made before the upgrade, not a downgrade of what was used since.
+    assert copy.contents() == before
+    assert copy.version() == [(RELEASED,)]

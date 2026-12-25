@@ -51,7 +51,10 @@ describe("AI models locale entries", () => {
       // The account belongs to the company, never to the substituted name.
       expect(
         forbidden.test(
-          (text as string).replace("company's {name} account", ""),
+          (text as string)
+            .replace("company's {name} account", "")
+            // Whose models answer, in the two sentences above the list.
+            .replace("{provider}'s models answer", ""),
         ),
         path,
       ).toBe(false);

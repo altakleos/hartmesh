@@ -39,6 +39,7 @@ from starlette.types import ASGIApp
 
 from app.gateway.auth.models import User
 from app.gateway.authz import AuthContext, Permissions
+from deerflow.runtime.runs.store.memory import MemoryRunStore
 from deerflow.runtime.user_context import reset_current_user, set_current_user
 
 # Default permission set granted to the stub user. Mirrors `_ALL_PERMISSIONS`
@@ -122,8 +123,8 @@ def make_authed_test_app(
 
     Returns:
         A ``FastAPI`` app with the stub middleware installed and
-        ``app.state.thread_store`` set to a permissive mock. The
-        caller is still responsible for ``app.include_router(...)``.
+        ``app.state.thread_store`` set to a permissive mock, and an empty
+        ``app.state.run_store``. The caller is still responsible for ``app.include_router(...)``.
     """
     factory = user_factory or _make_stub_user
     app = FastAPI()
@@ -131,11 +132,18 @@ def make_authed_test_app(
 
     repo = MagicMock()
     repo.check_access = AsyncMock(return_value=owner_check_passes)
-    # The owner-filtered read, for routes that require a real owner match
-    # rather than ``check_access``'s "or the row has no owner". Mirrors
-    # ``owner_check_passes`` so both gates answer the same way by default.
-    repo.get = AsyncMock(return_value={"thread_id": "stub"} if owner_check_passes else None)
+
+    # The owner-filtered read answers the same way as ``check_access``. Read
+    # without the filter, a refused thread has a row, and it is another's.
+    async def get(thread_id, *, user_id="the caller"):
+        if repo.check_access.return_value:
+            return {"thread_id": "stub"}
+        return {"thread_id": thread_id, "user_id": "somebody-else"} if user_id is None else None
+
+    repo.get = AsyncMock(side_effect=get)
     app.state.thread_store = repo
+    # The real server always has one. It is asked of a thread without an owner.
+    app.state.run_store = MemoryRunStore()
 
     return app
 

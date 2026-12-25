@@ -21,6 +21,8 @@ export interface SourceContext {
   keys: CompanyKey[];
   /** Provider display data from the Gateway. */
   providers: Record<string, ModelProvider>;
+  /** The reader's, where the server tells who gets a model's text. */
+  language?: string;
 }
 
 interface Form {
@@ -130,7 +132,11 @@ export function sourceLine(
  * Collapse repeated labels of available models. Map insertion order
  * makes the earliest label win when the counts are equal.
  */
-export function saidOnce(rows: ModelRow[], context: SourceContext) {
+export function saidOnce(
+  rows: ModelRow[],
+  context: SourceContext,
+  sentences: Sources = context.copy.above,
+) {
   const counts = new Map<string, { names: string[]; form: Form }>();
   if (context.keys.length) {
     for (const row of rows) {
@@ -152,7 +158,7 @@ export function saidOnce(rows: ModelRow[], context: SourceContext) {
       best = entry;
   }
   return {
-    above: best && render(best.form, context.copy.above),
+    above: best && render(best.form, sentences),
     quiet: new Set(best?.names ?? []),
   };
 }
@@ -166,12 +172,18 @@ export function topSentence(
     silent: boolean;
     noneOn: boolean;
     searchSays: boolean;
+    /** At least one recipient has an incomplete list of countries. */
+    placesOpen?: boolean;
   },
   copy: Copy,
 ): string {
   if (facts.hasKey) return copy.top.general;
   const quiet =
-    !facts.notices && !facts.silent && !facts.noneOn && !facts.searchSays;
+    !facts.notices &&
+    !facts.silent &&
+    !facts.noneOn &&
+    !facts.searchSays &&
+    !facts.placesOpen;
   const named = facts.provider !== null;
   const entry = quiet
     ? named

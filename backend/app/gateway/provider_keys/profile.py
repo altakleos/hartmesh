@@ -71,6 +71,18 @@ class ProfileRenderer:
         raw = environ.get(PROFILE_DIR_ENV, "").strip()
         return cls(Path(raw)) if raw else None
 
+    def with_pack(self, directory: Path) -> ProfileRenderer:
+        """This profile with *directory* as the product pack, to see what it would make of it."""
+        import copy
+
+        import yaml
+
+        template = yaml.safe_load(self._template)
+        other = copy.copy(self)
+        other._inputs = None
+        other._template = yaml.safe_dump({**template, "product_pack": {**(template.get("product_pack") or {}), "path": str(directory)}}, sort_keys=False)
+        return other
+
     def first_model(self, variable: str) -> Mapping[str, Any] | None:
         """The first model the catalog offers for *variable*'s provider, as the catalog writes it."""
         for fragment in self._catalog:

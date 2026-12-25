@@ -1,0 +1,224 @@
+## the page
+- dialog "设置":
+  - heading "设置" [level=2]
+  - button "关闭"
+  - navigation "设置分类":
+    - list:
+      - listitem:
+        - button "账号": 账号 default@test.local
+      - listitem:
+        - button "外观": 外观 浅色 · 中文
+      - listitem:
+        - button "通知": 通知 此浏览器已阻止通知
+      - listitem:
+        - button "渠道"
+      - listitem:
+        - button "记忆"
+      - listitem:
+        - button "连接": 连接 尚无连接
+      - listitem:
+        - button "关于": 关于 版本与支持
+    - heading "管理员设置" [level=3]
+    - list:
+      - listitem:
+        - button "人员和席位"
+      - listitem:
+        - button "AI 模型": AI 模型 已开启 7 个模型
+      - listitem:
+        - button "技能"
+  - region "AI 模型":
+    - heading "AI 模型" [level=1]
+    - paragraph: Northwind 已设置好这里的人发送消息时可以选择的 AI 模型。这里无需任何操作。
+    - region "可选择的模型":
+      - heading "可选择的模型" [level=2]
+      - paragraph: 关闭某个模型后，这里的任何人都无法使用它，例如费用较高的模型。
+      - list:
+        - listitem:
+          - text: Lumen 4 Flash 默认
+          - switch "Lumen 4 Flash" [checked]
+        - listitem:
+          - text: Orbit 5
+          - switch "Orbit 5" [checked]
+        - listitem:
+          - text: Quarry Max
+          - switch "Quarry Max" [checked]
+        - listitem:
+          - text: Glaze 5.4
+          - switch "Glaze 5.4" [checked]
+        - listitem:
+          - text: Kestrel Pro
+          - switch "Kestrel Pro" [checked]
+        - listitem:
+          - text: Glaze 5.3 Flash
+          - switch "Glaze 5.3 Flash" [checked]
+        - listitem:
+          - text: Heron Flash
+          - switch "Heron Flash" [checked]
+    - list:
+      - listitem:
+        - button "默认模型 Lumen 4 Flash"
+      - listitem:
+        - button "你公司自己的密钥 无 · 可选"
+      - listitem:
+        - button "网页搜索 内置搜索 · 无需密钥"
+
+## the question before a model is switched off
+- dialog "要关闭 Quarry Max 吗？":
+  - heading "要关闭 Quarry Max 吗？" [level=2]
+  - paragraph: 过去 30 天有 4 人使用过它，并有 1 个自定义智能体设置为使用它。在它重新开启前，他们会改用 Lumen 4 Flash。
+  - button "取消"
+  - button "关闭"
+  - button "关闭"
+
+## the model switched off
+- dialog "设置":
+  - heading "设置" [level=2]
+  - button "关闭"
+  - navigation "设置分类":
+    - list:
+      - listitem:
+        - button "账号": 账号 default@test.local
+      - listitem:
+        - button "外观": 外观 浅色 · 中文
+      - listitem:
+        - button "通知": 通知 此浏览器已阻止通知
+      - listitem:
+        - button "渠道"
+      - listitem:
+        - button "记忆"
+      - listitem:
+        - button "连接": 连接 尚无连接
+      - listitem:
+        - button "关于": 关于 版本与支持
+    - heading "管理员设置" [level=3]
+    - list:
+      - listitem:
+        - button "人员和席位"
+      - listitem:
+        - button "AI 模型": AI 模型 已开启 6 个模型
+      - listitem:
+        - button "技能"
+  - region "AI 模型":
+    - heading "AI 模型" [level=1]
+    - paragraph: Northwind 已设置好这里的人发送消息时可以选择的 AI 模型。这里无需任何操作。
+    - region "可选择的模型":
+      - heading "可选择的模型" [level=2]
+      - paragraph: 关闭某个模型后，这里的任何人都无法使用它，例如费用较高的模型。
+      - list:
+        - listitem:
+          - text: Lumen 4 Flash 默认
+          - switch "Lumen 4 Flash" [checked]
+        - listitem:
+          - text: Orbit 5
+          - switch "Orbit 5" [checked]
+        - listitem:
+          - text: Quarry Max 由 Ann Birch 于 2026年12月3日 关闭
+          - switch "Quarry Max"
+        - listitem:
+          - text: Glaze 5.4
+          - switch "Glaze 5.4" [checked]
+        - listitem:
+          - text: Kestrel Pro
+          - switch "Kestrel Pro" [checked]
+        - listitem:
+          - text: Glaze 5.3 Flash
+          - switch "Glaze 5.3 Flash" [checked]
+        - listitem:
+          - text: Heron Flash
+          - switch "Heron Flash" [checked]
+    - list:
+      - listitem:
+        - button "默认模型 Lumen 4 Flash"
+      - listitem:
+        - button "你公司自己的密钥 无 · 可选"
+      - listitem:
+        - button "网页搜索 内置搜索 · 无需密钥"
+
+## the model switched on
+- dialog "设置":
+  - heading "设置" [level=2]
+  - button "关闭"
+  - navigation "设置分类":
+    - list:
+      - listitem:
+        - button "账号": 账号 default@test.local
+      - listitem:
+        - button "外观": 外观 浅色 · 中文
+      - listitem:
+        - button "通知": 通知 此浏览器已阻止通知
+      - listitem:
+        - button "渠道"
+      - listitem:
+        - button "记忆"
+      - listitem:
+        - button "连接": 连接 尚无连接
+      - listitem:
+        - button "关于": 关于 版本与支持
+    - heading "管理员设置" [level=3]
+    - list:
+      - listitem:
+        - button "人员和席位"
+      - listitem:
+        - button "AI 模型": AI 模型 已开启 7 个模型
+      - listitem:
+        - button "技能"
+  - region "AI 模型":
+    - heading "AI 模型" [level=1]
+    - paragraph: Northwind 已设置好这里的人发送消息时可以选择的 AI 模型。这里无需任何操作。
+    - region "可选择的模型":
+      - heading "可选择的模型" [level=2]
+      - paragraph: 关闭某个模型后，这里的任何人都无法使用它，例如费用较高的模型。
+      - list:
+        - listitem:
+          - text: Lumen 4 Flash 默认
+          - switch "Lumen 4 Flash" [checked]
+        - listitem:
+          - text: Orbit 5
+          - switch "Orbit 5" [checked]
+        - listitem:
+          - text: Quarry Max
+          - switch "Quarry Max" [checked]
+        - listitem:
+          - text: Glaze 5.4
+          - switch "Glaze 5.4" [checked]
+        - listitem:
+          - text: Kestrel Pro
+          - switch "Kestrel Pro" [checked]
+        - listitem:
+          - text: Glaze 5.3 Flash
+          - switch "Glaze 5.3 Flash" [checked]
+        - listitem:
+          - text: Heron Flash
+          - switch "Heron Flash" [checked]
+    - list:
+      - listitem:
+        - button "默认模型 Lumen 4 Flash"
+      - listitem:
+        - button "你公司自己的密钥 无 · 可选"
+      - listitem:
+        - button "网页搜索 内置搜索 · 无需密钥"
+
+## asked
+GET /api/agent-instances/notices
+GET /api/ai-models
+GET /api/ai-models/summary
+GET /api/ai-models/web-search
+GET /api/channels/providers
+GET /api/company-model-keys
+GET /api/connections
+GET /api/features
+GET /api/human-input ?limit&offset&view
+GET /api/memory
+GET /api/models
+GET /api/plugins
+GET /api/scheduled-tasks/notices
+GET /api/skills
+GET /api/suggestions/config
+GET /api/threads/{id}/uploads/limits
+GET /api/v1/auth/me
+GET /api/v1/auth/preferences
+GET /api/v1/themes
+POST /api/langgraph/threads/search {limit, metadata.deerflow_sidecar, metadata.parent_thread_id, offset, sort_by, sort_order}
+POST /api/langgraph/threads/search {limit, offset, select[], sort_by, sort_order}
+POST /api/threads/{id}/workspace/prewarm
+PUT /api/ai-models/switch {name, on}

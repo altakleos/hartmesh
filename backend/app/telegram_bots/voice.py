@@ -231,11 +231,11 @@ def _gemini_entry(entry: ModelConfig, class_name: str, config: TelegramBotsConfi
 
 
 def voice_rows(app_config) -> list[ModelConfig]:
-    """The rows voice notes may take a key from: the lists' own, less those an administrator switched off.
+    """The rows voice notes may take a key from: the lists' own, less those that are off.
 
     A company key's entries, and the rows only a company key brings, never transcribe.
     """
-    off = {info.name for info in app_config.row_infos() if info.off is not None}
+    off = {info.name for info in app_config.row_infos() if not info.on}
     return [entry for entry in app_config.listed_models() if entry.name not in off]
 
 

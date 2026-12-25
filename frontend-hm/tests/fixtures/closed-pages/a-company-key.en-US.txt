@@ -1,0 +1,192 @@
+## the keys
+- dialog "Settings":
+  - heading "Settings" [level=2]
+  - button "Close"
+  - navigation "Sections of Settings":
+    - list:
+      - listitem:
+        - button "Account": Account default@test.local
+      - listitem:
+        - button "Appearance": Appearance Light · English
+      - listitem:
+        - button "Notifications": Notifications Blocked in this browser
+      - listitem:
+        - button "Channels"
+      - listitem:
+        - button "Memory"
+      - listitem:
+        - button "Connections": Connections None connected
+      - listitem:
+        - button "About": About Version and support
+    - heading "For administrators" [level=3]
+    - list:
+      - listitem:
+        - button "People and seats"
+      - listitem:
+        - button "AI models": AI models 7 models on
+      - listitem:
+        - button "Skills"
+  - region "Your company's own keys":
+    - button "Back to Settings"
+    - heading "Your company's own keys" [level=1]
+    - paragraph: If your company has its own account with a model provider, such as Anthropic or OpenAI, you can add its key here.
+    - paragraph: Most companies never need to. The models from Northwind work without one.
+    - button "Add a key"
+
+## the model providers
+- dialog "Settings":
+  - heading "Settings" [level=2]
+  - button "Close"
+  - navigation "Sections of Settings":
+    - list:
+      - listitem:
+        - button "Account": Account default@test.local
+      - listitem:
+        - button "Appearance": Appearance Light · English
+      - listitem:
+        - button "Notifications": Notifications Blocked in this browser
+      - listitem:
+        - button "Channels"
+      - listitem:
+        - button "Memory"
+      - listitem:
+        - button "Connections": Connections None connected
+      - listitem:
+        - button "About": About Version and support
+    - heading "For administrators" [level=3]
+    - list:
+      - listitem:
+        - button "People and seats"
+      - listitem:
+        - button "AI models": AI models 7 models on
+      - listitem:
+        - button "Skills"
+  - region "Add a key":
+    - button "Back to Settings"
+    - heading "Add a key" [level=1]
+    - text: 1 of 3
+    - paragraph: Where is the key from?
+    - heading "Tested with HartMesh" [level=2]
+    - list:
+      - listitem:
+        - button "Relayco"
+    - heading "Somewhere else" [level=2]
+    - list:
+      - listitem:
+        - button "Another address For a model provider that isn't listed. Its help pages must say that it works with apps made for OpenAI."
+
+## the key editor
+- dialog "Settings":
+  - heading "Settings" [level=2]
+  - button "Close"
+  - navigation "Sections of Settings":
+    - list:
+      - listitem:
+        - button "Account": Account default@test.local
+      - listitem:
+        - button "Appearance": Appearance Light · English
+      - listitem:
+        - button "Notifications": Notifications Blocked in this browser
+      - listitem:
+        - button "Channels"
+      - listitem:
+        - button "Memory"
+      - listitem:
+        - button "Connections": Connections None connected
+      - listitem:
+        - button "About": About Version and support
+    - heading "For administrators" [level=3]
+    - list:
+      - listitem:
+        - button "People and seats"
+      - listitem:
+        - button "AI models": AI models 7 models on
+      - listitem:
+        - button "Skills"
+  - region "Add a key":
+    - button "Back to Settings"
+    - heading "Add a key" [level=1]
+    - text: 2 of 3 Relayco key
+    - textbox "Relayco key":
+      - /placeholder: Paste the key
+    - paragraph: Create one in your account.
+    - link "Open that page":
+      - /url: https://relayco.example/
+    - paragraph: A saved key is never shown again, apart from its last four characters.
+    - paragraph: Conversations go to Relayco.
+    - paragraph: When one of these models answers, also in place of another model, the whole conversation and its files are sent to Relayco, which passes them on to whoever runs each model, and bills your company for it.
+    - button "Check the key"
+
+## the models of the key
+- dialog "Settings":
+  - heading "Settings" [level=2]
+  - button "Close"
+  - navigation "Sections of Settings":
+    - list:
+      - listitem:
+        - button "Account": Account default@test.local
+      - listitem:
+        - button "Appearance": Appearance Light · English
+      - listitem:
+        - button "Notifications": Notifications Blocked in this browser
+      - listitem:
+        - button "Channels"
+      - listitem:
+        - button "Memory"
+      - listitem:
+        - button "Connections": Connections None connected
+      - listitem:
+        - button "About": About Version and support
+    - heading "For administrators" [level=3]
+    - list:
+      - listitem:
+        - button "People and seats"
+      - listitem:
+        - button "AI models": AI models 7 models on
+      - listitem:
+        - button "Skills"
+  - region "Add a key":
+    - button "Back to Settings"
+    - heading "Add a key" [level=1]
+    - text: 3 of 3
+    - paragraph: Which models from this key?
+    - heading "Northwind already offers" [level=2]
+    - paragraph: People keep using the models from Northwind. Your key answers when they can't, also when the AI use Northwind includes has run out. Your company pays Relayco for those answers.
+    - list:
+      - listitem:
+        - checkbox "Blue" [checked]
+        - text: Blue
+    - heading "New for people here" [level=2]
+    - paragraph: Added to everyone's menu. Your company pays Relayco for them.
+    - list:
+      - listitem:
+        - checkbox "Amber"
+        - text: Amber
+    - paragraph: Each model is tested with one short message as it is added. Relayco may charge for it.
+    - button "Add 1 model"
+
+## asked
+GET /api/agent-instances/notices
+GET /api/ai-models
+GET /api/ai-models/summary
+GET /api/ai-models/web-search
+GET /api/channels/providers
+GET /api/company-model-keys
+GET /api/connections
+GET /api/features
+GET /api/human-input ?limit&offset&view
+GET /api/memory
+GET /api/models
+GET /api/plugins
+GET /api/provider-keys/catalog
+GET /api/scheduled-tasks/notices
+GET /api/skills
+GET /api/suggestions/config
+GET /api/threads/{id}/uploads/limits
+GET /api/v1/auth/me
+GET /api/v1/auth/preferences
+GET /api/v1/themes
+POST /api/company-model-keys/check {key, provider}
+POST /api/langgraph/threads/search {limit, metadata.deerflow_sidecar, metadata.parent_thread_id, offset, sort_by, sort_order}
+POST /api/langgraph/threads/search {limit, offset, select[], sort_by, sort_order}
+POST /api/threads/{id}/workspace/prewarm

@@ -68,6 +68,7 @@ export function useKeyAction({ refresh, onAct, failed, layer }: Details) {
     send: (signal: AbortSignal) => Promise<T>,
     finish: (answer: T) => void,
     write: boolean | ((answer: T) => boolean) = true,
+    refused?: (reason: AIModelsRefusal) => void,
   ) {
     const { signal } = account;
     if (pending || failed || signal.aborted) return;
@@ -91,6 +92,7 @@ export function useKeyAction({ refresh, onAct, failed, layer }: Details) {
         code ?? "",
       );
       if (changed || (write && !code)) await refresh(changed);
+      if (live() && reason instanceof AIModelsRefusal) refused?.(reason);
       if (live() && !changed)
         setError(
           valueIn(copy.failure, code) ??
@@ -103,6 +105,7 @@ export function useKeyAction({ refresh, onAct, failed, layer }: Details) {
                 address_changed: copy.changed,
                 managed: fill(copy.managed, { name: provider, provider }),
                 secret: fill(copy.secret, { provider }),
+                new_companies: t.aiModels.changed,
               },
               code,
             ) ??
@@ -167,7 +170,7 @@ export function KeyScreen(props: Details) {
     setLooked("");
     void action.run(
       copy.looking,
-      (signal) => discover(item, signal),
+      (signal) => discover(item, props.context.language, signal),
       (answer) => {
         const names = answer.models
           .filter((m) => answer.new.includes(m.id))

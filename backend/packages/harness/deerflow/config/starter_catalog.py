@@ -56,6 +56,8 @@ class StarterList:
     problems: tuple[str, ...] = ()
     #: A file that should have held the list, or may have, could not be read.
     unreadable: bool = False
+    #: The ids of entries that gave no row, where the id itself could be read.
+    left_out: tuple[str, ...] = ()
 
 
 _PRODUCT_ROWS = (
@@ -130,7 +132,9 @@ def load_starters(pack: str | Path | None, customer: str | Path | None, *, produ
     """The list that holds, with ``{product}`` filled in and every problem met on the way to it."""
     source, found = _LIST.that_holds(pack, customer)
     rows = found.entries if source else _PRODUCT_ROWS
-    return StarterList(source or "product", tuple(_named(row, product) for row in rows), found.problems, found.unreadable)
+    # A few lists' worth of ids at most.
+    left_out = tuple(identifier for identifier in found.left_out if _ID.fullmatch(identifier))[: 4 * MAX_STARTERS]
+    return StarterList(source or "product", tuple(_named(row, product) for row in rows), found.problems, found.unreadable, left_out)
 
 
 def report_lines(pack: str | Path | None, customer: str | Path | None = None) -> list[str]:

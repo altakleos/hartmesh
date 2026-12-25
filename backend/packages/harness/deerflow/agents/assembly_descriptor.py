@@ -51,6 +51,8 @@ _MODEL_METADATA_FIELDS = frozenset(
         "use",
         "context_window",
         "pricing",
+        "starts_off",
+        "good_for",
         "model_provider",
         "fallbacks",  # The middleware fingerprints the resolved chain.
         # Selects the HTTP clients on a tenant-written deployment, never the

@@ -150,11 +150,11 @@ class _OwnedThreadMetaStore(MemoryThreadMetaStore):
         if thread_id not in self._owners:
             return not require_existing
         owner = self._owners[thread_id]
-        return owner is None or owner == user_id
+        return owner is not None and owner == user_id
 
     async def get(self, thread_id, *, user_id=None):  # type: ignore[override]
         item = await self._store.aget(THREADS_NS, thread_id)
-        return dict(item.value) if item is not None else None
+        return item.value | {"user_id": self._owners.get(thread_id)} if item is not None else None
 
 
 class _RawStateAccessor:

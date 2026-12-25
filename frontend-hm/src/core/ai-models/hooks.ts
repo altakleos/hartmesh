@@ -6,39 +6,72 @@ import { useEffect, useState } from "react";
 import { useAuth } from "@/core/auth/AuthProvider";
 import { fillEntry } from "@/core/connections/presentation";
 import { selectAIModelsAttention } from "@/core/features/api";
+import { useGate } from "@/core/features/gates";
 import { useFeatures } from "@/core/features/hooks";
 import { useI18n } from "@/core/i18n/hooks";
 
 import { loadAIModels, loadCompanyKeys, loadSummary } from "./api";
 import { firstKeyProvider } from "./source-line";
+import { loadWhere, type Where } from "./where";
 
 function useAdministrator() {
   const { user } = useAuth();
   return { administrator: user?.system_role === "admin", id: user?.id ?? null };
 }
 
-export function useAIModels(editingKey = false, enabled = true) {
+/** The page's answers, of one moment. */
+async function read(told: boolean, locale: string, signal: AbortSignal) {
+  const load = () =>
+    Promise.all([
+      loadAIModels(signal),
+      loadCompanyKeys(signal),
+      told
+        ? loadWhere(locale, signal).catch((reason: unknown) => {
+            console.warn("Where the text goes can't be read", reason);
+            return null;
+          })
+        : null,
+    ]);
+  const whole = ([{ rows }, , where]: Awaited<ReturnType<typeof load>>) =>
+    !where || rows.every(({ name }) => where.models.has(name));
+  let answers = await load();
+  // Two answers of two moments: a model came in between.
+  if (!whole(answers)) answers = await load();
+  const [models, keys] = answers;
+  const where: Where | null = whole(answers) ? answers[2] : null;
+  const sources = { keys: keys.keys, providers: models.model_providers };
+  for (const { asked } of models.rows) {
+    if (
+      asked[0]?.kind === "company" &&
+      !firstKeyProvider(asked, sources)?.trim()
+    )
+      throw new Error("Missing billing destination");
+  }
+  return { models, keys, where, told };
+}
+
+/**
+ * *companies*: load the recipients as well. `told` is false without the server
+ * feature. `where` can be null despite `told`, after an error; the switches then
+ * only work in the direction of off.
+ */
+export function useAIModels(
+  editingKey = false,
+  enabled = true,
+  companies = false,
+) {
   const { administrator, id } = useAdministrator();
-  return useQuery({
-    queryKey: ["ai-models", id],
+  const { locale } = useI18n();
+  const told = useGate("where_text_goes") && companies;
+  return useQuery<Awaited<ReturnType<typeof read>>>({
+    queryKey: ["ai-models", id, ...(told ? [locale] : [])],
+    // The gate can open after the page did: the list stays meanwhile.
+    placeholderData: (shown, query) =>
+      query?.queryKey[1] === id ? shown : undefined,
     // Keep an open question tied to the version the reader saw.
     refetchOnWindowFocus: !editingKey,
     refetchOnReconnect: !editingKey,
-    queryFn: async ({ signal }) => {
-      const [models, keys] = await Promise.all([
-        loadAIModels(signal),
-        loadCompanyKeys(signal),
-      ]);
-      const sources = { keys: keys.keys, providers: models.model_providers };
-      for (const { asked } of models.rows) {
-        if (
-          asked[0]?.kind === "company" &&
-          !firstKeyProvider(asked, sources)?.trim()
-        )
-          throw new Error("Missing billing destination");
-      }
-      return { models, keys };
-    },
+    queryFn: ({ signal }) => read(told, locale, signal),
     enabled: administrator && enabled,
     retry: false,
   });

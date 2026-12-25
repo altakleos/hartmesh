@@ -137,6 +137,7 @@ import {
   useWorkspaceStartingLong,
 } from "@/core/turn-progress";
 import { formatUploadSize } from "@/core/uploads/file-validation";
+import { askedAboutByGroupIndex } from "@/core/who-can-see/answers";
 import { useCanHover } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
 
@@ -160,6 +161,7 @@ import { MarkdownContent } from "./markdown-content";
 import { MessageGroup } from "./message-group";
 import { MessageListItem } from "./message-list-item";
 import { MessageTokenUsageList } from "./message-token-usage";
+import { OpenWhoCanSee } from "./open-who-can-see";
 import { OpenReasoningProvider } from "./reasoning-disclosure";
 import { ReplyActions } from "./reply-actions";
 import { ReplyStatus } from "./reply-status";
@@ -822,6 +824,10 @@ function MessageListContent({
   );
   const webPageLinksByGroupIndex = useMemo(
     () => getWebPageLinksByGroupIndex(groupedMessages),
+    [groupedMessages],
+  );
+  const askedAbout = useMemo(
+    () => askedAboutByGroupIndex(groupedMessages),
     [groupedMessages],
   );
   const workspaceChangeAnchorGroupIndices = useMemo(
@@ -1523,6 +1529,12 @@ function MessageListContent({
         <WebPageLinks keys={webPageKeys} target={agentTarget} />
       ) : null;
 
+    const about = askedAbout.get(groupIndex);
+    const whoCanSee =
+      about && !mock && !isGroupLoading(groupIndex) ? (
+        <OpenWhoCanSee about={about} />
+      ) : null;
+
     const additions = placed.before.get(groupIndex);
     const replyIssue =
       showReplyDetails &&
@@ -1544,6 +1556,7 @@ function MessageListContent({
       !content &&
       !line &&
       !links &&
+      !whoCanSee &&
       (showReplyDetails || displays.length === 0) &&
       !additions &&
       !replyIssue &&
@@ -1572,6 +1585,7 @@ function MessageListContent({
           </div>
         ))}
         {links}
+        {whoCanSee}
         {stoppedBeforeThisReply && (
           <ReplyStatus
             issue="stoppedBeforeReply"

@@ -48,7 +48,7 @@ def route_env(monkeypatch):
         request.state.auth = authz.AuthContext(user, ["threads:read", "runs:create"])
         return await call_next(request)
 
-    app.state.thread_store = SimpleNamespace(check_access=AsyncMock(return_value=True))
+    app.state.thread_store = SimpleNamespace(check_access=AsyncMock(return_value=True), get=AsyncMock(return_value={"user_id": "somebody-else"}))
     app.dependency_overrides[get_config] = lambda: config
     app.include_router(models.router)
     app.include_router(suggestions.router)

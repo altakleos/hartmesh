@@ -3,18 +3,22 @@ import { useEffect, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { keyAddsText, keyNamedText, known } from "@/core/ai-models/companies";
 import { useSlow } from "@/core/ai-models/hooks";
 import {
   editKey,
+  keyAdds,
   loadChoices,
   loadKeyProviders,
   type Choice,
   type Result,
 } from "@/core/ai-models/keys";
+import type { Company } from "@/core/ai-models/types";
 import { useAuth } from "@/core/auth/AuthProvider";
 import { fill } from "@/core/connections/presentation";
 
 import { ModelChoices } from "./add-models";
+import { CompanyFacts } from "./company-facts";
 import { Notice, shownName } from "./first-screen";
 import { hasProvider, useKeyAction, usesKey, type Details } from "./key-screen";
 import { useKeyCopy } from "./keys-list";
@@ -25,12 +29,13 @@ type Props = Details & { fresh: string[]; finish: (message: string) => void };
 export function KeyEditor(props: Props) {
   const { item, name, models, restricted, layer, finish } = props;
   const replacing = layer === "replace";
-  const { copy, locale, t, provider, subject } = useKeyCopy();
+  const { copy, words, locale, t, provider, subject } = useKeyCopy();
+  const { language } = props.context;
   const action = useKeyAction(props);
   const { user } = useAuth();
   const choices = useQuery({
-    queryKey: ["key-choices", user?.id, item.id, item.version],
-    queryFn: ({ signal }) => loadChoices(item, signal),
+    queryKey: ["key-choices", user?.id, item.id, item.version, language],
+    queryFn: ({ signal }) => loadChoices(item, language, signal),
     retry: false,
     gcTime: 0,
     refetchOnWindowFocus: false,
@@ -49,7 +54,8 @@ export function KeyEditor(props: Props) {
   const [search, find] = useState("");
   const [draft, select] = useState<{ ids: string[]; version: number }>();
   const [tests, setTests] = useState<Result[]>([]);
-  const [complete, done] = useState(false);
+  /** What to say once the failed tests were read. */
+  const [complete, done] = useState("");
   const [loss, setLoss] = useState<{ lost: string[]; version: number }>();
   const [question, ask] = useState<{
     title: string;
@@ -57,6 +63,8 @@ export function KeyEditor(props: Props) {
     confirm: string;
     act: () => void;
   }>();
+  // Whom the server named since, instead of saving.
+  const [told, tell] = useState<Company[] | null>(null);
   const opener = useRef<HTMLElement>(null);
   const decision = useRef<HTMLParagraphElement>(null);
   useEffect(() => {
@@ -64,7 +72,11 @@ export function KeyEditor(props: Props) {
   }, [loss]);
   const ids = Array.from(new Set(item.models));
   const checked = draft?.version === item.version ? draft.ids : ids;
-  const pick = (ids: string[]) => select({ ids, version: item.version });
+  const pick = (ids: string[]) => {
+    // Whom the server named holds for the models it was asked about.
+    tell(null);
+    select({ ids, version: item.version });
+  };
   const lost = loss?.version === item.version ? loss.lost : undefined;
   const kept = ids.filter((id) => !lost?.includes(id));
   const active = models.rows.filter((r) => r.on);
@@ -86,6 +98,7 @@ export function KeyEditor(props: Props) {
   }
   const listing = {
     first: !!item.first,
+    companies: choices.data?.companies,
     models: options
       .filter((m) => !restricted || ids.includes(m.id))
       .map((m) => {
@@ -100,6 +113,13 @@ export function KeyEditor(props: Props) {
           : m;
       }),
   };
+  /** Undefined where the server doesn't tell who gets the text. */
+  const adds = replacing
+    ? // What is known of the key's models is of the address it was made for.
+      language
+      ? (told ?? [])
+      : undefined
+    : listing.companies && keyAdds(listing, checked, told);
   const label = (id: string) => options.find((m) => m.id === id)?.name ?? id;
 
   function untick(m: Choice, input: HTMLInputElement) {
@@ -147,6 +167,11 @@ export function KeyEditor(props: Props) {
     remove();
   }
 
+  const saidOf = (text: string, added?: Company[]) =>
+    [text, keyNamedText(added, words)]
+      .filter(Boolean)
+      .join(locale === "zh-CN" ? "" : " ");
+
   function save(last = false) {
     if (replacing && !key.trim()) return action.setError(copy.invalid);
     if (
@@ -172,24 +197,33 @@ export function KeyEditor(props: Props) {
       });
     }
     const change = replacing
-      ? { key: key.trim(), models: lost ? kept : undefined }
-      : { models: checked, last_model: last || undefined };
+      ? {
+          key: key.trim(),
+          models: lost ? kept : undefined,
+          companies: adds?.map(({ id }) => id),
+        }
+      : {
+          models: checked,
+          last_model: last || undefined,
+          companies: adds?.map(({ id }) => id),
+        };
     setTests([]);
     setLoss(undefined);
     void action.run(
       t.aiModels.acts.working,
       (signal) =>
-        editKey(item, change, signal, (result) =>
+        editKey(item, change, language, signal, (result) =>
           setTests((old) => [...old, result]),
         ),
       (answer) => {
         if (!replacing) {
-          if (answer.results.some((r) => !r.ok)) return done(true);
-          return finish(copy.modelSaved);
+          const saved = saidOf(copy.modelSaved, answer.added);
+          if (answer.results.some((r) => !r.ok)) return done(saved);
+          return finish(saved);
         }
         if (answer.replaced) {
           setKey("");
-          finish(copy.replaced);
+          finish(saidOf(copy.replaced, answer.added));
         } else if (
           answer.lost?.length &&
           kept.some((id) => !answer.lost?.includes(id))
@@ -203,9 +237,18 @@ export function KeyEditor(props: Props) {
         } else action.setError(copy.notSaved);
       },
       (answer) => answer.replaced !== false,
+      ({ code, companies }) => {
+        if (code === "new_companies") tell(companies);
+      },
     );
   }
 
+  const brings = replacing && !!adds?.length && (
+    <div className="space-y-2">
+      <p className="font-semibold">{keyAddsText(adds, words)}</p>
+      <CompanyFacts companies={known([], words.copy, adds)} words={words} />
+    </div>
+  );
   const readError = choices.isError
     ? choices
     : catalog.isError
@@ -241,7 +284,7 @@ export function KeyEditor(props: Props) {
     return (
       <>
         {results}
-        <Button onClick={() => finish(copy.modelSaved)}>{copy.done}</Button>
+        <Button onClick={() => finish(complete)}>{copy.done}</Button>
       </>
     );
   if (!replacing)
@@ -261,6 +304,7 @@ export function KeyEditor(props: Props) {
             untick,
           }}
           message={null}
+          adds={adds}
           save={() => save()}
         />
         {question && (
@@ -288,6 +332,8 @@ export function KeyEditor(props: Props) {
             models: new Intl.ListFormat(locale).format(lost.map(label)),
           })}
         </p>
+        {brings}
+        {language && action.message}
         <Button
           disabled={action.blocked || !kept.length}
           onClick={() => save()}
@@ -327,6 +373,7 @@ export function KeyEditor(props: Props) {
           />
         </label>
         {action.message}
+        {brings}
         <div className="text-muted-foreground text-xs">
           <p>
             {entry?.key.found?.[locale === "zh-CN" ? "zh" : "en"] ??

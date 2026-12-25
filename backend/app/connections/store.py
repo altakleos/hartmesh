@@ -5,6 +5,7 @@ from __future__ import annotations
 from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from typing import NamedTuple
 
 from sqlalchemy import delete, or_, select, update
 from sqlalchemy.exc import SQLAlchemyError
@@ -17,6 +18,12 @@ from deerflow.mcp.service_catalog import ServiceCatalog
 from deerflow.mcp.service_host_binding import address_hosts, client_hosts, connection_hosts
 from deerflow.persistence.service_connections.model import ConnectionClientRow, ProviderAppRow, ServiceConnectionRow, ServiceSignInRow
 from deerflow.persistence.service_connections.sql import ServiceConnectionRepository, end_lost_exchanges, old_losses, past_sign_ins
+
+
+class Switching(NamedTuple):
+    """An attempt that is to switch its service on, and when the switch had last been moved as it began."""
+
+    seen: datetime | None
 
 
 class ConnectionRefusal(Refusal):

@@ -135,11 +135,13 @@ def main(argv: list[str] | None = None) -> int:
             print(f"changed: sign-in service address: {before.sign_in_address or 'none'} to {catalogue.sign_in_address or 'none'}")
         for key in sorted(before.shared_apps().keys() - apps.keys()):
             print(f"removed: {key}: the provider's app")
+    from app.gateway import first_page
     from deerflow.config import job_catalog, synth_start
     from deerflow.config.starter_catalog import report_lines
 
-    for line in report_lines(args.directory, args.tenant):
-        print(line)
+    if first_page.FIRST_PAGE_READY:
+        for line in report_lines(args.directory, args.tenant):
+            print(line)
     if synth_start.SYNTH_START_READY:
         for line in job_catalog.report_lines(args.directory, args.tenant, catalogue):
             print(line)

@@ -348,3 +348,11 @@ def test_provider_file_is_optional_and_malformed_file_only_removes_provider(tmp_
     assert bundle.support_url is None and bundle.provider_name is None
     assert bundle.company_name == FULL_BRAND["company_name"]
     assert bundle.problems == ("provider.json: not a JSON object",)
+
+
+def test_the_new_form_of_the_starters_file_is_left_to_the_first_page(tmp_path):
+    (tmp_path / "starters.json").write_text('{"format": 1, "starters": []}', encoding="utf-8")
+
+    bundle = load_tenant_bundle(tmp_path)
+
+    assert bundle.starters is None and bundle.problems == ()
