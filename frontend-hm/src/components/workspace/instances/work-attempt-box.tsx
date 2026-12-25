@@ -6,12 +6,6 @@ import Link from "next/link";
 import { useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogTitle,
-} from "@/components/ui/dialog";
 import { usePersonName } from "@/components/workspace/person-name";
 import { synthURL } from "@/core/agent-instances/addresses";
 import {
@@ -37,6 +31,7 @@ import { useSpaceActionSignal } from "@/core/spaces/lifetime";
 import { pathOfThread } from "@/core/threads/utils";
 
 import { ProviderSupportLink } from "./execution-notice";
+import { StopDialog } from "./stop-dialog";
 import { WorkSources } from "./work-sources";
 
 /** The time of a task that ended without a result, as its page tells it. */
@@ -53,6 +48,8 @@ export interface WorkAttemptBoxProps {
   ofTask?: TimeOfTask | null;
   instance: SynthDetail;
   reader: RefusalReader;
+  /** Whoever has the task in hand, where that need not be the synth's owner. */
+  holder?: RefusalReader;
   record: WorkRecord;
   manager: boolean;
   collaborate: boolean;
@@ -161,6 +158,7 @@ function AttemptBox({
   ofTask,
   instance,
   reader,
+  holder = reader,
   record,
   manager,
   collaborate,
@@ -192,7 +190,6 @@ function AttemptBox({
   const [notice, setNotice] = useState<string | null>(null);
   const [accepted, setAccepted] = useState(false);
   const stopButton = useRef<HTMLButtonElement>(null);
-  const keepWorking = useRef<HTMLButtonElement>(null);
   const status = useRef<HTMLElement>(null);
   const attempt = record.attempt;
   const starter = usePersonName(attempt?.requester_id ?? "", true);
@@ -284,8 +281,10 @@ function AttemptBox({
   const stopAllowed =
     canStop &&
     hasCeiling(user?.permissions, "runs:cancel") &&
-    ((manager && isOwner(instance)) ||
-      (collaborate && attempt.requester_id === user?.id));
+    (record.mine !== undefined
+      ? manager || (collaborate && isOwner(instance))
+      : (manager && isOwner(instance)) ||
+        (collaborate && attempt.requester_id === user?.id));
   const filesFirst =
     attempt.contained &&
     ["outcome-uncertain", "storage-recovery", "host-replaced"].includes(
@@ -389,7 +388,7 @@ function AttemptBox({
           page.tooLong,
           [
             time.limit && page.limit(name, time.limit),
-            reader.isOwner && page.less,
+            holder.isOwner && page.less,
           ]
             .filter(Boolean)
             .join(gap),
@@ -508,53 +507,21 @@ function AttemptBox({
           {copy.retry}
         </Button>
       )}
-      <Dialog
+      <StopDialog
         open={confirmation !== null}
-        onOpenChange={(open) => {
-          if (!open && !busy) setConfirmation(null);
+        text={pages.stopDescription(name)}
+        busy={busy}
+        disabled={disabled}
+        close={() => setConfirmation(null)}
+        stop={() => {
+          if (confirmation) void stop(confirmation);
         }}
-      >
-        <DialogContent
-          onOpenAutoFocus={(event) => {
-            event.preventDefault();
-            keepWorking.current?.focus({ preventScroll: true });
-          }}
-          onCloseAutoFocus={(event) => {
-            event.preventDefault();
-            const target =
-              accepted || stopButton.current?.disabled
-                ? status.current
-                : stopButton.current;
-            target?.focus({ preventScroll: true });
-          }}
-        >
-          <DialogTitle className="border-b pb-4">{pages.stopTitle}</DialogTitle>
-          <DialogDescription className="text-foreground text-base">
-            {pages.stopDescription(name)}
-          </DialogDescription>
-          <div className="flex gap-2 border-t pt-4 [&>button]:flex-1">
-            <Button
-              variant="outline"
-              ref={keepWorking}
-              disabled={busy}
-              onClick={() => setConfirmation(null)}
-            >
-              {copy.keepWorking}
-            </Button>
-            <Button
-              disabled={disabled || busy}
-              variant="outline"
-              className="text-destructive"
-              aria-busy={busy}
-              onClick={() => {
-                if (confirmation) void stop(confirmation);
-              }}
-            >
-              {copy.stopNow}
-            </Button>
-          </div>
-        </DialogContent>
-      </Dialog>
+        focusAfter={() =>
+          accepted || stopButton.current?.disabled
+            ? status.current
+            : stopButton.current
+        }
+      />
     </section>
   );
 }

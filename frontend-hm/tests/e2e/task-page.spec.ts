@@ -184,16 +184,27 @@ async function serve(
       ...task,
     }),
   };
-  const question: InputRequest = inputRequest({
-    id: QUESTION,
-    instance_id: NOVA,
-    work_id: PIECE,
-    question: "The third shelf is empty. Should it be counted, too?",
-    reason: "Last week it was counted.",
-    expected_response: "Yes or no.",
-    can_answer: mine,
-    can_decide: mine,
+  // The work goes with its task: whose it is, and who else can open it.
+  const its = () => ({
+    ...server.work,
+    task: { id: "count", time: null },
+    giver_id: owner,
+    mine: server.task.mine,
+    open_to_everyone: server.task.open_to_everyone,
   });
+  const question = (): InputRequest => {
+    const can = mine || !!server.task.open_to_everyone;
+    return inputRequest({
+      id: QUESTION,
+      instance_id: NOVA,
+      work_id: PIECE,
+      question: "The third shelf is empty. Should it be counted, too?",
+      reason: "Last week it was counted.",
+      expected_response: "Yes or no.",
+      can_answer: can,
+      can_decide: can,
+    });
+  };
   await page.route("**/api/features", (route) =>
     route.fulfill({
       json: {
@@ -258,19 +269,19 @@ async function serve(
     if (request.method() === "GET") return route.fulfill({ json: server.task });
     if (pathname.endsWith("/opened"))
       return route.fulfill({ json: { id: "count", waits: false } });
-    server.sent.push({
-      path: pathname,
-      body: request.postDataJSON() as Record<string, unknown>,
-    });
+    const body = request.postDataJSON() as Record<string, unknown>;
+    server.sent.push({ path: pathname, body });
     const answer = server.answers.shift();
     if (answer === null) return route.abort();
+    if (!answer && pathname.endsWith("/open-to-everyone"))
+      server.task = { ...server.task, open_to_everyone: !!body.open };
     return route.fulfill(answer ?? { json: server.task });
   });
   await page.route("**/api/human-input/**", (route) =>
     route.fulfill({
       json: route.request().url().includes("/responses")
         ? { responses: [], has_more: false }
-        : question,
+        : question(),
     }),
   );
   const nova = synthDetail({
@@ -302,7 +313,7 @@ async function serve(
               action: "attempt_settled",
               actor_id: "default",
               created_at: at(24),
-              record: server.work,
+              record: its(),
               report: { attempt_id: server.work.attempt!.id },
             },
           ],
@@ -310,8 +321,7 @@ async function serve(
         },
       });
     if (path.endsWith(NOVA)) return route.fulfill({ json: nova });
-    if (path.endsWith(`/work/${PIECE}`))
-      return route.fulfill({ json: server.work });
+    if (path.endsWith(`/work/${PIECE}`)) return route.fulfill({ json: its() });
     if (path.endsWith(`/work/${OLDER}`)) return route.fulfill({ json: older });
     if (path.endsWith("/sharing"))
       return route.fulfill({
@@ -699,6 +709,86 @@ test("@phone it is opened to everyone after a question, by the keyboard alone", 
   ]);
 });
 
+test("@phone everyone is asked at a question, by the keyboard alone, and what was typed stays", async ({
+  page,
+}) => {
+  const server = await serve(page, "question");
+  await open(page);
+  const field = page.getByRole("textbox").first();
+  await field.fill("Yes, but only");
+  const ask = page.getByRole("button", { name: "Ask everyone", exact: true });
+  const asks = page.getByRole("dialog", { name: "Ask everyone?" });
+  for (const leave of [
+    () => page.keyboard.press("Enter"),
+    () => page.keyboard.press("Escape"),
+    () => page.goBack(),
+  ]) {
+    await ask.press("Enter");
+    await expect(asks.getByRole("button", { name: "Cancel" })).toBeFocused();
+    await expect(asks).toContainText("Today that is Casey Hall.");
+    await leave();
+    await expect(asks).toHaveCount(0);
+    await expect(ask).toBeFocused();
+  }
+  expect(server.sent).toEqual([]);
+  // It was not stored, or that is not known until it is read again.
+  for (const status of [0, 500, 409]) {
+    server.answers = [status ? { status, json: { detail: "x" } } : null];
+    await ask.press("Enter");
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("Enter");
+    await expect(page.getByText(/^That did not work/)).toBeVisible();
+    await expect(ask).toBeFocused();
+  }
+  server.sent.length = 0;
+  await ask.press("Enter");
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Enter");
+  await expect(
+    page.getByText(
+      "Everyone who can use Nova is asked. The first answer is enough.",
+    ),
+  ).toBeFocused();
+  await expect(ask).toHaveCount(0);
+  await expect(field).toHaveValue("Yes, but only");
+  await expect(
+    page.getByRole("switch", { name: "Open to everyone" }),
+  ).toBeChecked();
+  expect(server.sent).toEqual([
+    { path: "/api/synth-tasks/count/open-to-everyone", body: { open: true } },
+  ]);
+});
+
+for (const zh of [false, true])
+  test(`@phone a question fits large text, for the giver and for a colleague, Chinese ${zh}`, async ({
+    page,
+    isMobile,
+  }) => {
+    for (const mine of [true, false]) {
+      await serve(page, "question", { zh, mine });
+      await open(page);
+      await page.setViewportSize({ width: isMobile ? 320 : 1120, height: 640 });
+      await page.addStyleTag({ content: "html{font-size:200%!important}" });
+      const names = mine
+        ? zh
+          ? ["保存并恢复执行", "仅保存", "询问所有人"]
+          : ["Save and resume", "Save only", "Ask everyone"]
+        : [zh ? "保存并恢复执行" : "Save and resume"];
+      for (const name of names) {
+        const button = page.getByRole("button", { name, exact: true });
+        await button.scrollIntoViewIfNeeded();
+        expect(
+          await button.evaluate(
+            (element) => element.scrollWidth <= element.clientWidth,
+          ),
+        ).toBe(true);
+      }
+      expect(await sticksOut(page, "synth-task-page")).toEqual([]);
+      expect(await wide(page)).toBeLessThanOrEqual(0);
+      await page.unrouteAll({ behavior: "ignoreErrors" });
+    }
+  });
+
 test("@phone while it is edited the same question is asked, and Back leaves only that", async ({
   page,
 }) => {
@@ -836,6 +926,8 @@ test.describe("where the task is at home", () => {
           ["35", "done", { menu: "withdraw" }],
           ["36", "done", { end: true }],
           ["open", "done", { menu: "open" }],
+          ["ask", "question", { menu: "ask" }],
+          ["asked", "question", { mine: false }],
         ] as [
           string,
           string,
@@ -846,6 +938,10 @@ test.describe("where the task is at home", () => {
           await open(page, how.from);
           await page.waitForTimeout(600);
           if (how.menu === "open") await page.getByRole("switch").click();
+          else if (how.menu === "ask")
+            await page
+              .getByRole("button", { name: zh ? "询问所有人" : "Ask everyone" })
+              .click();
           else if (how.menu)
             await page
               .getByRole("button", { name: zh ? "更多" : "More", exact: true })

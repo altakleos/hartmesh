@@ -129,11 +129,14 @@ function useToday(synth: Pick<SynthView, "id">) {
 /** Asks before a task is there for more people than whoever gave it. */
 export function AskToOpen({
   synth,
+  question = false,
   returnFocus,
   close,
   confirm,
 }: {
   synth: Pick<SynthView, "id" | "name">;
+  /** Asked at a question of the task, which everyone is then asked. */
+  question?: boolean;
   returnFocus: RefObject<HTMLElement | null>;
   close: () => void;
   confirm: () => void;
@@ -153,10 +156,10 @@ export function AskToOpen({
         }}
       >
         <DialogHeader>
-          <DialogTitle>{copy.title}</DialogTitle>
+          <DialogTitle>{question ? copy.askTitle : copy.title}</DialogTitle>
         </DialogHeader>
         <DialogDescription className="text-foreground text-base wrap-anywhere">
-          {[copy.meaning(synth.name), today]
+          {[(question ? copy.askMeaning : copy.meaning)(synth.name), today]
             .filter(Boolean)
             .join(locale === "zh-CN" ? "" : " ")}
         </DialogDescription>
@@ -169,7 +172,7 @@ export function AskToOpen({
             className="h-auto shrink whitespace-normal"
             onClick={confirm}
           >
-            {copy.switch}
+            {question ? copy.ask : copy.switch}
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -212,6 +215,103 @@ export function TaskSwitch({
   ) : null;
 }
 
+/**
+ * Turns the switch of a stored task, and has every screen say what is stored.
+ * `sent` is what was sent until then. `turn` tells whether it was stored.
+ */
+export function useTurning(target: SwitchOf, open: boolean) {
+  const client = useQueryClient();
+  const capture = useSpaceActionSignal();
+  const busy = useRef(false);
+  const [sent, setSent] = useState<boolean>();
+  const [failed, setFailed] = useState(false);
+  async function turn(next: boolean) {
+    if (busy.current) return false;
+    busy.current = true;
+    const signal = capture();
+    setFailed(false);
+    setSent(next);
+    const error: unknown = await turnSwitch(target, next, signal).then(
+      () => null,
+      (reason: unknown) => reason,
+    );
+    if (!signal.aborted) {
+      // What is stored now; without an answer it may be open. Reading it again
+      // corrects this, and where that fails it goes on standing.
+      const known = !error ? next : isRefused(error) ? open : true;
+      const its = "task" in target ? target.task : target.work;
+      for (const queryKey of [["synth-tasks"], ["agent-work"]]) {
+        await client.cancelQueries({ queryKey });
+        client.setQueriesData<unknown>({ queryKey }, (read: unknown) => {
+          const one = read as
+            | { id?: string; task?: { id?: string } }
+            | null
+            | undefined;
+          return one?.id === its || one?.task?.id === its
+            ? { ...one, open_to_everyone: known }
+            : read;
+        });
+      }
+      await Promise.all(
+        ["synth-tasks", "scheduled-tasks", "agent-work", "attention"].map(
+          (key) => client.invalidateQueries({ queryKey: [key] }),
+        ),
+      );
+    }
+    busy.current = false;
+    if (signal.aborted) return false;
+    setSent(undefined);
+    setFailed(!!error);
+    return !error;
+  }
+  return { sent, failed, turn };
+}
+
+/** At a question of a closed task: asks the giver, and then everyone. */
+export function AskEveryone({
+  button,
+  synth,
+  sending,
+  disabled,
+  ask,
+}: {
+  button: RefObject<HTMLButtonElement | null>;
+  synth: Pick<SynthView, "id" | "name">;
+  sending: boolean;
+  disabled: boolean;
+  ask: () => void;
+}) {
+  const { locale } = useI18n();
+  const [asking, setAsking] = useState(false);
+  return (
+    <>
+      <Button
+        ref={button}
+        type="button"
+        variant="outline"
+        className="h-auto min-w-0 flex-auto px-2 font-semibold whitespace-normal md:flex-none md:px-4"
+        aria-busy={sending}
+        disabled={disabled || sending}
+        onClick={() => setAsking(true)}
+      >
+        {taskPageTranslations(locale).open.ask}
+      </Button>
+      {asking && (
+        <AskToOpen
+          question
+          synth={synth}
+          returnFocus={button}
+          close={() => setAsking(false)}
+          confirm={() => {
+            setAsking(false);
+            ask();
+          }}
+        />
+      )}
+    </>
+  );
+}
+
 function SavedSwitch({
   target,
   synth,
@@ -225,54 +325,16 @@ function SavedSwitch({
 }) {
   const { t, locale } = useI18n();
   const copy = taskPageTranslations(locale).open;
-  const client = useQueryClient();
-  const capture = useSpaceActionSignal();
   const id = useId();
   const control = useRef<HTMLButtonElement>(null);
-  const busy = useRef(false);
   const [asking, setAsking] = useState(false);
-  const [failed, setFailed] = useState(false);
   const [heard, setHeard] = useState("");
-  // Open from the moment that is sent, and closed only when that is stored.
-  const [sent, setSent] = useState<boolean>();
+  const { sent, failed, turn } = useTurning(target, open);
   const now = sent === true || open;
   const line = (on: boolean) => (on ? copy.everyone(synth.name) : copy.onlyYou);
   async function send(next: boolean) {
-    if (busy.current) return;
-    busy.current = true;
-    const signal = capture();
-    setFailed(false);
     setHeard("");
-    setSent(next);
-    const error: unknown = await turnSwitch(target, next, signal).then(
-      () => null,
-      (reason: unknown) => reason,
-    );
-    if (!signal.aborted) {
-      // What is stored now; without an answer it may be open. Reading it again
-      // corrects this, and where that fails it goes on standing.
-      const known = !error ? next : isRefused(error) ? open : true;
-      const [key, its] =
-        "task" in target
-          ? ["synth-tasks", target.task]
-          : ["agent-work", target.work];
-      await client.cancelQueries({ queryKey: [key] });
-      client.setQueriesData<unknown>({ queryKey: [key] }, (task: unknown) =>
-        (task as { id?: string } | null | undefined)?.id === its
-          ? { ...(task as object), open_to_everyone: known }
-          : task,
-      );
-      await Promise.all(
-        ["synth-tasks", "scheduled-tasks", "agent-work", "attention"].map(
-          (key) => client.invalidateQueries({ queryKey: [key] }),
-        ),
-      );
-    }
-    busy.current = false;
-    if (signal.aborted) return;
-    setSent(undefined);
-    setFailed(!!error);
-    if (!error) setHeard(line(next));
+    if (await turn(next)) setHeard(line(next));
   }
   return (
     <div className="border-t pt-4" aria-busy={sent !== undefined}>

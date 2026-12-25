@@ -18,12 +18,13 @@ from app.gateway.scheduled_task_errors import scheduler_error
 from app.gateway.scheduled_task_validation import _validate_schedule, prepare_resume_updates, validate_scheduled_task_update
 from app.gateway.storable_text import storable_text
 from app.gateway.stored_sources import with_sources
-from app.gateway.work_execution import make_and_start
+from app.gateway.work_execution import dispatch_work_stop, make_and_start, run_cancel_allowed
 from deerflow.agent_instances import timed_tasks
 from deerflow.agent_instances.attention import Attention
+from deerflow.agent_instances.others_tasks import OthersTasks
 from deerflow.agent_instances.task_switch import TaskSwitch
 from deerflow.agent_instances.timed_acts import Schedules, TimedTasks
-from deerflow.agent_instances.timed_task_contract import ChangeTask, MakeAndStart, MakeTask, OpenedTask, TaskAct, TurnSwitch
+from deerflow.agent_instances.timed_task_contract import ChangeTask, MakeAndStart, MakeTask, OpenedTask, StopOthers, TaskAct, TurnSwitch
 from deerflow.agent_instances.timed_task_views import TimedTaskViews, of_person
 from deerflow.agent_instances.work import AgentWork
 from deerflow.agent_instances.work_states import InvalidPosition
@@ -139,6 +140,25 @@ async def list_tasks_of_a_synth(instance_id: str, request: Request, state: Liter
 async def make_and_start_work(instance_id: str, body: MakeAndStart, request: Request):
     """Make an assignment and start it at once. ``refused`` says why it was made and not started."""
     return await make_and_start(request, instance_id=instance_id, body=body)
+
+
+@lists.get("/api/agent-instances/{instance_id}/others-tasks")
+@require_permission("agents", "read")
+async def list_others_tasks(instance_id: str, request: Request):
+    """For the synth's owner: whose closed tasks there are and how each stands, and nothing of what they say."""
+    return await OthersTasks(AgentWork(await _service(request))).list(actor=await _actor(request), instance_id=instance_id)
+
+
+@lists.post("/api/agent-instances/{instance_id}/others-tasks/{work_id}/stop")
+@require_permission("agents", "write")
+@require_permission("agents", "read")
+async def stop_others_task(instance_id: str, work_id: str, body: StopOthers, request: Request):
+    """The synth's owner ends the work they were shown, on a task they cannot read. Whoever gave it can resume it."""
+    work, actor = AgentWork(await _service(request)), await _actor(request)
+    can_stop = await run_cancel_allowed(request)
+    told, attempt_id = await OthersTasks(work).stop(actor=actor, instance_id=instance_id, work_id=work_id, operation_id=body.operation_id, key=body.attempt, can_stop=can_stop)
+    await dispatch_work_stop(request, work, actor=actor, instance_id=instance_id, work_id=work_id, expected_attempt_id=attempt_id)
+    return told
 
 
 @lists.put("/api/agent-instances/{instance_id}/work/{work_id}/open-to-everyone")

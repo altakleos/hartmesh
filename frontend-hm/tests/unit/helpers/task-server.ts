@@ -2,12 +2,14 @@ import type { Mock } from "@rstest/core";
 
 import type { WorkRecord } from "@/core/agent-instances/api";
 import type { SynthView } from "@/core/agent-instances/synths";
+import type { InputRequest, InputResponse } from "@/core/attention/api";
 import type { Person } from "@/core/people/api";
 import type {
   ScheduledTask,
   ScheduledTaskRun,
 } from "@/core/scheduled-tasks/types";
 import type {
+  OthersTask,
   SynthTask,
   SynthTaskDetail,
   TaskTime,
@@ -51,8 +53,13 @@ export const server = {
   work: null as WorkRecord | null,
   /** More without a time, the newest first. */
   works: [] as WorkRecord[],
+  /** What the synth's owner hears of other people's closed tasks. */
+  others: [] as OthersTask[],
   /** What happened to the work, the last first. */
   events: [] as unknown[],
+  /** What it asks, and what was answered. */
+  question: null as InputRequest | null,
+  replies: [] as InputResponse[],
   /** How many synths the person has, and how many tasks they may have. */
   mine: 0,
   limit: undefined as number | undefined,
@@ -74,7 +81,10 @@ export function serve(fetch: Mock) {
     tasks: [],
     work: null,
     works: [],
+    others: [],
     events: [],
+    question: null,
+    replies: [],
     mine: 0,
     limit: undefined,
     answers: [],
@@ -129,11 +139,19 @@ export function serve(fetch: Mock) {
           ...server.tasks,
         ],
       });
+    if (pathname.endsWith("/others-tasks"))
+      return json({ tasks: server.others });
     if (pathname.endsWith("/history"))
       return json({ events: server.events, has_more: false });
     if (pathname.endsWith("/lifecycle")) return json({ operations: [] });
     if (pathname === "/api/human-input")
       return json({ requests: [], counts: {}, has_more: false });
+    if (pathname.startsWith("/api/human-input/"))
+      return json(
+        pathname.endsWith("/responses")
+          ? { responses: server.replies, has_more: false }
+          : server.question,
+      );
     if (/^\/api\/synth-tasks\/[^/]+\/earlier$/.test(pathname)) {
       const query = new URL(url, "http://web.example.com").searchParams;
       const only = query.get("time");

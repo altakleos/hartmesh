@@ -10,9 +10,12 @@ from test_telegram_threads import close
 
 from app.telegram_bots.acts import Acts
 from app.telegram_bots.producer import Outbox
+from deerflow.agent_instances import timed_tasks
 from deerflow.persistence.agent_instances.human_input import HumanInputResponseRow
-from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow
+from deerflow.persistence.agent_instances.model import AgentInstanceRow
+from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkRow
 from deerflow.persistence.telegram_bots.model import TelegramActRow
+from deerflow.runtime.user_context import get_effective_user_id
 
 
 @pytest_asyncio.fixture
@@ -64,6 +67,62 @@ async def test_lost_response_recovers_exact_receipt_without_another_mutation(act
     recovered = await e.acts.check(identity)
     assert recovered.state == "done" and calls == [identity]
     assert (await e.human.get(actor=e.actor, request_id=e.request["id"]))["state"] == "answered"
+
+
+@pytest.fixture
+def starts(monkeypatch):
+    """Whose work the host begins. Beginning it is ``test_answer_starts``'s subject."""
+    from app.gateway import answer_starts
+
+    begun = []
+
+    async def activate(request, *, instance_id, work_id, body):
+        begun.append((get_effective_user_id(), work_id, body.operation_id))
+
+    async def allowed(*_needed):
+        return frozenset()
+
+    monkeypatch.setattr(timed_tasks, "SYNTH_TASKS_READY", True)
+    monkeypatch.setattr(answer_starts, "activate_work", activate)
+    monkeypatch.setattr(answer_starts, "require", allowed)
+    return begun
+
+
+async def given_by_casey(e):
+    async with e.db.sessions.begin() as writer:
+        await e.db.hold(writer, e.link.agent_ref, "casey", "shared")
+        (await writer.get(AgentInstanceRow, e.link.agent_ref)).sharing = "shared"
+        work = await writer.get(AgentWorkRow, e.work["id"])
+        work.creator_id, work.open_to_everyone = "casey", True
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("lost", [False, True], ids=["at once", "found by its receipt"])
+async def test_the_owners_answer_to_a_colleagues_task_lets_the_colleagues_work_go_on(actions, starts, monkeypatch, lost):
+    from deerflow.agent_instances.human_input import HumanInput
+
+    e, identity, whole = actions, operation(), HumanInput.respond
+    await given_by_casey(e)
+
+    async def lose(self, **kwargs):
+        await whole(self, **kwargs)
+        raise RuntimeError("lost response after commit")
+
+    if lost:
+        monkeypatch.setattr(HumanInput, "respond", lose)
+    act = await e.acts.respond(e.link, operation_id=identity, request_id=e.request["id"], request_revision=1, assignment_revision=1, text="The current guide.")
+    if lost:
+        assert (act.state, starts) == ("pending", [])
+        act = await e.acts.check(identity)
+    assert act.state == "done"
+    ((person, work_id, _start),) = starts
+    assert (person, work_id) == ("casey", e.work["id"])
+
+
+@pytest.mark.asyncio
+async def test_the_answer_to_ones_own_task_starts_nothing_by_itself(actions, starts):
+    act = await actions.acts.respond(actions.link, operation_id=operation(), request_id=actions.request["id"], request_revision=1, assignment_revision=1, text="The current guide.")
+    assert (act.state, starts) == ("done", [])
 
 
 @pytest.mark.asyncio
