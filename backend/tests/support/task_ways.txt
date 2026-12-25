@@ -200,8 +200,8 @@ h/tui/saved_threads.py: SavedThreads._require_empty SavedThreads._roots
 [account]
 # A person's deletion, export and access: what is theirs is chosen by the rules, nothing is shown.
 app/gateway/account_data/chats.py: _Chat.unfinished _checkpoints _follow_up_work _history _decide _delete _left _may_still_write _names_go _reserved _runs_in_memory _streams _works whose
-# Parts of ``whose``, which says nothing of a synth's conversation. They look at times and give back yes or no, or the times.
-app/gateway/account_data/chats.py: _all_from_replies _when_written
+# Parts of ``whose``, which says nothing of a synth's conversation, and what the operator's list asks after it. They compare and give back yes or no, or times.
+app/gateway/account_data/chats.py: _all_from_replies _named_as_saved _noted_with_a_reply _when_written states_are_missing
 app/gateway/account_data/register.py: <module>
 app/gateway/account_ends.py: account_work_of
 app/gateway/account_data/delete.py: _purge_search_rows with_data
