@@ -4,6 +4,7 @@ Bob gives the synth of Alice something. Casey can use the synth, too.
 """
 
 from datetime import UTC, datetime, timedelta
+from importlib import import_module
 from types import SimpleNamespace
 
 import pytest
@@ -35,6 +36,7 @@ from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, Agent
 from deerflow.persistence.user.access import DisabledIdentityRow
 
 pytestmark = pytest.mark.asyncio
+OPENING = import_module("deerflow.persistence.migrations.versions.0097_results_count_from_now")
 PEOPLE = (BOB, ALICE, CASEY)
 
 
@@ -213,6 +215,35 @@ async def test_only_what_began_after_the_update_is_new(news):
     await news.ends(attempt, "failed")
     assert await news.waits(BOB) == [] and await news.entries(BOB, "all") == []
     await news.ended(created_at=now + timedelta(seconds=1))
+    assert await news.waits(BOB) == FAILED
+
+
+async def _result(news):
+    await news.reports()
+
+
+async def _failure(news):
+    await news.ended()
+
+
+async def _stop(news):
+    attempt = await news.work("running")
+    await news.task.command(ALICE, "stop", attempt_id=attempt.id)
+    await news.ends(attempt)
+
+
+@pytest.mark.parametrize("end", [_result, _failure, _stop], ids=lambda end: end.__name__[1:])
+async def test_the_release_that_shows_news_begins_with_none(news, turn, end):
+    """Whatever an assignment came to before, its next end is the first that waits."""
+    await turn(news.task.id, True)
+    await end(news)
+    assert len(await news.waits(BOB)) == 1
+    async with news.company.sf() as session, session.begin():
+        await (await session.connection()).run_sync(OPENING.count_from_now)
+    assert await news.told() == [[], [], []] and await news.entries(BOB, "all") == []
+    reopened = dict(status="open", review_state="none", outcome_id=None, outcome_assignment_revision=None, outcome=None)
+    await news.company.write(AgentWorkRow, AgentWorkRow.id == news.task.id, **reopened)
+    await news.ended()
     assert await news.waits(BOB) == FAILED
 
 

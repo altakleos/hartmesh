@@ -1,0 +1,99 @@
+"""What assignments came to counts as new only from the release that shows it, whatever ended since their columns were added.
+
+The revision and the one before it are read from the migration file, so its
+number and ``down_revision`` are changed there alone.
+"""
+
+from datetime import UTC, datetime, timedelta
+from importlib import import_module
+
+import pytest
+import sqlalchemy as sa
+from alembic import command
+from test_migration_0059_synths import EARLIER
+from test_migration_0059_synths import template as template
+from test_migration_tasks_of_synths import REVISION as COLUMNS_ADDED
+from test_migration_tasks_of_synths import SYNTH_TASK, _add, _assign, _details, _work
+from test_migration_tasks_of_synths import before as before
+
+from deerflow.persistence import bootstrap
+
+(FILE,) = (path.stem for path in (bootstrap._MIGRATIONS_DIR / "versions").glob("*_results_count_from_now.py"))
+MIGRATION = import_module(f"deerflow.persistence.migrations.versions.{FILE}")
+REVISION, PREVIOUS = MIGRATION.revision, MIGRATION.down_revision
+
+
+@pytest.fixture
+def between(before):
+    """An installation that has the columns and has worked on since."""
+    before.upgrade(COLUMNS_ADDED)
+    # The first releases that had the column wrote nothing here for a new one.
+    _assign(before, "since")
+    before.upgrade(PREVIOUS)
+    return before
+
+
+def _at_a_set_time(database, *made):
+    """A synth's task and a time of it for each of these assignments; None is one for which nothing was made."""
+    _add(database, "scheduled_tasks", **SYNTH_TASK)
+    for number, work_id in enumerate(made):
+        time = f"time-{number}"
+        _add(database, "scheduled_task_runs", id=time, task_id="weekly", thread_id=time, scheduled_for=EARLIER, trigger="scheduled", status="success", occurrence_seq=number + 1)
+        _add(database, "scheduled_task_pieces", occurrence_id=time, task_id="weekly", work_id=work_id, repeats=True, due_at=EARLIER, starts=0, skipped=0)
+
+
+def _since(database):
+    return {work_id: since and (since if since.tzinfo else since.replace(tzinfo=UTC)) for work_id, (since,) in _work(database, "news_from").items()}
+
+
+def test_nothing_from_before_is_new_also_when_it_was_given_after_the_columns_came(between):
+    earlier, start = _since(between), datetime.now(UTC)
+    assert earlier["work"] < start and earlier["since"] is None
+    between.upgrade(REVISION)
+    assert set(_since(between)) == {"work", "since"}
+    assert all(start <= since <= datetime.now(UTC) for since in _since(between).values())
+
+
+def test_what_was_made_at_a_set_time_goes_on_without_it(between):
+    """Without a value it is told apart from an older one only by the time it was made for."""
+    _assign(between, "timed")
+    _at_a_set_time(between, "timed", None)
+    between.upgrade(REVISION)
+    since = _since(between)
+    assert since.pop("timed") is None
+    assert set(since) == {"work", "since"} and None not in since.values()
+
+
+def test_nothing_else_changes_so_that_what_waits_for_somebody_goes_on_waiting(between):
+    """A question, a review and what a task at a set time came to each wait by a row of their own."""
+    _add(between, "scheduled_tasks", **SYNTH_TASK)
+    _add(between, "scheduled_task_details", **_details(results_from=EARLIER, opened_key="seen", opened_by="ana", opened_at=EARLIER + timedelta(days=1)))
+    earlier, work = between.contents(), _work(between, "status", "review_state", "opened_key", "opened_by", "updated_at", "revision")
+    between.upgrade(REVISION)
+    later = between.contents()
+    assert _work(between, "status", "review_state", "opened_key", "opened_by", "updated_at", "revision") == work
+    for table in ("agent_work", "alembic_version"):
+        assert earlier.pop(table) != later.pop(table)
+    assert later == earlier and earlier["scheduled_task_details"]
+
+
+def test_going_back_keeps_what_was_written(between):
+    between.upgrade(REVISION)
+    contents = between.contents()
+    between.downgrade(PREVIOUS)
+    kept = between.contents()
+    assert contents.pop("alembic_version") != kept.pop("alembic_version") and kept == contents
+
+
+def test_a_new_database_needs_nothing_of_it(template):
+    database = template.copy()
+    database.upgrade(REVISION)
+    assert _work(database, "news_from") == {}
+
+    def columns(connection):
+        return {column["name"]: (str(column["type"]), column["nullable"]) for column in sa.inspect(connection).get_columns("agent_work")}
+
+    shape = database.run(columns)
+    command.stamp(database.config, PREVIOUS)
+    database.upgrade(REVISION)
+    assert database.run(columns) == shape
