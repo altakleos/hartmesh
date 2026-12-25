@@ -495,48 +495,60 @@ for (const typed of ["before", "after"] as const)
     await expect(composer(page)).toBeFocused();
   });
 
-test("@phone skills that arrive late leave the commands and the highlight where they are", async ({
-  page,
-}) => {
-  seed(page);
-  const chat = await openHeld(page);
-  await chat.startScripts();
-  await chat.type();
-  const skills = page.getByRole("listbox", { name: "Skill suggestions" });
-  const compact = skills.getByRole("option", { name: /compact/ });
-  const form = page.locator("form").filter({ has: composer(page) });
-  /** A new chat may still move as a whole. The person looks at the box. */
-  const aboveBox = async () => {
-    const [entry, box] = await Promise.all([
-      compact.boundingBox(),
-      form.boundingBox(),
-    ]);
-    return Math.round(box!.y - entry!.y);
-  };
-  await expect(compact).toBeVisible();
-  await page.keyboard.press("ArrowDown");
-  await expect(compact).toHaveAttribute("aria-selected", "true");
-  const before = await aboveBox();
-  chat.answer();
-  const options = skills.getByRole("option");
-  await expect(options).toContainText([
-    "/goal",
-    "/compact",
-    "/data-analysis",
-    "/frontend-design",
-  ]);
-  await expect(compact).toHaveAttribute("aria-selected", "true");
-  await expect.poll(aboveBox).toBe(before);
-  // The skills are a step away.
-  await page.keyboard.press("ArrowDown");
-  await expect(options.nth(2)).toBeInViewport({ ratio: 0.9 });
-  await page.keyboard.press("ArrowUp");
-  await page.keyboard.press("Enter");
-  await expect(composer(page)).toHaveValue("/compact ");
-  // Opened anew, the list has its usual order.
-  await composer(page).fill("/");
-  await expect(options.first()).toContainText("/data-analysis");
-});
+for (const [chat, path] of [
+  ["an open chat", route],
+  ["a new chat", "/workspace/chats/new"],
+] as const)
+  for (const [many, count] of [
+    ["two skills", 2],
+    ["more skills than the list can show", 9],
+  ] as const)
+    test(`@phone ${many} that arrive late in ${chat} leave the highlighted command in its place`, async ({
+      page,
+    }) => {
+      seed(page);
+      const arrival = gate();
+      await page.route("**/api/skills", async (call) => {
+        await arrival.passed;
+        await call.fulfill({
+          json: {
+            skills: Array.from({ length: count }, (_, i) => ({
+              name: `counting-${i + 1}`,
+              description: "Counts what is on a shelf.",
+              category: "public",
+              enabled: true,
+            })),
+          },
+        });
+      });
+      await page.goto(path);
+      await ready(page);
+      await composer(page).focus();
+      await page.keyboard.type("/");
+      const options = page
+        .getByRole("listbox", { name: "Skill suggestions" })
+        .getByRole("option");
+      const compact = options.filter({ hasText: "/compact" });
+      await expect(options).toHaveCount(2);
+      await page.keyboard.press("ArrowDown");
+      await expect(compact).toHaveAttribute("aria-selected", "true");
+      const before = (await compact.boundingBox())!.y;
+      arrival.open();
+      const first = options.first();
+      await expect(first).toContainText("/counting-1");
+      await expect(compact).toHaveAttribute("aria-selected", "true");
+      const after = (await compact.boundingBox())!.y;
+      expect(Math.abs(after - before)).toBeLessThan(1);
+      await expect(compact).toBeInViewport({ ratio: 1 });
+      if (count > 2) await first.scrollIntoViewIfNeeded();
+      await expect(first).toBeInViewport({ ratio: 0.99 });
+      await page.keyboard.press("Enter");
+      await expect(composer(page)).toHaveValue("/compact ");
+      // Opened anew, it begins at the top.
+      await composer(page).fill("/");
+      await expect(first).toHaveAttribute("aria-selected", "true");
+      await expect(first).toBeInViewport({ ratio: 0.99 });
+    });
 
 for (const [chat, path] of [
   ["an open chat", route],

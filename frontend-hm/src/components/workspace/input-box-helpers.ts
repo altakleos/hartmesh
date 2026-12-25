@@ -165,7 +165,6 @@ export function getMatchingSkillSuggestions(
   skills: Skill[],
   query: string,
   builtinCommands: SlashSuggestion[],
-  commandsFirst = false,
 ): SlashSuggestion[] {
   const normalizedQuery = query.toLowerCase();
   // A name the slash parsers refuse must not be offered here either. Both
@@ -218,10 +217,8 @@ export function getMatchingSkillSuggestions(
       kind: "skill" as const,
     }));
 
-  const matches = commandsFirst
-    ? [...builtinMatches, ...skillMatches]
-    : [...skillMatches, ...builtinMatches];
-  return matches.slice(0, MAX_SKILL_SUGGESTIONS);
+  // However many skills there are, they push no command out of the list.
+  return [...skillMatches, ...builtinMatches];
 }
 
 export function parseGoalCommand(value: string): GoalCommand | null {
