@@ -363,6 +363,16 @@ describe("getMatchingSkillSuggestions", () => {
     const result = getMatchingSkillSuggestions(skills, "", []);
     expect(result.length).toBeLessThanOrEqual(6);
   });
+
+  it("keeps every command, however many skills stand above them", () => {
+    const skills = Array.from({ length: 10 }, (_, i) =>
+      makeSkill(`skill-${i}`),
+    );
+    const commands = getMatchingSkillSuggestions([], "", builtins);
+    const all = getMatchingSkillSuggestions(skills, "", builtins);
+    expect(all.slice(-commands.length)).toEqual(commands);
+    expect(all).toHaveLength(6 + commands.length);
+  });
 });
 
 describe("readGoalResponseError", () => {

@@ -495,24 +495,93 @@ for (const typed of ["before", "after"] as const)
     await expect(composer(page)).toBeFocused();
   });
 
-test("@phone the commands are there at once, the skills join them, and an older draft stays away", async ({
-  page,
-}) => {
-  seed(page);
-  await page.goto("/workspace/chats/new");
-  await ready(page);
-  await composer(page).fill("Count the lower shelf.");
-  await expect.poll(() => saved(page)).toContain("Count the lower shelf.");
-  const chat = await openHeld(page);
-  await chat.startScripts();
-  await chat.type();
-  const skills = page.getByRole("listbox", { name: "Skill suggestions" });
-  await expect(skills.getByRole("option", { name: /compact/ })).toBeVisible();
-  await expect(skills).not.toContainText("frontend-design");
-  chat.answer();
-  await expect(skills).toContainText("frontend-design");
-  await expect(composer(page)).toHaveValue("/");
-});
+for (const [chat, path] of [
+  ["an open chat", route],
+  ["a new chat", "/workspace/chats/new"],
+] as const)
+  for (const [many, count] of [
+    ["two skills", 2],
+    ["more skills than the list can show", 9],
+  ] as const)
+    test(`@phone ${many} that arrive late in ${chat} leave the highlighted command in its place`, async ({
+      page,
+    }) => {
+      seed(page);
+      const arrival = gate();
+      await page.route("**/api/skills", async (call) => {
+        await arrival.passed;
+        await call.fulfill({
+          json: {
+            skills: Array.from({ length: count }, (_, i) => ({
+              name: `counting-${i + 1}`,
+              description: "Counts what is on a shelf.",
+              category: "public",
+              enabled: true,
+            })),
+          },
+        });
+      });
+      await page.goto(path);
+      await ready(page);
+      await composer(page).focus();
+      await page.keyboard.type("/");
+      const options = page
+        .getByRole("listbox", { name: "Skill suggestions" })
+        .getByRole("option");
+      const compact = options.filter({ hasText: "/compact" });
+      await expect(options).toHaveCount(2);
+      await page.keyboard.press("ArrowDown");
+      await expect(compact).toHaveAttribute("aria-selected", "true");
+      const before = (await compact.boundingBox())!.y;
+      arrival.open();
+      const first = options.first();
+      await expect(first).toContainText("/counting-1");
+      await expect(compact).toHaveAttribute("aria-selected", "true");
+      const after = (await compact.boundingBox())!.y;
+      expect(Math.abs(after - before)).toBeLessThan(1);
+      await expect(compact).toBeInViewport({ ratio: 1 });
+      if (count > 2) await first.scrollIntoViewIfNeeded();
+      await expect(first).toBeInViewport({ ratio: 0.99 });
+      await page.keyboard.press("Enter");
+      await expect(composer(page)).toHaveValue("/compact ");
+      // Opened anew, it begins at the top.
+      await composer(page).fill("/");
+      await expect(first).toHaveAttribute("aria-selected", "true");
+      await expect(first).toBeInViewport({ ratio: 0.99 });
+    });
+
+for (const [chat, path] of [
+  ["an open chat", route],
+  ["a new chat", "/workspace/chats/new"],
+] as const)
+  for (const [what, keys, text] of [
+    ["words", "Look again.", "Look again."],
+    ["a chosen command", "/", "/goal "],
+  ] as const)
+    test(`@phone ${what} from before the skills arrive in ${chat} win over an older draft`, async ({
+      page,
+    }) => {
+      seed(page);
+      await page.goto(path);
+      await ready(page);
+      await composer(page).fill("Count the lower shelf.");
+      await expect.poll(() => saved(page)).toContain("Count the lower shelf.");
+      const skills = gate();
+      await page.route("**/api/skills", async (call) => {
+        await skills.passed;
+        await call.fallback();
+      });
+      await page.reload();
+      await ready(page);
+      await composer(page).focus();
+      await page.keyboard.type(keys);
+      if (keys === "/") await page.keyboard.press("Enter");
+      await expect(composer(page)).toHaveValue(text);
+      skills.open();
+      await expect.poll(() => saved(page)).toContain(`"text":"${text}"`);
+      await expect(composer(page)).toHaveValue(text);
+      await expect(composer(page)).toBeFocused();
+    });
 
 test("@phone while a reply is written, Stop and Send are in view in a low window", async ({
   page,
