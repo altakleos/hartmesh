@@ -100,13 +100,22 @@ def _unproved(house, *names):
 
 def test_where_no_single_author_is_proved_nobody_gets_it(house):
     chats = _unproved(house, *UNPROVED)
-    renamed = chats["renamed between replies"] = house.chat()
-    assert house.ask("toni", renamed, "write").status_code == 200
-    house.sql(NO_OWNER, chat=renamed)
+    for what, request in {"renamed between replies": "write", "with a goal": "goal set"}.items():
+        chat = chats[what] = house.chat()
+        assert house.ask("toni", chat, request).status_code == 200
+        house.sql(NO_OWNER, chat=chat)
     listed, _changed = _listed(house)
     assert set(listed) == set(chats.values())
     assert all(entry["why"] and "author" not in entry for entry in listed.values())
-    assert "a new title or a goal" in listed[renamed]["why"]
+    assert {what for what, chat in chats.items() if "before_assign" not in listed[chat]} == {"nobody is named", "nothing is recorded"}
+
+    # One person is named in each of these, and in the last it is the wrong one.
+    begun, older = "nothing in it is older than the first reply of the person named", "something in it is older than the first reply of the person named"
+    for what, person, why in (("renamed between replies", "toni", begun), ("with a goal", "toni", begun), ("Casey came later", "casey", older)):
+        entry = listed[chats[what]]
+        assert (entry["named"], entry["why"].startswith(why)) == ([house.ids[person]], True), (what, entry)
+    assert _assigned(house, chats["with a goal"], house.ids["toni"])["owner"] == house.ids["toni"]
+    assert [house.ask(person, chats["with a goal"], "messages").status_code for person in ("casey", "toni")] == [404, 200]
 
 
 def test_the_operator_lists_them_and_decides(house):

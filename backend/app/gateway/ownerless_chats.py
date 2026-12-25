@@ -9,9 +9,11 @@ becomes its owner with the next visit. One that was written while sign-in was of
 in the terminal program, names an owner that is no account; several people may have
 written in it, so nobody gets it by visiting it. ``list`` changes nothing. Under
 ``without_owner`` it gives the ids of these conversations, with ``author`` where one is
-proved and ``why`` where none is. Under ``changed_hands`` are conversations with an
-owner that somebody else had begun, as far as the records tell: that person may have
-taken one over by its address, or was given it on purpose. ``assign`` leaves those alone.
+proved and ``why`` where none is. Who is ``named`` then has replies in it and may still
+be the wrong person, so ``before_assign`` says to ask first. Under ``changed_hands`` are
+conversations with an owner that somebody else had begun, as far as the records tell:
+that person may have taken one over by its address, or was given it on purpose.
+``assign`` leaves those alone.
 
 ``assign`` enters the account, by its id or its email address, as the owner of one
 conversation without any. That cannot be done while a reply is written in it, and never
@@ -98,8 +100,13 @@ async def read_all(app, sf, spans) -> dict[str, Any]:
         people = sorted(person for person in named[chat] if person is not None)
         times = [reply.created_at for reply in runs[chat]]
         entry = {"chat": chat, "has_row": chat in rows, "replies": len(times), "named": people, **_dates(*times[:1], *times[-1:], began.get(chat), ended.get(chat))}
-        author = people[0] if len(people) == 1 and people[0] in here and await whose(app, sf, people[0], chat) is Proof.THEIRS else None
-        without.append(entry | ({"author": author} if author else {"why": _why(chat in no_account and rows[chat].user_id, people, None in named[chat], deleted)}))
+        if len(people) == 1 and people[0] in here and await whose(app, sf, people[0], chat) is Proof.THEIRS:
+            without.append(entry | {"author": people[0]})
+            continue
+        # The person named can have come upon it later, and that shows only in what is older than their replies.
+        began_it = len(people) == 1 and await whose(app, sf, people[0], chat, going=True) is Proof.THEIRS
+        entry["why"] = _why(chat in no_account and rows[chat].user_id, people, None in named[chat], deleted, began_it)
+        without.append(entry | ({"before_assign": "ask who is named whose it is; being named does not prove it"} if here.intersection(people) else {}))
     changed = []
     for chat, row in sorted(rows.items()):
         if row.user_id is None or chat in synths | no_account:
@@ -116,7 +123,7 @@ def _utc(time: datetime) -> datetime:
     return datetime.fromisoformat(coerce_iso(time))
 
 
-def _why(owner: str | bool, people: list[str], unnamed: bool, deleted: set[str]) -> str:
+def _why(owner: str | bool, people: list[str], unnamed: bool, deleted: set[str], began_it: bool) -> str:
     if DEFAULT_USER_ID in (owner, *people):
         return "written while sign-in was off, or by a program without an account"
     if owner:
@@ -129,7 +136,9 @@ def _why(owner: str | bool, people: list[str], unnamed: bool, deleted: set[str])
         return "no reply is recorded for a person"
     if unnamed:
         return "some replies are recorded for nobody"
-    return "something in it came before or beside the replies of the person named, like a new title or a goal, or is another's or nobody's"
+    if began_it:
+        return "nothing in it is older than the first reply of the person named, but not all of it is proved to be theirs, like a new title or a goal"
+    return "something in it is older than the first reply of the person named, or is another's or nobody's"
 
 
 async def assign(app, sf, chat: str, account: str) -> dict[str, Any]:
