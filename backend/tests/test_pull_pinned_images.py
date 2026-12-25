@@ -146,9 +146,31 @@ def test_the_log_names_the_image_and_shows_what_the_registry_said(tmp_path, says
         assert f"::error title=Image pull failed::{AWAY}" in result.stdout
 
 
-# A pull with no time limit of its own. A comment on the line above that starts
-# "# Bare pull:" says why one is wanted.
-BARE_PULL = re.compile(r"^(?:(?:if|!|sudo|then|do)\s+)*docker\s+(?:image\s+|compose\s+)?pull\b|(?:&&|\|\||;)\s*(?:sudo\s+)?docker\s+(?:image\s+)?pull\b")
+# A pull with no time limit of its own, wherever in a command it stands. A comment
+# on the line above that starts "# Bare pull:" says why one is wanted.
+PULL = re.compile(r"\bdocker\s+(?:(?:image|compose)\s+)?pull\b")
+# What a line only says about a pull, and a pull that has a time limit.
+NOT_A_BARE_PULL = re.compile(r"::(?:error|warning)\b.*|\btimeout\s+\S+\s+docker\s+pull\b")
+
+
+def _is_bare_pull(line):
+    line = line.strip()
+    return not line.startswith("#") and bool(PULL.search(NOT_A_BARE_PULL.sub("", line)))
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        'docker pull "$image"',
+        "- run: docker image pull ghcr.io/example/x",
+        'for image in "${images[@]}"; do docker pull "$image"; done',
+        'while ! docker pull "$image"; do sleep 5; done',
+        'id=$(docker pull --quiet "$image")',
+        "xargs -n 1 docker pull < images.txt",
+    ],
+)
+def test_a_bare_pull_is_seen_wherever_it_stands(line):
+    assert _is_bare_pull(line)
 
 
 def test_no_workflow_pulls_an_image_without_trying_again():
@@ -156,8 +178,7 @@ def test_no_workflow_pulls_an_image_without_trying_again():
     for path in sorted([*(ROOT / ".github/workflows").glob("*.y*ml"), *(ROOT / ".github/actions").rglob("*.y*ml")]):
         lines = [line.strip() for line in path.read_text(encoding="utf-8").splitlines()]
         for number, line in enumerate(lines):
-            command = line.removeprefix("- ").removeprefix("run:").strip()
-            if BARE_PULL.search(command) and not lines[number - 1].startswith("# Bare pull:"):
+            if _is_bare_pull(line) and not lines[number - 1].startswith("# Bare pull:"):
                 found.append(f"{path.relative_to(ROOT)}:{number + 1}: {line}")
     assert not found, "use scripts/pull_pinned_images.sh:\n" + "\n".join(found)
 
