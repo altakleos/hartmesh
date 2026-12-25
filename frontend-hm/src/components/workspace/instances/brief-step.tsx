@@ -368,7 +368,7 @@ export function BriefStep({
   );
 }
 
-function FieldError({ id, children }: { id: string; children: string }) {
+export function FieldError({ id, children }: { id: string; children: string }) {
   return (
     <p id={id} className="text-bad flex items-start gap-2 text-sm" role="alert">
       <TriangleAlert className="mt-0.5 size-4 shrink-0" aria-hidden />

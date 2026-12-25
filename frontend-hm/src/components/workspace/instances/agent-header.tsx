@@ -18,6 +18,7 @@ import { StatusBlock } from "@/components/ui/status-block";
 import { usePersonNames } from "@/components/workspace/person-name";
 import { synthURL } from "@/core/agent-instances/addresses";
 import * as api from "@/core/agent-instances/api";
+import { mayCopy } from "@/core/agent-instances/copies";
 import { dateText } from "@/core/agent-instances/dates";
 import {
   agentBlock,
@@ -37,7 +38,9 @@ import { cn } from "@/lib/utils";
 import { AgentAvatar } from "./agent-avatar";
 import { ExecutionNotice } from "./execution-notice";
 import { NARROW_BUTTON } from "./narrow-button";
+import { NoPlaceNotice } from "./no-place-notice";
 import { ShareDialog } from "./share-dialog";
+import { useSharedCopy } from "./use-shared-copy";
 
 export function AgentAvailabilityNotice({
   instance,
@@ -124,6 +127,11 @@ function HeaderContent({
   const expandedScroller = useRef<HTMLElement>(null);
   const [error, setError] = useState<api.InstanceApiError | true | null>(null);
   const hintId = useId();
+  const noPlaceId = useId();
+  const sharedCopy = useSharedCopy();
+  // A change that is not finished may be the synth's deletion.
+  const copyOffered =
+    sharedCopy.offered && mayCopy(instance) && !lifecyclePending;
   const success = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (resumed) success.current?.focus({ preventScroll: true });
@@ -384,6 +392,9 @@ function HeaderContent({
             }
           />
         ))}
+      {copyOffered && sharedCopy.noPlace && (
+        <NoPlaceNotice id={noPlaceId} sentences={sharedCopy.noPlace} />
+      )}
       {usable && (
         <div className="@container">
           <div className="flex flex-wrap gap-2">
@@ -418,6 +429,26 @@ function HeaderContent({
                   {synths.select.share}
                 </Button>
               )}
+            {copyOffered && (
+              <Button
+                type="button"
+                variant="outline"
+                className={cn(
+                  "min-w-fit flex-1 aria-disabled:opacity-50 md:flex-none @max-[13rem]:basis-full",
+                  NARROW_BUTTON,
+                )}
+                aria-disabled={!!block || undefined}
+                aria-describedby={
+                  block ? hintId : sharedCopy.noPlace ? noPlaceId : undefined
+                }
+                onClick={() => {
+                  if (block) return;
+                  sharedCopy.start(instance.id, (page) => router.push(page));
+                }}
+              >
+                {synths.page.makeCopy}
+              </Button>
+            )}
           </div>
         </div>
       )}

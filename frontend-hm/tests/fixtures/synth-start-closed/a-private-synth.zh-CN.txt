@@ -1,0 +1,107 @@
+## the conversation
+- main:
+  - heading "Guide discussion" [level=1]
+  - button "隐藏菜单" [expanded]
+  - button "Guide discussion": Researcher 私有 Guide discussion
+  - button "此对话的更多操作"
+  - status
+  - img "Synth"
+  - heading "Researcher 已准备好" [level=2]
+  - paragraph: 它会在对话之间保留文件和记忆，也可以读取公司共享。
+  - paragraph: 只有你能使用 Researcher，它永远无法共享。
+  - list:
+    - listitem: 附加文件以交给 Researcher。
+    - listitem:
+      - link "在它的任务标签页给它分配任务。":
+        - /url: /workspace/instances?instance=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&tab=work
+  - group:
+    - group
+    - textbox "消息":
+      - /placeholder: 输入消息
+    - group:
+      - button "附件"
+      - button "说出你的消息"
+      - button "此消息的选项"
+      - button "发送" [disabled]
+  - paragraph: 只有你能使用 Researcher，它永远无法共享。
+  - separator [disabled]
+
+## its menu
+- dialog "Guide discussion":
+  - heading "Guide discussion" [level=2]
+  - button "此对话的文件"
+  - button "打开 Researcher 的页面"
+  - button "当你在此发送消息时，Researcher 可以使用：Sample Mail, 你的 Sample Mail。你输入或附加的内容可能被发往这些服务。"
+  - button "重命名"
+  - button "置顶对话"
+  - button "从我的列表中移除…"
+  - button "关闭"
+
+## its settings
+- main:
+  - button "隐藏菜单" [expanded]
+  - link "Synth":
+    - /url: /workspace/synths
+  - img "Synth"
+  - heading "Researcher" [level=1]
+  - text: 私有
+  - paragraph: 你是此 Synth 的所有者
+  - paragraph: 只有你能使用 Researcher，它永远无法共享。
+  - button "新建对话"
+  - tablist "Researcher":
+    - tab "对话"
+    - tab "文件"
+    - tab "任务"
+    - tab "设置" [selected]
+  - tabpanel "设置":
+    - button "名字 Researcher"
+    - link "职责说明 Research carefully and explain evidence.":
+      - /url: /workspace/instances?instance=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&tab=settings&section=brief
+    - link "公司连接 已开启 1 个":
+      - /url: /workspace/instances?instance=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&tab=settings&section=connections
+    - link "你的连接 已开启 1 个":
+      - /url: /workspace/instances?instance=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&tab=settings&section=my-connections
+    - link "记忆 开启":
+      - /url: /workspace/instances?instance=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&tab=settings&section=memory
+    - paragraph: 这是一个私有 Synth。只有你能使用它。它不能共享，也不能移交给他人。
+    - button "暂停… 恢复前，任何人都无法与它对话"
+    - button "删除… 删除它、它的记忆和所有文件"
+    - paragraph: Researcher 不会按计划自动启动。有人发送消息或启动任务时，它才会工作。
+    - region "职责说明":
+      - heading "职责说明" [level=2]
+      - text: 职责说明
+      - textbox "职责说明": Research carefully and explain evidence.
+      - paragraph: 这份说明也会指导 Researcher 记住什么。仅写明不得转述，并不能阻止它记住内容。如果不想让它记住某些内容，请在说明中写明。
+      - group: 高级设置
+      - paragraph: 保存职责说明会停止 Researcher 当前的工作，下一条消息会让它重新开始。之后，未完成的任务需要你在任务标签页确认后才能继续。
+      - button "保存职责说明"
+
+## asked
+GET /api/agent-instances/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+GET /api/agent-instances/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/connections
+GET /api/agent-instances/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/conversations/00000000-0000-0000-0000-000000000001/participants
+GET /api/agent-instances/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/definition
+GET /api/agent-instances/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/lifecycle
+GET /api/agent-instances/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/memory
+GET /api/agent-instances/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/my-connections
+GET /api/agent-instances/notices
+GET /api/ai-models/summary
+GET /api/channels/providers
+GET /api/features
+GET /api/human-input
+GET /api/langgraph/threads/00000000-0000-0000-0000-000000000001
+GET /api/langgraph/threads/00000000-0000-0000-0000-000000000001/runs
+GET /api/models
+GET /api/plugins
+GET /api/scheduled-tasks/notices
+GET /api/skills
+GET /api/suggestions/config
+GET /api/threads/00000000-0000-0000-0000-000000000001/messages/page
+GET /api/threads/00000000-0000-0000-0000-000000000001/runs/page
+GET /api/threads/00000000-0000-0000-0000-000000000001/shared-files
+GET /api/threads/00000000-0000-0000-0000-000000000001/token-usage
+GET /api/threads/00000000-0000-0000-0000-000000000001/uploads/limits
+GET /api/v1/auth/me
+GET /api/v1/themes
+POST /api/langgraph/threads/00000000-0000-0000-0000-000000000001/history
+POST /api/langgraph/threads/search

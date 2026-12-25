@@ -11,7 +11,11 @@ import {
   refusal,
   useConnectionCopy,
 } from "@/core/connections/hooks";
-import { signInReturnPath, vendorOf } from "@/core/connections/presentation";
+import {
+  choiceName,
+  signInReturnPath,
+  vendorOf,
+} from "@/core/connections/presentation";
 import type { Connections } from "@/core/connections/types";
 
 import {
@@ -66,7 +70,7 @@ function ConsumeReturn({
   const pathname = usePathname(),
     search = useSearchParams().toString(),
     router = useRouter();
-  const { copy, fmt } = useConnectionCopy();
+  const { copy, fmt, language, t } = useConnectionCopy();
   const pending = useRef<Promise<Connections> | null>(null);
   const handled = useRef(false);
   useEffect(() => {
@@ -98,6 +102,7 @@ function ConsumeReturn({
             const args = {
               service: name,
               name,
+              product: t.pages.appName,
               vendor: row ? vendorOf(row) : name,
               account: refused
                 ? (returned.account ?? copy.signIn.account)
@@ -115,7 +120,7 @@ function ConsumeReturn({
                 (success || works || LEFT_AS_IT_WAS.has(returned.outcome)))
             )
               service = returned.service_id;
-            if (success)
+            if (success) {
               notice = fmt(
                 returned.outcome === "reconnected"
                   ? copy.return.reconnected
@@ -124,7 +129,15 @@ function ConsumeReturn({
                     : copy.return.connected,
                 args,
               );
-            else if (works && returned.outcome === "declined")
+              const set =
+                company &&
+                returned.outcome === "connected" &&
+                choiceName(row?.choices, row?.company?.choice, language, args);
+              if (set)
+                notice +=
+                  (language === "zh" ? "" : " ") +
+                  fmt(copy.company.choice.set, { choice: set });
+            } else if (works && returned.outcome === "declined")
               notice = fmt(copy.return.still, args);
             else {
               const words = works
@@ -195,6 +208,18 @@ function ConsumeReturn({
     return () => {
       active = false;
     };
-  }, [id, role, marker, pathname, search, router, client, fmt, copy]);
+  }, [
+    id,
+    role,
+    marker,
+    pathname,
+    search,
+    router,
+    client,
+    fmt,
+    copy,
+    language,
+    t,
+  ]);
   return null;
 }

@@ -430,9 +430,11 @@ CHANGES = {
         "DELETE": """/api/account/export /api/files/{path:path} /api/shared-conversations/{publication_id} S S/connections/{connection_id} S/memory S/memory/facts/{fact_id}
         S/memory/profile S/my-connections/{service_id} S/sharing/{user_id}""",
         "PATCH": "S S/memory/facts/{fact_id} /api/spaces/{space_id}",
-        "PUT": """S/connections/{connection_id} S/home/content S/home/operations/content S/my-connections/{service_id} S/sharing/{user_id} /api/spaces/{space_id}/content
+        "PUT": """S/connections/{connection_id} S/connections/{connection_id}/choice S/home/content S/home/operations/content S/my-connections/{service_id}
+        S/my-connections/{service_id}/choice S/sharing/{user_id} /api/spaces/{space_id}/content
         /api/spaces/{space_id}/grants""",
-        "POST": """/api/account/export /api/agent-instances /api/agent-instances/company/owner /api/agent-instances/notices/seen /api/agent-instances/sharing /api/assistants/search
+        "POST": """/api/account/export /api/agent-instances /api/agent-instances/company/owner /api/agent-instances/instructions /api/agent-instances/notices/seen
+        /api/agent-instances/sharing /api/assistants/search
         S/before-upgrade/files/remove S/before-upgrade/files/save-to-library S/conversations S/files/recovery S/home/files S/home/operations S/library/remove-mine S/lifecycle
         S/lifecycle/abandon S/memory/facts S/memory/import S/owner S/work S/work/start /api/file-browser/v1/shared/remove /api/runs/stream /api/runs/wait /api/scheduled-tasks
         /api/scheduled-tasks/preview-cron /api/shared-conversations /api/shared-conversations/{publication_id}/continue /api/shared-conversations/{publication_id}/undo /api/spaces

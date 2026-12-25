@@ -2,6 +2,7 @@
 
 import json
 from datetime import UTC, datetime
+from functools import partial
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -27,6 +28,7 @@ from deerflow.agent_instances import timed_tasks
 from deerflow.agent_instances.contract import DefinitionSnapshot, Refusal
 from deerflow.agent_instances.work import AgentWork
 from deerflow.agent_instances.work_contract import DelegateWork
+from deerflow.config import synth_start
 from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow, AgentInstanceRow, AgentLifecycleRow
 from deerflow.persistence.base import Base
 from deerflow.persistence.spaces.model import SpaceRow
@@ -67,6 +69,7 @@ ROUTES = {
     "definition": ("GET", AGENT + "/definition", {}),
     "connections": ("GET", AGENT + "/connections", {}),
     "my-connections": ("GET", AGENT + "/my-connections", {}),
+    "choose-for-my-connection": ("PUT", AGENT + "/my-connections/sample-mail/choice", {"json": {"choice": "without"}}),
     "give-my-connection": ("PUT", AGENT + "/my-connections/sample-mail", {}),
     "remove-my-connection": ("DELETE", AGENT + "/my-connections/sample-mail", {}),
     "people": ("GET", AGENT + "/sharing", {}),
@@ -85,6 +88,7 @@ ROUTES = {
     "home-operation": ("GET", AGENT + f"/home/operations/{OPERATION}", {}),
     "chat": ("POST", AGENT + "/conversations", {"json": {"creation_id": CREATION}}),
     "remove-unfinished": ("DELETE", AGENT, {}),
+    "choose-for-connection": ("PUT", AGENT + "/connections/notices/choice", {"json": {"choice": "without"}}),
     "give-connection": ("PUT", AGENT + "/connections/notices", {}),
     "remove-connection": ("DELETE", AGENT + "/connections/notices", {}),
     "rename": ("PATCH", AGENT, {"json": {"generation": STALE, "name": "Renamed"}}),
@@ -105,6 +109,8 @@ ROUTES = {
     "delegate": ("POST", AGENT + "/work", {"json": {"operation_id": CREATION, "objective": "Review", "success_criteria": "Reviewed"}}),
     "tasks": ("GET", AGENT + "/tasks", {}),
     "make-and-start": ("POST", AGENT + "/work/start", {"json": {"operation_id": "9" * 32, "objective": "Review", "success_criteria": "Reviewed"}}),
+    "others-tasks": ("GET", AGENT + "/others-tasks", {}),
+    "stop-others-task": ("POST", AGENT + f"/others-tasks/{WORK}/stop", {"json": {"operation_id": OPERATION, "attempt": "a" * 32}}),
     "open-to-everyone": ("PUT", AGENT + f"/work/{WORK}/open-to-everyone", {"json": {"open": False}}),
     "command": ("POST", AGENT + f"/work/{WORK}/commands", {"json": {"operation_id": OPERATION, "expected_revision": STALE, "expected_assignment_revision": STALE, "action": "cancel"}}),
     "input": (
@@ -159,7 +165,10 @@ ROUTES = {
     "leave-conversation": ("POST", AGENT + "/conversations/{thread_id}/participants/leave", {"json": {}}),
 }
 # These exist only once synths have tasks at set times, which is so while one of them is asked.
-WITH_SET_TIMES = {"tasks", "make-and-start", "open-to-everyone"}
+WITH_SET_TIMES = {"tasks", "make-and-start", "others-tasks", "stop-others-task", "open-to-everyone"}
+
+# These are there only behind the gate; every other route is asked as released.
+ONCE_OPEN = {"choose-for-my-connection", "choose-for-connection"}
 
 ANSWERS = {
     "gone": (404, {"detail": "This synth is not available.", "reason": "unavailable"}),
@@ -251,7 +260,8 @@ async def surface(instances, tmp_path, monkeypatch):
         (await session.get(AgentInstanceRow, removed.id)).status = "deleted"
         (await session.get(SpaceRow, removed.home_id)).status = "deleted"
     app = _application(agents, authority, threads, monkeypatch)
-    return SimpleNamespace(agents=agents, authority=authority, sf=sf, agent=agent, removed=removed, chat=chat["thread_id"], removed_chat=removed_chat["thread_id"], work=work["id"], app=app)
+    gate = partial(monkeypatch.setattr, synth_start, "SYNTH_START_READY")
+    return SimpleNamespace(gate=gate, agents=agents, authority=authority, sf=sf, agent=agent, removed=removed, chat=chat["thread_id"], removed_chat=removed_chat["thread_id"], work=work["id"], app=app)
 
 
 async def _let(sf, agent, thread_id, held, *, joined):
@@ -314,6 +324,7 @@ def _recorded(response):
 
 async def _asked(client, surface, name, identifier, thread):
     method, path, options = ROUTES[name]
+    surface.gate(name in ONCE_OPEN)
     with pytest.MonkeyPatch.context() as patch:
         if name in WITH_SET_TIMES:
             patch.setattr(timed_tasks, "SYNTH_TASKS_READY", True)

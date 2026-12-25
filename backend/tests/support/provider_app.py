@@ -146,6 +146,7 @@ def seed(sessions, catalogue):
             connected_at=NOW,
             account_label=f"{owner or 'office'}@fennel.example.test" if service_id == "fern-mail" else None,
             scopes_granted=["openid"],
+            choice=None if owner else "with",
             state="needs-reconnect" if reason else "connected",
             state_reason=reason,
             state_since=NOW,

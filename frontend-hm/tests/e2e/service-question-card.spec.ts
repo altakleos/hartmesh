@@ -8,6 +8,7 @@ import {
   sampleCategories,
 } from "../fixtures/connection-catalogue";
 
+import { atEverySize, sideways } from "./utils/low-rows";
 import {
   handleRunStream,
   mockLangGraphAPI,
@@ -339,6 +340,89 @@ for (const response of ["waiting", "ended", 403, 404, "moved"] as const) {
     expect(runs).toHaveLength(0);
   });
 }
+
+const chosen = (synth: string | null) => ({
+  synth,
+  choice: { en: "Limited", zh: "受限" },
+});
+const HELD_BACK = "held_back" as const;
+const UNKNOWN = "unknown" as const;
+const UNSURE = [
+  "It isn't known whether your answer reached Sample Mail. Check there before you try again.",
+  "尚不清楚你的回答是否已送达 Sample Mail。请先在该服务中确认，再重试。",
+];
+const endings: [Partial<ServiceQuestionView>, string[]][] = [
+  [
+    { state: HELD_BACK, held_back: chosen("Garden help") },
+    [
+      "Your Sample Mail was not used for one step: it was set to “Limited” for Garden help.",
+      "有一个步骤没有使用你的 Sample Mail：当时你为 Garden help 设置的是“受限”。",
+    ],
+  ],
+  [
+    { state: HELD_BACK, scope: "company", held_back: chosen(null) },
+    [
+      "The company's Sample Mail was not used for one step: it was set to “Limited”.",
+      "有一个步骤没有使用公司的 Sample Mail：当时它设置为“受限”。",
+    ],
+  ],
+  [
+    { state: HELD_BACK, scope: "company", held_back: chosen("Garden help") },
+    [
+      "The company's Sample Mail was not used for one step: it was set to “Limited” for Garden help.",
+      "有一个步骤没有使用公司的 Sample Mail：当时它为 Garden help 设置的是“受限”。",
+    ],
+  ],
+  [{ state: UNKNOWN, held_back: chosen("Garden help") }, UNSURE],
+  [{ state: UNKNOWN, scope: "company" }, UNSURE],
+];
+for (const chinese of [false, true])
+  test(`a card that a choice ended, or nobody knows how, says so at every size, ${chinese ? "Chinese" : "English"} @phone @workspace-smoke`, async ({
+    page,
+  }) => {
+    test.setTimeout(120_000);
+    const card = await open(page, { chinese });
+    await page.route("**/api/features", (route) =>
+      route.fulfill({
+        json: {
+          agent_instances: { enabled: true, execution: "ready", reason: null },
+          synth_start: true,
+        },
+      }),
+    );
+    const answer = async (view: Partial<ServiceQuestionView>) => {
+      await page.unroute("**/service-questions/q1");
+      await page.route("**/service-questions/q1", (route) =>
+        route.fulfill({ json: view }),
+      );
+      await page.reload();
+      await expect(card).toBeVisible({ timeout: 30_000 });
+    };
+    const at = chinese ? 1 : 0;
+    for (const [view, lines] of endings) {
+      await answer({
+        request_id: "q1",
+        vendor: "Sample Suite",
+        service_id: "sample-mail",
+        scope: "personal",
+        ...view,
+      });
+      await expect(card).toContainText(lines[at]!);
+      await expect(card.getByRole("button")).toHaveCount(0);
+      await atEverySize(page, async () => {
+        expect(await sideways(card)).toBeLessThanOrEqual(1);
+      });
+    }
+    // The question stands there again: it can be answered, and nothing claims that it was not.
+    await answer({ ...question, answer_lost: true });
+    await expect(card.getByRole("alert")).toHaveText(UNSURE[at]!);
+    await expect(
+      card.getByRole("button", { name: "Do not send" }),
+    ).toBeEnabled();
+    await atEverySize(page, async () => {
+      expect(await sideways(card)).toBeLessThanOrEqual(1);
+    });
+  });
 
 for (const width of [320, 360, 640, 768, 1280]) {
   for (const chinese of [false, true]) {

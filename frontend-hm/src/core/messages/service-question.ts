@@ -36,6 +36,7 @@ export interface ServiceQuestionView {
     | "expired"
     | "not_done"
     | "not_answered"
+    | "held_back"
     | "unknown"
     | "waiting"
     | "ended";
@@ -51,6 +52,11 @@ export interface ServiceQuestionView {
   choices?: ServiceChoice[];
   withheld?: number;
   waiting_for?: string | null;
+  /**
+   * A choice ended the question: this synth's, or without one the company's.
+   * Also given with every `unknown` one about the person's own account.
+   */
+  held_back?: { synth: string | null; choice: { en: string; zh: string } };
   /** The question is open again after an answer that may have reached the service. */
   answer_lost?: boolean;
 }

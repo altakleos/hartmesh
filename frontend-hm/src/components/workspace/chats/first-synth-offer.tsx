@@ -6,9 +6,12 @@ import { Button } from "@/components/ui/button";
 import { useI18n } from "@/core/i18n/hooks";
 
 export function FirstSynthOffer({
+  start = false,
   create,
   dismiss,
 }: {
+  /** Creating a synth begins with what it should do. */
+  start?: boolean;
   create: () => void;
   dismiss: () => void;
 }) {
@@ -23,7 +26,7 @@ export function FirstSynthOffer({
       <div className="min-w-0 space-y-2">
         <p>
           <strong className="font-bold">{copy.question}</strong>{" "}
-          {copy.description}
+          {start ? t.synths.begin.introduction : copy.description}
         </p>
         <div className="flex flex-wrap gap-2">
           <Button

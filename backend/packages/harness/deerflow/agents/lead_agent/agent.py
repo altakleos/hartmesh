@@ -933,13 +933,15 @@ def _load_enabled_available_skills(
 
 def _reconnect_prompt(user_id: str) -> str:
     from deerflow.agent_instances.contract import Refusal
+    from deerflow.mcp.service_choice_notes import chat_prompt
     from deerflow.mcp.service_connections import connections_not_available, needing_reconnect
-    from deerflow.mcp.service_tools import take_unreached
+    from deerflow.mcp.service_tools import take_limited, take_unreached
 
-    unreached = take_unreached()
+    unreached, limited = take_unreached(), take_limited()
     try:
         connections = needing_reconnect(user_id)
         kept, private, ask = connections_not_available(user_id)
+        settings = chat_prompt(limited, user_id)
     except Refusal:
         # A temporarily unavailable connection store cannot supply instructions.
         return ""
@@ -968,6 +970,7 @@ def _reconnect_prompt(user_id: str) -> str:
             "Its tools can come back only with their next message. Do not tell them to reconnect it or to sign in. "
             "Do not use another account in its place, such as the company's account instead of the person's own, without saying so.\n</connections_not_reachable>"
         )
+    prompt += settings
     if not connections:
         return prompt
     lines = ["<connections_needing_reconnect>", "These connections stopped working and give you no tools in this run:"]
@@ -1936,10 +1939,10 @@ def _assemble_lead_agent_body(config: RunnableConfig, *, app_config: AppConfig, 
         runtime_scope=build_runtime_scope(execution=instance_execution, tools=authorized_tools, memory_enabled=memory_enabled and resolved_app_config.memory.enabled),
     )
     if connection_status is not None:
-        from deerflow.agent_instances.connection_tools import CONNECTION_GUIDANCE, personal_connection_guidance
+        from deerflow.agent_instances.connection_tools import CONNECTION_GUIDANCE, company_choice_guidance, personal_connection_guidance
         from deerflow.config.product_identity import identity_for
 
-        system_prompt += CONNECTION_GUIDANCE
+        system_prompt += CONNECTION_GUIDANCE + company_choice_guidance(connection_status)
         if getattr(connection_status, "personal_names", None):
             system_prompt += personal_connection_guidance(connection_status, identity_for(resolved_app_config)["name"], authorized_tools)
     if resolved_user_id and not instance_execution and not is_bootstrap and not cfg.get("is_subagent"):
@@ -1948,6 +1951,8 @@ def _assemble_lead_agent_body(config: RunnableConfig, *, app_config: AppConfig, 
             system_prompt += suggestion_prompt
     if instance_execution:
         graph_middlewares[0].allowed_tool_names = instance_tool_names(final_tools, graph_middlewares, external_positions)
+        if unissued := getattr(connection_status, "unissued", None):
+            graph_middlewares[0].unissued = unissued
         if instance_execution.execution_allowed:
             from deerflow.agent_instances.connection_tools import verify_connection_inventory
 

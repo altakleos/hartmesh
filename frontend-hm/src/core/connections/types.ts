@@ -14,8 +14,19 @@ export type ConnectionState =
   | "app-unavailable"
   /** Kept, and nothing uses it: only work accounts are allowed. */
   | "private-not-allowed";
+/** Whether an account may also be used for what the provider's list holds back. */
+export type ServiceChoice = "with" | "without";
+/** The words the service came with, where there is something to choose. */
+export type ServiceChoices = Record<
+  ServiceChoice,
+  { name: Localized; text: Localized }
+> & { note?: Localized | null };
 export interface Connection {
   state: ConnectionState;
+  /** Only the company's: what was saved, or null where nothing readable is. */
+  choice?: ServiceChoice | null;
+  /** How many shared synths a change to "without" takes something from. Absent where nobody counted. */
+  losing?: number;
   /** Made with another app than new sign-ins use. Signing in again changes that. */
   other_app?: boolean;
   /** That app is gone, so the connection stops by itself within the hour. */
@@ -126,8 +137,10 @@ export interface ServiceView extends ServiceMark {
   personal: Connection | null;
   company:
     | Connection
-    | Pick<Connection, "state" | "other_app" | "app_removed">
+    | Pick<Connection, "state" | "other_app" | "app_removed" | "choice">
     | null;
+  /** Null: nothing to choose. Absent: this installation does not ask yet. */
+  choices?: ServiceChoices | null;
 }
 export interface Connections {
   catalogue?: "ready" | "none" | "unreadable" | null;

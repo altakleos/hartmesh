@@ -31,7 +31,7 @@ def test_answer_table_is_empty_on_upgrade_and_blocks_lossy_rollback(template):
     db.upgrade("0073_service_questions")
     before = db.contents()
     db.upgrade("head")
-    assert db.version() == [("0089_tasks_of_synths",)]
+    assert db.version() == [("0093_sign_in_choice",)]
     assert db.rows("run_model_answers") == []
     db.write("INSERT INTO run_model_answers (id, run_id, row, display_name, message_id, key_kind, subagent, at) VALUES ('a', 'r', 'one', 'One', 'm', 'company', false, CURRENT_TIMESTAMP)")
     with pytest.raises(RuntimeError, match="answer"):

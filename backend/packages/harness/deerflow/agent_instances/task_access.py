@@ -24,7 +24,7 @@ from sqlalchemy.orm import aliased
 
 from deerflow.agent_instances import agent_access
 from deerflow.config.auth_config import LOCAL_ACCOUNT_ISSUER
-from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow, AgentInstanceRow
+from deerflow.persistence.agent_instances.model import AgentInstanceRow
 from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkRow
 from deerflow.persistence.scheduled_task_details.model import ScheduledTaskDetailsRow, ScheduledTaskPieceRow
 from deerflow.persistence.user.access import DisabledIdentityRow
@@ -91,10 +91,9 @@ def who_else(user_id, column=UserRow.id):
 
     None for one this person has in hand. For a query on ``AgentWorkRow`` and ``AgentInstanceRow``.
     """
-    account, grant = aliased(UserRow), AgentInstanceGrantRow
+    account = aliased(UserRow)
     holder = case((or_(_the_owners(), has_left(_given_by)), AgentInstanceRow.owner_id), else_=_given_by)
-    granted = select(grant.user_id).where(grant.instance_id == AgentInstanceRow.id).correlate(AgentInstanceRow)
-    found = select(getattr(account, column.key)).where(account.id == holder, or_(account.id == AgentInstanceRow.owner_id, account.id.in_(granted))).correlate_except(account)
+    found = select(getattr(account, column.key)).where(account.id == holder, agent_access.has_access(account.id)).correlate_except(account)
     return case((_in_hand(user_id), None), else_=func.coalesce(found.scalar_subquery(), ""))
 
 

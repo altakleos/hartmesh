@@ -9,7 +9,9 @@ from fastapi.encoders import jsonable_encoder
 from sqlalchemy import func, select
 from sqlalchemy.orm import aliased
 
-from deerflow.agent_instances import agent_access, conversation_people, task_access, upgrade_move
+from deerflow.agent_instances import agent_access, conversation_people, jobs, task_access, upgrade_move
+from deerflow.config import synth_start
+from deerflow.mcp.service_catalog import current_service_catalog
 from deerflow.persistence.agent_instances.model import AgentConversationRow, AgentDefinitionRevisionRow, AgentInstanceRow
 from deerflow.persistence.spaces.model import SpaceRow
 from deerflow.persistence.thread_meta.model import ThreadMetaRow
@@ -181,8 +183,14 @@ async def detail(app, service, instance, *, actor):
         from app.gateway.storage_spaces import execution_state
 
         state = await execution_state(app, instance.id)
+    kept = {}
+    if synth_start.SYNTH_START_READY and agent_access.manages(instance.access):
+        offered = {entry.id for entry in current_service_catalog().entries()}
+        async with service._sf() as session:
+            kept["job"] = await jobs.for_owner(session, instance.id, actor.subject_id, offered)
     return {
         **await view(service, actor, instance),
+        **kept,
         "home_generation": home_generation,
         "activity": {"assignments": assignments, "last_active_at": _date(last_active), "open_conversations": count},
         "home": home,

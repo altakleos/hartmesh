@@ -253,9 +253,12 @@ test(
         },
       });
     });
+    // The page's line about the models loads late and reads the features, then this.
+    const lastPart = page.waitForResponse("**/api/ai-models/summary");
     await openAccountMenu(page);
     const entry = page.getByRole("button", { name: title, exact: true });
-    await expect.poll(() => featureReads).toBeGreaterThan(0);
+    await lastPart;
+    expect(featureReads).toBeGreaterThan(0);
     await expect(entry).toBeVisible();
     const before = featureReads;
     await entry.click();

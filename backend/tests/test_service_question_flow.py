@@ -282,6 +282,90 @@ async def test_a_copied_conversation_remembers_a_lost_answer(store, service):
     assert "no effect" not in _text(SEEN[-1])
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("lost_first", [False, True])
+async def test_a_copied_conversation_remembers_an_approval_that_was_carried_out(store, service, lost_first):
+    service.tool_answers["echo"] = AskingService(TWO, then=["drop", "complete"] if lost_first else "complete")
+    tool = await _tool(service)
+    chat = Conversation([tool], [_call(tool), AIMessage(content="Sent.")])
+    if lost_first:
+        request_id = await _lost(store, chat)
+    else:
+        _, request_id = _card(await chat.turn(HumanMessage("Send the reply."), "run-1"))
+    await _answer(store, request_id, "ALLOW_THIS_TIME", "run-3")
+    await chat.turn(_answer_message(request_id), "run-3")
+    await store.questions.delete_by_thread(THREAD)
+    chat.rebuild([tool], [AIMessage(content="It was sent.")])
+    await chat.turn(HumanMessage("What about it?"), "run-4")
+    told = _text(SEEN[-1])
+    assert "done:ALLOW_THIS_TIME" in told and "no effect" not in told and "nobody knows" not in told
+
+
+async def _asked_again(store, service, *, lost_first, then):
+    """An approval after which the service asks once more, and what it does with the next one."""
+    service.tool_answers["echo"] = AskingService(TWO, then=[*(["drop"] if lost_first else []), "ask", then])
+    tool = await _tool(service)
+    chat = Conversation([tool], [_call(tool), AIMessage(content="As you see.")])
+    first = await _lost(store, chat) if lost_first else _card(await chat.turn(HumanMessage("Send the reply."), "run-1"))[1]
+    await _answer(store, first, "ALLOW_THIS_TIME", "run-3")
+    return chat, tool, first
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("lost_first", [False, True])
+async def test_a_question_that_is_kept_back_before_it_is_shown_is_not_called_undone_after_a_lost_answer(store, service, lost_first, monkeypatch):
+    """The service asks again, and a choice has meanwhile kept back the tool of the company's account."""
+    chat, _tool_, first = await _asked_again(store, service, lost_first=lost_first, then="complete")
+    kept = iter([None, {"held_by": None}])
+
+    async def held_back(*_args):
+        return next(kept)
+
+    monkeypatch.setattr("deerflow.persistence.service_questions.sql._held_back", held_back)
+    messages = await chat.turn(_answer_message(first), "run-3")
+    told = next(message for message in reversed(messages) if isinstance(message, ToolMessage))
+    assert told.text == (words.UNKNOWN_COMPANYS if lost_first else words.HELD_BACK_COMPANYS).replace("{vendor}", "records")
+    assert told.artifact == {"service_question_outcome": {"request_id": first}}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("lost_first", [False, True])
+@pytest.mark.parametrize("answered", [False, True])
+async def test_a_copied_conversation_remembers_what_came_before_the_service_asked_again(store, service, lost_first, answered):
+    chat, tool, first = await _asked_again(store, service, lost_first=lost_first, then="complete")
+    _, second = _card(await chat.turn(_answer_message(first), "run-3"))
+    if answered:
+        await _answer(store, second, "ALLOW_THIS_TIME", "run-4")
+        await chat.turn(_answer_message(second), "run-4")
+    await store.questions.delete_by_thread(THREAD)
+    chat.rebuild([tool], [AIMessage(content="Please look.")])
+    await chat.turn(HumanMessage("What about it?"), "run-5")
+    cards = [message.text for message in SEEN[-1] if isinstance(message, ToolMessage) and (message.id or "").startswith(CARD_ID_PREFIX)]
+    notices = {name: getattr(words, name).replace("{vendor}", "records") for name in ("NOT_ANSWERED", "UNKNOWN", "DECLINED")}
+    read = [[name for name, notice in notices.items() if notice in card] for card in cards]
+    assert read == [[], [] if answered else ["UNKNOWN" if lost_first else "NOT_ANSWERED"]]
+    assert not answered or "done:ALLOW_THIS_TIME" in _text(SEEN[-1])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("lost_first", [False, True])
+async def test_a_refusal_on_its_way_did_nothing_unless_an_earlier_answer_may_have(store, service, lost_first):
+    """Another run of the conversation reads the card while the refusal's own run is going."""
+    service.tool_answers["echo"] = AskingService(TWO, then="drop")
+    tool = await _tool(service)
+    chat = Conversation([tool], [_call(tool)])
+    if lost_first:
+        request_id = await _lost(store, chat)
+    else:
+        _, request_id = _card(await chat.turn(HumanMessage("Send the reply."), "run-1"))
+    await _answer(store, request_id, "DENY_REQUEST", "run-3", kind="decline")
+    chat.rebuild([tool], [AIMessage(content="Please look.")])
+    await chat.turn(HumanMessage("What about it?"), "run-4")
+    seen_card = next(message for message in SEEN[-1] if isinstance(message, ToolMessage))
+    notices = {words.DECLINED, words.UNKNOWN.replace("{vendor}", "records"), words.NOT_ANSWERED.replace("{vendor}", "records")}
+    assert {notice for notice in notices if notice in seen_card.text} == {words.UNKNOWN.replace("{vendor}", "records") if lost_first else words.DECLINED}
+
+
 async def _lost(store, chat, value="ALLOW_THIS_TIME", kind="once"):
     """A question whose answer the service was given without a reply."""
     _, request_id = _card(await chat.turn(HumanMessage("Send the reply."), "run-1"))

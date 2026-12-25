@@ -1321,7 +1321,11 @@ def pack_report(document: Mapping[str, Any]) -> tuple[str, str, list[str], tuple
     summary = import_module("deerflow.mcp.service_pack").pack_summary(catalogue)
     themes = import_module("deerflow.mcp.theme_pack").load_themes(path)
     apps = import_module("deerflow.config.channel_catalog").load_channels(path, bool(section and section.get("channel_verification")))
-    return summary, themes.summary(), apps.lines(), (*catalogue.report.problems, *themes.problems)
+    jobs = []
+    if import_module("deerflow.config.synth_start").SYNTH_START_READY:
+        tenant = document.get("tenant_bundle")
+        jobs = import_module("deerflow.config.job_catalog").report_lines(path, tenant.get("path") if isinstance(tenant, Mapping) else None, catalogue)
+    return summary, themes.summary(), [*apps.lines(), *jobs], (*catalogue.report.problems, *themes.problems)
 
 
 def render_text(template_text: str, fragments: tuple[Fragment, ...], environ: Mapping[str, str], *, inputs=None) -> tuple[str, tuple[Fragment, ...]]:
