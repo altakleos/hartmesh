@@ -27,7 +27,9 @@ from test_timed_task_owners import give_to
 from test_work_execution import execution as execution
 
 from deerflow.agent_instances import timed_tasks
+from deerflow.agent_instances.ownership import accounts_turned_off, accounts_turned_on
 from deerflow.agent_instances.sharing import change_person
+from deerflow.config.auth_config import LOCAL_ACCOUNT_ISSUER
 from deerflow.persistence.agent_instances.model import AgentInstanceRow
 from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkEventRow, AgentWorkRow
 from deerflow.persistence.user.access import DisabledIdentityRow
@@ -119,17 +121,62 @@ async def test_a_result_waits_for_the_giver_alone(news, turn, opened):
     assert (await news.waits(ALICE), await news.waits(CASEY)) == ([], [])
 
 
-async def test_it_goes_to_the_owner_with_the_task_and_back(news):
+async def turn_on(company):
+    async with company.sf() as session, session.begin():
+        await session.execute(delete(DisabledIdentityRow))
+
+
+async def owner_off_and_on(company, owner):
+    """The synth has nobody for a while and then the same owner again."""
+    for change, how in ((accounts_turned_off, {"identity": (LOCAL_ACCOUNT_ISSUER, owner)}), (accounts_turned_on, {})):
+        async with company.sf() as session, session.begin():
+            await change(session, [owner], now=datetime.now(UTC), **how)
+
+
+async def test_what_nobody_opened_goes_to_the_owner_with_the_task_and_is_settled_once_they_open_it(news):
     attempt = await news.ended()
     assert await news.told() == [FAILED, [], []]
     await turn_off(news.company, "bob")
     assert await news.waits(ALICE) == FAILED
     assert (await news.opens(attempt.id, by=ALICE)).json() == {"id": news.task.id, "waits": False}
     assert await news.waits(ALICE) == []
-    async with news.company.sf() as session, session.begin():
-        await session.execute(delete(DisabledIdentityRow))
-    # What the owner opened for them is still new to the giver.
+    await turn_on(news.company)
+    assert await news.told() == [[], [], []]
+
+
+async def test_what_the_giver_opened_is_news_to_nobody_after_them(news):
+    await news.opens((await news.ended()).id)
+    await turn_off(news.company, "bob")
+    assert await news.waits(ALICE) == []
+    (kept,) = await news.entries(ALICE, "all")
+    assert kept["waits"] is False
+    await news.ended()
+    assert await news.waits(ALICE) == FAILED
+    await turn_on(news.company)
     assert await news.told() == [FAILED, [], []]
+
+
+async def test_an_owner_who_was_off_finds_what_waited_for_them_and_nothing_from_before_their_time(news):
+    company = news.company
+    await turn_off(company, "bob")
+    await news.ended()
+    await give_to(company, company.instance, "casey")
+    await owner_off_and_on(company, "casey")
+    assert await news.waits(CASEY) == []
+    attempt = await news.ended()
+    await owner_off_and_on(company, "casey")
+    assert await news.waits(CASEY) == FAILED
+    await news.opens(attempt.id, by=CASEY)
+    await owner_off_and_on(company, "casey")
+    assert await news.waits(CASEY) == []
+
+
+async def test_what_waits_for_a_giver_goes_on_waiting_when_the_synth_changes_hands(news):
+    await news.ended()
+    await give_to(news.company, news.company.instance, "casey")
+    assert await news.told() == [FAILED, [], []]
+    await turn_off(news.company, "bob")
+    assert (await news.waits(ALICE), await news.waits(CASEY)) == ([], FAILED)
 
 
 async def test_without_access_it_waits_for_nobody_until_it_is_given_back(news):
@@ -139,7 +186,7 @@ async def test_without_access_it_waits_for_nobody_until_it_is_given_back(news):
         assert await news.told() == [expected, [], []]
 
 
-async def test_what_ended_before_a_hand_over_is_new_to_the_giver_and_not_to_the_next_owner(news):
+async def test_what_the_owner_before_had_is_not_new_to_the_next(news):
     await turn_off(news.company, "bob")
     await news.ended()
     assert await news.waits(ALICE) == FAILED
@@ -147,8 +194,7 @@ async def test_what_ended_before_a_hand_over_is_new_to_the_giver_and_not_to_the_
     assert (await news.waits(ALICE), await news.waits(CASEY)) == ([], [])
     await news.ended()
     assert await news.waits(CASEY) == FAILED
-    async with news.company.sf() as session, session.begin():
-        await session.execute(delete(DisabledIdentityRow))
+    await turn_on(news.company)
     assert await news.told() == [FAILED, [], []]
 
 

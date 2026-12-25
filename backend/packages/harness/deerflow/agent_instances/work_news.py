@@ -1,15 +1,17 @@
 """What an assignment without a set time came to, as news for whoever has it in hand.
 
 A result nobody has to look at, work that did not finish, and a stop somebody
-else pressed wait for that person until they opened the assignment. Each end
-has a key of its own, so that opening one never takes a later one for seen.
-What the last end was is read from the assignment as it stands now.
+else pressed wait until whoever has it in hand opened the assignment. What was
+opened is settled, whoever comes to have it in hand after that; what nobody
+opened goes along with it. Each end has a key of its own, so that opening one
+never takes a later one for seen. What the last end was is read from the
+assignment as it stands now.
 """
 
 from dataclasses import dataclass
 from datetime import datetime
 
-from sqlalchemy import and_, func, or_, select
+from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.orm import aliased
 
 from deerflow.agent_instances import agent_access, task_access
@@ -38,8 +40,7 @@ class News:
 def _ended(user_id: str):
     """The assignments this person has in hand whose last work is over, each with that work.
 
-    Not what ended, or began, before such news were kept, and for somebody
-    who did not give it also not what began before the synth was theirs.
+    Not what ended, or began, before ``news_from``: see ``pass_on``.
     """
     work, synth, attempt, by = AgentWorkRow, AgentInstanceRow, AgentWorkAttemptRow, _ended_by()
     query = AgentWork._with_attempt(select(work, synth).join(synth, synth.id == work.instance_id)).add_columns(by)
@@ -59,7 +60,6 @@ def _ended(user_id: str):
         attempt.status.not_in(UNRESOLVED),
         attempt.settled_at.is_not(None),
         attempt.created_at >= work.news_from,
-        or_(task_access._given_by == user_id, synth.owner_set_how == "returned", attempt.created_at >= synth.owner_since),
     )
 
 
@@ -96,12 +96,18 @@ async def _read(session, user_id: str, query) -> list[tuple[tuple[datetime, str]
     return found
 
 
+async def pass_on(session, instance_id: str, *, now) -> None:
+    """The synth gets another owner: what the owner before had in hand counts as new only from here on, as with ``timed_tasks.pass_on``."""
+    work = AgentWorkRow
+    await session.execute(update(work).where(work.instance_id == instance_id, work.news_from.is_not(None), task_access._left(task_access._given_by)).values(news_from=now).execution_options(synchronize_session=False))
+
+
 async def waiting(session, user_id: str, *where) -> list[News]:
     """What waits for this person."""
     work, attempt = AgentWorkRow, AgentWorkAttemptRow
 
     def unopened(key):
-        return or_(work.opened_key.is_(None), work.opened_by.is_(None), work.opened_by != user_id, work.opened_key != key)
+        return or_(work.opened_key.is_(None), work.opened_key != key)
 
     # The results are told apart first, by the assignment alone: they are most of what was opened.
     query = _ended(user_id).where(or_(work.outcome_id.is_(None), unopened(work.outcome_id)), unopened(func.coalesce(work.outcome_id, attempt.id)))

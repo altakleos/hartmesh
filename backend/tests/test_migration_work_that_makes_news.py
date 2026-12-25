@@ -28,6 +28,17 @@ def test_it_comes_and_goes_and_no_row_changes(before):
     assert _indexes(before) == earlier and before.contents() == contents
 
 
+def test_the_way_back_goes_on_past_the_column_and_up_again(before):
+    """From an installation of before the column: up, down to where it began, and up."""
+    contents, start = before.contents(), before.version()
+    before.upgrade(REVISION)
+    present = _indexes(before)
+    before.downgrade(start[0][0])
+    assert before.version() == start and before.contents() == contents and "ix_agent_work_news" not in _indexes(before)
+    before.upgrade(REVISION)
+    assert _indexes(before) == present
+
+
 def test_an_index_that_is_there_already_is_kept(template):
     """A new database is made whole and only then marked."""
     database = template.copy()

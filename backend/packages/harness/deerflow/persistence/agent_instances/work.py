@@ -56,7 +56,7 @@ class AgentWorkRow(Base):
     giver_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
     # What an attempt from this moment on comes to is news; NULL for one made at a set time, whose task has the news.
     news_from: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    # The result, failure or stop that was opened last. It counts while this person is still the one it waits for.
+    # The result, failure or stop that was opened last, which settles it for everyone, and by whom.
     opened_key: Mapped[str | None] = mapped_column(String(64), nullable=True)
     opened_by: Mapped[str | None] = mapped_column(String(128), nullable=True)
 
