@@ -74,7 +74,7 @@ class PrivateResponses:
 
 def _private(path):
     # While the page "People" is closed, its paths answer exactly as one that doesn't exist.
-    return path.startswith(PRIVATE_PREFIXES) or people_page.PEOPLE_PAGE_READY and (path.startswith(people.PREFIX) or path in (people.ADDING, people.RETURNED))
+    return path.startswith(PRIVATE_PREFIXES) or people_page.PEOPLE_PAGE_READY and (path.startswith(people.PREFIX) or path in (people.ADDING, people.RETURNED, people.OWN_NAME))
 
 
 def refuse(code, status=422, facts=None):

@@ -1791,7 +1791,7 @@ OIDC/SSO authorization endpoints may include provider query parameters such as `
 
 After an SSO sign-in, DeerFlow returns you to the page that asked you to sign in instead of the default workspace. Opening the login page while already signed in does the same for its `next` target.
 
-When your sign-in provider supplies a display name, HartMesh shows it alongside your email address in account and people lists. The name refreshes each time you sign in and is included in your account export. If the provider supplies no name, or you sign in with a local account, HartMesh shows your email address. Other people also see your email address in place of a name that looks like a different one.
+When your sign-in provider supplies a display name, HartMesh shows it alongside your email address in account and people lists. The name refreshes each time you sign in and is included in your account export. Password accounts can set or clear their name under **Settings → Account**. Without a name HartMesh shows your email address. Other people also see your email address in place of a name that looks like a different one.
 
 Administrators look after accounts in **Settings → People**: they add people, turn accounts off and on again, delete them, and make other people administrators. Turning an account off ends its work and keeps its files; deleting is final. Where people sign in with a password, an administrator makes a link with which a person chooses their own. See [People: accounts, links and leaving](docs/guide/people.md).
 
