@@ -11,6 +11,7 @@ from _telegram_bot_test_support import make_update
 from _telegram_repository_test_support import db as db
 from sqlalchemy import select
 from test_telegram_activation import seeded_attempt
+from test_telegram_bot_adapter import message
 from test_telegram_callback_commands import press
 from test_telegram_work_chat_runtime import installed_work_runtime
 from test_telegram_work_preview_recovery import dispatch
@@ -18,6 +19,7 @@ from test_telegram_work_source_delivery import work_delivery as work_delivery
 from test_work_attention_pages import work_pages as work_pages
 
 from app.telegram_bots.producer import DeliveryClaimRetired
+from app.telegram_bots.render import render_plain
 from app.telegram_bots.turns import ChatTurns
 from deerflow.agent_instances import timed_tasks
 from deerflow.agent_instances.work_contract import DelegateWork
@@ -259,7 +261,8 @@ async def test_a_stop_without_a_question_goes_on_after_an_interruption_also_if_i
     chat.e.clock.advance(60)
     with monkeypatch.context() as patch:
         patch.setattr(work_command_stop_others, "stop_one", AsyncMock(side_effect=RuntimeError("Synthetic interruption")))
-        await chat.says(7091, "/stop")
+        with pytest.raises(RuntimeError, match="Synthetic interruption"):
+            await chat.says(7091, "/stop")
     assert (await chat.mark(7091)).route_kind == "command_stop" and await chat.stands(attempt_id) == "running"
     if closes:
         async with chat.e.db.sessions.begin() as session:
@@ -267,6 +270,16 @@ async def test_a_stop_without_a_question_goes_on_after_an_interruption_also_if_i
     await chat.owner.recover_inputs(lambda: True, link_id=chat.e.link.id)
     assert chat.stopped == [run_id] and await chat.stands(attempt_id) == "stopping"
     assert await chat.replies() == ["stop.others"] and await chat.acts() == [] and (await chat.mark(7091)).route_complete
+
+
+@pytest.mark.parametrize("ready,said,answer", [(True, "/stop", "stop.failed"), (True, "Hello", "update.refused"), (False, "/stop", "update.refused")])
+async def test_a_stop_that_is_let_go_does_not_read_as_a_message_nobody_could_read(chat, monkeypatch, ready, said, answer):
+    monkeypatch.setattr(timed_tasks, "SYNTH_TASKS_READY", ready)
+    message(chat.e.channel.bot.request, identity=7098)
+    await chat.e.channel.refuse_update(make_update(7097, account=chat.e.link.chat_id, text=said), RuntimeError("Synthetic outage"))
+    await chat.e.channel._drain_ingress()
+    call = chat.e.channel.bot.request.calls[-1]
+    assert call.endpoint == "sendMessage" and call.parameters["text"] == render_plain(answer, "en-US")
 
 
 async def test_a_stop_of_the_owners_own_task_still_names_it(chat):

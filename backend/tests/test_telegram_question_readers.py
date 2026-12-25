@@ -16,7 +16,7 @@ from app.telegram_bots.work_requests import WorkRequestReader, present_request
 from deerflow.agent_instances import timed_tasks
 from deerflow.persistence.agent_instances.human_input import HumanInputRequestRow
 from deerflow.persistence.agent_instances.work import AgentWorkRow
-from deerflow.persistence.telegram_bots.model import TelegramOutboxRow
+from deerflow.persistence.telegram_bots.model import TelegramOutboxRow, TelegramPersonSettingsRow
 from deerflow.persistence.user.access import LOCAL_ACCOUNT_ISSUER, DisabledIdentityRow
 from deerflow.persistence.user.model import UserRow
 
@@ -38,6 +38,10 @@ class Later:
     async def opens(self, opened=True):
         async with self.e.db.sessions.begin() as writer:
             (await writer.get(AgentWorkRow, self.work["id"])).open_to_everyone = opened
+
+    async def wants(self, notify):
+        async with self.e.db.sessions.begin() as writer:
+            (await writer.get(TelegramPersonSettingsRow, self.e.actor.subject_id)).notify = notify
 
     async def account(self, person, *, off):
         async with self.e.db.sessions.begin() as writer:
@@ -79,15 +83,78 @@ async def test_a_task_that_opens_asks_its_waiting_question_once(actions, monkeyp
     assert await case.tick() == 0 and len(await intents(case.e)) == 1
 
 
-async def test_a_question_that_was_never_sent_since_the_task_closed_goes_out_when_it_opens_again(closed):
+SENT = [{"state": "sent", "message_ids": [801]}]
+ENDS = {
+    # How the message of the question stands, and whether it is asked again.
+    "sent": ({"state": "sent", "sent": True}, 0),
+    "waiting": ({"state": "pending"}, 0),
+    "being sent": ({"state": "sending"}, 0),
+    "sent in part": ({"state": "failed", "parts": SENT}, 0),
+    "told in a digest": ({"state": "skipped", "skip_reason": "in-digest"}, 0),
+    "muted": (None, 0),
+    "removed after 30 days": (None, 0),
+    "superseded": ({"state": "skipped", "skip_reason": "superseded"}, 1),
+    "no access": ({"state": "skipped", "skip_reason": "no-access"}, 1),
+    "turned off": ({"state": "skipped", "skip_reason": "disabled"}, 1),
+    "failed": ({"state": "failed", "failed_reason": "invalid-payload"}, 1),
+}
+
+
+@pytest.mark.parametrize("stands", list(ENDS))
+async def test_only_what_was_sent_or_is_on_its_way_counts_as_told(closed, stands):
+    """Then the task opens again, somebody comments and the person wants messages again, each by itself."""
+    e, (end, again) = closed.e, ENDS[stands]
+    if stands == "muted":
+        await closed.wants("none")
     await closed.opens()
+    assert await closed.tick() == (stands != "muted")
+    (first,) = await intents(e)
+    if stands == "removed after 30 days":
+        async with e.db.sessions.begin() as writer:
+            await writer.execute(delete(TelegramOutboxRow).where(TelegramOutboxRow.id == first.id))
+            (await writer.get(HumanInputRequestRow, closed.asked["id"])).created_at = closed.now - timedelta(days=31)
+    elif end is not None:
+        values = dict(end)
+        await closed.ends(closed_at=None if end["state"] in {"pending", "sending"} else closed.now, sent_at=closed.now if values.pop("sent", False) else None, **values)
+    for moment in ("opened again", "commented", "wants messages again"):
+        if moment == "opened again":
+            await closed.opens(False)
+            assert await closed.tick() == 0
+            await closed.opens()
+        elif moment == "commented":
+            async with e.db.sessions.begin() as writer:
+                (await writer.get(HumanInputRequestRow, closed.asked["id"])).updated_at = closed.now
+        else:
+            await closed.wants("none")
+            await closed.wants("all")
+        assert await closed.tick() == again, moment
+        assert await closed.tick() == 0, "never twice"
+        async with e.db.sessions.begin() as writer:
+            await writer.execute(delete(TelegramOutboxRow).where(TelegramOutboxRow.request_id == closed.asked["id"], TelegramOutboxRow.id != first.id))
+
+
+async def test_a_message_that_can_never_be_sent_is_not_tried_without_end(closed):
+    await closed.opens()
+    asked = 0
+    for _turn in range(6):
+        if await closed.tick():
+            asked += 1
+            await closed.ends(state="failed", failed_reason="invalid-payload", closed_at=closed.now)
+    assert asked == 3
+    closed.now += timedelta(days=1, seconds=1)
     assert await closed.tick() == 1
-    await closed.ends(state="skipped", skip_reason="no-access", closed_at=closed.now)
-    await closed.opens(False)
-    assert await closed.tick() == 0
+
+
+async def test_a_question_from_after_somebody_wants_messages_again_is_asked(closed):
+    e = closed.e
+    await closed.wants("none")
     await closed.opens()
-    assert await closed.tick() == 1 and await closed.tick() == 0
-    assert sorted(row.state for row in await intents(closed.e)) == ["pending", "skipped"]
+    assert await closed.tick() == 0
+    await closed.wants("all")
+    async with e.db.sessions.begin() as writer:
+        await writer.execute(delete(TelegramOutboxRow).where(TelegramOutboxRow.request_id == closed.asked["id"]))
+        (await writer.get(HumanInputRequestRow, closed.asked["id"])).created_at = datetime.now(UTC)
+    assert await closed.tick() == 1
 
 
 async def test_a_giver_whose_account_is_turned_off_passes_the_question_to_the_synths_owner(closed):
@@ -149,7 +216,7 @@ async def test_what_waits_no_more_or_is_from_before_is_not_asked(closed, monkeyp
             if why == "answered":
                 row.state = "answered"
             else:
-                row.updated_at = datetime(2020, 1, 1, tzinfo=UTC)
+                row.created_at = datetime(2020, 1, 1, tzinfo=UTC)
     assert await closed.tick() == 0 and await intents(closed.e) == []
 
 

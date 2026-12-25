@@ -4,7 +4,7 @@ Called only in WorkEventReader's locked pair transaction. Rendering, exact edit
 anchors, current delivery authority and supervisor installation remain separate.
 """
 
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 from sqlalchemy import select
@@ -25,6 +25,8 @@ from deerflow.spaces.contract import PrincipalRef
 _QUIET_KEYS = frozenset({"result.waiting_review", "attempt.stopped", "attempt.stopped_changed", "attempt.stopped_withdrawn", "request.answered", "result.accepted", "work.changed", "work.reopened"})
 # "request_route" is in the history of earlier releases only.
 _IGNORED = frozenset({"delegate", "outcome", "suggest", "stop", "derive", "input", "reconcile_mandate", "reconcile_attempt", "request_route"})
+# Why a question was not sent to somebody who wants no messages.
+MUTED = "not-wanted"
 
 
 def _acknowledged_control(control, parent):
@@ -71,9 +73,12 @@ class WorkEventIntents:
             await context.write()
 
     async def ask(self, writer, link, event):
-        """Only the question of this event, for somebody who may answer it since. Whether it is told."""
+        """Only the question of this event, for somebody who may answer it since. Whether it is told: whoever wants no messages gets it ``MUTED``."""
         context = await self._context(writer, link, event)
-        return context is not None and bool(await context.question())
+        if context is None:
+            return False
+        context.keeps_muted = True
+        return bool(await context.question()) and context.settings.notify != "none"
 
     async def _context(self, writer, link, event):
         parent = await writer.get(AgentInstanceRow, event.instance_id)
@@ -103,6 +108,7 @@ class _Projection:
         self.creator = event.result.get("creator_id")
         # What this person is to the assignment (``task_relations``).
         self.held = held
+        self.keeps_muted = False
 
     async def eligible(self, person):
         return await eligible(self.owner.human.agents, self.writer, self.parent, person) is not None
@@ -123,7 +129,8 @@ class _Projection:
     async def save(self, key, class_, *, recipient=None, actor=False, edit=False, response=None, hold=False, edit_request_revision=None, decision_anchor=None):
         if recipient != self.person or not actor and self.event.actor_kind == "human" and self.event.actor_id == self.person:
             return
-        if not edit and (class_ in {"question", "reminder"} and self.settings.notify not in {"all", "questions"} or class_ in {"result", "interrupt", "info"} and self.settings.notify != "all"):
+        muted = not edit and (class_ in {"question", "reminder"} and self.settings.notify not in {"all", "questions"} or class_ in {"result", "interrupt", "info"} and self.settings.notify != "all")
+        if muted and not self.keeps_muted:
             return
         event, link = self.event, self.link
         # One event may tell the same person two things (a question and a
@@ -163,7 +170,7 @@ class _Projection:
                 event_id=event.id,
                 payload={"work_event_intent": intent, "presentation_version": 0},
                 parts=[],
-                state="pending",
+                **({"state": "skipped", "skip_reason": MUTED, "closed_at": datetime.now(UTC)} if muted else {"state": "pending"}),
                 not_before=aware(response.created_at) + timedelta(minutes=60) if class_ == "reminder" else created,
                 silent=True if edit or class_ in {"progress", "reminder"} or key in _QUIET_KEYS else None,
                 chat_id=link.chat_id,

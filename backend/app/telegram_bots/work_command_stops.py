@@ -79,7 +79,7 @@ class WorkCommandStops:
                     buttons = work_buttons(detail.record, owner_id=link.owner_user_id, permissions=detail.permissions, held=detail.held, request=detail.request)
                     for line in buttons:
                         targets.extend({"work_id": detail.record["id"], "attempt_id": button["target_id"]} for button in line if button.get("kind") == "stop_attempt")
-                    in_hand = in_hand and has_in_hand(detail.held)
+                    in_hand = in_hand and has_in_hand(detail.permissions)
                 others = await capture_others(self.chat.views.reader.work, link)
                 unread = others is not None and others["unread"]
                 if not targets and not unread:

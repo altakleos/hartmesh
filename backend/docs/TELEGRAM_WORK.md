@@ -218,8 +218,11 @@ still waits of whoever may answer it since: the task was opened, its giver's acc
 was turned off, somebody has the synth or their account again. None of these records
 anything for Telegram. After each reading of events one query compares the waiting
 questions with what each connected chat was told, and the question's own event goes
-through the same projection. A question from before the chat was connected, or older
-than sent messages are kept, is left out. Others who read an open task are told for
+through the same projection. Told is what was sent or is on its way; a message that
+ended in any other way counts as not told, whatever ended it, and is tried three
+times a day at most. Whoever wants no messages gets a row that says `not-wanted`, so
+nothing is made up for later. A question asked before the chat was connected, or
+longer ago than sent messages are kept, is left out. Others who read an open task are told for
 whom the synth works, and get no "I can't answer".
 
 Review creation shares the Work settlement event in the current domain service.

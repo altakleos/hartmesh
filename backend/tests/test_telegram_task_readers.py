@@ -16,13 +16,17 @@ from test_telegram_work_source_delivery import work_delivery as work_delivery
 from test_work_attention_pages import work_pages as work_pages
 
 from app.telegram_bots.notification_authority import authorize_notification
+from app.telegram_bots.notifications import aware
 from app.telegram_bots.producer import DeliveryClaimRetired, ProductSourceRetired
+from app.telegram_bots.work_event_intents import WorkEventIntents
+from app.telegram_bots.work_question_readers import QuestionReaders
 from deerflow.agent_instances import timed_tasks
 from deerflow.agent_instances.contract import AgentDenied
+from deerflow.persistence.agent_instances.human_input import HumanInputEventRow, HumanInputRequestRow
 from deerflow.persistence.agent_instances.model import AgentInstanceRow
-from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkRow
+from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkEventRow, AgentWorkRow
 from deerflow.persistence.spaces.files import SpaceBackingRow
-from deerflow.persistence.telegram_bots.model import TelegramOutboxRow, TelegramPersonSettingsRow
+from deerflow.persistence.telegram_bots.model import TelegramBotLinkRow, TelegramOutboxRow, TelegramPersonSettingsRow
 from deerflow.persistence.user.access import LOCAL_ACCOUNT_ISSUER, DisabledIdentityRow
 from deerflow.persistence.user.model import UserRow
 from deerflow.spaces.contract import SpaceDenied
@@ -87,6 +91,29 @@ async def test_a_question_that_was_prepared_stays_unsent_once_its_reader_may_not
     await dispatch(e, 801)
     assert done
     assert bool(sent(e)) is (change is None), e.dispatch_errors
+    if change != "closed":
+        return
+    for _turn in range(4):
+        async with e.db.sessions() as reader:
+            ended = await reader.get(TelegramOutboxRow, e.identity)
+        if ended.state == "skipped":
+            break
+        await dispatch(e, 802)
+    assert ended.state == "skipped" and sent(e) == [], "the sender ends it by itself"
+    async with e.db.sessions.begin() as writer:
+        (await writer.get(AgentWorkRow, e.work["id"])).open_to_everyone = True
+        asked = await writer.get(HumanInputRequestRow, e.request["id"])
+        asked.creator_id = "casey"
+        for told in [*await writer.scalars(select(AgentWorkEventRow).where(AgentWorkEventRow.action == "request_input")), *await writer.scalars(select(HumanInputEventRow))]:
+            told.actor_id = "casey"
+            if isinstance(told, HumanInputEventRow):
+                told.receipt = {**told.receipt, "actor_id": "casey"}
+        link = await writer.get(TelegramBotLinkRow, e.link.id)
+        link.work_baseline_generation, link.connected_at = link.binding_generation, asked.created_at
+        for row in await writer.scalars(select(TelegramOutboxRow).where(TelegramOutboxRow.id != ended.id)):
+            await writer.delete(row)
+    readers = QuestionReaders(links=e.db.links, ask=WorkEventIntents(links=e.db.links, human=e.human).ask, clock=lambda: aware(asked.created_at))
+    assert (await readers.tick(), await readers.tick()) == (1, 0), "whoever reads the task again is asked"
 
 
 def summaries(e):
