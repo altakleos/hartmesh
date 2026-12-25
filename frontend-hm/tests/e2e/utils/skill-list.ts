@@ -32,7 +32,8 @@ export async function expectSkillListBelowHeader(page: Page) {
     );
     await box.fill("");
     await box.fill("/");
-    await expect(list, text).toBeVisible();
+    // Once the skills are there, another entry is the first.
+    await expect(list, text).toContainText("/data-analysis");
     await expect(async () => {
       const [top, edge] = await Promise.all([
         list.evaluate((part) => part.getBoundingClientRect().top),
