@@ -54,6 +54,26 @@ async def test_one_that_does_not_end_does_not_keep_the_others(sf, monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_a_repeated_deletion_waits_for_the_closing_that_already_goes_on(monkeypatch):
+    monkeypatch.setattr(left_sessions, "DELETION_SECONDS", 0.05)
+    may_end, calls = asyncio.Event(), []
+
+    async def close_thread_scope(*, user_id, thread_id):
+        calls.append((user_id, thread_id))
+        await may_end.wait()
+
+    monkeypatch.setattr(left_sessions, "_holders", lambda: (None, SimpleNamespace(close_thread_scope=close_thread_scope)))
+    await left_sessions.end_sessions_of("a", user_id="ann")
+    monkeypatch.setattr(left_sessions, "DELETION_SECONDS", 5)
+    again = asyncio.create_task(left_sessions.end_sessions_of("a", user_id="ann"))
+    await asyncio.sleep(0.01)
+    assert not again.done()
+    may_end.set()
+    await asyncio.wait_for(again, 5)
+    assert calls == [("ann", "a")] and not left_sessions._closing
+
+
+@pytest.mark.asyncio
 async def test_one_that_hangs_costs_its_time_and_not_the_others(sf, monkeypatch, caplog):
     monkeypatch.setattr(left_sessions, "CLOSE_SECONDS", 0.05)
     closing, may_end = [], asyncio.Event()

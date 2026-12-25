@@ -53,10 +53,11 @@ from app.channels.message_bus import (
 )
 from app.channels.model_sentences import model_error, run_notice, withdrawals
 from app.channels.outcomes import CreationRefusal, CreationRefusedMessage, capture_creation_refusal
-from app.channels.reply_locale import ReplyLocaleResolver
+from app.channels.reply_locale import ReplyLocaleResolver, supported_locale
 from app.channels.run_policy import CHANNEL_RUN_POLICY, ChannelRunPolicy
 from app.channels.store import ChannelStore
 from app.gateway.csrf_middleware import CSRF_COOKIE_NAME, CSRF_HEADER_NAME, generate_csrf_token
+from app.gateway.cut_waits import GATEWAY_STOPPING
 
 # Import built-in channel run-policy registrars eagerly so direct
 # ChannelManager construction sees the same policy map as gateway bootstrap.
@@ -71,6 +72,7 @@ from deerflow.runtime import END_SENTINEL, StreamBridge
 from deerflow.runtime.goal import parse_goal_command
 from deerflow.runtime.keyed_lock import AsyncKeyedLockTable
 from deerflow.runtime.run_origin import DEERFLOW_ORIGIN_KEY, make_origin
+from deerflow.runtime.runs.manager import GATEWAY_STOP_REASON, ORPHAN_RECOVERY_STOP_REASON
 from deerflow.runtime.runs.terminal import failure_chain
 from deerflow.runtime.user_context import get_effective_user_id
 from deerflow.skills.slash import parse_slash_skill_reference
@@ -80,7 +82,7 @@ from deerflow.trace_context import ensure_trace_context
 from deerflow.uploads.manager import apply_upload_sandbox_permits
 from deerflow.utils.file_io import await_drained
 from deerflow.utils.http_policy import control_plane_trust_env
-from deerflow.utils.messages import ORIGINAL_USER_CONTENT_KEY
+from deerflow.utils.messages import ORIGINAL_USER_CONTENT_KEY, is_unfinished_tool_reply, strip_injected_user_message_id_suffix
 
 logger = logging.getLogger(__name__)
 
@@ -89,6 +91,9 @@ DEFAULT_GATEWAY_URL = "http://localhost:8001"
 DEFAULT_ASSISTANT_ID = "lead_agent"
 DEFAULT_CHANNEL_MAX_CONCURRENCY = 5
 DEFAULT_CHANNEL_SHUTDOWN_GRACE_PERIOD_SECONDS = 3.0
+# All that is read about a run after its answer, tries included. An answer waits
+# for it, and still has to be sent within the grace period above.
+_END_READ_SECONDS = 1.5
 CUSTOM_AGENT_NAME_PATTERN = re.compile(r"^[A-Za-z0-9-]+$")
 CHANNEL_AGENT_METADATA_KEY = "channel_agent_name"
 THREAD_AGENT_METADATA_KEY = "agent_name"
@@ -155,6 +160,25 @@ _ADMITTED_RUN_CONFLICT_DETAILS = ("Idempotency-Key already used", "is not active
 
 _ADMITTED_TEMPLATE = "This message is already being processed. Its answer will appear in this conversation in {product}."
 ALREADY_ADMITTED_MESSAGE = _ADMITTED_TEMPLATE.format(product=DEFAULT_PRODUCT_NAME)
+# The Gateway stops while this message's run is going on. The run has a few more
+# seconds then and may still end well, after the chat apps are gone: say no more.
+_RESTARTING_TEMPLATES = {
+    "en-US": "{product} is restarting, and your request may have been interrupted. Check what was already done before you send it again.",
+    "zh-CN": "{product} 正在重启，你的请求可能已中断。再次发送前，请先查看哪些内容已经完成。",
+}
+# The same run, asked for again once the Gateway is back.
+_CUT_BY_RESTART_TEMPLATES = {
+    "en-US": "{product} was interrupted while working on your request. Check what was already done, then send it again.",
+    "zh-CN": "{product} 在处理你的请求时被中断了。请先查看哪些内容已经完成，然后重新发送。",
+}
+# A run that had finished keeps its answer, whatever reason is stored beside it.
+_CUT_BY_RESTART_REASONS = frozenset({GATEWAY_STOP_REASON, ORPHAN_RECOVERY_STOP_REASON})
+_CUT_RUN_STATUSES = frozenset({"interrupted", "error"})
+# Under the text of a stream that ended before its end was announced. Why it did is not known then.
+_BROKEN_OFF_TEXTS = {
+    "en-US": "The answer broke off here and may be incomplete.",
+    "zh-CN": "回答在这里中断，可能不完整。",
+}
 _LIVE_RUN_STATUSES = frozenset({"pending", "running"})
 
 
@@ -177,7 +201,7 @@ _RUN_ADMISSION: ContextVar[_RunAdmission | None] = ContextVar("deerflow_channel_
 # Transport failures that can only happen after the Gateway read the request:
 # the run was admitted and continues (``on_disconnect: continue``), so a
 # provider redelivery must stay a duplicate. Connection failures and HTTP
-# status errors mean the Gateway never admitted it.
+# status errors mean the Gateway never admitted it, but for ``_is_cut_by_stop``.
 _RUN_REQUEST_REACHED_GATEWAY_ERRORS = (httpx.ReadTimeout, httpx.ReadError, httpx.RemoteProtocolError)
 
 # ``/goal from-chat`` makes the Gateway run a synthesis LLM call before it
@@ -641,6 +665,18 @@ def _is_admitted_run_conflict(exc: BaseException | None) -> bool:
     return isinstance(exc, ConflictError) and any(detail in str(exc) for detail in _ADMITTED_RUN_CONFLICT_DETAILS)
 
 
+def _is_cut_by_stop(exc: BaseException) -> bool:
+    """True for the ``/wait`` answer of a Gateway that stops after it admitted the run, read by its code."""
+    if not isinstance(exc, httpx.HTTPStatusError) or exc.response.status_code != 503:
+        return False
+    try:
+        body = exc.response.json()
+    except (ValueError, httpx.ResponseNotRead):
+        return False
+    detail = body.get("detail") if isinstance(body, dict) else None
+    return isinstance(detail, dict) and detail.get("code") == GATEWAY_STOPPING
+
+
 # The Gateway names a run that stopped at its step limit after LangGraph's
 # GraphRecursionError, in its stream error frame and its /wait error. The
 # message says the run stopped and lists the outputs it never presented.
@@ -683,7 +719,8 @@ def _turn_of_message(values: Any, message_id: str, *, thread_id: str | None = No
     if not isinstance(values, dict) or not isinstance(messages := values.get("messages"), list):
         return None
     for index, message in enumerate(messages):
-        if isinstance(message, dict) and message.get("type") == "human" and message.get("id") == message_id:
+        # A chat's first message, and the first after midnight, are stored under a marked id.
+        if isinstance(message, dict) and message.get("type") == "human" and strip_injected_user_message_id_suffix(message.get("id")) == message_id:
             end = next(
                 (later for later in range(index + 1, len(messages)) if isinstance(messages[later], dict) and messages[later].get("type") == "human" and not _is_hidden_human_control_message(messages[later], thread_id=thread_id)),
                 len(messages),
@@ -1016,6 +1053,12 @@ def _has_current_turn_clarification(result: dict | list) -> bool:
             if msg.get("tool_calls"):
                 return False
     return False
+
+
+def _ends_in_answer(result: dict | list) -> bool:
+    """Whether the last message of the current turn is the agent's and calls no tool: what a run that went to its end leaves."""
+    messages = _current_turn_messages(result)
+    return bool(messages) and messages[-1].get("type") == "ai" and not is_unfinished_tool_reply(messages[-1])
 
 
 def _extract_human_input_payload(result: dict | list) -> dict[str, Any] | None:
@@ -2985,7 +3028,8 @@ class ChannelManager:
         run request leaves it, when the Gateway provably rejected the request
         (an HTTP status error, a connection that never opened), or after a
         terminal ``error`` frame ended the run. ``/wait`` confirms admission
-        only with its final response, so a cancellation or a post-request
+        only with its final response or, when the Gateway stops, with a 503
+        that says so (``_is_cut_by_stop``), so a cancellation or a post-request
         transport failure while it is in flight counts as admitted rather than
         risking a duplicate run.
         """
@@ -3761,7 +3805,8 @@ class ChannelManager:
         if not receipt:
             return None
         owner = _effective_owner_user_id(msg)
-        return await run_notice(client, thread, receipt, _owner_headers(msg), failed=failed, locale=await self._reply_locale.locale_for(owner), owner=owner)
+        locale = await self._reply_locale.locale_for(owner)
+        return await self._read_end(receipt, run_notice(client, thread, receipt, _owner_headers(msg), failed=failed, locale=locale, owner=owner))
 
     async def _refusal_reply(self, msg, exc):
         if _start_refusal_code(exc) == "no_model":
@@ -3921,6 +3966,12 @@ class ChannelManager:
                 logger.info("[Manager] run already admitted for this message: thread_id=%s (%s)", thread_id, exc)
                 await self._send_error(msg, await self._admitted_reply(msg))
                 return
+            if _is_cut_by_stop(exc):
+                # The run exists, whatever becomes of it: keep the key.
+                _note_run_confirmed()
+                logger.warning("[Manager] the Gateway stops while a run is waited for: thread_id=%s, run_id=%s", thread_id, receipt.get("run_id"))
+                await self._send_error(msg, await self._restarting_reply(msg))
+                return
             if (refusal_text := await self._refusal_reply(msg, exc)) is not None:
                 logger.warning("[Manager] run start refused (%s): thread_id=%s", _start_refusal_code(exc), thread_id)
                 await self._send_error_then_release_dedupe(msg, refusal_text)
@@ -3941,22 +3992,31 @@ class ChannelManager:
                 # The run ended, as after a terminal error frame: release the key.
                 await self._send_error_then_release_dedupe(msg, step_limit_text)
                 return
+            if cut_text := await self._cut_by_restart_reply(msg, await self._ended_run(msg, client, thread_id, receipt)):
+                _note_run_confirmed()
+                await self._send_error(msg, cut_text)
+                return
             raise
         _note_run_confirmed()
 
+        cut_text = None
         if _is_run_status_result(result):
             # A redelivery attached to the run admitted for the first delivery.
             if result["status"] in _LIVE_RUN_STATUSES:
                 logger.info("[Manager] run already admitted for this message is still %s: thread_id=%s", result["status"], thread_id)
                 await self._send_error(msg, await self._admitted_reply(msg))
                 return
+            run = await self._ended_run(msg, client, thread_id, receipt)
+            cut_text = await self._cut_by_restart_reply(msg, run)
+            if run is None and receipt.get("run_id") and result["status"] in _CUT_RUN_STATUSES:
+                cut_text = await self._broken_off_reply(msg)
             result = await self._admitted_turn(client, msg, thread_id) or result
 
         response_text = _extract_response_text(result, thread_id=thread_id)
         pending_clarification = _has_current_turn_clarification(result)
         artifacts = _extract_artifacts(result, thread_id=thread_id)
         # Text or files of the agent's own: not a question back, nor a stand-in.
-        answered = bool(response_text or artifacts) and not pending_clarification and not _ends_in_error_fallback(result)
+        answered = bool(response_text or artifacts) and cut_text is None and not pending_clarification and not _ends_in_error_fallback(result)
 
         logger.info(
             "[Manager] agent response received: thread_id=%s, response_len=%d, artifacts=%d",
@@ -3969,6 +4029,9 @@ class ChannelManager:
         # artifact delivery always resolve to the same bucket, even if a future
         # channel.receive_file returns a rewritten InboundMessage.
         response_text, attachments = await asyncio.to_thread(_prepare_artifact_delivery, thread_id, response_text, artifacts, user_id=storage_user_id)
+        if cut_text:
+            # What the run had said until then is no answer: the reason goes with it.
+            response_text = f"{response_text}\n\n{cut_text}" if response_text else cut_text
 
         if not response_text:
             if attachments:
@@ -4041,7 +4104,7 @@ class ChannelManager:
         last_publish_at = 0.0
         stream_error: BaseException | None = None
         step_limit_text: str | None = None
-        replay_gap = False
+        replay_gap = ended = text_is_newer = False
         refusal_text: str | None = None
         stream_kwargs: dict[str, Any] = {
             "input": {"messages": [human_message]},
@@ -4073,7 +4136,7 @@ class ChannelManager:
                 if event in MESSAGE_STREAM_EVENTS:
                     accumulated_text, current_message_id = _accumulate_stream_text(streamed_buffers, current_message_id, data)
                     if accumulated_text:
-                        latest_text = accumulated_text
+                        latest_text, text_is_newer = accumulated_text, True
                 elif event == "custom" and (ids := withdrawals(data)):
                     for removed in ids:
                         streamed_buffers.pop(removed, None)
@@ -4091,11 +4154,13 @@ class ChannelManager:
                     # Keep draining the stream and use the existing failure path.
                     stream_error = _RunFailedFrame("Agent run failed.")
                     step_limit_text = _step_limit_text(error_data)
+                elif event == "end":
+                    ended = True
                 elif event == "gap":
                     # A reused run whose events are no longer replayable.
                     replay_gap = True
                 elif event == "values" and isinstance(data, (dict, list)):
-                    last_values = data
+                    last_values, text_is_newer = data, False
                     # Clarification text is only in the values snapshot;
                     # publish it so the user sees the question mid-stream.
                     if _has_current_turn_clarification(data):
@@ -4152,8 +4217,16 @@ class ChannelManager:
         finally:
             if stream_error is not None:
                 _note_run_error(stream_error)
-            if replay_gap and last_values is None and not latest_text and stream_error is None:
-                last_values = await self._admitted_turn(client, msg, thread_id)
+            run = None
+            if replay_gap and stream_error is None:
+                # The server dropped events and closed the stream, maybe in the middle of the run.
+                begun = last_values is not None or bool(latest_text)
+                if begun:
+                    run = await self._ended_run(msg, client, thread_id, receipt)
+                if not begun or (run is not None and run.get("status") == "success"):
+                    turn = await self._admitted_turn(client, msg, thread_id)
+                    if turn is not None:
+                        last_values, text_is_newer, ended = turn, False, True
             result = last_values if last_values is not None else {"messages": [{"type": "ai", "content": latest_text}]}
             response_text = _extract_response_text(result, thread_id=thread_id)
             pending_clarification = _has_current_turn_clarification(result)
@@ -4166,6 +4239,19 @@ class ChannelManager:
                 # The last text is mid-task narration: say the run stopped, in
                 # place of the generic failure, so the user knows to continue.
                 response_text = f"{response_text}\n\n{step_limit_text}" if response_text else step_limit_text
+            else:
+                # A repeated message may get the kept stream of a run that was cut off, so text alone proves no answer.
+                if run is None and stream_error is None:
+                    run = await self._ended_run(msg, client, thread_id, receipt)
+                cut_text = await self._cut_by_restart_reply(msg, run)
+                shown = latest_text if latest_text not in response_text and (text_is_newer or not response_text) else response_text
+                # Without the run's stored end, the state it saved has to tell whether the text is its last.
+                unknown = run is None and stream_error is None and bool(receipt.get("run_id"))
+                unfinished = not ended or (unknown and (text_is_newer or not (pending_clarification or _ends_in_answer(result))))
+                if cut_text is None and shown and unfinished:
+                    cut_text = await self._broken_off_reply(msg)
+                if cut_text:
+                    response_text = f"{shown}\n\n{cut_text}" if shown else cut_text
 
             if not response_text:
                 if attachments:
@@ -4238,6 +4324,48 @@ class ChannelManager:
         if locale == "zh-CN":
             return f"这条消息正在处理中。回复将显示在 {channel_product()} 的此对话中。"
         return _ADMITTED_TEMPLATE.format(product=channel_product())
+
+    async def _restarting_reply(self, msg):
+        from app.channels.brand import channel_product
+
+        locale = await self._reply_locale.locale_for(_effective_owner_user_id(msg))
+        return _RESTARTING_TEMPLATES[supported_locale(locale)].format(product=channel_product())
+
+    async def _broken_off_reply(self, msg):
+        return _BROKEN_OFF_TEXTS[supported_locale(await self._reply_locale.locale_for(_effective_owner_user_id(msg)))]
+
+    @staticmethod
+    async def _read_end(receipt, read):
+        """What *read* gives, or None once all such reads of this run took ``_END_READ_SECONDS`` together."""
+        clock = asyncio.get_running_loop().time
+        left, began = receipt.get("end_read_seconds", _END_READ_SECONDS), clock()
+        try:
+            return await asyncio.wait_for(read, left)
+        except TimeoutError:
+            logger.warning("[Manager] how a run ended could not be read in time: thread_id=%s, run_id=%s", receipt.get("thread_id"), receipt.get("run_id"))
+            return None
+        finally:
+            receipt["end_read_seconds"] = max(0.0, left - (clock() - began))
+
+    async def _ended_run(self, msg, client, thread_id, receipt) -> dict[str, Any] | None:
+        """The stored run of this message, or None where it cannot be read."""
+        if receipt.get("thread_id") != thread_id or not (run_id := receipt.get("run_id")):
+            return None
+        try:
+            run = await self._read_end(receipt, client.runs.get(thread_id, run_id, headers=_owner_headers(msg)))
+        except Exception:
+            logger.warning("[Manager] could not read how a run ended: thread_id=%s, run_id=%s", thread_id, run_id, exc_info=True)
+            return None
+        return run if isinstance(run, dict) else None
+
+    async def _cut_by_restart_reply(self, msg, run) -> str | None:
+        """The sentence for a run that a stop or loss of the Gateway ended, going by its stored status and reason, else None."""
+        if run is None or run.get("status") not in _CUT_RUN_STATUSES or run.get("stop_reason") not in _CUT_BY_RESTART_REASONS:
+            return None
+        from app.channels.brand import channel_product
+
+        locale = await self._reply_locale.locale_for(_effective_owner_user_id(msg))
+        return _CUT_BY_RESTART_TEMPLATES[supported_locale(locale)].format(product=channel_product())
 
     async def _handle_command(self, msg: InboundMessage) -> None:
         if _capture_execution(msg) is not None:

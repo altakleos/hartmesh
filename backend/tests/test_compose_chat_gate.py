@@ -85,14 +85,20 @@ async def test_native_delete_retains_creation_fence_through_metadata_cleanup(tmp
         calls.append("metadata-removed")
         return native_response
 
+    async def close_thread_scope(*, user_id, thread_id):
+        assert (user_id, thread_id) == ("alice", "chat-a")
+        calls.append("sessions-ended")
+
     cleanup = SimpleNamespace(_actor=SimpleNamespace(subject_id="alice"), paths=object(), remove_files=remove)
+    monkeypatch.setattr("deerflow.mcp.session_pool.get_session_pool", lambda: SimpleNamespace(close_thread_scope=close_thread_scope))
     monkeypatch.setattr(chat_cleanup, "prepare_conversation_cleanup", AsyncMock(return_value=cleanup))
     monkeypatch.setattr("app.gateway.agent_conversations.require_conversation", AsyncMock(return_value=False))
     monkeypatch.setattr("deerflow.sandbox.sandbox_provider.get_sandbox_provider", Mock(return_value=SimpleNamespace(conversation_cleanup_scope=fence)))
     monkeypatch.setattr(threads, "_delete_thread_data_impl", logical)
     result = await threads._delete_thread_data_with_reservation("chat-a", SimpleNamespace())
     assert result.success
-    assert calls == ["containers-absent", "files-removed", "metadata-removed", "fence-closed"]
+    # What the browser's route began before the row was gone is removed as well.
+    assert calls == ["sessions-ended", "containers-absent", "files-removed", "metadata-removed", "files-removed", "fence-closed"]
 
 
 @pytest.mark.parametrize("failure", ["list", "inspect", "missing-inspection"])
