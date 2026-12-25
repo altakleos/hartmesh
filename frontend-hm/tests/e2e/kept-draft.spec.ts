@@ -298,6 +298,15 @@ test("signing out drops what was kept", async ({ page }) => {
   await expectNoFiles(page);
 });
 
+test("while the gate is closed no page makes a database", async ({ page }) => {
+  await arrange(page, { synthStart: false });
+  for (const address of [path, "/login"]) {
+    await page.goto(address);
+    await page.waitForTimeout(500);
+    expect(await page.evaluate(() => indexedDB.databases())).toEqual([]);
+  }
+});
+
 test("while the gate is closed nothing is kept", async ({ page }) => {
   await arrange(page, { synthStart: false });
   await leave(page);

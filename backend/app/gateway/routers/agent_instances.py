@@ -10,7 +10,6 @@ from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
 from pydantic import AfterValidator, AwareDatetime, Field, model_validator
 from pydantic_core import PydanticKnownError, core_schema
-from starlette.routing import Match
 
 from app.gateway.agent_discovery import view, views
 from app.gateway.agent_sharing import stop_work_of
@@ -450,18 +449,11 @@ async def remove_instance_connection(instance_id: str, connection_id: str, reque
     return await _change_instance_connection(request, instance_id, connection_id, give=False)
 
 
-class _CardRoute(InstanceRoute):
-    """While ``synth_start`` is closed there is no route: no method is named and no body read."""
-
-    def matches(self, scope):
-        return super().matches(scope) if synth_start.SYNTH_START_READY else (Match.NONE, {})
-
-
 def _card_route(method: str, path: str, **options):
     """The card of a synth's first conversation, saved by its owner and read with the synth."""
 
     def add(endpoint):
-        router.add_api_route(f"/{{instance_id}}/job/{path}", endpoint, methods=[method], route_class_override=_CardRoute, include_in_schema=False, **options)
+        router.add_api_route(f"/{{instance_id}}/job/{path}", endpoint, methods=[method], route_class_override=_RouteOnceOpen, include_in_schema=False, **options)
         return endpoint
 
     return add
