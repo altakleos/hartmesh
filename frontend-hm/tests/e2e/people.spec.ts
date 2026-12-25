@@ -348,3 +348,26 @@ test("Settings stays as it was while the server offers no list", async ({
   await expect(names(page)).toHaveCount(0);
   expect(read).toBe(false);
 });
+
+test("says the page is not available once the server stops listing", async ({
+  page,
+}) => {
+  const state = await people(page, three());
+  await openPeople(page);
+  // The role ended, and this browser does not know it yet.
+  state.listed = false;
+  await pressControl(page, button(page, "Details: Blake Rivers"));
+  const settings = page.getByRole("dialog", { name: "Settings", exact: true });
+  await expect(settings.getByRole("status")).toHaveText(
+    "This page is not available to you. Ask an administrator.",
+  );
+  await expect(page.getByRole("dialog")).toHaveCount(1);
+  await expect(page.getByLabel("Their email address")).toHaveCount(0);
+  await expect(names(page)).toHaveCount(0);
+  await expect(button(settings, "People")).toHaveCount(0);
+  await expect(button(settings, "People and seats")).toHaveCount(0);
+  await expect(settings.locator("[aria-current=page]")).toHaveCount(0);
+  await expect(
+    settings.getByRole("heading", { name: "People", exact: true }),
+  ).toBeFocused();
+});
