@@ -1373,6 +1373,7 @@ A time that never had a run has no Work event. Whoever ends a time calls
 the reason are read when it is sent and once more at the final SQL snapshot.
 One question, answer or change holding a task back is one message however many
 times it skips. A paused synth's bot sends only the message about the pause.
+Where the owner may no longer start work, both kinds say so instead of naming the next time.
 
 `task_changes.py` owns "Request changes" under the result of a repeating task,
 which has no review and so no request row. The prompt is a `settings_prompts.py`

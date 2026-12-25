@@ -79,7 +79,11 @@ class AttemptNotice:
         elif attempt.contained_reason == "lifecycle" or (piece.activation_id == attempt.activation_id and piece.outcome == "paused"):
             # A new brief stops work as a pause does, and may have come with one.
             reason = "paused" if instance.definition_revision == attempt.definition_revision else "changed"
-        return {"task": task_title(task.title), "reason": reason, "limit": piece.limit_seconds if reason == "limit" else None, "next": next_time(task, self.clock)}
+        from app.gateway.synth_worker import STARTS
+
+        # Without any right nothing was read about them.
+        blocked = bool(self.route_permissions) and not self.route_permissions.issuperset(STARTS)
+        return {"task": task_title(task.title), "reason": reason, "limit": piece.limit_seconds if reason == "limit" else None, "next": next_time(task, self.clock), **({"blocked": True} if blocked else {})}
 
     def qualify(self, rows, event, work, instance, attempt, activation, intent):
         run, intervened, supervisor = rows[0][self.column : self.column + 3]

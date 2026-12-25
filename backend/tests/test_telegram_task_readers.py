@@ -17,7 +17,7 @@ from test_work_attention_pages import work_pages as work_pages
 
 from app.telegram_bots.notification_authority import authorize_notification
 from app.telegram_bots.notifications import aware
-from app.telegram_bots.producer import DeliveryClaimRetired, ProductSourceRetired
+from app.telegram_bots.producer import SOURCE_LOOKS, DeliveryClaimRetired, ProductSourceRetired
 from app.telegram_bots.work_event_intents import WorkEventIntents
 from app.telegram_bots.work_question_readers import QuestionReaders
 from deerflow.agent_instances import timed_tasks
@@ -93,12 +93,10 @@ async def test_a_question_that_was_prepared_stays_unsent_once_its_reader_may_not
     assert bool(sent(e)) is (change is None), e.dispatch_errors
     if change != "closed":
         return
-    for _turn in range(4):
-        async with e.db.sessions() as reader:
-            ended = await reader.get(TelegramOutboxRow, e.identity)
-        if ended.state == "skipped":
-            break
+    for _look in range(1, SOURCE_LOOKS):
         await dispatch(e, 802)
+    async with e.db.sessions() as reader:
+        ended = await reader.get(TelegramOutboxRow, e.identity)
     assert ended.state == "skipped" and sent(e) == [], "the sender ends it by itself"
     async with e.db.sessions.begin() as writer:
         (await writer.get(AgentWorkRow, e.work["id"])).open_to_everyone = True
@@ -114,6 +112,33 @@ async def test_a_question_that_was_prepared_stays_unsent_once_its_reader_may_not
             await writer.delete(row)
     readers = QuestionReaders(links=e.db.links, ask=WorkEventIntents(links=e.db.links, human=e.human).ask, clock=lambda: aware(asked.created_at))
     assert (await readers.tick(), await readers.tick()) == (1, 0), "whoever reads the task again is asked"
+
+
+@pytest.mark.parametrize("about", ["one", "all"])
+@pytest.mark.parametrize("change", ["closed", "renamed", "account off", None])
+async def test_who_reads_a_task_and_is_named_for_it_counts_as_something_that_moved(work_delivery, ready, about, change):
+    from app.telegram_bots.source_state import source_state
+
+    e = work_delivery
+    await casey(e)
+    item = SimpleNamespace(work_id=e.work["id"] if about == "one" else None)
+
+    async def state():
+        async with e.db.sessions() as reader:
+            return await source_state(reader, e.link, item)
+
+    async def moved():
+        before = await state()
+        async with e.db.sessions.begin() as writer:
+            if change == "renamed":
+                (await writer.get(UserRow, "casey")).display_name = "Casey Lindt"
+            elif change == "account off":
+                writer.add(DisabledIdentityRow(issuer=LOCAL_ACCOUNT_ISSUER, subject="casey", disabled_at=datetime.now(UTC)))
+        if change == "closed":
+            await takes_away(e, change)
+        return before != await state()
+
+    assert await moved() is (change is not None)
 
 
 def summaries(e):

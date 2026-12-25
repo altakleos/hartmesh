@@ -18,6 +18,7 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import and_, or_, select
 
 from app.telegram_bots.attempt_text import FAILED_REASONS, with_next
+from app.telegram_bots.authority import AccessOff, AuthorityUnavailable, CeilingRefused, require
 from app.telegram_bots.notifications import aware
 from app.telegram_bots.pages import page_address
 from app.telegram_bots.producer import DeliveryClaimRetired, DeliveryEligibility, Outbox
@@ -190,6 +191,19 @@ def _why(found: _Time, write, locale: str) -> str:
     return write(key, locale, name=found.synth, file=detail.get("file") or "")
 
 
+async def _may_not_start(person) -> bool:
+    """As the web's list of tasks has it: a fault says nothing about the rights."""
+    from app.gateway.synth_worker import STARTS
+
+    try:
+        await require(person, *STARTS)
+    except CeilingRefused:
+        return True
+    except (AccessOff, AuthorityUnavailable):
+        pass
+    return False
+
+
 async def render_time(services, link, source, *, now, plain=False) -> str:
     settings = await services.settings.get(link.owner_user_id)
     found = await await_drained(_read(services.links.session_factory, link, source["values"]["occurrence_id"]))
@@ -209,5 +223,5 @@ async def render_time(services, link, source, *, now, plain=False) -> str:
     else:
         body = _why(found, write, locale)
     if moment is not None:
-        body = with_next(body, "task.next" if held else "task.again", locale, moment)
+        body = with_next(body, "task.next" if held else "task.again", locale, moment, blocked=not held and await _may_not_start(link.owner_user_id))
     return title + "\n" + body
