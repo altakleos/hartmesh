@@ -55,6 +55,8 @@ class Here:
     recorded: bool = False
     # Pictures are looked for in the built-in search, whichever web search is chosen.
     pictures_built_in: bool = False
+    # Chats or files are stored under an address beyond this installation.
+    stored_outside: bool = False
     # Whether the company can add a key of its own.
     own_keys: bool = False
 
@@ -146,7 +148,14 @@ class _Page:
         return ("" if self.language == "zh" else " ").join(sentence for sentence in sentences if sentence)
 
     def list(self, names: Iterable[str]) -> str:
-        return format_list(list(dict.fromkeys(names)), locale=_BABEL[self.language])
+        each = list(dict.fromkeys(names))
+        if self.language == "zh" and len(each) > 1:
+            # Babel puts no space between the last "和" and a name in Latin letters.
+            *others, last = each
+            before = "" if re.match(_HAN, others[-1][-1]) else " "
+            after = "" if re.match(_HAN, last) else " "
+            return f"{'、'.join(others)}{before}和{after}{last}"
+        return format_list(each, locale=_BABEL[self.language])
 
     def day(self, value: str) -> str:
         return format_date(date.fromisoformat(value), "long", locale=_BABEL[self.language])
@@ -181,9 +190,10 @@ class _Page:
     def parts(self) -> list[dict[str, Any]]:
         reader = "administrator" if self.administrator else "person"
         chats = self.together(self.texts[f"chats_{reader}"], self.texts["in_groups"] if self.here.groups else None)
+        kept = [f"kept_{reader}", *(["kept_outside"] if self.here.stored_outside else [])]
         found = [
             self.part("chats", "chats", [self.plain(chats)]),
-            self.part("kept", "kept", [self.text(f"kept_{reader}", provider=self.provider)]),
+            self.part("kept", "kept", [self.text(key, provider=self.provider) for key in kept]),
         ]
         if self.here.synths:
             found.append(self.part("synths", "synths", [self.text(f"synths_{reader}")]))
@@ -352,8 +362,9 @@ class _Page:
             said.append(self.say("steps_in_one", company=names[0]) if len(names) == 1 else self.say("steps_in_several", companies=self.list(names)))
             said += self._may_train(built_in["companies"])
         elif built_in:
-            said.append(self._built_in(built_in))
-        return self.together(*said)
+            # Tells of the sites, too.
+            return self.together(*said, self._built_in(built_in))
+        return self.together(*said, self.texts["site"] if chosen["opens_pages"] else None)
 
     def _built_in(self, search: Mapping[str, Any]) -> str:
         companies = search["companies"]

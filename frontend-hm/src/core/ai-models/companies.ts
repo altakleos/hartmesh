@@ -4,6 +4,7 @@
  */
 import { fillEntry as fill } from "@/core/connections/presentation";
 import type { aiModelsEn } from "@/core/i18n/locales/ai-models-en";
+import { nameList } from "@/core/i18n/name-list";
 
 import type { Company } from "./types";
 import type { Cost, ModelWhere, Way, Where } from "./where";
@@ -41,7 +42,7 @@ function names(
 ): string {
   // One company can stand there twice, with the facts of two ways.
   const each = [...new Set(companies.map((one) => nameOf(one, copy)))];
-  return new Intl.ListFormat(locale, { type }).format(each);
+  return nameList(each, locale, type);
 }
 
 type Seat = "plain" | "based" | "owned" | "both";

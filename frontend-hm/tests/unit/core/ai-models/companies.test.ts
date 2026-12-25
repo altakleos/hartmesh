@@ -66,7 +66,7 @@ describe("each kind of way", () => {
       "Steady Works, based in Farshore",
       "What people write to it goes to Relayco and Steady Works.",
       "Steady Works，总部位于Farshore",
-      "大家写给它的内容会发送给 Relayco和Steady Works。",
+      "大家写给它的内容会发送给 Relayco 和 Steady Works。",
     ],
     [
       "with an owner elsewhere",
@@ -74,7 +74,7 @@ describe("each kind of way", () => {
       "Twofold, based in the Bay, but its owner is in Farshore",
       "What people write to it goes to Relayco and Twofold.",
       "Twofold，总部位于the Bay，但其母公司位于Farshore",
-      "大家写给它的内容会发送给 Relayco和Twofold。",
+      "大家写给它的内容会发送给 Relayco 和 Twofold。",
     ],
     [
       "with an owner, and no head office known",
@@ -82,7 +82,7 @@ describe("each kind of way", () => {
       "Halfknown, its owner is in Farshore",
       "What people write to it goes to Relayco and Halfknown.",
       "Halfknown，其母公司位于Farshore",
-      "大家写给它的内容会发送给 Relayco和Halfknown。",
+      "大家写给它的内容会发送给 Relayco 和 Halfknown。",
     ],
     [
       "one of two in one country",
@@ -90,7 +90,7 @@ describe("each kind of way", () => {
       "One of 2 companies, all based in the Bay",
       "What people write to it goes to Relayco, and from there to One or Newcomer.",
       "2 家公司之一，总部均位于the Bay",
-      "大家写给它的内容会发送给 Relayco，再由它转给 One或Newcomer。",
+      "大家写给它的内容会发送给 Relayco，再由它转给 One 或 Newcomer。",
     ],
     [
       "one of two, where one has an owner elsewhere",
@@ -98,7 +98,7 @@ describe("each kind of way", () => {
       "One of 2 companies",
       "What people write to it goes to Relayco, and from there to Twofold or Newcomer.",
       "2 家公司之一",
-      "大家写给它的内容会发送给 Relayco，再由它转给 Twofold或Newcomer。",
+      "大家写给它的内容会发送给 Relayco，再由它转给 Twofold 或 Newcomer。",
     ],
     [
       "one that passes on to nobody known",
@@ -122,7 +122,7 @@ describe("each kind of way", () => {
       "Steady Works, based in Farshore",
       "What people write to it goes to Relayco, Steady Works, and Newcomer.",
       "Steady Works，总部位于Farshore",
-      "大家写给它的内容会发送给 Relayco、Steady Works和Newcomer。",
+      "大家写给它的内容会发送给 Relayco、Steady Works 和 Newcomer。",
     ],
     [
       "two keys, one of which passes on to nobody known",

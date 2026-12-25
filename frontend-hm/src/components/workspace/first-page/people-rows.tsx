@@ -5,6 +5,7 @@ import { toast } from "sonner";
 
 import * as api from "@/core/agent-instances/api";
 import type { CompanyRow, SynthRow } from "@/core/first-page/rows";
+import { nameList } from "@/core/i18n/name-list";
 import { pictureOf } from "@/core/telegram-bots/picture";
 import { cn } from "@/lib/utils";
 
@@ -64,8 +65,7 @@ export function SynthRows({
 export function CompanyRowLink({ company }: { company: CompanyRow }) {
   const { copy, product, locale } = useCompanySetupCopy();
   const router = useRouter();
-  const list = (names: string[]) =>
-    new Intl.ListFormat(locale, { type: "conjunction" }).format(names);
+  const list = (names: string[]) => nameList(names, locale);
   const done = [
     ...(company.services?.length
       ? [copy.rowConnected(list(company.services))]

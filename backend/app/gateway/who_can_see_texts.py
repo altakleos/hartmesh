@@ -12,6 +12,7 @@ EN = {
     "in_groups": "If you talk to the AI in a group of a chat app, everyone in that group reads what you write and the answers.",
     "kept": "Where it is kept",
     "kept_administrator": "On a server that {provider} runs for your company alone. {provider} can read what is kept there, chats included.",
+    "kept_outside": "Part of it may be kept by another company that {provider} uses.",
     "kept_person": "On your company's own server. The IT company that runs it can read what is kept there, chats included. An administrator can't.",
     "synths": "Synths",
     "synths_administrator": (
@@ -107,6 +108,7 @@ ZH = {
     "in_groups": "如果你在聊天应用的群组中与 AI 对话，群组里的每个人都能看到你写的内容和回答。",
     "kept": "内容保存在哪里",
     "kept_administrator": "保存在 {provider} 专为你的公司运行的服务器上。{provider} 能够阅读其中保存的内容，包括对话。",
+    "kept_outside": "其中一部分可能由 {provider} 使用的其他公司保存。",
     "kept_person": "保存在你公司专用的服务器上。运行该服务器的 IT 公司能够阅读其中保存的内容，包括对话。管理员不能。",
     "synths": "Synth",
     "synths_administrator": (

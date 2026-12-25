@@ -232,16 +232,65 @@ def test_the_companies_that_get_the_words_of_a_search(pack):  # noqa: F811
     assert words(BUILT_IN) == built_in
     pages = Search("seek", "Seek", opens_pages=True)
     assert words(pages, BUILT_IN) == (
-        "Seekers gets the words it searches for and the addresses of the pages it opens, but not who asked. Seekers may train AI with them. If it can't answer, Fallowmere and Oakrun get the words. Fallowmere may train AI with them."
+        f"Seekers gets the words it searches for and the addresses of the pages it opens, but not who asked. Seekers may train AI with them. If it can't answer, Fallowmere and Oakrun get the words. Fallowmere may train AI with them. {site}"
     )
     company(pack.root, "seekers-too", name="Seekers Too", web_search=["seek"])
     assert words(chosen) == "Seekers and Seekers Too get the words it searches for, but not who asked. Seekers may train AI with them."
     assert words(pages).startswith("Seekers and Seekers Too get the words it searches for and the addresses of the pages it opens, but not who asked.")
+    assert words(pages).endswith(site) and site not in words(chosen)
+    assert words(pages, BUILT_IN, pictures_built_in=True).count(site) == 1
     company(pack.root, "seekers-too", name="Seekers Too")
     # The photo libraries are in no company file, so they are said to be there where others are named.
     assert words(BUILT_IN, pictures=True) == built_in.replace(f" {site}", f" Photo libraries get the words for pictures. {site}")
     # Pictures are always looked for there, not only when the other can't answer.
     assert words(chosen, BUILT_IN, pictures_built_in=True).endswith(f"Seekers may train AI with them. {built_in}")
+
+
+DB = "postgresql://quill:secret@"
+
+
+@pytest.mark.parametrize(
+    ("more", "outside"),
+    [
+        ({}, False),
+        ({"database": {"backend": "sqlite"}}, False),
+        ({"database": {"backend": "sqlite", "postgres_url": f"{DB}db.hosting.test/quill"}}, False),
+        ({"database": {"backend": "postgres", "postgres_url": f"{DB}postgres:5432/quill"}}, False),
+        ({"database": {"backend": "postgres", "postgres_url": f"{DB}localhost/quill"}}, False),
+        ({"database": {"backend": "postgres", "postgres_url": f"{DB}[::1]:5432/quill"}}, False),
+        ({"database": {"backend": "postgres", "postgres_url": f"{DB}/quill?host=/run/postgresql"}}, False),
+        ({"database": {"backend": "postgres", "postgres_url": f"{DB}db.quill.svc.cluster.local/quill"}}, False),
+        ({"database": {"backend": "postgres", "postgres_url": f"{DB}/quill?host=127.0.0.1:5432"}}, False),
+        ({"database": {"backend": "postgres", "postgres_url": f"{DB}db.hosting.test:5432/quill"}}, True),
+        ({"database": {"backend": "postgres", "postgres_url": f"{DB}10.0.0.7/quill"}}, True),
+        ({"database": {"backend": "postgres", "postgres_url": f"{DB}/quill?host=postgres&host=db.hosting.test"}}, True),
+        # An address nobody can read isn't taken for one that stays here.
+        ({"database": {"backend": "postgres", "postgres_url": "not an address"}}, True),
+        ({"checkpointer": {"type": "postgres", "connection_string": f"{DB}db.hosting.test/quill"}}, True),
+        ({"checkpointer": {"type": "postgres", "connection_string": f"{DB}postgres/quill"}}, False),
+        ({"blob_storage": {"enabled": True}}, False),
+        ({"blob_storage": {"enabled": True, "backend": "acme_files:Store"}}, True),
+        ({"blob_storage": {"enabled": False, "backend": "acme_files:Store"}}, False),
+    ],
+)
+def test_which_storage_addresses_are_outside(more, outside):
+    from app.gateway.who_can_see_here import _stored_outside
+
+    assert _stored_outside(configured(**more)) is outside
+
+
+def test_storage_outside_is_told_to_everybody_and_named_to_administrators(pack):  # noqa: F811
+    here = Here("Quill", "Hostwell", stored_outside=True)
+    assert said(page(pack, here=here, administrator=True)["kept"])[1:] == ["Part of it may be kept by another company that Hostwell uses."]
+    assert said(page(pack, here=here, administrator=False)["kept"])[1:] == ["Part of it may be kept by another company that the IT company that runs your company's server uses."]
+    assert len(said(page(pack)["kept"])) == 1
+
+
+def test_a_list_in_chinese_has_spaces_around_names_in_latin_letters():
+    from app.gateway.who_can_see import _Page
+
+    lister = _Page({"companies": []}, HERE_NOW, True, "zh")
+    assert [lister.list(names) for names in (["Slate"], ["Slate", "Chatter"], ["Slate", "石板", "Chatter"], ["石板", "黏土"])] == ["Slate", "Slate 和 Chatter", "Slate、石板和 Chatter", "石板和黏土"]
 
 
 def test_both_languages_have_every_sentence_and_the_same_names():

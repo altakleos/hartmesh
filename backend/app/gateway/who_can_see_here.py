@@ -9,7 +9,11 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Awaitable, Callable, Mapping
+from ipaddress import ip_address
 from typing import Any
+
+from sqlalchemy.engine import make_url
+from sqlalchemy.exc import ArgumentError
 
 from app.gateway import who_can_see
 from app.gateway.chat_readers import nobody_else_reads
@@ -111,6 +115,45 @@ def _added(user_id: str | None) -> tuple[tuple[str, ...], bool]:
     return tuple(dict.fromkeys(names)), readable
 
 
+def _outside(url: str | None) -> bool:
+    """Whether a database URL leads out of this installation. An address that isn't recognised counts as outside.
+
+    Inside are a socket, this machine and the names a container network or a
+    cluster gives its own services.
+    """
+    try:
+        parsed = make_url(url or "")
+    except ArgumentError:
+        return bool(url)
+    asked = parsed.query.get("host", ())
+    named = [asked] if isinstance(asked, str) else list(asked)
+    hosts = [host.strip() for entry in named or [parsed.host or ""] for host in entry.split(",")]
+    return not all(_of_this_installation(host) for host in hosts)
+
+
+def _of_this_installation(host: str) -> bool:
+    if not host or host.startswith(("/", "@")):
+        return True
+    if host.count(":") == 1:
+        # An entry of a list of hosts can carry its port.
+        host = host.split(":")[0]
+    host = host.lower().rstrip(".")
+    try:
+        return ip_address(host.strip("[]")).is_loopback
+    except ValueError:
+        return "." not in host or host.endswith((".svc", ".svc.cluster.local", ".docker.internal"))
+
+
+def _stored_outside(config: AppConfig) -> bool:
+    """Whether chats or files are kept by a database or a file store that isn't part of this installation."""
+    databases = [config.database.postgres_url] if config.database.backend == "postgres" else []
+    # The older section, which decides on the checkpoints where it is set.
+    if config.checkpointer is not None and config.checkpointer.type == "postgres":
+        databases.append(config.checkpointer.connection_string or "")
+    files = config.blob_storage
+    return any(_outside(url) for url in databases) or (files.enabled and files.backend != "local_fs")
+
+
 def _provider_label(config: AppConfig) -> str | None:
     """The provider's name as administrators read it everywhere else (``GET /api/features``)."""
     from deerflow.config.identity_pack import selected
@@ -160,6 +203,7 @@ async def read(app: Any, config: AppConfig, *, user_id: str | None = None, liste
         other_parts=_other_parts(app, config),
         recorded=get_tracing_config().leaves_the_server,
         pictures_built_in=_pictures_built_in(app, config),
+        stored_outside=_stored_outside(config),
         own_keys=policy.get("mode") in ("layered", "bundle") and (policy.get("company_keys") or {}).get("allowed", True),
     )
 

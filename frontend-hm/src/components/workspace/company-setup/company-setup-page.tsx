@@ -37,6 +37,7 @@ import {
   useTelegram,
 } from "@/core/features/hooks";
 import { useCompanyPage } from "@/core/first-page/company";
+import { nameList } from "@/core/i18n/name-list";
 import { telegramPaused } from "@/core/telegram-bots/rows";
 import { cn } from "@/lib/utils";
 
@@ -187,7 +188,7 @@ function Content({ page }: { page: ReturnType<typeof useCompanyPage> }) {
   const seats = useSeats();
   const aiModels = useAIModelsEntryValue();
   const list = (names: string[], type: "conjunction" | "disjunction") =>
-    new Intl.ListFormat(locale, { type }).format(names);
+    nameList(names, locale, type);
 
   const tools = (connections.data?.services ?? []).filter(
     (service) => service.offered.company,

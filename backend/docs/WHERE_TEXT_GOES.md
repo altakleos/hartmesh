@@ -258,6 +258,10 @@ When changing anything here:
   guardrail, memory check or program is configured but missing from `_KNOWN_PARTS`
   yields one generic row. Extend the allowlist only for something purely local or
   covered by another row.
+- `kept` gains a sentence when `_stored_outside` finds a database host or a blob
+  store beyond this installation. Sockets, loopback, undotted names, cluster
+  services and `.docker.internal` count as inside, any other address as outside.
+  A network mount under the storage folders can't be recognised.
 - Image search is not listed separately in a business file and shares the ids of
   `web_search`. With a selected engine that lacks images the built-in one handles
   them, which the row mentions.
