@@ -62,7 +62,11 @@ import { useSpaceActionSignal } from "@/core/spaces/lifetime";
 import type { Given } from "@/core/synth-tasks/api";
 import { copyOf } from "@/core/synth-tasks/form";
 import { addressOf } from "@/core/synth-tasks/given";
-import { useOthersTasks, useTaskOf } from "@/core/synth-tasks/hooks";
+import {
+  useOthersPage,
+  useOthersTasks,
+  useTaskOf,
+} from "@/core/synth-tasks/hooks";
 import { taskURL } from "@/core/tasks/state";
 import { takeRow } from "@/core/tasks/way-back";
 import { pathOfThread } from "@/core/threads/utils";
@@ -325,7 +329,8 @@ function WorkControls({
     inspect && taskForm && !attention && isOwner(instance),
   );
   const listPending = records.isPending || others.isLoading;
-  const listedOther = others.data?.find(({ id }) => id === selected);
+  const otherTasks = others.data?.pages.flatMap(({ tasks }) => tasks);
+  const listedOther = otherTasks?.find(({ id }) => id === selected);
   const detail = useQuery({
     queryKey: [...key, "record", selected],
     queryFn: ({ signal }) =>
@@ -344,7 +349,21 @@ function WorkControls({
   const knownOther = useKept(selected, listedOther);
   const other = detail.data === null ? (listedOther ?? knownOther) : undefined;
   const othersTitle = useOthersTitle(other);
-  const searching = !other && detail.data === null && others.isLoading;
+  // An address can name one of a page that nobody asked for yet.
+  const elsewhere = !other && detail.data === null && others.hasNextPage;
+  const onPage = useOthersPage(instance.id, selected, elsewhere);
+  const loadedPages = others.data?.pages.length ?? 0;
+  const further =
+    elsewhere && onPage.data != null && loadedPages <= onPage.data;
+  const searching =
+    !other &&
+    detail.data === null &&
+    (others.isLoading || (elsewhere && onPage.data === undefined) || further);
+  const { fetchNextPage: nextOthers } = others;
+  const loadFurther = further && !others.isFetching && !others.isError;
+  useEffect(() => {
+    if (loadFurther) void nextOthers();
+  }, [loadFurther, loadedPages, nextOthers]);
   const whose = detail.data ?? known;
   const held = whose && holderOf(whose, reader.owner !== null);
   const heldBy = usePersonName(held ?? "", true);
@@ -698,7 +717,8 @@ function WorkControls({
     >
       {detail.isRefetchError && !detailUnavailable ? (
         <AssignmentRefresh retry={() => void detail.refetch()} />
-      ) : (records.isError || others.isError) &&
+      ) : (records.isError ||
+          (others.isError && !others.isFetchNextPageError)) &&
         !detailUnavailable &&
         (selected || records.data) ? (
         <AssignmentRefresh
@@ -755,7 +775,16 @@ function WorkControls({
             <AssignmentList
               reader={reader}
               tasks={taskForm ? (records.data?.tasks ?? []) : undefined}
-              others={others.data}
+              others={otherTasks}
+              olderOthers={
+                others.hasNextPage
+                  ? {
+                      show: () => void others.fetchNextPage(),
+                      loading: others.isFetchingNextPage,
+                      failed: others.isFetchNextPageError,
+                    }
+                  : undefined
+              }
               openTask={(task) => router.push(taskURL(task.id, instance.id))}
               records={records.rows}
               loading={listPending}
@@ -1869,6 +1898,17 @@ function WorkDetail({
         ? taskCopy.open.nobodyResumes
         : taskCopy.onlyOwner(person(waitsFor));
   // On a task's page its set times can be resumed, too.
+  const left =
+    manager &&
+    (record.mine === "account-off" || record.mine === "account-deleted")
+      ? record.mine === "account-off"
+        ? taskCopy.left.accountOff(person(record.giver_id ?? record.creator_id))
+        : taskCopy.left.deleted
+      : null;
+  const asking = legacy
+    ? !answeredLegacy
+    : !!record.human_input_request_id &&
+      (!request || request.state === "pending");
   const resumeName = task && taskCopy.resumeWork;
   const resumes = canActivate && (record.mine === undefined || manager);
   const canContinue =
@@ -2050,6 +2090,11 @@ function WorkDetail({
             )}
           </p>
         )}
+        {left &&
+          editable &&
+          !active &&
+          !asking &&
+          !(reports && record.review_state === "pending") && <p>{left}</p>}
         {editable &&
         !active &&
         reader.owner !== null &&
@@ -2234,6 +2279,9 @@ function WorkDetail({
                     : pages.waitingFor(holder.owner)}
                 </p>
               )}
+              {left && asking && (
+                <p className="text-muted-foreground">{left}</p>
+              )}
               {controls}
               {turning.failed && (!isOpen || stale) && (
                 <p
@@ -2279,6 +2327,9 @@ function WorkDetail({
                 ? pages.ownerless(instance.name)
                 : pages.waitsReview(holder.owner)}
             </p>
+          )}
+          {left && record.review_state === "pending" && (
+            <p className="text-muted-foreground">{left}</p>
           )}
           {(record.review_state === "pending" ||
             (reported && changeable && manager)) &&

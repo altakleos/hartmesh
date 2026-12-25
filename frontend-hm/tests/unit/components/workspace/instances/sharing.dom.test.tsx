@@ -25,6 +25,11 @@ rs.mock("@/components/workspace/person-name", () => ({
   usePersonNames: (ids: string[]) =>
     new Map(ids.map((id) => [id, names.get(id) ?? null])),
 }));
+const gate = rs.hoisted(() => ({ open: false }));
+rs.mock("@/core/features/hooks", () => ({
+  useSynthTasks: () => gate.open,
+  useFeatures: () => ({ data: undefined }),
+}));
 rs.mock("@/core/people/hooks", () => ({
   usePeople: (ids: string[]) =>
     new Map(
@@ -115,6 +120,27 @@ function openShare(
 const apply = () =>
   fireEvent.click(screen.getByRole("button", { name: copy.share.apply }));
 
+test("the share dialog promises only the tasks that are open to everyone", async () => {
+  gate.open = true;
+  for (const count of [1, 2]) {
+    const view = openShare(
+      [
+        { id: SYNTH_ID, name: "Nova", memory_enabled: true },
+        { id: "b".repeat(32), name: "Vega", memory_enabled: true },
+      ].slice(0, count),
+    );
+    expect(
+      await screen.findByText(
+        /open (its|their) library and see the tasks that are open to everyone\. They cannot read your conversations/,
+      ),
+    ).toBeDefined();
+    expect(document.body.textContent).not.toMatch(
+      /see (its|their) assignments/,
+    );
+    view.unmount();
+  }
+  gate.open = false;
+});
 test("the share dialog says what people get and what the synth remembers, every time it opens", async () => {
   for (const people of [[], [{ user_id: "kim" }]]) {
     rs.mocked(synths.getSharing).mockResolvedValue({

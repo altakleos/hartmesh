@@ -1,4 +1,9 @@
-import { useQuery, useQueryClient, type QueryKey } from "@tanstack/react-query";
+import {
+  useInfiniteQuery,
+  useQuery,
+  useQueryClient,
+  type QueryKey,
+} from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
 
 import type { WorkRecord } from "@/core/agent-instances/api";
@@ -8,18 +13,32 @@ import { readAccessible } from "@/core/attention/read";
 import { useAuth } from "@/core/auth/AuthProvider";
 import { useSynthTasks } from "@/core/features/hooks";
 
-import { listOthersTasks, listTasksOf, markOpened } from "./api";
+import {
+  listOthersTasks,
+  listTasksOf,
+  markOpened,
+  type OthersPage,
+  type SwitchOf,
+} from "./api";
 
-/** Other people's closed tasks of a synth. A server that has none to tell of counts as none. */
+/**
+ * Other people's closed tasks of a synth, and all pages of them that were asked
+ * for again each time. A server that has none to tell of counts as none.
+ */
 export function useOthersTasks(
   queryKey: QueryKey,
   instance: string,
   enabled: boolean,
 ) {
-  return useQuery({
+  return useInfiniteQuery({
     queryKey,
-    queryFn: async ({ signal }) =>
-      (await readAccessible(listOthersTasks(instance, signal))) ?? [],
+    queryFn: async ({ pageParam, signal }) =>
+      (await readAccessible(listOthersTasks(instance, pageParam, signal))) ?? {
+        tasks: [],
+        next_cursor: null,
+      },
+    initialPageParam: null as string | null,
+    getNextPageParam: ({ next_cursor }) => next_cursor,
     enabled,
     retry: false,
     staleTime: 0,
@@ -28,35 +47,68 @@ export function useOthersTasks(
   });
 }
 
-/** Reports once to the server that the owner sees what `key` names, as soon as the window is visible. */
-export function useOpened(task?: string, key?: string | null) {
+/**
+ * On which page of them a task stands that the reader has the address of; null
+ * where none has it, as with one that is over. Looked for once.
+ */
+export function useOthersPage(
+  instance: string,
+  task: string | null,
+  enabled: boolean,
+) {
+  const { user } = useAuth();
+  return useQuery({
+    queryKey: ["others-page", user?.id, instance, task],
+    queryFn: async ({ signal }) => {
+      let cursor: string | null = null;
+      for (let page = 0; ; page++) {
+        const read: OthersPage | null = await readAccessible(
+          listOthersTasks(instance, cursor, signal),
+        );
+        if (read?.tasks.some(({ id }) => id === task)) return page;
+        cursor = read?.next_cursor ?? null;
+        if (!cursor) return null;
+      }
+    },
+    enabled: enabled && !!task,
+    retry: false,
+    staleTime: Infinity,
+    gcTime: 0,
+    refetchInterval: ({ state }) => (state.status === "error" ? 5000 : false),
+  });
+}
+
+/** Reports once to the server that the reader sees what `key` names, as soon as the window is visible. */
+export function useOpened(of?: SwitchOf, key?: string | null) {
   const client = useQueryClient();
   const told = useRef<string>(undefined);
+  const target = of && JSON.stringify(of);
   useEffect(() => {
-    if (!task || !key) return;
-    async function tell(task: string, key: string) {
+    if (!target || !key) return;
+    async function tell(of: SwitchOf, key: string) {
       if (document.visibilityState === "hidden" || told.current === key) return;
       told.current = key;
       await stopWaiting(client, key);
       try {
-        await markOpened(task, key);
+        await markOpened(of, key);
       } catch {
         // It goes on waiting there. The next look at the window reports it again.
         if (told.current === key) told.current = undefined;
       }
       void client.invalidateQueries({ queryKey: ["attention"] });
     }
-    const look = () => void tell(task, key);
+    const seen = JSON.parse(target) as SwitchOf;
+    const look = () => void tell(seen, key);
     look();
     document.addEventListener("visibilitychange", look);
     return () => document.removeEventListener("visibilitychange", look);
-  }, [client, task, key]);
+  }, [client, target, key]);
 }
 
 /**
- * For the owner of a synth, looking at one of its assignments: reports what a
- * task came to as opened, and says whether this is the newest piece of a task
- * that comes again.
+ * For whoever looks at one assignment of a synth: reports how it ended as
+ * opened, where that waits for them, and says to the synth's owner whether this
+ * is the newest piece of a task that comes again.
  */
 export function useTaskOf(
   instance: SynthDetail,
@@ -81,9 +133,15 @@ export function useTaskOf(
   });
   // A question waits until it is answered, not until it is seen.
   const asks = !!record?.human_input_request_id;
+  const timed = tasks.data?.find((task) => task.key === shown);
+  const news = open ? record?.news_key : null;
   useOpened(
-    asks ? undefined : tasks.data?.find((task) => task.key === shown)?.id,
-    shown,
+    asks
+      ? undefined
+      : news
+        ? { instance: instance.id, work: record!.id }
+        : timed && { task: timed.id },
+    news ?? shown,
   );
   return !!tasks.data?.some(
     (task) =>

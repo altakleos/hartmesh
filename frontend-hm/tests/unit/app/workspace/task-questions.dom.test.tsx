@@ -1,4 +1,11 @@
-import { afterEach, beforeEach, expect, rs, test } from "@rstest/core";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  rs,
+  test,
+} from "@rstest/core";
 import {
   act,
   fireEvent,
@@ -88,7 +95,7 @@ function asks(
     ...question,
   });
 }
-async function show(locale?: "zh-CN", view = "") {
+async function show(locale?: "zh-CN" | "en-US", view = "") {
   const synth = synthDetail({
     id: NOVA,
     name: "Nova",
@@ -227,6 +234,91 @@ test("the synth's owner reads an open task of somebody else and only answers", a
     "Withdraw…",
   ])
     expect(button(name)).toBeNull();
+});
+
+describe("the synth's owner, once whoever gave it has left,", () => {
+  const LEFT = /^Waiting for you\. .*so it has come to you\.$/;
+  test.each([
+    [
+      "account-off",
+      "en-US",
+      "Waiting for you. Toni Reed gave this task. Their account is turned off, so it has come to you.",
+    ],
+    [
+      "account-deleted",
+      "en-US",
+      "Waiting for you. The person who gave this task has left, so it has come to you.",
+    ],
+    [
+      "account-off",
+      "zh-CN",
+      "等待你处理。此任务由 Toni Reed 交办。对方的账号已停用，因此转给了你。",
+    ],
+    [
+      "account-deleted",
+      "zh-CN",
+      "等待你处理。交办此任务的人已离开，因此转给了你。",
+    ],
+  ] as const)(
+    "reads at its question why (%s, %s)",
+    async (mine, locale, told) => {
+      nav.user = "casey";
+      asks({ mine, holder_id: "casey" });
+      await show(locale);
+      const line = await within(card()).findByText(told);
+      expect(
+        line.compareDocumentPosition(within(card()).getByRole("textbox")),
+      ).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+      expect(screen.getAllByText(told)).toHaveLength(1);
+    },
+  );
+
+  test("reads it at a result to review, and where the work stands still", async () => {
+    nav.user = "casey";
+    const mine = "account-off" as const;
+    for (const how of [
+      {
+        status: "submitted" as const,
+        review_state: "pending" as const,
+        outcome: {
+          id: "e".repeat(32),
+          statement: "All counted.",
+          evidence_revision: 1,
+          sources: [],
+        },
+      },
+      { status: "open" as const },
+    ]) {
+      asks({ mine, human_input_request_id: null, ...how });
+      await show(undefined, "detail");
+      expect(await screen.findAllByText(LEFT)).toHaveLength(1);
+      cleanSynth();
+    }
+  });
+
+  test("does not read it while the synth works, when it is over, or of an own task", async () => {
+    nav.user = "casey";
+    const mine = "account-off" as const;
+    for (const how of [
+      {
+        mine,
+        status: "open" as const,
+        attempt: { ...workRecord().attempt!, status: "running" as const },
+      },
+      { mine, status: "cancelled" as const },
+      { mine: "giver" as const, status: "open" as const },
+    ]) {
+      asks({
+        objective: "Count the shelves",
+        human_input_request_id: null,
+        ...how,
+      });
+      await show(undefined, "detail");
+      await screen.findByRole("heading", { name: "Count the shelves" });
+      expect(screen.queryByText(LEFT)).toBeNull();
+      cleanSynth();
+    }
+  });
 });
 
 test("a colleague is told for whom it is, and answers", async () => {

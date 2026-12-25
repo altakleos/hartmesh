@@ -20,8 +20,10 @@ import type { SynthDetail } from "@/core/agent-instances/synths";
 import { workActivationBlock } from "@/core/agent-instances/work-presentation";
 import { useBranding, useStorage } from "@/core/features";
 import { EXECUTION_REASONS } from "@/core/features/api";
+import { useSynthTasks } from "@/core/features/hooks";
 import { useI18n } from "@/core/i18n/hooks";
 import { assignmentPagesTranslations } from "@/core/i18n/locales/assignment-pages";
+import { taskListsTranslations } from "@/core/i18n/locales/task-lists";
 
 import { ExecutionNotice } from "./execution-notice";
 
@@ -43,11 +45,12 @@ export interface WorkActivationProps {
 }
 function CapacityLine({ entry }: { entry: WorkCapacity["running"][number] }) {
   const { t, locale } = useI18n();
+  const tasks = useSynthTasks();
   const person = usePersonName(entry.requester_id ?? "", true);
   const at = entry.started_at ? new Date(entry.started_at) : null;
   return (
     <li>
-      {entry.work_id
+      {entry.work_id && entry.objective !== null
         ? t.agentWork.workLimit.which(
             entry.instance_name,
             entry.objective,
@@ -58,7 +61,9 @@ function CapacityLine({ entry }: { entry: WorkCapacity["running"][number] }) {
               : "…",
             person ?? "…",
           )
-        : t.agentWork.workLimit.starting(entry.instance_name)}
+        : tasks
+          ? taskListsTranslations(locale).somethingElse(entry.instance_name)
+          : t.agentWork.workLimit.starting(entry.instance_name)}
     </li>
   );
 }

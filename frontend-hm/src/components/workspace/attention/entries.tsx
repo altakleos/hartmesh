@@ -1,16 +1,21 @@
 "use client";
 
+import { useQueries } from "@tanstack/react-query";
 import {
   ChevronRight,
   CircleAlert,
   CircleQuestionMark,
   FileText,
+  Square,
 } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { AssignmentRefresh } from "@/components/workspace/instances/assignment-refresh";
+import { usePersonName } from "@/components/workspace/person-name";
+import { getWork } from "@/core/agent-instances/api";
 import { dayText } from "@/core/agent-instances/dates";
+import { getSynth } from "@/core/agent-instances/synths";
 import { assignmentTitle } from "@/core/agent-instances/work-presentation";
 import type { InboxView } from "@/core/attention/api";
 import {
@@ -20,7 +25,10 @@ import {
   type AttentionEntry,
   type TaskEntry,
 } from "@/core/attention/entries";
+import { readAccessible } from "@/core/attention/read";
+import { useAuth } from "@/core/auth/AuthProvider";
 import { useI18n } from "@/core/i18n/hooks";
+import { attentionTasksTranslations } from "@/core/i18n/locales/attention-tasks";
 import { cn } from "@/lib/utils";
 
 import {
@@ -39,10 +47,43 @@ function isCurrent(entry: AttentionEntry, selected: Selected | null) {
     return selected.request
       ? selected.request === entry.key
       : selected.work === entry.request.work_id &&
-          entry.request.state !== "closed";
+          (entry.request.state !== "closed" || !!entry.to_resume);
   return entry.work_id
     ? selected.work === entry.work_id
-    : selected.time === entry.time_id;
+    : !!entry.time_id && selected.time === entry.time_id;
+}
+
+/** The list keeps the words of what was opened, so it asks on whether the reader may read them. */
+function useStillOpen(opened: readonly TaskEntry[]) {
+  const { user } = useAuth();
+  const reads = useQueries({
+    queries: opened.map(({ synth, work_id }) => ({
+      queryKey: [
+        "attention",
+        user?.id,
+        user?.system_role,
+        user?.permissions,
+        "context",
+        synth.id,
+        "opened",
+        work_id,
+      ],
+      queryFn: async ({ signal }: { signal: AbortSignal }) =>
+        (await readAccessible<unknown>(
+          work_id
+            ? getWork(synth.id, work_id, signal)
+            : getSynth(synth.id, signal),
+        )) !== null,
+      retry: false,
+      staleTime: 0,
+      gcTime: 0,
+      refetchInterval: 30000,
+    })),
+  });
+  const gone = new Set(
+    opened.filter((_, at) => reads[at]?.data === false).map(({ key }) => key),
+  );
+  return ({ key }: TaskEntry) => !gone.has(key);
 }
 
 /** Questions, results and failed times in one list. */
@@ -54,6 +95,7 @@ export function EntryList({ selected, open }: ListProps) {
   // Lives as long as the page: what was opened here stays in its place, so that nothing moves under the finger.
   const [opened, setOpened] = useState<readonly TaskEntry[]>([]);
   const query = useAttentionEntries(view);
+  const mayOpen = useStillOpen(opened);
   const tabs = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLUListElement>(null);
   const restore = useRef(false);
@@ -67,7 +109,8 @@ export function EntryList({ selected, open }: ListProps) {
   const entries = pages
     .flatMap((page) => page.entries)
     .filter((entry) => !keys.has(entry.key) && keys.add(entry.key));
-  const rows = view === "pending" ? withOpened(entries, opened) : entries;
+  const rows =
+    view === "pending" ? withOpened(entries, opened.filter(mayOpen)) : entries;
   const shown =
     view === "pending"
       ? rows.find(
@@ -213,42 +256,60 @@ function EntryRow({
     locale,
     t: { attention: c },
   } = useI18n();
+  const texts = attentionTasksTranslations(locale);
   const request = entry.kind === "request" ? entry.request : null;
+  // Whoever has the task in hand knows for whom it is.
+  const giver = request?.mine === null ? (request.giver_id ?? "") : "";
+  const by = entry.kind === "stopped" ? (entry.by ?? "") : "";
+  const person = usePersonName(giver || by, true) ?? "…";
   const closed = request?.state === "closed";
-  let kind: string, title: string, synth: string;
+  const resumes = entry.kind === "request" && !!entry.to_resume;
+  let kind: string, title: string, beneath: string;
   let address: Selected;
   if (entry.kind === "request") {
     const { purpose, question, work_objective, instance_name } = entry.request;
-    kind = closed
-      ? c[closedLabel(entry.request)]
-      : purpose === "information"
-        ? c.question
-        : c[purpose];
+    kind = entry.to_resume
+      ? c.notResumed
+      : closed
+        ? c[closedLabel(entry.request)]
+        : purpose === "information"
+          ? c.question
+          : c[purpose];
     title = purpose === "review" ? assignmentTitle(work_objective) : question;
-    synth = instance_name;
-    address = { request: entry.key };
+    beneath = giver ? texts.workingFor(instance_name, person) : instance_name;
+    address = entry.to_resume
+      ? { synth: entry.request.instance_id, work: entry.request.work_id }
+      : { request: entry.key };
   } else {
     kind =
       entry.kind === "unfinished"
         ? c.unfinished
-        : view === "all"
-          ? c.result
-          : c.newResult;
-    title = entry.task.name;
-    synth = entry.synth.name;
+        : entry.kind === "stopped"
+          ? texts.stopped
+          : view === "all"
+            ? c.result
+            : c.newResult;
+    title = entry.task.id ? entry.task.name : assignmentTitle(entry.task.name);
+    const why =
+      entry.kind === "unfinished"
+        ? texts.why(entry.state, entry.synth.name)
+        : undefined;
+    beneath = by ? texts.stoppedBy(person) : (why ?? entry.synth.name);
     address = entry.work_id
       ? { synth: entry.synth.id, work: entry.work_id }
-      : { task: entry.task.id, time: entry.time_id };
+      : { task: entry.task.id!, time: entry.time_id! };
   }
   const [Icon, tile] =
     entry.kind === "unfinished"
       ? [CircleAlert, "bg-destructive/10 text-destructive"]
-      : request && request.purpose !== "review"
-        ? [
-            CircleQuestionMark,
-            "bg-amber-500/15 text-amber-800 dark:text-amber-300",
-          ]
-        : [FileText, "bg-accent text-primary"];
+      : entry.kind === "stopped"
+        ? [Square, "bg-muted text-muted-foreground"]
+        : request && request.purpose !== "review"
+          ? [
+              CircleQuestionMark,
+              "bg-amber-500/15 text-amber-800 dark:text-amber-300",
+            ]
+          : [FileText, "bg-accent text-primary"];
   return (
     <button
       type="button"
@@ -278,10 +339,11 @@ function EntryRow({
           {title}
         </span>{" "}
         <span className="text-muted-foreground block text-[13px] leading-5">
-          {request && !closed && (
+          {request && !closed && !resumes && (
             <State view={view} row={request} usable={request.can_answer} />
           )}
-          {synth} · <time dateTime={entry.at}>{dayText(entry.at, locale)}</time>
+          {beneath} ·{" "}
+          <time dateTime={entry.at}>{dayText(entry.at, locale)}</time>
         </span>
       </span>
       <ChevronRight aria-hidden className="size-4 shrink-0" />

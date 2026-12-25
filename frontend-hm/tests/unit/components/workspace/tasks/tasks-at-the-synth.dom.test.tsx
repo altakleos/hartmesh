@@ -96,16 +96,16 @@ test("pausing a synth counts the scheduled tasks that this stops, and no other",
 
 test("handing it over says who has to resume them, also those that stand still", async () => {
   expect(await says(some, "Casey Hall")).toBe(
-    "Its 4 scheduled tasks are off until Casey resumes them.",
+    "Its 4 scheduled tasks are off until Casey resumes them. Casey can then read them, with all results.",
   );
   expect(await says(some.slice(0, 1), "casey@example.com")).toBe(
-    "Its scheduled task is off until casey@example.com resumes it.",
+    "Its scheduled task is off until casey@example.com resumes it. casey@example.com can then read it, with all results.",
   );
   expect(await says(some, "Casey Hall", "zh-CN")).toBe(
-    "它的 4 个定时任务将关闭，直到 Casey 恢复。",
+    "它的 4 个定时任务将关闭，直到 Casey 恢复。此后，Casey 可以阅读它们及其全部结果。",
   );
   expect(await says(some.slice(0, 1), "Casey Hall", "zh-CN")).toBe(
-    "它的定时任务将关闭，直到 Casey 恢复。",
+    "它的定时任务将关闭，直到 Casey 恢复。此后，Casey 可以阅读它及其全部结果。",
   );
 });
 
