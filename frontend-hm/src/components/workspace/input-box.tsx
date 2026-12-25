@@ -1164,7 +1164,8 @@ export function InputBox({
       preserveNativeText && draftThreadId === "new"
         ? textareaRef.current?.value
         : undefined;
-    if (nativeText && nativeText !== textInput.value) {
+    // What is in the box by now is newer than any saved draft.
+    if (nativeText) {
       setTextInput(nativeText);
       setHydratedDraftKey(draftKey);
       return;
@@ -1998,8 +1999,6 @@ export function InputBox({
   // be found by browsing and swapped without first clearing the chip.
   const showSkillSuggestions =
     !disabled &&
-    // Until then only what is typed is kept, not what is chosen.
-    hydratedDraftKey === draftKey &&
     textareaFocused &&
     slashSkillQuery !== null &&
     skillSuggestions.length > 0 &&
@@ -2286,6 +2285,9 @@ export function InputBox({
 
       const nextValue = `/${suggestion.name} `;
       textInput.setInput(nextValue);
+      // While the skills load, the box is read again, so it must hold the choice.
+      if (preserveNativeText && textareaRef.current)
+        textareaRef.current.value = nextValue;
       setDismissedSkillSuggestionValue(nextValue);
       requestAnimationFrame(() => {
         const textarea = textareaRef.current;
@@ -2296,7 +2298,7 @@ export function InputBox({
         textarea.setSelectionRange(nextValue.length, nextValue.length);
       });
     },
-    [textInput],
+    [preserveNativeText, textInput],
   );
 
   const handleSkillSuggestionKeyDown = useCallback(

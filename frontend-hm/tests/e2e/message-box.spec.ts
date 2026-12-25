@@ -434,44 +434,83 @@ for (const [chat, path] of [
     await expect(composer(page)).toBeFocused();
   });
 
-test("@phone a new chat that is still getting ready offers no skill it can't take", async ({
-  page,
-}) => {
-  seed(page);
-  const held = gate();
-  await page.route("**/api/**", async (call) => {
-    await held.passed;
-    await call.fallback();
-  });
-  await page.goto("/workspace/chats/new");
-  await expect(page.getByText(/^Getting .+ ready/)).toBeVisible();
-  await composer(page).fill("/");
-  const skills = page.getByRole("listbox", { name: "Skill suggestions" });
-  // Time for the page's scripts, which could open the list by now.
-  await page.waitForTimeout(1000);
-  await expect(skills).toHaveCount(0);
-  held.open();
-  // What was typed is still there, and now it is answered.
-  await skills.getByRole("option", { name: /compact/ }).click();
-  await expect(composer(page)).toHaveValue(/^\/compact/);
-});
-
-test("@phone what was typed before the page's scripts ran is answered, too", async ({
-  page,
-}) => {
-  seed(page);
-  const held = gate();
+/** Opens a new chat whose scripts and answers wait until they are let go. */
+async function openHeld(page: Page) {
+  const scripts = gate();
+  const answers = gate();
+  const running = gate();
   await page.route(/\/_next\/static\/.*\.js/, async (call) => {
-    await held.passed;
+    await scripts.passed;
     await call.continue();
   });
+  await page.route("**/api/**", async (call) => {
+    // The message box itself asks for the skills, so its scripts run by then.
+    if (new URL(call.request().url()).pathname === "/api/skills")
+      running.open();
+    await answers.passed;
+    await call.fallback();
+  });
   await page.goto("/workspace/chats/new", { waitUntil: "commit" });
-  await composer(page).focus();
-  await page.keyboard.type("/");
-  held.open();
-  await expect(
-    page.getByRole("listbox", { name: "Skill suggestions" }),
-  ).toBeVisible();
+  await expect(page.getByText(/^Getting .+ ready/)).toBeVisible();
+  return {
+    type: async () => {
+      await composer(page).focus();
+      await page.keyboard.type("/");
+    },
+    startScripts: async () => {
+      scripts.open();
+      await running.passed;
+    },
+    answer: () => answers.open(),
+  };
+}
+
+/** The drafts the page has saved. */
+const saved = (page: Page) =>
+  page.evaluate(() => Object.values(sessionStorage).join("\n"));
+
+for (const typed of ["before", "after"] as const)
+  test(`@phone a command chosen while a new chat gets ready stays, "/" typed ${typed} the page's scripts ran`, async ({
+    page,
+  }) => {
+    seed(page);
+    const chat = await openHeld(page);
+    if (typed === "before") await chat.type();
+    await chat.startScripts();
+    if (typed === "after") await chat.type();
+    await expect(
+      page
+        .getByRole("listbox", { name: "Skill suggestions" })
+        .getByRole("option", { name: /compact/ }),
+    ).toBeVisible();
+    await expect(composer(page)).toHaveValue("/");
+    // Enter takes the first command of the list, and sends nothing.
+    await page.keyboard.press("Enter");
+    await expect(composer(page)).toHaveValue(/^\/[a-z]+ $/);
+    const chosen = await composer(page).inputValue();
+    chat.answer();
+    await ready(page);
+    await expect.poll(() => saved(page)).toContain(`"text":"${chosen}"`);
+    await expect(composer(page)).toHaveValue(chosen);
+    await expect(composer(page)).toBeFocused();
+  });
+
+test("@phone the commands are there at once, the skills join them, and an older draft stays away", async ({
+  page,
+}) => {
+  seed(page);
+  await page.goto("/workspace/chats/new");
+  await ready(page);
+  await composer(page).fill("Count the lower shelf.");
+  await expect.poll(() => saved(page)).toContain("Count the lower shelf.");
+  const chat = await openHeld(page);
+  await chat.startScripts();
+  await chat.type();
+  const skills = page.getByRole("listbox", { name: "Skill suggestions" });
+  await expect(skills.getByRole("option", { name: /compact/ })).toBeVisible();
+  await expect(skills).not.toContainText("frontend-design");
+  chat.answer();
+  await expect(skills).toContainText("frontend-design");
   await expect(composer(page)).toHaveValue("/");
 });
 
