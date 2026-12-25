@@ -1889,6 +1889,17 @@ function WorkDetail({
         ? taskCopy.open.nobodyResumes
         : taskCopy.onlyOwner(person(waitsFor));
   // On a task's page its set times can be resumed, too.
+  const left =
+    manager &&
+    (record.mine === "account-off" || record.mine === "account-deleted")
+      ? record.mine === "account-off"
+        ? taskCopy.left.accountOff(person(record.giver_id ?? record.creator_id))
+        : taskCopy.left.deleted
+      : null;
+  const asking = legacy
+    ? !answeredLegacy
+    : !!record.human_input_request_id &&
+      (!request || request.state === "pending");
   const resumeName = task && taskCopy.resumeWork;
   const resumes = canActivate && (record.mine === undefined || manager);
   const canContinue =
@@ -2070,6 +2081,11 @@ function WorkDetail({
             )}
           </p>
         )}
+        {left &&
+          editable &&
+          !active &&
+          !asking &&
+          !(reports && record.review_state === "pending") && <p>{left}</p>}
         {editable &&
         !active &&
         reader.owner !== null &&
@@ -2254,6 +2270,9 @@ function WorkDetail({
                     : pages.waitingFor(holder.owner)}
                 </p>
               )}
+              {left && asking && (
+                <p className="text-muted-foreground">{left}</p>
+              )}
               {controls}
               {turning.failed && (!isOpen || stale) && (
                 <p
@@ -2299,6 +2318,9 @@ function WorkDetail({
                 ? pages.ownerless(instance.name)
                 : pages.waitsReview(holder.owner)}
             </p>
+          )}
+          {left && record.review_state === "pending" && (
+            <p className="text-muted-foreground">{left}</p>
           )}
           {(record.review_state === "pending" ||
             (reported && changeable && manager)) &&

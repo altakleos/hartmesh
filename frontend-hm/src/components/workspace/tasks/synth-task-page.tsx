@@ -288,7 +288,7 @@ function Page({
   // A question waits until it is answered, not until it is seen.
   useOpened(
     mine && !time && !view && !newer && task.state !== "question"
-      ? task.id
+      ? { task: task.id }
       : undefined,
     task.key,
   );

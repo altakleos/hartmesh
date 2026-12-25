@@ -1,6 +1,8 @@
 import { expect, test } from "@playwright/test";
 
-import { prepareTaskAttention } from "./utils/attention-tasks";
+import { questionEntry, taskEntry } from "../fixtures/synth-tasks";
+
+import { ago, prepareTaskAttention } from "./utils/attention-tasks";
 
 test("an opened result stays at its place and leaves the number @phone", async ({
   page,
@@ -44,3 +46,85 @@ test("an opened result stays at its place and leaves the number @phone", async (
   await page.reload();
   await expect(rows).toHaveCount(2);
 });
+
+for (const locale of ["en-US", "zh-CN"] as const)
+  test(`what ended, who stopped it and for whom a synth asks fit in large text @phone, ${locale}`, async ({
+    page,
+    isMobile,
+  }) => {
+    if (isMobile) await page.setViewportSize({ width: 320, height: 640 });
+    const state = await prepareTaskAttention(page);
+    const work = (n: string) => ({
+      key: n,
+      work_id: n.repeat(32),
+      time_id: null,
+      task: { id: null, name: "Compare the two supplier price lists" },
+    });
+    state.entries = [
+      questionEntry({
+        id: "1".repeat(32),
+        question: "Which of the two lists counts?",
+        updated_at: ago(0),
+        giver_id: "bo",
+        mine: null,
+      }),
+      {
+        ...questionEntry({
+          id: "2".repeat(32),
+          work_id: "9".repeat(32),
+          state: "answered",
+          updated_at: ago(1),
+          giver_id: "default",
+          mine: "giver",
+        }),
+        to_resume: true,
+        answered_by: "bo",
+      },
+      taskEntry({ ...work("3"), kind: "stopped", by: "bo", at: ago(2) }),
+      taskEntry({
+        ...work("4"),
+        kind: "unfinished",
+        state: "error",
+        at: ago(3),
+      }),
+    ];
+    await page.route("**/api/v1/auth/users**", (route) =>
+      route.fulfill({
+        json: {
+          users: [
+            {
+              id: "bo",
+              name: "Bo Lind",
+              email: "bo@example.com",
+              active: true,
+            },
+          ],
+        },
+      }),
+    );
+    await page.addInitScript((value) => {
+      document.cookie = `locale=${value}; path=/`;
+    }, locale);
+    await page.goto("/workspace/attention");
+    const rows = page.locator("[data-input-row]");
+    await expect(rows).toHaveCount(4);
+    await expect(rows.first()).toContainText("Bo Lind");
+    for (const size of ["100%", "200%"]) {
+      await page.addStyleTag({
+        content: `html{font-size:${size}!important}`,
+      });
+      expect(
+        await rows.evaluateAll((all) =>
+          all.every(
+            (row) =>
+              row.scrollWidth <= row.clientWidth &&
+              row.getBoundingClientRect().right <= window.innerWidth,
+          ),
+        ),
+      ).toBe(true);
+      if (process.env.TASK_FORM_PICTURES)
+        await page.screenshot({
+          path: `${process.env.TASK_FORM_PICTURES}/attention-${locale}-${isMobile ? "phone" : "desk"}-${size.slice(0, 3)}.png`,
+        });
+    }
+  });

@@ -308,15 +308,16 @@ export function actOnTask(
 /** A task at set times, or work without one. */
 export type SwitchOf = { task: string } | { instance: string; work: string };
 
+const addressOf = (of: SwitchOf) =>
+  "task" in of
+    ? base(of.task)
+    : `${getBackendBaseURL()}/api/agent-instances/${encodeURIComponent(of.instance)}/work/${encodeURIComponent(of.work)}`;
+
 /** It says how the task is to be, so that sending it twice changes nothing more. */
 export function turnSwitch(of: SwitchOf, open: boolean, signal?: AbortSignal) {
-  const address =
-    "task" in of
-      ? base(of.task)
-      : `${getBackendBaseURL()}/api/agent-instances/${encodeURIComponent(of.instance)}/work/${encodeURIComponent(of.work)}`;
-  return write(`${address}/open-to-everyone`, "PUT", { open }, signal);
+  return write(`${addressOf(of)}/open-to-everyone`, "PUT", { open }, signal);
 }
 
-export function markOpened(task: string, key: string) {
-  return write(`${base(task)}/opened`, "POST", { key });
+export function markOpened(of: SwitchOf, key: string) {
+  return write(`${addressOf(of)}/opened`, "POST", { key });
 }

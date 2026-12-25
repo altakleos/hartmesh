@@ -27,7 +27,9 @@ import {
 } from "@/core/agent-instances/synths";
 import { awaitAbortable } from "@/core/api/abort";
 import { useAuth } from "@/core/auth/AuthProvider";
+import { useSynthTasks } from "@/core/features/hooks";
 import { useI18n } from "@/core/i18n/hooks";
+import { taskListsTranslations } from "@/core/i18n/locales/task-lists";
 import { useSpaceActionSignal } from "@/core/spaces/lifetime";
 import { cn } from "@/lib/utils";
 
@@ -71,7 +73,8 @@ export function ShareDialog({
   onCloseAutoFocus?: (event: Event) => void;
 }) {
   const { user } = useAuth();
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
+  const tasks = useSynthTasks();
   const copy = t.synths.share;
   const captureSignal = useSpaceActionSignal();
   const single = synths.length === 1 ? synths[0] : undefined;
@@ -394,7 +397,13 @@ export function ShareDialog({
               </fieldset>
             )}
             <div className="text-muted-foreground space-y-2 text-[13px] leading-5 wrap-anywhere">
-              <p>{single ? copy.givesOne(single.name) : copy.gives}</p>
+              <p>
+                {tasks
+                  ? taskListsTranslations(locale).sharing(single?.name)
+                  : single
+                    ? copy.givesOne(single.name)
+                    : copy.gives}
+              </p>
               {remove.length > 0 && <p>{copy.removes}</p>}
               {synths.map((synth) => (
                 <p key={synth.id}>

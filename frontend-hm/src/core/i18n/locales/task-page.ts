@@ -30,6 +30,13 @@ const taskPageEnglish = {
     fasterUnknown: "Somebody else has already answered this.",
     nobodyResumes: "Nobody can resume it at the moment.",
   },
+  /** Why it waits for the synth's owner. */
+  left: {
+    accountOff: (giver: string) =>
+      `Waiting for you. ${giver} gave this task. Their account is turned off, so it has come to you.`,
+    deleted:
+      "Waiting for you. The person who gave this task has left, so it has come to you.",
+  },
   theTask: "The task",
   made: (day: string) => `Made ${day}`,
   withdrawn: (person: string, day: string): Told => [
@@ -165,6 +172,11 @@ const taskPageChinese: TaskPageTexts = {
     faster: (person) => `${person} 已经回答了。`,
     fasterUnknown: "已经有人回答了。",
     nobodyResumes: "目前没有人可以恢复它。",
+  },
+  left: {
+    accountOff: (giver) =>
+      `等待你处理。此任务由 ${giver} 交办。对方的账号已停用，因此转给了你。`,
+    deleted: "等待你处理。交办此任务的人已离开，因此转给了你。",
   },
   theTask: "任务",
   made: (day) => `${day}创建`,

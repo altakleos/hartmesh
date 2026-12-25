@@ -20,16 +20,23 @@ export interface QuestionEntry {
   /** The task whose work asks it, if one does. */
   task_id: string | null;
   request: AttentionQuestion;
+  /** Somebody else answered and nothing began, so it waits for whoever has the task in hand. */
+  to_resume?: true;
+  answered_by?: string;
 }
-/** What a task of a synth came to. It waits until its owner opened it. */
+/** What a task of a synth came to. It waits until whoever has it in hand opened it. */
 export interface TaskEntry {
-  kind: "result" | "unfinished";
+  /** It was stopped by somebody else. */
+  kind: "result" | "unfinished" | "stopped";
   /** Another one for each result and each attempt. */
   key: string;
   at: string;
-  task: { id: string; name: string };
+  /** Work without a set time has no id, and all of its words for a name. */
+  task: { id: string | null; name: string };
   synth: { id: string; name: string };
-  time_id: string;
+  time_id: string | null;
+  /** Who stopped it; null for nobody known. */
+  by?: string | null;
   /** None when the time came and no work began. */
   work_id: string | null;
   state: string;
@@ -119,11 +126,16 @@ export async function stopWaiting(client: QueryClient, key: string) {
     });
 }
 
+/** Work without a set time is a task of its own. */
+function taskOf(entry: AttentionEntry) {
+  return entry.kind === "request"
+    ? (entry.task_id ?? entry.request.work_id)
+    : (entry.task.id ?? entry.work_id);
+}
+
 /** Whether both stand for the same task: a newer result, or the question it asks now. */
 function follows(entry: AttentionEntry, before: TaskEntry) {
-  return entry.kind === "request"
-    ? entry.task_id === before.task.id
-    : entry.task.id === before.task.id;
+  return taskOf(entry) === taskOf(before);
 }
 
 /** Puts back what was opened from this list, each at its place, unless something newer of its task took it. */
@@ -146,5 +158,5 @@ export function withOpened(
 export function addOpened(opened: readonly TaskEntry[], entry: TaskEntry) {
   return opened.some((row) => row.key === entry.key)
     ? opened
-    : [...opened.filter((row) => row.task.id !== entry.task.id), entry];
+    : [...opened.filter((row) => !follows(row, entry)), entry];
 }
