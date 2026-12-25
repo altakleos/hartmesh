@@ -43,7 +43,7 @@ from typing import Any, NoReturn
 
 import sqlalchemy as sa
 
-from app.gateway.account_data.chats import Proof, _folders, _folders_of, whose
+from app.gateway.account_data.chats import Proof, _folders, _folders_of, states_are_missing, whose
 from app.gateway.auth.account_acts import DELETED
 from deerflow.persistence.agent_instances.model import AgentConversationRow
 from deerflow.persistence.models.run_event import RunEventRow
@@ -105,7 +105,9 @@ async def read_all(app, sf, spans) -> dict[str, Any]:
             continue
         # The person named can have come upon it later, and that shows only in what is older than their replies.
         began_it = len(people) == 1 and await whose(app, sf, people[0], chat, going=True) is Proof.THEIRS
-        entry["why"] = _why(chat in no_account and rows[chat].user_id, people, None in named[chat], deleted, began_it)
+        # Unless something is lost: then that can't be told, and their own states can hold somebody else's words.
+        missing = began_it and await states_are_missing(app, chat)
+        entry["why"] = _why(chat in no_account and rows[chat].user_id, people, None in named[chat], deleted, began_it, missing)
         without.append(entry | ({"before_assign": "ask who is named whose it is; being named does not prove it"} if here.intersection(people) else {}))
     changed = []
     for chat, row in sorted(rows.items()):
@@ -123,7 +125,7 @@ def _utc(time: datetime) -> datetime:
     return datetime.fromisoformat(coerce_iso(time))
 
 
-def _why(owner: str | bool, people: list[str], unnamed: bool, deleted: set[str], began_it: bool) -> str:
+def _why(owner: str | bool, people: list[str], unnamed: bool, deleted: set[str], began_it: bool, missing: bool) -> str:
     if DEFAULT_USER_ID in (owner, *people):
         return "written while sign-in was off, or by a program without an account"
     if owner:
@@ -136,6 +138,8 @@ def _why(owner: str | bool, people: list[str], unnamed: bool, deleted: set[str],
         return "no reply is recorded for a person"
     if unnamed:
         return "some replies are recorded for nobody"
+    if missing:
+        return "something of it is missing, so it can't be told whether the person named had begun it or came later"
     if began_it:
         return "nothing in it is older than the first reply of the person named, but not all of it is proved to be theirs, like a new title or a goal"
     return "something in it is older than the first reply of the person named, or is another's or nobody's"
