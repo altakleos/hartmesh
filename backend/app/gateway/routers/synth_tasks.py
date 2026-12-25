@@ -18,12 +18,15 @@ from app.gateway.scheduled_task_errors import scheduler_error
 from app.gateway.scheduled_task_validation import _validate_schedule, prepare_resume_updates, validate_scheduled_task_update
 from app.gateway.storable_text import storable_text
 from app.gateway.stored_sources import with_sources
-from app.gateway.work_execution import make_and_start
+from app.gateway.synth_worker import with_rights
+from app.gateway.work_execution import dispatch_work_stop, make_and_start, run_cancel_allowed
 from deerflow.agent_instances import timed_tasks
 from deerflow.agent_instances.attention import Attention
+from deerflow.agent_instances.contract import AgentDenied
+from deerflow.agent_instances.others_tasks import OthersTasks
 from deerflow.agent_instances.task_switch import TaskSwitch
 from deerflow.agent_instances.timed_acts import Schedules, TimedTasks
-from deerflow.agent_instances.timed_task_contract import ChangeTask, MakeAndStart, MakeTask, OpenedTask, TaskAct, TurnSwitch
+from deerflow.agent_instances.timed_task_contract import ChangeTask, MakeAndStart, MakeTask, OpenedTask, StopOthers, TaskAct, TurnSwitch
 from deerflow.agent_instances.timed_task_views import TimedTaskViews, of_person
 from deerflow.agent_instances.work import AgentWork
 from deerflow.agent_instances.work_states import InvalidPosition
@@ -93,7 +96,8 @@ async def make_synth_task(body: MakeTask, request: Request):
 @with_sources
 async def get_synth_task(task_id: str, request: Request):
     """Its words, times, state and newest piece."""
-    return await TimedTaskViews(AgentWork(await _service(request))).get(actor=await _actor(request), task_id=task_id)
+    (task,) = await with_rights([await TimedTaskViews(AgentWork(await _service(request))).get(actor=await _actor(request), task_id=task_id)])
+    return task
 
 
 @router.get("/{task_id}/earlier")
@@ -115,6 +119,7 @@ async def list_scheduled_tasks_of_a_person(request: Request):
     own = await _with_run_state(request, repo, await repo.list_by_user(actor.subject_id))
     async with repo._sf() as session:
         synths = await of_person(session, actor.subject_id)
+    synths = await with_rights(synths)
     return {"tasks": [*({**task, "synth": None, "shared": False} for task in own), *synths]}
 
 
@@ -128,7 +133,7 @@ async def list_tasks_of_a_synth(instance_id: str, request: Request, state: Liter
         page = await work.list_state(actor=actor, instance_id=instance_id, state=state, limit=limit, cursor=cursor, timed=False)
     except InvalidPosition as exc:
         raise HTTPException(422, "Invalid position") from exc
-    return page | ({"tasks": await TimedTaskViews(work).of_synth(actor=actor, instance_id=instance_id)} if cursor is None else {})
+    return page | ({"tasks": await with_rights(await TimedTaskViews(work).of_synth(actor=actor, instance_id=instance_id))} if cursor is None else {})
 
 
 @lists.post("/api/agent-instances/{instance_id}/work/start", status_code=201)
@@ -139,6 +144,43 @@ async def list_tasks_of_a_synth(instance_id: str, request: Request, state: Liter
 async def make_and_start_work(instance_id: str, body: MakeAndStart, request: Request):
     """Make an assignment and start it at once. ``refused`` says why it was made and not started."""
     return await make_and_start(request, instance_id=instance_id, body=body)
+
+
+@lists.get("/api/agent-instances/{instance_id}/others-tasks")
+@require_permission("agents", "read")
+async def list_others_tasks(instance_id: str, request: Request, limit: int = Query(50, ge=1, le=100), cursor: str | None = Query(None, max_length=400)):
+    """For the synth's owner: whose closed tasks there are and how each stands, and nothing of what they say."""
+    try:
+        return await OthersTasks(AgentWork(await _service(request))).list(actor=await _actor(request), instance_id=instance_id, limit=limit, cursor=cursor)
+    except InvalidPosition as exc:
+        raise HTTPException(422, "Invalid position") from exc
+
+
+@lists.post("/api/agent-instances/{instance_id}/others-tasks/{work_id}/stop")
+@require_permission("agents", "write")
+@require_permission("agents", "read")
+async def stop_others_task(instance_id: str, work_id: str, body: StopOthers, request: Request):
+    """The synth's owner ends the work they were shown, on a task they cannot read. Whoever gave it can resume it."""
+    work, actor = AgentWork(await _service(request)), await _actor(request)
+    others, send = OthersTasks(work), partial(dispatch_work_stop, request, work, instance_id=instance_id, work_id=work_id)
+    can_stop = await run_cancel_allowed(request)
+    told, attempt_id = await others.stop(actor=actor, instance_id=instance_id, work_id=work_id, operation_id=body.operation_id, key=body.attempt, can_stop=can_stop)
+    try:
+        await send(actor=actor, expected_attempt_id=attempt_id)
+    except AgentDenied:
+        # The synth changed hands since. What was asked for while it was theirs is sent on as the next owner's.
+        owner = await others.owner(instance_id)
+        if owner in {None, actor}:
+            raise
+        await send(actor=owner, expected_attempt_id=attempt_id)
+    return told
+
+
+@lists.post("/api/agent-instances/{instance_id}/work/{work_id}/opened")
+@require_permission("agents", "read")
+async def open_work(instance_id: str, work_id: str, body: OpenedTask, request: Request):
+    """The page of whoever has it in hand showed how it ended, so that does not wait any more."""
+    return await Attention(AgentWork(await _service(request))).opened_work(actor=await _actor(request), instance_id=instance_id, work_id=work_id, key=body.key)
 
 
 @lists.put("/api/agent-instances/{instance_id}/work/{work_id}/open-to-everyone")

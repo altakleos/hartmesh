@@ -90,6 +90,19 @@ async def test_an_ownerless_synth_is_reached_by_the_people_it_is_shared_with_alo
 
 
 @pytest.mark.asyncio
+async def test_what_was_shared_with_a_person_leaves_out_their_own_synths(instances):
+    agents, _files, sf, _catalog = instances
+    agent = await create(agents, shared_with=BOB)
+    async with sf() as session, session.begin():
+        given = (await session.get(AgentInstanceGrantRow, (agent.id, "bob"))).shared_at
+        session.add(AgentInstanceGrantRow(instance_id=agent.id, user_id="alice"))
+        await session.flush()
+        for person, found in (("bob", [(agent.id, given)]), ("alice", []), ("carol", [])):
+            rows = agent_access.shared_with(person)
+            assert [tuple(row) for row in await session.execute(select(rows.c.instance_id, rows.c.shared_at))] == found
+
+
+@pytest.mark.asyncio
 async def test_access_is_read_again_each_time_it_is_asked(instances):
     agents, _files, sf, _catalog = instances
     agent = await create(agents)

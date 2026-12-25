@@ -254,6 +254,10 @@ export const connectionsZh = {
     warnAccount:
       "请使用属于公司的账号登录，不要使用你的个人账号。即使你离开公司，此连接也会保留。",
     continue: "前往 {service}",
+    alsoOn: "这也会在此处开启 {service}，让大家可以连接自己的账号。",
+    alsoOnCompanyOnly: "这也会在此处开启 {service}。",
+    switchMoved: "{service} 在此处的开启状态已发生变化。请重新阅读后再继续。",
+    noneOffered: "这里没有支持公司连接的服务。",
     disconnectBody:
       "{product} 会删除公司的 {service} 连接，任何人的对话都将无法再使用它。",
     disconnectAgents: "{count} 个共享 Synth 将立即失去此连接。",

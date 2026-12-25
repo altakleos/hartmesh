@@ -1,3 +1,4 @@
+import { modelCompaniesEn } from "./model-companies-en";
 import { modelSummaryEn } from "./model-summary-en";
 /**
  * The "AI models" section in Settings. Every sentence is one whole entry per
@@ -5,6 +6,7 @@ import { modelSummaryEn } from "./model-summary-en";
  */
 export const aiModelsEn = {
   ...modelSummaryEn,
+  companies: modelCompaniesEn,
   source: {
     provider: { named: "From {provider}", unnamed: "From your provider" },
     providerThenKey: {

@@ -14,8 +14,14 @@ import {
   usePersonNames,
 } from "@/components/workspace/person-name";
 import { TaskForm } from "@/components/workspace/tasks/task-form";
-import { openness, TaskSwitch } from "@/components/workspace/tasks/task-open";
+import {
+  AskEveryone,
+  openness,
+  TaskSwitch,
+  useTurning,
+} from "@/components/workspace/tasks/task-open";
 import { useKept } from "@/components/workspace/tasks/use-kept";
+import { useTold, type Page } from "@/core/acts/told";
 import {
   synthURL,
   type AssignmentView,
@@ -27,13 +33,19 @@ import {
   takeRefusal,
   type Refusal,
 } from "@/core/agent-instances/errors";
-import type { AgentBlock } from "@/core/agent-instances/presentation";
+import {
+  hasCeiling,
+  type AgentBlock,
+} from "@/core/agent-instances/presentation";
 import {
   synthRefusal,
   type RefusalReader,
 } from "@/core/agent-instances/refusals";
 import { isOwner, type SynthDetail } from "@/core/agent-instances/synths";
-import { assignmentTitle } from "@/core/agent-instances/work-presentation";
+import {
+  assignmentTitle,
+  holderOf,
+} from "@/core/agent-instances/work-presentation";
 import type { WorkPolicy } from "@/core/agents/types";
 import { markRead, type InputRequest } from "@/core/attention/api";
 import { readAccessible } from "@/core/attention/read";
@@ -51,11 +63,15 @@ import { useSpaceActionSignal } from "@/core/spaces/lifetime";
 import type { Given } from "@/core/synth-tasks/api";
 import { copyOf } from "@/core/synth-tasks/form";
 import { addressOf } from "@/core/synth-tasks/given";
-import { useTaskOf } from "@/core/synth-tasks/hooks";
+import {
+  useOthersPage,
+  useOthersTasks,
+  useTaskOf,
+} from "@/core/synth-tasks/hooks";
 import { taskURL } from "@/core/tasks/state";
 import { takeRow } from "@/core/tasks/way-back";
 import { pathOfThread } from "@/core/threads/utils";
-import { useIsMobile } from "@/hooks/use-mobile";
+import { useOneColumn } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
 
 import { AreaFiles } from "./area-files";
@@ -74,6 +90,7 @@ import {
 } from "./assignment-questions";
 import { AssignmentResponseForm, writeDraft } from "./assignment-response-form";
 import { useSubmission } from "./assignment-submission";
+import { OthersTaskDetail, useOthersTitle } from "./others-task";
 import { useRefusalReader } from "./refusal-reader";
 import { SourceField } from "./source-field";
 import { useAssignmentList } from "./use-assignment-list";
@@ -115,6 +132,43 @@ interface Props {
   view?: AssignmentView | null;
   lifecycleOperations?: api.LifecycleOperation[];
 }
+/** What came of the newest act on the assignments: a sentence, a refused start, or the same request once more. */
+interface Outcome {
+  error?: string;
+  start?: { refusal: Refusal; action: string; combined?: boolean };
+  retry?: Pending;
+}
+/**
+ * Whether the page shows what was asked for. A start that is only reserved may
+ * still need its retry. An edit is never told from somebody else's, so it is
+ * asked for again; the server answers the same request as it did before.
+ */
+function shows(intent: Pending, lost: boolean, before?: string | null) {
+  return ({ record }: Page & { record?: api.WorkRecord }) => {
+    if (!record || intent.kind === "delegate") return false;
+    if (intent.kind === "command" && intent.body.action === "reconcile_attempt")
+      return (
+        !unresolved(record) || record.attempt?.id !== intent.body.attempt_id
+      );
+    if (intent.kind === "command")
+      return intent.body.action === "cancel"
+        ? record.status === "cancelled"
+        : intent.body.action === "reopen"
+          ? ["open", "blocked"].includes(record.status)
+          : intent.body.action === "reconcile_mandate" &&
+            !record.needs_mandate_reconciliation;
+    const { attempt } = record;
+    if (!attempt) return false;
+    if (!lost && unresolved(record)) return true;
+    return (
+      ["running", "stopping"].includes(attempt.status) ||
+      (!unresolved(record) &&
+        (attempt.activation_id === intent.body.operation_id ||
+          (before !== undefined && attempt.id !== before)))
+    );
+  };
+}
+
 type Pending =
   | {
       kind: "delegate";
@@ -128,6 +182,9 @@ type Pending =
       work: string;
       body: api.WorkActivation;
     };
+
+/** The place of an assignment that does not exist yet. */
+const NEW = "new";
 
 function unresolved(record: api.WorkRecord) {
   return (
@@ -177,10 +234,9 @@ function WorkControls({
   const account = useFileActionLifetime();
   const captureSignal = useSpaceActionSignal();
   const inspect = canRead;
-  const manage = inspect && canWrite && isOwner(instance);
   const collaborate = inspect && canWrite;
 
-  const narrow = useIsMobile(1024);
+  const narrow = useOneColumn();
   const task = attention?.task;
   const taskForm = useSynthTasks();
   const formBack = useRef<((action?: () => void) => void) | null>(null);
@@ -197,19 +253,7 @@ function WorkControls({
     listPosition.current = { id, top: 0 };
   }, [isList]);
   const focusedView = useRef<string | null>(null);
-  const [pending, setPending] = useState<Pending | null>(null);
-  // Back and Forward can revisit a form while a different action is unconfirmed.
-  // Only the form that issued a submission may offer that submission again.
-  const canOpenNew = !pending || pending.kind === "delegate";
-  const creating = view === "new" && canOpenNew;
   const [newFormParent, setNewFormParent] = useState<string | null>(null);
-  const editing =
-    view === "edit" &&
-    manage &&
-    (!pending ||
-      (pending.kind === "command" &&
-        pending.body.action === "edit" &&
-        pending.work === initialWork));
   const selected =
     initialWork && /^[0-9a-f]{32}$/.test(initialWork) ? initialWork : null;
 
@@ -264,8 +308,7 @@ function WorkControls({
   function leaveForm(href: string) {
     if (href === window.history.state?.assignmentParent) window.history.back();
     else router.replace(href, { scroll: false });
-    setPending(null);
-    setError(null);
+    tellOutcome(null);
     setSuggested(undefined);
   }
   const [suggested, setSuggested] = useState<{
@@ -275,7 +318,6 @@ function WorkControls({
   }>();
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
-  const [error, setError] = useState<string | null>(null);
   const [editRetry, setEditRetry] = useState<{
     work: string;
     revision: number;
@@ -288,19 +330,6 @@ function WorkControls({
         suggested?.source,
       ])
     : undefined;
-  const refusal = useRef<HTMLParagraphElement>(null);
-  useLayoutEffect(() => {
-    if (error && refusal.current) {
-      refusal.current.focus();
-      refusal.current.scrollIntoView?.({ block: "center" });
-    }
-  }, [error]);
-  const [activationFailure, setActivationFailure] = useState<{
-    work: string;
-    combined?: boolean;
-    refusal: Refusal;
-    action: string;
-  } | null>(null);
   const [formVersion, setFormVersion] = useState(0);
   const [saved, setSaved] = useState<{ id: string; message: string } | null>(
     null,
@@ -314,6 +343,15 @@ function WorkControls({
     instance.access,
   ];
   const records = useAssignmentList(key, instance.id, inspect, taskForm);
+  const othersKey = [...key, "others"];
+  const others = useOthersTasks(
+    othersKey,
+    instance.id,
+    inspect && taskForm && !attention && isOwner(instance),
+  );
+  const listPending = records.isPending || others.isLoading;
+  const otherTasks = others.data?.pages.flatMap(({ tasks }) => tasks);
+  const listedOther = otherTasks?.find(({ id }) => id === selected);
   const detail = useQuery({
     queryKey: [...key, "record", selected],
     queryFn: ({ signal }) =>
@@ -322,8 +360,82 @@ function WorkControls({
     retry: false,
     staleTime: 0,
     gcTime: 0,
-    refetchInterval: 3000,
+    // While it is in the list of other people's, the answer stays the same.
+    refetchInterval: ({ state: { data } }) =>
+      data === null && listedOther ? false : 3000,
   });
+  const outcome = useTold<Outcome, Page & { record?: api.WorkRecord }>(
+    {
+      of: view === "new" ? NEW : (selected ?? NEW),
+      general: view === "new" || !selected,
+      attempt: detail.data?.attempt?.id,
+      over: ["completed", "cancelled"].includes(detail.data?.status ?? ""),
+      record: detail.data ?? undefined,
+    },
+    { busy },
+  );
+  const { said, tell: tellOutcome } = outcome;
+  const {
+    error = null,
+    start: refusedStart,
+    retry: pending = null,
+  } = said ?? {};
+  // Back and Forward can revisit a form while a different action is unconfirmed.
+  // Only the form that issued a submission may offer that submission again.
+  const canOpenNew = !pending || pending.kind === "delegate";
+  const creating = view === "new" && canOpenNew;
+  const refusal = useRef<HTMLParagraphElement>(null);
+  useLayoutEffect(() => {
+    if (error && refusal.current) {
+      refusal.current.focus();
+      refusal.current.scrollIntoView?.({ block: "center" });
+    }
+  }, [error]);
+  // A task that went away meanwhile was in the same hands before.
+  const known = useKept(selected, detail.data);
+  // It leaves the list when it ends. What was open stays there, and says less.
+  const knownOther = useKept(selected, listedOther);
+  const other = detail.data === null ? (listedOther ?? knownOther) : undefined;
+  const othersTitle = useOthersTitle(other);
+  // An address can name one of a page that nobody asked for yet.
+  const elsewhere = !other && detail.data === null && others.hasNextPage;
+  const onPage = useOthersPage(instance.id, selected, elsewhere);
+  const loadedPages = others.data?.pages.length ?? 0;
+  const further =
+    elsewhere && onPage.data != null && loadedPages <= onPage.data;
+  const searching =
+    !other &&
+    detail.data === null &&
+    (others.isLoading || (elsewhere && onPage.data === undefined) || further);
+  const { fetchNextPage: nextOthers } = others;
+  const loadFurther = further && !others.isFetching && !others.isError;
+  useEffect(() => {
+    if (loadFurther) void nextOthers();
+  }, [loadFurther, loadedPages, nextOthers]);
+  const whose = detail.data ?? known;
+  const held = whose && holderOf(whose, reader.owner !== null);
+  const heldBy = usePersonName(held ?? "", true);
+  const heldBySubject = usePersonName(held ?? "", "sentence");
+  const mine = whose?.mine;
+  // Without the switch a task is in the hands of the synth's owner.
+  const manage =
+    collaborate && (mine === undefined ? isOwner(instance) : !!mine);
+  const holder =
+    mine === undefined
+      ? reader
+      : {
+          name: instance.name,
+          isOwner: !!mine,
+          owner: held === null ? null : (heldBy ?? "…"),
+          ownerSubject: heldBySubject ?? undefined,
+        };
+  const editing =
+    view === "edit" &&
+    manage &&
+    (!pending ||
+      (pending.kind === "command" &&
+        pending.body.action === "edit" &&
+        pending.work === initialWork));
   // What a task made at a set time is read on the task's page, or at that time.
   const source = taskForm && !attention ? detail.data?.task : undefined;
   const sourceHref =
@@ -364,7 +476,7 @@ function WorkControls({
     manage &&
     !!selected &&
     detail.data?.attempt?.status === "uncertain";
-  const showingHistory = view === "history" && selected !== null;
+  const showingHistory = view === "history" && selected !== null && !other;
   const form = creating || !!editingRecord;
   const detailHref =
     attention?.href ??
@@ -380,7 +492,8 @@ function WorkControls({
         : editingRecord
           ? `edit:${selected}`
           : (selected ?? (initialWork ? "missing" : null));
-  const detailUnavailable = pageKey === "missing" || detail.data === null;
+  const detailUnavailable =
+    pageKey === "missing" || (detail.data === null && !other && !searching);
   const DetailHeading = narrow ? "h1" : "h2";
   const detailTitle = closing
     ? pages.closeManually
@@ -392,14 +505,14 @@ function WorkControls({
           ? copy.history
           : detail.data
             ? assignmentTitle(detail.data.objective)
-            : pages.assignment;
+            : (othersTitle ?? pages.assignment);
   useLayoutEffect(() => {
     const scroll = container.current?.closest<HTMLElement>(
       "[data-synth-detail-scroll]",
     );
     if (!pageKey) {
       focusedView.current = null;
-      if (!listPosition.current || records.isPending) return;
+      if (!listPosition.current || listPending) return;
       const { top, id } = listPosition.current;
       if (scroll) scroll.scrollTop = top;
       const row = id
@@ -436,24 +549,32 @@ function WorkControls({
     detail.isError,
     narrow,
     pageKey,
-    records.isPending,
+    listPending,
     showingHistory,
     closing,
   ]);
-  useEffect(() => {
-    if (
-      activationFailure &&
-      detail.data?.id === activationFailure.work &&
-      unresolved(detail.data)
-    )
-      setActivationFailure(null);
-  }, [activationFailure, detail.data]);
+  // Its giver opened or closed the task that is shown, and what had the focus went.
+  const isOther = !!other;
+  const wasOther = useRef(isOther);
+  useLayoutEffect(() => {
+    if (wasOther.current === isOther) return;
+    wasOther.current = isOther;
+    if (pageKey && document.activeElement === document.body)
+      detailPane.current
+        ?.querySelector<HTMLElement>("[data-assignment-heading]")
+        ?.focus({ preventScroll: true });
+  }, [isOther, pageKey]);
   // It was given with "Now" a moment ago, and could not be started.
   useEffect(() => {
     const refusal = selected ? takeRefusal(selected) : null;
     if (selected && refusal)
-      setActivationFailure({ work: selected, refusal, action: copy.activate });
-  }, [selected, copy.activate]);
+      tellOutcome({
+        of: selected,
+        lost: false,
+        wished: ({ record }) => !!record && unresolved(record),
+        said: { start: { refusal, action: copy.activate } },
+      });
+  }, [selected, copy.activate, tellOutcome]);
   async function execute(intent: Pending) {
     const combined = intent.kind === "activate" && intent.combined;
     if (busyRef.current || !account.active) return;
@@ -461,9 +582,19 @@ function WorkControls({
     const signal = captureSignal();
     setBusy(true);
     setSaved(null);
-    setPending(intent);
-    setError(null);
-    setActivationFailure(null);
+    const of = intent.kind === "delegate" ? NEW : intent.work;
+    const before =
+      detail.data?.id === of ? (detail.data.attempt?.id ?? null) : undefined;
+    const tell = (said: Outcome, lost = false, attempt?: string | null) =>
+      tellOutcome({
+        of,
+        lost,
+        attempt,
+        wished: shows(intent, lost, before),
+        onOver: intent.kind === "command" && intent.body.action === "reopen",
+        said,
+      });
+    tell({ retry: intent }, true);
     try {
       const result =
         intent.kind === "delegate"
@@ -482,7 +613,7 @@ function WorkControls({
                 signal,
               );
       if (signal.aborted || !account.active) return;
-      setPending(null);
+      tellOutcome(null);
       const edited = intent.kind === "command" && intent.body.action === "edit";
       if (intent.kind === "delegate") storeAssignmentText(intent.draftKey);
       if (intent.kind === "delegate" || edited) {
@@ -523,9 +654,9 @@ function WorkControls({
         failure.status >= 400 &&
         failure.status < 500;
       let observed: api.WorkRecord | null = null;
+      let unreserved = false;
       if (definite && failure.reason === "work-changed" && !combined) {
-        setPending(null);
-        setError(pages.stale);
+        tell({ error: pages.stale });
         await client.invalidateQueries({ queryKey: key });
         if (
           !signal.aborted &&
@@ -544,7 +675,7 @@ function WorkControls({
         return;
       }
       if (definite) {
-        let unreserved = intent.kind !== "activate";
+        unreserved = intent.kind !== "activate";
         if (intent.kind === "activate") {
           try {
             const current = await api.getWork(instance.id, intent.work, signal);
@@ -558,35 +689,39 @@ function WorkControls({
           }
         }
         if (signal.aborted || !account.active) return;
-        if (unreserved) setPending(null);
       }
-      if (
-        definite &&
-        intent.kind === "activate" &&
-        observed &&
-        unresolved(observed)
-      ) {
-        setPending(null);
-      } else if (definite && intent.kind === "activate" && observed) {
-        setActivationFailure({
-          work: intent.work,
-          combined,
-          refusal: readRefusal(failure) ?? { extra: {} },
-          action: observed.attempt ? copy.resume : copy.activate,
-        });
+      if (definite && intent.kind === "activate" && observed) {
+        if (unresolved(observed)) tellOutcome(null);
+        else
+          tell(
+            {
+              start: {
+                combined,
+                refusal: readRefusal(failure) ?? { extra: {} },
+                action: observed.attempt ? copy.resume : copy.activate,
+              },
+            },
+            false,
+            observed.attempt?.id ?? null,
+          );
       } else
-        setError(
-          definite && intent.kind !== "activate"
-            ? (synthRefusal(t, failure.reason, reader, {
-                file:
-                  typeof failure.extra.path === "string"
-                    ? (failure.extra.path.split("/").at(-1) ?? "")
-                    : "",
-                extra: failure.extra,
-              }) ?? t.agentInstances.operationError)
-            : intent.kind === "command"
-              ? pages.commandUnconfirmed
-              : copy.unconfirmed,
+        tell(
+          {
+            retry: unreserved ? undefined : intent,
+            error:
+              definite && intent.kind !== "activate"
+                ? (synthRefusal(t, failure.reason, reader, {
+                    file:
+                      typeof failure.extra.path === "string"
+                        ? (failure.extra.path.split("/").at(-1) ?? "")
+                        : "",
+                    extra: failure.extra,
+                  }) ?? t.agentInstances.operationError)
+                : intent.kind === "command"
+                  ? pages.commandUnconfirmed
+                  : copy.unconfirmed,
+          },
+          !unreserved,
         );
       if (definite) await client.invalidateQueries({ queryKey: key });
     } finally {
@@ -641,26 +776,31 @@ function WorkControls({
     >
       {detail.isRefetchError && !detailUnavailable ? (
         <AssignmentRefresh retry={() => void detail.refetch()} />
-      ) : records.isError &&
+      ) : (records.isError ||
+          (others.isError && !others.isFetchNextPageError)) &&
         !detailUnavailable &&
         (selected || records.data) ? (
-        <AssignmentRefresh retry={() => void records.refetch()} />
+        <AssignmentRefresh
+          retry={() => {
+            void records.refetch();
+            if (others.isError) void others.refetch();
+          }}
+        />
       ) : null}
       {error && !form && (
         <p data-assignment-refusal ref={refusal} tabIndex={-1} role="alert">
           {error}
         </p>
       )}
-      {selected === activationFailure?.work &&
-        !activationFailure.combined &&
+      {refusedStart &&
+        !refusedStart.combined &&
         !detailUnavailable &&
-        detail.data &&
-        !unresolved(detail.data) && (
+        detail.data && (
           <WorkActivationRefusal
             instance={instance}
             reader={reader}
-            refusal={activationFailure.refusal}
-            action={activationFailure.action}
+            refusal={refusedStart.refusal}
+            action={refusedStart.action}
             capacity={capacity}
           />
         )}
@@ -677,17 +817,35 @@ function WorkControls({
       <div
         className={cn(
           "grid min-w-0 gap-6",
-          !attention && !form && "lg:grid-cols-[minmax(0,340px)_minmax(0,1fr)]",
+          !attention &&
+            !form &&
+            !narrow &&
+            "lg:grid-cols-[minmax(0,340px)_minmax(0,1fr)]",
         )}
       >
         {!attention && (
-          <div className={cn(form && "hidden", pageKey && "max-lg:hidden")}>
+          <div
+            className={cn(
+              (form || (pageKey && narrow)) && "hidden",
+              pageKey && "max-lg:hidden",
+            )}
+          >
             <AssignmentList
               reader={reader}
               tasks={taskForm ? (records.data?.tasks ?? []) : undefined}
+              others={otherTasks}
+              olderOthers={
+                others.hasNextPage
+                  ? {
+                      show: () => void others.fetchNextPage(),
+                      loading: others.isFetchingNextPage,
+                      failed: others.isFetchNextPageError,
+                    }
+                  : undefined
+              }
               openTask={(task) => router.push(taskURL(task.id, instance.id))}
               records={records.rows}
-              loading={records.isPending}
+              loading={listPending}
               failed={!records.data}
               retry={() => void records.refetch()}
               canCreate={collaborate && canOpenNew}
@@ -824,6 +982,20 @@ function WorkControls({
                 }}
               />
             </div>
+          ) : other ? (
+            <OthersTaskDetail
+              key={other.id}
+              instance={instance}
+              task={other}
+              listed={!!listedOther}
+              canStop={
+                collaborate &&
+                canStop &&
+                hasCeiling(user?.permissions, "runs:cancel")
+              }
+              queryKey={othersKey}
+              changed={() => void client.invalidateQueries({ queryKey: key })}
+            />
           ) : detailUnavailable ? (
             <>
               <p>{pages.missingHelp}</p>
@@ -836,7 +1008,7 @@ function WorkControls({
             </>
           ) : (
             selected &&
-            (detail.isPending ? (
+            (detail.isPending || searching ? (
               <p role="status">{t.common.loading}</p>
             ) : detail.isLoadingError ? (
               <Button variant="outline" onClick={() => void detail.refetch()}>
@@ -900,15 +1072,12 @@ function WorkControls({
                         record={detail.data}
                         name={instance.name}
                         manager={manage}
-                        owner={reader.owner}
+                        owner={holder.owner}
                         href={detailHref}
                       />
                     }
                     startFailure={
-                      activationFailure?.combined &&
-                      activationFailure.work === selected
-                        ? activationFailure.refusal
-                        : undefined
+                      refusedStart?.combined ? refusedStart.refusal : undefined
                     }
                     actionError={error}
                     record={detail.data}
@@ -951,6 +1120,7 @@ function WorkControls({
                       );
                     }}
                     reader={reader}
+                    holder={holder}
                     manager={manage}
                     collaborate={collaborate}
                     disabled={disabled}
@@ -990,7 +1160,12 @@ function WorkControls({
             ))
           )}
           {!pageKey && (
-            <p className="text-muted-foreground max-lg:hidden">
+            <p
+              className={cn(
+                "text-muted-foreground max-lg:hidden",
+                narrow && "hidden",
+              )}
+            >
               {(taskForm ? lists : pages).choose}
             </p>
           )}
@@ -1426,6 +1601,7 @@ function WorkDetail({
   edit,
   history,
   reader,
+  holder,
   manager,
   collaborate,
   disabled,
@@ -1456,6 +1632,8 @@ function WorkDetail({
   edit: () => void;
   history: () => void;
   reader: RefusalReader;
+  /** Whoever has the task in hand, as `reader` names the synth's owner. */
+  holder: RefusalReader;
   manager: boolean;
   collaborate: boolean;
   disabled: boolean;
@@ -1490,6 +1668,8 @@ function WorkDetail({
     queryKey: [...queryKey, "recent-events", record.id, record.revision],
     queryFn: ({ signal }) => api.workHistory(instance.id, record.id, 0, signal),
     retry: false,
+    // Nothing of a task is kept for somebody who left its page or may not read it any more.
+    gcTime: 0,
     refetchInterval: (query) => (query.state.status === "error" ? 3000 : false),
   });
   const events = recent.data?.events ?? [];
@@ -1541,8 +1721,22 @@ function WorkDetail({
     placeholderData: (previous) =>
       question.isPlaceholderData ? previous : undefined,
     retry: false,
+    gcTime: 0,
   });
   const answer = responses.data?.at(-1);
+  const legacy =
+    !record.human_input_request_id && record.status === "blocked"
+      ? record.blocker
+      : null;
+  // Whoever has it in hand, and with an open task everyone who can use the synth.
+  // Only the synth's owner can also answer an older question, one without a request.
+  const answers =
+    manager ||
+    (collaborate &&
+      record.mine !== undefined &&
+      ((!!legacy && isOwner(instance)) ||
+        (request?.purpose === "information" && request.can_answer) ||
+        (request?.purpose === "decision" && request.can_decide)));
   const submission = useSubmission(
     record,
     request,
@@ -1550,21 +1744,41 @@ function WorkDetail({
     reader,
     (current) => activate(current, false, true),
     (locked) => hold(locked ? { record, request } : undefined),
+    record.mine === undefined ? reader.isOwner : answers,
   );
+  const turning = useTurning(
+    record.task
+      ? { task: record.task.id }
+      : { instance: instance.id, work: record.id },
+    liveRecord,
+    stale,
+  );
+  const askedEveryone = useRef(false);
+  const asked = useRef<HTMLParagraphElement>(null);
+  const isOpen = !!liveRecord.open_to_everyone;
+  useLayoutEffect(() => {
+    // The button that asked everyone is gone, so what came of it has the focus.
+    if (!isOpen || !askedEveryone.current) return;
+    askedEveryone.current = false;
+    asked.current?.focus();
+  }, [isOpen]);
+  const askButton = useRef<HTMLButtonElement>(null);
+  const notAsked = useRef<HTMLParagraphElement>(null);
+  useLayoutEffect(() => {
+    // Until it was read again it stood there as asked, and that had the focus.
+    if (turning.failed && document.activeElement === document.body)
+      (askButton.current ?? notAsked.current)?.focus();
+  }, [turning.failed, isOpen]);
   const draftKey = JSON.stringify([
     "assignment-answer",
     user?.id,
     instance.id,
     record.id,
   ]);
-  const legacy =
-    !record.human_input_request_id && record.status === "blocked"
-      ? record.blocker
-      : null;
   const answeredLegacy = !!legacy && submission.legacyAnswered === legacy.id;
   useEffect(() => {
     if (
-      reader.isOwner &&
+      (reader.isOwner || record.mine !== undefined) &&
       (!record.human_input_request_id
         ? !legacy || answeredLegacy
         : request &&
@@ -1573,6 +1787,7 @@ function WorkDetail({
       writeDraft(draftKey);
   }, [
     reader.isOwner,
+    record.mine,
     record.human_input_request_id,
     request,
     legacy,
@@ -1582,10 +1797,13 @@ function WorkDetail({
   const collaborators = usePersonNames(
     [
       record.creator_id,
+      record.giver_id ?? "",
       record.review?.actor_id ?? "",
       cancelled?.actor_id ?? "",
       record.blocker?.resolution?.actor_id ?? "",
       last?.actor_id ?? "",
+      submission.faster?.by ?? "",
+      submission.waitsFor ?? "",
       ...(responses.data ?? []).map((r) => r.actor_id),
     ],
     true,
@@ -1650,7 +1868,7 @@ function WorkDetail({
       if (last?.note) return labels.requested(last.note, instance.name);
     }
     if (answeredLegacy) return pages.answered(instance.name);
-    if (cannot && reader.isOwner) return pages.cantAnswer(instance.name);
+    if (cannot && holder.isOwner) return pages.cantAnswer(instance.name);
     if (request?.state === "answered") {
       if (answer && answer.disposition !== "cannot_provide")
         return answer.actor_id === user?.id
@@ -1690,7 +1908,7 @@ function WorkDetail({
       const text = decision.statement.split("\n\n")[0]!;
       if (decision.actor_id === user?.id)
         return pages.decided(text, instance.name);
-      return reader.isOwner
+      return reader.isOwner || record.mine !== undefined
         ? pages.decidedBy(person(decision.actor_id), text, instance.name)
         : pages.notRunning(instance.name);
     }
@@ -1727,10 +1945,30 @@ function WorkDetail({
       !!settlement.record.outcome ||
       (!!settlement.record.blocker && !settlement.record.blocker.resolution));
   const line = statusLine();
+  const taskCopy = taskPageTranslations(locale);
+  const { waitsFor } = submission;
+  const resumedBy =
+    waitsFor === undefined
+      ? null
+      : waitsFor === null
+        ? taskCopy.open.nobodyResumes
+        : taskCopy.onlyOwner(person(waitsFor));
   // On a task's page its set times can be resumed, too.
-  const resumeName = task && taskPageTranslations(locale).resumeWork;
+  const left =
+    manager &&
+    (record.mine === "account-off" || record.mine === "account-deleted")
+      ? record.mine === "account-off"
+        ? taskCopy.left.accountOff(person(record.giver_id ?? record.creator_id))
+        : taskCopy.left.deleted
+      : null;
+  const asking = legacy
+    ? !answeredLegacy
+    : !!record.human_input_request_id &&
+      (!request || request.state === "pending");
+  const resumeName = task && taskCopy.resumeWork;
+  const resumes = canActivate && (record.mine === undefined || manager);
   const canContinue =
-    canActivate &&
+    resumes &&
     reader.owner !== null &&
     (!record.human_input_request_id || request?.state === "answered");
   const ready = !record.human_input_request_id || request?.state === "pending";
@@ -1738,7 +1976,17 @@ function WorkDetail({
     ? () => void responses.refetch()
     : undefined;
   const reported = record.review_state === "reported" && !active;
-  const showForm = manager && ready && !answeredLegacy;
+  const showForm = answers && ready && !answeredLegacy;
+  // One answer is enough, so somebody else may have been faster.
+  const faster = submission.faster
+    ? submission.faster.by
+    : record.mine === undefined
+      ? undefined
+      : request?.state === "answered"
+        ? answer?.actor_id
+        : last?.action === "decide"
+          ? last.actor_id
+          : undefined;
   const controls = (
     <>
       {retryRead && !showForm && (
@@ -1780,6 +2028,26 @@ function WorkDetail({
             (!!request && !responses.data)
           }
           draftKey={draftKey}
+          holds={manager}
+          askEveryone={
+            manager &&
+            liveRecord.open_to_everyone === false &&
+            request &&
+            request.purpose !== "review" && (
+              <AskEveryone
+                button={askButton}
+                synth={instance}
+                sending={turning.sent !== undefined}
+                disabled={disabled || !!submission.sending}
+                ask={() => {
+                  askedEveryone.current = true;
+                  void turning.turn(true).then((done) => {
+                    if (!done) askedEveryone.current = false;
+                  });
+                }}
+              />
+            )
+          }
           resultOf={
             reported
               ? dayText(
@@ -1832,13 +2100,18 @@ function WorkDetail({
       )}
       {submission.stale && (
         <p role="alert" tabIndex={-1} data-stale-assignment>
-          {submission.stale}
+          {faster === null
+            ? taskCopy.open.fasterUnknown
+            : faster && faster !== user?.id
+              ? taskCopy.open.faster(person(faster))
+              : submission.stale}
         </p>
       )}
       <div
         className="empty:-mt-4"
         tabIndex={-1}
         data-assignment-status
+        data-told-next
         aria-live="polite"
       >
         {!task?.withdrawn && record.status === "cancelled" && cancelled && (
@@ -1874,6 +2147,11 @@ function WorkDetail({
             )}
           </p>
         )}
+        {left &&
+          editable &&
+          !active &&
+          !asking &&
+          !(reports && record.review_state === "pending") && <p>{left}</p>}
         {editable &&
         !active &&
         reader.owner !== null &&
@@ -1886,13 +2164,13 @@ function WorkDetail({
             />
             <div className="min-w-0 flex-1 space-y-3">
               <p>
-                {reader.isOwner
+                {holder.isOwner
                   ? pages.confirmBlock(instance.name)
-                  : reader.owner === null
+                  : holder.owner === null
                     ? copy.reconcileNeededOwnerless(instance.name)
                     : copy.reconcileNeeded(
                         instance.name,
-                        reader.ownerSubject ?? reader.owner,
+                        holder.ownerSubject ?? holder.owner,
                       )}
               </p>
               {manager && actionButton("reconcile_mandate")}
@@ -1924,6 +2202,7 @@ function WorkDetail({
               )}
               <p className={startFailure ? "font-semibold" : undefined}>
                 {line}
+                {resumedBy && (locale === "zh-CN" ? "" : " ") + resumedBy}
               </p>
               {startFailure?.reason &&
                 !activationBlock({
@@ -1979,6 +2258,7 @@ function WorkDetail({
               readAnswer={request?.state === "answered"}
               instance={instance}
               reader={reader}
+              holder={holder}
               record={
                 record.attempt &&
                 row?.attempt?.id === record.attempt.id &&
@@ -1992,7 +2272,7 @@ function WorkDetail({
               manager={manager}
               collaborate={collaborate}
               canStop={canStop}
-              canResume={canActivate && editable && !active}
+              canResume={resumes && editable && !active}
               disabled={disabled}
               queryKey={queryKey}
               changed={changed}
@@ -2024,14 +2304,59 @@ function WorkDetail({
               query={question}
               request={request}
               legacy={legacy}
+              answers={
+                record.mine === undefined ? reader.isOwner : answers && ready
+              }
+              only={
+                record.mine === undefined && !reader.isOwner
+                  ? reader.owner
+                  : null
+              }
             >
+              {isOpen &&
+                !(turning.failed && stale) &&
+                request?.state === "pending" && (
+                  <p
+                    ref={asked}
+                    tabIndex={-1}
+                    className="text-muted-foreground"
+                  >
+                    {holder.isOwner
+                      ? taskPageTranslations(locale).open.asked(instance.name)
+                      : taskPageTranslations(locale).open.askedFor(
+                          instance.name,
+                          person(record.giver_id ?? record.creator_id),
+                        )}
+                  </p>
+                )}
+              {legacy && record.mine !== undefined && !answers && (
+                <p className="text-muted-foreground">
+                  {holder.owner === null
+                    ? pages.waitingForOwner
+                    : pages.waitingFor(holder.owner)}
+                </p>
+              )}
+              {left && asking && (
+                <p className="text-muted-foreground">{left}</p>
+              )}
               {controls}
+              {turning.failed && (!isOpen || stale) && (
+                <p
+                  ref={notAsked}
+                  role="alert"
+                  tabIndex={-1}
+                  className="text-destructive text-sm"
+                >
+                  {t.agentInstances.operationError}
+                </p>
+              )}
             </AssignmentQuestion>
-            {instance.sharing === "shared" && (
-              <p className="text-muted-foreground text-sm">
-                {labels.share(instance.name)}
-              </p>
-            )}
+            {liveRecord.open_to_everyone === undefined &&
+              instance.sharing === "shared" && (
+                <p className="text-muted-foreground text-sm">
+                  {labels.share(instance.name)}
+                </p>
+              )}
           </>
         )}
       {reports && record.outcome && (
@@ -2053,12 +2378,15 @@ function WorkDetail({
             instance={instance}
             reader={reader}
           />
-          {record.review_state === "pending" && !reader.isOwner && (
+          {record.review_state === "pending" && !holder.isOwner && (
             <p className="text-muted-foreground">
-              {reader.owner === null
+              {holder.owner === null
                 ? pages.ownerless(instance.name)
-                : pages.waitsReview(reader.owner)}
+                : pages.waitsReview(holder.owner)}
             </p>
+          )}
+          {left && record.review_state === "pending" && (
+            <p className="text-muted-foreground">{left}</p>
           )}
           {(record.review_state === "pending" ||
             (reported && changeable && manager)) &&
@@ -2104,13 +2432,13 @@ function WorkDetail({
             <p>{copy[record.priority ?? "normal"]}</p>
           </div>
           {record.review_required &&
-            (reader.isOwner || reader.owner !== null) && (
+            (holder.isOwner || holder.owner !== null) && (
               <div>
                 <h3 className="font-medium">{pages.reviewLabel}</h3>
                 <p>
-                  {reader.isOwner
+                  {holder.isOwner
                     ? pages.review
-                    : pages.ownerReviews(reader.owner!)}
+                    : pages.ownerReviews(holder.owner!)}
                 </p>
               </div>
             )}

@@ -74,6 +74,7 @@ from deerflow.config.summarization_config import ContextSize
 from deerflow.models import offered_or_default
 from deerflow.models.call_failures import log_failed_call
 from deerflow.persistence.thread_meta import PROJECT_FILTER_UNSET, THREAD_ARCHIVED_METADATA_KEY, THREAD_PINNED_METADATA_KEY, THREAD_PROJECT_METADATA_KEY, ThreadMetaStore, ThreadOwnershipConflictError
+from deerflow.persistence.thread_model_choices import BRANCH
 from deerflow.runtime import ThreadOperationKind, serialize_channel_values_for_api
 from deerflow.runtime.checkpoint_state import graph_reducer_channels, graph_state_schema, graph_writable_channels, validate_state_mutation_node
 from deerflow.runtime.checkpointer.seed import delete_thread_checkpoints
@@ -148,7 +149,7 @@ _SERVER_RESERVED_METADATA_KEYS: frozenset[str] = frozenset({"owner_id", "user_id
 # without them; the thread row keeps the client's metadata as sent.
 _CHECKPOINT_OWNED_METADATA_KEYS: frozenset[str] = frozenset({"step", "source", "writes", "parents", "created_at", "counters_since_delta_snapshot", CHECKPOINT_AGENT_NAME_METADATA_KEY})
 _SIDECAR_METADATA_KEY = "deerflow_sidecar"
-_BRANCH_METADATA_KEY = "deerflow_branch"
+_BRANCH_METADATA_KEY = BRANCH
 _BRANCH_TITLE_SEQUENCE_METADATA_KEY = "branch_title_sequence"
 # Thread-scoped runtime channels a branch must NOT inherit from its parent:
 # ``sandbox.sandbox_id`` binds path mappings and the release lifecycle to the
@@ -1055,6 +1056,13 @@ async def delete_thread_remains(request: Request, thread_id: str, *, user_id: st
     except Exception:
         logger.debug("Could not delete read markers for thread %s (not critical)", sanitize_log_param(thread_id))
 
+    # What each person chose for it goes, too.
+    try:
+        if (model_choices := getattr(request.app.state, "thread_model_choices", None)) is not None:
+            await model_choices.delete_by_thread(thread_id)
+    except Exception:
+        logger.warning("Could not delete the choices of a model for thread %s", sanitize_log_param(thread_id))
+
     # Remove the questions connected services asked in it, with their text and state.
     try:
         from deerflow.persistence.engine import get_session_factory
@@ -1602,6 +1610,16 @@ async def _materialize_branch_rows(
         # the branch usable as an unassigned thread — the pre-inheritance
         # behavior for sources without an active project.
         branch_record = await writes.write(_write_branch_row, None)
+
+    from app.gateway import chat_model_choice
+
+    if (model_choices := chat_model_choice.in_use(request.app)) is not None:
+        try:
+            await writes.write(model_choices.copy, thread_id, new_thread_id, thread_owner_user_id or get_effective_user_id())
+        except (ConflictError, HTTPException):
+            raise
+        except Exception:
+            logger.warning("Branch %s starts with the default model: the choice of its conversation could not be copied", sanitize_log_param(new_thread_id))
 
     try:
         head_config = new_config

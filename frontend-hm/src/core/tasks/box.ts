@@ -15,6 +15,10 @@ export type TaskBox =
       why: "could_not_start" | "waited_too_long" | "synth_paused";
       once: boolean;
     }
+  /** Not skipped yet, but its next time will be, if it still waits then. */
+  | { kind: "holding"; because: "question" | "answered" | "changes" }
+  /** Its owner may not start work. */
+  | { kind: "notAllowed"; at: string }
   | { kind: "first"; at: string }
   | {
       kind: "next";
@@ -59,6 +63,14 @@ export function taskBox(task: SynthTask): TaskBox | null {
       if (task.schedule_type !== "once") return null;
   }
   if (past || !at) return null;
+  switch (task.next_blocked) {
+    case "question":
+    case "answered":
+    case "changes":
+      return { kind: "holding", because: task.next_blocked };
+    case "ceiling":
+      return { kind: "notAllowed", at };
+  }
   if (!last) return { kind: "first", at };
   const ended = { result: "done", stopped: "stopped" } as const;
   return {

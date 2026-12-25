@@ -8,7 +8,8 @@ The Gateway's browser preferences cover notification enablement, default
 model, conversation mode, reasoning effort, locale, completed first reply,
 theme ID, and the first synth offer choice. The offer takes a Boolean. Its
 write locks a current seat on PostgreSQL and uses SQLite's writer transaction.
-Seat release deletes the offer choice in the same transaction as the name.
+Seat release deletes the offer choice in the same transaction as the name,
+and every `first_page_rows` row (`../first_page/`), whose writes hold the account first.
 
 The API requires a browser session and a matching `X-Expected-User-Id` stale-tab
 check. It rejects PAT, internal, and auth-disabled callers. See

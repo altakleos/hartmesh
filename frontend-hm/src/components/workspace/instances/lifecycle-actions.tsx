@@ -647,7 +647,7 @@ function InterruptionDialog({ open }: { open: boolean }) {
   const name = actions.instance.name;
   const change =
     actions.receipt?.purpose === "memory" ? copy.memory : copy.adopt;
-  const running = actions.receipt?.running ?? [];
+  const running = (actions.receipt?.running ?? []).map((run) => run.objective);
   return (
     <Dialog
       open={open}
@@ -657,14 +657,8 @@ function InterruptionDialog({ open }: { open: boolean }) {
     >
       <DialogContent aria-describedby={undefined}>
         <DialogTitle>{copy.title(name)}</DialogTitle>
-        {running.length ? (
-          <p>
-            {copy.body(
-              change,
-              name,
-              running.map((run) => copy.work(run.objective)).join(", "),
-            )}
-          </p>
+        {running.length > 0 && running.every((words) => words !== null) ? (
+          <p>{copy.body(change, name, running.map(copy.work).join(", "))}</p>
         ) : (
           <p>{copy.bodyUnknown(change, name)}</p>
         )}

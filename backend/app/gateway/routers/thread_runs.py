@@ -27,6 +27,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 from langchain_core.messages import BaseMessage
 from pydantic import BaseModel, Field
+from pydantic.json_schema import SkipJsonSchema
 from starlette.background import BackgroundTask
 
 from app.gateway.agent_conversations import require_conversation
@@ -376,6 +377,9 @@ class ResendInput(BaseModel):
     text: str
     files: list[dict[str, Any]]
     knowledge_scope: dict[str, Any] | None
+    #: Which new-chat row the message answered.
+    # Left out of the description and, without a value, of the answer: both stay as released.
+    starter: SkipJsonSchema[str | None] = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class RegeneratePrepareResponse(BaseModel):
@@ -766,7 +770,8 @@ def _clean_human_message_for_regenerate(message: Any) -> dict[str, Any]:
 def _clean_human_message_for_edit(message: Any, *, replacement_id: str, replacement_text: str) -> dict[str, Any]:
     source_kwargs = _message_additional_kwargs(message)
     additional_kwargs: dict[str, Any] = {}
-    for key in ("files", "referenced_message_contexts"):
+    # "starter": which new-chat row the message answers.
+    for key in ("files", "referenced_message_contexts", "starter"):
         if key in source_kwargs:
             additional_kwargs[key] = deepcopy(source_kwargs[key])
 
@@ -1515,8 +1520,9 @@ async def prepare_resend(thread_id: ThreadId, body: ResendRequest, request: Requ
     if not text.strip() and not files:
         raise HTTPException(409, "Input unavailable")
     scope = data.get(KNOWLEDGE_SCOPE_KEY)
+    starter = data.get("starter")
     try:
-        return ResendInput(text=text, files=files, knowledge_scope=canonicalize_knowledge_scope(scope) if scope is not None else None)
+        return ResendInput(text=text, files=files, starter=starter if isinstance(starter, str) and starter else None, knowledge_scope=canonicalize_knowledge_scope(scope) if scope is not None else None)
     except ValueError as exc:
         raise HTTPException(409, "Invalid knowledge selection") from exc
 

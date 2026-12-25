@@ -12,20 +12,33 @@ row's own entry goes first, where every reader of ``models[0]`` finds it.
 The default is never stored as the merge's result; ``effective_default``
 derives it each time from what is offered, so a row switched off or gone can
 never be the default.
+
+A list can say that a row starts switched off. That is no choice and is never
+stored as one: ``starting_off`` derives it each time, and any switch wins over
+it. The Gateway writes "on" down where the mark reaches a model that is in use.
 """
 
 from __future__ import annotations
 
 import threading
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime
-from typing import Literal, NamedTuple
+from typing import Literal, NamedTuple, get_args
 
 # The model a row is: the pair the merge joins keys' models to rows by, the
 # provider id first, then the canonical model id at that provider. None for a
 # row that names no model provider (an address's model): its name alone says it.
 Identity = tuple[str | None, str]
+
+# What a model is good for, in the order people find the headings; a model without one follows them.
+Heading = Literal["most_work", "harder_work"]
+HEADINGS: tuple[Heading, ...] = get_args(Heading)
+
+
+def rank(heading: str | None) -> int:
+    """Where a heading stands among the others; the models without one come last."""
+    return HEADINGS.index(heading) if heading in HEADINGS else len(HEADINGS)
 
 
 class Row(NamedTuple):
@@ -115,11 +128,23 @@ class RowInfo:
     # The model id this row means: the lists' own, or the canonical id when keys alone bring the row.
     model_id: str
     sources: tuple[Source, ...]
-    # The switch that took the row out of ``models``; None while it is offered.
+    # The switch that took the row out of ``models``; None where nobody switched it off.
     off: RowSwitch | None = None
     identity: Identity | None = None
     # One of the lists' own rows, not a row only company keys bring.
     listed: bool = True
+    # The list says that the row starts switched off, whether or not that still counts here.
+    marked: bool = False
+    # Out of ``models`` for that reason alone: no person did it, on no day.
+    starts_off: bool = False
+    # Still in ``models``, but it leaves for that reason once the pages about it are open.
+    will_start_off: bool = False
+    good_for: Heading | None = None
+
+    @property
+    def on(self) -> bool:
+        """Whether the row is offered; the one question to ask, as there are two reasons not to be."""
+        return self.off is None and not self.starts_off
 
     def row(self) -> Row:
         return Row(self.name, self.identity, self.listed)
@@ -197,6 +222,22 @@ def switches_of(rows: Sequence[Row], choices: Choices) -> dict[str, RowSwitch]:
             if switch is not None:
                 found[row.name] = switch
     return found
+
+
+def starting_off(rows: Sequence[Row], marked: Collection[str], choices: Choices, lists_default: str | None, keyed: Collection[Identity]) -> frozenset[str]:
+    """Names of the rows for which ``starts_off`` is in effect.
+
+    Exempt from *marked*: rows with a switch, both defaults (from the lists and
+    chosen here), and models with a company key (*keyed*). If that leaves
+    nothing, the first of them in *rows* is spared.
+    """
+    switches = switches_of(rows, choices)
+    default = {lists_default, chosen_row(choices.default, rows)}
+    found = [row.name for row in rows if row.name in marked and row.name not in switches and row.name not in default and row.identity not in keyed]
+    off = {*found, *(name for name, switch in switches.items() if switch.off)}
+    if found and all(row.name in off for row in rows):
+        found = found[1:]
+    return frozenset(found)
 
 
 def inherited(rows: Sequence[Row], choices: Choices, name: str) -> tuple[dict[str, RowSwitch], list[str]]:

@@ -18,7 +18,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import asdict
 from datetime import UTC, datetime
 from types import SimpleNamespace
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import delete, func, inspect, select
 
@@ -26,11 +26,14 @@ from app.gateway.provider_keys import company
 from deerflow.config import key_states
 from deerflow.config import model_choices as held
 from deerflow.config.app_config import get_app_config
-from deerflow.config.company_keys import Held, _list_places, _lists_with_choices, _requested_default, preview
+from deerflow.config.company_keys import Held, _list_places, _lists_with_choices, _requested_default, keyed, preview
 from deerflow.config.model_provider_catalog import canonical
 from deerflow.persistence.company_models import CompanyModelEvent, CompanyModelKey
 from deerflow.persistence.model_choices import ModelChoiceEvent, ModelDefaultChoice, ModelRowSwitch
 from deerflow.persistence.provider_keys import ProviderKeyRow
+
+if TYPE_CHECKING:
+    from app.gateway.provider_keys.new_companies import Asked
 
 logger = logging.getLogger(__name__)
 
@@ -214,6 +217,9 @@ async def load_choices(sessions, config) -> None:
     does it. A key the present secret cannot open, or a search key, does
     not hold it back. A merge that fails writes nothing either. Once the
     lists name a default, the kept one is released.
+
+    Every start also writes down the models in use that the list has come to
+    start switched off (``_keep_marked``).
     """
     held.forget_choices()
     requested = _requested_default(config)
@@ -223,44 +229,113 @@ async def load_choices(sessions, config) -> None:
         choices = await _read(db)
         _hold(choices)
         upgraded = await db.scalar(select(ModelChoiceEvent.sequence).where(ModelChoiceEvent.action == "upgraded").limit(1)) is not None
-        now = datetime.now(UTC)
-        if not upgraded:
-            if await _waits_for_the_secret(db, providers):
-                logger.warning("models: earlier release's default: waiting, %s", NO_SECRET)
-                return
-            kept = None
-            if not requested and choices.default is None:
-                # The switches are held: the default in force is never a row switched off.
-                # Use the supplied configuration with the keys read under the lock.
-                merged = await asyncio.to_thread(_merge_or_none, config, await _stored_keys(db, providers), key_states.held_states(), choices)
-                if merged is None:
-                    return
-                kept = next((info for info in merged.row_infos() if info.name == merged.default_row()), None)
-            if kept is not None:
-                db.add(ModelDefaultChoice(id=1, name=kept.name, kept=True, by_id=UPGRADE_BY, by="", at=now, **_columns(kept.row())))
-                db.add(ModelChoiceEvent(action="kept", name=kept.name, actor_id=UPGRADE_BY, actor="", at=now))
-            db.add(ModelChoiceEvent(action="upgraded", name=None, actor_id=UPGRADE_BY, actor="", at=now))
-        elif requested and choices.default is not None and choices.default.kept:
+        known = upgraded or await _record_upgrade(db, config, providers, choices)
+        # Before a kept default is released: it was the default until this start.
+        await _keep_marked(db, config, providers, default=known)
+        if upgraded and requested and choices.default is not None and choices.default.kept:
             await db.execute(delete(ModelDefaultChoice).where(ModelDefaultChoice.id == 1))
-            db.add(ModelChoiceEvent(action="released", name=choices.default.name, actor_id=START_BY, actor="", at=now))
+            db.add(ModelChoiceEvent(action="released", name=choices.default.name, actor_id=START_BY, actor="", at=datetime.now(UTC)))
         await db.flush()
         choices = await _read(db)
     _hold(choices)
 
 
+async def _record_upgrade(db, config, providers, choices: held.Choices) -> bool:
+    """Record the first start of this release, with the default in force where nothing names one; False where that has to wait."""
+    if await _waits_for_the_secret(db, providers):
+        logger.warning("models: earlier release's default: waiting, %s", NO_SECRET)
+        return False
+    now = datetime.now(UTC)
+    kept = None
+    if not _requested_default(config) and choices.default is None:
+        # The switches are held: the default in force is never a row switched off.
+        # Use the supplied configuration with the keys read under the lock.
+        merged = await asyncio.to_thread(_merge_or_none, config, await _stored_keys(db, providers), key_states.held_states(), choices)
+        if merged is None:
+            return False
+        kept = next((info for info in merged.row_infos() if info.name == merged.default_row()), None)
+    if kept is not None:
+        db.add(ModelDefaultChoice(id=1, name=kept.name, kept=True, by_id=UPGRADE_BY, by="", at=now, **_columns(kept.row())))
+        db.add(ModelChoiceEvent(action="kept", name=kept.name, actor_id=UPGRADE_BY, actor="", at=now))
+    db.add(ModelChoiceEvent(action="upgraded", name=None, actor_id=UPGRADE_BY, actor="", at=now))
+    await db.flush()
+    return True
+
+
 async def _merged(db, config, providers) -> tuple[Any, held.Choices]:
     """The configuration the next message would be built with, from what is stored now, under the caller's lock."""
-    keys = await _stored_keys(db, providers)
+    return await merged_with(db, config, await _stored_keys(db, providers))
+
+
+async def merged_with(db, config, keys: Held) -> tuple[Any, held.Choices]:
+    """The same with *keys*, for a change of them that is not stored yet."""
     choices = await _read(db)
     merged = await asyncio.to_thread(_merge_or_none, config, keys, key_states.held_states(), choices)
     if merged is None:
         # As the serving path answers a merge that fails: the lists alone, under the choices.
-        merged = await asyncio.to_thread(_lists_with_choices, config._company_base or config, choices, providers)
+        merged = await asyncio.to_thread(_lists_with_choices, config._company_base or config, choices, keys)
     return merged, choices
 
 
-def _switch_facts(name: str, switch: held.RowSwitch | None) -> dict[str, Any]:
-    return {"name": name, "on": switch is None or not switch.off, "by": (switch.by or None) if switch else None, "at": switch.at.isoformat() if switch else None}
+def _unsettled(infos: Iterable[held.RowInfo], choices: held.Choices) -> list[held.RowInfo]:
+    """The rows the list starts switched off and nobody has switched: only these can go off with a mark."""
+    infos = list(infos)
+    switches = held.switches_of([info.row() for info in infos], choices)
+    return [info for info in infos if info.marked and info.name not in switches]
+
+
+def _write_on(db, infos: Iterable[held.RowInfo], actor: company.Actor, at: datetime) -> None:
+    """Write down that rows are on, as a switch does, so that no mark of the list ever takes them away."""
+    for info in infos:
+        db.add(ModelRowSwitch(name=info.name, off=False, by_id=actor.id, by=actor.label, at=at, **_columns(info.row())))
+        db.add(ModelChoiceEvent(action="on", name=info.name, actor_id=actor.id, actor=actor.label, at=at))
+
+
+async def _keep_marked(db, config, providers, *, default: bool) -> None:
+    """At a start: write down each marked model that is in use here, before anything can make its mark count.
+
+    In use is a model a company's key has, one an administrator chose as the
+    default at any time, the default chosen or kept, and, with *default*,
+    the default in force.
+    """
+    choices = await _read(db)
+    keys = await _stored_keys(db, providers)
+    merged = await asyncio.to_thread(_merge_or_none, config, keys, key_states.held_states(), choices)
+    if merged is None:
+        merged = await asyncio.to_thread(_lists_with_choices, config._company_base or config, choices, keys)
+        default = False
+    unsettled = _unsettled(merged.row_infos(), choices)
+    if not unsettled:
+        return
+    had = keyed(keys)
+    chosen = set(await db.scalars(select(ModelChoiceEvent.name).where(ModelChoiceEvent.action == "chosen")))
+    chosen.add(held.chosen_row(choices.default, [info.row() for info in merged.row_infos()]))
+    if default:
+        chosen.add(merged.default_row())
+    _write_on(db, [info for info in unsettled if info.identity in had or info.name in chosen], company.Actor(START_BY, ""), datetime.now(UTC))
+    await db.flush()
+
+
+async def ticked(db, config, providers, models: Iterable[held.Identity], actor: company.Actor) -> held.Choices | None:
+    """Write down that an administrator ticked *models* for a company's key, where the list starts them switched off.
+
+    Runs in the key's own transaction. Returns what to hold once it is
+    committed, None where nothing was written. A model somebody switched off
+    stays off.
+    """
+    merged, choices = await _merged(db, config, providers)
+    models = set(models)
+    found = [info for info in _unsettled(merged.row_infos(), choices) if info.identity in models]
+    if not found:
+        return None
+    _write_on(db, found, actor, datetime.now(UTC))
+    await db.flush()
+    return await _read(db)
+
+
+def _switch_facts(name: str, switch: held.RowSwitch | None, on: bool) -> dict[str, Any]:
+    """*on* is said apart: a row the list starts switched off is off without a switch, by nobody and on no day."""
+    return {"name": name, "on": on, "by": (switch.by or None) if switch else None, "at": switch.at.isoformat() if switch else None}
 
 
 def default_facts(facts: held.DefaultFacts | None) -> dict[str, Any]:
@@ -269,8 +344,10 @@ def default_facts(facts: held.DefaultFacts | None) -> dict[str, Any]:
     return {"name": facts.name, "source": facts.source, "by": facts.by or None, "at": facts.at.isoformat() if facts.at else None}
 
 
-async def switch(sessions, name: str, on: bool, actor: company.Actor) -> dict[str, Any]:
+async def switch(sessions, name: str, on: bool, actor: company.Actor, *, asked: Asked | None = None) -> dict[str, Any]:
     """Switch a row on or off; its facts after the change.
+
+    *asked* refuses a company the administrator was not shown (``new_companies``).
 
     Asking for the state a row already has writes nothing: when its last
     switch was this administrator's, the page is repeating itself and gets the
@@ -281,16 +358,18 @@ async def switch(sessions, name: str, on: bool, actor: company.Actor) -> dict[st
     async with sessions.begin() as db:
         await company._lock(db)
         merged, choices = await _merged(db, config, providers)
-        rows = [info.row() for info in merged.row_infos()]
-        target = next((row for row in rows if row.name == name), None)
-        if target is None:
+        infos = merged.row_infos()
+        rows = [info.row() for info in infos]
+        found = next((info for info in infos if info.name == name), None)
+        if found is None:
             raise company.Conflict("absent")
+        target = found.row()
         # The switch that applies to the row: made under this name, or followed from a name gone.
         last = held.switches_of(rows, choices).get(name)
-        if (last is not None and last.off) == (not on):
+        if found.on == on:
             if last is not None and last.by_id == actor.id:
-                return _switch_facts(name, last)
-            raise company.Conflict("changed", facts=_switch_facts(name, last))
+                return _switch_facts(name, last, on)
+            raise company.Conflict("changed", facts=_switch_facts(name, last, on))
         if not on:
             offered = [model.name for model in merged.rows()]
             if offered == [name]:
@@ -298,6 +377,8 @@ async def switch(sessions, name: str, on: bool, actor: company.Actor) -> dict[st
             if merged.default_row() == name:
                 raise company.Conflict("default")
         now = datetime.now(UTC)
+        # A default that is on only because every other marked row was off keeps its place.
+        _write_on(db, [info for info in _unsettled(infos, choices) if info.name != name and info.name == merged.default_row()], company.Actor(START_BY, ""), now)
         # A switch followed from a name gone is replaced by this one; any other
         # row it reached keeps it, under that row's own name.
         kept, stale = held.inherited(rows, choices, name)
@@ -314,10 +395,12 @@ async def switch(sessions, name: str, on: bool, actor: company.Actor) -> dict[st
         db.add(ModelChoiceEvent(action="on" if on else "off", name=name, actor_id=actor.id, actor=actor.label, at=now))
         await db.flush()
         choices = await _read(db)
+        if asked is not None:
+            await asked.settle(merged, (await _merged(db, config, providers))[0])
     _hold(choices)
     logger.info("models: %s switched %s by %s", name, "on" if on else "off", actor.label)
     await company.warm()
-    return _switch_facts(name, choices.switches.get(name))
+    return _switch_facts(name, choices.switches.get(name), on)
 
 
 async def choose_default(sessions, name: str, actor: company.Actor, *, seen: str | None = None, company_pays: bool = False) -> dict[str, Any]:
@@ -337,7 +420,7 @@ async def choose_default(sessions, name: str, actor: company.Actor, *, seen: str
         infos = {info.name: info for info in merged.row_infos()}
         if name not in infos:
             raise company.Conflict("absent")
-        if infos[name].off is not None:
+        if not infos[name].on:
             raise company.Conflict("off")
         facts = merged.default_facts()
         if facts is not None and facts.name == name:
@@ -358,6 +441,8 @@ async def choose_default(sessions, name: str, actor: company.Actor, *, seen: str
             row.name, row.kept, row.by_id, row.by, row.at = name, False, actor.id, actor.label, now
             _set_columns(row, infos[name].row())
         db.add(ModelChoiceEvent(action="chosen", name=name, actor_id=actor.id, actor=actor.label, at=now))
+        # The mark no longer counts on this row, nor on the default it takes over from.
+        _write_on(db, [info for info in _unsettled(infos.values(), choices) if info.name in (name, facts.name if facts else None)], actor, now)
         await db.flush()
         choices = await _read(db)
     _hold(choices)
@@ -410,7 +495,7 @@ async def keep_default(db, config, before: Iterable[Any], after: Iterable[Any], 
         return False
     offered = [model.name for model in then.rows()]
     default_row = next(info.row() for info in now.row_infos() if info.name == current)
-    if held.carried(default_row, [info.row() for info in then.row_infos() if info.off is None]):
+    if held.carried(default_row, [info.row() for info in then.row_infos() if info.on]):
         return False
     if offered:
         raise company.Conflict("default")

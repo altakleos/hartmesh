@@ -14,7 +14,8 @@ from app.gateway.provider_keys.cipher import WRAPPING_KEY_ENV, ProviderKeyCipher
 from app.gateway.provider_keys.discovery import ProbeError, address
 from deerflow.config import company_keys
 from deerflow.config.app_config import get_app_config
-from deerflow.config.model_provider_catalog import load_providers
+from deerflow.config.model_choices import hold_choices
+from deerflow.config.model_provider_catalog import canonical, load_providers
 from deerflow.persistence.company_models import CompanyKey, CompanyModelCheck, CompanyModelEvent, CompanyModelKey, CompanyMovedModel, CompanySearchKey
 from deerflow.persistence.readers import reader_session
 from deerflow.persistence.user.directory import shown_name
@@ -380,11 +381,13 @@ def _at_endpoint(model, provider):
     return {**model, "entry": entry}
 
 
-async def change(sessions, original, actor, action, *, key=None, models=None, first=None, last_model=False, checked_address=None, reached=None, keep_ids=None, failed=None, lost=None):
+async def change(sessions, original, actor, action, *, key=None, models=None, first=None, last_model=False, checked_address=None, reached=None, keep_ids=None, failed=None, lost=None, asked=None):
     """Make one change of one key, refused (``model_choices.keep_default``) where it would take the default row away.
 
     *last_model* is the administrator's consent to a change after which every
-    model is off; without it such a change is refused too.
+    model is off; without it such a change is refused too. *asked*
+    (``new_companies.Asked``) refuses a change that brings a company they
+    were not shown.
     """
     from app.gateway.provider_keys import model_choices
 
@@ -471,6 +474,12 @@ async def change(sessions, original, actor, action, *, key=None, models=None, fi
         # Read under the same lock as the change, and held only once committed:
         # the next message uses what is now stored, a run under way keeps its own.
         held = _held(await db.scalars(select(CompanyModelKey).order_by(CompanyModelKey.sequence)), wrapper, providers)
+        ticked = [canonical(providers, row.provider, model["id"]) for model in row.models if not model.get("off")] if action != "removed" and row.provider is not None else []
+        # Before a ticked model is written down as on: that is part of what the change does.
+        was = (await model_choices.merged_with(db, config, company_keys.Held(tuple(current), providers)))[0] if asked is not None else None
+        choices = await model_choices.ticked(db, config, providers, ticked, actor) if ticked else None
+        if asked is not None:
+            await asked.settle(was, (await model_choices.merged_with(db, config, company_keys.Held(tuple(held), providers)))[0])
         left_none = await model_choices.keep_default(db, config, current, held, providers, last_model=last_model)
         # In this transaction: close the states of a replaced or deleted key, and of models the keys stopped serving.
         ended, states, notes = await key_states.end_for_company_keys(db, before, held, providers, config, relocated=row.id if checked_address and original.address != row.address else None)
@@ -478,6 +487,8 @@ async def change(sessions, original, actor, action, *, key=None, models=None, fi
     # The states first: no message is built with a new value and a state the old value left.
     key_states.settle_company_change(ended, states, notes)
     company_keys.hold(held, providers, version=event.sequence)
+    if choices is not None:
+        hold_choices(choices, version=choices.version)
     if left_none:
         model_choices.left_none(actor.label, f"company key {changed} {action}")
     await warm()

@@ -14,11 +14,17 @@ import { useI18n } from "@/core/i18n/hooks";
 import { assignmentPagesTranslations } from "@/core/i18n/locales/assignment-pages";
 import { taskFormTranslations } from "@/core/i18n/locales/task-form";
 import { taskListsTranslations } from "@/core/i18n/locales/task-lists";
-import type { SynthTask } from "@/core/synth-tasks/api";
+import type { OthersTask, SynthTask } from "@/core/synth-tasks/api";
 import { cn } from "@/lib/utils";
 
 import { NARROW_BUTTON } from "./narrow-button";
-import { mergeTasks, TaskListRow, type ListRow } from "./task-list-rows";
+import { OthersTaskRow } from "./others-task";
+import {
+  mergeTasks,
+  TaskListRow,
+  waitsFor,
+  type ListRow,
+} from "./task-list-rows";
 
 export function AssignmentList({
   reader,
@@ -36,12 +42,18 @@ export function AssignmentList({
   loadingOlder,
   showOlder,
   tasks,
+  others = [],
+  olderOthers,
   openTask,
 }: {
   reader: RefusalReader;
   records: readonly WorkRecord[];
   /** Those at set times. Without them the list stays as released. */
   tasks?: SynthTask[];
+  /** Closed tasks of other people, which only the synth's owner hears of. */
+  others?: OthersTask[];
+  /** Where there are more of them than these. */
+  olderOthers?: { show: () => void; loading: boolean; failed: boolean };
   /** For one that has no piece of work yet. */
   openTask?: (task: SynthTask) => void;
   loading: boolean;
@@ -75,14 +87,38 @@ export function AssignmentList({
   const { waiting, scheduled, open, done, ended } = tasks
     ? mergeTasks(tasks, work, finishedCount, shown)
     : { ...work, scheduled: [], ended: finishedCount };
-  const givers = new Map(
-    tasks
-      ? records
-          .filter((record) => record.creator_id !== user?.id)
-          .map((record) => [record.id, record.creator_id])
-      : [],
+  const givers = new Map<string, string>();
+  for (const { id, giver_id, creator_id } of tasks ? records : []) {
+    const giver = giver_id ?? creator_id;
+    if (giver !== user?.id) givers.set(id, giver);
+  }
+  const recordOf = new Map(records.map((record) => [record.id, record]));
+  const whom = (row: ListRow) =>
+    waitsFor(row, recordOf.get(row.id), user?.id, reader);
+  // Those that wait for the reader first, then person by person.
+  const waitingBy = new Map<string | null | undefined, ListRow[]>();
+  for (const row of waiting) {
+    const id = whom(row);
+    waitingBy.set(id, [...(waitingBy.get(id) ?? []), row]);
+  }
+  const waitingFor = [...waitingBy].sort(
+    ([one], [other]) => Number(other === user?.id) - Number(one === user?.id),
   );
-  const names = usePersonNames([...new Set(givers.values())]);
+  const names = usePersonNames([
+    ...new Set([
+      ...givers.values(),
+      ...[...waitingBy.keys()].flatMap((id) =>
+        id && id !== user?.id ? [id] : [],
+      ),
+    ]),
+  ]);
+  const waitsOf = (id: string | null | undefined) =>
+    id === undefined
+      ? { forYou: reader.isOwner, name: reader.owner }
+      : {
+          forYou: id === user?.id,
+          name: id && (names.get(id) ?? "…"),
+        };
   const hidden = Math.max(0, ended - done.length);
   const list = useRef<HTMLElement>(null);
   const button = useRef<HTMLButtonElement>(null);
@@ -101,23 +137,38 @@ export function AssignmentList({
         ?.focus();
     }
   });
-  const waitingTitle = reader.isOwner
-    ? copy.waitingForYou
-    : reader.owner === null
-      ? copy.waitingForOwner
-      : copy.waitingFor(reader.owner);
+  const othersPressed = useRef<number | null>(null);
+  const othersMore = !!olderOthers;
+  useLayoutEffect(() => {
+    const before = othersPressed.current;
+    if (before === null || (others.length <= before && othersMore)) return;
+    othersPressed.current = null;
+    // The button went with the last page and had the focus.
+    const added = others[before];
+    if (added && !othersMore && document.activeElement === document.body)
+      list.current
+        ?.querySelector<HTMLElement>(`[data-assignment-row="${added.id}"]`)
+        ?.focus();
+  }, [others, othersMore]);
   const groups: {
     id: string;
     title: string;
-    total: number;
-    rows: ListRow[];
+    total: number | string;
+    rows: (ListRow | { id: string; others: OthersTask })[];
   }[] = [
-    {
-      id: "waiting",
-      title: waitingTitle,
-      total: waiting.length,
-      rows: waiting,
-    },
+    ...waitingFor.map(([whose, rows]) => {
+      const { forYou, name } = waitsOf(whose);
+      return {
+        id: whose ? `waiting-${whose}` : "waiting",
+        title: forYou
+          ? copy.waitingForYou
+          : name === null
+            ? copy.waitingForOwner
+            : copy.waitingFor(name),
+        total: rows.length,
+        rows,
+      };
+    }),
     {
       id: "scheduled",
       title: texts.scheduled,
@@ -125,6 +176,12 @@ export function AssignmentList({
       rows: scheduled,
     },
     { id: "open", title: copy.open, total: open.length, rows: open },
+    {
+      id: "others",
+      title: texts.others.title,
+      total: others.length + (olderOthers ? "+" : ""),
+      rows: others.map((task) => ({ id: task.id, others: task })),
+    },
     {
       id: "done",
       title: copy.done,
@@ -213,29 +270,32 @@ export function AssignmentList({
               {copy.ownerless(reader.name)}
             </p>
           )}
-          {records.length === 0 && !tasks?.length && !olderFailed && (
-            <div className="space-y-1">
-              <h2 className="font-semibold">{copy.empty}</h2>
-              <p className="text-muted-foreground text-sm wrap-anywhere">
-                {tasks ? (
-                  reader.isOwner ? (
-                    texts.whatForOwner(reader.name)
-                  ) : reader.owner ? (
-                    texts.whatForOthers(reader.name, reader.owner)
+          {records.length === 0 &&
+            !tasks?.length &&
+            !others.length &&
+            !olderFailed && (
+              <div className="space-y-1">
+                <h2 className="font-semibold">{copy.empty}</h2>
+                <p className="text-muted-foreground text-sm wrap-anywhere">
+                  {tasks ? (
+                    reader.isOwner ? (
+                      texts.whatForOwner(reader.name)
+                    ) : reader.owner ? (
+                      texts.whatForOthers(reader.name, reader.owner)
+                    ) : (
+                      texts.what(reader.name)
+                    )
                   ) : (
-                    texts.what(reader.name)
-                  )
-                ) : (
-                  <>
-                    {copy.emptyHelp(reader.name)}{" "}
-                    {reader.isOwner
-                      ? copy.questionsForYou
-                      : reader.owner && copy.questionsForOwner(reader.owner)}
-                  </>
-                )}
-              </p>
-            </div>
-          )}
+                    <>
+                      {copy.emptyHelp(reader.name)}{" "}
+                      {reader.isOwner
+                        ? copy.questionsForYou
+                        : reader.owner && copy.questionsForOwner(reader.owner)}
+                    </>
+                  )}
+                </p>
+              </div>
+            )}
           {groups.map(
             (group) =>
               (group.rows.length > 0 ||
@@ -257,12 +317,23 @@ export function AssignmentList({
                     className={tasks ? "divide-y border-y" : "space-y-2"}
                   >
                     {group.rows.map((row) => {
+                      if ("others" in row)
+                        return (
+                          <li key={row.id}>
+                            <OthersTaskRow
+                              task={row.others}
+                              current={row.id === selected}
+                              select={select}
+                            />
+                          </li>
+                        );
                       if (tasks || "task" in row)
                         return (
                           <li key={"task" in row ? row.task.id : row.id}>
                             <TaskListRow
                               row={row}
                               reader={reader}
+                              waits={waitsOf(whom(row))}
                               giver={
                                 names.get(givers.get(row.id) ?? "") ?? null
                               }
@@ -334,6 +405,26 @@ export function AssignmentList({
                       );
                     })}
                   </ul>
+                  {group.id === "others" && olderOthers && (
+                    <Button
+                      variant="outline"
+                      className="w-full"
+                      aria-busy={olderOthers.loading}
+                      aria-disabled={olderOthers.loading}
+                      aria-describedby={`${id}-${group.id}`}
+                      onClick={() => {
+                        if (olderOthers.loading) return;
+                        othersPressed.current = others.length;
+                        olderOthers.show();
+                      }}
+                    >
+                      {olderOthers.loading
+                        ? t.common.loading
+                        : olderOthers.failed
+                          ? copy.retry
+                          : copy.showOlder}
+                    </Button>
+                  )}
                   {group.id === "done" &&
                     (olderFailed ? (
                       <LoadFailure text={tasks && texts.loadFailed}>
@@ -344,6 +435,11 @@ export function AssignmentList({
                     ) : null)}
                 </div>
               ),
+          )}
+          {tasks && !reader.isOwner && (
+            <p className="text-muted-foreground text-sm wrap-anywhere">
+              {texts.yours}
+            </p>
           )}
         </>
       )}

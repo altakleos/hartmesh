@@ -10,6 +10,7 @@ import {
   type ThreadContextType,
 } from "@/components/workspace/messages/context";
 import { MessageList } from "@/components/workspace/messages/message-list";
+import * as whoCanSee from "@/components/workspace/settings/who-can-see";
 import { I18nProvider } from "@/core/i18n/context";
 import type { MessageGroup } from "@/core/messages/utils";
 
@@ -125,4 +126,43 @@ describe("held-back items in a message list", () => {
     });
     expect(await screen.findByText(HELD_BACK)).toBeDefined();
   });
+});
+
+it("puts the page an answer came from under the answer, once it is finished", async () => {
+  const messages = [
+    { id: "ask", type: "human", content: "Who gets this?" },
+    {
+      id: "look",
+      type: "ai",
+      content: "",
+      tool_calls: [{ id: "c1", name: "who_can_see_what", args: {} }],
+    },
+    {
+      id: "facts",
+      type: "tool",
+      tool_call_id: "c1",
+      name: "who_can_see_what",
+      content: "The facts.",
+      artifact: { who_can_see: { part: "models" } },
+    },
+    { id: "answer", type: "ai", content: "Birch Example gets it." },
+  ] as unknown as Message[];
+  const show = (isLoading: boolean) => (
+    <I18nProvider initialLocale="en-US" productName="Workbench">
+      <QueryClientProvider client={new QueryClient()}>
+        <MessageList
+          threadId="chat"
+          thread={{ ...thread(messages), isLoading }}
+        />
+      </QueryClientProvider>
+    </I18nProvider>
+  );
+  const name = 'Open "Who can see what"';
+  const list = render(show(true));
+  expect(screen.queryByRole("button", { name })).toBeNull();
+  list.rerender(show(false));
+  const button = await screen.findByRole("button", { name });
+  const open = rs.spyOn(whoCanSee, "openWhoCanSee").mockReturnValue(undefined);
+  button.click();
+  expect(open).toHaveBeenCalledWith(button, "models");
 });

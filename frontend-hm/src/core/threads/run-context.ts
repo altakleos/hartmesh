@@ -131,3 +131,29 @@ export function runFlagsForThread(
   if (explicitEffort === undefined) presetFields.push("reasoning_effort");
   return { ...flags, mode_default_fields: presetFields };
 }
+
+/**
+ * Variant for a page's context. Without a loaded thinking time the preset flags
+ * are omitted and the server fills them in. An explicit effort is always sent.
+ */
+export function runFlagsForContext(
+  context: { mode?: ChatMode; model_choice?: unknown },
+  mode: ChatMode | undefined,
+  threadEffort: ReasoningEffort | undefined,
+  overrides?: Record<string, unknown>,
+) {
+  const flags = runFlagsForThread(mode, threadEffort, overrides);
+  if (mode !== undefined || context.model_choice === undefined) return flags;
+  const presets = flags.mode_default_fields;
+  return {
+    thinking_enabled: presets.includes("thinking_enabled")
+      ? undefined
+      : flags.thinking_enabled,
+    is_plan_mode: undefined,
+    subagent_enabled: undefined,
+    reasoning_effort: presets.includes("reasoning_effort")
+      ? undefined
+      : flags.reasoning_effort,
+    mode_default_fields: undefined,
+  };
+}

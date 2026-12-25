@@ -30,6 +30,10 @@ export interface InputRequest {
   can_recover_management: boolean;
   can_answer: boolean;
   can_decide: boolean;
+  /** Whose task it is, where synths have tasks. */
+  giver_id?: string | null;
+  /** Why the task is in the reader's hands; null where it is not. */
+  mine?: "giver" | "account-off" | "account-deleted" | null;
   updated_at: string;
   receipt?: {
     operation_id: string;
@@ -125,8 +129,15 @@ export function getHistory(id: string, offset = 0, signal?: AbortSignal) {
     signal,
   });
 }
+/** What the server made of an answer by somebody who cannot resume the task. */
+export interface Handed {
+  /** Whether the work goes on; it may still be starting. */
+  started?: boolean;
+  /** Who can resume it where it does not; null where nobody can. */
+  waits_for?: string | null;
+}
 export function respond(id: string, body: Reply, signal?: AbortSignal) {
-  return write<InputRequest>(
+  return write<InputRequest & Handed>(
     `${base()}/${encodeURIComponent(id)}/responses`,
     "POST",
     body,

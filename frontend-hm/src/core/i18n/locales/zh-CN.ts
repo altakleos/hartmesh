@@ -2,6 +2,7 @@ import { ADDED_SENTENCE } from "@/core/agent-instances/added-sentence";
 import { DEFAULT_PRODUCT_NAME } from "@/core/product";
 
 import { chatModelsZh } from "./chat-models-zh";
+import { chatOptionsZh } from "./chat-options-zh";
 import { connectionsZh } from "./connections-zh";
 import type { synthSettingsEnUS, workspaceFilesEnUS } from "./en-US";
 import { interruptedReplyZh } from "./interrupted-reply";
@@ -29,6 +30,7 @@ export function createZhCN(product: string): Translations {
   return {
     aiModels: modelSummaryZh,
     chatModels: chatModelsZh,
+    chatOptions: chatOptionsZh,
     connections: connectionsZh,
     people: {
       you: "你",
@@ -728,8 +730,8 @@ export function createZhCN(product: string): Translations {
         takeOff: (person) => `将 ${person} 从列表中移除`,
         givesOne: (name) =>
           `添加的人可以与 ${name} 对话、打开它的资料库并查看它的任务。他们无法阅读你的对话，你也无法阅读他们的对话。共享不会将他们的文件交给 ${name}。`,
-        peopleGetOne: (remembers) =>
-          `你添加的人可以使用它、打开它的资料库、查看它的任务并阅读它的职责说明。他们无法打开你的对话${remembers ? "，但它可能会把你告诉它的内容告诉他们" : ""}。`,
+        peopleGetOne: (remembers, onlyOpenTasks) =>
+          `你添加的人可以使用它、打开它的资料库、${onlyOpenTasks ? "查看对所有人开放的任务" : "查看它的任务"}并阅读它的职责说明。他们无法打开你的对话${remembers ? "，但它可能会把你告诉它的内容告诉他们" : ""}。`,
         failedOne: (name) => `无法共享 ${name}。请重试。`,
         failedMany: "无法更改共享。请重试。",
         sharedTitle: "已共享",
@@ -2484,6 +2486,15 @@ export function createZhCN(product: string): Translations {
       voiceDetail: "你的话会转成文字显示在输入框中，供你检查",
       type: "输入问题",
       typeDetail: "用自己的话提问",
+      startAnother: "换一种方式开始",
+      answerPlaceholder: "输入你的回答",
+      useApp: (product: string, app: string) => `在 ${app} 中使用 ${product}`,
+      useAppDetail: "在手机上提问、发送文件并接收回答",
+      useChatApp: (product: string) => `在聊天应用中使用 ${product}`,
+      appsEither: (apps: string[]) =>
+        `${apps.slice(0, -1).join("、")} 或 ${apps.at(-1)}`,
+      appsAndMore: (first: string, second: string, total: number) =>
+        `${first}、${second} 等 ${total} 个应用`,
     },
     composer: {
       message: "消息",

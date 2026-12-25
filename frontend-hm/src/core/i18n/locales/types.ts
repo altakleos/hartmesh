@@ -1,4 +1,5 @@
 import type { ChatModelsTranslations } from "./chat-models-en";
+import type { ChatOptionsTranslations } from "./chat-options-en";
 import type { connectionsEn } from "./connections-en";
 import type { interruptedReplyEn } from "./interrupted-reply";
 import type { modelSummaryEn } from "./model-summary-en";
@@ -26,6 +27,7 @@ export type LinkMaker = { kind: string; name?: string | null };
 export interface Translations {
   aiModels: typeof modelSummaryEn;
   chatModels: ChatModelsTranslations;
+  chatOptions: ChatOptionsTranslations;
   connections: Omit<typeof connectionsEn, "refusals"> & {
     refusals: Record<string, string>;
   };
@@ -633,8 +635,8 @@ export interface Translations {
       takeOff: (person: string) => string;
       givesOne: (name: string) => string;
       /** Both also say what the synth may repeat. They take the place of `givesOne` and `gives`. */
-      peopleGetOne: (remembers: boolean) => string;
-      peopleGet: (remember: boolean) => string;
+      peopleGetOne: (remembers: boolean, onlyOpenTasks?: boolean) => string;
+      peopleGet: (remember: boolean, onlyOpenTasks?: boolean) => string;
       failedOne: (name: string) => string;
       failedMany: string;
       sharedTitle: string;
@@ -2063,6 +2065,13 @@ export interface Translations {
     voiceDetail: string;
     type: string;
     typeDetail: string;
+    startAnother: string;
+    answerPlaceholder: string;
+    useApp: (product: string, app: string) => string;
+    useAppDetail: string;
+    useChatApp: (product: string) => string;
+    appsEither: (apps: string[]) => string;
+    appsAndMore: (first: string, second: string, total: number) => string;
   };
   composer: {
     message: string;

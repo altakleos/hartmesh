@@ -5,7 +5,7 @@ from urllib.parse import quote
 
 import pytest
 from _storage_spaces_test_support import ALICE, BOB, operation
-from sqlalchemy import event, insert, update
+from sqlalchemy import event, insert, select, update
 from test_agent_instances import create
 from test_agent_instances import instances as instances
 from test_agent_work_records import work as work
@@ -21,10 +21,13 @@ from test_timed_task_acts import ask as ask
 from test_timed_task_owners import give_to
 from test_work_execution import execution as execution
 
+from app.gateway import synth_worker
+from app.telegram_bots.authority import AuthorityUnavailable, CeilingRefused
 from deerflow.agent_instances import timed_tasks
 from deerflow.agent_instances.contract import ResidentBusy
 from deerflow.agent_instances.sharing import change_person
 from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkRow
+from deerflow.persistence.run.model import RunRow
 from deerflow.persistence.scheduled_task_details.model import ScheduledTaskPieceRow
 from deerflow.persistence.scheduled_task_runs.model import ScheduledTaskRunRow
 from deerflow.persistence.scheduled_tasks.model import ScheduledTaskRow
@@ -174,10 +177,86 @@ async def test_a_task_says_how_its_newest_piece_stands_and_whom_it_waits_for(com
             assert task["piece"]["id"] == task["work_id"] == works[0].scope.work_id
         async with company.sf() as session, session.begin():
             held = await timed_tasks.holds_back(session, "weekly")
-        assert ("run" in (await read(f"{TASKS}/weekly"))["acts"]) is (held is None)
+        task = await read(f"{TASKS}/weekly")
+        assert ("run" in task["acts"]) is (held is None) and task["next_blocked"] == (held and held.reason)
         await company.poll()
     skipped = (await read(f"{TASKS}/weekly"))["last"]["skipped"]
     assert (skipped and (skipped["reason"], skipped["count"], skipped["work_id"])) == (("question", 1, works[0].scope.work_id) if so_far is _asks_and_is_skipped else None)
+
+
+@pytest.mark.parametrize(("so_far", "blocked"), [(_asks, "question"), (_is_answered, None), (_works, None)], ids=["asks", "answered", "works"])
+async def test_a_new_date_of_a_one_time_task_waits_only_for_an_answer(company, works, read, act, monkeypatch, so_far, blocked):
+    await company.once()
+    await company.poll()
+    await so_far(company, works, act, monkeypatch)
+    await company.poll()
+    assert (await read(f"{TASKS}/once"))["next_blocked"] is None
+    await company.write(ScheduledTaskRow, status="enabled", next_run_at=datetime.now(UTC) + timedelta(days=1))
+    assert (await read(f"{TASKS}/once"))["next_blocked"] == blocked
+
+
+async def test_an_owner_who_may_not_start_work_reads_that_no_time_will(company, read, act, monkeypatch):
+    await company.give()
+
+    async def require(owner_id, *needed):
+        assert (owner_id, needed) == ("alice", ("agents:write", "runs:create"))
+        raise refusal
+
+    refusal = CeilingRefused()
+    allowed = synth_worker.require
+    monkeypatch.setattr(synth_worker, "require", require)
+    await company.poll()
+    task = await read(f"{TASKS}/weekly")
+    assert (task["state"], task["last"]["detail"], task["next_blocked"]) == ("could_not_start", {"code": "ceiling"}, "ceiling")
+    for path in (of(company), "/api/tasks/scheduled"):
+        assert [row["next_blocked"] for row in (await read(path))["tasks"]] == ["ceiling"]
+    refusal = AuthorityUnavailable()
+    assert (await read(f"{TASKS}/weekly"))["next_blocked"] is None
+    monkeypatch.setattr(synth_worker, "require", allowed)
+    assert (await read(f"{TASKS}/weekly"))["next_blocked"] is None
+
+    # What keeps it off comes first.
+    refusal = CeilingRefused()
+    monkeypatch.setattr(synth_worker, "require", require)
+    await status_of(company, "suspended")
+    assert (await read(f"{TASKS}/weekly"))["next_blocked"] == "synth_paused"
+    assert (await act("pause")).status_code == 200
+    assert (await read(f"{TASKS}/weekly"))["next_blocked"] is None
+
+
+async def test_work_says_whether_a_time_or_a_person_started_it(company, works, read, act):
+    async def by_schedule():
+        return (await read(f"{TASKS}/weekly"))["piece"]["attempt"].get("by_schedule", False)
+
+    await company.give()
+    await company.poll()
+    assert await by_schedule() is True
+    await works[0].report(**QUESTION)
+    await works[0].end()
+    await answer(works[0])
+    await resume(works[0])
+    assert await by_schedule() is False
+    await works[1].end("error")
+    await company.poll()
+    assert (await act("run")).status_code == 200
+    await company.poll()
+    assert len(works) == 3 and await by_schedule() is False
+
+
+async def test_a_date_that_goes_on_with_answered_work_started_it(company, works, read, monkeypatch):
+    await company.once()
+    await company.poll()
+    await _is_answered(company, works, None, monkeypatch)
+    await company.poll()
+    await company.write(ScheduledTaskRow, status="enabled", next_run_at=datetime.now(UTC) - timedelta(minutes=1))
+    await company.poll()
+    assert len(works) == 2
+    async with company.sf() as session, session.begin():
+        attempt = await session.scalar(select(AgentWorkAttemptRow).where(AgentWorkAttemptRow.id == works[1].scope.attempt_id))
+        # The runs of these tests are kept in memory, and this one has no number.
+        attempt.run_id = "run-of-the-date"
+        session.add(RunRow(run_id=attempt.run_id, thread_id=attempt.thread_id, metadata_json={"deerflow_origin": {"kind": "schedule"}}))
+    assert (await read(f"{TASKS}/once"))["piece"]["attempt"]["by_schedule"] is True
 
 
 async def test_a_result_of_a_one_time_task_waits_for_review(company, works, read):

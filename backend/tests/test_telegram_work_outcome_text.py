@@ -129,6 +129,18 @@ def test_unsettled_attempt_does_not_promise_that_the_answer_will_be_read(status)
     assert "will read" not in "".join(part["visible_text"] for part in shown.parts)
 
 
+@pytest.mark.parametrize("kind", ["respond", "decide"])
+@pytest.mark.parametrize("status,continued,told", [(None, False, True), ("stopping", False, True), ("running", False, False), ("running", True, False)])
+def test_who_answers_somebody_elses_task_is_told_who_can_resume_it(kind, status, continued, told):
+    from app.telegram_bots.work_outcomes import present_outcome
+
+    purpose = "decision" if kind == "decide" else "information"
+    saved = act(kind, disposition="supplied", text="Answer", note="Note")
+    shown = present_outcome(saved, purpose=purpose, permissions="owner", attempt_status=status, continued=continued, locale="en", values={"name": "Taylor"}, holder="casey", holder_name="Casey Morgan")
+    assert ("Only Casey Morgan can resume it." in shown.parts[-1]["visible_text"]) == told
+    assert not told or not shown.text.open_assignment
+
+
 @pytest.mark.parametrize("kind,key", [("respond", "ask.saved"), ("decide", "decide.saved"), ("changes_requested", "review.changes_recorded")])
 def test_later_web_activation_uses_only_confirmed_saved_effect_wording(kind, key):
     from app.telegram_bots.work_outcomes import present_outcome

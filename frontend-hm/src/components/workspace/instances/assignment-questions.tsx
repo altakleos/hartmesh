@@ -37,6 +37,7 @@ export function useAssignmentQuestion(
     enabled: !!requestId,
     placeholderData: (previous) => (requestId ? previous : undefined),
     retry: false,
+    gcTime: 0,
     refetchInterval: 3000,
   });
 }
@@ -48,7 +49,13 @@ export function AssignmentQuestion({
   request,
   children,
   legacy,
+  answers,
+  only,
 }: {
+  /** The reader can answer it, and a decision's choices stand in the form. */
+  answers: boolean;
+  /** Who alone can answer it, where that is somebody else. */
+  only: string | null;
   request?: InputRequest;
   children: React.ReactNode;
   legacy?: WorkRecord["blocker"];
@@ -107,7 +114,7 @@ export function AssignmentQuestion({
               <p className="whitespace-pre-wrap">{request.expected_response}</p>
             </div>
           )}
-          {decision && !reader.isOwner && request.choices.length > 0 && (
+          {decision && !answers && request.choices.length > 0 && (
             <ul className="list-disc space-y-1 ps-5">
               {request.choices.map((choice, index) => (
                 <li key={index}>{choice}</li>
@@ -122,11 +129,9 @@ export function AssignmentQuestion({
         </>
       ) : null}
       {children}
-      {!reader.isOwner && reader.owner !== null && (
+      {only !== null && (
         <p className="text-muted-foreground">
-          {decision
-            ? copy.onlyDecide(reader.owner)
-            : copy.onlyAnswer(reader.owner)}
+          {decision ? copy.onlyDecide(only) : copy.onlyAnswer(only)}
         </p>
       )}
     </section>
@@ -177,6 +182,7 @@ export function AssignmentQuestionsHistory({
     queryKey: [...queryKey, "assignment-questions", work, revision],
     queryFn: ({ signal }) => closedQuestions(work, signal),
     retry: false,
+    gcTime: 0,
   });
   const byQuestion = new Map<string, WorkEvent>();
   for (const event of decisions) {
@@ -195,6 +201,7 @@ export function AssignmentQuestionsHistory({
   const older = useQuery({
     queryKey: [...queryKey, "earlier-decisions", work, revision, missing],
     enabled: missing.length > 0 && decisions.length === 50,
+    gcTime: 0,
     queryFn: async ({ signal }) => {
       const needed = new Set(missing);
       const found: WorkEvent[] = [];
@@ -275,6 +282,7 @@ function ClosedQuestion({
     ],
     queryFn: ({ signal }) => questionResponses(request.id, signal),
     retry: false,
+    gcTime: 0,
   });
   return (
     <article

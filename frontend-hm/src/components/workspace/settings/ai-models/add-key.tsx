@@ -9,6 +9,7 @@ import {
   addKey,
   checkKey,
   hint,
+  keyAdds,
   loadKeyProviders,
   type Draft,
   type Entry,
@@ -16,6 +17,8 @@ import {
   type Result,
 } from "@/core/ai-models/keys";
 import { hostOf } from "@/core/ai-models/source-line";
+import type { Company } from "@/core/ai-models/types";
+import type { Where } from "@/core/ai-models/where";
 import { useAuth } from "@/core/auth/AuthProvider";
 import { fill, valueIn } from "@/core/connections/presentation";
 import { useFileActionLifetime } from "@/core/file-areas/file-action-lifetime";
@@ -23,6 +26,7 @@ import { useFileActionLifetime } from "@/core/file-areas/file-action-lifetime";
 import { closeSettingsLayers } from "../settings-dialog-store";
 
 import { ModelChoices, Results } from "./add-models";
+import { CompanyFacts } from "./company-facts";
 import { Notice } from "./first-screen";
 import { KeyRow, rows, type Selection, useKeyCopy } from "./keys-list";
 import { closeAIModelsLayer, openAIModelsLayer } from "./layer";
@@ -31,18 +35,24 @@ const blank: Draft = { entry: null, address: "", key: "" };
 
 export function AddKey({
   layer,
+  language,
+  modelProviders,
   setAdding,
   refresh,
   saved,
 }: {
   layer: "add" | "check" | "choose";
+  /** What is known of each; undefined where the server doesn't tell. */
+  modelProviders?: Where["modelProviders"];
+  /** The reader's, where the server tells who gets the text. */
+  language?: string;
   setAdding: (pending: boolean) => void;
   refresh: () => void;
   saved: (item: Selection, signal: AbortSignal) => void;
 }) {
   const { user } = useAuth();
   const account = useFileActionLifetime();
-  const { copy, t, provider, locale } = useKeyCopy();
+  const { copy, words, t, provider, locale } = useKeyCopy();
   const catalog = useQuery({
     queryKey: ["key-providers", user?.id],
     queryFn: ({ signal }) => loadKeyProviders(signal),
@@ -54,6 +64,8 @@ export function AddKey({
   const [listing, setListing] = useState<Listing>();
   const [checking, setChecking] = useState(false);
   const [error, setError] = useState("");
+  // Whom the server named since, instead of keeping the key.
+  const [told, tell] = useState<Company[] | null>(null);
   const [results, setResults] = useState<Result[]>();
   const [complete, setComplete] = useState<Selection>();
   const [checked, select] = useState<string[]>([]);
@@ -86,6 +98,9 @@ export function AddKey({
       });
     }
   }, [account, layer, results]);
+
+  /** Undefined where the server doesn't tell who gets the text. */
+  const adds = listing?.companies && keyAdds(listing, checked, told);
 
   function failure(reason: unknown, save = false) {
     if (!(reason instanceof AIModelsRefusal))
@@ -128,10 +143,11 @@ export function AddKey({
     setError("");
     setChecking(true);
     try {
-      const answer = await checkKey(draft, signal);
+      const answer = await checkKey(draft, language, signal);
       if (!current()) return;
       if (!answer.models.length) return setError(copy.empty);
       setListing(answer);
+      tell(null);
       select(answer.models.filter((m) => m.offered && !m.off).map((m) => m.id));
       find("");
       openAIModelsLayer("choose");
@@ -156,6 +172,8 @@ export function AddKey({
       const answer = await addKey(
         draft,
         choices.map((m) => m.id),
+        adds,
+        language,
         signal,
         (r) => {
           if (current()) setResults((old) => [...(old ?? []), r]);
@@ -171,6 +189,7 @@ export function AddKey({
             .filter((m) => !m.offered && !m.off)
             .map((m) => m.name ?? m.id),
           shared: passed.some((m) => m.offered),
+          companies: answer.added,
         },
       };
       setDraft(blank);
@@ -179,6 +198,13 @@ export function AddKey({
     } catch (reason) {
       if (!current()) return;
       setResults(undefined);
+      if (
+        reason instanceof AIModelsRefusal &&
+        reason.code === "new_companies"
+      ) {
+        tell(reason.companies);
+        return setError(t.aiModels.changed);
+      }
       setError(failure(reason, true));
     } finally {
       if (current()) setSaving(false);
@@ -206,6 +232,23 @@ export function AddKey({
   const providers = catalog.data?.providers ?? [];
   const { entry, address, key } = draft;
   const other = hint(key, entry, providers);
+  const host = hostOf(address);
+  const nothingKnown = {
+    id: "",
+    kind: "address",
+    based_in: null,
+    owner_in: null,
+    handles_in: null,
+    trains: null,
+    trains_note: null,
+    read: null,
+  };
+  const facts = entry ? modelProviders?.[entry.id] : undefined;
+  const here = facts
+    ? { company: facts, passesOn: facts.passes_on }
+    : entry || host
+      ? { company: { ...nothingKnown, name }, passesOn: !!entry?.passes_on }
+      : null;
   const group = (untested: boolean) => {
     const items = providers.filter((p) => p.untested === untested);
     return (
@@ -344,6 +387,12 @@ export function AddKey({
                   : copy.privacy}
               </p>
             </div>
+            {modelProviders && here && (
+              <CompanyFacts
+                companies={[{ ...here, from: null }]}
+                words={words}
+              />
+            )}
             <div className="bg-accent rounded-lg p-3">
               <p className="font-semibold">{fill(copy.sent, { name })}</p>
               <p>
@@ -366,7 +415,13 @@ export function AddKey({
       ) : (
         listing && (
           <ModelChoices
-            {...{ listing, name, search, find, checked, select, message }}
+            {...{ listing, name, search, find, checked, message }}
+            adds={adds}
+            select={(ids) => {
+              // Whom the server named holds for the models it was asked about.
+              tell(null);
+              select(ids);
+            }}
             save={() => void save()}
           />
         )

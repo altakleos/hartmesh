@@ -9,6 +9,7 @@ import secrets
 import time
 from collections.abc import Awaitable, Callable, Sequence
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 from typing import Any, Literal
 
 from fastapi import APIRouter, HTTPException, Request, Response
@@ -773,6 +774,33 @@ async def get_channel_providers(request: Request) -> ChannelProvidersResponse:
             item = ChannelProviderResponse.model_validate(item.model_dump(exclude=hidden))
         providers.append(item)
     return ChannelProvidersResponse(enabled=config.enabled, providers=providers, **({"not_set_up": True} if not_set_up else {}))
+
+
+async def apps_in_use(app) -> dict[str, str]:
+    """Display names by id of all enabled chat apps, including those the operator runs."""
+    from app.channels.service import get_channel_service
+
+    request = SimpleNamespace(app=app)
+    config = await _get_channel_connections_config(request)
+    found: dict[str, str] = {}
+    if config.enabled:
+        channels_config = await _get_channels_config(request)
+        catalogue = config._catalog
+        states = await switches.current(_get_repository(request, config).session_factory) if catalogue else {}
+        slack = await asyncio.to_thread(read_state, catalogue, await _get_runtime_config_store(request)) if catalogue else None
+        for name, definition in CHANNEL_DEFINITIONS.items():
+            if definition.bind_mode is None or (state := states.get(name)) is not None and not state.switched_on:
+                continue
+            status, _ = _provider_status(config, channels_config, name)
+            if status["enabled"] and status["configured"] or name == "slack" and slack is not None and slack.in_use:
+                found[name] = definition.display_name
+    service = get_channel_service()
+    for name, state in (service.get_status().get("channels", {}) if service is not None else {}).items():
+        definition = get_channel_definition(name)
+        # GitHub is no chat app: it carries what is written to an issue.
+        if definition is not None and name != "github" and state.get("running"):
+            found.setdefault(name, definition.display_name)
+    return found
 
 
 def _add_reason(item: ChannelProviderResponse) -> None:

@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 
 import type { WorkRecord } from "../../src/core/agent-instances/api";
-import type { SynthTask } from "../../src/core/synth-tasks/api";
+import type { OthersTask, SynthTask } from "../../src/core/synth-tasks/api";
 import { workRecord } from "../fixtures/agent-work";
 import { synthDetail } from "../fixtures/synth";
 import { ownTask, synthTask, taskTime } from "../fixtures/synth-tasks";
@@ -43,7 +43,12 @@ const timed = (owner: string): SynthTask[] =>
       name: "Count the shelves",
       new_result: owner === "default",
     },
-    { id: "2", name: "Order what is missing", state: "question" },
+    {
+      id: "2",
+      name: "Order what is missing",
+      state: "question",
+      open_to_everyone: true,
+    },
     { id: "3", name: "Label the new boxes", state: "error" },
     {
       id: "4",
@@ -99,11 +104,29 @@ const work: WorkRecord[] = [
   id: id.repeat(32),
 }));
 
+/** Closed ones, of which the synth's owner hears no more than this. */
+const closedOnes = (): OthersTask[] =>
+  (
+    [
+      ["d", "waiting", 23],
+      ["e", "working", 24],
+      ["f", "did-not-finish", 22],
+    ] as const
+  ).map(([id, state, day]) => ({
+    id: id.repeat(32),
+    giver_id: "casey",
+    given_at: at(21),
+    state,
+    at: at(day),
+    attempt: state === "working" ? "one" : null,
+  }));
+
 async function open(
   page: Page,
   address: string,
   { zh = false, mine = true, empty = false, closed = false, limit = 20 } = {},
 ) {
+  let others = closedOnes();
   mockLangGraphAPI(page);
   await page.clock.setFixedTime(new Date("2026-12-24T16:00:00Z"));
   const owner = mine ? "default" : "casey";
@@ -167,6 +190,19 @@ async function open(
         },
       });
     }
+    if (path.endsWith("/others-tasks") && mine)
+      return route.fulfill({ json: { tasks: empty ? [] : others } });
+    const [, stopped] = /\/others-tasks\/(\w+)\/stop$/.exec(path) ?? [];
+    if (stopped) {
+      others = others.map((task) =>
+        task.id === stopped
+          ? { ...task, state: "stopping", at: null, attempt: null }
+          : task,
+      );
+      return route.fulfill({
+        json: others.find(({ id }) => id === stopped),
+      });
+    }
     if (path.endsWith("/agent-instances"))
       return route.fulfill({ json: { instances: [] } });
     if (path.endsWith("/notices"))
@@ -215,6 +251,117 @@ const wide = (page: Page) =>
       document.documentElement.scrollWidth -
       document.documentElement.clientWidth,
   );
+
+/** Every button of the open dialog can be seen whole, and no two cover each other. */
+async function dialogFits(page: Page) {
+  expect(await wide(page)).toBeLessThanOrEqual(0);
+  // It slides in.
+  await page
+    .getByRole("dialog")
+    .evaluate((root) =>
+      Promise.all(
+        root.getAnimations({ subtree: true }).map(({ finished }) => finished),
+      ).then(() => undefined),
+    );
+  const { boxes, screen } = await page.getByRole("dialog").evaluate((root) => ({
+    boxes: [root, ...root.querySelectorAll("button")].map((element) => {
+      // A dialog that is higher than the screen scrolls.
+      element.scrollIntoView({ block: "nearest" });
+      const { left, right, top, bottom } = element.getBoundingClientRect();
+      const cut = element.scrollWidth - element.clientWidth;
+      const above = element === root ? 0 : root.scrollTop;
+      return {
+        name: element.textContent,
+        seen: element === root || (top >= 0 && bottom <= window.innerHeight),
+        left,
+        right,
+        top: top + above,
+        bottom: bottom + above,
+        cut,
+      };
+    }),
+    screen: { width: window.innerWidth, height: window.innerHeight },
+  }));
+  expect(boxes).toHaveLength(4);
+  for (const box of boxes) {
+    expect(box).toEqual({ ...box, cut: 0 });
+    expect(box.left).toBeGreaterThanOrEqual(0);
+    expect(box.right).toBeLessThanOrEqual(screen.width);
+    expect(box.seen).toBe(true);
+  }
+  expect(boxes[0]!.top).toBeGreaterThanOrEqual(0);
+  expect(boxes[0]!.bottom).toBeLessThanOrEqual(screen.height);
+  // What scrolls goes beneath the title, and does not come out above it.
+  expect(
+    await page.getByRole("dialog").evaluate((root) => {
+      root.scrollTop = root.scrollHeight;
+      const { left, width, top } = root.getBoundingClientRect();
+      return [2, 10, 20].map((down) =>
+        document
+          .elementFromPoint(left + width / 2, top + down)
+          ?.getAttribute("data-slot"),
+      );
+    }),
+  ).toEqual(["dialog-title", "dialog-title", "dialog-title"]);
+  const [, ...buttons] = boxes;
+  for (const [index, one] of buttons.entries())
+    for (const two of buttons.slice(index + 1))
+      expect(
+        one.right <= two.left + 1 ||
+          two.right <= one.left + 1 ||
+          one.bottom <= two.top + 1 ||
+          two.bottom <= one.top + 1,
+      ).toBe(true);
+}
+
+test("large text beside the menu leaves room for one of list and task, and Back leads between them", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1120, height: 800 });
+  await open(page, TAB);
+  const row = page.locator(`[data-assignment-row="${"8".repeat(32)}"]`);
+  const heading = page.getByRole("heading", { name: "Read the new lease" });
+  const back = page.getByRole("link", { name: "Assignments" });
+  await row.click();
+  // With text of the usual size both stand side by side.
+  await expect(heading).toBeFocused();
+  await expect(row).toBeVisible();
+  await expect(back).toBeHidden();
+  await page.addStyleTag({ content: "html{font-size:200%!important}" });
+  await expect(row).toBeHidden();
+  await expect(heading).toBeVisible();
+  const { width } = (await heading.boundingBox())!;
+  expect(width).toBeGreaterThan(400);
+  await back.click();
+  await expect(row).toBeVisible();
+  await expect(heading).toBeHidden();
+  expect(await wide(page)).toBeLessThanOrEqual(0);
+  await row.click();
+  await expect(heading).toBeFocused();
+  await expect(row).toBeHidden();
+});
+
+for (const zh of [false, true])
+  test(`@phone the question before stopping one's own task fits in large text, Chinese ${zh}`, async ({
+    page,
+    isMobile,
+  }) => {
+    await open(page, TAB, { zh });
+    await page.route(`**/work/${"7".repeat(32)}`, (route) =>
+      route.fulfill({
+        json: { ...work[0], attempt: workRecord().attempt },
+      }),
+    );
+    await page.locator(`[data-assignment-row="${"7".repeat(32)}"]`).click();
+    await page.addStyleTag({ content: "html{font-size:200%!important}" });
+    await page
+      .getByRole("button", { name: zh ? "停止" : "Stop", exact: true })
+      .click();
+    for (const width of isMobile ? [320, 360, 390] : [800, 1120]) {
+      await page.setViewportSize({ width, height: 800 });
+      await dialogFits(page);
+    }
+  });
 
 for (const zh of [false, true])
   for (const address of [LIST, TAB])
@@ -311,13 +458,81 @@ test("@phone the keyboard opens a synth's task, and Back leads to its row", asyn
 });
 
 for (const zh of [false, true])
+  test(`@phone the keyboard stops somebody else's closed task, and it all fits in large text, Chinese ${zh}`, async ({
+    page,
+    isMobile,
+  }) => {
+    await page.setViewportSize(
+      isMobile ? { width: 320, height: 640 } : { width: 1120, height: 800 },
+    );
+    await open(page, TAB, { zh });
+    await page.addStyleTag({ content: "html{font-size:200%!important}" });
+    const fits = async () => {
+      expect(await wide(page)).toBeLessThanOrEqual(0);
+      expect(
+        await page
+          .locator("main")
+          .first()
+          .evaluate((root) =>
+            [...root.querySelectorAll("p, h1, h2, button")]
+              .filter((element) => {
+                const { width, right } = element.getBoundingClientRect();
+                return width > 1 && right > window.innerWidth + 1;
+              })
+              .map((element) => element.textContent),
+          ),
+      ).toEqual([]);
+    };
+    const row = page.getByRole("button", {
+      name: zh ? /^Casey Hall 的任务.*开始工作/ : /^Casey Hall's task.*Working/,
+    });
+    await fits();
+    await row.focus();
+    await page.keyboard.press("Enter");
+    const heading = page.getByRole("heading", {
+      name: zh ? "Casey Hall 的任务" : "Casey Hall's task",
+    });
+    await expect(heading).toBeFocused();
+    await fits();
+    const stop = page.getByRole("button", {
+      name: zh ? "停止" : "Stop",
+      exact: true,
+    });
+    await page.keyboard.press("Tab");
+    await expect(stop).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(
+      page.getByRole("button", { name: zh ? "继续工作" : "Keep working" }),
+    ).toBeFocused();
+    await dialogFits(page);
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    // The button is gone; what came of it is what is read next.
+    await expect(page.getByTestId("others-task")).toBeFocused();
+    await expect(page.getByTestId("others-task")).toContainText(
+      zh ? "正在停止Nova的工作" : "Stopping Nova.",
+    );
+    await expect(stop).toHaveCount(0);
+    await fits();
+    await page.goBack();
+    await expect(
+      page.locator(`[data-assignment-row="${"e".repeat(32)}"]`),
+    ).toBeFocused();
+  });
+
+for (const zh of [false, true])
   test(`@phone while tasks of synths are closed the pages ask for nothing new and say what they said, Chinese ${zh}`, async ({
     page,
   }) => {
     const asked: string[] = [];
     page.on("request", (request) => {
       const { pathname } = new URL(request.url());
-      if (/^\/api\/(attention|tasks|synth-tasks)\b|\/tasks$/.test(pathname))
+      if (
+        /^\/api\/(attention|tasks|synth-tasks)\b|\/(others-)?tasks$/.test(
+          pathname,
+        )
+      )
         asked.push(pathname);
     });
     await open(page, LIST, { zh, closed: true });
@@ -361,23 +576,36 @@ test.describe("where the tasks are at home", () => {
       isMobile,
     }) => {
       test.skip(!PICTURES, "Nobody asked for pictures");
-      const size = isMobile
-        ? { width: 360, height: 900 }
-        : { width: 1120, height: 900 };
-      await page.setViewportSize(size);
-      for (const [name, address, how] of [
-        ["20", LIST, { empty: true }],
-        ["21", LIST, {}],
-        ["22", LIST, { limit: 4 }],
-        ["23", TAB, {}],
-        ["24", TAB, { empty: true }],
-        ["25", TAB, { mine: false }],
-      ] as const) {
-        await open(page, address, { zh, ...how });
-        await page.screenshot({
-          path: `${PICTURES}/${name}-${zh ? "zh" : "en"}-${isMobile ? "phone" : "desk"}.png`,
-        });
-        await page.unrouteAll({ behavior: "ignoreErrors" });
+      test.setTimeout(120_000);
+      const sizes = isMobile
+        ? { phone: { width: 360, height: 1100 } }
+        : {
+            desk: { width: 1120, height: 1100 },
+            tablet: { width: 800, height: 1100 },
+          };
+      for (const [size, viewport] of Object.entries(sizes)) {
+        await page.setViewportSize(viewport);
+        for (const [name, address, how] of [
+          ["20", LIST, { empty: true }],
+          ["21", LIST, {}],
+          ["22", LIST, { limit: 4 }],
+          ["23", TAB, {}],
+          ["24", TAB, { empty: true }],
+          ["25", TAB, { mine: false }],
+          ["60", TAB, {}],
+          ["60-works", TAB, {}],
+        ] as const) {
+          await open(page, address, { zh, ...how });
+          if (name.startsWith("60")) {
+            const id = (name === "60" ? "d" : "e").repeat(32);
+            await page.locator(`[data-assignment-row="${id}"]`).click();
+            await expect(page.getByTestId("others-task")).toBeVisible();
+          }
+          await page.screenshot({
+            path: `${PICTURES}/${name}-${zh ? "zh" : "en"}-${size}.png`,
+          });
+          await page.unrouteAll({ behavior: "ignoreErrors" });
+        }
       }
     });
 });

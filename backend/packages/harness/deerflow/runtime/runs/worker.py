@@ -46,7 +46,7 @@ from deerflow.agents.middlewares.input_sanitization_middleware import neutralize
 from deerflow.agents.middlewares.tool_error_handling_middleware import TOOL_REFUSAL_REASON_CONTEXT_KEY
 from deerflow.config.app_config import AppConfig
 from deerflow.config.database_config import CheckpointChannelMode
-from deerflow.constants import CONVERSATION_READER_CONTEXT_KEY, TOOL_RESULTS_DIRNAME
+from deerflow.constants import CONVERSATION_READER_CONTEXT_KEY, TOOL_RESULTS_DIRNAME, WHO_CAN_SEE_CONTEXT_KEY
 from deerflow.knowledge_scope import KNOWLEDGE_SCOPE_RUNTIME_KEY, execution_scope
 from deerflow.mcp_scope import (
     THREAD_INCARNATION_CONTEXT_KEY,
@@ -284,6 +284,7 @@ def _release_run_scoped_references(
         "__run_input_control",
         CURRENT_RUN_PRE_EXISTING_MESSAGE_IDS_KEY,
         CONVERSATION_READER_CONTEXT_KEY,
+        WHO_CAN_SEE_CONTEXT_KEY,
         STORAGE_PROVIDER_CONTEXT_KEY,
         SCHEDULER_CAPABILITY_CONTEXT_KEY,
         AGENT_RUNS_CONTEXT_KEY,
@@ -313,6 +314,7 @@ def _release_run_scoped_references(
             configurable.pop("__pregel_runtime", None)
             configurable.pop("__agent_execution", None)
             configurable.pop(CONVERSATION_READER_CONTEXT_KEY, None)
+            configurable.pop(WHO_CAN_SEE_CONTEXT_KEY, None)
             configurable.pop(SCHEDULER_CAPABILITY_CONTEXT_KEY, None)
             configurable.pop(AGENT_RUNS_CONTEXT_KEY, None)
             configurable.pop(AGENT_AUTH_CONTEXT_KEY, None)
@@ -762,6 +764,7 @@ _SERVER_OWNED_RUNTIME_CONTEXT_KEYS: Final[frozenset[str]] = (
             RUNTIME_PRESENTED_FILES_CONTEXT_KEY,
             DEERFLOW_TRACE_METADATA_KEY,
             CONVERSATION_READER_CONTEXT_KEY,
+            WHO_CAN_SEE_CONTEXT_KEY,
             STORAGE_PROVIDER_CONTEXT_KEY,
             SCHEDULER_CAPABILITY_CONTEXT_KEY,
             AGENT_RUNS_CONTEXT_KEY,
@@ -805,6 +808,7 @@ def _build_runtime_context(
     agent_execution: Any | None = None,
     scheduler_capability: SchedulerRunCapability | None = None,
     agent_mcp_authority: Any | None = None,
+    who_can_see: Any | None = None,
 ) -> dict[str, Any]:
     """Build the dict that becomes ``ToolRuntime.context`` for the run.
 
@@ -840,6 +844,8 @@ def _build_runtime_context(
         runtime_ctx[AGENT_RUNS_CONTEXT_KEY] = agent_runs
     if conversation_reader is not None:
         runtime_ctx[CONVERSATION_READER_CONTEXT_KEY] = conversation_reader
+    if who_can_see is not None:
+        runtime_ctx[WHO_CAN_SEE_CONTEXT_KEY] = who_can_see
     if scheduler_capability is not None:
         runtime_ctx[SCHEDULER_CAPABILITY_CONTEXT_KEY] = scheduler_capability
     if agent_mcp_authority is not None and agent_execution is None:
@@ -914,6 +920,8 @@ class RunContext:
     on_run_completed: Any | None = field(default=None)
     # The host binds this capability to one run's authenticated reader and references.
     conversation_reader: Any | None = field(default=None)
+    # Reads what "Who can see what" says to the person of this run, as others in the conversation may read it.
+    who_can_see: Any | None = field(default=None)
     storage_provider: Any | None = field(default=None)
     agent_execution: Any | None = field(default=None)
     bound_batch_items: Any | None = field(default=None)
@@ -2246,6 +2254,7 @@ async def _run_agent(
             agent_execution=ctx.agent_execution,
             scheduler_capability=ctx.scheduler_capability,
             agent_mcp_authority=ctx.agent_mcp_authority,
+            who_can_see=getattr(ctx, "who_can_see", None),
         )
         if getattr(ctx, "previous_model", None):
             from deerflow.models.run_findings import findings_for

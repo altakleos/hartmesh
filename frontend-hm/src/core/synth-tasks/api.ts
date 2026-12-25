@@ -13,6 +13,14 @@ import type { ScheduledTask } from "@/core/scheduled-tasks/types";
 
 import type { TaskRequest } from "./form";
 
+/** `ceiling`: the owner may not start work. */
+export type NextBlocked =
+  | "question"
+  | "answered"
+  | "changes"
+  | "working"
+  | "synth_paused"
+  | "ceiling";
 /** A task a synth does at set times, as the lists show it. */
 export interface SynthTask extends Pick<
   ScheduledTask,
@@ -20,6 +28,8 @@ export interface SynthTask extends Pick<
 > {
   id: string;
   name: string;
+  /** Why its next time will start nothing as things stand now; null where it will, or there is none. */
+  next_blocked: NextBlocked | null;
   synth: { id: string; name: string; status: string; owner_id: string | null };
   /** Whether others see the synth. */
   shared: boolean;
@@ -177,6 +187,68 @@ export async function listTasksOf(instance: string, signal?: AbortSignal) {
   return (await request<{ tasks: SynthTask[] }>(url, { signal })).tasks;
 }
 
+/** All that a synth's owner is told of a closed task somebody else gave it. */
+export interface OthersTask {
+  id: string;
+  /** Null for nobody known. */
+  giver_id: string | null;
+  given_at: string;
+  state:
+    | "working"
+    | "stopping"
+    | "starting"
+    | "not-started"
+    | "waiting"
+    | "did-not-finish"
+    | "not-resumed";
+  /** Since when, or when it did not finish; null where nothing began. */
+  at: string | null;
+  /** Which work goes on or is being stopped, for stopping that and no other. */
+  attempt: string | null;
+}
+export interface OthersStop {
+  operation_id: string;
+  attempt: string;
+}
+const othersOf = (instance: string) =>
+  `${getBackendBaseURL()}/api/agent-instances/${encodeURIComponent(instance)}/others-tasks`;
+
+export interface OthersPage {
+  tasks: OthersTask[];
+  next_cursor: string | null;
+}
+
+/** Newest first. Only the synth's owner may ask. */
+export async function listOthersTasks(
+  instance: string,
+  cursor: string | null,
+  signal?: AbortSignal,
+): Promise<OthersPage> {
+  for (;;) {
+    const query = cursor ? `?${new URLSearchParams({ cursor })}` : "";
+    const page = await request<OthersPage>(othersOf(instance) + query, {
+      signal,
+    });
+    cursor = page.next_cursor ?? null;
+    // What was stopped is left out, so a page can be empty before the end.
+    if (page.tasks.length || !cursor)
+      return { tasks: page.tasks, next_cursor: cursor };
+  }
+}
+export function stopOthersTask(
+  instance: string,
+  task: string,
+  stop: OthersStop,
+  signal?: AbortSignal,
+) {
+  return write<OthersTask>(
+    `${othersOf(instance)}/${encodeURIComponent(task)}/stop`,
+    "POST",
+    stop,
+    signal,
+  );
+}
+
 /** A page of a synth's work without a time; the first one also has its tasks at set times. */
 export function listAllOf(
   instance: string,
@@ -246,15 +318,16 @@ export function actOnTask(
 /** A task at set times, or work without one. */
 export type SwitchOf = { task: string } | { instance: string; work: string };
 
+const addressOf = (of: SwitchOf) =>
+  "task" in of
+    ? base(of.task)
+    : `${getBackendBaseURL()}/api/agent-instances/${encodeURIComponent(of.instance)}/work/${encodeURIComponent(of.work)}`;
+
 /** It says how the task is to be, so that sending it twice changes nothing more. */
 export function turnSwitch(of: SwitchOf, open: boolean, signal?: AbortSignal) {
-  const address =
-    "task" in of
-      ? base(of.task)
-      : `${getBackendBaseURL()}/api/agent-instances/${encodeURIComponent(of.instance)}/work/${encodeURIComponent(of.work)}`;
-  return write(`${address}/open-to-everyone`, "PUT", { open }, signal);
+  return write(`${addressOf(of)}/open-to-everyone`, "PUT", { open }, signal);
 }
 
-export function markOpened(task: string, key: string) {
-  return write(`${base(task)}/opened`, "POST", { key });
+export function markOpened(of: SwitchOf, key: string) {
+  return write(`${addressOf(of)}/opened`, "POST", { key });
 }

@@ -8,6 +8,7 @@ export type SettingsSectionId =
   | "skills"
   | "notification"
   | "customAgents"
+  | "who"
   | "about"
   | "people"
   | "aiModels";
@@ -22,6 +23,7 @@ const SECTION_IDS = new Set<string>([
   "skills",
   "notification",
   "customAgents",
+  "who",
   "about",
   "people",
   "aiModels",

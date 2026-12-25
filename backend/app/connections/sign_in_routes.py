@@ -8,10 +8,12 @@ from fastapi import APIRouter, HTTPException, Request, Response
 from fastapi.responses import RedirectResponse
 from fastapi.routing import APIRoute
 from pydantic import BaseModel, ConfigDict, model_validator
+from pydantic.json_schema import SkipJsonSchema
 
 from app.connections.accounts import disconnect, read_connections
 from app.connections.sign_in import callback, start
 from app.connections.store import ConnectionRefusal, unavailable
+from app.gateway import first_page
 from app.gateway.deps import get_config, get_optional_user_from_request, is_admin_user
 from app.gateway.once_open import OnceOpen
 from app.gateway.routers.product import get_product
@@ -29,7 +31,16 @@ class SignInRequest(BaseModel):
     return_to: str = "/workspace"
 
 
-class SignInWithChoice(SignInRequest):
+class SwitchingSignInRequest(SignInRequest):
+    switch_on: SkipJsonSchema[bool] = False
+
+
+def _sign_in_request() -> type[SignInRequest]:
+    """While the gate is closed the body is the released one, and refuses the wish as any unknown field."""
+    return SwitchingSignInRequest if first_page.FIRST_PAGE_READY else SignInRequest
+
+
+class SignInWithChoice(_sign_in_request()):
     """The company's account, and what everybody may do with it. Without a ``choice`` it is the ordinary request."""
 
     choice: Literal["with", "without"] | None = None
@@ -129,7 +140,7 @@ router.add_api_route("/{service_id}/sign-in", start_sign_in_with_choice, methods
 
 
 @router.post("/{service_id}/sign-in")
-async def start_sign_in(service_id: str, body: SignInRequest, request: Request, response: Response):
+async def start_sign_in(service_id: str, body: _sign_in_request(), request: Request, response: Response):
     user, administrator = await _caller(request)
     service = getattr(request.app.state, "connection_service", None)
     if service is None:
@@ -138,7 +149,9 @@ async def start_sign_in(service_id: str, body: SignInRequest, request: Request, 
     if service.reason:
         raise unavailable(service.reason)
     product = await asyncio.to_thread(lambda: get_product(get_config()).name)
-    return {"authorize_url": await start(service, service_id, scope=body.scope, user=user, administrator=administrator, return_to=body.return_to, product=product, choice=getattr(body, "choice", None))}
+    # Only the bodies that are read once their gates are open have these two.
+    extra = {"choice": getattr(body, "choice", None), "switch_on": getattr(body, "switch_on", False)}
+    return {"authorize_url": await start(service, service_id, scope=body.scope, user=user, administrator=administrator, return_to=body.return_to, product=product, **extra)}
 
 
 @router.delete("/{service_id}")

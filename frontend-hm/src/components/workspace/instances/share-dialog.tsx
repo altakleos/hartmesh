@@ -27,8 +27,10 @@ import {
 } from "@/core/agent-instances/synths";
 import { awaitAbortable } from "@/core/api/abort";
 import { useAuth } from "@/core/auth/AuthProvider";
+import { useSynthTasks } from "@/core/features/hooks";
 import { useSynthStart } from "@/core/features/synth-start";
 import { useI18n } from "@/core/i18n/hooks";
+import { taskListsTranslations } from "@/core/i18n/locales/task-lists";
 import { usePeople } from "@/core/people/hooks";
 import { useSpaceActionSignal } from "@/core/spaces/lifetime";
 import { cn } from "@/lib/utils";
@@ -73,7 +75,8 @@ export function ShareDialog({
   onCloseAutoFocus?: (event: Event) => void;
 }) {
   const { user } = useAuth();
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
+  const tasks = useSynthTasks();
   const copy = t.synths.share;
   const captureSignal = useSpaceActionSignal();
   const single = synths.length === 1 ? synths[0] : undefined;
@@ -403,10 +406,13 @@ export function ShareDialog({
                 {start
                   ? (single ? copy.peopleGetOne : copy.peopleGet)(
                       synths.some((synth) => synth.memory_enabled !== false),
+                      tasks,
                     )
-                  : single
-                    ? copy.givesOne(single.name)
-                    : copy.gives}
+                  : tasks
+                    ? taskListsTranslations(locale).sharing(single?.name)
+                    : single
+                      ? copy.givesOne(single.name)
+                      : copy.gives}
               </p>
               {remove.length > 0 && <p>{copy.removes}</p>}
               {!start &&

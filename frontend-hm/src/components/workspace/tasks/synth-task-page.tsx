@@ -22,6 +22,7 @@ import {
 import { WorkSources } from "@/components/workspace/instances/work-sources";
 import { usePersonName } from "@/components/workspace/person-name";
 import { Refusal } from "@/components/workspace/scheduled-task-refusal";
+import { useTold, type Page as Shown } from "@/core/acts/told";
 import { synthURL } from "@/core/agent-instances/addresses";
 import {
   getInstanceLifecycle,
@@ -150,13 +151,6 @@ function useActs(task: SynthTaskDetail, done: () => void) {
   const capture = useSpaceActionSignal();
   const sending = useRef(false);
   const [busy, setBusy] = useState(false);
-  const [refused, setRefused] = useState<{
-    act: TaskAct;
-    error: InstanceApiError;
-    /** How the task stood when this was first shown. */
-    stood?: string;
-  }>();
-  const [lost, setLost] = useState<{ act: TaskAct; operation: string }>();
   const stands = JSON.stringify([
     task.status,
     task.synth.status,
@@ -165,14 +159,12 @@ function useActs(task: SynthTaskDetail, done: () => void) {
     task.state,
     task.work_id,
   ]);
-  // A refusal goes with what it spoke about; the page says what is so instead.
-  if (refused && !refused.stood) setRefused({ ...refused, stood: stands });
-  else if (
-    refused &&
-    (refused.stood !== stands || !task.acts.includes(refused.act))
-  )
-    setRefused(undefined);
-  const said = refused?.error;
+  const told = useTold<
+    { act: TaskAct; error?: InstanceApiError; operation: string },
+    Shown & { acts: SynthTaskDetail["acts"] }
+  >({ of: task.id, stands, acts: task.acts }, { busy });
+  const lost = told.said && !told.said.error ? told.said : undefined;
+  const said = told.said?.error;
   useEffect(() => {
     if (!said) return;
     return () => {
@@ -185,7 +177,7 @@ function useActs(task: SynthTaskDetail, done: () => void) {
     sending.current = true;
     const signal = capture();
     setBusy(true);
-    setRefused(undefined);
+    if (said) told.tell(null);
     let failure: unknown;
     try {
       await actOnTask(task.id, job.act, job.operation, signal);
@@ -193,7 +185,6 @@ function useActs(task: SynthTaskDetail, done: () => void) {
       failure = error;
     }
     if (!signal.aborted) {
-      setLost(failure && !isRefused(failure) ? job : undefined);
       // The page says how it stands now before it says what came of the act.
       await Promise.all(
         ["synth-tasks", "scheduled-tasks", "agent-work", "attention"].map(
@@ -203,7 +194,17 @@ function useActs(task: SynthTaskDetail, done: () => void) {
     }
     sending.current = false;
     if (signal.aborted) return;
-    if (isRefused(failure)) setRefused({ act: job.act, error: failure });
+    const error = isRefused(failure) ? failure : undefined;
+    told.tell(
+      failure
+        ? {
+            of: task.id,
+            lost: !error,
+            wished: ({ acts }) => !acts.includes(job.act),
+            said: { ...job, error },
+          }
+        : null,
+    );
     setBusy(false);
     done();
   }
@@ -288,7 +289,7 @@ function Page({
   // A question waits until it is answered, not until it is seen.
   useOpened(
     mine && !time && !view && !newer && task.state !== "question"
-      ? task.id
+      ? { task: task.id }
       : undefined,
     task.key,
   );
@@ -321,7 +322,7 @@ function Page({
   const repeats = task.schedule_type !== "once";
   const goesOn = task.status === "enabled" && !task.off && !task.withdrawn;
   const next =
-    goesOn && task.synth.status === "active" && task.next_run_at
+    goesOn && !task.next_blocked && task.next_run_at
       ? page.runsAgain(when(task.next_run_at))
       : undefined;
   const { state, last } = task;
@@ -348,7 +349,8 @@ function Page({
     operatorHold && goesOn && said?.kind !== "synthPaused"
       ? ({ kind: "held" } as const)
       : // Nothing that would run next runs without the scheduler.
-        schedulerNotice && (said?.kind === "next" || said?.kind === "first")
+        schedulerNotice &&
+          ["next", "first", "holding", "notAllowed"].includes(said?.kind ?? "")
         ? null
         : said;
   const can = (act: TaskAct) => task.acts.includes(act);
@@ -549,7 +551,9 @@ function Page({
                   canRead={hasCeiling(user?.permissions, "agents:read")}
                   canWrite={hasCeiling(user?.permissions, "agents:write")}
                   canActivate={
-                    mine && hasCeiling(user?.permissions, "runs:create")
+                    // The work itself says who has it in hand.
+                    (mine || task.mine !== undefined) &&
+                    hasCeiling(user?.permissions, "runs:create")
                   }
                   canStop={hasCeiling(user?.permissions, "runs:cancel")}
                   initialWork={shown}

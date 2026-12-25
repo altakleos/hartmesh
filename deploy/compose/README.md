@@ -6101,6 +6101,23 @@ image or initial. Key listings always use provider artwork. Run `cn pack`
 to see each accepted record and its prefix count. An invalid record gets
 a diagnostic and is skipped independently.
 
+### Recipients of messages
+
+Files in `models/companies/` describe the businesses behind the models: their
+seat, their processing locations and their stance on training. For the format see
+[Where text goes](../../backend/docs/WHERE_TEXT_GOES.md). Mistakes there show up
+as gaps and don't affect the models on offer. `cn pack` lists the files with
+their mistakes; `cn models` lists the recipients per model and what is still
+undescribed.
+
+Run `cn pack --candidate` on a pack before installing it. Under `marks` you find
+the models it would disable on this installation, each with its number of recent
+users and of custom agents. All of those would fall back to the default, unless
+an administrator enables the model under AI models beforehand. Releases without the
+new AI models page print the same numbers, but keep the models on until that page
+is there. To exempt one in such a release, an administrator disables it and enables
+it again.
+
 ## Models and tools
 
 `config.yaml` in this directory is a template; the Gateway never reads it
@@ -6691,6 +6708,26 @@ the report leaves out the values written in the file, and a key it cannot
 tell from typed text is shown as `(key)`. A customer file with `format: 2`
 and no `models` is refused when the pack's list has no `models` either, or
 there is no pack list; write `models: []` for no models.
+
+Both files also accept descriptive keys. They affect the interface and never
+appear in requests:
+
+- `starts_off: true` (row) lists a model without offering it. Administrators
+  enable it with its switch, as the default, or for a company key. Existing
+  installations are affected as well, except for models already enabled in one
+  of these ways. The default is exempt, and combining both on one row of a file
+  is an error. In releases without the new AI models page the flag has no effect;
+  `cn models` says so.
+- `good_for` (row, or model in a provider description, where the row has
+  precedence) assigns a group, `most_work` or `harder_work`. The groups are shown
+  in this sequence, followed by ungrouped models, and fallbacks are chosen
+  accordingly. Lists without groups keep their sequence.
+- `listed` (inside `pricing`) dates the price, as `YYYY-MM-DD`.
+- `included` (top level) is a line about the included usage, with `en` and `zh`,
+  200 characters each.
+
+Install this release before using them. Older ones refuse to start with such a
+list and skip such a provider description.
 
 In the customer file, repeat a name to replace its entire row in place.
 Additional names follow the shared rows. Only this file can set

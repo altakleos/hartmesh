@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from "@rstest/core";
 import { act, cleanup, renderHook } from "@testing-library/react";
 
-import { useIsMobile } from "@/hooks/use-mobile";
+import { useIsMobile, useOneColumn } from "@/hooks/use-mobile";
 
 type HappyDOMWindow = typeof window & {
   happyDOM: { setViewport: (viewport: { width?: number }) => void };
@@ -78,5 +78,40 @@ describe("useIsMobile", () => {
     } finally {
       window.matchMedia = nativeMatchMedia;
     }
+  });
+});
+
+describe("useOneColumn", () => {
+  const sized = (text: string, width: number) => {
+    document.documentElement.style.fontSize = text;
+    setViewportWidth(width);
+    return renderHook(() => useOneColumn()).result.current;
+  };
+  afterEach(() => {
+    document.documentElement.style.fontSize = "";
+  });
+
+  it.each([
+    ["16px", 1023, true],
+    ["16px", 1024, false],
+    ["20px", 1024, false],
+    ["32px", 1120, true],
+    ["32px", 1535, true],
+    ["32px", 1536, false],
+  ])("with text of %s in %i px is %s", (text, width, one) => {
+    expect(sized(text, width)).toBe(one);
+  });
+
+  it("follows the window and leaves nothing behind", () => {
+    document.documentElement.style.fontSize = "32px";
+    setViewportWidth(1600);
+    const { result, unmount } = renderHook(() => useOneColumn());
+    expect(result.current).toBe(false);
+    act(() => setViewportWidth(1200));
+    expect(result.current).toBe(true);
+    const probe = () => document.querySelector('[style*="1rem"]');
+    expect(probe()).toBeTruthy();
+    unmount();
+    expect(probe()).toBeNull();
   });
 });

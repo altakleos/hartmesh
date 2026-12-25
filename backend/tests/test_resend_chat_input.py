@@ -237,3 +237,8 @@ def test_clients_keep_both_inputs_without_an_intervening_answer(client, loopback
         inputs = body["contents" if client == "google" else "messages"]
         assert all(item["role"] == "user" for item in inputs)
         assert str(inputs).index("morning") < str(inputs).index("evening")
+
+
+@pytest.mark.parametrize(("sent", "kept"), [("garden", "garden"), (["garden"], None), ("", None)])
+def test_the_row_the_message_answered_goes_with_it(monkeypatch, sent, kept):
+    assert prepare(monkeypatch, [human(starter=sent), failure()]).starter == kept

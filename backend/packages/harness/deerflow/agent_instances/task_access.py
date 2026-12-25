@@ -76,8 +76,30 @@ def _left(person):
 def reads(user_id):
     """Who reads an assignment and everything of it, for a query on ``AgentWorkRow`` and ``AgentInstanceRow``."""
     opened = or_(AgentWorkRow.open_to_everyone.is_(True), _of_task("open_to_everyone").scalar_subquery().is_(True))
+    return and_(agent_access.has_access(user_id), or_(opened, _in_hand(user_id)))
+
+
+def _in_hand(user_id):
+    """``Standing.holder_id`` of one who has access to the synth, in SQL."""
     owner = AgentInstanceRow.owner_id == user_id
-    return and_(agent_access.has_access(user_id), or_(opened, and_(~_the_owners(), _given_by == user_id), and_(owner, or_(_the_owners(), _left(_given_by)))))
+    return or_(and_(~_the_owners(), _given_by == user_id), and_(owner, or_(_the_owners(), _left(_given_by))))
+
+
+def who_else(user_id, column=UserRow.id):
+    """The id, or something else the account has, of whoever has an assignment in hand instead of this person; empty if they cannot use the synth now.
+
+    None for one this person has in hand. For a query on ``AgentWorkRow`` and ``AgentInstanceRow``.
+    """
+    account = aliased(UserRow)
+    holder = case((or_(_the_owners(), _left(_given_by)), AgentInstanceRow.owner_id), else_=_given_by)
+    found = select(getattr(account, column.key)).where(account.id == holder, agent_access.has_access(account.id)).correlate_except(account)
+    return case((_in_hand(user_id), None), else_=func.coalesce(found.scalar_subquery(), ""))
+
+
+async def held_by(session, work_ids, user_id) -> set[str]:
+    """Those of these assignments that this person has in hand, in one query for all."""
+    query = select(AgentWorkRow.id).join(AgentInstanceRow, AgentInstanceRow.id == AgentWorkRow.instance_id)
+    return set(await session.scalars(query.where(AgentWorkRow.id.in_(work_ids), agent_access.has_access(user_id), _in_hand(user_id))))
 
 
 def reads_task(user_id):
@@ -131,8 +153,8 @@ class Standing:
     task_id: str | None = None
 
     def seen_by(self, user_id) -> dict:
-        """What an answer says of it to somebody who reads it."""
-        return {"open_to_everyone": self.open, "giver_id": self.giver_id, "mine": self.why if self.holder_id == user_id else None}
+        """What an answer says of it to somebody who reads it. Without a holder it waits for nobody."""
+        return {"open_to_everyone": self.open, "giver_id": self.giver_id, "holder_id": self.holder_id, "mine": self.why if self.holder_id == user_id else None}
 
 
 async def standing(session, work_id) -> Standing | None:
@@ -166,6 +188,16 @@ async def standing(session, work_id) -> Standing | None:
         return Standing(opened, giver_id, owner_id, left if owner_id else None)
     here = await agent_access.access(session, instance_id, giver_id) is not None
     return Standing(opened, giver_id, giver_id if here else None, GIVER if here else None)
+
+
+async def whose(session, work_ids, user_id) -> dict[str, dict]:
+    """Who gave each of these assignments and why this person has it in hand, as ``Standing.seen_by`` has them, in one query for all."""
+    nobody = _given_by.startswith("agent:")
+    giver = case((_the_owners(), AgentInstanceRow.owner_id), (nobody, None), else_=_given_by)
+    held = and_(agent_access.has_access(user_id), _in_hand(user_id))
+    why = case((~held, None), (or_(_the_owners(), nobody), GIVER), (_deleted(_given_by), ACCOUNT_DELETED), (_left(_given_by), ACCOUNT_OFF), else_=GIVER)
+    query = select(AgentWorkRow.id, giver, why).join(AgentInstanceRow, AgentInstanceRow.id == AgentWorkRow.instance_id).where(AgentWorkRow.id.in_(work_ids))
+    return {work_id: {"giver_id": giver_id, "mine": mine} for work_id, giver_id, mine in await session.execute(query)}
 
 
 def standing_of_task(details, synth) -> Standing:

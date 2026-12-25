@@ -34,7 +34,7 @@ import { useSynthTasks } from "@/core/features/hooks";
 import { useI18n } from "@/core/i18n/hooks";
 import { assignmentPagesTranslations } from "@/core/i18n/locales/assignment-pages";
 import { getTime } from "@/core/synth-tasks/api";
-import { useIsMobile } from "@/hooks/use-mobile";
+import { useOneColumn } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
 
 const home = "/workspace/attention";
@@ -157,7 +157,7 @@ export default function AttentionPage() {
   const agents = useAgentInstances();
   const canRead = !!user && hasCeiling(user.permissions, "agents:read");
   const enabled = canRead && agents.known && agents.enabled;
-  const narrow = useIsMobile(1024);
+  const narrow = useOneColumn();
   const search = useSearchParams();
   const tasks = useSynthTasks();
   const selected = readSelected(search, tasks);
@@ -280,7 +280,7 @@ export default function AttentionPage() {
           <div
             className={cn(
               "grid h-full min-h-0 w-full grid-cols-1",
-              !missing && "lg:grid-cols-[380px_minmax(0,1fr)]",
+              !missing && !narrow && "lg:grid-cols-[380px_minmax(0,1fr)]",
             )}
           >
             <div
@@ -288,7 +288,7 @@ export default function AttentionPage() {
               className={cn(
                 "min-h-0 overflow-y-auto lg:pl-2",
                 href && "max-lg:hidden",
-                missing && "hidden",
+                (missing || (href && narrow)) && "hidden",
               )}
             >
               {agents.isLoading ? (
@@ -326,6 +326,7 @@ export default function AttentionPage() {
               className={cn(
                 "min-h-0 min-w-0 overflow-y-auto px-4 py-5 lg:py-7 lg:pr-6 lg:pl-2",
                 !href && "max-lg:hidden",
+                !href && narrow && "hidden",
                 !missing && "lg:bg-background",
               )}
             >

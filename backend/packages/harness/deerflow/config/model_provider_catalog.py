@@ -14,7 +14,9 @@ from urllib.parse import urlsplit
 import regex
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError, field_validator, model_validator
 
+from deerflow.config.model_choices import Heading
 from deerflow.config.model_config import ReasoningCapabilities, invalid_request_option
+from deerflow.config.recipient_catalog import Recipient, load_recipients
 from deerflow.mcp.service_catalog import Identifier, ServicePicture
 from deerflow.mcp.service_pack import _PackReader, _picture_dimensions, _Problem
 
@@ -159,6 +161,8 @@ class _Options(_Record):
 class _Model(_Options):
     id: _Text
     name: _Text
+    # The heading people find it under where no list says one.
+    good_for: Heading | None = None
 
 
 class Provider(_Options):
@@ -267,6 +271,8 @@ class ProviderCatalog:
     notes: list[str] = field(default_factory=list)
     makers: dict[str, Maker] = field(default_factory=dict)
     maker_pictures: dict[str, ServicePicture] = field(default_factory=dict)
+    # From ``models/companies/``, by id.
+    recipients: dict[str, Recipient] = field(default_factory=dict)
     verification: bool = False
 
     @staticmethod
@@ -295,6 +301,10 @@ class ProviderCatalog:
             count = len(maker.models)
             artwork = "picture" if name in self.maker_pictures else "no picture"
             yield f"Maker {maker.name}: {count} {'prefix' if count == 1 else 'prefixes'}, {artwork}"
+        for _, recipient in sorted(self.recipients.items()):
+            count = len(recipient.runs)
+            read = f"facts read {recipient.read}" if recipient.read else "no day the facts were read"
+            yield f"Company {recipient.name}: {count} {'model' if count == 1 else 'models'} it runs, {read}"
         yield from self.notes
         yield from self.problems
 
@@ -454,6 +464,7 @@ def load_providers(root, verification=False):
 
     _resolve_aliases(result, defaults)
     _load_makers(result, reader)
+    result.recipients = load_recipients(reader, result.providers, result.makers, result.problems, result.notes)
     return result
 
 
