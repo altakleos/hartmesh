@@ -489,6 +489,7 @@ function InstanceContent({
               canStop={hasCeiling(user?.permissions, "runs:cancel")}
               initialWork={work}
               view={assignmentView}
+              newRepeats={search.get("when") === "repeats"}
               lifecyclePending={changing}
               lifecycleOperations={operations}
             />

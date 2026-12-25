@@ -105,6 +105,12 @@ export const synthStartEn = {
     /** Until a synth can be given a task at set times. */
     notByItself: (words: string) =>
       `You said "${words}". It can't start by itself yet: write to it when you want the work done.`,
+    untilTask: (words: string) =>
+      `You said "${words}". Until you give it a task that repeats, it works only when you write to it.`,
+    setTime: "Set a time",
+    repeats: "It has a task that repeats.",
+    notYourOwn: (service: string) =>
+      `Such a task doesn't use your own ${service}.`,
     add: "Add a file",
     remove: "Remove",
     hide: "Hide this",

@@ -113,6 +113,8 @@ interface Props {
   canStop?: boolean;
   initialWork?: string | null;
   view?: AssignmentView | null;
+  /** A new task is to come again. */
+  newRepeats?: boolean;
   lifecycleOperations?: api.LifecycleOperation[];
 }
 type Pending =
@@ -160,6 +162,7 @@ function WorkControls({
   canStop = false,
   initialWork,
   view,
+  newRepeats = false,
   lifecycleOperations = [],
   unavailable,
 }: Props) {
@@ -746,7 +749,7 @@ function WorkControls({
                       ? copyOf({ kind: "work", record: suggested.copy })
                       : {
                           who: instance.id,
-                          when: "now",
+                          when: newRepeats ? "repeats" : "now",
                           words: suggested?.statement ?? "",
                         },
                   })}

@@ -97,6 +97,11 @@ export const synthStartZh: SynthStartCopy = {
     time: "自动开始的时间",
     notByItself: (words: string) =>
       `你提到了“${words}”。它目前还不能自动开始：需要它工作时，请给它发消息。`,
+    untilTask: (words: string) =>
+      `你提到了“${words}”。在你给它安排重复任务之前，它只在你给它发消息时工作。`,
+    setTime: "设置时间",
+    repeats: "它已有重复任务。",
+    notYourOwn: (service: string) => `这类任务不会使用你自己的 ${service}。`,
     add: "添加文件",
     remove: "移除",
     hide: "隐藏",

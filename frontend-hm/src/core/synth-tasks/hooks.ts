@@ -74,3 +74,24 @@ export function useTaskOf(
       !task.withdrawn,
   );
 }
+
+/**
+ * Whether a synth has a task that repeats. Undefined until that is known, and
+ * null as long as no synth can be given one here.
+ */
+export function useHasRepeating(synth: string, asked: boolean) {
+  const { user } = useAuth();
+  const open = useSynthTasks();
+  const tasks = useQuery({
+    queryKey: ["synth-tasks", user?.id, synth, "repeating"],
+    queryFn: ({ signal }) => listTasksOf(synth, signal),
+    enabled: open && asked && !!user,
+    retry: false,
+    staleTime: 0,
+  });
+  if (!open) return null;
+  if (tasks.isError) return false;
+  return tasks.data?.some(
+    (task) => task.schedule_type !== "once" && !task.withdrawn,
+  );
+}

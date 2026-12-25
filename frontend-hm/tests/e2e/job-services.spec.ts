@@ -95,6 +95,8 @@ async function arrange(
     returned = null as object | null,
     needs = undefined as SynthNeed[] | undefined,
     given = {} as Record<string, string>,
+    /** The synth's tasks, where one can be given a time. */
+    tasks = undefined as object[] | undefined,
   } = {},
 ) {
   await page
@@ -113,7 +115,11 @@ async function arrange(
       },
     }),
   });
-  state.feature.synth_start = true;
+  Object.assign(state.feature, { synth_start: true, synth_tasks: !!tasks });
+  if (tasks)
+    await page.route("**/api/agent-instances/*/tasks?limit=1", (route) =>
+      route.fulfill({ json: { tasks, work: [], next_cursor: null } }),
+    );
   const now = { row: first, refuse: false };
   const writes: string[] = [];
   await page.route("**/api/agent-instances/*/needed-services?**", (route) =>
@@ -576,6 +582,11 @@ for (const [language, copy] of Object.entries(words) as ["en" | "zh", Copy][]) {
     en: {
       title: "A time to start by itself",
       text: `You said "every evening". It can't start by itself yet: write to it when you want the work done.`,
+      until: `You said "every evening". Until you give it a task that repeats, it works only when you write to it.`,
+      notYourOwn: "Such a task doesn't use your own Sample Shop.",
+      set: "Set a time: every evening",
+      repeats: "Repeats",
+      done: "It has a task that repeats.",
       hide: "Hide this",
       has: "It has what this job needs",
       needs: "Give it what this job needs",
@@ -583,6 +594,12 @@ for (const [language, copy] of Object.entries(words) as ["en" | "zh", Copy][]) {
     zh: {
       title: "自动开始的时间",
       text: "你提到了“every evening”。它目前还不能自动开始：需要它工作时，请给它发消息。",
+      until:
+        "你提到了“every evening”。在你给它安排重复任务之前，它只在你给它发消息时工作。",
+      notYourOwn: "这类任务不会使用你自己的 Sample Shop。",
+      set: "设置时间: every evening",
+      repeats: "重复",
+      done: "它已有重复任务。",
       hide: "隐藏",
       has: "这项工作需要的内容已齐全",
       needs: "提供这项工作需要的内容",
@@ -609,6 +626,47 @@ for (const [language, copy] of Object.entries(words) as ["en" | "zh", Copy][]) {
       expect(await cutOff(card(page))).toEqual([]);
     });
     await picture(page, `time-${language}`);
+  });
+
+  test(`a time that was named leads to a task that repeats, ${language} @phone`, async ({
+    page,
+    baseURL,
+  }) => {
+    test.setTimeout(60_000);
+    const tasks: object[] = [];
+    const { open } = await arrange(
+      page,
+      baseURL!,
+      shop({ state: "in-use", choice: "without", ...connected }),
+      { copy, needs: [LIST, NEED, { time: "every evening" }], tasks },
+    );
+    await open();
+    const row = card(page).getByRole("listitem").filter({
+      hasText: said.title,
+    });
+    await expect(row).toContainText(said.until);
+    await expect(row).toContainText(said.notYourOwn);
+    const set = row.getByRole("link", { name: said.set });
+    await atEverySize(page, async (small) => {
+      expect(await wide(page)).toBeLessThanOrEqual(0);
+      expect(await cutOff(card(page))).toEqual([]);
+      await set.evaluate((link) => link.scrollIntoView({ block: "center" }));
+      await expectPressableTarget(set, small ? 36 : 24);
+    });
+    await picture(page, `time-set-${language}`);
+    await set.click();
+    await expect(page).toHaveURL(/assignment=new&when=repeats/);
+    await expect(
+      page.getByRole("radio", { name: said.repeats, exact: true }),
+    ).toBeChecked();
+    await expect(page.getByText("Gardener").first()).toBeVisible();
+    await picture(page, `time-form-${language}`);
+    // Its task is there, and the person comes back.
+    tasks.push({ id: "t1", schedule_type: "cron", withdrawn: null });
+    await page.goBack();
+    await expect(row).toContainText(said.done);
+    await expect(set).toHaveCount(0);
+    await picture(page, `time-done-${language}`);
   });
 
   test(`the settings begin with the card, which stays, ${language} @phone @workspace-smoke`, async ({

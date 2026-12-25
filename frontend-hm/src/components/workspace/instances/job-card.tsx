@@ -12,6 +12,7 @@ import {
 import type { RefusalReader } from "@/core/agent-instances/refusals";
 import { isOwner, type SynthDetail } from "@/core/agent-instances/synths";
 import { useI18n } from "@/core/i18n/hooks";
+import { useHasRepeating } from "@/core/synth-tasks/hooks";
 
 import {
   CardFrame,
@@ -204,16 +205,19 @@ function Card({
     [personAttached, synth.id, threadId, job.conversation],
   );
 
-  // A time can't be given yet, so it stays missing until the card is put away.
+  // As long as no synth can be given a time, it stays missing until the card is
+  // put away.
   const times = job.needs.flatMap((need) => ("time" in need ? [need] : []));
+  const repeating = useHasRepeating(synth.id, times.length > 0);
   // Until a noted file or a service was looked for, nothing is concluded from it.
   const looking =
     services.state === "looking" ||
+    (times.length > 0 && repeating === undefined) ||
     states.some((state) => state.at === "kept" && !state.known);
   const done =
     !looking &&
     services.state !== "missing" &&
-    !times.length &&
+    (!times.length || !!repeating) &&
     states.every((state) => state.at !== "missing");
   if (looking && missingIn.current !== threadId) return null;
   // Somebody back from a sign-in finds the card, also when nothing is missing now.
@@ -280,7 +284,13 @@ function Card({
         })}
         <ServiceRows services={services} />
         {times.map((need) => (
-          <TimeRow key={need.time} words={need.time} />
+          <TimeRow
+            key={need.time}
+            words={need.time}
+            synth={synth.id}
+            repeating={repeating}
+            services={services.rows.map(({ row }) => row.name)}
+          />
         ))}
       </ul>
       <ServiceReturn services={services} />
