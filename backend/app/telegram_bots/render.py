@@ -85,9 +85,6 @@ def _render(
         template = variants["no_time"]
     if key in {"refused.files_full", "file.files_full"} and values.get("reader_is_manager") is not True:
         template, variants = texts[key + "_ask"], forms(locale)[key + "_ask"]
-    if timed_tasks.SYNTH_TASKS_READY:
-        # A task then belongs to whoever gave it, not to the synth's owner.
-        template = variants.get("tasks", template)
     vocabulary = words(locale)
     if reader_is_administrator:
         template = variants.get("administrator", template)

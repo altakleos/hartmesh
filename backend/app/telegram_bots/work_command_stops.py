@@ -12,11 +12,12 @@ from app.telegram_bots.producer import ProductSourceRetired, _item, keyboard_cle
 from app.telegram_bots.work_actions import same_body
 from app.telegram_bots.work_command_stop_choices import CommandStopChoicePlans, CommandStopChoiceReader, choice_intent
 from app.telegram_bots.work_command_stop_origins import CommandStopProof, command_basis, operation_id, selected_targets
-from app.telegram_bots.work_command_stop_others import capture_others, run_others, selected_others
+from app.telegram_bots.work_command_stop_others import capture_others, capture_pressed, ends_as_owner, run_others
 from app.telegram_bots.work_news_delivery import WorkNewsSources
 from app.telegram_bots.work_result_identity import digest
 from app.telegram_bots.work_view_origins import anchor_signature
 from app.telegram_bots.work_views import work_buttons
+from deerflow.agent_instances import timed_tasks
 from deerflow.agent_instances.contract import AgentDenied
 from deerflow.persistence.telegram_bots.model import TelegramActRow, TelegramCallbackRow, TelegramInboundMarkRow, TelegramOutboxRow
 from deerflow.utils.file_io import await_drained
@@ -77,10 +78,13 @@ class WorkCommandStops:
                     for line in buttons:
                         targets.extend({"work_id": detail.record["id"], "attempt_id": button["target_id"]} for button in line if button.get("kind") == "stop_attempt")
                 others = await capture_others(self.chat.views.reader.work, link)
-                if not targets and not others:
+                unread = others is not None and others["unread"]
+                if not targets and not unread:
                     return False
-                selection = {"kind": "command", "choice": "attempt:" + targets[0]["attempt_id"]} if len(targets) == 1 and answer is None and not others else None
-                basis = {"version": 1, "input": origin_facts(origin), "owner_user_id": link.owner_user_id, "instance_id": link.agent_ref, "answer": answer, "targets": targets, "selection": selection, **others}
+                selection = {"kind": "command", "choice": "attempt:" + targets[0]["attempt_id"]} if len(targets) == 1 and answer is None and not unread else None
+                basis = {"version": 1, "input": origin_facts(origin), "owner_user_id": link.owner_user_id, "instance_id": link.agent_ref, "answer": answer, "targets": targets, "selection": selection}
+                if others is not None and selection is None:
+                    basis["others"] = others
                 async with self.callbacks.writer(link, guard) as writer:
                     mark = (await self.outbox.inbox._rows(writer, [origin]))[0]
                     self.outbox.inbox._current(link, mark)
@@ -158,7 +162,7 @@ class WorkCommandStops:
                 # read or observation cannot prevent another target settling.
                 guard.current()
                 failure = failure or exc
-        if selected_others(basis):
+        if ends_as_owner(basis):
             try:
                 await run_others(self, link, origin, basis, guard=guard)
             except Exception as exc:
@@ -167,12 +171,30 @@ class WorkCommandStops:
         if failure is not None:
             raise failure
 
+    async def _pressed(self, link, control):
+        """What this button ends by the right of the synth's owner, as it stands at this moment; it is kept with the choice."""
+        if not timed_tasks.SYNTH_TASKS_READY:
+            return None
+        async with self.outbox.sessions() as reader:
+            row = await reader.get(TelegramCallbackRow, control.id)
+            parent = await reader.get(TelegramOutboxRow, row.payload.get("anchor_outbox_id")) if row is not None else None
+            if parent is None:
+                raise CallbackRefused()
+            mark = await reader.get(TelegramInboundMarkRow, (link.id, choice_intent(_item(parent))["message_id"], link.chat_id))
+            if mark is None:
+                raise CallbackRefused()
+            basis = command_basis(mark)
+        if "others" not in basis or basis["selection"] is not None:
+            return None
+        return await capture_pressed(self.chat.views.reader.work, link, basis, row.payload.get("choice"))
+
     async def select(self, channel, control, *, link, guard):
         from types import SimpleNamespace
 
         from app.telegram_bots.work_news_delivery import frozen_news
 
         await guard.prepare()
+        pressed = await self._pressed(link, control)
         async with self.callbacks.writer(link, guard) as writer:
             row = await writer.get(TelegramCallbackRow, control.id, populate_existing=True)
             parent = await writer.get(TelegramOutboxRow, row.payload.get("anchor_outbox_id"), populate_existing=True) if row is not None else None
@@ -200,6 +222,8 @@ class WorkCommandStops:
                     "choice": row.payload["choice"],
                     "origin": {"callback_id": row.id, "anchor_outbox_id": parent.id, "presentation_version": parent.payload["presentation_version"], "signature": anchor_signature(item)},
                 }
+                if "others" in basis and selection["choice"] != "answer":
+                    selection["work"] = pressed
                 basis = {**basis, "selection": selection}
                 mark.route_basis = {**mark.route_basis, "stop_command": basis}
                 mark.operation_ids = [operation_id(basis["input"], target) for target in selected_targets(basis)]

@@ -17,6 +17,7 @@ from test_telegram_work_preview_recovery import dispatch
 from test_telegram_work_source_delivery import work_delivery as work_delivery
 from test_work_attention_pages import work_pages as work_pages
 
+from app.telegram_bots.producer import DeliveryClaimRetired
 from app.telegram_bots.turns import ChatTurns
 from deerflow.agent_instances import timed_tasks
 from deerflow.agent_instances.work_contract import DelegateWork
@@ -70,11 +71,17 @@ class Chat:
             card = await session.scalar(select(TelegramOutboxRow).where(TelegramOutboxRow.payload["command_stop_intent"]["message_id"].as_integer() == message_id))
         assert card is not None and card.parts
         self.e.identity = card.id
-        await dispatch(self.e, message_id + 1)
-        assert not self.e.dispatch_errors, self.e.dispatch_errors
+        for _again in range(2):
+            await dispatch(self.e, message_id + 1)
+            # Prepared again with what may be named now, it goes out with the next turn.
+            assert all(isinstance(error, DeliveryClaimRetired) for error in self.e.dispatch_errors), self.e.dispatch_errors
+            async with self.e.db.sessions() as session:
+                card = await session.get(TelegramOutboxRow, card.id)
+            if card.state == "sent":
+                break
         async with self.e.db.sessions() as session:
             rows = list(await session.scalars(select(TelegramCallbackRow).where(TelegramCallbackRow.payload["anchor_outbox_id"].as_string() == card.id)))
-        return card.parts[0]["visible_text"], {row.payload["choice"]: row for row in rows}
+        return card.parts[-1]["visible_text"], {row.payload["choice"]: row for row in rows if row.consumed_at is None}
 
     async def presses(self, update_id, button):
         self.e.channel.bot.request.enqueue("answerCallbackQuery", result=True)
@@ -146,8 +153,39 @@ async def test_everything_is_the_owners_own_work_and_the_others(chat):
     await chat.presses(7013, buttons["all"])
     assert set(chat.stopped) == {own_run, run_id}
     assert {await chat.stands(own_attempt), await chat.stands(attempt_id)} == {"stopping"}
-    assert await chat.replies() == ["stop.others"] and [act.work_id for act in await chat.acts()] == [chat.e.work["id"]]
+    assert await chat.replies() == ["stop.others"] and await chat.acts() == []
     assert (await chat.mark(7011)).route_complete
+
+
+@pytest.mark.parametrize("turned,moment,pressed", [("closed", "before", "all"), ("opened", "before", "all"), ("closed", "after", "all"), ("opened", "after", "all"), ("closed", "after", "its own")])
+async def test_a_task_that_closes_or_opens_around_the_question_ends_all_the_same(chat, turned, moment, pressed):
+    opened = turned == "opened"
+    own_attempt, own_run = await chat.begins(chat.e.work)
+    work, attempt_id, run_id = await chat.colleague_gives(opened=not opened)
+    named = "attempt:" + attempt_id
+
+    async def turns():
+        async with chat.e.db.sessions.begin() as session:
+            (await session.get(AgentWorkRow, work["id"])).open_to_everyone = opened
+
+    chat.e.clock.advance(60)  # The lists end at this clock's moment.
+    await chat.says(7081, "/stop")
+    if moment == "before":
+        await turns()
+    text, buttons = await chat.shown(7081)
+    if (turned, moment) == ("closed", "before"):
+        assert text == f"{chat.e.instance.name} is working on something else.\n\nWhat should stop?" and named not in buttons
+    else:
+        assert (named in buttons) == (not opened)
+    if moment == "after":
+        await turns()
+    await chat.presses(7087, buttons["all" if pressed == "all" else named])
+    assert set(chat.stopped) == ({own_run, run_id} if pressed == "all" else {run_id})
+    assert await chat.stands(attempt_id) == "stopping" and await chat.stands(own_attempt) == ("stopping" if pressed == "all" else "running")
+    assert (await chat.mark(7081)).route_complete
+    async with chat.e.db.sessions() as session:
+        replies = [part["source_ref"]["key"] for row in await session.scalars(select(TelegramOutboxRow)) for part in row.parts if row.dedupe_key.startswith("notice:command-stop-others:")]
+    assert replies == ["stop.others"]
 
 
 async def test_one_of_the_owners_own_leaves_the_others_alone(chat):
@@ -157,11 +195,11 @@ async def test_one_of_the_owners_own_leaves_the_others_alone(chat):
     _text, buttons = await chat.shown(7021)
     await chat.presses(7023, buttons["attempt:" + own_attempt])
     assert chat.stopped == [own_run] and await chat.stands(attempt_id) == "running"
-    assert await chat.replies() == [] and (await chat.mark(7021)).route_complete
+    assert await chat.replies() == ["stop.others"] and (await chat.mark(7021)).route_complete
 
 
 @pytest.mark.parametrize("change", ["ended", "newer", "handed-over", "late"])
-async def test_only_the_work_of_then_ends_and_only_by_its_owner(chat, change):
+async def test_everything_is_what_the_synth_does_when_it_is_pressed_and_only_for_its_owner(chat, change):
     work, attempt_id, _run_id = await chat.colleague_gives()
     await chat.says(7031, "/stop")
     _text, buttons = await chat.shown(7031)
@@ -192,10 +230,10 @@ async def test_only_the_work_of_then_ends_and_only_by_its_owner(chat, change):
         chat.e.clock.advance(3601)
         await chat.owner.recover_inputs(lambda: True, link_id=chat.e.link.id)
         assert await chat.replies() == ["stop.failed"]
-    assert chat.stopped == []
-    assert await chat.stands(newer or attempt_id) == ("cancelled" if change == "ended" else "running")
+    assert len(chat.stopped) == (change == "newer")
+    assert await chat.stands(newer or attempt_id) == {"ended": "cancelled", "newer": "stopping"}.get(change, "running")
     if change != "handed-over":
-        assert await chat.replies() == ["stop.failed" if change == "late" else "stop.nothing"]
+        assert await chat.replies() == [{"ended": "stop.nothing", "newer": "stop.others"}.get(change, "stop.failed")]
         assert (await chat.mark(7031)).route_complete
 
 

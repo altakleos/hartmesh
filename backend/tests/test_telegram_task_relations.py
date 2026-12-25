@@ -138,15 +138,14 @@ async def test_a_question_waits_for_everyone_who_reads_the_task(actions, monkeyp
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("purpose,key", [("information", "ask.info"), ("review", "review.ready")])
-async def test_everything_of_a_private_synth_reaches_its_owner_whoever_gave_it(actions, monkeypatch, purpose, key):
+async def test_a_question_of_a_private_synth_reaches_its_owner_whoever_gave_it(actions, monkeypatch):
     e = actions
     peer, worker = await setup(e)
-    await request(e, peer, purpose)
+    await request(e, peer, "information")
     monkeypatch.setattr(timed_tasks, "SYNTH_TASKS_READY", True)
     await given(e, peer, opened=None, sharing="private")
     await worker.tick()
-    assert told(await intents(e)) == {key}
+    assert told(await intents(e)) == {"ask.info"}
 
 
 @pytest.mark.asyncio

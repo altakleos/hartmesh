@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass
 
-from sqlalchemy import and_, false, null
+from sqlalchemy import and_, false
 from sqlalchemy.orm import aliased
 
 from app.telegram_bots.attention import AttentionReader
@@ -12,7 +12,7 @@ from app.telegram_bots.gateway_client import ChannelExecutionProtocolError
 from app.telegram_bots.task_relations import BESIDE
 from app.telegram_bots.work_capacity_text import Capacity
 from app.telegram_bots.work_result_identity import digest
-from deerflow.agent_instances import agent_access, task_access
+from deerflow.agent_instances import agent_access, task_access, timed_tasks
 from deerflow.persistence.agent_instances.model import AgentInstanceRow
 from deerflow.persistence.agent_instances.work import AgentWorkRow
 from deerflow.persistence.user.model import UserRow
@@ -80,8 +80,10 @@ class CapacityProjection:
         work, instance, grant, person = aliased(AgentWorkRow, name=BESIDE), aliased(AgentInstanceRow), agent_access.people(), aliased(UserRow)
         shown = self.occupant
         unread = shown is not None and shown.work_id is None
+        self.reads = timed_tasks.SYNTH_TASKS_READY and shown is not None and not unread
+        readable = (task_access.may_read_now(shown.work_id, self.link.owner_user_id),) if self.reads else ()
         return (
-            query.add_columns(work, instance, grant.c.access, person.email, task_access.may_read_now(shown.work_id, self.link.owner_user_id) if shown and not unread else null())
+            query.add_columns(work, instance, grant.c.access, person.email, *readable)
             .outerjoin(work, work.id == shown.work_id if shown and not unread else false())
             .outerjoin(instance, instance.id == (shown.instance_id if unread else work.instance_id))
             .outerjoin(grant, and_(grant.c.instance_id == instance.id, grant.c.user_id == self.link.owner_user_id, instance.status != "deleted"))
@@ -91,12 +93,12 @@ class CapacityProjection:
     def check(self, rows):
         if capacity_scope(rows[0][0]) != capacity_scope(self.link):
             raise AuthorityUnavailable()
-        work, instance, permissions, person, readable = rows[0][self.column : self.column + 5]
+        work, instance, permissions, person = rows[0][self.column : self.column + 4]
         shown = self.occupant
         if shown is not None:
             if instance is None or (instance.id, instance.name) != (shown.instance_id, shown.instance_name) or not agent_access.meets(permissions):
                 raise AuthorityUnavailable()
-            if shown.work_id is not None and (work is None or not readable or (work.id, work.instance_id, work.objective) != (shown.work_id, shown.instance_id, shown.objective)):
+            if shown.work_id is not None and (work is None or self.reads and not rows[0][self.column + 4] or (work.id, work.instance_id, work.objective) != (shown.work_id, shown.instance_id, shown.objective)):
                 raise AuthorityUnavailable()
         scope = capacity_scope(self.link)
         source = CapacityRead(self.capacity, person, digest([scope, self.capacity.signature, person]), scope)

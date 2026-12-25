@@ -129,8 +129,9 @@ async def test_closed_meanwhile_it_is_not_named_and_only_the_synth_is_afterwards
     prepared = await reader.prepare(e.link, await reader.read(e.link))
     async with e.db.sessions.begin() as writer:
         await prepared(session=writer)
-        await e.db.hold(writer, instance_id, e.link.owner_user_id, None)
         (await writer.get(AgentInstanceRow, instance_id)).owner_id = "somebody"
+        await writer.flush()
+        await e.db.hold(writer, instance_id, e.link.owner_user_id, None)
         await writer.flush()
         with pytest.raises(AuthorityUnavailable):
             await prepared(session=writer)

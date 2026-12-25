@@ -30,11 +30,11 @@ def selected_targets(basis):
     if choice == "answer" and basis["answer"] is not None:
         return []
     if choice == "all":
-        return basis["targets"]
+        return basis["targets"] if "work" not in selection else []
     targets = [target for target in basis["targets"] if choice == "attempt:" + target["attempt_id"]]
     if not targets:
         raise ProductSourceRetired()
-    return targets
+    return targets if "work" not in selection else []
 
 
 def command_basis(mark):
@@ -74,7 +74,7 @@ def command_basis(mark):
         if mark.operation_ids:
             raise ProductSourceRetired()
         return basis
-    if type(selection) is not dict or selection.get("kind") not in {"command", "callback"} or set(selection) != {"kind", "choice"} | ({"origin"} if selection["kind"] == "callback" else set()):
+    if type(selection) is not dict or selection.get("kind") not in {"command", "callback"} or set(selection) - {"work"} != {"kind", "choice"} | ({"origin"} if selection["kind"] == "callback" else set()):
         raise ProductSourceRetired()
     if selection["kind"] == "command" and (basis["answer"] is not None or "others" in basis or len(targets) != 1 or selection["choice"] != "attempt:" + targets[0]["attempt_id"]):
         raise ProductSourceRetired()

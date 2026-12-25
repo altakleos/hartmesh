@@ -5,7 +5,7 @@ from app.channels.model_sentences import SENTENCES
 TEXTS: dict[str, str] = {
     "label.make_assignment": "Make this an assignment",
     "stop.which": "What should stop?",
-    "stop.others": "{name} is stopping the other work. Whoever gave it can resume it later.",
+    "stop.others": "{name} is stopping this work. Whoever gave it can resume it later.",
     "work.something_else": "{name} is working on something else.",
     "label.stop_assignment": '"{objective}"',
     "label.stop_everything": "Everything",
@@ -646,21 +646,6 @@ FORMS.update(
         "help.chat": {"no_voice": TEXTS["help.chat"].replace(", a photo or a voice note", " or a photo")},
         "help.custom_agent": {"no_voice": TEXTS["help.custom_agent"].replace(", a photo or a voice note", " or a photo")},
         "media.unsupported": {"no_voice": TEXTS["media.unsupported"].replace("voice notes, ", "")},
-    }
-)
-
-# Once synths have scheduled tasks, a task belongs to whoever gave it.
-FORMS.update(
-    {
-        "denied.respond": {"tasks": "Only the person this task belongs to can answer it."},
-        "denied.decide": {"tasks": "Only the person this task belongs to can decide this."},
-        "denied.accept": {"tasks": "Only the person this task belongs to can accept this."},
-        "denied.changes": {"tasks": "Only the person this task belongs to can ask for changes."},
-        "denied.other": {"tasks": "Only the person this task belongs to can do that."},
-        "start.brief_changed": {
-            "tasks": "{name}'s brief changed after this task was saved. The person it belongs to has to confirm on the web that the task still fits before {name} can work on it.",
-        },
-        "work.status.needs_confirmation": {"tasks": "Waiting to be confirmed for the new brief"},
     }
 )
 

@@ -1958,11 +1958,13 @@ maintenance uses Link -> Outbox -> Input locks and preserves pending SDK claims.
 Malformed families retain only their independently identified original scope.
 
 While `SYNTH_TASKS_READY` is on, the synth's owner also reaches running work on
-tasks they cannot read. `work_command_stop_others.py` keeps each by task id and
-the key of `OthersTasks`, in the basis' optional `others`. The question says only
-that the synth works on something else, is always asked, and gives these no
-button: `Everything` includes them. No act is saved, since an act holds the
-task's words; one reply, `stop_others_receipt`, answers for all of them.
+tasks they cannot read. Then the question is always asked, says that the synth
+works on something else, and has no button for it. What may be named is read again
+for each message. `work_command_stop_others.py` ends what a button of the question
+means by the right of the synth's owner, readable or not: `Everything` is the work
+under way when it is pressed, kept in the selection's `work` by task id and the key
+of `OthersTasks`. No act is saved, since an act needs a reader and holds the task's
+words; one reply that names no task, `stop_others_receipt`, answers for all.
 
 An active answer adds The answer and Everything choices using the actual
 ChatTurns origins, callback owner and publication captured before Work reads.

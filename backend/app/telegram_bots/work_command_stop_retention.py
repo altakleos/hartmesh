@@ -10,7 +10,7 @@ from app.telegram_bots.notifications import aware
 from app.telegram_bots.producer import ProductSourceRetired
 from app.telegram_bots.work_actions import same_body
 from app.telegram_bots.work_command_stop_origins import command_basis, operation_id, selected_targets, source_marker
-from app.telegram_bots.work_command_stop_others import others_receipt, read_others, selected_others
+from app.telegram_bots.work_command_stop_others import ends_as_owner, others_receipt
 from app.telegram_bots.work_execution_retention import closed_stop
 from app.telegram_bots.work_management_edit_records import read_incoming, read_origin
 from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkEventRow
@@ -33,11 +33,10 @@ def closed_marker(row):
             return False
         if selection["kind"] == "callback":
             read_origin(selection["origin"])
-        elif "others" in basis or len(basis["targets"]) != 1 or selection["choice"] != "attempt:" + target["attempt_id"]:
+        elif len(basis["targets"]) != 1 or selection["choice"] != "attempt:" + target["attempt_id"]:
             return False
-        read_others(basis)
         return (
-            set(basis) - {"others"} == {"version", "input", "owner_user_id", "instance_id", "answer", "targets", "selection"}
+            set(basis) == {"version", "input", "owner_user_id", "instance_id", "answer", "targets", "selection"}
             and type(basis["version"]) is int
             and basis["version"] == 1
             and basis["instance_id"] == row.instance_id
@@ -232,7 +231,7 @@ async def command_stop_dependencies(session, now=None, *, max_age_days=180):
                 anchors.add(others.id)
         except ProductSourceRetired:
             pass
-        others_closed = bool(selected_others(basis)) and others is not None
+        others_closed = ends_as_owner(basis) and others is not None
         damaged = _damaged_anchors(mark, basis, members, deliveries) - anchors
         closed = False
         live_controls = any(
@@ -251,7 +250,7 @@ async def command_stop_dependencies(session, now=None, *, max_age_days=180):
             no_effect = not members and unselected_closed(mark, basis, now, max_age_days)
             closed = (
                 (bool(requested) or no_effect or answer_closed or others_closed)
-                and others_closed == bool(selected_others(basis))
+                and others_closed == ends_as_owner(basis)
                 and requested == members
                 and referenced_members == members
                 and (no_effect or _identities(mark.delivery_ids) <= anchors)

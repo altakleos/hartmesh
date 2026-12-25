@@ -5,7 +5,7 @@ from app.channels.model_sentences import SENTENCES
 TEXTS: dict[str, str] = {
     "label.make_assignment": "设为任务",
     "stop.which": "要停止哪一项？",
-    "stop.others": "{name} 正在停止其他工作。交办任务的人之后可以恢复执行。",
+    "stop.others": "{name} 正在停止这些工作。交办任务的人之后可以恢复执行。",
     "work.something_else": "{name} 正在处理其他工作。",
     "label.stop_assignment": "“{objective}”",
     "label.stop_everything": "全部停止",
@@ -610,18 +610,6 @@ FORMS.update(
         "help.chat": {"no_voice": TEXTS["help.chat"].replace("、照片或语音消息", "或照片")},
         "help.custom_agent": {"no_voice": TEXTS["help.custom_agent"].replace("、照片或语音消息", "或照片")},
         "media.unsupported": {"no_voice": TEXTS["media.unsupported"].replace("语音消息、", "")},
-    }
-)
-
-FORMS.update(
-    {
-        "denied.respond": {"tasks": "只有此任务所属的人可以回答。"},
-        "denied.decide": {"tasks": "只有此任务所属的人可以做此决定。"},
-        "denied.accept": {"tasks": "只有此任务所属的人可以接受此结果。"},
-        "denied.changes": {"tasks": "只有此任务所属的人可以要求修改。"},
-        "denied.other": {"tasks": "只有此任务所属的人可以这样做。"},
-        "start.brief_changed": {"tasks": "保存这个任务后，{name}的职责说明发生了更改。此任务所属的人需要先在网页上确认任务仍然适合，{name}才能继续处理。"},
-        "work.status.needs_confirmation": {"tasks": "等待按新的职责说明确认"},
     }
 )
 
