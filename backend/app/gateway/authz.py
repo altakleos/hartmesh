@@ -1107,13 +1107,15 @@ def require_permission(
                      Requires 'thread_id' path parameter and performs ownership check.
         require_existing: Only meaningful with ``owner_check=True``. If True, a
                           missing ``threads_meta`` row counts as a denial (404)
-                          instead of "untracked legacy thread, allow". Use on
+                          instead of "a chat that is still to begin, allow".
+                          What of a chat without an owner is refused either
+                          way is in ``app.gateway.unowned_chats``. Use on
                           **destructive / mutating** routes (DELETE, PATCH,
                           state-update) so a deleted thread can't be re-targeted
                           by another user via the missing-row code path.
 
     Usage:
-        # Read-style: legacy untracked threads are allowed
+        # Read-style: a chat that nothing is saved of yet is allowed
         @require_permission("threads", "read", owner_check=True)
         async def get_thread(thread_id: str, request: Request):
             ...
@@ -1175,18 +1177,7 @@ def require_permission(
                     detail=f"Permission denied: {resource}:{action}",
                 )
 
-            # Owner check for thread-specific resources.
-            #
-            # 2.0-rc moved thread metadata into the SQL persistence layer
-            # (``threads_meta`` table). We verify ownership via
-            # ``ThreadMetaStore.check_access``: it returns True for
-            # missing rows (untracked legacy thread) and for rows whose
-            # ``user_id`` is NULL (shared / pre-auth data), so this is
-            # strict-deny rather than strict-allow — only an *existing*
-            # row with a *different* user_id triggers 404.
             if owner_check:
-                from app.gateway.internal_auth import INTERNAL_OWNER_USER_ID_HEADER_NAME, INTERNAL_SYSTEM_ROLE
-
                 thread_id = kwargs.get("thread_id")
                 if thread_id is None and bound is not None:
                     thread_id = bound.arguments.get("thread_id")
@@ -1194,30 +1185,13 @@ def require_permission(
                     raise ValueError("require_permission with owner_check=True requires 'thread_id' parameter")
 
                 from app.gateway.deps import get_thread_store
+                from app.gateway.unowned_chats import may_use, persons_of
 
-                thread_store = get_thread_store(request)
-                allowed = await thread_store.check_access(
-                    thread_id,
-                    str(auth.user.id),
-                    require_existing=require_existing,
-                )
-                if not allowed and getattr(auth.user, "system_role", None) == INTERNAL_SYSTEM_ROLE:
-                    # Trusted internal callers (channel workers) also act for
-                    # the connection owner carried in X-DeerFlow-Owner-User-Id.
-                    # Scope the check to that owner instead of bypassing it; a
-                    # leaked internal token must not grant cross-user thread
-                    # access. The header is honored only after ``auth`` proved
-                    # the caller holds the internal token (mirrors
-                    # get_trusted_internal_owner_user_id, which keys off the
-                    # middleware-stamped ``request.state.user``).
-                    header_owner = (request.headers.get(INTERNAL_OWNER_USER_ID_HEADER_NAME) or "").strip()
-                    if header_owner:
-                        allowed = await thread_store.check_access(
-                            thread_id,
-                            header_owner,
-                            require_existing=require_existing,
-                        )
-                if not allowed:
+                # Trusted internal callers (channel workers) also act for the
+                # connection owner they name. The check covers that person
+                # instead of being bypassed; a leaked internal token must not
+                # grant cross-user thread access.
+                if not await may_use(request, get_thread_store(request), thread_id, persons_of(request, auth.user), require_existing=require_existing):
                     raise HTTPException(
                         status_code=404,
                         detail=f"Thread {thread_id} not found",

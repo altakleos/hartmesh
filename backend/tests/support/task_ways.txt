@@ -181,11 +181,15 @@ app/gateway/agent_operator_rollback.py: _exclude_writers check_rollback
 app/gateway/agent_operator_services.py: OperatorCommands._list OperatorCommands._snapshot OperatorCommands._status operator_services
 app/gateway/auth/accounts.py: AccountsCommand._count_schedules AccountsCommand._end_queued_work _run
 app/subagent_batches/operator.py: BatchOperator.__init__ BatchOperator._run_relation BatchOperator.cancel BatchOperator.list
+# Chats without an owner: a synth's conversation, and with it a task's, is neither listed nor given to anybody.
+app/gateway/ownerless_chats.py: <module> _handed_on _run assign read_all
 h/tui/saved_threads.py: SavedThreads._require_empty SavedThreads._roots
 
 [account]
 # A person's deletion, export and access: what is theirs is chosen by the rules, nothing is shown.
 app/gateway/account_data/chats.py: _Chat.unfinished _checkpoints _follow_up_work _history _decide _delete _left _may_still_write _names_go _reserved _runs_in_memory _streams _works whose
+# Parts of ``whose``, which says nothing of a synth's conversation. They look at times and give back yes or no, or the times.
+app/gateway/account_data/chats.py: _all_from_replies _when_written
 app/gateway/account_data/register.py: <module>
 app/gateway/account_ends.py: account_work_of
 app/gateway/account_data/delete.py: _purge_search_rows with_data
@@ -222,6 +226,8 @@ h/persistence/service_questions/sql.py: <module> ServiceQuestionRepository.creat
 h/projects/memory.py: _ordinary_project_thread
 h/spaces/provision.py: <module>
 h/spaces/upgrade_record.py: <module> resolve
+# Whether a chat without an owner may be opened, once a synth's conversation was refused there. They give back yes or no, never what is in it.
+app/gateway/unowned_chats.py: _enter _has_words _wrote_it anything_saved
 
 [telegram]
 # Telegram shows and does nothing before its own check, which stands in attention_authority.py.
@@ -378,6 +384,7 @@ app/gateway/work_execution.py: activate_work activate_work_run make_and_start
 app/scheduler/service.py: ScheduledTaskService._on_finalization
 app/subagent_batches/agent_jobs.py: access_loss_reason dispatch_agent_job
 app/subagent_batches/continuation.py: BatchContinuations.admit_submission BatchContinuations.prepare _require_ordinary_source
+app/gateway/unowned_chats.py: _is_a_synths
 app/telegram_bots/instance_conversation.py: conversation_for
 app/telegram_bots/instance_file_exports.py: _FileExport.read
 app/telegram_bots/instance_refusals.py: recheck_creation_refusal
