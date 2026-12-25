@@ -217,7 +217,8 @@ export function getMatchingSkillSuggestions(
       kind: "skill" as const,
     }));
 
-  return [...skillMatches, ...builtinMatches].slice(0, MAX_SKILL_SUGGESTIONS);
+  // However many skills there are, they push no command out of the list.
+  return [...skillMatches, ...builtinMatches];
 }
 
 export function parseGoalCommand(value: string): GoalCommand | null {
