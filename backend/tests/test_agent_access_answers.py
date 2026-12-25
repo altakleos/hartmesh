@@ -105,6 +105,8 @@ ROUTES = {
     "delegate": ("POST", AGENT + "/work", {"json": {"operation_id": CREATION, "objective": "Review", "success_criteria": "Reviewed"}}),
     "tasks": ("GET", AGENT + "/tasks", {}),
     "make-and-start": ("POST", AGENT + "/work/start", {"json": {"operation_id": "9" * 32, "objective": "Review", "success_criteria": "Reviewed"}}),
+    "others-tasks": ("GET", AGENT + "/others-tasks", {}),
+    "stop-others-task": ("POST", AGENT + f"/others-tasks/{WORK}/stop", {"json": {"operation_id": OPERATION, "attempt": "a" * 32}}),
     "open-to-everyone": ("PUT", AGENT + f"/work/{WORK}/open-to-everyone", {"json": {"open": False}}),
     "command": ("POST", AGENT + f"/work/{WORK}/commands", {"json": {"operation_id": OPERATION, "expected_revision": STALE, "expected_assignment_revision": STALE, "action": "cancel"}}),
     "input": (
@@ -159,7 +161,7 @@ ROUTES = {
     "leave-conversation": ("POST", AGENT + "/conversations/{thread_id}/participants/leave", {"json": {}}),
 }
 # These exist only once synths have tasks at set times, which is so while one of them is asked.
-WITH_SET_TIMES = {"tasks", "make-and-start", "open-to-everyone"}
+WITH_SET_TIMES = {"tasks", "make-and-start", "others-tasks", "stop-others-task", "open-to-everyone"}
 
 ANSWERS = {
     "gone": (404, {"detail": "This synth is not available.", "reason": "unavailable"}),
