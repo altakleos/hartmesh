@@ -18,10 +18,10 @@ from support.provider_app import SHARED
 from support.provider_app_company import BOTH_DATABASES
 from support.provider_app_company import company as company
 from support.provider_app_company import database as database
-from support.sign_in_service_stub import UNAVAILABLE
+from support.sign_in_service_stub import UNAVAILABLE, until
 from test_provider_app_ended import synth as synth
 
-from app.connections import cli
+from app.connections import cli, service_status
 from app.connections.accounts import read_connections
 from app.connections.app_choice import use_app
 from app.connections.probes import check
@@ -161,27 +161,25 @@ async def test_a_switch_whose_answer_was_lost_may_be_pressed_again(company):
 
 
 @BOTH_DATABASES
-async def test_nothing_is_held_while_the_sign_in_service_is_asked(company, database):
+async def test_nothing_is_held_while_the_sign_in_service_is_asked(company, database, monkeypatch):
+    monkeypatch.setattr(service_status, "ASK_SECONDS", 60)
     here = company(own=True)
-    here.signer.slow["status"] = 1.5
-    switching = asyncio.create_task(_switch(here))
-    until = time.monotonic() + 10
-    while not any(path == "/status" for _, path in here.signer.calls()):
-        assert time.monotonic() < until
-        await asyncio.sleep(0.01)
-    await asyncio.wait_for(_save(here, secret="another-secret"), 1)
-    assert not switching.done()
+    with here.signer.holding("status") as question:
+        switching = asyncio.create_task(_switch(here))
+        await until(question.reached.is_set)
+        await asyncio.wait_for(_save(here, secret="another-secret"), 10)
+        assert not switching.done()
     await switching
     assert _app(here)["in_use"] == "provider", "The later one holds."
 
 
 async def test_who_is_no_administrator_any_more_when_the_service_answers_changes_nothing(company):
     here = company(own=True)
-    here.signer.slow["status"] = 0.5
-    switching = asyncio.create_task(_switch(here))
-    await asyncio.sleep(0.2)
-    with here.sessions.begin() as session:
-        session.execute(sa.update(UserRow).where(UserRow.id == "dora").values(system_role="user"))
+    with here.signer.holding("status") as question:
+        switching = asyncio.create_task(_switch(here))
+        await until(question.reached.is_set)
+        with here.sessions.begin() as session:
+            session.execute(sa.update(UserRow).where(UserRow.id == "dora").values(system_role="user"))
     assert await _reason(switching) == "not-administrator"
     assert _choice(here) in (None, (None, None))
 

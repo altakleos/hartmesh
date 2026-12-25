@@ -227,9 +227,6 @@ async def test_a_stopped_app_goes_on_for_who_is_connected_and_an_ended_one_keeps
 
 @pytest.mark.parametrize("fault", ["slow", "lost", "not there"])
 async def test_a_service_that_does_not_answer_changes_nothing(company, monkeypatch, fault):
-    # The real waits are ten and fifteen seconds.
-    monkeypatch.setattr(service_credentials, "REFRESH_SECONDS", 0.4)
-    monkeypatch.setattr(sign_in, "post_service", partial(sign_in.post_service, timeout=0.4))
     here = company()
     await here.connect("ana")
     here.end_access("ana")
@@ -243,11 +240,15 @@ async def test_a_service_that_does_not_answer_changes_nothing(company, monkeypat
         here.signer.lost = set(kinds)
     else:
         here.signer._server.server_close()
-    refused = await here.call("ana")
-    assert refused.reason == "sign-in-unreachable" and _kept(here, before)
-    for person, back in (("ben", begun), ("ana", again)):
-        await here.come_back(person, back)
-        assert (await here.outcome(person))["outcome"] == "sign-in-unreachable"
+    with monkeypatch.context() as patch:
+        # The real waits are ten and fifteen seconds.
+        patch.setattr(service_credentials, "REFRESH_SECONDS", 0.4)
+        patch.setattr(sign_in, "post_service", partial(sign_in.post_service, timeout=0.4))
+        refused = await here.call("ana")
+        assert refused.reason == "sign-in-unreachable" and _kept(here, before)
+        for person, back in (("ben", begun), ("ana", again)):
+            await here.come_back(person, back)
+            assert (await here.outcome(person))["outcome"] == "sign-in-unreachable"
     assert here.row("ben") is None and _kept(here, before)
     if fault == "not there":
         return

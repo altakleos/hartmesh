@@ -94,9 +94,12 @@ async def _end(service, store, leaving, user):
                 await asyncio.to_thread(changes.has_left, store, claim.id)
             detail = f"Slack could not be disconnected right now, so nothing was changed. Try again in a few minutes. If it goes on, tell {whom_to_ask(service.store, True)}."
             raise ConnectionRefusal("sign-in-unreachable", detail, status=502)
-    await asyncio.to_thread(changes.disconnect, store, leaving.id, user)
-    if claim:
-        await asyncio.to_thread(changes.has_left, store, claim.id)
+    try:
+        await asyncio.to_thread(changes.disconnect, store, leaving.id, user)
+    finally:
+        # Also where somebody else was first: the request is over, so whoever adds the app need not wait for it.
+        if claim:
+            await asyncio.to_thread(changes.has_left, store, claim.id)
 
 
 async def disconnect(service, slack, *, user):
