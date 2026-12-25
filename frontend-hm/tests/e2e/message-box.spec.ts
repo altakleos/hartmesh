@@ -408,6 +408,8 @@ for (const [chat, path] of [
     page,
   }) => {
     seed(page);
+    // The "/" of the size before would come back as a draft beside the new one.
+    await page.addInitScript(() => sessionStorage.clear());
     const skills = page.getByRole("listbox", { name: "Skill suggestions" });
     const form = page.locator("form").filter({ has: composer(page) });
     for (const [width, height] of [
