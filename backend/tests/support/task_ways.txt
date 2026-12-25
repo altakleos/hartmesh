@@ -112,7 +112,7 @@ h/agent_instances/human_input.py: HumanInput._eligible
 
 [step]
 # Part of something that has asked, or that only the host does. Everything that uses one is in this list, too.
-app/gateway/answer_starts.py: _next _went_on go_on
+app/gateway/answer_starts.py: _next _start_as _still_theirs _went_on go_on go_on_after_a_restart
 app/gateway/routers/console.py: ConsoleRunItem
 app/gateway/work_execution.py: contain_orphaned_work
 app/scheduler/service.py: ScheduledTaskService._enqueue_notice ScheduledTaskService._record_chat_events _origin_thread_share_lock
