@@ -421,7 +421,8 @@ its `enabled` is not read and a brief without one has its defaults.
 Model self-update cannot change it or synthesize defaults into old snapshots.
 
 `timed_tasks.SYNTH_TASKS_READY` is false: tasks at set times are built behind it,
-and `test_synth_tasks_closed.py` compares whole released answers. Open, a person's
+and `test_synth_tasks_closed.py` compares whole released answers. The Gateway gives
+the scheduler `SynthWorker` at its start only while it is true. Open, a person's
 `success_criteria` may be `""` (`FinishLine`; never null): no reader shows a heading
 for it, and the synth's Work context leaves it out. `derive` still demands one, and so
 does a new Telegram draft. `ownership.py` changes a synth's tasks in its own transaction

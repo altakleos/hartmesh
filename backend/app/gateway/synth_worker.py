@@ -1,7 +1,7 @@
 """Does the times of the synths' tasks: each becomes one assignment and is started as its owner would.
 
-It implements ``app.scheduler.workers.Worker``. Nothing wires it while
-``timed_tasks.SYNTH_TASKS_READY`` is off.
+It implements ``app.scheduler.workers.Worker``. The Gateway gives it to the
+scheduler at its start, if ``timed_tasks.SYNTH_TASKS_READY`` is on then.
 """
 
 from __future__ import annotations
