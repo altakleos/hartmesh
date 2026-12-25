@@ -423,6 +423,8 @@ for (const [chat, path] of [
       await page.goto(path);
       await ready(page);
       await composer(page).fill("/");
+      // Once the skills are there, another entry is the first.
+      await expect(skills).toContainText("/data-analysis");
       await expectPressableTarget(skills.getByRole("option").first(), 44);
       const [list, box] = await Promise.all([
         skills.boundingBox(),
