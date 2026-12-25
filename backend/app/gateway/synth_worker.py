@@ -34,9 +34,27 @@ from deerflow.spaces.runtime_owner import StorageRuntimeUnavailable
 
 logger = logging.getLogger(__name__)
 
+# What a task's owner has to have when its time comes.
+STARTS = ("agents:write", "runs:create")
+
 # Nothing is wrong with the task: there is no room, or the host is not ready
 # yet. After ``held``, ``hold`` is asked again what becomes of the time.
 WAITS = frozenset({"busy", "work-limit", "run-limit", "restarting", "starting-elsewhere", "storage-busy", "execution-unavailable", "lifecycle-pending", "held"})
+
+
+async def with_rights(tasks: list[dict]) -> list[dict]:
+    """These tasks as they are read; where an owner may not start work, that keeps their next time from starting."""
+    waiting = [task for task in tasks if task["status"] == "enabled" and task["next_run_at"] is not None and task["next_blocked"] is None]
+    for owner_id in {task["synth"]["owner_id"] for task in waiting}:
+        try:
+            await require(owner_id, *STARTS)
+        except CeilingRefused:
+            for task in waiting:
+                if task["synth"]["owner_id"] == owner_id:
+                    task["next_blocked"] = CeilingRefused.reason
+        except (AccessOff, AuthorityUnavailable):
+            pass  # The tasks of an account that is off are held; a fault says nothing about the rights.
+    return tasks
 
 
 class SynthWorker:
@@ -110,7 +128,7 @@ class SynthWorker:
 
     async def _start(self, pieces: TimedPieces, claim: ScheduledLaunchClaim, *, owner_id: str) -> dict[str, Any] | None:
         try:
-            await require(owner_id, "agents:write", "runs:create")
+            await require(owner_id, *STARTS)
             resumes = await pieces.goes_on(claim, owner_id=owner_id)
             if resumes is not None:
                 try:
