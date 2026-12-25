@@ -79,12 +79,11 @@ async def test_a_question_that_was_prepared_stays_unsent_once_its_reader_may_not
     install(e)
     sources = e.channel._services.work_request_sources
     done = during_the_last_check(monkeypatch, sources, lambda: takes_away(e, change))
-    if change == "account on again":
-        # The queue holds what was read while casey was here: read it again as it is now.
-        async with e.db.sessions.begin() as writer:
-            for row in await writer.scalars(select(TelegramOutboxRow)):
-                row.state = "sent"
-        e.identity = await e.plans.plan(e.link, request_id=e.request["id"], dedupe_key="ev:again")
+    # The queue holds what was read before the task was casey's: read it again as it is now.
+    async with e.db.sessions.begin() as writer:
+        for row in await writer.scalars(select(TelegramOutboxRow)):
+            row.state = "sent"
+    e.identity = await e.plans.plan(e.link, request_id=e.request["id"], dedupe_key="ev:again")
     await dispatch(e, 801)
     assert done
     assert bool(sent(e)) is (change is None), e.dispatch_errors
@@ -293,3 +292,14 @@ async def test_a_notification_about_a_task_without_a_source_of_its_own_asks_the_
     await takes_away(e, "closed")
     with pytest.raises(DeliveryClaimRetired):
         await authorize_notification(host, captured, silent=False, now=outbox.clock())
+
+
+async def test_a_question_that_waited_in_the_queue_when_its_task_became_a_colleagues_goes_out_as_it_is_now(work_delivery, ready):
+    e = work_delivery
+    await casey(e)
+    install(e)
+    for update in (801, 802):
+        await dispatch(e, update)
+    (call,) = sent(e)
+    lines = call.parameters["text"].splitlines()
+    assert lines[1] == f"{e.request['instance_name']}, working for Casey Lind" and lines[2].endswith(f"asks: {e.request['question']}")

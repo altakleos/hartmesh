@@ -143,6 +143,7 @@ async def test_what_waits_no_more_or_is_from_before_is_not_asked(closed, monkeyp
 
 @pytest.mark.parametrize("name,shown", [("Casey Miller", "Casey Miller"), (None, "a colleague"), ("casey@example.com", "a colleague")])
 async def test_a_question_says_for_whom_the_synth_works_and_offers_only_what_is_allowed(closed, name, shown):
+    """One line more than the giver reads, and the question itself in full."""
     e = closed.e
     async with e.db.sessions.begin() as writer:
         (await writer.get(UserRow, closed.peer.subject_id)).display_name = name
@@ -154,8 +155,12 @@ async def test_a_question_says_for_whom_the_synth_works_and_offers_only_what_is_
         return "\n".join(part["visible_text"] for part in view.parts), {button["kind"] for row in view.keyboard for button in row}
 
     text, buttons = card(await reader.read_request(e.link, closed.asked["id"]))
-    assert text.splitlines()[1] == f"{e.instance.name}, working for {shown}"
-    assert buttons == {"hi_answer"}
+    lines = text.splitlines()
+    assert lines.pop(1) == f"{e.instance.name}, working for {shown}"
+    assert lines[1] == f"{e.instance.name} asks: {closed.asked['question']}" and buttons == {"hi_answer"}
+    await closed.account(closed.peer, off=True)
+    text, buttons = card(await reader.read_request(e.link, closed.asked["id"]))
+    assert text.splitlines()[1] == f"{e.instance.name}, working for {shown}" and buttons == {"hi_answer", "hi_cant_open"}
     await given(e, e.actor)
     text, buttons = card(await reader.read_request(e.link, closed.asked["id"]))
-    assert "working for" not in text and buttons == {"hi_answer", "hi_cant_open"}
+    assert text.splitlines() == lines and buttons == {"hi_answer", "hi_cant_open"}

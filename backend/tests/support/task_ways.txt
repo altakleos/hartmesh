@@ -307,6 +307,7 @@ app/telegram_bots/work_outcome_reads.py: _OutcomeProjection.extend
 app/telegram_bots/work_outcome_retention.py: outcome_primary_acts
 app/telegram_bots/work_outcomes.py: outcome_text
 app/telegram_bots/work_proposal_news.py: ProposalNews.extend
+app/telegram_bots/work_question_readers.py: QuestionReaders._tell QuestionReaders._untold
 app/telegram_bots/work_question_updates.py: QuestionUpdateProjection.extend
 app/telegram_bots/work_request_continuation_retention.py: closed_request request_dependencies
 app/telegram_bots/work_request_continuation_sources.py: RequestParentProof.extend RequestPrimaryProof.extend
