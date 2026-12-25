@@ -1,6 +1,6 @@
 """A conversation that no row gives an owner: only the person proved to have written it may use it.
 
-The Gateway is started whole, on SQLite and on PostgreSQL. A start takes seconds, so
+The Gateway is started whole, once for each kind of database. A start takes seconds, so
 each test asks everything it can of the same one. What proves the writer has its own
 file, ``test_who_wrote_an_ownerless_chat.py``, and so has the operator's command,
 ``test_ownerless_chats_command.py``.

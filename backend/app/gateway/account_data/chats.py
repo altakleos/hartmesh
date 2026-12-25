@@ -172,7 +172,7 @@ async def _delete(app, account_id: str, thread_id: str, reservation: str, rowles
     if sf is None:
         raise RuntimeError("A conversation can be deleted completely only where the database keeps it")
     # The reservation keeps new replies out meanwhile, and ``still_goes`` asks the rows again.
-    proof = await whose(app, sf, account_id, thread_id, reservation) if rowless else None
+    proof = await whose(app, sf, account_id, thread_id, reservation, going=True) if rowless else None
     if proof is Proof.DOUBT:
         raise ChatRemains({UNPROVED: RuntimeError("Nothing proves whose the conversation is")})
     chat = await _decide(app, sf, account_id, thread_id, reservation, rowless, proof)
@@ -321,7 +321,7 @@ async def _decide(app, sf, account_id, thread_id, reservation, rowless, proof) -
     return _Chat(app, sf, gone, thread_id, owners, bound is not None, reservation, rowless=bool(gone.rowless))
 
 
-async def whose(app, sf, account_id: str, thread_id: str, reservation: str = "") -> Proof | None:
+async def whose(app, sf, account_id: str, thread_id: str, reservation: str = "", *, going: bool = False) -> Proof | None:
     """Whether a conversation that no row gives an owner is this person's. ``None`` when a row does.
 
     Rows that name nobody, contents without a name and a folder in ``threads/`` prove
@@ -332,8 +332,10 @@ async def whose(app, sf, account_id: str, thread_id: str, reservation: str = "")
     way has no record of whose it was: words from before the replies, but also a title
     or a goal set in between, by the person or by somebody who had the address.
 
-    One rule for two uses: who may open such a conversation (``unowned_chats``), and
-    what goes with a deleted account.
+    One rule for two uses: who may open such a conversation (``unowned_chats``), and,
+    with *going*, what goes with a deleted account. That gives nobody anything to read,
+    and a deletion has to end, also of a conversation that is half gone. So there it is
+    enough that nothing is older than the first reply.
     """
     async with sf() as session:
         row = await session.get(ThreadMetaRow, thread_id)
@@ -348,7 +350,8 @@ async def whose(app, sf, account_id: str, thread_id: str, reservation: str = "")
     if others or of_nobody or any(person != account_id for _name, _how, person in named):
         return Proof.DOUBT
     if any(name in _REPLIES for name, _how, _person in named):
-        return Proof.THEIRS if _says_nothing(row.metadata_json if row is not None else None) and await _all_from_replies(app, sf, account_id, thread_id) else Proof.DOUBT
+        proved = going or _says_nothing(row.metadata_json if row is not None else None)
+        return Proof.THEIRS if proved and await _all_from_replies(app, sf, account_id, thread_id, going) else Proof.DOUBT
     if row is not None:
         # Its row may hold a title of somebody's, and only a reply would tell whose.
         return Proof.DOUBT
@@ -368,15 +371,15 @@ def _says_nothing(noted: dict | None) -> bool:
     return not noted or (set(noted) <= _NOTED and not noted.get("writes"))
 
 
-async def _all_from_replies(app, sf, account_id: str, thread_id: str) -> bool:
-    """Whether everything saved of the conversation was saved while one of the person's replies was written.
+async def _all_from_replies(app, sf, account_id: str, thread_id: str, going: bool) -> bool:
+    """Whether everything saved of the conversation was saved while one of the person's replies was written, or with *going* since the first.
 
     A reply is recorded before anything of it is saved, and only one is written at a
     time. What a conversation begins with holds nothing and may be older.
     """
     from deerflow.persistence.thread_meta.memory import THREADS_NS
 
-    if (store := getattr(app.state, "store", None)) is not None and (kept := await store.aget(THREADS_NS, thread_id)) is not None:
+    if not going and (store := getattr(app.state, "store", None)) is not None and (kept := await store.aget(THREADS_NS, thread_id)) is not None:
         noted = kept.value.get("metadata") or {}
         if account_id not in (kept.value.get("user_id"), noted.get("user_id")):
             return False
@@ -384,9 +387,11 @@ async def _all_from_replies(app, sf, account_id: str, thread_id: str) -> bool:
         return True
     states = await saved_states(saver, thread_id)
     there = {(ns, own) for ns, own, _parent, _sent in states}
-    if any(sent or (parent and (ns, parent) not in there) for ns, _own, parent, sent in states):
+    if not going and any(sent or (parent and (ns, parent) not in there) for ns, _own, parent, sent in states):
         return False
     written = await _when_written(sf, account_id, thread_id)
+    if going:
+        written = [(begins, datetime.max.replace(tzinfo=UTC)) for begins, _ends in written[:1]]
     for ns, own, _parent, _sent in states:
         time = checkpoint_time(own)
         nearest = bisect_right(written, time, key=itemgetter(0)) - 1

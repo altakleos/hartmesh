@@ -510,10 +510,10 @@ async def _copied(made, name, **other):
         await session.execute(sa.insert(table).values(hers | other))
 
 
-async def _checkpoint(made, chat):
-    """Words saved now, in the form the Gateway saves them in."""
-    words = empty_checkpoint() | {"channel_values": {"title": OWN}, "channel_versions": {"title": "1"}}
-    await made.app.state.checkpointer.aput({"configurable": {"thread_id": chat, "checkpoint_ns": ""}}, words, {"source": "loop", "step": 1}, {"title": "1"})
+async def _checkpoint(made, chat, *, versions=True, **noted):
+    """Words saved now, in the form the Gateway saves them in, or without *versions* as earlier releases saved a state somebody sent."""
+    words = empty_checkpoint() | {"channel_values": {"title": OWN}, "channel_versions": {"title": "1"} if versions else {}}
+    await made.app.state.checkpointer.aput({"configurable": {"thread_id": chat, "checkpoint_ns": ""}}, words, {"source": "loop", "step": 1, **noted}, {"title": "1"} if versions else {})
 
 
 def _file(folder):
@@ -573,6 +573,8 @@ OWNERLESS = {
     "her replies and a schedule of Ben": (False, {"runs": ["ann"], "scheduled_tasks": ["ben"]}, KEPT_OPEN),
     "her replies and a file of Ben": (False, {"runs": ["ann"], "folder": ["ben"]}, KEPT_OPEN),
     "her replies to older words": (False, {"runs": ["ann"], "run_events": ["ann"], "checkpoints": True, "later": True}, KEPT_OPEN),
+    "her replies to older words of an earlier release": (False, {"runs": ["ann"], "checkpoints": "unversioned", "later": True}, KEPT_OPEN),
+    "her replies and a title set since": (False, {"runs": ["ann"], "checkpoints": True, "sent": True}, GOES_TOO),
     "no owner, her replies": (True, {"runs": ["ann"], "checkpoints": True, "folder": ["ann"]}, GOES_TOO),
     "no owner, her messages": (True, {"run_events": ["ann"]}, GOES_TOO),
     "no owner, her replies to older words": (True, {"runs": ["ann"], "checkpoints": True, "later": True}, KEPT_OPEN),
@@ -604,7 +606,9 @@ async def _ownerless(made, chat, own_row, holds, number):
             later = {"created_at": NOW} if "later" in holds else {}
             await _copied(made, place, **key, **more, **later, **{column: chat, "user_id": person})
     if "checkpoints" in holds:
-        await _checkpoint(made, chat)
+        await _checkpoint(made, chat, versions=holds["checkpoints"] != "unversioned")
+    if "sent" in holds:
+        await _checkpoint(made, chat, updated_at=NOW.isoformat())
     if "threads" in holds:
         _file(made.home / "threads" / chat)
     for parent in holds.get("empty", ()):

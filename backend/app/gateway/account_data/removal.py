@@ -232,7 +232,7 @@ class Removal:
                 exist |= set(await session.scalars(sa.select(ThreadMetaRow.thread_id).where(ThreadMetaRow.thread_id.in_(listed[start : start + AT_ONCE]), ThreadMetaRow.user_id.is_(None))))
         waiting = set()
         for thread_id in exist:
-            proof = await whose(self._app, self._sf, account_id, thread_id)
+            proof = await whose(self._app, self._sf, account_id, thread_id, going=True)
             if proof is Proof.DOUBT:
                 waiting.add(thread_id)
             elif proof is Proof.THEIRS:
