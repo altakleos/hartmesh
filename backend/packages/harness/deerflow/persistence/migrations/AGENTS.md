@@ -11,7 +11,7 @@ A new query on another free-text JSON column needs the same repair.
 
 `0085_account_work`: a row or an unchanged act blocks downgrade.
 
-`0089_first_page`: more than its marks blocks downgrade.
+`0089_first_page`: any row blocks downgrade.
 
 `0084_batch_item_stop`: stop record.
 

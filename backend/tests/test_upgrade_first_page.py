@@ -4,17 +4,13 @@ The database is built by Alembic at the released revision and filled through
 its own tables, so it can stand in a rehearsal of the upgrade.
 """
 
-import asyncio
 import os
-from datetime import UTC, datetime
 
 import pytest
-from sqlalchemy.ext.asyncio import async_sessionmaker
-from test_first_page_routes import ROWS, write_list
+from test_first_page_routes import write_list
 from test_gateway_services import _RUN_MODEL
 from test_migration_0059_synths import EARLIER, Seed, Template
 
-from app.gateway import first_page
 from deerflow.config.app_config import AppConfig
 
 RELEASED = "0086_password_links"
@@ -40,17 +36,7 @@ def released(request, tmp_path_factory):
         made.close()
 
 
-def offered(database, config, monkeypatch, *people):
-    sessions = async_sessionmaker(database.engine, expire_on_commit=False)
-    monkeypatch.setattr(first_page, "_sessions", lambda: sessions)
-
-    async def read():
-        return {person: [row["id"] for row in await first_page.page(config, person, datetime.now(UTC).date())] for person in people}
-
-    return asyncio.run(read())
-
-
-def test_the_upgrade_keeps_what_is_there_and_a_copy_brings_the_release_back(released, tmp_path, monkeypatch):
+def test_the_upgrade_keeps_what_is_there_and_a_copy_brings_the_release_back(released, tmp_path):
     made, database = released
     before = database.contents()
     copy = made.copy(database)
@@ -68,7 +54,8 @@ def test_the_upgrade_keeps_what_is_there_and_a_copy_brings_the_release_back(rele
     config = AppConfig.model_validate(planted)
     assert [starter.id for starter in config.ui.starters] == ["old"]
 
-    assert offered(upgraded, config, monkeypatch, "ana", "ben") == {"ana": [], "ben": [row["id"] for row in ROWS]}
+    # Closed, the page has nothing on anybody, so an export of their data is as before.
+    assert after["first_page_rows"] == []
 
     # Going back is the copy made before the upgrade, not a downgrade of what was used since.
     assert copy.contents() == before

@@ -20,7 +20,7 @@ from deerflow.persistence.first_page.model import FirstPageRow
 from deerflow.persistence.user.access import disabled_at
 from deerflow.persistence.user.model import UserRow
 
-#: Written by the upgrade for each account that already had a reply.
+#: For accounts that had a reply when the page opened.
 BEFORE = "before"
 COMPANY_AWAY = "company:away"
 
