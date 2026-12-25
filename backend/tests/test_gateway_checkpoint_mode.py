@@ -28,6 +28,7 @@ from langgraph.store.memory import InMemoryStore
 
 from app.gateway import checkpoint_retention, context_usage
 from app.gateway import services as gateway_services
+from app.gateway.auth.models import User
 from app.gateway.routers import thread_runs, threads
 from deerflow.agents.thread_state import get_thread_state_schema
 from deerflow.config.app_config import AppConfig, reset_app_config, set_app_config
@@ -38,6 +39,7 @@ from deerflow.runtime.runs.store.memory import MemoryRunStore
 from deerflow.runtime.runs.worker import persist_run_history_metadata
 
 _THREAD_ID = "thread-gateway-parity"
+_OWNER = User(email="owner@example.com", password_hash="x", system_role="user")
 
 
 @pytest.fixture
@@ -64,12 +66,13 @@ def _message_wire_shape(messages: list[dict[str, Any]]) -> list[tuple[str, str, 
 
 
 def _run_gateway_flow(mode: str, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
-    app = make_authed_test_app()
+    app = make_authed_test_app(user_factory=lambda: _OWNER)
     store = InMemoryStore()
     checkpointer = InMemorySaver()
     app.state.store = store
     app.state.checkpointer = checkpointer
     app.state.thread_store = MemoryThreadMetaStore(store)
+    asyncio.run(app.state.thread_store.create(_THREAD_ID, user_id=str(_OWNER.id)))
     app.state.checkpoint_channel_mode = mode
     app.state.run_event_store = SimpleNamespace()
     app.include_router(threads.router)
@@ -120,12 +123,13 @@ def test_thread_state_endpoints_are_mode_invariant(_stub_app_config, monkeypatch
 @pytest.mark.parametrize("mode", ["full", "delta"])
 def test_history_before_cursor_continues_the_walk(mode: str, _stub_app_config, monkeypatch: pytest.MonkeyPatch) -> None:
     """A history page includes its cursor only while the checkpoint survives."""
-    app = make_authed_test_app()
+    app = make_authed_test_app(user_factory=lambda: _OWNER)
     store = InMemoryStore()
     checkpointer = InMemorySaver()
     app.state.store = store
     app.state.checkpointer = checkpointer
     app.state.thread_store = MemoryThreadMetaStore(store)
+    asyncio.run(app.state.thread_store.create(_THREAD_ID, user_id=str(_OWNER.id)))
     app.state.checkpoint_channel_mode = mode
     app.state.run_event_store = SimpleNamespace()
     app.include_router(threads.router)

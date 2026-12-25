@@ -1,5 +1,5 @@
 import { afterEach, expect, test, rs } from "@rstest/core";
-import { fireEvent, screen } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 
 rs.mock("@/core/auth/AuthProvider", () => ({
   useAuth: () => ({ user: { id: "reader", system_role: "user" } }),
@@ -7,6 +7,8 @@ rs.mock("@/core/auth/AuthProvider", () => ({
 rs.mock("@/components/workspace/person-name", () => ({
   usePersonName: () => "Jordan",
 }));
+const gate = rs.hoisted(() => ({ open: false }));
+rs.mock("@/core/features/hooks", () => ({ useSynthTasks: () => gate.open }));
 rs.mock("@/core/features", () => ({
   useBranding: () => ({}),
   useStorage: () => ({ reason: null }),
@@ -180,3 +182,41 @@ test("permissions, an unresolved attempt, or a settled assignment remove the sta
   view.show(ui({ ...props, record: { ...props.record, status: "completed" } }));
   expect(screen.queryByRole("button")).toBeNull();
 });
+
+test.each([
+  [true, "en-US", "Archivist is working on something else."],
+  [true, "zh-CN", "Archivist 正在处理其他工作。"],
+  [false, "en-US", copy.workLimit.starting("Archivist")],
+] as const)(
+  "names no work that the reader cannot open (tasks open: %s, %s)",
+  async (open, locale, told) => {
+    gate.open = open;
+    await act(
+      async () =>
+        void renderSynth(
+          ui(
+            options({
+              capacity: {
+                max: 1,
+                in_use: 1,
+                running: [
+                  {
+                    instance_id: "b".repeat(32),
+                    instance_name: "Archivist",
+                    work_id: null,
+                    objective: null,
+                    started_at: null,
+                    requester_id: null,
+                  },
+                ],
+              },
+            }),
+          ),
+          locale,
+        ),
+    );
+    await waitFor(() => expect(document.body.textContent).toContain(told));
+    gate.open = false;
+    expect(document.body.textContent).not.toContain("null");
+  },
+);

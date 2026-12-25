@@ -13,6 +13,7 @@ import {
 } from "react";
 
 import type { ArtifactSelectionEdit } from "@/core/artifacts/selection";
+import type { ChatChoice } from "@/core/models/use-chat-choice";
 import {
   appendSidecarReference,
   buildMessageSidecarContext,
@@ -34,6 +35,8 @@ type SidecarContextValue = {
   conversationQuotes: SidecarReference[];
   parentThreadId: string;
   context: ThreadStreamOptions["context"];
+  /** What the server keeps for the parent chat; null while the browser does. */
+  chatChoice?: ChatChoice | null;
   setContext: (context: ThreadStreamOptions["context"]) => void;
   isMock?: boolean;
   sidecarThreadId: string | null;
@@ -61,11 +64,14 @@ export function SidecarProvider({
   parentThreadId,
   context,
   isMock,
+  chatChoice = null,
   enabled = true,
 }: {
   children: ReactNode;
   parentThreadId: string;
   context: ThreadStreamOptions["context"];
+  /** What the server keeps for the parent chat; null while the browser does. */
+  chatChoice?: ChatChoice | null;
   isMock?: boolean;
   enabled?: boolean;
 }) {
@@ -131,6 +137,14 @@ export function SidecarProvider({
     setConversationQuotes([]);
     setArtifactEdit(null);
   }, [context, parentThreadId, updateSidecarThreadId]);
+
+  // The thinking time starts as the chat's, once that is known.
+  const waited = useRef(false);
+  const waits = chatChoice?.isLoading === true || chatChoice?.isUnread === true;
+  useEffect(() => {
+    if (waited.current && !waits) setSidecarContext(context);
+    waited.current = waits;
+  }, [context, waits]);
 
   useEffect(() => {
     if (!enabled) {
@@ -302,6 +316,7 @@ export function SidecarProvider({
       parentThreadId,
       context: sidecarContext,
       setContext: setSidecarContext,
+      chatChoice,
       isMock,
       sidecarThreadId,
       setSidecarThreadId: updateSidecarThreadId,
@@ -324,6 +339,7 @@ export function SidecarProvider({
       clearConversationQuotes,
       close,
       conversationQuotes,
+      chatChoice,
       isMock,
       open,
       openContext,

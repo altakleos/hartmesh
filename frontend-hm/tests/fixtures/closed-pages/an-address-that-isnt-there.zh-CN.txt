@@ -1,0 +1,13 @@
+## the page
+- main:
+  - link "跳到内容":
+    - /url: "#missing-content"
+  - region "此地址无法打开页面。":
+    - text: HartMesh
+    - heading "此地址无法打开页面。" [level=1]
+    - paragraph: 对话或文件可能已被删除，也可能是地址输入有误。
+    - link "返回首页":
+      - /url: /
+
+## asked
+

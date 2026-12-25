@@ -333,7 +333,10 @@ async def test_work_migration_rebuild_and_used_downgrade_guard(work):
         before_indexes = indexes()
         operation_indexes = importlib.import_module("deerflow.persistence.migrations.versions.0053_work_operation_indexes")
         who_reads_it = importlib.import_module("deerflow.persistence.migrations.versions.0089_tasks_of_synths")
+        from test_migration_work_that_makes_news import MIGRATION as makes_news
+
         with Operations.context(MigrationContext.configure(connection)):
+            makes_news.downgrade()
             who_reads_it.downgrade()
             operation_indexes.downgrade()
             importlib.import_module("deerflow.persistence.migrations.versions.0041_storage_host_replacements").downgrade()
@@ -350,6 +353,7 @@ async def test_work_migration_rebuild_and_used_downgrade_guard(work):
             importlib.import_module("deerflow.persistence.migrations.versions.0041_storage_host_replacements").upgrade()
             operation_indexes.upgrade()
             who_reads_it.upgrade()
+            makes_news.upgrade()
         assert columns() == before
         assert indexes() == before_indexes
 

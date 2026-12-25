@@ -165,7 +165,10 @@ async def set_owner(session, row, owner_id, *, how, by, seen, now) -> None:
     if held is not None:
         await session.delete(held)
     if how != "returned":
+        from deerflow.agent_instances import work_news
+
         await timed_tasks.pass_on(session, row.id, owner_id, now=now)
+        await work_news.pass_on(session, row.id, now=now)
 
 
 async def keep_access(session, row, user_id, *, by, now) -> None:

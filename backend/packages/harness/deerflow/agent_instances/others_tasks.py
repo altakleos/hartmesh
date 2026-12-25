@@ -9,6 +9,7 @@ key that says nothing by itself, and Stop has to bring it: a late or repeated
 one never reaches work that began afterwards.
 """
 
+from cryptography.fernet import Fernet, InvalidToken
 from sqlalchemy import func, not_, select
 
 from deerflow.agent_instances import agent_access, task_access
@@ -17,7 +18,7 @@ from deerflow.agent_instances.timed_task_views import _ORDERS, _pieces
 from deerflow.agent_instances.work import UNRESOLVED, AgentWork, _date
 from deerflow.agent_instances.work_contract import WorkCommand
 from deerflow.agent_instances.work_files import derived
-from deerflow.agent_instances.work_states import _before, _sign
+from deerflow.agent_instances.work_states import InvalidPosition, _before, _sign
 from deerflow.persistence.agent_instances.human_input import HumanInputRequestRow
 from deerflow.persistence.agent_instances.model import AgentInstanceRow
 from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkEventRow, AgentWorkRow
@@ -27,6 +28,15 @@ from deerflow.utils.file_io import await_drained
 # What a stop reaches. One that got stuck is sent again with the same key, also by whoever owns the synth by then.
 _CAN_END = frozenset({"starting", "running", "stopping"})
 _NOT_RESUMED = frozenset({"answered", "changes", "changed"})
+# A page can end with a task that the list leaves out, so its position is not readable. Like every other it ends with the process.
+_POSITIONS = Fernet(Fernet.generate_key())
+
+
+def _opened(cursor: str) -> str:
+    try:
+        return _POSITIONS.decrypt(cursor.encode()).decode()
+    except InvalidToken:
+        raise InvalidPosition from None
 
 
 def work_key(attempt_id: str) -> str:
@@ -90,12 +100,12 @@ class OthersTasks:
     async def list(self, *, actor, instance_id, limit: int = 50, cursor: str | None = None) -> dict:
         """A page of them. It can be shorter than ``limit`` although more follow: what is over is left out after reading."""
         scope = (actor.subject_id, instance_id, "others-tasks")
-        behind = (_before(scope, cursor, AgentWorkRow.created_at),) if cursor is not None else ()
+        behind = (_before(scope, _opened(cursor), AgentWorkRow.created_at),) if cursor is not None else ()
         async with self._sf() as session:
             await self._owned(session, actor, instance_id)
             told, last = await _found(session, instance_id, actor.subject_id, *behind, limit=limit)
         position = f"{_date(last.created_at)}/{last.id}" if last is not None else None
-        return {"tasks": told, "next_cursor": f"{position}.{_sign(scope, position)}" if position else None}
+        return {"tasks": told, "next_cursor": _POSITIONS.encrypt(f"{position}.{_sign(scope, position)}".encode()).decode() if position else None}
 
     async def owner(self, instance_id) -> PrincipalRef | None:
         async with self._sf() as session:

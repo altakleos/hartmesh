@@ -210,6 +210,16 @@ async def standing(session, work_id) -> Standing | None:
     return Standing(opened, giver_id, giver_id if here else None, GIVER if here else None)
 
 
+async def whose(session, work_ids, user_id) -> dict[str, dict]:
+    """Who gave each of these assignments and why this person has it in hand, as ``Standing.seen_by`` has them, in one query for all."""
+    nobody = _given_by.startswith("agent:")
+    giver = case((_the_owners(), AgentInstanceRow.owner_id), (nobody, None), else_=_given_by)
+    held = and_(agent_access.has_access(user_id), _in_hand(user_id))
+    why = case((~held, None), (or_(_the_owners(), nobody), GIVER), (_deleted(_given_by), ACCOUNT_DELETED), (has_left(_given_by), ACCOUNT_OFF), else_=GIVER)
+    query = select(AgentWorkRow.id, giver, why).join(AgentInstanceRow, AgentInstanceRow.id == AgentWorkRow.instance_id).where(AgentWorkRow.id.in_(work_ids))
+    return {work_id: {"giver_id": giver_id, "mine": mine} for work_id, giver_id, mine in await session.execute(query)}
+
+
 def standing_of_task(details, synth) -> Standing:
     """``standing`` of a scheduled task, from its rows."""
     opened = None if synth.sharing == "private" else bool(details.open_to_everyone)

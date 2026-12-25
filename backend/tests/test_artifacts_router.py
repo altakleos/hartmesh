@@ -205,7 +205,7 @@ def test_get_artifact_rejects_checkpoint_image_blob_metadata_mismatch(tmp_path, 
         ("deleted", True, "owner", 404),
         ("foreign", True, "owner", 200),
         ("foreign", False, "owner", 404),
-        ("shared", False, None, 200),
+        ("ownerless", False, None, 404),
     ],
 )
 def test_shared_image_blob_requires_existing_thread_access(tmp_path, monkeypatch, record_state, internal, owner_header, expected_status):
@@ -220,7 +220,7 @@ def test_shared_image_blob_requires_existing_thread_access(tmp_path, monkeypatch
     ref = BlobRef(sha256=hashlib.sha256(image_bytes).hexdigest(), size=len(image_bytes), kind="viewed-image", content_type="image/png")
     thread_store = MemoryThreadMetaStore(InMemoryStore())
     if record_state != "missing":
-        owner = "reader" if record_state == "owned" else None if record_state == "shared" else "owner"
+        owner = "reader" if record_state == "owned" else None if record_state == "ownerless" else "owner"
         asyncio.run(thread_store.create("thread-1", user_id=owner))
         if record_state == "deleted":
             # Checkpoint cleanup can fail independently of metadata deletion.

@@ -75,9 +75,9 @@ def started_again(browser):
         yield again
 
 
-@pytest.fixture(params=["sqlite", "postgres"])
-def real_gateway(request, tmp_path, monkeypatch):
-    """A signed-in browser at a started Gateway."""
+@contextmanager
+def installed(kind, tmp_path, monkeypatch, settings=""):
+    """Everything a Gateway starts from, with these ``settings`` more in its configuration. Gives the file of that."""
     from app.gateway import deps
     from app.gateway.auth import config as auth_config
     from deerflow.config import app_config, paths
@@ -88,7 +88,7 @@ def real_gateway(request, tmp_path, monkeypatch):
     (home / "skills" / "custom").mkdir()
     extensions = home / "extensions_config.json"
     extensions.write_text(json.dumps({"mcpServers": {}, "skills": {}}), encoding="utf-8")
-    with _database(request.param, home) as database:
+    with _database(kind, home) as database:
         config = tmp_path / "config.yaml"
         config.write_text(
             f"""\
@@ -105,11 +105,13 @@ skills:
   container_path: /mnt/skills
 memory:
   enabled: false
+scheduler:
+  enabled: true
 run_events:
   backend: db
 database:
 {database}
-""",
+{settings}""",
             encoding="utf-8",
         )
         monkeypatch.setenv("DEER_FLOW_HOME", str(home))
@@ -123,10 +125,23 @@ database:
             monkeypatch.setattr(module, name, None)
         app_config.reset_app_config()
         try:
-            with _started() as browser:
-                joined = browser.post("/api/v1/auth/register", json={"email": "person@example.com", "password": PASSWORD})
-                assert joined.status_code == 201, joined.text
-                browser.headers["X-CSRF-Token"] = browser.cookies["csrf_token"]
-                yield browser
+            yield config
         finally:
             app_config.reset_app_config()
+
+
+@contextmanager
+def signed_in():
+    """A new person's browser at a Gateway started for it."""
+    with _started() as browser:
+        joined = browser.post("/api/v1/auth/register", json={"email": "person@example.com", "password": PASSWORD})
+        assert joined.status_code == 201, joined.text
+        browser.headers["X-CSRF-Token"] = browser.cookies["csrf_token"]
+        yield browser
+
+
+@pytest.fixture(params=["sqlite", "postgres"])
+def real_gateway(request, tmp_path, monkeypatch):
+    """A signed-in browser at a started Gateway."""
+    with installed(request.param, tmp_path, monkeypatch), signed_in() as browser:
+        yield browser

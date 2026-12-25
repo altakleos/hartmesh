@@ -3,9 +3,11 @@ import { type ReactNode, useLayoutEffect } from "react";
 
 import { Button } from "@/components/ui/button";
 import { dateText } from "@/core/agent-instances/dates";
+import { keyNamedText } from "@/core/ai-models/companies";
 import { hostOf } from "@/core/ai-models/source-line";
 import type {
   AIModels,
+  Company,
   CompanyKeys,
   ModelProvider,
 } from "@/core/ai-models/types";
@@ -25,15 +27,16 @@ import { openAIModelsLayer } from "./layer";
 
 export interface Selection {
   id: string;
-  added?: { newNames: string[]; shared: boolean };
+  added?: { newNames: string[]; shared: boolean; companies?: Company[] };
 }
 
 export function useKeyCopy() {
   const { t, locale } = useI18n();
-  const copy = modelSettingsCopy(locale).company;
+  const { company: copy, companies } = modelSettingsCopy(locale);
   const { providerName } = useBranding();
   return {
     copy,
+    words: { copy: companies, locale },
     t,
     locale,
     provider: providerName ?? copy.fallback,
@@ -123,7 +126,7 @@ export function KeysList({
   showKey: (item: Selection) => void;
   adding: boolean;
 }) {
-  const { copy, t, provider, subject, locale } = useKeyCopy();
+  const { copy, words, t, provider, subject, locale } = useKeyCopy();
   const managed = keys.provider_managed || models.provider_keeps_keys;
   const restricted = managed || Boolean(keys.problem ?? models.problem);
   const selected = keys.keys.find((k) => k.id === selection?.id);
@@ -136,6 +139,7 @@ export function KeysList({
       });
   }, [missing, signal]);
   const added = selected && layer === "detail" && selection?.added;
+  const named = added && keyNamedText(added.companies, words);
   const name = selected?.provider
     ? models.model_providers[selected.provider]?.name
     : hostOf(selected?.address ?? null);
@@ -174,6 +178,7 @@ export function KeysList({
                 })}
               </p>
             )}
+            {named && <p>{named}</p>}
           </div>
           <Button variant="outline" onClick={() => closeSettingsLayers()}>
             {copy.back}

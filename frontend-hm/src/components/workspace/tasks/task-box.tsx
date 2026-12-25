@@ -56,9 +56,36 @@ export function SynthTaskBox({
   const previous = usePersonName(task.off?.previous_owner ?? "", "sentence");
   const { name, isOwner, owner } = reader;
   const next = task.next_run_at ? when(task.next_run_at) : null;
+  // It says "again" only where it will.
+  const again =
+    next && task.status === "enabled" && !task.next_blocked
+      ? page.runsAgain(next)
+      : null;
+  const notAllowed = isOwner
+    ? page.notAllowed
+    : page.notAllowedOf(owner ?? t.people.unknown);
   const gap = locale === "zh-CN" ? "" : " ";
   const join = (...parts: (string | null | false | undefined)[]) =>
     parts.filter(Boolean).join(gap);
+
+  function waiting(because: "question" | "answered" | "changes" | "working") {
+    const { waits } = page;
+    const asked = day(
+      task.piece?.attempt?.started_at ??
+        task.piece?.created_at ??
+        task.last?.at ??
+        "",
+    );
+    return {
+      question: () =>
+        isOwner
+          ? [waits.question(name, asked), page.answerBelow]
+          : [waits.questionOf(name, owner ?? t.people.unknown, asked)],
+      answered: () => [waits.answered(name), page.resumeBelow],
+      changes: () => [waits.changes(name), page.resumeBelow],
+      working: () => [waits.working(name)],
+    }[because]();
+  }
 
   function said(): [string, string?] {
     switch (box.kind) {
@@ -89,27 +116,19 @@ export function SynthTaskBox({
       case "waiting":
         return [copy.waitingFull, isOwner ? copy.waitingPause : undefined];
       case "skipped": {
-        const { waits } = page;
-        const asked = day(
-          task.piece?.attempt?.started_at ?? task.piece?.created_at ?? box.at,
-        );
-        const [why, below] = {
-          question: () =>
-            isOwner
-              ? [waits.question(name, asked), page.answerBelow]
-              : [waits.questionOf(name, owner ?? t.people.unknown, asked)],
-          answered: () => [waits.answered(name), page.resumeBelow],
-          changes: () => [waits.changes(name), page.resumeBelow],
-          working: () => [waits.working(name)],
-        }[box.because]();
+        const [why, below] = waiting(box.because);
         return [
           join(page.skipped(when(box.at)), why),
           join(isOwner && below, next && page.nextTime(next)),
         ];
       }
+      case "holding": {
+        const [why, below] = waiting(box.because);
+        return [why!, join(isOwner && below, next && page.skipsIfOpen(next))];
+      }
+      case "notAllowed":
+        return [page.doesNotRun(when(box.at)), notAllowed];
       case "didNotStart": {
-        const again =
-          next && task.status === "enabled" ? page.runsAgain(next) : null;
         if (box.why === "synth_paused")
           return [page.didNotRun(when(box.at), name), again ?? undefined];
         if (box.why === "waited_too_long")
@@ -117,9 +136,11 @@ export function SynthTaskBox({
         const detail = task.last?.detail;
         const why = detail?.file
           ? join(page.fileGone(detail.file, name), isOwner && page.otherFile)
-          : synthRefusal(t, detail?.code, reader, {
-              extra: detail ?? undefined,
-            });
+          : detail?.code === "ceiling"
+            ? notAllowed
+            : synthRefusal(t, detail?.code, reader, {
+                extra: detail ?? undefined,
+              });
         return [page.didNotStart(when(box.at)), join(why, again) || undefined];
       }
       case "first":
@@ -142,11 +163,11 @@ export function SynthTaskBox({
 
   const [first, more] = said();
   const [tone, Icon] =
-    box.kind === "didNotStart"
+    box.kind === "didNotStart" || box.kind === "notAllowed"
       ? (["bad", CircleAlertIcon] as const)
       : box.kind === "skipped"
         ? (["warn", SkipForwardIcon] as const)
-        : ["off", "paused", "synthPaused", "held"].includes(box.kind)
+        : ["off", "paused", "synthPaused", "held", "holding"].includes(box.kind)
           ? (["warn", PauseIcon] as const)
           : ([
               "quiet",

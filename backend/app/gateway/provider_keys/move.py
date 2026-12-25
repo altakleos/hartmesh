@@ -689,5 +689,7 @@ async def start_key_stores(sessions, config, *, register_search=None, environ: M
     # The choices once every key is held: the default kept at the upgrade is the one in force with them.
     await load_choices(sessions, config)
     choices = held_choices()
-    chosen = bool(choices.off()) or (choices.default is not None and choices.default.name != config.default_row())
+    # A switch that is on counts where the list starts the row switched off: *config* was read without it.
+    kept_on = bool(choices.switches) and any(info.marked for info in config.row_infos())
+    chosen = bool(choices.off()) or kept_on or (choices.default is not None and choices.default.name != config.default_row())
     return service, applied or bool(company_keys.held().keys) or bool(company_keys.moved()) or bool(held_states().by_subject) or chosen

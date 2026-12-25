@@ -37,6 +37,8 @@ type SettingsHistory = {
   layers?: string[];
   /** It is the entry of `LINK_PAGE`. */
   link?: boolean;
+  /** Opened from a page, to which its "Back" returns. */
+  direct?: boolean;
 };
 
 /** Pages with this prefix are drawn from history, so their entries stay open. */
@@ -288,6 +290,38 @@ export function openChatApp(
     app,
   );
 }
+/** A section, or a page inside it, over a page to which "Back" returns. */
+export function openPageOver(
+  section: SettingsSectionId,
+  app: string | undefined,
+  opener: HTMLElement,
+) {
+  if (snapshot.open || moving) return;
+  snapshot = { ...snapshot, opener };
+  write(
+    "pushState",
+    section,
+    {
+      depth: 1,
+      fromLink: false,
+      direct: true,
+      appDepth: app ? 1 : 0,
+      appLayers: 0,
+    },
+    app,
+  );
+}
+/** Another section above the open one, to which "Back" returns. */
+export function openSectionOver(section: SettingsSectionId) {
+  if (moving) return;
+  const marker = settingsHistory() ?? { depth: 0, fromLink: true };
+  write(
+    "pushState",
+    section,
+    { ...marker, depth: marker.depth + 1, appDepth: 0 },
+    "",
+  );
+}
 /** Another page in the place of this one, so that Back does not return here. */
 export function replaceChatApp(app: string) {
   write("replaceState", "channels", settingsHistory(), app);
@@ -322,7 +356,7 @@ export function backToSettingsList() {
   if (
     marker &&
     !marker.layers?.length &&
-    marker.depth > (marker.fromLink ? 0 : 1)
+    (marker.direct || marker.depth > (marker.fromLink ? 0 : 1))
   ) {
     travel(1);
   } else {

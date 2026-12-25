@@ -12,6 +12,7 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from app.gateway.scheduled_task_errors import scheduler_error
+from app.gateway.unowned_chats import owned_by
 from deerflow.persistence.scheduled_task_runs.finalization import is_host_pause_marker
 from deerflow.persistence.scheduled_tasks.model import RUN_CONTEXT_MODES
 from deerflow.scheduler.schedules import MAX_INTERVAL_SECONDS, canonical_once_run_at, next_run_at, normalize_cron_expression, parse_interval_seconds, validate_timezone
@@ -225,7 +226,7 @@ async def validate_scheduled_task_create(
     if body.context_mode == "reuse_thread":
         if not body.thread_id:
             raise scheduler_error(422, "reuse_thread_requires_thread", "reuse_thread requires thread_id")
-        if not await thread_store.check_access(body.thread_id, user_id, require_existing=True):
+        if not await owned_by(thread_store, body.thread_id, user_id):
             raise scheduler_error(404, "thread_not_found", "Thread not found")
     if body.schedule_type not in SCHEDULE_TYPES:
         raise scheduler_error(422, "invalid_schedule_type", "Unsupported schedule_type")
@@ -354,7 +355,7 @@ async def validate_scheduled_task_update(
     if effective_context_mode == "reuse_thread":
         if not effective_thread_id:
             raise scheduler_error(422, "reuse_thread_requires_thread", "reuse_thread requires thread_id")
-        if not await thread_store.check_access(str(effective_thread_id), user_id, require_existing=True):
+        if not await owned_by(thread_store, str(effective_thread_id), user_id):
             raise scheduler_error(404, "thread_not_found", "Thread not found")
     elif effective_context_mode == "fresh_thread_per_run" and ("context_mode" in updates or "thread_id" in updates):
         updates["thread_id"] = None

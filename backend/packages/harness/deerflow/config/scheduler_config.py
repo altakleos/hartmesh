@@ -38,8 +38,8 @@ class SchedulerConfig(BaseModel):
         le=86400,
         description=(
             "The same bound for work that a scheduled task starts on a synth. Past it the host asks the work to stop, and "
-            "the occurrence ends when the work has. Work a person starts or resumes has no bound. No scheduled task "
-            "starts work on a synth yet, so nothing uses this. Captured at startup."
+            "the occurrence ends when the work has. Unset, nothing bounds it. Work a person starts or resumes has no "
+            "bound. Captured at startup."
         ),
     )
     min_once_delay_seconds: int = Field(default=60, ge=1, le=86400)

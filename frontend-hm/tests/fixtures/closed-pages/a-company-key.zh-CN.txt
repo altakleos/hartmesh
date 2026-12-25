@@ -1,0 +1,192 @@
+## the keys
+- dialog "设置":
+  - heading "设置" [level=2]
+  - button "关闭"
+  - navigation "设置分类":
+    - list:
+      - listitem:
+        - button "账号": 账号 default@test.local
+      - listitem:
+        - button "外观": 外观 浅色 · 中文
+      - listitem:
+        - button "通知": 通知 此浏览器已阻止通知
+      - listitem:
+        - button "渠道"
+      - listitem:
+        - button "记忆"
+      - listitem:
+        - button "连接": 连接 尚无连接
+      - listitem:
+        - button "关于": 关于 版本与支持
+    - heading "管理员设置" [level=3]
+    - list:
+      - listitem:
+        - button "人员和席位"
+      - listitem:
+        - button "AI 模型": AI 模型 已开启 7 个模型
+      - listitem:
+        - button "技能"
+  - region "你公司自己的密钥":
+    - button "返回设置"
+    - heading "你公司自己的密钥" [level=1]
+    - paragraph: 如果你的公司在模型提供商（如 Anthropic 或 OpenAI）有自己的账户，你可以在这里添加该账户的密钥。
+    - paragraph: 大多数公司无需添加密钥。不添加密钥也能使用 Northwind 提供的模型。
+    - button "添加密钥"
+
+## the model providers
+- dialog "设置":
+  - heading "设置" [level=2]
+  - button "关闭"
+  - navigation "设置分类":
+    - list:
+      - listitem:
+        - button "账号": 账号 default@test.local
+      - listitem:
+        - button "外观": 外观 浅色 · 中文
+      - listitem:
+        - button "通知": 通知 此浏览器已阻止通知
+      - listitem:
+        - button "渠道"
+      - listitem:
+        - button "记忆"
+      - listitem:
+        - button "连接": 连接 尚无连接
+      - listitem:
+        - button "关于": 关于 版本与支持
+    - heading "管理员设置" [level=3]
+    - list:
+      - listitem:
+        - button "人员和席位"
+      - listitem:
+        - button "AI 模型": AI 模型 已开启 7 个模型
+      - listitem:
+        - button "技能"
+  - region "添加密钥":
+    - button "返回设置"
+    - heading "添加密钥" [level=1]
+    - text: 第 1 步，共 3 步
+    - paragraph: 密钥来自哪里？
+    - heading "已通过 HartMesh 测试" [level=2]
+    - list:
+      - listitem:
+        - button "Relayco"
+    - heading "其他来源" [level=2]
+    - list:
+      - listitem:
+        - button "其他地址 用于未列出的模型提供商。其帮助页面必须说明可与面向 OpenAI 开发的应用配合使用。"
+
+## the key editor
+- dialog "设置":
+  - heading "设置" [level=2]
+  - button "关闭"
+  - navigation "设置分类":
+    - list:
+      - listitem:
+        - button "账号": 账号 default@test.local
+      - listitem:
+        - button "外观": 外观 浅色 · 中文
+      - listitem:
+        - button "通知": 通知 此浏览器已阻止通知
+      - listitem:
+        - button "渠道"
+      - listitem:
+        - button "记忆"
+      - listitem:
+        - button "连接": 连接 尚无连接
+      - listitem:
+        - button "关于": 关于 版本与支持
+    - heading "管理员设置" [level=3]
+    - list:
+      - listitem:
+        - button "人员和席位"
+      - listitem:
+        - button "AI 模型": AI 模型 已开启 7 个模型
+      - listitem:
+        - button "技能"
+  - region "添加密钥":
+    - button "返回设置"
+    - heading "添加密钥" [level=1]
+    - text: 第 2 步，共 3 步 Relayco 密钥
+    - textbox "Relayco 密钥":
+      - /placeholder: 粘贴密钥
+    - paragraph: 在账户中创建。
+    - link "打开该页面":
+      - /url: https://relayco.example/
+    - paragraph: 密钥保存后，只会显示最后四个字符。
+    - paragraph: 对话会发送给 Relayco。
+    - paragraph: 只要其中一个模型回答，包括代替其他模型回答时，整个对话及其文件都会发送给 Relayco，由其转发给各模型的运营方，并向你的公司收费。
+    - button "检查密钥"
+
+## the models of the key
+- dialog "设置":
+  - heading "设置" [level=2]
+  - button "关闭"
+  - navigation "设置分类":
+    - list:
+      - listitem:
+        - button "账号": 账号 default@test.local
+      - listitem:
+        - button "外观": 外观 浅色 · 中文
+      - listitem:
+        - button "通知": 通知 此浏览器已阻止通知
+      - listitem:
+        - button "渠道"
+      - listitem:
+        - button "记忆"
+      - listitem:
+        - button "连接": 连接 尚无连接
+      - listitem:
+        - button "关于": 关于 版本与支持
+    - heading "管理员设置" [level=3]
+    - list:
+      - listitem:
+        - button "人员和席位"
+      - listitem:
+        - button "AI 模型": AI 模型 已开启 7 个模型
+      - listitem:
+        - button "技能"
+  - region "添加密钥":
+    - button "返回设置"
+    - heading "添加密钥" [level=1]
+    - text: 第 3 步，共 3 步
+    - paragraph: 要使用此密钥的哪些模型？
+    - heading "Northwind 已提供" [level=2]
+    - paragraph: 大家会继续使用 Northwind 提供的模型。当这些模型无法回答时（包括用完 Northwind 提供的 AI 用量后），会使用你的密钥回答。你的公司会为这些回答向 Relayco 付费。
+    - list:
+      - listitem:
+        - checkbox "Blue" [checked]
+        - text: Blue
+    - heading "这里的人可以使用的新模型" [level=2]
+    - paragraph: 会添加到每个人的菜单中。你的公司向 Relayco 付费。
+    - list:
+      - listitem:
+        - checkbox "Amber"
+        - text: Amber
+    - paragraph: 添加时会向每个模型发送一条简短消息进行测试。Relayco 可能会为此收费。
+    - button "添加 1 个模型"
+
+## asked
+GET /api/agent-instances/notices
+GET /api/ai-models
+GET /api/ai-models/summary
+GET /api/ai-models/web-search
+GET /api/channels/providers
+GET /api/company-model-keys
+GET /api/connections
+GET /api/features
+GET /api/human-input ?limit&offset&view
+GET /api/memory
+GET /api/models
+GET /api/plugins
+GET /api/provider-keys/catalog
+GET /api/scheduled-tasks/notices
+GET /api/skills
+GET /api/suggestions/config
+GET /api/threads/{id}/uploads/limits
+GET /api/v1/auth/me
+GET /api/v1/auth/preferences
+GET /api/v1/themes
+POST /api/company-model-keys/check {key, provider}
+POST /api/langgraph/threads/search {limit, metadata.deerflow_sidecar, metadata.parent_thread_id, offset, sort_by, sort_order}
+POST /api/langgraph/threads/search {limit, offset, select[], sort_by, sort_order}
+POST /api/threads/{id}/workspace/prewarm

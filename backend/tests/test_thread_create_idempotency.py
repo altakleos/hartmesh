@@ -322,6 +322,7 @@ async def test_create_losing_lease_preserves_peer_checkpoint(thread_store, pause
     paused, resume, read_cancelled = asyncio.Event(), asyncio.Event(), asyncio.Event()
     config = {"configurable": {"thread_id": thread_id, "checkpoint_ns": ""}}
     async with AsyncSqliteSaver.from_conn_string(str(tmp_path / "checkpoints.db")) as saver:
+        await saver.setup()  # As the server does before it takes a request.
         if pause_at == "read":
             get_tuple = saver.aget_tuple
 

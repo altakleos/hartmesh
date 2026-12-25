@@ -114,8 +114,8 @@ Shared attachment feedback uses public `attachment_delivery_text`, preserves rou
 8. Telegram previews: 1s private/3s group, 20/min, 4096 chars. Drop 429s. Split final overflow. Cap new final-send flood waits at 60s/retry. Only private chats set `allow_sending_without_reply`. Degrade missing targets atomically. Keep group/forum routing/retries and durable owner aliases. Log one stream mapping traceback per answer, then DEBUG. Continue delivery/retries.
 9. DingTalk AI Cards (`card_template_id`): `runs.stream()` → create card with initial text → `PUT /v1.0/card/streaming` → finalize (`is_final=True`). Creation/streaming failure uses `sampleMarkdown`; tables preserve escaped pipes and empty edge cells. Card calls get the channel token, not the SDK's.
 10. For commands (`/new`, `/status`, `/models`, `/model`, `/memory`, `/goal`, `/agent`, `/help`): handle locally or query Gateway API. `/agent list` reads the effective owner's Custom Agents; `/agent use <name>` validates in the same owner bucket, creates a new thread, and persists `channel_agent_name` in its metadata. A Custom Agent writes canonical `metadata.agent_name` so thread-search routes Web continuation to `/workspace/agents/<name>/chats/<thread_id>`; `lead_agent` omits it and stays on the ordinary chat route. 
-`/model <name>` stores `channel_model_name` on this thread. Keep sending the pin if
-the row disappears. `/model` reports the effective model and `/model default` clears
+`/model <name>` stores `channel_model_name`; see `docs/CHAT_MODEL_CHOICE.md`. Keep it if
+the row goes. `/model` reports the effective model and `/model default` clears
 the pin. Wait and stream clients read the acknowledged run's events, including
 its caption or error class. A terminal fallback in `values` may be the only
 failure signal. Read `custom` for withdrawals. Managed Telegram verifies

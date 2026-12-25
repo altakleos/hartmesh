@@ -70,6 +70,8 @@ class HumanInput:
         gone = await timed_tasks.gone_on(session, [work.id]) if can_write and row.state != "closed" else ()
         first = (await self._answered_first(session, [row.id])).get(row.id)
         values = self._values(actor, parent, work, row, can_write=can_write, holds=holds, first=first, read_revision=read.revision if read else 0, gone=gone)
+        if timed_tasks.SYNTH_TASKS_READY:
+            values |= (await task_access.whose(session, [work.id], actor.subject_id))[work.id]
         return await self.work._redact(session, actor, parent, values)
 
     def _values(self, actor, parent, work, row, *, can_write, holds, first, read_revision, gone):
@@ -109,11 +111,12 @@ class HumanInput:
         seen = {request_id: revision for request_id, revision in await session.execute(reads)}
         gone = await timed_tasks.gone_on(session, {work.id for row, _parent, work in found if row.state != "closed"})
         if timed_tasks.SYNTH_TASKS_READY:
-            held = await task_access.held_by(session, {work.id for _row, _parent, work in found}, actor.subject_id)
+            whose = await task_access.whose(session, {work.id for _row, _parent, work in found}, actor.subject_id)
+            held = {work_id for work_id, stands in whose.items() if stands["mine"] is not None}
         else:
-            held = {work.id for _row, parent, work in found if parent.owner_id == actor.subject_id}
+            whose, held = {}, {work.id for _row, parent, work in found if parent.owner_id == actor.subject_id}
         first = await self._answered_first(session, [row.id for row, *_ in found])
-        values = [self._values(actor, parent, work, row, can_write=can_write, holds=work.id in held, first=first.get(row.id), read_revision=seen.get(row.id, 0), gone=gone) for row, parent, work in found]
+        values = [self._values(actor, parent, work, row, can_write=can_write, holds=work.id in held, first=first.get(row.id), read_revision=seen.get(row.id, 0), gone=gone) | whose.get(work.id, {}) for row, parent, work in found]
         return [{key: kept for key, kept in value.items() if key != "sources"} for value in values]
 
     @staticmethod

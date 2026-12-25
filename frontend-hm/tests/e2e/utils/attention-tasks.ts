@@ -21,7 +21,9 @@ export const PIECE = "c".repeat(32);
 export const ago = (days: number) =>
   new Date(Date.now() - days * DAY).toISOString();
 const waits = (entry: AttentionEntry) =>
-  entry.kind === "request" ? entry.request.state === "pending" : entry.waits;
+  entry.kind === "request"
+    ? entry.request.state === "pending" || !!entry.to_resume
+    : entry.waits;
 
 /** Attention with what a synth's repeating task came to, beside a question and a result to review. */
 export async function prepareTaskAttention(page: Page) {

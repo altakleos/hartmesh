@@ -30,6 +30,10 @@ export interface InputRequest {
   can_recover_management: boolean;
   can_answer: boolean;
   can_decide: boolean;
+  /** Whose task it is, where synths have tasks. */
+  giver_id?: string | null;
+  /** Why the task is in the reader's hands; null where it is not. */
+  mine?: "giver" | "account-off" | "account-deleted" | null;
   updated_at: string;
   receipt?: {
     operation_id: string;

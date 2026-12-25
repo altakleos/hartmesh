@@ -665,6 +665,7 @@ class WorkExecution:
             creator_id=parent.principal_id,
             giver_id=held.giver_id or held.holder_id,
             open_to_everyone=self.work.opened(parent, held.open),
+            news_from=datetime.now(UTC),
             objective=request.statement,
             success_criteria=request.success_criteria,
             responsibility=request.responsibility,

@@ -228,6 +228,94 @@ test("unknown stop outcomes offer only a manual exact retry", async () => {
   await waitFor(() => expect(api.commandWork).toHaveBeenCalledTimes(2));
   expect(rs.mocked(api.commandWork).mock.calls[1]![2]).toEqual(body);
 });
+test.each(["cancelled", "failed", "succeeded"] as const)(
+  "a stop that failed is told until the work has ended: %s",
+  async (status) => {
+    rs.mocked(api.commandWork).mockRejectedValueOnce(new TypeError("PRIVATE"));
+    const props = options();
+    const view = show(props);
+    fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+    fireEvent.click(screen.getByRole("button", { name: "Stop now" }));
+    const failed = "The work could not be stopped. Try again.";
+    await screen.findByText(failed);
+    const as = (status: "stopping" | "cancelled" | "failed" | "succeeded") =>
+      view.rerender(
+        view.ui({
+          ...props,
+          record: {
+            ...props.record,
+            attempt: { ...props.record.attempt!, status },
+          },
+        }),
+      );
+    // The server wrote it down, and may not have passed it on.
+    as("stopping");
+    expect(screen.getByText(failed)).toBeTruthy();
+    as(status);
+    expect(screen.queryByText(failed)).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "Retry same request" }),
+    ).toBeNull();
+  },
+);
+const newer = (props: WorkAttemptBoxProps, id = "f".repeat(32)) => ({
+  ...props,
+  record: { ...props.record, attempt: { ...props.record.attempt!, id } },
+});
+test.each([
+  ["got no answer", () => Promise.reject(new TypeError("PRIVATE"))],
+  [
+    "came too late",
+    () =>
+      Promise.reject(
+        new api.InstanceApiError(409, "PRIVATE", "no-running-attempt"),
+      ),
+  ],
+])("a stop that %s says so once newer work is there", async (_, answer) => {
+  rs.mocked(api.commandWork).mockImplementationOnce(answer);
+  const props = options();
+  const view = show(props);
+  fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+  fireEvent.click(screen.getByRole("button", { name: "Stop now" }));
+  await screen.findByText(/could not be stopped|nothing to stop/);
+  view.rerender(view.ui(newer(props)));
+  expect(screen.getByRole("status").textContent).toBe(
+    "The work you wanted to stop has already ended. Researcher is working on this again.",
+  );
+  expect(screen.queryByRole("button", { name: /^Retry/ })).toBeNull();
+  expect(screen.getByRole("button", { name: "Stop" })).toBeTruthy();
+});
+test("newer work that comes while a stop is under way does not take its answer away", async () => {
+  let fail!: (error: Error) => void;
+  rs.mocked(api.commandWork).mockReturnValueOnce(
+    new Promise((_, reject) => (fail = reject)),
+  );
+  const props = options();
+  const view = show(props);
+  fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+  fireEvent.click(screen.getByRole("button", { name: "Stop now" }));
+  view.rerender(view.ui(newer(props)));
+  await act(async () => fail(new TypeError("PRIVATE")));
+  expect(screen.getByRole("status").textContent).toMatch(
+    /has already ended\. Researcher is working/,
+  );
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+test("newer work can be stopped although the stop of the last one arrived", async () => {
+  const props = options();
+  const view = show(props);
+  fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+  fireEvent.click(screen.getByRole("button", { name: "Stop now" }));
+  await screen.findByText(/^Stopping Researcher/);
+  view.rerender(view.ui(newer(props)));
+  expect(screen.queryByRole("status")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+  fireEvent.click(screen.getByRole("button", { name: "Stop now" }));
+  await waitFor(() => expect(api.commandWork).toHaveBeenCalledTimes(2));
+  expect(rs.mocked(api.commandWork).mock.calls[1]![2]).toMatchObject({
+    attempt_id: "f".repeat(32),
+  });
+});
 test("the owner stops what another person started", () => {
   const props = options();
   props.record.attempt!.requester_id = "colleague";
@@ -255,6 +343,20 @@ test("the conversation of an attempt is a link only for who may read it", () => 
   view.rerender(view.ui(props));
   expect(link()).toBeNull();
   expect(screen.getByText(enUS.synths.work.privateAttempt)).toBeTruthy();
+});
+test("work that began at its time was started by nobody", () => {
+  const props = options();
+  props.record.attempt!.started_at = "2026-10-16T07:12:00Z";
+  props.record.attempt!.by_schedule = true;
+  const view = show(props);
+  const said = (locale: string) =>
+    new Intl.DateTimeFormat(locale, { timeStyle: "short" }).format(
+      new Date(props.record.attempt!.started_at!),
+    );
+  expect(view.container.textContent).toContain(
+    `Researcher is working on this. Started at ${said("en-US")} by itself, as scheduled.`,
+  );
+  expect(view.container.textContent).not.toContain("Jordan");
 });
 test("the start line stays on the admitted time as the assignment updates", () => {
   const props = options();

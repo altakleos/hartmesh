@@ -103,6 +103,7 @@ async def read(sessions, catalog=None) -> dict:
 
     rows = []
     for row in infos:
+        # None also where the list starts the row switched off: nobody did it.
         off = {"by": row.off.by or None, "at": row.off.at.isoformat()} if row.off else None
         rows.append(
             dict(
@@ -111,11 +112,13 @@ async def read(sessions, catalog=None) -> dict:
                 display_name=row.display_name,
                 logo=logo_of(catalog, row.model_provider, row.model_id, row.display_name or row.name),
                 asked=[asdict(source) if source.kind == "company" else {"kind": "provider"} for source in row.sources],
-                on=row.off is None,
+                on=row.on,
                 switched_off=off,
                 default=row.name == view.default,
                 answering=config.answers(row.name),
                 **stats(row.name),
+                # Only where the pack gives one: the answer is as it was for a pack without headings.
+                **({"good_for": row.good_for} if row.good_for else {}),
             )
         )
 

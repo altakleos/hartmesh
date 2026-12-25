@@ -29,6 +29,7 @@ import {
   type TelegramFeature,
   selectWorkspacePresentation,
 } from "./api";
+import { featuresKey } from "./where-text-goes";
 
 /** All feature observers share transport, retries and the identity's cache. */
 export function useFeatures<T>(
@@ -40,7 +41,7 @@ export function useFeatures<T>(
 ) {
   const { user } = useAuth();
   return useQuery({
-    queryKey: ["features", user?.id ?? null, user?.system_role ?? null],
+    queryKey: featuresKey(user?.id ?? null, user?.system_role ?? null),
     queryFn: fetchFeatures,
     select,
     // Re-check when a consumer mounts or the window regains focus, preserving

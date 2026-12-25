@@ -24,6 +24,8 @@ READ_BEFORE_WRITE_ELISION_PLACEHOLDER_TEMPLATE = "[payload elided: {chars} chars
 # must not initialize the tool/subagent packages while importing this key.
 CONVERSATION_READER_CONTEXT_KEY = "__conversation_reader"
 CONVERSATION_TOOL_USE = "deerflow.tools.conversation:read_conversation"
+# Host-only as well: reads what "Who can see what" says to the person of this run.
+WHO_CAN_SEE_CONTEXT_KEY = "__who_can_see"
 # The Gateway sizes reader pages by this tool's tool-output budget entry.
 CONVERSATION_TOOL_NAME = "read_conversation"
 

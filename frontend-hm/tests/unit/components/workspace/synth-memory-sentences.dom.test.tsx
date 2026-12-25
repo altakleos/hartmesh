@@ -12,6 +12,7 @@ rs.mock("@/core/auth/AuthProvider", () => ({
   }),
 }));
 const features = rs.hoisted(() => ({
+  useSynthTasks: () => false,
   useAgentInstances: () => ({
     known: true,
     enabled: true,

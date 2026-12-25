@@ -27,6 +27,7 @@ export function LowRow({
   name,
   picture,
   mark,
+  aside,
   state,
   links = [],
   linksBelow = false,
@@ -42,6 +43,8 @@ export function LowRow({
   name: ReactNode;
   picture?: ReactNode;
   mark?: ReactNode;
+  /** At the end of the name's first line; below it only where the name has no room. */
+  aside?: ReactNode;
   state?: ReactNode;
   /** Named after each link for a screen reader, where rows repeat a label. */
   linkSubject?: string;
@@ -56,6 +59,21 @@ export function LowRow({
   children?: ReactNode;
 }) {
   const under = picture ? "col-start-2" : "col-start-1";
+  const title = (
+    <div
+      className={cn(
+        "flex flex-wrap items-center gap-x-[8px] gap-y-[4px]",
+        // Grows with the text: large on a narrow screen, `aside` goes below
+        // instead of leaving the name a letter a line.
+        aside && "min-w-[min(100%,8rem)] flex-1",
+      )}
+    >
+      <bdi className="min-w-0 text-sm font-medium [overflow-wrap:anywhere]">
+        {name}
+      </bdi>
+      {mark}
+    </div>
+  );
   return (
     <li
       {...item}
@@ -76,12 +94,15 @@ export function LowRow({
           </div>
         )}
         <div className="min-w-0">
-          <div className="flex flex-wrap items-center gap-x-[8px] gap-y-[4px]">
-            <bdi className="min-w-0 text-sm font-medium [overflow-wrap:anywhere]">
-              {name}
-            </bdi>
-            {mark}
-          </div>
+          {aside ? (
+            // Not by the baseline: of a button with several lines, WebKit takes the last.
+            <div className="flex flex-wrap items-start gap-x-[8px]">
+              {title}
+              <span className="ms-auto shrink-0 text-sm">{aside}</span>
+            </div>
+          ) : (
+            title
+          )}
           {(Boolean(state) || links.length > 0) && (
             <div className="flex flex-wrap items-center gap-x-[12px]">
               {state && (

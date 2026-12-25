@@ -71,6 +71,7 @@ export function synthTask(overrides: Partial<SynthTask> = {}): SynthTask {
   return {
     id: "count",
     name: "Count the shelves",
+    next_blocked: null,
     synth: {
       id: SYNTH,
       name: "Stock keeper",

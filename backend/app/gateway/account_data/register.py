@@ -208,6 +208,7 @@ TABLES: tuple[Table, ...] = (
     ),
     Table("installation_facts", STAYS, _NOBODY, plain="name at"),
     Table("user_preferences", GOES, _OWN, found={"user_id": PERSON}, people="user_id key value"),
+    Table("first_page_rows", GOES, _OWN, found={"user_id": PERSON}, people="user_id key days used_at settled_at"),
     Table("personal_access_tokens", GOES, _OWN, found={"user_id": PERSON}, people="id user_id name last_used_at", plain="token_digest scopes expires_at created_at revoked_at", after=(*_BEFORE_HELD, "identity_holds")),
     Table(
         "identity_holds",
@@ -259,6 +260,7 @@ TABLES: tuple[Table, ...] = (
         plain="id source_kind task_run_id run_id event provider status claim_token attempts parked_attempts max_attempts available_at created_at updated_at sent_at",
     ),
     Table("thread_read_versions", GOES, _OWN, found={"user_id": PERSON}, people="user_id", plain="version"),
+    Table("thread_model_choices", GOES, "The model and thinking time this person chose for a chat; others have their own rows.", found={"user_id": PERSON, "thread_id": CHAT}, people="thread_id user_id", plain="model_name mode changed_at"),
     Table("thread_read_markers", GOES, "How far this person has read; others have their own rows.", found={"user_id": PERSON, "thread_id": CHAT}, people="user_id thread_id", plain="seen_change_seq updated_at"),
     Table("feedback", GOES, "This person's own rating.", found={"user_id": PERSON, "thread_id": CHAT}, people="thread_id user_id rating comment", plain="feedback_id run_id message_id created_at"),
     Table(
@@ -602,7 +604,7 @@ TABLES: tuple[Table, ...] = (
         "A sign-in this person began. One that may have added the chat app without leaving a token is the company's to know of, and stays until the operator was told, a month at most.",
         found={"user_id": PERSON},
         people="user_id outcome_detail outcome_account",
-        plain="state_hash service_id scope client_id code_verifier_enc return_to outcome client_origin created_at expires_at consumed_at outcome_at outcome_seen_at choice",
+        plain="state_hash service_id scope client_id code_verifier_enc return_to outcome client_origin created_at expires_at consumed_at outcome_at outcome_seen_at choice switches_on switch_seen_at",
     ),
     Table(
         "mcp_oauth_tokens",
