@@ -68,7 +68,7 @@ def test_without_the_folder_one_line_says_so(tmp_path):
 
 
 @pytest.mark.parametrize("would,words", [(False, "switches off"), (True, "would switch off")])
-def test_marks_come_with_usage_numbers(pack, would, words):  # noqa: F811
+def test_marks_come_with_usage_numbers(ready, pack, would, words):  # noqa: F811
     for index in (1, 2, 3):
         pack.models[index]["starts_off"] = True
     use = Use({"passed": 3, "several": 1, "own": 9}, {"passed": 1, "own": 4})
@@ -139,7 +139,7 @@ def answered(install, name: str, *people: str) -> None:  # noqa: F811
 COUNTED = "Users within 30 days: 2. Custom agents: 1"
 
 
-def test_cn_models_says_where_text_goes_and_whom_a_mark_switched_off(installed, cn):  # noqa: F811
+def test_cn_models_says_where_text_goes_and_whom_a_mark_switched_off(ready, installed, cn):  # noqa: F811
     code, report = cn()
     assert code == 0, report
     assert report["where_text_goes"] == ["own: Rillgate Works", "passed: Rillgate Works, then Fallowmere", "everybody's chats can go to: Rillgate Works, Fallowmere"]
@@ -153,6 +153,16 @@ def test_cn_models_says_where_text_goes_and_whom_a_mark_switched_off(installed, 
     assert cn()[1]["marks"] == []
 
 
+def test_while_the_pages_are_closed_a_mark_is_named_and_switches_nothing_off(installed, cn, capsys, monkeypatch, tmp_path):  # noqa: F811
+    waits = ["passed: the mark does not count before the pages about it are open"]
+    found = candidate(write_pack(tmp_path / "next", marked=("passed",)), capsys, monkeypatch)
+    assert found["marks"] == waits
+    assert found["where_text_goes"][-1] == "everybody's chats can go to: Rillgate Works, Fallowmere"
+    write_pack(installed.root / "pack", marked=("passed",))
+    installed.start()
+    assert cn()[1]["marks"] == waits
+
+
 def candidate(directory: Path, capsys, monkeypatch) -> dict:
     from app.connections import cli
 
@@ -164,7 +174,7 @@ def candidate(directory: Path, capsys, monkeypatch) -> dict:
     return json.loads(capsys.readouterr().out)["pack"]
 
 
-def test_a_candidate_pack_says_what_its_marks_would_switch_off(installed, cn, capsys, monkeypatch, tmp_path):  # noqa: F811
+def test_a_candidate_pack_says_what_its_marks_would_switch_off(ready, installed, cn, capsys, monkeypatch, tmp_path):  # noqa: F811
     found = candidate(write_pack(tmp_path / "next", marked=("passed",)), capsys, monkeypatch)
     assert found["marks"] == [f"the mark would switch off passed. {COUNTED}"]
     assert found["where_text_goes"] == ["own: Rillgate Works", "passed: Rillgate Works, then Fallowmere; the model list starts it switched off", "everybody's chats can go to: Rillgate Works"]
@@ -173,7 +183,7 @@ def test_a_candidate_pack_says_what_its_marks_would_switch_off(installed, cn, ca
     assert cn()[1]["marks"] == []
 
 
-def test_a_candidate_keeps_a_model_that_was_the_default_once(installed, cn, capsys, monkeypatch, tmp_path):  # noqa: F811
+def test_a_candidate_keeps_a_model_that_was_the_default_once(ready, installed, cn, capsys, monkeypatch, tmp_path):  # noqa: F811
     choose("passed")
     choose("own")
     found = candidate(write_pack(tmp_path / "next", marked=("passed",)), capsys, monkeypatch)
@@ -184,7 +194,7 @@ def test_a_candidate_keeps_a_model_that_was_the_default_once(installed, cn, caps
     assert "passed" in {line.split(":")[0] for line in cn()[1]["choices"] if ": on" in line}
 
 
-def test_moving_the_default_off_a_flagged_model_is_warned_about(installed, cn, capsys, monkeypatch, tmp_path):  # noqa: F811
+def test_moving_the_default_off_a_flagged_model_is_warned_about(ready, installed, cn, capsys, monkeypatch, tmp_path):  # noqa: F811
     def named(root: Path, default: str) -> Path:
         path = root / "models/models.yaml"
         path.write_text(yaml.safe_dump({**yaml.safe_load(path.read_text(encoding="utf-8")), "default": default}), encoding="utf-8")
@@ -231,7 +241,7 @@ def test_while_the_pages_are_closed_a_pack_that_says_nothing_new_is_reported_as_
     assert "models_refused" in candidate(root, capsys, monkeypatch)
 
 
-def test_the_check_of_a_customers_file_says_the_same(installed, cn, capsys, tmp_path):  # noqa: F811
+def test_the_check_of_a_customers_file_says_the_same(ready, installed, cn, capsys, tmp_path):  # noqa: F811
     from app.connections import cli
 
     proposed = tmp_path / "proposed.yaml"

@@ -229,7 +229,8 @@ def test_external_memory_is_listed(pack):  # noqa: F811
 # ── an administrator ──────────────────────────────────────────────────────────
 
 
-def test_an_administrator_reads_each_model_and_what_a_switch_changes(pack):  # noqa: F811
+def test_an_administrator_reads_each_model_and_what_a_switch_changes(pack, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(where_text_goes, "WHERE_TEXT_GOES_READY", True)
     pack.off = {"several", "nobody", "alone"}
     pack.key("passed", address="https://box.test:8443/v1")
     pack.models[0]["starts_off"] = True

@@ -6686,7 +6686,8 @@ appear in requests:
   enable it with its switch, as the default, or for a company key. Existing
   installations are affected as well, except for models already enabled in one
   of these ways. The default is exempt, and combining both on one row of a file
-  is an error.
+  is an error. In releases without the new AI models page the flag has no effect;
+  `cn models` says so.
 - `good_for` (row, or model in a provider description, where the row has
   precedence) assigns a group, `most_work` or `harder_work`. The groups are shown
   in this sequence, followed by ungrouped models, and fallbacks are chosen

@@ -49,7 +49,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal
 
-from deerflow.config import key_states, model_choices
+from deerflow.config import key_states, model_choices, where_text_goes
 from deerflow.config.key_states import NO_STATES, States
 from deerflow.config.model_choices import NO_CHOICES, Choices, Row, RowInfo, Source
 from deerflow.config.model_config import ModelConfig
@@ -324,7 +324,10 @@ def _switched(config: AppConfig, choices: Choices, choice_rows: list[Row], model
     marked = _said(config, "starts_off")
     headings = _headings(config, choice_rows, held_keys.providers)
     switches = model_choices.switches_of(choice_rows, choices)
-    waiting = model_choices.starting_off(choice_rows, marked, choices, _requested_default(config), keyed(held_keys) if marked else ())
+    # Without the pages that explain a mark, it takes no model from anybody. ``RowInfo.marked`` still
+    # has it, so what administrators do with the row is recorded and protects it later.
+    counting = marked if where_text_goes.WHERE_TEXT_GOES_READY else ()
+    waiting = model_choices.starting_off(choice_rows, counting, choices, _requested_default(config), keyed(held_keys) if counting else ())
     infos = []
     for model, row in zip(models, choice_rows, strict=True):
         provider = (model.model_extra or {}).get("model_provider")

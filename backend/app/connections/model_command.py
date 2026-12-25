@@ -239,6 +239,7 @@ def _choices_lines(merged, events, waits=None):
     *waits* says what keeps the earlier release's default from being recorded; None once it is.
     """
     from app.gateway.provider_keys.model_choices import MOVED_BY
+    from deerflow.config import where_text_goes
 
     facts = merged.default_facts()
     if facts is None:
@@ -253,7 +254,10 @@ def _choices_lines(merged, events, waits=None):
         if info.starts_off:
             lines.append(f"{info.name}: off, the model list starts it switched off")
         elif info.on and info.marked:
-            why = "which a default ignores" if info.name == requested else "but it is set up here"
+            if not where_text_goes.WHERE_TEXT_GOES_READY:
+                why = "which does not count before the pages about it are open"
+            else:
+                why = "which a default ignores" if info.name == requested else "but it is set up here"
             lines.append(f"{info.name}: on; the model list starts it switched off, {why}")
         elif info.on:
             lines.append(f"{info.name}: on")

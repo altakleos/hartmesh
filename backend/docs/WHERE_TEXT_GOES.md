@@ -131,6 +131,11 @@ administrator, or carried over by the upgrade. If all rows are flagged and nothi
 else is on, the first of them is offered nevertheless, except one that was
 switched off by hand. Old-form lists ignore the flag.
 
+`company_keys._switched` applies the flag only while `WHERE_TEXT_GOES_READY` is
+true. Before that a flagged row is offered like any other, since no screen could
+tell its users why it went. `RowInfo.marked` carries the flag regardless: `cn` names
+it, and the events below are recorded, so they count after the opening.
+
 Such a row reports `RowInfo.starts_off`. `RowInfo.off` is None, since there is no
 person or date to report, so code must test `RowInfo.on`.
 
@@ -170,10 +175,9 @@ locale and falls back to English for anything but Chinese.
 
 **Currently disabled.** The constant `WHERE_TEXT_GOES_READY`
 (`deerflow/config/where_text_goes.py`) is not configurable. As long as it is false
-the routes give 404 and are missing from the schema. Parsing the pack, `starts_off`,
-the sequence and the output of `cn` are independent of it. Hold back `starts_off`
-in a pack until a release with it enabled is installed, or people lose models
-without a screen that explains it.
+the routes give 404 and are missing from the schema, and `starts_off` has no effect.
+Parsing the pack and the sequence are independent of it. The release that enables it
+can switch flagged models off, which belongs in its release notes.
 
 ### `GET /api/where-text-goes`
 

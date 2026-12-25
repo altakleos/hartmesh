@@ -13,6 +13,7 @@ from dataclasses import dataclass
 
 from sqlalchemy import inspect, select
 
+from deerflow.config import where_text_goes
 from deerflow.config.model_choices import RowInfo
 from deerflow.config.model_provider_catalog import ProviderCatalog
 from deerflow.config.recipient_catalog import FOLDER
@@ -140,6 +141,7 @@ def report(config, catalog: ProviderCatalog, use: Use, *, would: bool = False, k
             *_default_lines(infos, config.default_row(), was),
             *(f"{name}: the mark has no effect, an administrator had it as the default before" for name in sorted(kept)),
             *(_mark_line(info, use, would) for info in infos if info.starts_off),
+            *(f"{info.name}: the mark does not count before the pages about it are open" for info in infos if info.marked and not where_text_goes.WHERE_TEXT_GOES_READY),
         ],
         "companies": gaps(catalog, everyone, models),
     }
