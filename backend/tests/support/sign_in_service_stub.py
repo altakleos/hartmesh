@@ -26,6 +26,7 @@ called can be told which ones are good.
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import binascii
 import hashlib
@@ -85,8 +86,15 @@ class _Access:
 class Held:
     """The requests of one kind that wait: ``reached`` once there is one, until ``go_on``."""
 
-    def __init__(self):
+    def __init__(self, once: bool):
+        self.once = once
         self.reached, self.go_on = threading.Event(), threading.Event()
+
+
+async def until(condition):
+    async with asyncio.timeout(20):
+        while not condition():
+            await asyncio.sleep(0.01)
 
 
 def refusal(status: int, error: str, *, headers: dict[str, str] | None = None) -> Reply:
@@ -150,9 +158,9 @@ class SignInServiceStub(EndpointStub):
         return paths
 
     @contextmanager
-    def holding(self, kind: str):
-        """Keep back what comes in meanwhile, by the kinds of ``slow``. No time decides what is first then."""
-        held = self._held[kind] = Held()
+    def holding(self, kind: str, *, once: bool = False):
+        """Keep back what comes in meanwhile, by the kinds of ``slow``, or only the first request. No time decides what is first then."""
+        held = self._held[kind] = Held(once)
         try:
             yield held
         finally:
@@ -163,6 +171,8 @@ class SignInServiceStub(EndpointStub):
     def _wait(self, kind: str) -> None:
         """Only the thread of this loopback request waits."""
         if held := self._held.get(kind):
+            if held.once:
+                del self._held[kind]
             held.reached.set()
             while not held.go_on.wait(0.05) and not self._closing.is_set():
                 pass

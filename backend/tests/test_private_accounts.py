@@ -9,7 +9,6 @@ import asyncio
 import base64
 import json
 import logging
-import time
 from dataclasses import replace
 from datetime import UTC, datetime
 from threading import Event
@@ -25,7 +24,7 @@ from support.provider_app_company import BOTH_DATABASES, as_person, own_app
 from support.provider_app_company import company as company
 from support.provider_app_company import database as database
 from support.service_endpoint_stub import Reply
-from support.sign_in_service_stub import refusal
+from support.sign_in_service_stub import refusal, until
 from test_lead_agent_model_resolution import model_control_assembly as model_control_assembly
 from test_provider_app_ended import RECONNECT, _asked, _chat, _inventory, _state
 from test_provider_app_ended import synth as synth
@@ -500,14 +499,11 @@ async def test_a_call_that_waits_for_its_renewal_is_not_sent_once_it_is_switched
     await _sign_in(here, "ana", PRIVATE)
     tool = await here.tool("ana")
     here.end_access("ana")
-    here.signer.slow["refresh_token"] = 0.6
     used = here.vendor.calls()
-    calling = asyncio.create_task(here.use(tool, "ana"))
-    until = time.monotonic() + 10
-    while len(here.signer.requests_to("/fennel/token")) < 2:
-        assert time.monotonic() < until
-        await asyncio.sleep(0.01)
-    _allow(here, False)
+    with here.signer.holding("refresh_token") as renewal:
+        calling = asyncio.create_task(here.use(tool, "ana"))
+        await until(renewal.reached.is_set)
+        _allow(here, False)
     assert (await calling).reason == NOT_ALLOWED and here.vendor.calls() == used
 
 
@@ -705,16 +701,13 @@ async def test_switched_off_before_a_sign_in_ends_the_account_is_not_connected(c
     _allow(here, True)
     here.signer.person = PRIVATE
     back = await here.browse(await here.begin("ana"))
-    here.signer.slow["authorization_code"] = 0.5
-    ending = asyncio.create_task(here.come_back("ana", back))
-    until = time.monotonic() + 10
-    while not here.signer.requests_to("/fennel/token"):
-        assert time.monotonic() < until
-        await asyncio.sleep(0.01)
-    with here.sessions.begin() as session:
+    with here.signer.holding("authorization_code") as exchange, here.sessions.begin() as session:
+        ending = asyncio.create_task(here.come_back("ana", back))
+        await until(exchange.reached.is_set)
         if session.get_bind().dialect.name == "sqlite":
             session.connection().exec_driver_sql("BEGIN IMMEDIATE")
         assert ServiceConnectionRepository(session).allow_private_accounts(here.key, False, "dora", datetime.now(UTC))
+        exchange.go_on.set()
         finished, _ = await asyncio.wait((ending,), timeout=1.5)
         assert not finished, "It waits for the decision."
     await ending

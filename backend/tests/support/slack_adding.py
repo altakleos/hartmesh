@@ -29,6 +29,7 @@ from support.provider_app import ADDRESS, SERVICE_ID, SERVICE_SECRET, SETTINGS, 
 from support.provider_app_company import RETURN, _page
 from support.service_endpoint_stub import route_service_stubs
 from support.sign_in_service_stub import App, Installation, SignInServiceStub
+from support.sign_in_service_stub import until as until
 from support.slack_app import DAY, write_slack_pack
 
 SLACK = "/api/channels/slack/app"
@@ -43,12 +44,6 @@ async def _user(request):
 
 async def _administrator(request):
     return request.headers.get("x-person") in ("dora", "dan")
-
-
-async def until(condition):
-    async with asyncio.timeout(20):
-        while not condition():
-            await asyncio.sleep(0.01)
 
 
 def _noted(monkeypatch, module, name):
