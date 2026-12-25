@@ -179,3 +179,50 @@ async def test_notice_navigation_repairs_only_claim_free_held_delivery(work_expo
     async with e.db.sessions() as reader:
         row = await reader.get(TelegramOutboxRow, identity)
         assert row.state == "pending" and row.payload["presentation_version"] == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("work_exports,family", [("review_event", "review"), ("done_event", "news"), ("done_event", "results")], indirect=["work_exports"])
+@pytest.mark.parametrize("moment,change", [("write", "synth"), ("write", "event"), ("read", "synth")])
+async def test_a_preview_whose_source_moves_during_its_renewal_is_read_again(work_exports, monkeypatch, family, moment, change):
+    """The person tapped for this preview. Only an event that is another one may cost them it, not a synth renamed between two reads."""
+    from app.telegram_bots import work_navigation_recovery, work_notice_navigation_recovery
+    from deerflow.persistence.agent_instances.model import AgentInstanceRow
+    from deerflow.persistence.agent_instances.work import AgentWorkEventRow
+
+    e = work_exports
+    _items, identity, _batch, _callback, _member = await pending_family(e, family, monkeypatch)
+    async with e.db.sessions.begin() as writer:
+        (await writer.get(TelegramPersonSettingsRow, e.link.owner_user_id)).locale = "zh-CN"
+        event_id = (await writer.get(TelegramOutboxRow, identity)).event_id
+    module = work_navigation_recovery if family == "review" else work_notice_navigation_recovery
+    if moment == "read" and family == "review":
+        owner, step = work_navigation_recovery.WorkReviewNavigationRecovery, "_source"
+    else:
+        owner, step = module, "prepare_attention" if moment == "write" else "qualify_navigation"
+    original, moved = getattr(owner, step), []
+
+    async def moves(*args, **kwargs):
+        if not moved:
+            moved.append(True)
+            async with e.db.sessions.begin() as writer:
+                if change == "synth":
+                    (await writer.get(AgentInstanceRow, e.link.agent_ref)).name = "Renamed meanwhile"
+                else:
+                    (await writer.get(AgentWorkEventRow, event_id)).actor_id = "different-synth"
+        return await original(*args, **kwargs)
+
+    monkeypatch.setattr(owner, step, moves)
+    if family in {"review", "results"}:
+        message(e.channel.bot.request, "sendDocument", identity=6901)
+    message(e.channel.bot.request, identity=6902)
+    before = len([call for call in e.channel.bot.request.calls if call.endpoint in {"sendDocument", "sendMessage"}])
+    for _ in range(5):
+        e.delivery_clock.advance(2)
+        await e.sender.tick()
+        await e.sender.drain()
+    assert moved
+    sent = [call.endpoint for call in e.channel.bot.request.calls if call.endpoint in {"sendDocument", "sendMessage"}][before:]
+    async with e.db.sessions() as reader:
+        row = await reader.get(TelegramOutboxRow, identity)
+        assert (row.state, bool(sent)) == (("sent", True) if change == "synth" else ("skipped", False)), e.dispatch_errors

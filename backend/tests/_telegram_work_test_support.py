@@ -90,3 +90,20 @@ async def work_environment(db, monkeypatch):
     )
     e.db = db
     return e
+
+
+async def look_again(e):
+    """Make the further claims that a source found gone gets before its message ends."""
+    from datetime import timedelta
+
+    from app.telegram_bots.producer import SOURCE_LOOKS
+
+    outbox, clock = e.sender.outbox, e.sender.outbox.clock
+    try:
+        for look in range(1, SOURCE_LOOKS):
+            if e.sender._looks:
+                outbox.clock = lambda later=timedelta(seconds=3**look): clock() + later
+                await e.sender.tick()
+                await e.sender.drain()
+    finally:
+        outbox.clock = clock

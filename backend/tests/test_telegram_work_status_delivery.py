@@ -222,7 +222,7 @@ async def test_a_status_whose_source_moves_during_its_renewal_is_read_again(work
     await e.sender.drain()
     assert len(reads) >= 2
     async with e.db.sessions() as reader:
-        assert (await reader.get(TelegramOutboxRow, item.id)).state == ("skipped" if gone else "pending")
+        assert (await reader.get(TelegramOutboxRow, item.id)).state == "pending"
     for _ in range(3):
         clock.advance(2)
         await e.sender.tick()

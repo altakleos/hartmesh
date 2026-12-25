@@ -79,3 +79,23 @@ async def retire_obsolete_status(outbox, link, item, *, available):
             return False
         row.state, row.skip_reason, row.closed_at = "skipped", "superseded", outbox.clock()
         return True
+
+
+async def retire_held(outbox, link, item, *, available):
+    """End a delivery that could not be prepared for as long as it may wait; a batch frees its members."""
+    from app.telegram_bots.digests import abandon_members
+
+    if not available() or item.state != "pending" or item.parts:
+        return False
+    async with outbox._writer(link.id) as (writer, binding):
+        if not available() or binding is None or any(getattr(binding, key) != getattr(link, key) for key in _SCOPE):
+            return False
+        row = await writer.get(TelegramOutboxRow, item.id, with_for_update=True, populate_existing=True)
+        if row is None or _item(row) != item or any(getattr(row, key) is not None for key in ("claim_owner", "claim_id", "claimed_at")):
+            return False
+        if row.class_ == "digest":
+            await abandon_members(writer, row, now=outbox.clock())
+        row.state, row.skip_reason, row.closed_at = "skipped", "source-gone", outbox.clock()
+        await writer.flush()
+        await outbox.inbox.settle_deliveries(link_id=row.link_id, session=writer)
+        return True

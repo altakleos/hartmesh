@@ -537,12 +537,19 @@ gives them an outcome, because a row with none is claimed again every second ahe
 rest of its bot's deliveries: `SourceGone` skips the row and ends what hung on it, its
 Retry delivery and a prompt it would have shown, which settles its message, with
 `delivery.gone` and no Retry, since no retry can send it, and `SourceNotRead` backs off.
-A third, `ProductSourceRetired`, skips a row whose Work or command source is gone. Work that
-moves between a renewal's read and its write raises the same error, so a renewal that reads
-its source before it holds the writer wraps the write in `renewal` (`work_renewal.py`), which
-reads again and retries in one second when the source is only different.
-`retire_obsolete_status` ends a status edit without parts whose status message was skipped,
-never existed or already shows the current revision; left pending, it is prepared every second.
+A third, `ProductSourceRetired`, says that a row's source is gone, or only that it moved
+between two reads of one claim: a reader cannot tell. `_run` decides for every family.
+It releases the claim for a second, and only the third claim in a row that ends this way
+(`SOURCE_LOOKS`) skips the row. After the first, a claim counts only if `source_state` is the
+same before and after it, so a busy synth never makes a message look gone; one that keeps
+moving waits up to `HELD_FOR` and then ends with a warning. A new fact that a message is
+written from belongs into `source_state`. A refusal (`AgentDenied`, `AccessOff`, `CeilingRefused`)
+counts the same, since eligibility waits on the next claim when it is a passing one. Raise
+`SourceEnded` where the source is known to be gone or unreadable: it ends the row at once.
+Do not add a second read to a source or a renewal for this. Preparation holds a row without
+parts the same way for `HELD_FOR`, counted while the person may be written to, then
+`retire_held` ends it with one warning. `retire_obsolete_status` ends a status edit whose
+status message was skipped, never existed or already shows the current revision at once.
 Raw `send_part` returns acknowledgement IDs and calls no planner.
 `defer_token_verification` journals only the closed classification continuation
 of an observed failure. A server wait releases its claim; an unverified network

@@ -5,6 +5,7 @@ from uuid import uuid4
 import pytest
 from _telegram_bot_test_support import ManualClock
 from _telegram_repository_test_support import db as db
+from _telegram_work_test_support import look_again
 from sqlalchemy import select
 from test_telegram_bot_adapter import message
 from test_telegram_work_source_delivery import work_delivery as work_delivery
@@ -201,6 +202,7 @@ async def test_status_update_malformed_saved_basis_retires_instead_of_retrying(w
         row.payload = {**row.payload, "work_status_update": {**basis, damage: None}}
     assert await e.sender.tick() == 1
     await e.sender.drain()
+    await look_again(e)
     assert not [call for call in e.channel.bot.request.calls if call.endpoint == "editMessageText"]
     async with e.db.sessions() as reader:
         assert (await reader.get(TelegramOutboxRow, change)).state in {"failed", "skipped"}
