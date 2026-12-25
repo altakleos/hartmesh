@@ -1378,8 +1378,12 @@ hm run --rm --no-deps -T --entrypoint sh gateway /opt/hartmesh/gateway/as-user.s
 
 A chat from before there were accounts, or one whose entry in the database was
 lost, can have contents and no owner. Nobody can open it by its address. If the
-records prove that one person alone wrote in it, that person becomes the owner
-with their next visit. For the others you decide:
+records prove that everything in it came with the replies to one person alone,
+that person becomes the owner with their next visit. A title or a goal set
+between two replies has no record of who set it, so such a chat is left to you.
+So is every chat that was written while sign-in was off, or in the terminal
+program: it belongs to no account, and nobody gets it by visiting it. For all of
+these you decide:
 
 ```bash
 chats() { hm exec -T --user 1000:1000 --workdir /app/backend -e PYTHONPATH=. gateway /app/backend/.venv/bin/python -m app.gateway.ownerless_chats "$@"; }
@@ -1388,7 +1392,7 @@ chats() { hm exec -T --user 1000:1000 --workdir /app/backend -e PYTHONPATH=. gat
 | Command | Effect |
 | --- | --- |
 | `chats list` | Changes nothing. `without_owner` has each such chat with its dates, the number of replies, the accounts the records name, and `author` (proved) or `why` (nobody is). `changed_hands` has the chats whose owner is not the person they were begun by, as far as the records tell. Such a chat may have been taken over by its address, or given away on purpose; look at each. |
-| `chats assign <chat> <account>` | Makes the account, named by its id or email address, the owner of a chat without one. Refused for a chat that has an owner, for a synth's conversation, and for one that is still being answered. |
+| `chats assign <chat> <account>` | Makes the account, named by its id or email address, the owner of a chat without one. Refused for a chat that has an owner, for a synth's conversation, for one that is still being answered, and for one that names only a person whose account was deleted. |
 
 Before you assign a chat, know what its new owner can read: the whole
 conversation. What stays hidden from them is counted in the answer:

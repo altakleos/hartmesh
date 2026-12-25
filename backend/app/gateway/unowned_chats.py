@@ -65,6 +65,10 @@ async def _without_a_row_of_theirs(app, store, thread_id, persons, require_exist
     for person in persons:
         if await _wrote_it(app, person, thread_id):
             return await _enter(app, store, record, person, thread_id) or (record is None and not require_existing)
+    # A request beside this one may have entered them since the first look.
+    for person in persons:
+        if await store.check_access(thread_id, person, require_existing=True):
+            return True
     return False
 
 

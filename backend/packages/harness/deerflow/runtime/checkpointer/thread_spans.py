@@ -90,32 +90,26 @@ def checkpoint_time(checkpoint_id: str) -> datetime:
         return datetime.min.replace(tzinfo=UTC)
 
 
-async def first_state_at(checkpointer: Any, thread_id: str) -> datetime | None:
-    """When the thread's oldest root checkpoint that holds any state was written; None when none does.
+async def saved_states(checkpointer: Any, thread_id: str) -> list[tuple[str, str, str | None, bool]]:
+    """Namespace, id and parent of every checkpoint of the thread, and whether it was sent, without decoding any state.
 
-    The one written while a thread is created holds nothing, so it is passed over.
+    What sets a goal, and what stored a state somebody sent in earlier releases, notes
+    the time in the metadata. No step of a run does.
     """
-    after = ""
-    while (checkpoint_id := await _next_root_id(checkpointer, thread_id, after)) is not None:
-        found = await checkpointer.aget_tuple({"configurable": {"thread_id": thread_id, "checkpoint_ns": "", "checkpoint_id": checkpoint_id}})
-        if found is None or found.checkpoint.get("channel_versions"):
-            return checkpoint_time(checkpoint_id)
-        after = checkpoint_id
-    return None
-
-
-async def _next_root_id(checkpointer: Any, thread_id: str, after: str) -> str | None:
     saver = checkpointer.source_saver if type(checkpointer) in (OwnedCheckpointSaver, CachedHistorySaver) else checkpointer
-    statement = "SELECT MIN(checkpoint_id) AS id FROM checkpoints WHERE thread_id = {0} AND checkpoint_ns = '' AND checkpoint_id > {0}"
+    statement = "SELECT checkpoint_ns, checkpoint_id, parent_checkpoint_id, {} IS NOT NULL AS sent FROM checkpoints WHERE thread_id = "
     if type(saver) is AsyncSqliteSaver:
-        async with saver.lock, saver.conn.execute(statement.format("?"), (thread_id, after)) as cursor:
-            return (await cursor.fetchone())[0]
+        async with saver.lock, saver.conn.execute(statement.format("json_extract(CAST(metadata AS TEXT), '$.updated_at')") + "?", (thread_id,)) as cursor:
+            return [(ns, own, parent, bool(sent)) for ns, own, parent, sent in await cursor.fetchall()]
     if type(saver) is AsyncPostgresSaver:
         async with saver._cursor() as cursor:
-            await cursor.execute(statement.format("%s"), (thread_id, after))
-            return (await cursor.fetchone())["id"]
-    ids = [found.config["configurable"]["checkpoint_id"] async for found in checkpointer.alist({"configurable": {"thread_id": thread_id, "checkpoint_ns": ""}})]
-    return min((one for one in ids if one > after), default=None)
+            await cursor.execute(statement.format("metadata->'updated_at'") + "%s", (thread_id,))
+            return [(row["checkpoint_ns"], row["checkpoint_id"], row["parent_checkpoint_id"], row["sent"]) for row in await cursor.fetchall()]
+    states = []
+    async for found in checkpointer.alist({"configurable": {"thread_id": thread_id}}):
+        own, parent = found.config["configurable"], (found.parent_config or {}).get("configurable", {})
+        states.append((own.get("checkpoint_ns", ""), own["checkpoint_id"], parent.get("checkpoint_id"), "updated_at" in found.metadata))
+    return states
 
 
 def list_thread_spans(checkpointer: Any, *, order_by: ThreadSpanOrder, limit: int | None = None) -> list[ThreadSpan]:

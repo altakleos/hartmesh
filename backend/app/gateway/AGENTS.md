@@ -43,7 +43,7 @@ run before the agent is built. Tests: `test_thread_create_run_metadata_race.py`.
 
 `unowned_chats.may_use` decides who may use a conversation; never `check_access`.
 Without an owner it is only its author's, proved by `account_data.chats.whose`, as for
-account deletion. Operator: `ownerless_chats`. Tests: `test_chats_without_an_owner.py`.
+account deletion. Operator: `ownerless_chats`. Tests: `test_*ownerless*.py`.
 
 Capability Center `business`: validate bundled credentials, create MCP connection.
 MCP API allows only its isolated launcher and credential env keys; reject arbitrary

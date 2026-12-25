@@ -3716,10 +3716,13 @@ async def _start_run(
             if metadata_failure is not None and (owner is None or not owner.retired):
                 # Going on would leave words in a conversation that no row says is anybody's.
                 known = isinstance(metadata_failure, (LookupError, TimeoutError))
-                await run_mgr.fail_start_if_pending(
-                    record.run_id,
-                    error=str(metadata_failure) if known else "The conversation could not be saved, so nothing was started.",
-                )
+                error = str(metadata_failure) if known else "The conversation could not be saved, so nothing was started."
+                if await run_mgr.fail_start_if_pending(record.run_id, error=error):
+                    # run_agent ends the stream without a word, as after a stop.
+                    try:
+                        await bridge.publish(record.run_id, "error", {"message": error, "name": "ConversationNotSaved"})
+                    except Exception:
+                        logger.warning("The failed start of run %s could not be told to its stream", record.run_id, exc_info=True)
             # Continue through run_agent even after metadata abort, timeout,
             # or strict verification failure:
             # its startup barrier is the single path that turns pending

@@ -5,7 +5,9 @@ Usage:
     python -m app.gateway.ownerless_chats assign CHAT ACCOUNT
 
 Nobody can open such a conversation, except the person it is proved to be from, who
-becomes its owner with the next visit. ``list`` changes nothing. Under
+becomes its owner with the next visit. One that was written while sign-in was off, or
+in the terminal program, names an owner that is no account; several people may have
+written in it, so nobody gets it by visiting it. ``list`` changes nothing. Under
 ``without_owner`` it gives the ids of these conversations, with ``author`` where one is
 proved and ``why`` where none is. Under ``changed_hands`` are conversations with an
 owner that somebody else had begun, as far as the records tell: that person may have
@@ -13,9 +15,10 @@ taken one over by its address, or was given it on purpose. ``assign`` leaves tho
 
 ``assign`` enters the account, by its id or its email address, as the owner of one
 conversation without any. That cannot be done while a reply is written in it, and never
-with a synth's conversation. Nothing else is moved, so two things are not shown to the
-new owner: files kept in the folder of another person or of nobody (``files_elsewhere``),
-and in the message history the replies recorded for another person or for nobody
+with a synth's conversation or with one that only a person whose account was deleted is
+named in. Nothing else is moved, so two things are not shown to the new owner: files
+kept in the folder of another person or of nobody (``files_elsewhere``), and in the
+message history the replies recorded for another person or for nobody
 (``replies_of_others``). The assistant itself goes on with the whole conversation.
 
 Each prints one JSON document on one line, with ``command``, ``returncode`` (also the
@@ -39,14 +42,17 @@ from typing import Any, NoReturn
 import sqlalchemy as sa
 
 from app.gateway.account_data.chats import Proof, _folders, _folders_of, whose
+from app.gateway.auth.account_acts import DELETED
 from deerflow.persistence.agent_instances.model import AgentConversationRow
 from deerflow.persistence.models.run_event import RunEventRow
 from deerflow.persistence.run import RunRepository
 from deerflow.persistence.run.model import RunRow
 from deerflow.persistence.thread_meta import ThreadMetaRepository
 from deerflow.persistence.thread_meta.model import ThreadMetaRow
+from deerflow.persistence.user.access import AccountActRow
 from deerflow.persistence.user.model import UserRow
 from deerflow.runtime.checkpointer.thread_spans import checkpoint_time, list_thread_spans
+from deerflow.runtime.user_context import DEFAULT_USER_ID
 from deerflow.utils.time import coerce_iso
 
 _REPLIES = RunRow.operation_kind == "run"
@@ -61,10 +67,19 @@ def _dates(*times: datetime | None) -> dict[str, str | None]:
     return {"first": min(known, default=None), "last": max(known, default=None)}
 
 
+async def _accounts(session) -> tuple[set[str], set[str]]:
+    """The ids of the accounts there are, and of those that were deleted or let go."""
+    people = {person.id: person.released_at for person in await session.execute(sa.select(UserRow.id, UserRow.released_at))}
+    deleted = set(await session.scalars(sa.select(AccountActRow.account_id).where(AccountActRow.act == DELETED, AccountActRow.account_id.is_not(None))))
+    here = {person for person, released_at in people.items() if released_at is None}
+    return here, set(people) - here | (deleted - here)
+
+
 async def read_all(app, sf, spans) -> dict[str, Any]:
     began = {span.thread_id: checkpoint_time(span.first_checkpoint_id) for span in spans}
     ended = {span.thread_id: checkpoint_time(span.latest_checkpoint_id) for span in spans}
     async with sf() as session:
+        here, deleted = await _accounts(session)
         rows = {row.thread_id: row for row in await session.execute(sa.select(ThreadMetaRow.thread_id, ThreadMetaRow.user_id, ThreadMetaRow.created_at))}
         synths = set(await session.scalars(sa.select(AgentConversationRow.thread_id)))
         runs = defaultdict(list)
@@ -77,16 +92,17 @@ async def read_all(app, sf, spans) -> dict[str, Any]:
         named[chat] |= {reply.user_id for reply in replies}
 
     without = []
-    ownerless = {chat for chat, row in rows.items() if row.user_id is None} | ({*named, *began} - set(rows))
+    no_account = {chat for chat, row in rows.items() if row.user_id is not None and row.user_id not in here | deleted}
+    ownerless = no_account | {chat for chat, row in rows.items() if row.user_id is None} | ({*named, *began} - set(rows))
     for chat in sorted(ownerless - synths):
         people = sorted(person for person in named[chat] if person is not None)
         times = [reply.created_at for reply in runs[chat]]
         entry = {"chat": chat, "has_row": chat in rows, "replies": len(times), "named": people, **_dates(*times[:1], *times[-1:], began.get(chat), ended.get(chat))}
-        author = people[0] if len(people) == 1 and await whose(app, sf, people[0], chat) is Proof.THEIRS else None
-        without.append(entry | ({"author": author} if author else {"why": _why(people, None in named[chat])}))
+        author = people[0] if len(people) == 1 and people[0] in here and await whose(app, sf, people[0], chat) is Proof.THEIRS else None
+        without.append(entry | ({"author": author} if author else {"why": _why(chat in no_account and rows[chat].user_id, people, None in named[chat], deleted)}))
     changed = []
     for chat, row in sorted(rows.items()):
-        if row.user_id is None or chat in synths:
+        if row.user_id is None or chat in synths | no_account:
             continue
         first = runs[chat][0] if runs[chat] else None
         # Words from before both the row and the owner's first reply were somebody else's.
@@ -100,7 +116,13 @@ def _utc(time: datetime) -> datetime:
     return datetime.fromisoformat(coerce_iso(time))
 
 
-def _why(people: list[str], unnamed: bool) -> str:
+def _why(owner: str | bool, people: list[str], unnamed: bool, deleted: set[str]) -> str:
+    if DEFAULT_USER_ID in (owner, *people):
+        return "written while sign-in was off, or by a program without an account"
+    if owner:
+        return "its owner is no account here"
+    if people and deleted.issuperset(people):
+        return "it is of a person whose account was deleted, and stays as the deletion left it"
     if len(people) > 1:
         return "replies are recorded for more than one person"
     if not people:
@@ -119,8 +141,13 @@ async def assign(app, sf, chat: str, account: str) -> dict[str, Any]:
         if await session.get(AgentConversationRow, chat) is not None:
             raise Refusal("this is a synth's conversation, which has its own people")
         row = await session.get(ThreadMetaRow, chat)
-        if row is not None and row.user_id is not None:
+        here, deleted = await _accounts(session)
+        before = row.user_id if row is not None else None
+        if before is not None and before in here | deleted:
             raise Refusal("this conversation has an owner")
+        named = {who for of in (RunRow, RunEventRow) for who in await session.scalars(sa.select(of.user_id).where(of.thread_id == chat).distinct())} - {None}
+        if named and named <= deleted:
+            raise Refusal("this conversation is of a person whose account was deleted")
         if await session.scalar(sa.select(RunRow.run_id).where(RunRow.thread_id == chat, RunRow.status.in_(("pending", "running"))).limit(1)) is not None:
             raise Refusal("something is still working in this conversation; try again when it is over")
         others = await session.scalar(sa.select(sa.func.count()).select_from(RunRow).where(RunRow.thread_id == chat, _REPLIES, RunRow.user_id.is_distinct_from(person)))
@@ -130,7 +157,9 @@ async def assign(app, sf, chat: str, account: str) -> dict[str, Any]:
         raise Refusal("there is no such conversation")
     elsewhere = await asyncio.to_thread(_files_elsewhere, person, chat)
     threads = ThreadMetaRepository(sf)
-    if row is not None:
+    if before is not None:
+        entered = await _handed_on(sf, chat, before, person)
+    elif row is not None:
         entered = await threads.claim_unowned(chat, person)
     else:
         try:
@@ -140,6 +169,13 @@ async def assign(app, sf, chat: str, account: str) -> dict[str, Any]:
     if not entered:
         raise Refusal("this conversation got an owner meanwhile")
     return {"chat": chat, "owner": person, "files_elsewhere": elsewhere, "replies_of_others": others}
+
+
+async def _handed_on(sf, chat: str, before: str, person: str) -> bool:
+    """Enter *person* where still nobody but *before*, who is no account, is entered. The dates of the row stay."""
+    row = sa.table(ThreadMetaRow.__tablename__, sa.column("thread_id"), sa.column("user_id"))
+    async with sf() as session, session.begin():
+        return (await session.execute(sa.update(row).where(row.c.thread_id == chat, row.c.user_id == before).values(user_id=person))).rowcount > 0
 
 
 def _files_elsewhere(person: str, chat: str) -> int:

@@ -29,11 +29,15 @@ import json
 import logging
 import os
 import shutil
+from bisect import bisect_right
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from enum import StrEnum
+from itertools import accumulate
+from operator import itemgetter
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import sqlalchemy as sa
 
@@ -52,12 +56,16 @@ from deerflow.persistence.spaces.model import SpaceRow
 from deerflow.persistence.subagent_batches.model import SubagentBatchItemRow, SubagentBatchRow
 from deerflow.persistence.subagent_batches.sql import BATCH_ACTIVE_STATUSES
 from deerflow.persistence.subagent_batches.stops import stop_unconfirmed
+from deerflow.persistence.thread_meta.base import THREAD_ARCHIVED_METADATA_KEY, THREAD_PINNED_METADATA_KEY, THREAD_PROJECT_METADATA_KEY
 from deerflow.persistence.thread_meta.model import ThreadMetaRow
 from deerflow.runtime import ConflictError, ThreadOperationKind
+from deerflow.runtime.checkpoint_mode import CHECKPOINT_MODE_METADATA_KEY
 from deerflow.runtime.checkpointer.seed import delete_thread_checkpoints
-from deerflow.runtime.checkpointer.thread_spans import first_state_at
+from deerflow.runtime.checkpointer.thread_spans import checkpoint_time, saved_states
+from deerflow.runtime.context_keys import CHECKPOINT_AGENT_NAME_METADATA_KEY
 from deerflow.runtime.events.store.db import DbRunEventStore
 from deerflow.runtime.goal import goal_thread_lock
+from deerflow.runtime.run_origin import DEERFLOW_ORIGIN_KEY
 from deerflow.spaces.chat_paths import ChatStoragePaths
 from deerflow.utils.file_io import await_drained, run_file_io
 from deerflow.utils.thread_id import validate_thread_id
@@ -320,8 +328,9 @@ async def whose(app, sf, account_id: str, thread_id: str, reservation: str = "")
     nothing, and in doubt it stays. A folder of the person's proves nothing about the
     rest either: they may have added a file to somebody else's. Their own replies prove
     whose the contents are, as long as nobody else and nothing unnamed is there, and
-    nothing was said before the first of them. Whatever was said earlier has no record
-    of whose it was, and the person may have come upon it later.
+    everything saved was saved while one of them was written. Whatever came in another
+    way has no record of whose it was: words from before the replies, but also a title
+    or a goal set in between, by the person or by somebody who had the address.
 
     One rule for two uses: who may open such a conversation (``unowned_chats``), and
     what goes with a deleted account.
@@ -339,7 +348,7 @@ async def whose(app, sf, account_id: str, thread_id: str, reservation: str = "")
     if others or of_nobody or any(person != account_id for _name, _how, person in named):
         return Proof.DOUBT
     if any(name in _REPLIES for name, _how, _person in named):
-        return Proof.THEIRS if await _said_nothing_before(app, sf, account_id, thread_id) else Proof.DOUBT
+        return Proof.THEIRS if _says_nothing(row.metadata_json if row is not None else None) and await _all_from_replies(app, sf, account_id, thread_id) else Proof.DOUBT
     if row is not None:
         # Its row may hold a title of somebody's, and only a reply would tell whose.
         return Proof.DOUBT
@@ -347,14 +356,68 @@ async def whose(app, sf, account_id: str, thread_id: str, reservation: str = "")
     return Proof.DOUBT if unnamed & (without_a_name() | _LOOKED_INTO) else Proof.THEIRS
 
 
-async def _said_nothing_before(app, sf, account_id: str, thread_id: str) -> bool:
-    """Whether the first reply recorded for the person is as old as the contents. A reply is recorded before anything of it is saved."""
-    async with sf() as session:
-        began = [await session.scalar(sa.select(sa.func.min(row.created_at)).where(row.thread_id == thread_id, row.user_id == account_id, *only)) for row, only in ((RunRow, [RunRow.operation_kind == "run"]), (RunEventRow, []))]
+#: What the product itself notes about a conversation. Whatever else is noted there was sent by somebody.
+_NOTED = {
+    *("step", "source", "writes", "parents", "created_at", CHECKPOINT_AGENT_NAME_METADATA_KEY, CHECKPOINT_MODE_METADATA_KEY),
+    *(THREAD_PINNED_METADATA_KEY, THREAD_ARCHIVED_METADATA_KEY, THREAD_PROJECT_METADATA_KEY, DEERFLOW_ORIGIN_KEY),
+    *("agent_name", "channel_agent_name", "channel_model_name", "channel_source"),
+}
+
+
+def _says_nothing(noted: dict | None) -> bool:
+    return not noted or (set(noted) <= _NOTED and not noted.get("writes"))
+
+
+async def _all_from_replies(app, sf, account_id: str, thread_id: str) -> bool:
+    """Whether everything saved of the conversation was saved while one of the person's replies was written.
+
+    A reply is recorded before anything of it is saved, and only one is written at a
+    time. What a conversation begins with holds nothing and may be older.
+    """
+    from deerflow.persistence.thread_meta.memory import THREADS_NS
+
+    if (store := getattr(app.state, "store", None)) is not None and (kept := await store.aget(THREADS_NS, thread_id)) is not None:
+        noted = kept.value.get("metadata") or {}
+        if account_id not in (kept.value.get("user_id"), noted.get("user_id")):
+            return False
     if (saver := getattr(app.state, "checkpointer", None)) is None:
         return True
-    said = await first_state_at(saver, thread_id)
-    return said is None or any(time is not None and datetime.fromisoformat(coerce_iso(time)) <= said for time in began)
+    states = await saved_states(saver, thread_id)
+    there = {(ns, own) for ns, own, _parent, _sent in states}
+    if any(sent or (parent and (ns, parent) not in there) for ns, _own, parent, sent in states):
+        return False
+    written = await _when_written(sf, account_id, thread_id)
+    for ns, own, _parent, _sent in states:
+        time = checkpoint_time(own)
+        nearest = bisect_right(written, time, key=itemgetter(0)) - 1
+        if nearest >= 0 and time <= written[nearest][1]:
+            continue
+        found = await saver.aget_tuple({"configurable": {"thread_id": thread_id, "checkpoint_ns": ns, "checkpoint_id": own}})
+        if found is None or found.checkpoint.get("channel_values") or found.checkpoint.get("channel_versions") or found.pending_writes or not _says_nothing(found.metadata):
+            return False
+    return True
+
+
+async def _when_written(sf, account_id: str, thread_id: str) -> list[tuple[datetime, datetime]]:
+    """From when to when the person's replies were written, by their beginning; each end counts for the earlier ones too.
+
+    A row and an event can both be written again long after the reply, so the earlier of the two is its end.
+    """
+    spans: dict[str, tuple[datetime, datetime]] = {}
+    async with sf() as session:
+        runs = await session.execute(sa.select(RunRow.run_id, RunRow.created_at, RunRow.updated_at, RunRow.status).where(RunRow.thread_id == thread_id, RunRow.user_id == account_id, RunRow.operation_kind == "run"))
+        for run in runs:
+            spans[run.run_id] = _utc(run.created_at), datetime.max.replace(tzinfo=UTC) if run.status in ("pending", "running") else _utc(run.updated_at)
+        events = sa.select(RunEventRow.run_id, sa.func.min(RunEventRow.created_at), sa.func.max(RunEventRow.created_at)).where(RunEventRow.thread_id == thread_id, RunEventRow.user_id == account_id)
+        for run_id, first, last in await session.execute(events.group_by(RunEventRow.run_id)):
+            begins, ends = spans.get(run_id, (_utc(first), _utc(last)))
+            spans[run_id] = min(begins, _utc(first)), min(ends, _utc(last))
+    ordered = sorted(spans.values())
+    return list(zip((begins for begins, _ends in ordered), accumulate((ends for _begins, ends in ordered), max), strict=True))
+
+
+def _utc(time: Any) -> datetime:
+    return datetime.fromisoformat(coerce_iso(time))
 
 
 def _folders_of(account_id: str, thread_id: str) -> set[Path]:

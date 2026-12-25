@@ -266,7 +266,8 @@ async def test_a_chat_the_host_has_anything_of_is_known_and_an_ordinary_one_answ
     async with case.client(CAROL) as client:
         for thread_id in (starting, old, own):
             assert (await client.get(f"/api/threads/{thread_id}/runs")).status_code == (404 if thread_id == old else 200)
-            assert (await client.get(f"/api/agent-instances/conversations/{thread_id}/instance")).json() == {"instance": None}
+            told = await client.get(f"/api/agent-instances/conversations/{thread_id}/instance")
+            assert told.content == UNAVAILABLE if thread_id == old else told.json() == {"instance": None}
         for thread_id in (old, others):
             assert (await client.get(f"/api/threads/{thread_id}/runs")).json() == {"detail": f"Thread {thread_id} not found"}
         assert (await client.get(f"/api/agent-instances/conversations/{others}/instance")).content == UNAVAILABLE
