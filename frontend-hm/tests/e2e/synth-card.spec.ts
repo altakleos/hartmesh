@@ -5,6 +5,12 @@ import {
   MOCK_THREAD_ID,
   setupAgents,
 } from "../e2e-real-backend/utils/compose-agents";
+import {
+  exampleService,
+  sampleCategories,
+} from "../fixtures/connection-catalogue";
+
+import { savedOffer } from "./utils/connection-offer";
 
 /** The first conversation: the shorter welcome and what the job still needs. */
 
@@ -19,9 +25,15 @@ type Job = NonNullable<ReturnType<typeof agent>["job"]>;
 
 async function arrange(
   page: Page,
-  { start = true, job = {} as Partial<Job>, claim = Promise.resolve() } = {},
+  {
+    start = true,
+    job = {} as Partial<Job>,
+    claim = Promise.resolve(),
+    messages = [] as unknown[],
+  } = {},
 ) {
   const state = await setupAgents(page, {
+    messages,
     instance: agent({
       name: "Gardener",
       sharing: "private",
@@ -466,6 +478,64 @@ test("with one row for the message, a file from My files is it", async ({
   );
 });
 
+test("with one row for the message, a file from a conversation is it", async ({
+  page,
+}) => {
+  const { state, saves } = await arrange(page);
+  await page.route("**/api/threads/search", (route) =>
+    route.fulfill({
+      json: [
+        {
+          thread_id: "planning",
+          values: { title: "Planning" },
+          metadata: {},
+          agent_instance: { id: state.instance.id, name: "Gardener" },
+        },
+      ],
+    }),
+  );
+  await page.route("**/api/threads/planning/presented-files?*", (route) =>
+    route.fulfill({
+      json: {
+        files: [
+          {
+            run_id: "run-1",
+            path: "/mnt/user-data/outputs/beans.txt",
+            filename: "beans.txt",
+            size: 5,
+            available: true,
+            modified: null,
+          },
+        ],
+        has_more: false,
+        next_before_run_id: null,
+        next_before_created_at: null,
+      },
+    }),
+  );
+  await page.route("**/files/from-conversation*", (route) =>
+    route.fulfill({
+      json: {
+        filename: "beans.txt",
+        virtual_path: "/mnt/user-data/uploads/beans.txt",
+        sha256: "b".repeat(64),
+        size: 5,
+      },
+    }),
+  );
+  await page.goto(path + "?welcome=1");
+  await expect(add(page, "A seed list")).toBeVisible();
+  await page.getByTestId("add-attachments-button").click();
+  await page.getByRole("button", { name: "From a conversation" }).click();
+  await page.getByRole("button", { name: "Planning" }).click();
+  await page.getByRole("button", { name: /beans.txt/ }).click();
+  await page.getByRole("button", { name: "Give the file" }).click();
+  await expect.poll(() => saves).toContain("PUT files/0");
+  await expect(card(page)).toContainText(
+    "beans.txt is attached to your message below.",
+  );
+});
+
 test("with two rows, a file from My files is neither, also after the message is sent", async ({
   page,
 }) => {
@@ -481,6 +551,110 @@ test("with two rows, a file from My files is neither, also after the message is 
   ).toHaveCount(0);
   await page.waitForTimeout(1000);
   expect(saves).not.toContain("PUT files/0");
+});
+
+/** An answer that offers to connect a service: the way a page is left and left again. */
+const OFFER = [
+  { type: "human", id: "question", content: "Who has not paid?" },
+  {
+    type: "ai",
+    id: "offer",
+    content: "",
+    tool_calls: [
+      {
+        id: "offer-sample-mail",
+        name: "suggest_connection",
+        args: { service_id: "sample-mail" },
+      },
+    ],
+  },
+  {
+    type: "tool",
+    id: "offer-result",
+    tool_call_id: "offer-sample-mail",
+    name: "suggest_connection",
+    content: "Offer Sample Mail.",
+    artifact: {
+      connection_card: {
+        kind: "connect",
+        service_id: "sample-mail",
+        service_name: "Sample Mail",
+      },
+    },
+  },
+];
+
+test("what a sign-in's return puts back into the message is never taken up", async ({
+  page,
+}) => {
+  const vendor = "https://signin.example.test/authorize";
+  const { saves } = await arrange(page, {
+    job: { needs: TWO },
+    messages: OFFER,
+  });
+  await page.route("**/api/connections", (route) =>
+    route.fulfill({
+      json: {
+        administrator: false,
+        reason: null,
+        sign_in: true,
+        return_address: null,
+        returned: null,
+        services: [exampleService("sample-mail")],
+        catalogue: "ready",
+        categories: sampleCategories,
+      },
+    }),
+  );
+  await page.route("**/api/connections/sample-mail/sign-in", (route) =>
+    route.fulfill({ json: { authorize_url: vendor } }),
+  );
+  // Saved under its own name, so that the two can be told apart afterwards.
+  const names = ["private.png", "prices.txt"];
+  await page.route(/\/conversations\/[^/]+\/files\/operations/, (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    const name = names.shift()!;
+    return route.fulfill({
+      json: {
+        path: `uploads/${name}`,
+        sandbox_path: `/mnt/spaces/home/conversations/${MOCK_THREAD_ID}/uploads/${name}`,
+        size: 1,
+        sha256: "f".repeat(64),
+        deduplicated: false,
+      },
+    });
+  });
+  await page.route(vendor, (route) =>
+    route.fulfill({ contentType: "text/html", body: "<h1>Sign in there</h1>" }),
+  );
+  await page.goto(path);
+  await expect(add(page, "A seed list")).toBeVisible();
+  await box(page).evaluate((element) => {
+    const data = new DataTransfer();
+    data.items.add(new File(["x"], "private.png", { type: "image/png" }));
+    element.dispatchEvent(
+      new ClipboardEvent("paste", {
+        clipboardData: data,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+  });
+  await choose(page, "A price list", "prices.txt");
+  await expect.poll(() => saves).toContain("PUT files/1");
+  await savedOffer(page, "Sample Mail")
+    .getByRole("button", { name: "Connect", exact: true })
+    .click();
+  await expect(page.getByText("Sign in there")).toBeVisible();
+  await page.goto(path);
+  await expect(
+    page.getByRole("button", { name: "Remove private.png" }),
+  ).toBeVisible();
+  // Long enough for a note that should not be made.
+  await page.waitForTimeout(1000);
+  expect(saves).not.toContain("PUT files/0");
+  await expect(card(page)).toContainText("prices.txt is attached");
+  await expect(add(page, "A seed list")).toBeVisible();
 });
 
 test("a refused Hide this says so and the card stays", async ({ page }) => {
@@ -540,6 +714,33 @@ test("with two rows, a file from the paper clip is neither", async ({
   await page.waitForTimeout(500);
   expect(saves).toEqual(["PUT conversation"]);
 });
+
+for (const way of ["paste", "drop"] as const)
+  test(`with one row for the message, a file by ${way} is it`, async ({
+    page,
+  }) => {
+    const { saves } = await arrange(page);
+    await page.goto(path + "?welcome=1");
+    await expect(add(page, "A seed list")).toBeVisible();
+    await box(page).evaluate((element, way) => {
+      const data = new DataTransfer();
+      data.items.add(new File(["x"], "seeds.png", { type: "image/png" }));
+      element.dispatchEvent(
+        way === "paste"
+          ? new ClipboardEvent("paste", {
+              clipboardData: data,
+              bubbles: true,
+              cancelable: true,
+            })
+          : new DragEvent("drop", {
+              dataTransfer: data,
+              bubbles: true,
+              cancelable: true,
+            }),
+      );
+    }, way);
+    await expect.poll(() => saves).toContain("PUT files/0");
+  });
 
 const row = (page: Page, need: string) =>
   card(page).getByRole("listitem").filter({ hasText: need });
