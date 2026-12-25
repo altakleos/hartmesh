@@ -1,5 +1,6 @@
 "use client";
 
+import { useQueries } from "@tanstack/react-query";
 import {
   ChevronRight,
   CircleAlert,
@@ -12,7 +13,9 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { AssignmentRefresh } from "@/components/workspace/instances/assignment-refresh";
 import { usePersonName } from "@/components/workspace/person-name";
+import { getWork } from "@/core/agent-instances/api";
 import { dayText } from "@/core/agent-instances/dates";
+import { getSynth } from "@/core/agent-instances/synths";
 import { assignmentTitle } from "@/core/agent-instances/work-presentation";
 import type { InboxView } from "@/core/attention/api";
 import {
@@ -22,6 +25,8 @@ import {
   type AttentionEntry,
   type TaskEntry,
 } from "@/core/attention/entries";
+import { readAccessible } from "@/core/attention/read";
+import { useAuth } from "@/core/auth/AuthProvider";
 import { useI18n } from "@/core/i18n/hooks";
 import { attentionTasksTranslations } from "@/core/i18n/locales/attention-tasks";
 import { cn } from "@/lib/utils";
@@ -48,6 +53,39 @@ function isCurrent(entry: AttentionEntry, selected: Selected | null) {
     : !!entry.time_id && selected.time === entry.time_id;
 }
 
+/** The list keeps the words of what was opened, so it asks on whether the reader may read them. */
+function useStillOpen(opened: readonly TaskEntry[]) {
+  const { user } = useAuth();
+  const reads = useQueries({
+    queries: opened.map(({ synth, work_id }) => ({
+      queryKey: [
+        "attention",
+        user?.id,
+        user?.system_role,
+        user?.permissions,
+        "context",
+        synth.id,
+        "opened",
+        work_id,
+      ],
+      queryFn: async ({ signal }: { signal: AbortSignal }) =>
+        (await readAccessible<unknown>(
+          work_id
+            ? getWork(synth.id, work_id, signal)
+            : getSynth(synth.id, signal),
+        )) !== null,
+      retry: false,
+      staleTime: 0,
+      gcTime: 0,
+      refetchInterval: 30000,
+    })),
+  });
+  const gone = new Set(
+    opened.filter((_, at) => reads[at]?.data === false).map(({ key }) => key),
+  );
+  return ({ key }: TaskEntry) => !gone.has(key);
+}
+
 /** Questions, results and failed times in one list. */
 export function EntryList({ selected, open }: ListProps) {
   const {
@@ -57,6 +95,7 @@ export function EntryList({ selected, open }: ListProps) {
   // Lives as long as the page: what was opened here stays in its place, so that nothing moves under the finger.
   const [opened, setOpened] = useState<readonly TaskEntry[]>([]);
   const query = useAttentionEntries(view);
+  const mayOpen = useStillOpen(opened);
   const tabs = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLUListElement>(null);
   const restore = useRef(false);
@@ -70,7 +109,8 @@ export function EntryList({ selected, open }: ListProps) {
   const entries = pages
     .flatMap((page) => page.entries)
     .filter((entry) => !keys.has(entry.key) && keys.add(entry.key));
-  const rows = view === "pending" ? withOpened(entries, opened) : entries;
+  const rows =
+    view === "pending" ? withOpened(entries, opened.filter(mayOpen)) : entries;
   const shown =
     view === "pending"
       ? rows.find(

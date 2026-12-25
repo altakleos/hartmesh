@@ -78,7 +78,6 @@ for (const locale of ["en-US", "zh-CN"] as const)
           mine: "giver",
         }),
         to_resume: true,
-        answered_by: "bo",
       },
       taskEntry({ ...work("3"), kind: "stopped", by: "bo", at: ago(2) }),
       taskEntry({

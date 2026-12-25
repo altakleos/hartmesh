@@ -641,6 +641,24 @@ it("keeps two of them apart that were opened", async () => {
   await waitFor(() => expect(rows()).toEqual(["q9", "n2"]));
 });
 
+it("takes an opened one away once the reader may not open it any more", async () => {
+  server.tasks = [];
+  server.entries = [given({ at: ago(1), key: "n1" })];
+  server.works = {
+    [PIECE]: reported({ mine: "giver", news_key: "n1" }),
+  };
+  const { client } = start();
+  fireEvent.click(await row(/Compare the two lists/));
+  await waitFor(() => expect(server.opened).toEqual(["n1"]));
+  await row(/^New result · opened Compare/);
+  server.works = {};
+  await act(() => client.invalidateQueries({ queryKey: ["attention"] }));
+  await waitFor(() => expect(rows()).toEqual([]));
+  expect(
+    screen.queryByRole("button", { name: /Compare the two lists/ }),
+  ).toBeNull();
+});
+
 it.each([
   ["en-US", "bo", /^Stopped Read the lease By Bo · yesterday$/],
   ["en-US", null, /^Stopped Read the lease Stock keeper · yesterday$/],
@@ -701,7 +719,6 @@ it("leads whoever has a task in hand to the work that nobody resumed", async () 
         mine: "giver",
       }),
       to_resume: true,
-      answered_by: "bo",
     },
   ];
   server.works = {

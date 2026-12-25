@@ -2,7 +2,7 @@
 
 import { useQueryClient, type InfiniteData } from "@tanstack/react-query";
 import { ClockIcon, Square, UsersIcon } from "lucide-react";
-import { useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { usePersonName } from "@/components/workspace/person-name";
@@ -93,6 +93,20 @@ export function OthersTaskRow({
   );
 }
 
+/** A stop takes a moment. After this time it may be stuck. */
+const STUCK = 15_000;
+
+/** Whether the stop of this work has been under way for long, as far as this page knows. */
+function useLate(attempt: string | null) {
+  const [late, setLate] = useState<string | null>(null);
+  useEffect(() => {
+    if (!attempt) return;
+    const timer = setTimeout(() => setLate(attempt), STUCK);
+    return () => clearTimeout(timer);
+  }, [attempt]);
+  return attempt !== null && late === attempt;
+}
+
 /** Somebody else's closed task beneath its title: that it is there, how it stands, and Stop. */
 export function OthersTaskDetail({
   instance,
@@ -127,8 +141,14 @@ export function OthersTaskDetail({
   const button = useRef<HTMLButtonElement>(null);
   const box = useRef<HTMLDivElement>(null);
 
+  const stopping = task.state === "stopping";
+  const late = useLate(stopping ? task.attempt : null);
+  // A stop can be written down and never reach the work. Then it is sent again.
   const stoppable =
-    listed && canStop && !!task.attempt && task.state !== "stopping";
+    listed &&
+    canStop &&
+    !!task.attempt &&
+    (!stopping || late || notice === copy.stopFailed);
   const offered = useRef(stoppable);
   useLayoutEffect(() => {
     // Stop had the focus and went with it.
@@ -152,7 +172,7 @@ export function OthersTaskDetail({
     setBusy(true);
     setNotice(null);
     try {
-      const stopping = await stopOthersTask(
+      const stopped = await stopOthersTask(
         instance.id,
         task.id,
         request.current,
@@ -168,7 +188,7 @@ export function OthersTaskDetail({
             pages: data.pages.map((page) => ({
               ...page,
               tasks: page.tasks.map((one) =>
-                one.id === task.id ? stopping : one,
+                one.id === task.id ? stopped : one,
               ),
             })),
           },

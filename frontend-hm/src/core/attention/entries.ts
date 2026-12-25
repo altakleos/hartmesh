@@ -22,7 +22,6 @@ export interface QuestionEntry {
   request: AttentionQuestion;
   /** Somebody else answered and nothing began, so it waits for whoever has the task in hand. */
   to_resume?: true;
-  answered_by?: string;
 }
 /** What a task of a synth came to. It waits until whoever has it in hand opened it. */
 export interface TaskEntry {

@@ -909,6 +909,48 @@ describe("other people's closed tasks", () => {
     expect(document.activeElement).toBe(row);
   });
 
+  test("whose stop got stuck can be stopped again, after a failure and after a while", async () => {
+    const press = async (name: string) =>
+      act(
+        async () => void fireEvent.click(screen.getByRole("button", { name })),
+      );
+    const stuck = other({ state: "stopping", at: null, attempt: "first" });
+    server.others = [other({ state: "working", at: since })];
+    // The server wrote the stop down and could not pass it on.
+    server.answers = [json({ detail: "x" }, 503), json(stuck)];
+    await tab({}, undefined, id);
+    await screen.findByRole("button", { name: "Stop" });
+    await press("Stop");
+    server.others = [stuck];
+    await press("Stop now");
+    await waitFor(() => expect(box()).toMatch(/^Stopping Nova\./));
+    expect(
+      screen.getByText("The work could not be stopped. Try again."),
+    ).toBeTruthy();
+    await press("Stop");
+    await press("Stop now");
+    await waitFor(() => expect(server.sent).toHaveLength(2));
+    expect(server.sent[1]).toEqual(server.sent[0]);
+    // This time it arrived.
+    await waitFor(() =>
+      expect(screen.queryByRole("button", { name: "Stop" })).toBeNull(),
+    );
+    cleanSynth();
+
+    // Somebody who comes later does not know whether it arrived.
+    rs.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      await tab({}, undefined, id);
+      await act(async () => void (await rs.advanceTimersByTimeAsync(1000)));
+      expect(box()).toMatch(/^Stopping Nova\./);
+      expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
+      await act(async () => void (await rs.advanceTimersByTimeAsync(20_000)));
+      expect(screen.getByRole("button", { name: "Stop" })).toBeTruthy();
+    } finally {
+      rs.useRealTimers();
+    }
+  });
+
   const many = (count: number) =>
     Array.from({ length: count }, (_, at) =>
       other({ id: `${at}`.padStart(32, "c"), state: "not-started", at: null }),
@@ -979,7 +1021,38 @@ describe("other people's closed tasks", () => {
     server.others = [...many(4), other()];
     await tab({}, undefined, id);
     await waitFor(() => expect(box()).toMatch(/^Waiting for Bo Lind/));
-    expect(readOthers().length).toBeLessThan(6);
+    expect(readOthers().length).toBeLessThan(9);
+  });
+
+  test("load no more pages than the one that has the task of the address", async () => {
+    server.othersLimit = 2;
+    server.others = [...many(2), other(), ...many(9).slice(3)];
+    await tab({}, undefined, id);
+    await waitFor(() => expect(box()).toMatch(/^Waiting for Bo Lind/));
+    expect(readOthers().some((url) => url.includes("cursor=4"))).toBe(false);
+  });
+
+  test("are looked through once for one that is over, and then read as before", async () => {
+    server.othersLimit = 2;
+    server.others = many(7);
+    const { client } = await tab({}, undefined, id);
+    await screen.findByText("This assignment is not available to you.");
+    expect(readOthers().filter((url) => url.includes("cursor=6"))).toHaveLength(
+      1,
+    );
+    const before = readOthers().length;
+    await act(
+      async () =>
+        void (await client.refetchQueries({
+          predicate: ({ queryKey }) => queryKey[0] !== "others-page",
+        })),
+    );
+    expect(
+      readOthers()
+        .slice(before)
+        .filter((url) => url.includes("cursor=")),
+    ).toEqual([]);
+    expect(Object.keys(groups())).toEqual(["Other people's tasks 2+"]);
   });
 
   test("offer another try when an older page does not come", async () => {

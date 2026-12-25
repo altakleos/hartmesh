@@ -13,7 +13,13 @@ import { readAccessible } from "@/core/attention/read";
 import { useAuth } from "@/core/auth/AuthProvider";
 import { useSynthTasks } from "@/core/features/hooks";
 
-import { listOthersTasks, listTasksOf, markOpened, type SwitchOf } from "./api";
+import {
+  listOthersTasks,
+  listTasksOf,
+  markOpened,
+  type OthersPage,
+  type SwitchOf,
+} from "./api";
 
 /**
  * Other people's closed tasks of a synth, and all pages of them that were asked
@@ -38,6 +44,37 @@ export function useOthersTasks(
     staleTime: 0,
     gcTime: 0,
     refetchInterval: 5000,
+  });
+}
+
+/**
+ * On which page of them a task stands that the reader has the address of; null
+ * where none has it, as with one that is over. Looked for once.
+ */
+export function useOthersPage(
+  instance: string,
+  task: string | null,
+  enabled: boolean,
+) {
+  const { user } = useAuth();
+  return useQuery({
+    queryKey: ["others-page", user?.id, instance, task],
+    queryFn: async ({ signal }) => {
+      let cursor: string | null = null;
+      for (let page = 0; ; page++) {
+        const read: OthersPage | null = await readAccessible(
+          listOthersTasks(instance, cursor, signal),
+        );
+        if (read?.tasks.some(({ id }) => id === task)) return page;
+        cursor = read?.next_cursor ?? null;
+        if (!cursor) return null;
+      }
+    },
+    enabled: enabled && !!task,
+    retry: false,
+    staleTime: Infinity,
+    gcTime: 0,
+    refetchInterval: ({ state }) => (state.status === "error" ? 5000 : false),
   });
 }
 

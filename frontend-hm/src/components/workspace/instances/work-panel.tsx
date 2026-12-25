@@ -62,7 +62,11 @@ import { useSpaceActionSignal } from "@/core/spaces/lifetime";
 import type { Given } from "@/core/synth-tasks/api";
 import { copyOf } from "@/core/synth-tasks/form";
 import { addressOf } from "@/core/synth-tasks/given";
-import { useOthersTasks, useTaskOf } from "@/core/synth-tasks/hooks";
+import {
+  useOthersPage,
+  useOthersTasks,
+  useTaskOf,
+} from "@/core/synth-tasks/hooks";
 import { taskURL } from "@/core/tasks/state";
 import { takeRow } from "@/core/tasks/way-back";
 import { pathOfThread } from "@/core/threads/utils";
@@ -345,16 +349,21 @@ function WorkControls({
   const knownOther = useKept(selected, listedOther);
   const other = detail.data === null ? (listedOther ?? knownOther) : undefined;
   const othersTitle = useOthersTitle(other);
-  const searching =
-    !other && detail.data === null && (others.isLoading || others.hasNextPage);
-  const { fetchNextPage: nextOthers } = others;
   // An address can name one of a page that nobody asked for yet.
-  const searched = others.data?.pages.length;
-  const searchFurther =
-    searching && !!searched && !others.isFetching && !others.isError;
+  const elsewhere = !other && detail.data === null && others.hasNextPage;
+  const onPage = useOthersPage(instance.id, selected, elsewhere);
+  const loadedPages = others.data?.pages.length ?? 0;
+  const further =
+    elsewhere && onPage.data != null && loadedPages <= onPage.data;
+  const searching =
+    !other &&
+    detail.data === null &&
+    (others.isLoading || (elsewhere && onPage.data === undefined) || further);
+  const { fetchNextPage: nextOthers } = others;
+  const loadFurther = further && !others.isFetching && !others.isError;
   useEffect(() => {
-    if (searchFurther) void nextOthers();
-  }, [searchFurther, searched, nextOthers]);
+    if (loadFurther) void nextOthers();
+  }, [loadFurther, loadedPages, nextOthers]);
   const whose = detail.data ?? known;
   const held = whose && holderOf(whose, reader.owner !== null);
   const heldBy = usePersonName(held ?? "", true);
