@@ -751,6 +751,11 @@ export function InputBox({
     rewrittenText: string;
   } | null>(null);
   const [textareaFocused, setTextareaFocused] = useState(false);
+  useEffect(() => {
+    // Somebody can be in it before the page's scripts run, which hear of no focus.
+    if (document.activeElement === textareaRef.current)
+      setTextareaFocused(true);
+  }, []);
   const [skillSuggestionIndex, setSkillSuggestionIndex] = useState(0);
   const [selectedSlashSkill, setSelectedSlashSkill] =
     useState<SlashSuggestion | null>(null);
@@ -1993,6 +1998,8 @@ export function InputBox({
   // be found by browsing and swapped without first clearing the chip.
   const showSkillSuggestions =
     !disabled &&
+    // Until then only what is typed is kept, not what is chosen.
+    hydratedDraftKey === draftKey &&
     textareaFocused &&
     slashSkillQuery !== null &&
     skillSuggestions.length > 0 &&

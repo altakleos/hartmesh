@@ -13,6 +13,19 @@ const composer = (page: Page) =>
 const pressSend = (page: Page) =>
   page.getByRole("button", { name: "Send", exact: true });
 const status = (page: Page) => page.getByTestId("composer-status");
+/** Until then a chat takes no text, or a new one only keeps it for later. */
+const ready = (page: Page) =>
+  expect(
+    page.getByRole("button", { name: "Attach", exact: true }),
+  ).toBeEnabled();
+
+function gate() {
+  let open!: () => void;
+  const passed = new Promise<void>((done) => {
+    open = done;
+  });
+  return { open, passed };
+}
 
 function seed(
   page: Page,
@@ -166,6 +179,7 @@ for (const [code, text, action] of [
         });
     });
     await page.goto(route);
+    await ready(page);
     await composer(page).fill("How many parts are on the second shelf?");
     await pressSend(page).click();
     await expect.poll(() => rejected).toBe(true);
@@ -230,6 +244,7 @@ for (const [code, text, action] of [
     });
     try {
       await page.goto(route);
+      await ready(page);
       await composer(page).fill(sent);
       await pressSend(page).click();
       await expect(page.getByText(sent, { exact: true })).toBeVisible();
@@ -266,6 +281,7 @@ test("@phone a long draft leaves the conversation in view and Send within reach"
   test.setTimeout(60_000);
   seed(page);
   await page.goto(route);
+  await ready(page);
   await composer(page).fill("Look at the shelves once more. ".repeat(20));
   const messages = page.getByRole("log");
   for (const [width, height] of [
@@ -327,6 +343,7 @@ test("@phone where there is room, the message box grows as far as it did", async
 }) => {
   seed(page);
   await page.goto(route);
+  await ready(page);
   const height = () =>
     composer(page).evaluate((box) => box.getBoundingClientRect().height);
   for (const [width, screen] of [
@@ -349,7 +366,7 @@ test("@phone in a low window the line being typed stays in view, also with files
   for (const path of [route, "/workspace/chats/new"]) {
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto(path);
-    await expect(composer(page)).toBeEditable();
+    await ready(page);
     await page
       .locator("input[type=file]")
       .first()
@@ -401,7 +418,7 @@ for (const [chat, path] of [
     ] as const) {
       await page.setViewportSize({ width, height });
       await page.goto(path);
-      await expect(composer(page)).toBeEditable();
+      await ready(page);
       await composer(page).fill("/");
       await expectPressableTarget(skills.getByRole("option").first(), 44);
       const [list, box] = await Promise.all([
@@ -416,6 +433,47 @@ for (const [chat, path] of [
     await expect(composer(page)).toHaveValue(/^\/compact/);
     await expect(composer(page)).toBeFocused();
   });
+
+test("@phone a new chat that is still getting ready offers no skill it can't take", async ({
+  page,
+}) => {
+  seed(page);
+  const held = gate();
+  await page.route("**/api/**", async (call) => {
+    await held.passed;
+    await call.fallback();
+  });
+  await page.goto("/workspace/chats/new");
+  await expect(page.getByText(/^Getting .+ ready/)).toBeVisible();
+  await composer(page).fill("/");
+  const skills = page.getByRole("listbox", { name: "Skill suggestions" });
+  // Time for the page's scripts, which could open the list by now.
+  await page.waitForTimeout(1000);
+  await expect(skills).toHaveCount(0);
+  held.open();
+  // What was typed is still there, and now it is answered.
+  await skills.getByRole("option", { name: /compact/ }).click();
+  await expect(composer(page)).toHaveValue(/^\/compact/);
+});
+
+test("@phone what was typed before the page's scripts ran is answered, too", async ({
+  page,
+}) => {
+  seed(page);
+  const held = gate();
+  await page.route(/\/_next\/static\/.*\.js/, async (call) => {
+    await held.passed;
+    await call.continue();
+  });
+  await page.goto("/workspace/chats/new", { waitUntil: "commit" });
+  await composer(page).focus();
+  await page.keyboard.type("/");
+  held.open();
+  await expect(
+    page.getByRole("listbox", { name: "Skill suggestions" }),
+  ).toBeVisible();
+  await expect(composer(page)).toHaveValue("/");
+});
 
 test("@phone while a reply is written, Stop and Send are in view in a low window", async ({
   page,
@@ -432,6 +490,7 @@ test("@phone while a reply is written, Stop and Send are in view in a low window
   });
   await keepReplying(page);
   await page.goto(route);
+  await ready(page);
   const stop = page.getByRole("button", { name: "Stop", exact: true });
   await expect(stop).toBeVisible();
   for (const [width, height] of [
@@ -492,7 +551,7 @@ test("a chat has no second scrollbar where scrollbars take room", async ({
       });
       if (running) await keepReplying(page);
       await page.goto(route);
-      await expect(composer(page)).toBeEditable();
+      await ready(page);
       if (messages.length)
         await expect(
           page.getByRole("log").getByText("That shelf is empty.").last(),
@@ -545,6 +604,7 @@ test("@phone file limits explain each rejected batch and keep attachments that f
 }) => {
   seed(page, { max_files: 2, max_file_size: 1024, max_total_size: 1536 });
   await page.goto(route);
+  await ready(page);
   const picker = page.locator("input[type=file]").first();
   const file = (name: string, length: number) => ({
     name,
