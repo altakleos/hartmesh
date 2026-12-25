@@ -1087,6 +1087,7 @@ async def _gateway_lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
             from app.gateway.services import launch_scheduled_thread_run
             from app.scheduler import ScheduledTaskService
             from app.scheduler.run_time_bound import get_owned_worker_task
+            from deerflow.agent_instances import timed_tasks
 
             async def _stop_scheduled_run(run_id: str) -> object:
                 # The run manager is resolved when a run is stopped, not when
@@ -1109,7 +1110,14 @@ async def _gateway_lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
                     telegram_config = load_telegram_config(startup_config)
                     web_notice_observer = scheduled_notice_observer(get_session_factory(), telegram_config)
                     time_observer = task_time_observer(get_session_factory(), telegram_config)
+                workers = []
+                if timed_tasks.SYNTH_TASKS_READY:
+                    # Not while closed: every poll asks each worker, so one more would mean more queries.
+                    from app.gateway.synth_worker import SynthWorker
+
+                    workers.append(SynthWorker(app, limit_seconds=startup_config.scheduler.synth_max_run_seconds))
                 scheduled_task_service = ScheduledTaskService(
+                    workers=workers,
                     max_run_seconds=startup_config.scheduler.max_run_seconds,
                     stop_run=_stop_scheduled_run,
                     get_run_task=_scheduled_run_task,
