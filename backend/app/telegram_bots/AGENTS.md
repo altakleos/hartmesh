@@ -34,18 +34,6 @@ a delayed host ACK does not invalidate an explicit reply.
 receipts and named-file ACKs. `work_file_handoff.py` transfers explicit Send-as-new
 choices before chat publication. `work_file_albums.py` collects; `work_album_*`
 owns group capture, receipts, recovery choices and whole ACK. Runtime installs controllers.
-`work_untied_inputs.py` asks before saving unquoted text after the last acknowledged
-Work question, after ordinary clarification routing. Its durable `work_answer`
-route becomes version3 Work input only on the actual Yes callback; No owns one
-ordinary callback publication. Replays reconcile receipts without resubmission.
-`work_untied_delivery.py` joins current claim/input/source/choice facts to final
-account and grant checks at the SDK fence. Keep JSON types and the original input
-snapshot intact across awaited admission; all public operations drain cancellation.
-`work_retained_drafts.py` settles a retained review note on Edit/Discard and a typed
-decision on Back/Add note; it creates no Work action. Final input/action/source
-checks include the transition's own settlement. Editing opens a separate prompt
-against the complete displayed basis. Review-note controls inherit the original input's
-24-hour age, including after repeated refreshes.
 `work_input_refresh.py` preserves typed decisions and review notes across changed
 confirmations. Only unreserved controls or an exact conclusive refusal may refresh;
 unknown/missing journals stay held. A fresh full ACK and press own any new action.
@@ -60,12 +48,7 @@ Capture precedes admission; stored-input resume never reconstructs an Update or
 retries an unknown action. Typed decision confirmations own their original input
 until outcome delivery.
 
-`work_comment_cards.py` supplies receipt-owned outcome V5: saved comments return
-a full current decision/review with fresh controls, while legacy plain outcome
-ACKs remain readable. Further replies own distinct Respond operations. Request
-previews and full comment outcomes share `work_source_spaces.py` for final joined
-Space READ checks; comment publication uses that proof too. Multipart recovery
-preserves the original operation and ACKs.
+Saved comments, unquoted answers and retained drafts: [Work guide](../../docs/TELEGRAM_WORK.md#comment-cards-untied-inputs-and-retained-drafts).
 
 The optional `work_callbacks.py` dispatcher composes existing Work owners; the
 runtime installs it. Stale callbacks refresh only

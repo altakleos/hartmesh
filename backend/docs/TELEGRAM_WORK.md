@@ -2426,6 +2426,30 @@ real public reservation APIs; provider/SDK and directory/readiness adapters do
 not qualify native containment or Compose acceptance.
 
 
+## Comment cards, untied inputs and retained drafts
+
+`work_comment_cards.py` supplies receipt-owned outcome V5: saved comments return
+a full current decision/review with fresh controls, while legacy plain outcome
+ACKs remain readable. Further replies own distinct Respond operations. Request
+previews and full comment outcomes share `work_source_spaces.py` for final joined
+Space READ checks; comment publication uses that proof too. Multipart recovery
+preserves the original operation and ACKs.
+
+`work_untied_inputs.py` asks before saving unquoted text after the last acknowledged
+Work question, after ordinary clarification routing. Its durable `work_answer`
+route becomes version3 Work input only on the actual Yes callback; No owns one
+ordinary callback publication. Replays reconcile receipts without resubmission.
+`work_untied_delivery.py` joins current claim/input/source/choice facts to final
+account and grant checks at the SDK fence. Keep JSON types and the original input
+snapshot intact across awaited admission; all public operations drain cancellation.
+
+`work_retained_drafts.py` settles a retained review note on Edit/Discard and a typed
+decision on Back/Add note; it creates no Work action. Final input/action/source
+checks include the transition's own settlement. Editing opens a separate prompt
+against the complete displayed basis. Review-note controls inherit the original input's
+24-hour age, including after repeated refreshes.
+
+
 ## Retry when the agent is unavailable
 
 An acknowledged Retry with an unknown original first qualifies its actual full
