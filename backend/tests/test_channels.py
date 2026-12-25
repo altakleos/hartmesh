@@ -33,6 +33,18 @@ from app.channels.store import JsonChannelStore
 from deerflow.skills.types import Skill, SkillCategory
 
 
+@pytest.fixture
+def pins_in_the_metadata(monkeypatch):
+    """``/model`` as it is while the server keeps no choice for each person; test_chat_model_choice_runs.py has the other."""
+    monkeypatch.setattr("deerflow.config.where_text_goes.WHERE_TEXT_GOES_READY", False)
+
+
+@pytest.fixture
+def nothing_chosen(monkeypatch):
+    """The person has chosen no model for the conversation, so its configuration decides."""
+    monkeypatch.setattr("app.channels.manager.ChannelManager._kept_model_choice", AsyncMock(return_value={"model_name": None, "mode": None, "kept": False}))
+
+
 def test_known_channel_command_detection_only_matches_control_commands():
     from app.channels.commands import is_known_channel_command
 
@@ -3945,7 +3957,7 @@ class TestChannelManager:
 
         _run(go())
 
-    def test_handle_command_model_pin_persists_to_thread_metadata(self, monkeypatch):
+    def test_handle_command_model_pin_persists_to_thread_metadata(self, pins_in_the_metadata, monkeypatch):
         from app.channels.manager import ChannelManager
         from app.gateway.internal_auth import INTERNAL_OWNER_USER_ID_HEADER_NAME
 
@@ -3978,7 +3990,7 @@ class TestChannelManager:
         _run(go())
 
     @pytest.mark.parametrize("config_carrier", ["context", "configurable"])
-    def test_model_pin_overrides_every_gateway_config_carrier(self, monkeypatch, config_carrier):
+    def test_model_pin_overrides_every_gateway_config_carrier(self, pins_in_the_metadata, monkeypatch, config_carrier):
         """A /model pin must win after the real Gateway config merge.
 
         ``merge_run_context_overrides`` copies body.context into both
@@ -4053,7 +4065,7 @@ class TestChannelManager:
 
         _run(go())
 
-    def test_model_default_clears_pin(self):
+    def test_model_default_clears_pin(self, pins_in_the_metadata):
         from app.channels.manager import CHANNEL_MODEL_METADATA_KEY, ChannelManager
 
         async def go():
@@ -4106,7 +4118,7 @@ class TestChannelManager:
 
         _run(go())
 
-    def test_model_pin_restored_from_thread_metadata(self):
+    def test_model_pin_restored_from_thread_metadata(self, pins_in_the_metadata):
         """After a Gateway restart the pin comes back from durable thread metadata."""
         from app.channels.manager import ChannelManager
 
@@ -4136,7 +4148,7 @@ class TestChannelManager:
 
         _run(go())
 
-    def test_model_status_reports_pin_and_sources(self):
+    def test_model_status_reports_pin_and_sources(self, pins_in_the_metadata):
         from app.channels.manager import ChannelManager
 
         async def go():
@@ -4176,7 +4188,7 @@ class TestChannelManager:
 
         _run(go())
 
-    def test_model_status_reads_configurable_carrier(self):
+    def test_model_status_reads_configurable_carrier(self, nothing_chosen):
         """Session layers can pin model_name under config.configurable too; the
         status reply must report it instead of falling back to 'server default'."""
         from app.channels.manager import ChannelManager
@@ -4204,7 +4216,7 @@ class TestChannelManager:
 
         _run(go())
 
-    def test_model_status_mirrors_runtime_precedence(self):
+    def test_model_status_mirrors_runtime_precedence(self, nothing_chosen):
         """Layer order (default < channel < user) applies within each carrier,
         and the context carrier beats configurable (_get_runtime_config)."""
         from app.channels.manager import ChannelManager
@@ -4246,7 +4258,7 @@ class TestChannelManager:
 
         _run(go())
 
-    def test_fresh_model_pin_survives_cache_eviction_during_cold_load(self, monkeypatch):
+    def test_fresh_model_pin_survives_cache_eviction_during_cold_load(self, pins_in_the_metadata, monkeypatch):
         """A cold metadata GET racing a successful /model write plus a
         clear-on-pressure eviction must not publish its stale snapshot: the
         generation guard refetches after invalidation, so the committed pin
@@ -4298,7 +4310,7 @@ class TestChannelManager:
 
         _run(go())
 
-    def test_model_status_resolves_context_carried_agent(self, monkeypatch):
+    def test_model_status_resolves_context_carried_agent(self, nothing_chosen, monkeypatch):
         """A session-carried agent_name (context carrier) resolves that agent's
         configured model: the runtime honors the same carrier, so /model must
         match the next run instead of reporting server default."""
@@ -4332,7 +4344,7 @@ class TestChannelManager:
 
         _run(go())
 
-    def test_model_status_context_agent_beats_session_assistant_id(self, monkeypatch):
+    def test_model_status_context_agent_beats_session_assistant_id(self, nothing_chosen, monkeypatch):
         """assistant_id from a session layer loses to a context-carried
         agent_name: the run path only defaults the assistant-derived name into
         context (setdefault), so the carrier wins — and the status must too."""
@@ -4367,7 +4379,7 @@ class TestChannelManager:
 
         _run(go())
 
-    def test_model_status_thread_agent_pin_beats_context_agent(self, monkeypatch):
+    def test_model_status_thread_agent_pin_beats_context_agent(self, nothing_chosen, monkeypatch):
         """An explicit thread pin overwrites every carrier
         (_apply_explicit_agent_choice), so it beats a context-carried
         agent_name in the status reply too."""
@@ -4403,7 +4415,7 @@ class TestChannelManager:
 
         _run(go())
 
-    def test_handle_chat_continues_when_model_pin_preload_fails(self):
+    def test_handle_chat_continues_when_model_pin_preload_fails(self, pins_in_the_metadata):
         """A transient pin-lookup failure on a reused thread must not surface as
         the generic error reply; the message is processed without the pin."""
         from app.channels.manager import ChannelManager
@@ -4443,7 +4455,7 @@ class TestChannelManager:
 
         _run(go())
 
-    def test_model_pin_write_wins_over_in_flight_cold_load(self, monkeypatch):
+    def test_model_pin_write_wins_over_in_flight_cold_load(self, pins_in_the_metadata, monkeypatch):
         """A /model write committed while a cold threads.get is in flight must
         survive: the older GET snapshot must never overwrite the fresh cache."""
         from app.channels.manager import ChannelManager
@@ -4554,7 +4566,7 @@ class TestChannelManager:
 
         _run(go())
 
-    def test_model_status_mirrors_nested_carrier_replacement(self):
+    def test_model_status_mirrors_nested_carrier_replacement(self, nothing_chosen):
         """A later session layer carrying a carrier key replaces it wholesale
         (shallow merge); the status must not resurrect the replaced value."""
         from app.channels.manager import ChannelManager
@@ -4596,7 +4608,7 @@ class TestChannelManager:
 
         _run(go())
 
-    def test_model_status_reports_custom_agent_model(self, monkeypatch):
+    def test_model_status_reports_custom_agent_model(self, nothing_chosen, monkeypatch):
         """A conversation pinned to a custom agent whose config sets ``model:``
         runs that model — the agent factory falls back to it when the request
         carries none — so the status reply must report it, not 'server default'."""
@@ -4636,7 +4648,7 @@ class TestChannelManager:
 
         _run(go())
 
-    def test_model_status_agent_without_configured_model(self, monkeypatch):
+    def test_model_status_agent_without_configured_model(self, nothing_chosen, monkeypatch):
         """A custom agent with no ``model:`` (or an unloadable config) leaves the
         conversation on the server default; the status must say so, not crash."""
         from types import SimpleNamespace
@@ -4679,7 +4691,7 @@ class TestChannelManager:
 
         _run(go())
 
-    def test_model_pin_write_does_not_wait_for_in_flight_cold_load(self, monkeypatch):
+    def test_model_pin_write_does_not_wait_for_in_flight_cold_load(self, pins_in_the_metadata, monkeypatch):
         """The cold threads.get runs outside _model_pin_lock: a /model write must
         commit while a slow GET is still in flight instead of queueing behind it,
         and the finished GET must then lose to the committed write."""
@@ -4759,7 +4771,7 @@ class TestChannelManager:
 
         _run(go())
 
-    def test_channel_preserves_disabled_preference_across_replies(self, monkeypatch):
+    def test_channel_preserves_disabled_preference_across_replies(self, pins_in_the_metadata, monkeypatch):
         """Forward an unavailable pin on successive runs so it can take effect on return."""
         from app.channels.manager import ChannelManager
 
@@ -4802,7 +4814,7 @@ class TestChannelManager:
         assert _is_thread_busy_error(_make_no_model_exc())
 
     @pytest.mark.parametrize("replacement", [None, "new-model"])
-    def test_streaming_chat_replies_with_the_no_model_message(self, monkeypatch, replacement):
+    def test_streaming_chat_replies_with_the_no_model_message(self, pins_in_the_metadata, monkeypatch, replacement):
         """A start refused for no model offered surfaces inside _handle_streaming_chat: its message is the single final outbound."""
         from app.channels.manager import ChannelManager
 
@@ -4856,7 +4868,7 @@ class TestChannelManager:
 
         _run(go())
 
-    def test_models_command_marks_current_pin(self, monkeypatch):
+    def test_models_command_marks_current_pin(self, pins_in_the_metadata, monkeypatch):
         from app.channels.manager import ChannelManager
 
         _mock_gateway_models(monkeypatch, ["model-a", "model-b"])
@@ -6569,7 +6581,7 @@ class TestGithubFollowupBuffer:
         _run(go())
 
     @pytest.mark.parametrize("scenario", ["pin", "replacement", "lookup-down", "store-down", "session"])
-    def test_drain_refused_for_no_model_requeues_keeps_pin_and_is_not_busy(self, monkeypatch, caplog, scenario):
+    def test_drain_refused_for_no_model_requeues_keeps_pin_and_is_not_busy(self, pins_in_the_metadata, monkeypatch, caplog, scenario):
         """A drained run refused for no model offered keeps its batch and its pin, and is not logged as a busy thread."""
         _mock_gateway_models(monkeypatch, ["model-a"])
 

@@ -384,6 +384,7 @@ def test_the_page_reads_these_very_answers(pack):  # noqa: F811
 
 def test_the_route_is_there_once_open_and_tells_each_reader_their_own(app, admin, monkeypatch):  # noqa: F811
     person = _person(app)
+    monkeypatch.setattr(where_text_goes, "WHERE_TEXT_GOES_READY", False)
     assert person.get(PATH).status_code == 404
     monkeypatch.setattr(where_text_goes, "WHERE_TEXT_GOES_READY", True)
     first, second = person.get(PATH), admin.get(PATH + "?language=zh-CN")
@@ -398,6 +399,7 @@ def test_the_description_of_the_features_names_them_once_open(monkeypatch):
     from app.gateway.routers.features import FeaturesResponse
 
     named = {"where_text_goes", "chat_model_choice"}
+    monkeypatch.setattr(where_text_goes, "WHERE_TEXT_GOES_READY", False)
     assert not named & set(FeaturesResponse.model_json_schema()["properties"])
     monkeypatch.setattr(where_text_goes, "WHERE_TEXT_GOES_READY", True)
     assert named <= set(FeaturesResponse.model_json_schema()["properties"])

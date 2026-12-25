@@ -73,7 +73,7 @@ async function start(page: Page, chinese = false) {
   await page.route("**/api/provider-keys/catalog", (route) =>
     route.fulfill({ json: { providers: [beta, alpha] } }),
   );
-  await page.route("**/api/company-model-keys/check", (route) => {
+  await page.route("**/api/company-model-keys/check*", (route) => {
     calls.push(route.request().postDataJSON());
     return answer.reason
       ? route.fulfill({
@@ -82,7 +82,7 @@ async function start(page: Page, chinese = false) {
         })
       : route.fulfill({ json: { models: answer.models, first: false } });
   });
-  await page.route("**/api/company-model-keys", (route) => {
+  await page.route("**/api/company-model-keys*", (route) => {
     if (route.request().method() !== "POST") return route.fallback();
     calls.push(route.request().postDataJSON());
     const results = [
@@ -220,11 +220,11 @@ test("a slow check cannot reopen the model picker after Back @phone", async ({
   const hold = new Promise<void>((resolve) => {
     release = resolve;
   });
-  await page.route("**/api/company-model-keys/check", async (route) => {
+  await page.route("**/api/company-model-keys/check*", async (route) => {
     await hold;
     await route.fallback();
   });
-  const answered = page.waitForResponse("**/api/company-model-keys/check");
+  const answered = page.waitForResponse("**/api/company-model-keys/check*");
   await press("Check the key");
   await expect(
     dialog.getByRole("status").filter({ hasText: /longer/ }),
@@ -251,7 +251,7 @@ test("Forward restores an editable key while a previous check is pending @phone"
   const hold = new Promise<void>((resolve) => {
     release = resolve;
   });
-  const path = "**/api/company-model-keys/check";
+  const path = "**/api/company-model-keys/check*";
   await page.route(
     path,
     async (route) => {
@@ -297,7 +297,7 @@ test("an address refusal can affect a whole check or one model @phone", async ({
   await press("Check the key");
   await dialog.getByRole("checkbox", { name: /Amber/ }).check();
   await page.route(
-    "**/api/company-model-keys",
+    "**/api/company-model-keys*",
     (route) =>
       route.fulfill({
         status: 422,
@@ -348,7 +348,7 @@ test("retains each model failure until the reader goes back @phone", async ({
     ok: false,
     code,
   }));
-  await page.route("**/api/company-model-keys", (route) =>
+  await page.route("**/api/company-model-keys*", (route) =>
     route.request().method() === "POST"
       ? route.fulfill({
           contentType: "application/x-ndjson",
@@ -380,7 +380,7 @@ test("leaving while the save runs does not reopen the details @phone", async ({
   const hold = new Promise<void>((resolve) => {
     release = resolve;
   });
-  await page.route("**/api/company-model-keys", async (route) => {
+  await page.route("**/api/company-model-keys*", async (route) => {
     if (route.request().method() === "POST") await hold;
     await route.fallback();
   });

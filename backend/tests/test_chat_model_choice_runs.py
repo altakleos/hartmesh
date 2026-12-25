@@ -292,7 +292,8 @@ async def test_a_run_that_nobody_wrote_never_looks(lists, opened):  # noqa: F811
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("source", ["session", "internal"])
-async def test_while_closed_no_run_looks(lists, source):  # noqa: F811
+async def test_while_closed_no_run_looks(lists, monkeypatch, source):  # noqa: F811
+    monkeypatch.setattr(where_text_goes, "WHERE_TEXT_GOES_READY", False)
     kept = Kept(ann=Choice("large", "ultra"))
     context = await ran(kept, dict(FROM_CHAT_APP), source=source)
     assert "model_name" not in context and "mode" not in context and kept.asked == []

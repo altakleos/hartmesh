@@ -329,6 +329,19 @@ def test_the_tool_and_its_lines_come_together(model_control_assembly, monkeypatc
     assert (WHO_CAN_SEE_PROMPT in compiled["system_prompt"]) is offered
 
 
+@pytest.mark.parametrize("context", [{}, {"channel_name": "slate"}, {"is_plan_mode": True, "subagent_enabled": True}])
+def test_the_tool_and_its_lines_are_all_that_an_assistant_gets_in_addition(model_control_assembly, context):
+    config, *_ = model_control_assembly
+
+    def compiled(**more):
+        return lead_agent_module._make_lead_agent({"context": {"user_id": "ann", **context, **more}}, app_config=config)
+
+    before, after = compiled(), compiled(**{WHO_CAN_SEE_CONTEXT_KEY: nothing})
+    assert after["system_prompt"].count(WHO_CAN_SEE_PROMPT) == 1
+    assert after["system_prompt"].replace(WHO_CAN_SEE_PROMPT, "") == before["system_prompt"]
+    assert [tool.name for tool in after["tools"] if tool.name != NAME] == [tool.name for tool in before["tools"]]
+
+
 def test_a_role_that_is_denied_the_tool_is_not_told_of_it(model_control_assembly):
     from deerflow.config.authorization_config import AuthorizationConfig
 

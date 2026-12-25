@@ -38,6 +38,8 @@ async function open(
   mockLangGraphAPI(page, {
     features: {
       firstPage: true,
+      // "Who can see what" in the page's own words, as where the server's can't be had.
+      whereTextGoes: false,
       agentInstancesEnabled: synthsOn,
       branding: { provider: { display_name: "Sample IT" } },
     },

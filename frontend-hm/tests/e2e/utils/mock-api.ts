@@ -363,7 +363,7 @@ export function mockLangGraphAPI(page: Page, options?: MockAPIOptions) {
     mcpTasksEnabled: options?.features?.mcpTasksEnabled ?? true,
     runInputs: options?.features?.runInputs ?? false,
     chatModelChoice: options?.features?.chatModelChoice,
-    whereTextGoes: options?.features?.whereTextGoes,
+    whereTextGoes: options?.features?.whereTextGoes ?? true,
     telegram: options?.features?.telegram ?? null,
     technicalScreens: options?.features?.technicalScreens ?? false,
   };

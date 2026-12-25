@@ -88,7 +88,7 @@ def test_the_page_is_told_when_to_ask_here(monkeypatch, ready, store, source, to
 
 @pytest.mark.asyncio
 async def test_while_closed_none_of_the_paths_is_there(instances, monkeypatch):  # noqa: F811
-    assert where_text_goes.WHERE_TEXT_GOES_READY is False
+    monkeypatch.setattr(where_text_goes, "WHERE_TEXT_GOES_READY", False)
     closed = await with_choices(await people_case(instances, monkeypatch))
     closed.app.include_router(chat_model_choice.router)
     chat = await closed.conversation(BOB)

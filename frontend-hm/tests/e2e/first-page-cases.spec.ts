@@ -191,6 +191,8 @@ async function setUp(
     threads: [],
     features: {
       firstPage: true,
+      // "Who can see what" in the page's own words, as where the server's can't be had.
+      whereTextGoes: false,
       seats: { allowed: 10, in_use: people },
       telegram,
       branding: {

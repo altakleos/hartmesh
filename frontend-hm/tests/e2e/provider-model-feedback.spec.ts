@@ -138,7 +138,7 @@ test("preserves an empty-catalog draft and sends it after a key save refreshes m
     route.fulfill({ json: { providers: [entry] } }),
   );
   const keysURL = "**/api/company-model-keys";
-  await page.route(`${keysURL}/check`, (route) => {
+  await page.route(`${keysURL}/check*`, (route) => {
     tested++;
     return route.fulfill({
       json: {
@@ -155,7 +155,7 @@ test("preserves an empty-catalog draft and sends it after a key save refreshes m
       },
     });
   });
-  await page.route(keysURL, (route) => {
+  await page.route(`${keysURL}*`, (route) => {
     if (route.request().method() !== "POST") return route.fallback();
     expect(route.request().postDataJSON()).toEqual({
       provider,
