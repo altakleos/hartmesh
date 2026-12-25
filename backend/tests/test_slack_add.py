@@ -10,7 +10,7 @@ import sqlalchemy as sa
 from support.provider_app import ADDRESS, SERVICE_ID, SERVICE_SECRET, SETTINGS
 from support.provider_app_company import RETURN
 from support.sign_in_service_stub import Reply, refusal
-from support.slack_adding import ANOTHER, SLACK
+from support.slack_adding import ANOTHER, SLACK, until
 from support.slack_adding import adding as adding
 from support.slack_app import PERMISSIONS, guide
 from support.slack_app_company import KEPT, OWN
@@ -708,11 +708,10 @@ async def test_a_database_that_is_gone_is_told_to_the_operator(adding, monkeypat
 
 async def test_a_browser_that_leaves_does_not_cost_the_token(adding):
     back = await adding.allow(await adding.start())
-    adding.signer.slow["authorization_code"] = 0.4
-    coming = asyncio.create_task(adding.come_back(back))
-    while not adding.exchanges:
-        await asyncio.sleep(0.01)
-    coming.cancel()
+    with adding.signer.holding("authorization_code") as exchange:
+        coming = asyncio.create_task(adding.come_back(back))
+        await until(exchange.reached.is_set)
+        coming.cancel()
     with pytest.raises(asyncio.CancelledError):
         await coming
     assert adding.company.block["bot_token"] == adding.bots[0]

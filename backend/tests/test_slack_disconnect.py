@@ -2,13 +2,13 @@
 
 import asyncio
 import time
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 
 import httpx
 import pytest
 from support.provider_app import SERVICE_ID, SERVICE_SECRET, SETTINGS
 from support.sign_in_service_stub import Reply, refusal
-from support.slack_adding import ANOTHER, SLACK
+from support.slack_adding import ANOTHER, SLACK, until
 from support.slack_adding import adding as adding
 from support.slack_app_company import KEPT, OWN
 from support.slack_app_company import company as company
@@ -18,6 +18,7 @@ from app.channels import slack_app_changes as changes
 from app.channels.slack_app import running_block
 from app.connections import chat_leaving
 from deerflow.mcp.service_http import ServiceNotReached
+from deerflow.persistence.channel_app_tokens import ChannelAppTokenRow
 from deerflow.persistence.service_connections.model import ServiceSignInRow
 
 pytestmark = pytest.mark.asyncio
@@ -144,18 +145,15 @@ async def test_an_answer_the_service_did_not_promise_is_no_word_that_the_app_is_
 # --- while somebody adds the app ---------------------------------------------------
 
 
-async def _reached(here):
-    while not _asked_to_leave(here):
-        await asyncio.sleep(0.01)
-
-
 async def test_adding_waits_until_the_app_is_out(adding):
     """Else the new token would be for an app that is taken out right after."""
     await _in_use(adding, "ana")
-    adding.signer.slow["before leaving"] = 1
-    ending = asyncio.create_task(adding.ask("DELETE", SLACK))
-    await _reached(adding)
-    assert await adding.add("T1", "dan") == ("added", None)
+    with adding.signer.holding("before leaving") as request:
+        ending = asyncio.create_task(adding.ask("DELETE", SLACK))
+        await until(request.reached.is_set)
+        coming = asyncio.create_task(adding.add("T1", "dan"))
+        await until(adding.adding_waits.is_set)
+    assert await coming == ("added", None)
     assert (await ending).status_code == 204
     assert set(adding.signer.workspaces) == {"T1"} and adding.company.block["bot_token"] == adding.bots[1]
     assert adding.company.accounts == set() and adding.company.tokens == []
@@ -164,12 +162,13 @@ async def test_adding_waits_until_the_app_is_out(adding):
 async def test_disconnecting_waits_for_an_exchange_and_leaves_what_it_added(adding):
     await _in_use(adding, "ana")
     adding.signer.workspace = {"id": "T1", "name": "Workspace T1"}
-    adding.signer.slow["authorization_code"] = 0.6
     back = await adding.allow(await adding.start("dan"))
-    coming = asyncio.create_task(adding.come_back(back, "dan"))
-    while len(adding.exchanges) < 2:
-        await asyncio.sleep(0.01)
-    _refused(await adding.ask("DELETE", SLACK), 409, "app-changed")
+    with adding.signer.holding("authorization_code") as exchange:
+        coming = asyncio.create_task(adding.come_back(back, "dan"))
+        await until(exchange.reached.is_set)
+        ending = asyncio.create_task(adding.ask("DELETE", SLACK))
+        await until(adding.disconnecting_waits.is_set)
+    _refused(await ending, 409, "app-changed")
     await coming
     assert (await adding.returned("dan"))["returned"] == {"outcome": "added"}
     assert _asked_to_leave(adding) == [] and set(adding.signer.workspaces) == {"T1"} and adding.company.accounts == {"ana"}
@@ -198,15 +197,20 @@ async def test_after_a_lost_answer_the_app_may_still_be_on_its_way_out(adding, m
 
 async def test_a_second_administrator_whose_request_is_still_under_way_holds_adding_up_too(adding):
     await _in_use(adding)
-    adding.signer.slow["before leaving"] = 1
-    endings = [asyncio.create_task(adding.ask("DELETE", SLACK))]
-    await _reached(adding)
-    await asyncio.sleep(0.5)
-    endings.append(asyncio.create_task(adding.ask("DELETE", SLACK, "dan")))
-    while len(_asked_to_leave(adding)) < 2:
-        await asyncio.sleep(0.01)
-    assert await adding.add("T1", "dan") == ("added", None)
-    assert {answer.status_code for answer in await asyncio.gather(*endings)} <= {204, 409}
+    with adding.signer.holding("before leaving") as first:
+        endings = [asyncio.create_task(adding.ask("DELETE", SLACK))]
+        await until(first.reached.is_set)
+        with adding.signer.holding("before leaving") as second:
+            endings.append(asyncio.create_task(adding.ask("DELETE", SLACK, "dan")))
+            await until(second.reached.is_set)
+            first.go_on.set()
+            assert (await endings[0]).status_code == 204
+            coming = asyncio.create_task(adding.add("T1", "dan"))
+            await until(adding.adding_waits.is_set)
+    assert (await endings[1]).status_code in {204, 409}
+    # What the second one claimed is not taken back and lasts its time, which goes by here.
+    adding.company.change(ChannelAppTokenRow, tried_at=datetime.now(UTC) - changes.LEAVING_ASKED)
+    assert await coming == ("added", None)
     assert set(adding.signer.workspaces) == {"T1"} and adding.company.block["bot_token"] == adding.bots[1]
 
 
@@ -247,26 +251,24 @@ async def test_two_administrators_at_once_both_find_it_disconnected(adding):
 @pytest.mark.parametrize("meanwhile", ["own", "again"])
 async def test_what_another_administrator_did_meanwhile_stays(adding, meanwhile):
     await _in_use(adding, "ana")
-    adding.signer.slow["leave"] = 0.5
-    ending = asyncio.create_task(adding.ask("DELETE", SLACK))
-    while not _asked_to_leave(adding):
-        await asyncio.sleep(0.01)
-    if meanwhile == "own":
-        await asyncio.to_thread(changes.use_own, adding.company.store, "dan")
-    else:
-        await asyncio.to_thread(changes.add, adding.company.store, changes.NewBot(adding.bots[0], "T1", "Workspace T1", "BT1"), "dan")
-    before = adding.company.contents()
+    with adding.signer.holding("leave") as answer:
+        ending = asyncio.create_task(adding.ask("DELETE", SLACK))
+        await until(answer.reached.is_set)
+        if meanwhile == "own":
+            await asyncio.to_thread(changes.use_own, adding.company.store, "dan")
+        else:
+            await asyncio.to_thread(changes.add, adding.company.store, changes.NewBot(adding.bots[0], "T1", "Workspace T1", "BT1"), "dan")
+        before = adding.company.contents()
     _refused(await ending, 409, "app-changed")
     assert adding.company.contents() == before and adding.company.accounts == {"ana"}
 
 
 async def test_a_browser_that_goes_away_costs_nothing(adding):
     await _in_use(adding, "ana")
-    adding.signer.slow["leave"] = 0.3
-    ending = asyncio.create_task(adding.ask("DELETE", SLACK))
-    while not _asked_to_leave(adding):
-        await asyncio.sleep(0.01)
-    ending.cancel()
+    with adding.signer.holding("leave") as answer:
+        ending = asyncio.create_task(adding.ask("DELETE", SLACK))
+        await until(answer.reached.is_set)
+        ending.cancel()
     with pytest.raises(asyncio.CancelledError):
         await ending
     assert adding.company.block == TOMBSTONE and adding.company.accounts == set()

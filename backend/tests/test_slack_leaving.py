@@ -10,6 +10,7 @@ import sqlalchemy as sa
 from support.provider_app import SETTINGS
 from support.sign_in_service_stub import refusal
 from support.slack_adding import adding as adding
+from support.slack_adding import until
 from support.slack_app_company import OWN, bot
 from support.slack_app_company import company as company
 from test_channel_runtime_config_db_store import _cipher, _store
@@ -105,14 +106,23 @@ async def test_an_answer_the_service_did_not_promise_keeps_the_token_and_is_told
     assert adding.company.tokens == [] and chat_leaving._answers == {}
 
 
+async def _add_during_a_request(here):
+    """Add the app to the workspace that it is asked to leave. The look that asked is over before the app is added."""
+    with here.signer.holding("authorization_code"):
+        with here.signer.holding("before leaving") as request:
+            leaving = asyncio.create_task(_leave(here))
+            await until(request.reached.is_set)
+            [team] = _asked(here)
+            coming = asyncio.create_task(here.add(team))
+            await until(here.adding_waits.is_set)
+        await leaving
+    assert await coming == ("added", None)
+    return team
+
+
 async def test_adding_again_waits_until_a_request_under_way_is_over(adding):
     await _left_t1(adding)
-    adding.signer.slow["before leaving"] = 1
-    leaving = asyncio.create_task(_leave(adding))
-    while not _asked(adding):
-        await asyncio.sleep(0.01)
-    assert await adding.add("T1") == ("added", None)
-    await leaving
+    await _add_during_a_request(adding)
     assert set(adding.signer.workspaces) == {"T1", "T2"} and adding.company.block["bot_token"] == adding.bots[2]
     assert [(purpose, team) for purpose, team, _ in adding.company.tokens] == [("leaving", "T2")]
 
@@ -120,33 +130,26 @@ async def test_adding_again_waits_until_a_request_under_way_is_over(adding):
 async def test_who_waits_to_add_is_not_overtaken_by_the_next_workspace(adding):
     await _left_t1(adding)
     await adding.add("T3")
-    adding.signer.slow["before leaving"] = 1
-    leaving = asyncio.create_task(_leave(adding))
-    while not _asked(adding):
-        await asyncio.sleep(0.01)
-    [first] = _asked(adding)
-    assert await adding.add(first) == ("added", None)
-    await leaving
+    first = await _add_during_a_request(adding)
     assert _asked(adding) == [first] and first in adding.signer.workspaces
 
 
-async def test_no_transaction_is_open_while_adding_waits(adding, monkeypatch):
-    monkeypatch.setattr(changes, "LEAVING_ASKED", timedelta(seconds=2))
+async def test_no_transaction_is_open_while_adding_waits(adding):
     await _left_t1(adding)
     await asyncio.to_thread(changes.next_to_leave, adding.company.store, gave_up=print)
     back = await adding.allow(await adding.start())
     coming = asyncio.create_task(adding.come_back(back))
-    await asyncio.sleep(0.6)
-    async with asyncio.timeout(0.6):
+    await until(adding.adding_waits.is_set)
+    async with asyncio.timeout(10):
         await asyncio.to_thread(changes.add, adding.company.store, bot("T2", 9), "dan")
     assert not coming.done() and len(adding.exchanges) == 2
+    _tried_long_ago(adding)
     await coming
     assert len(adding.exchanges) == 3
 
 
 async def test_a_process_that_dies_while_adding_waits_has_lost_nothing(adding, monkeypatch, caplog):
     """The code was not sent, so the app is nowhere."""
-    monkeypatch.setattr(changes, "LEAVING_ASKED", timedelta(seconds=1))
     await _left_t1(adding)
     await asyncio.to_thread(changes.next_to_leave, adding.company.store, gave_up=print)
     back = await adding.allow(await adding.start())
@@ -235,21 +238,15 @@ async def test_what_waits_for_the_workspace_in_use_is_dropped_and_not_sent(addin
 async def test_nothing_leaves_while_somebody_comes_back_with_a_code(adding):
     """It may be for this very workspace, and the app would be taken out again right after."""
     await _left_t1(adding)
-    leave = {}
-
-    async def meanwhile():
-        adding.signer.slow["authorization_code"] = 0.4
-        back = await adding.allow(await adding.start())
-        coming = asyncio.create_task(adding.come_back(back))
-        while len(adding.exchanges) < 3:
-            await asyncio.sleep(0.01)
-        await _leave(adding)
-        leave["during"] = _asked(adding)
-        await coming
-
     adding.signer.workspace = {"id": "T1", "name": "Workspace T1"}
-    await meanwhile()
-    assert leave["during"] == [] and adding.company.block["team_id"] == "T1"
+    back = await adding.allow(await adding.start())
+    with adding.signer.holding("authorization_code") as exchange:
+        coming = asyncio.create_task(adding.come_back(back))
+        await until(exchange.reached.is_set)
+        await _leave(adding)
+        during = _asked(adding)
+    await coming
+    assert during == [] and adding.company.block["team_id"] == "T1"
     await _leave(adding)
     assert _asked(adding) == ["T2"]
 
@@ -375,23 +372,16 @@ async def test_killed_after_the_answer_and_added_again_before_the_next_look(addi
 
 async def test_nothing_is_open_in_the_database_while_the_service_is_asked(adding):
     await _left_t1(adding)
-    adding.signer.slow["leave"] = 0.5
-    leaving = asyncio.create_task(_leave(adding))
-    while not _asked(adding):
-        await asyncio.sleep(0.01)
-    async with asyncio.timeout(0.4):
-        await asyncio.to_thread(changes.add, adding.company.store, bot("T2", 9), "dan")
-    assert not leaving.done()
+    with adding.signer.holding("leave") as answer:
+        leaving = asyncio.create_task(_leave(adding))
+        await until(answer.reached.is_set)
+        async with asyncio.timeout(10):
+            await asyncio.to_thread(changes.add, adding.company.store, bot("T2", 9), "dan")
+        assert not leaving.done()
     await leaving
 
 
 # --- the loop --------------------------------------------------------------------
-
-
-async def _until(condition):
-    async with asyncio.timeout(10):
-        while not condition():
-            await asyncio.sleep(0.01)
 
 
 async def test_the_loop_looks_every_few_seconds_in_a_thread_and_survives_a_fault(adding, monkeypatch, caplog):
@@ -411,11 +401,11 @@ async def test_the_loop_looks_every_few_seconds_in_a_thread_and_survives_a_fault
     async def open_store():
         return adding.company.store
 
+    await _left_t1(adding)  # Before the loop begins, which would take T1 out at any moment.
     chat_leaving.watch_leaving(adding.service, open_store)
     [task] = adding.service.tasks
     try:
-        await _left_t1(adding)
-        await _until(lambda: adding.company.tokens == [])
+        await until(lambda: adding.company.tokens == [])
         assert _asked(adding) == ["T1"] and threading.main_thread() not in threads
         assert [times for line, times in adding.lines(caplog).items() if "could not be read or kept" in line] == [1]
     finally:
@@ -431,43 +421,43 @@ async def test_an_app_nobody_added_is_not_looked_for_every_few_seconds(adding, m
     monkeypatch.setattr(chat_leaving, "LOOK_SECONDS", 0.01)
     if whose == "another process":
         monkeypatch.setattr(chat_leaving, "LOOK_UNUSED_SECONDS", 1.5)
-    read = []
-    sa.event.listen(adding.company.engine, "before_cursor_execute", lambda connection, cursor, statement, *_: read.append(statement))
+    looks = []
+    sa.event.listen(adding.company.engine, "before_cursor_execute", lambda connection, cursor, statement, *_: looks.append(1) if "channel_app_tokens" in statement else None)
 
     async def open_store():
         return adding.company.store
 
+    began = time.monotonic()
     task = asyncio.create_task(chat_leaving.keep_leaving(adding.service, open_store))
     try:
-        await _until(lambda: any("channel_app_tokens" in statement for statement in read))
-        await asyncio.sleep(0.2)
-        read.clear()
-        await asyncio.sleep(0.3)
-        assert read == []
+        await until(lambda: looks)
+        await asyncio.sleep(0.5)
+        # By the clock, as this test may be held up for longer than a pause of the loop.
+        assert len(looks) <= 1 + (time.monotonic() - began) / chat_leaving.LOOK_UNUSED_SECONDS
         if whose == "this process":
             await adding.add()
             await adding.add("T2")
         else:
             for team in ("T1", "T2"):
                 await asyncio.to_thread(changes.add, adding.company.store, bot(team), "dora")
-        await _until(lambda: _asked(adding) == ["T1"])
+        await until(lambda: _asked(adding) == ["T1"])
     finally:
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)
 
 
-async def test_ending_the_gateway_does_not_wait_for_the_service(adding, monkeypatch):
+async def test_ending_the_gateway_does_not_wait_for_the_service(adding):
     await _left_t1(adding)
-    adding.signer.slow["leave"] = 5
 
     async def open_store():
         return adding.company.store
 
     task = asyncio.create_task(chat_leaving.keep_leaving(adding.service, open_store))
-    await _until(lambda: _asked(adding))
-    task.cancel()
-    async with asyncio.timeout(1):
-        await asyncio.gather(task, return_exceptions=True)
+    with adding.signer.holding("leave") as answer:
+        await until(answer.reached.is_set)
+        task.cancel()
+        async with asyncio.timeout(10):
+            await asyncio.gather(task, return_exceptions=True)
     assert len(adding.company.tokens) == 1, "Tried again later, by whoever is there."
 
 
@@ -496,7 +486,7 @@ async def test_a_company_without_the_app_is_looked_at_once(adding, monkeypatch):
     await _left_t1(adding)
     adding.install(shared="absent")
     task = asyncio.create_task(chat_leaving.keep_leaving(adding.service, open_store))
-    await _until(lambda: _asked(adding) == ["T1"])
+    await until(lambda: _asked(adding) == ["T1"])
     task.cancel()
     await asyncio.gather(task, return_exceptions=True)
 
@@ -510,7 +500,7 @@ async def test_a_file_store_has_nothing_that_waits(adding, monkeypatch, tmp_path
         return ChannelRuntimeConfigStore(tmp_path / "runtime.json")
 
     task = asyncio.create_task(chat_leaving.keep_leaving(adding.service, open_store))
-    await _until(lambda: len(looked) > 2)
+    await until(lambda: len(looked) > 2)
     task.cancel()
     await asyncio.gather(task, return_exceptions=True)
     assert not [line for line in adding.lines(caplog) if "could not be read or kept" in line]

@@ -14,6 +14,7 @@ What goes wrong is said as what happened, not as an answer: ``maker`` is how
 the maker of the app behaves, and an app is ``open``, ``stopped`` or ``ended``.
 ``slow`` and ``lost`` delay an answer or drop it after the work is done.
 ``answer`` breaks the promise on purpose with a scripted answer.
+``holding`` keeps a request back until the test has done what must come first.
 
 A chat app is added to a ``workspace`` instead. Its token does not run out, and
 the first installation that adds it there has the workspace (``workspaces``).
@@ -30,7 +31,9 @@ import binascii
 import hashlib
 import json
 import socket
+import threading
 import time
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import parse_qs, parse_qsl, urlencode, urlsplit
@@ -79,6 +82,13 @@ class _Access:
     scope: str | None
 
 
+class Held:
+    """The requests of one kind that wait: ``reached`` once there is one, until ``go_on``."""
+
+    def __init__(self):
+        self.reached, self.go_on = threading.Event(), threading.Event()
+
+
 def refusal(status: int, error: str, *, headers: dict[str, str] | None = None) -> Reply:
     return Reply(status, {"error": error, "error_description": "A made-up reason."}, headers)
 
@@ -109,6 +119,7 @@ class SignInServiceStub(EndpointStub):
         self.line = None  # A ``slack_line_stub.LineStub``, which answers ``POST /slack/connections``.
         self.now = time.time
         self.issued: list[str] = []  # Every code and token made here, for "it is nowhere" checks.
+        self._held: dict[str, Held] = {}
         self._codes: dict[str, _Code] = {}
         self._sealed: dict[str, _Access] = {}
         super().__init__()
@@ -137,6 +148,25 @@ class SignInServiceStub(EndpointStub):
             if secret in text:
                 paths.add(urlsplit(request.path).path)
         return paths
+
+    @contextmanager
+    def holding(self, kind: str):
+        """Keep back what comes in meanwhile, by the kinds of ``slow``. No time decides what is first then."""
+        held = self._held[kind] = Held()
+        try:
+            yield held
+        finally:
+            if self._held.get(kind) is held:
+                del self._held[kind]
+            held.go_on.set()
+
+    def _wait(self, kind: str) -> None:
+        """Only the thread of this loopback request waits."""
+        if held := self._held.get(kind):
+            held.reached.set()
+            while not held.go_on.wait(0.05) and not self._closing.is_set():
+                pass
+        self._closing.wait(self.slow.get(kind, 0))
 
     # What the service does
 
@@ -251,7 +281,7 @@ class SignInServiceStub(EndpointStub):
 
         class Handler(super()._handler()):
             def _answer(self, reply, kind: str) -> None:
-                stub._closing.wait(stub.slow.get(kind, 0))  # Only this loopback request thread waits.
+                stub._wait(kind)
                 if kind in stub.lost:
                     self.close_connection = True
                     self.connection.shutdown(socket.SHUT_RDWR)
@@ -306,7 +336,7 @@ class SignInServiceStub(EndpointStub):
                 if app not in stub.apps or not stub.apps[app].chat or not team:
                     self._send(404)
                     return
-                stub._closing.wait(stub.slow.get("before leaving", 0))  # The maker has not been asked yet.
+                stub._wait("before leaving")  # The maker has not been asked yet.
                 with stub.authority.lock:
                     reply = stub.answer.get("leave") or stub._leave(team, self.headers.get("Authorization"), body)
                 self._answer(reply, "leave")

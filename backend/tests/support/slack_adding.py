@@ -6,6 +6,7 @@ line, an answer, or an address a browser was sent to.
 """
 
 import asyncio
+import threading
 from collections import Counter
 from types import SimpleNamespace
 from urllib.parse import parse_qsl, urlsplit
@@ -16,7 +17,8 @@ import sqlalchemy as sa
 from fastapi import FastAPI
 
 from app.channels import service as channel_service
-from app.connections import sign_in_routes
+from app.channels import slack_app_changes as changes
+from app.connections import chat_sign_in, sign_in_routes
 from app.gateway.refusals import refusal_handler
 from app.gateway.routers import channel_connections, connections, slack_app
 from deerflow.agent_instances.contract import Refusal
@@ -43,6 +45,26 @@ async def _administrator(request):
     return request.headers.get("x-person") in ("dora", "dan")
 
 
+async def until(condition):
+    async with asyncio.timeout(20):
+        while not condition():
+            await asyncio.sleep(0.01)
+
+
+def _noted(monkeypatch, module, name):
+    """Set once ``name`` has said that it has to wait."""
+    waits, asked = threading.Event(), getattr(module, name)
+
+    def note(*args):
+        answer = asked(*args)
+        if answer is None:
+            waits.set()
+        return answer
+
+    monkeypatch.setattr(module, name, note)
+    return waits
+
+
 class Channels:
     """The channel service, as far as a change of the app goes: it is told, and never while something is held."""
 
@@ -67,6 +89,9 @@ class Adding:
         monkeypatch.setattr(sign_in_routes, "get_optional_user_from_request", _user)
         for module in (connections, sign_in_routes):
             monkeypatch.setattr(module, "is_admin_user", _administrator)
+        # Somebody who adds the app waits for a request to leave, and "Disconnect" for somebody who adds it.
+        self.adding_waits = _noted(monkeypatch, chat_sign_in, "_goes_on")
+        self.disconnecting_waits = _noted(monkeypatch, changes, "claim_disconnect")
         self.install()
 
     def install(self, *, settings=SETTINGS, public=True, **pack):
