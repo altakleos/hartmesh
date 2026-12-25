@@ -7,6 +7,7 @@ the model, which always gives the same answer.
 
 import json
 import os
+import sqlite3
 import uuid
 from contextlib import contextmanager
 from pathlib import Path
@@ -75,6 +76,18 @@ def started_again(browser):
         yield again
 
 
+def _without_waiting_for_the_disk(monkeypatch):
+    """A test's SQLite need not survive a power cut, and on a busy machine the wait for one is most of the time."""
+    really = sqlite3.connect
+
+    def connect(*args, **options):
+        connection = really(*args, **options)
+        connection.execute("PRAGMA synchronous=OFF").close()
+        return connection
+
+    monkeypatch.setattr(sqlite3, "connect", connect)
+
+
 @contextmanager
 def installed(kind, tmp_path, monkeypatch, settings=""):
     """Everything a Gateway starts from, with these ``settings`` more in its configuration. Gives the file of that."""
@@ -83,6 +96,7 @@ def installed(kind, tmp_path, monkeypatch, settings=""):
     from deerflow.config import app_config, paths
     from deerflow.persistence import engine
 
+    _without_waiting_for_the_disk(monkeypatch)
     home = tmp_path / "home"
     (home / "skills" / "public").mkdir(parents=True)
     (home / "skills" / "custom").mkdir()
