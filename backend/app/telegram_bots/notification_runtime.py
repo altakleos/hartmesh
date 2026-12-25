@@ -252,9 +252,9 @@ class NotificationRuntime:
                     else:
                         count += bool(await owner.materialize(link, item.id))
                 except ProductSourceRetired:
-                    from app.telegram_bots.notification_disposition import retire_obsolete_question
+                    from app.telegram_bots.notification_disposition import retire_obsolete_question, retire_obsolete_status
 
-                    if not await retire_obsolete_question(self.host.outbox, link, item, available=self.available):
+                    if not await retire_obsolete_question(self.host.outbox, link, item, available=self.available) and not await retire_obsolete_status(self.host.outbox, link, item, available=self.available):
                         logger.info("Telegram notification source held: delivery=%s", item.id)
                 except Exception:
                     logger.warning("Telegram notification preparation deferred: delivery=%s", item.id)

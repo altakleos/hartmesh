@@ -420,3 +420,77 @@ async def test_status_transport_retry_preserves_acknowledged_prefix(work_deliver
         assert [part["message_ids"] for part in row.parts] == [[3131], [3132], [3133]]
     calls = [call for call in e.channel.bot.request.calls if call.endpoint == "sendMessage"]
     assert sum(call.parameters["text"] == first["html"] for call in calls) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("case", ["skipped", "missing", "already-shown", "not-yet-shown", "not-yet-sent"])
+async def test_a_status_change_with_nothing_left_to_say_ends(work_delivery, case):
+    """Such a change was prepared again every second, for as long as the row was there."""
+    from app.telegram_bots.notification_disposition import retire_obsolete_status
+    from app.telegram_bots.producer import _item
+
+    e = work_delivery
+    root, _work, execution, scope, _run, worker, clock, updates = await shown(e)
+    change = await progress(e, execution, scope, worker, "Checked the first guide.")
+    if case in {"already-shown", "not-yet-shown"}:
+        later = await progress(e, execution, scope, worker, "Checked both guides.")
+        clock.advance(30)
+        assert await updates.materialize(e.link, change)
+        message(e.channel.bot.request, "editMessageText", identity=3101)
+        assert await e.sender.tick() == 1
+        await e.sender.drain()
+        if case == "not-yet-shown":
+            later = await progress(e, execution, scope, worker, "Checked the last guide.")
+        change = later
+    else:
+        async with e.db.sessions.begin() as writer:
+            parent = await writer.get(TelegramOutboxRow, root.id)
+            if case == "missing":
+                await writer.delete(parent)
+            else:
+                parent.state = "skipped" if case == "skipped" else "pending"
+    async with e.db.sessions() as reader:
+        item = _item(await reader.get(TelegramOutboxRow, change))
+    ends = case in {"skipped", "missing", "already-shown"}
+    assert await retire_obsolete_status(e.sender.outbox, e.link, item, available=lambda: False) is False
+    assert await retire_obsolete_status(e.sender.outbox, e.link, item, available=lambda: True) is ends
+    async with e.db.sessions() as reader:
+        row = await reader.get(TelegramOutboxRow, change)
+        assert (row.state, row.skip_reason) == (("skipped", "superseded") if ends else ("pending", None))
+
+
+@pytest.mark.asyncio
+async def test_a_status_change_that_moves_during_its_renewal_is_read_again(work_delivery, monkeypatch):
+    """The run ends between the read and the write; the change was dropped and the message kept its old text."""
+    from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow
+    from deerflow.persistence.run.model import RunRow
+
+    e = work_delivery
+    _root, _work, execution, scope, _run, worker, clock, updates = await shown(e)
+    change = await progress(e, execution, scope, worker, "Checked the first guide.")
+    clock.advance(30)
+    assert await updates.materialize(e.link, change)
+    await progress(e, execution, scope, worker, "Checked both guides.")
+    refresh, moves = updates.refresh, []
+
+    async def moved(captured, source, *args):
+        if not moves:
+            moves.append(True)
+            async with e.db.sessions.begin() as writer:
+                attempt = await writer.get(AgentWorkAttemptRow, scope.attempt_id)
+                named = {"agent_instance_id": e.instance.id, "agent_work_id": attempt.work_id, "agent_work_attempt_id": attempt.id}
+                writer.add(RunRow(run_id=attempt.run_id, thread_id=attempt.thread_id, user_id=attempt.requester_id, idempotency_key="agent-work:" + attempt.id, metadata_json=named, operation_kind="run", status="success"))
+        return await refresh(captured, source, *args)
+
+    monkeypatch.setattr(updates, "refresh", moved)
+    message(e.channel.bot.request, "editMessageText", identity=3101)
+    for _ in range(3):
+        await e.sender.tick()
+        await e.sender.drain()
+        clock.advance(2)
+    assert moves
+    async with e.db.sessions() as reader:
+        row = await reader.get(TelegramOutboxRow, change)
+        assert (row.state, row.skip_reason) == ("sent", None), e.dispatch_errors
+    calls = [call for call in e.channel.bot.request.calls if call.endpoint == "editMessageText"]
+    assert len(calls) == 1

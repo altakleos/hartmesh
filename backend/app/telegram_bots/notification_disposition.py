@@ -1,9 +1,10 @@
-"""Close only conclusively superseded, still-unmaterialized question intents."""
+"""Close only conclusively superseded, still-unmaterialized intents."""
 
 from sqlalchemy import select
 
 from app.telegram_bots.attention_authority import _SCOPE
 from app.telegram_bots.producer import _item
+from app.telegram_bots.work_status_text import STATUS_KEYS
 from deerflow.persistence.agent_instances.human_input import HumanInputRequestRow
 from deerflow.persistence.agent_instances.work import AgentWorkRow
 from deerflow.persistence.telegram_bots.model import TelegramOutboxRow
@@ -42,6 +43,39 @@ async def retire_obsolete_question(outbox, link, item, *, available):
         request, work = facts
         obsolete = request.state in {"answered", "closed"} or request.request_revision > intent["request_revision"] or request.assignment_revision > intent["assignment_revision"] or work.assignment_revision > intent["assignment_revision"]
         if not obsolete or not available():
+            return False
+        row.state, row.skip_reason, row.closed_at = "skipped", "superseded", outbox.clock()
+        return True
+
+
+async def retire_obsolete_status(outbox, link, item, *, available):
+    """A status change is an edit of the attempt's one status message; without that message, or once it shows this, nothing is left to send."""
+    intent = item.payload.get("work_event_intent")
+    if (
+        not available()
+        or type(intent) is not dict
+        or intent.get("key") not in STATUS_KEYS
+        or type(intent.get("attempt_id")) is not str
+        or item.class_ != "progress"
+        or item.dedupe_key != f"edit:{item.event_id}"
+        or item.state != "pending"
+        or item.parts
+    ):
+        return False
+    async with outbox._writer(link.id) as (writer, binding):
+        if not available() or binding is None or any(getattr(binding, key) != getattr(link, key) for key in _SCOPE):
+            return False
+        row = await writer.get(TelegramOutboxRow, item.id, with_for_update=True, populate_existing=True)
+        if row is None or _item(row) != item or any(getattr(row, key) is not None for key in ("claim_owner", "claim_id", "claimed_at")):
+            return False
+        # The start of the attempt was projected before this event, so a missing message is not one still to come.
+        parent = await writer.scalar(select(TelegramOutboxRow).where(TelegramOutboxRow.link_id == link.id, TelegramOutboxRow.dedupe_key == "progress:" + intent["attempt_id"]))
+        if parent is not None and parent.state != "skipped":
+            shown = parent.payload.get("status_acked_revision")
+            revision = await writer.scalar(select(AgentWorkRow.revision).where(AgentWorkRow.id == row.work_id, AgentWorkRow.instance_id == link.agent_ref))
+            if parent.state != "sent" or type(shown) is not int or revision is None or shown < revision:
+                return False
+        if not available():
             return False
         row.state, row.skip_reason, row.closed_at = "skipped", "superseded", outbox.clock()
         return True

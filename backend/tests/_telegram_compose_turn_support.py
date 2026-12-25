@@ -371,10 +371,12 @@ def produce_file(root, name, data, reply):
     return respond
 
 
-def _bot_result(endpoint, counter):
+def _bot_result(endpoint, counter, parameters):
     counter[0] += 1
     if endpoint in SENDS:
-        return {"message_id": 5000 + counter[0], "date": 1_893_456_000, "chat": {"id": PERSON, "type": "private"}, "text": "Delivered"}
+        # An edit answers with the message it changed, under its own number.
+        identity = int(parameters["message_id"]) if endpoint == "editMessageText" else 5000 + counter[0]
+        return {"message_id": identity, "date": 1_893_456_000, "chat": {"id": PERSON, "type": "private"}, "text": "Delivered"}
     return True
 
 
@@ -384,7 +386,7 @@ def _answer_every_call(normal, monkeypatch):
     async def do_request(url, method, request_data=None, **kwargs):
         endpoint = url.rsplit("/", 1)[-1]
         if not normal.replies[endpoint]:
-            normal.enqueue(endpoint, result=_bot_result(endpoint, counter))
+            normal.enqueue(endpoint, result=_bot_result(endpoint, counter, request_data.parameters if request_data else {}))
         return await original(url, method, request_data, **kwargs)
 
     monkeypatch.setattr(normal, "do_request", do_request)

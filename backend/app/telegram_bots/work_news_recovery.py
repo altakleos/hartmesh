@@ -11,8 +11,10 @@ from app.telegram_bots.attention_authority import prepare_attention
 from app.telegram_bots.callbacks import CallbackRefused, _validate_rows
 from app.telegram_bots.links import prepare_publication_guard
 from app.telegram_bots.producer import DeliveryClaimRetired, ProductSourceRetired, _item, _safe_json, keyboard_cleanup_row
+from app.telegram_bots.work_actions import same_body
 from app.telegram_bots.work_news import news_class
 from app.telegram_bots.work_news_sources import same_news_origin
+from app.telegram_bots.work_renewal import renewal
 from app.telegram_bots.work_result_navigation import NavigationOrigin
 from deerflow.persistence.telegram_bots.model import TelegramCallbackRow, TelegramOutboxRow
 from deerflow.utils.file_io import await_drained
@@ -69,7 +71,12 @@ class WorkNewsRecovery:
             admission = await prepare_attention(self.reader, captured.link)
             clock = await self.reader.prepare_clock(captured.link, captured.item)
             projected = await prepare_news_projection(self.plans.projection(self.reader, captured.link, captured.item, source, clock=clock))
-            async with self.outbox._writer(captured.link.id) as (writer, binding):
+
+            async def moved():
+                current = await self.reader.read(captured.link, captured.item)
+                return same_news_origin(source, current) and not same_body(asdict(current), asdict(source))
+
+            async with renewal(moved), self.outbox._writer(captured.link.id) as (writer, binding):
                 row = await writer.get(TelegramOutboxRow, captured.item.id, with_for_update=True, populate_existing=True)
                 current = self.outbox._sending(binding, row, link_id=captured.link.id, part_id=captured.part["part_id"], claim_owner=captured.claim_owner, claim_id=captured.claim_id, token_revision=captured.token_revision)
                 if current != captured:
@@ -172,7 +179,6 @@ class WorkNewsRecovery:
 
         saved = row.payload.get("work_news_basis", {}).get("navigation_origin")
         if saved is not None or navigation_origin is not None:
-            from app.telegram_bots.work_actions import same_body
             from app.telegram_bots.work_navigation_origin import validate_origin
 
             validate_origin(navigation_origin)
