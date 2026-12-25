@@ -5,6 +5,7 @@ import { textOfMessage } from "@/core/threads/utils";
 import { SYNTH_ID, synthDetail } from "../fixtures/synth";
 
 import { MOCK_THREAD_ID, mockLangGraphAPI } from "./utils/mock-api";
+import { expectPressableTarget } from "./utils/pressable-target";
 
 const route = `/workspace/chats/${MOCK_THREAD_ID}`;
 const composer = (page: Page) =>
@@ -219,6 +220,127 @@ for (const [code, text, action] of [
     }
   });
 }
+
+test("@phone a long draft leaves the conversation in view and Send within reach", async ({
+  page,
+}) => {
+  test.setTimeout(60_000);
+  seed(page);
+  await page.goto(route);
+  await composer(page).fill("Look at the shelves once more. ".repeat(20));
+  const messages = page.getByRole("log");
+  for (const [width, height] of [
+    [320, 568],
+    [360, 640],
+    // The keyboard of a phone can take this much of its window.
+    [390, 400],
+    [640, 360],
+  ] as const) {
+    await page.setViewportSize({ width, height });
+    for (const text of ["", "200%"]) {
+      const at = `${width} by ${height}, ${text || "100%"}`;
+      await page.evaluate(
+        (size) =>
+          document.documentElement.style.setProperty(
+            "font-size",
+            size,
+            "important",
+          ),
+        text,
+      );
+      // A line of an answer and a control below it have room in it.
+      await expect
+        .poll(async () => (await messages.boundingBox())!.height, at)
+        .toBeGreaterThan(70);
+      // What has the focus is in view, in the conversation as well.
+      // The page may still be going into its new layout, so each is focused anew.
+      const copy = messages.getByRole("button", { name: /^Copy/ }).last();
+      // With large text in a low window the way to the newest message takes the
+      // room of the list once somebody scrolls up in it.
+      const roomy = !text || height > 500;
+      for (const [control, size] of [
+        ...(roomy ? ([[copy, 24]] as const) : []),
+        [pressSend(page), 44],
+      ] as const) {
+        await expect(async () => {
+          await composer(page).focus();
+          await control.focus();
+          await expect(control, at).toBeInViewport({ timeout: 500 });
+          // WebKit goes no further for what is in view in part.
+          await control.evaluate((element) =>
+            element.scrollIntoView({ block: "nearest" }),
+          );
+          await expect(control, at).toBeInViewport({ ratio: 1, timeout: 500 });
+        }).toPass({ timeout: 10_000 });
+        await expectPressableTarget(control, size);
+      }
+      expect(
+        await page.evaluate(() => document.scrollingElement!.scrollTop),
+        at,
+      ).toBe(0);
+    }
+  }
+});
+
+test("@phone where there is room, the message box grows as far as it did", async ({
+  page,
+}) => {
+  seed(page);
+  await page.goto(route);
+  const height = () =>
+    composer(page).evaluate((box) => box.getBoundingClientRect().height);
+  for (const [width, screen] of [
+    [390, 844],
+    [1280, 720],
+    [1280, 800],
+  ] as const) {
+    await page.setViewportSize({ width, height: screen });
+    await composer(page).fill("One line.");
+    await expect.poll(height).toBe(24);
+    await composer(page).fill("Look at the shelves once more. ".repeat(40));
+    await expect.poll(height).toBe(192);
+  }
+});
+
+test("@phone in a low window the line being typed stays in view, also with files above it", async ({
+  page,
+}) => {
+  seed(page);
+  for (const path of [route, "/workspace/chats/new"]) {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(path);
+    await expect(composer(page)).toBeEditable();
+    await page
+      .locator("input[type=file]")
+      .first()
+      .setInputFiles(
+        ["shelf-one.txt", "shelf-two.txt", "shelf-three.txt"].map((name) => ({
+          name,
+          mimeType: "text/plain",
+          buffer: Buffer.from("1"),
+        })),
+      );
+    await expect(page.getByText("shelf-three.txt").first()).toBeVisible();
+    await page.setViewportSize({ width: 390, height: 400 });
+    await composer(page).fill("Look at the shelves once more. ".repeat(20));
+    await composer(page).press("End");
+    await composer(page).pressSequentially(" And the last one");
+    const line = await composer(page).evaluate((box: HTMLTextAreaElement) => ({
+      end: box.scrollTop + box.clientHeight >= box.scrollHeight - 4,
+      bottom: box.getBoundingClientRect().bottom,
+      covered: !box.contains(
+        document.elementFromPoint(
+          box.getBoundingClientRect().left + 5,
+          box.getBoundingClientRect().bottom - 5,
+        ),
+      ),
+    }));
+    expect(line).toMatchObject({ end: true, covered: false });
+    expect(line.bottom).toBeLessThanOrEqual(400);
+    await expect(pressSend(page)).toBeInViewport({ ratio: 1 });
+    await expectPressableTarget(pressSend(page), 44);
+  }
+});
 
 test("@phone file limits explain each rejected batch and keep attachments that fit", async ({
   page,

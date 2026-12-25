@@ -682,7 +682,14 @@ export default function ChatPage() {
                   />
                 </Suspense>
               )}
-              <div className="flex min-h-0 max-w-full grow flex-col">
+              <div
+                className={cn(
+                  "flex min-h-0 max-w-full grow flex-col",
+                  // Where both don't fit, the conversation keeps two lines, and
+                  // this scrolls to the end of the message box.
+                  !isWelcomeMode && "overflow-x-clip overflow-y-auto",
+                )}
+              >
                 {conversationLoad === "failed" ? (
                   <>
                     <ConversationLoadNotice />
@@ -692,7 +699,7 @@ export default function ChatPage() {
                   <>
                     <div
                       className={cn(
-                        "flex min-h-0 flex-1 justify-center",
+                        "flex min-h-[min(35%,3.5rem)] flex-1 justify-center",
                         isWelcomeMode && "hidden",
                       )}
                     >

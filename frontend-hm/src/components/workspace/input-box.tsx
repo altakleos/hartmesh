@@ -3485,7 +3485,7 @@ export function InputBox({
             />
           )}
           {selectedSlashSkill ? (
-            <div className="max-h-48 min-h-6 w-full min-w-0 cursor-text overflow-y-auto text-base leading-6 break-all whitespace-pre-wrap md:text-sm">
+            <div className="max-h-[min(12rem,27dvh)] min-h-6 w-full min-w-0 cursor-text overflow-y-auto text-base leading-6 break-all whitespace-pre-wrap md:text-sm">
               <SlashSkillChip
                 name={selectedSlashSkill.name}
                 className="mr-2 max-w-[min(11rem,45%)] align-top"
@@ -3528,7 +3528,8 @@ export function InputBox({
             <PromptInputTextarea
               data-message-box
               className={cn(
-                "min-h-6! w-full min-w-0 p-0! leading-6!",
+                // Large text or a low screen: the conversation keeps its room.
+                "max-h-[min(12rem,27dvh)] min-h-6! w-full min-w-0 p-0! leading-6!",
                 earlyComposer && "relative",
               )}
               id={textareaId}
