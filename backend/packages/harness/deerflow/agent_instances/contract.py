@@ -244,6 +244,20 @@ class AgentInstance(InstanceIdentity):
             raise ValueError("Invalid access to a synth")
 
 
+class NotGiver(Refusal):
+    """A person who reads a task asked for what only whoever has it in hand does."""
+
+    def __init__(self):
+        super().__init__("Only whoever gave the task can do this.", status=403, reason="not-giver")
+
+
+class AlreadyAnswered(Refusal):
+    """Somebody else was faster: of a question the first answer counts."""
+
+    def __init__(self, answered_by: str):
+        super().__init__("Somebody has already answered this.", reason="already-answered", answered_by=answered_by)
+
+
 class NotOwner(Refusal):
     """A person with access asked for what only the synth's owner does."""
 

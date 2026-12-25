@@ -416,14 +416,17 @@ async def test_what_was_under_way_waits_for_nobody_but_can_be_found(company, wor
     assert (entry["kind"], entry["waits"]) == ("result", False)
 
 
-async def test_a_new_owner_gets_the_open_question(company, works, waits):
+@pytest.mark.parametrize("opens", [True, False])
+async def test_a_new_owner_gets_the_open_question(company, works, waits, opens):
+    """Whoever owned the synth before is asked like every colleague: only while the task is open."""
+    company.opens = opens
     await company.give()
     await company.poll()
     await works[0].report(**QUESTION)
     await works[0].end()
     await company.poll()
     await give_to(company, company.instance, "bob")
-    assert (await waits(by=BOB), await waits()) == ([("request", None)], [])
+    assert (await waits(by=BOB), await waits()) == ([("request", None)], [("request", None)] if opens else [])
 
 
 async def test_a_question_names_the_task_it_belongs_to(company, works, read):
@@ -545,7 +548,7 @@ async def test_it_takes_the_same_few_queries_for_many_tasks(company, read):
             count, page = await queries(f"{ATTENTION}?view={view}&limit=100")
             assert (len(page["entries"]), page["counts"]["pending"]) == (100, expected)
             assert sum(entry["kind"] == "request" for entry in page["entries"]) == 1 + asked
-            assert count == few.setdefault(view, count) <= 20, view
+            assert count == few.setdefault(view, count) <= 24, view
 
 
 async def rows_read(company, read, path):

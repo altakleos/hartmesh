@@ -42,6 +42,7 @@ h/agent_instances/attention.py: Attention._everything Attention._times Attention
 h/agent_instances/conversations.py: AgentConversations._may_go_on AgentConversations._read_rule AgentConversations._readable AgentConversations._reads AgentConversations._validate_authority AgentConversations.allowed AgentConversations.clause AgentConversations.context_admission_in_session AgentConversations.create AgentConversations.inspection AgentConversations.locked_permission AgentConversations.open_threads AgentConversations.open_to AgentConversations.readable AgentConversations.readable_threads
 h/agent_instances/file_recovery.py: _readable _view
 h/agent_instances/human_input.py: HumanInput._lookup HumanInput._receipt HumanInput.command HumanInput.create HumanInput.history HumanInput.list HumanInput.list_page HumanInput.respond HumanInput.responses HumanInput.visible
+h/agent_instances/others_tasks.py: OthersTasks.stop _found
 h/agent_instances/task_switch.py: TaskSwitch.of_task
 h/agent_instances/timed_task_views.py: TimedTaskViews._visible TimedTaskViews.earlier TimedTaskViews.get TimedTaskViews.of_synth of_person
 h/agent_instances/work.py: AgentWork._can_read_source AgentWork._command AgentWork._count_active AgentWork._can_be_given AgentWork._receipt AgentWork.attempt_for_stop AgentWork.command AgentWork.delegate AgentWork.get AgentWork.history AgentWork.list AgentWork.list_page AgentWork.list_state AgentWork.parent_of_task
@@ -103,18 +104,19 @@ h/agent_instances/human_input.py: HumanInput._eligible
 
 [step]
 # Part of something that has asked, or that only the host does. Everything that uses one is in this list, too.
+app/gateway/answer_starts.py: _next _went_on go_on
 app/gateway/routers/console.py: ConsoleRunItem
 app/gateway/work_execution.py: contain_orphaned_work
 app/scheduler/service.py: ScheduledTaskService._enqueue_notice ScheduledTaskService._record_chat_events _origin_thread_share_lock
 h/agent_instances/attention.py: Attention._questions
 h/agent_instances/conversations.py: AgentConversations._bound AgentConversations.admit_file_export AgentConversations.binding AgentConversations.bindings AgentConversations.described AgentConversations.execution AgentConversations.update_run_metadata
 h/agent_instances/earlier_files.py: _began_before
-h/agent_instances/human_input.py: HumanInput._event HumanInput._mutable_work HumanInput._response_ids HumanInput.decision_sources HumanInput.work_transition
+h/agent_instances/human_input.py: HumanInput._answered_first HumanInput._event HumanInput._mutable_work HumanInput._require_first HumanInput._response_ids HumanInput.decision_sources HumanInput.require_may_answer HumanInput.work_transition
 h/agent_instances/timed_acts.py: TimedTasks._new_files TimedTasks._started TimedTasks._synth_of TimedTasks._tell_the_piece TimedTasks.runs_to_stop
 h/agent_instances/timed_pieces.py: TimedPieces._allowed TimedPieces._locked TimedPieces._outcome TimedPieces._run_is_over TimedPieces.goes_on TimedPieces.next_start TimedPieces.paused_first TimedPieces.run_of TimedPieces.start_admission _attempt_of starts_again
 h/agent_instances/timed_task_views.py: _Piece _Piece.state _at _came_last _came_to_something _newest _pieces _rows _started
 h/agent_instances/timed_tasks.py: _in_an_act _naming _not_begun _of_synths _stands end_what_waits forget_person goes_without_review gone_on holds_back last_made listed made_by made_for_a_time note_end owner_away owner_back pass_on require_newest use_up_date
-h/agent_instances/work.py: AgentWork._apply AgentWork._event AgentWork._is_its_own AgentWork._parent AgentWork._project AgentWork._row AgentWork._validate_snapshot AgentWork._with_attempt
+h/agent_instances/work.py: AgentWork._apply AgentWork._event AgentWork._is_its_own AgentWork._parent AgentWork._project AgentWork._require_may_stop AgentWork._row AgentWork._validate_snapshot AgentWork._with_attempt
 h/agent_instances/work_execution.py: WorkExecution._assess WorkExecution._current WorkExecution._event WorkExecution._followup WorkExecution._locked WorkExecution._request WorkExecution._sources WorkExecution.activation_exists WorkExecution.observe_run WorkExecution.settle_contained
 h/agent_instances/work_files.py: copy_conversation_files
 h/agent_instances/work_states.py: _add_facts _before
@@ -344,6 +346,7 @@ app/gateway/account_export.py: AccountExportService._build
 app/gateway/agent_conversations.py: execution_for_run inspection_for_read refuse_typing require_conversation
 app/gateway/agent_discovery.py: thread_bindings
 app/gateway/agent_sharing.py: _stop_jobs
+app/gateway/answer_starts.py: answer
 app/gateway/auth/repositories/sqlite.py: SQLiteUserRepository.enable_identity
 app/gateway/auth_middleware.py: AuthMiddleware.dispatch
 app/gateway/channel_execution_reads.py: _thread_scope
@@ -381,10 +384,12 @@ app/telegram_bots/instance_file_exports.py: _FileExport.read
 app/telegram_bots/instance_refusals.py: recheck_creation_refusal
 app/telegram_bots/task_changes.py: result_controls
 app/telegram_bots/threads.py: ThreadCoordinator._read
+app/telegram_bots/work_actions.py: WorkActionMethods._work_outcome
 app/telegram_bots/work_event_intents.py: _Projection.write
 app/telegram_bots/work_start_actions.py: ActivationActionMethods._attempt_activation ActivationActionMethods.cancel_activation
 h/agent_instances/earlier_files.py: of_conversation
 h/agent_instances/human_input.py: HumanInput._project HumanInput.without_sources
+h/agent_instances/others_tasks.py: OthersTasks._owned
 h/agent_instances/ownership.py: accounts_turned_off seat_released set_owner
 h/agent_instances/timed_pieces.py: TimedPieces._bring TimedPieces._claimed TimedPieces.goes_on_admission
 h/agent_instances/timed_task_views.py: _time state_of

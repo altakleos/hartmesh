@@ -72,6 +72,39 @@ async def test_saved_answer_outcome_has_acknowledged_native_control(work_deliver
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("access", [True, False], ids=["the giver can", "nobody can now"])
+async def test_the_answer_to_a_colleagues_task_offers_no_resume_and_says_who_can(work_delivery, monkeypatch, access):
+    from _telegram_repository_test_support import hold
+    from test_telegram_work_actions import given_by_casey
+
+    from deerflow.agent_instances import timed_tasks
+    from deerflow.persistence.user.model import UserRow
+
+    e = work_delivery
+
+    async def colleagues(e, done):
+        e.work = {"id": done.work_id}
+        async with e.db.sessions.begin() as writer:
+            if await writer.get(UserRow, "casey") is None:
+                writer.add(UserRow(id="casey", email="casey@example.com", system_role="user"))
+        await given_by_casey(e)
+        if not access:
+            async with e.db.sessions.begin() as writer:
+                await hold(writer, e.link.agent_ref, "casey", None)
+        monkeypatch.setattr(timed_tasks, "SYNTH_TASKS_READY", True)
+
+    _plans, _act, identity = await saved_answer(e, "answer", before_outcome=colleagues)
+    await dispatch(e, 804)
+    async with e.db.sessions() as reader:
+        row = await reader.get(TelegramOutboxRow, identity)
+        assert row.state == "sent", e.dispatch_errors
+        assert not [part for part in row.parts if part.get("callback_group_id")]
+        text = "\n".join(part["visible_text"] for part in row.parts)
+    assert "has not picked this up yet" in text
+    assert ("Only casey@example.com can resume it." in text) == access and ("resume" in text) == access
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("damage", ["none", "event", "answer", "act", "control", "all-source"])
 async def test_resume_from_saved_answer_retains_its_original_primary_receipt(work_delivery, monkeypatch, damage):
     from test_telegram_work_start import prepare_startable

@@ -68,7 +68,7 @@ async def read_state(service, session, actor, instance_id, state, limit, cursor,
         result["next_cursor"] = position + "." + _sign(scope, position)
     records = [await service._project(session, actor, parent, service._snapshot(row), attempt=latest) for row, parent, latest in rows[:limit]]
     if records:
-        await _add_facts(session, records, rows)
+        await _add_facts(session, records, rows[:limit])
     result["work"] = records
     return result
 

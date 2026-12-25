@@ -125,8 +125,15 @@ export function getHistory(id: string, offset = 0, signal?: AbortSignal) {
     signal,
   });
 }
+/** What the server made of an answer by somebody who cannot resume the task. */
+export interface Handed {
+  /** Whether the work goes on; it may still be starting. */
+  started?: boolean;
+  /** Who can resume it where it does not; null where nobody can. */
+  waits_for?: string | null;
+}
 export function respond(id: string, body: Reply, signal?: AbortSignal) {
-  return write<InputRequest>(
+  return write<InputRequest & Handed>(
     `${base()}/${encodeURIComponent(id)}/responses`,
     "POST",
     body,

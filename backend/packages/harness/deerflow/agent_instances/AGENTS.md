@@ -11,7 +11,9 @@ person has no access to answer alike. `AgentConversations` (`clause`, `allowed`,
 in it (`agent_conversation_participants`, not left), or whoever reads the assignment
 when its kind is `assignment`. `task_access.py` alone decides who reads a task; ask
 it, never only `agent_access`, and list new readers in `tests/support/task_ways.txt`
-(`test_nobody_reads_anothers_task.py` asks every route). A reserved attempt needs
+(`test_nobody_reads_anothers_task.py` asks every route). `others_tasks.py` tells the
+synth's owner only whose tasks they cannot read and how each stands, and stops the
+attempt whose key was shown. A reserved attempt needs
 only the synth: it goes on when its person no longer reads the task. Callers keep their own refusals, locks and transactions.
 A Home is in company custody and holds one grant, the resident's (19). `area` is
 the host acting on it for one person with the rights their access gives
@@ -421,6 +423,7 @@ from the newest Work, as `holds_back` does, in a fixed number of queries. `atten
 merges questions with results and failed times, which wait until the owner opens their `key`.
 `task_name` alone names a task from its words. `POST …/work/start` (`make_and_start`) derives its
 start from the Work, so a repeat finds both; once the Work exists, a refusal is in the answer.
+`app/gateway/answer_starts.py` starts what somebody else than the holder answered, as the holder's.
 The assistant's tasks: an empty title names one after its words, `done_when` is no goal; both
 stand in `ScheduledTaskDetailsRow`, and a task without a row has a name of its own. An `operation_id` makes one task (`create_once`).
 

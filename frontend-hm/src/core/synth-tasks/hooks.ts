@@ -1,4 +1,4 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient, type QueryKey } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
 
 import type { WorkRecord } from "@/core/agent-instances/api";
@@ -8,7 +8,25 @@ import { readAccessible } from "@/core/attention/read";
 import { useAuth } from "@/core/auth/AuthProvider";
 import { useSynthTasks } from "@/core/features/hooks";
 
-import { listTasksOf, markOpened } from "./api";
+import { listOthersTasks, listTasksOf, markOpened } from "./api";
+
+/** Other people's closed tasks of a synth. A server that has none to tell of counts as none. */
+export function useOthersTasks(
+  queryKey: QueryKey,
+  instance: string,
+  enabled: boolean,
+) {
+  return useQuery({
+    queryKey,
+    queryFn: async ({ signal }) =>
+      (await readAccessible(listOthersTasks(instance, signal))) ?? [],
+    enabled,
+    retry: false,
+    staleTime: 0,
+    gcTime: 0,
+    refetchInterval: 5000,
+  });
+}
 
 /** Reports once to the server that the owner sees what `key` names, as soon as the window is visible. */
 export function useOpened(task?: string, key?: string | null) {

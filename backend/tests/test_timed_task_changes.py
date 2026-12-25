@@ -126,7 +126,7 @@ async def test_the_same_request_again_gets_its_first_answer(company, works, wish
 
 async def test_only_the_present_owner_asks(company, works, wish):
     await one_result(company, works)
-    assert said(await wish(works[0], by=BOB)) == (403, "not-owner")
+    assert said(await wish(works[0], by=BOB)) == (403, "not-giver")
     assert (await wish(works[0], by=STRANGER)).status_code == 404
     await give_to(company, company.instance, "bob")
     assert (await wish(works[0])).status_code in {403, 404}
