@@ -74,9 +74,6 @@ export function useCardUploads(synth: SynthDetail | null, refresh: () => void) {
     enabled: synth?.status === "active",
     changed: () => undefined,
   });
-  // Which attached files were in the message already. With the card it would be
-  // forgotten on the move, and an old attachment taken for a new one.
-  const seen = useRef(new Set<string>());
   const rowsFor = useRef(new Map<string, number>());
   const noting = useRef(new Set<string>());
   const [failed, setFailed] = useState(false);
@@ -104,7 +101,6 @@ export function useCardUploads(synth: SynthDetail | null, refresh: () => void) {
     }
   }, [rows, remove, id, client, user?.id]);
   return {
-    seen: seen.current,
     failed,
     rows: (number: number) =>
       rows.filter((row) => rowsFor.current.get(row.id) === number),
@@ -186,15 +182,9 @@ function Card({
   const copy = words.card;
   const { locale } = useI18n();
   const language = locale === "zh-CN" ? "zh" : "en";
-  const { attachments } = usePromptInputController();
+  const { attachments, personAttached } = usePromptInputController();
   // Both are in the message, however the file came.
-  const inMessage = [
-    ...attachments.files,
-    ...saved.map(({ path, filename }) => ({ id: path!, filename })),
-  ];
-  const inMessageKey = JSON.stringify(
-    inMessage.map(({ id, filename }) => [id, filename]),
-  );
+  const inMessage = [...attachments.files, ...saved];
   const files = job.needs.flatMap((need) => ("file" in need ? [need] : []));
   // Somebody may have removed a noted file under "Files" since: look for it.
   const { user } = useAuth();
@@ -277,33 +267,34 @@ function Card({
       document.removeEventListener("drop", over, true);
     };
   }, []);
-  const { seen } = uploads;
-  useEffect(() => {
-    const files = JSON.parse(inMessageKey) as [string, string?][];
-    const added = files.find(([part]) => !seen.has(part));
-    for (const [part] of files) seen.add(part);
-    const filename = added?.[1];
-    if (!filename) return;
-    const asked = waiting.current;
-    waiting.current = null;
-    const number =
-      asked ??
-      (openRows.current.length === 1 ? openRows.current[0] : undefined);
-    if (number === undefined) return;
-    if (asked !== null) rows.current[asked]?.focus();
-    setFailed(false);
-    // The file is this conversation's, so the card is claimed for it first: a
-    // claim that takes over from a deleted one drops what was attached before.
-    const note = () => noteGivenFile(synth.id, number, filename);
-    void (
-      job.conversation === threadId
-        ? note()
-        : keepFirstConversation(synth.id, threadId).then(note)
-    ).then(
-      () => latest.current(),
-      () => setFailed(true),
-    );
-  }, [inMessageKey, seen, synth.id, threadId, job.conversation]);
+  // Only what the person attaches now is noted: never what a returning page,
+  // a refused message or anything else puts back into the message.
+  useEffect(
+    () =>
+      personAttached.subscribe(([filename]) => {
+        if (!filename) return;
+        const asked = waiting.current;
+        waiting.current = null;
+        const number =
+          asked ??
+          (openRows.current.length === 1 ? openRows.current[0] : undefined);
+        if (number === undefined) return;
+        if (asked !== null) rows.current[asked]?.focus();
+        setFailed(false);
+        // The file is this conversation's, so the card is claimed for it first: a
+        // claim that takes over from a deleted one drops what was attached before.
+        const note = () => noteGivenFile(synth.id, number, filename);
+        void (
+          job.conversation === threadId
+            ? note()
+            : keepFirstConversation(synth.id, threadId).then(note)
+        ).then(
+          () => latest.current(),
+          () => setFailed(true),
+        );
+      }),
+    [personAttached, synth.id, threadId, job.conversation],
+  );
 
   // Until a noted file was looked for, nothing is concluded from it.
   const looking = states.some((state) => state.at === "kept" && !state.known);

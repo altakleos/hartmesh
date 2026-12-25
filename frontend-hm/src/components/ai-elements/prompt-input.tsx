@@ -94,7 +94,31 @@ export type TextInputContext = {
   clear: () => void;
 };
 
+/**
+ * What the person attaches by an act of theirs, as they do it: choosing,
+ * pasting, dropping or picking a saved file. What a draft, a refused message or
+ * a continued conversation puts back into the message is never told here.
+ */
+export type PersonAttached = {
+  report: (names: string[]) => void;
+  subscribe: (listener: (names: string[]) => void) => () => void;
+};
+
+function createPersonAttached(): PersonAttached {
+  const listeners = new Set<(names: string[]) => void>();
+  return {
+    report: (names) => {
+      if (names.length) for (const listener of listeners) listener(names);
+    },
+    subscribe: (listener) => {
+      listeners.add(listener);
+      return () => void listeners.delete(listener);
+    },
+  };
+}
+
 export type PromptInputControllerProps = {
+  personAttached: PersonAttached;
   textInput: TextInputContext;
   attachments: AttachmentsContext;
   /** INTERNAL: Allows PromptInput to register its file textInput + "open" callback */
@@ -245,6 +269,8 @@ export function PromptInputProvider({
     [],
   );
 
+  const [personAttached] = useState(createPersonAttached);
+
   const controller = useMemo<PromptInputControllerProps>(
     () => ({
       textInput: {
@@ -253,9 +279,10 @@ export function PromptInputProvider({
         clear: clearInput,
       },
       attachments,
+      personAttached,
       __registerFileInput,
     }),
-    [textInput, clearInput, attachments, __registerFileInput],
+    [textInput, clearInput, attachments, personAttached, __registerFileInput],
   );
 
   return (
@@ -611,6 +638,12 @@ export const PromptInput = ({
   );
 
   const add = usingProvider ? controller.attachments.add : addLocal;
+  const personAttached = controller?.personAttached;
+  const tell = useCallback(
+    (files: readonly File[] | FileList) =>
+      personAttached?.report(Array.from(files, (file) => file.name)),
+    [personAttached],
+  );
   const remove = usingProvider ? controller.attachments.remove : removeLocal;
   const clear = usingProvider ? controller.attachments.clear : clearLocal;
   const openFileDialog = usingProvider
@@ -667,6 +700,7 @@ export const PromptInput = ({
         const accepted = sanitizeIncomingFiles(e.dataTransfer.files);
         if (accepted.length > 0) {
           add(accepted);
+          tell(accepted);
         }
       }
     };
@@ -676,7 +710,7 @@ export const PromptInput = ({
       form.removeEventListener("dragover", onDragOver);
       form.removeEventListener("drop", onDrop);
     };
-  }, [add, globalDrop, sanitizeIncomingFiles]);
+  }, [add, tell, globalDrop, sanitizeIncomingFiles]);
 
   useEffect(() => {
     if (!globalDrop) return;
@@ -694,6 +728,7 @@ export const PromptInput = ({
         const accepted = sanitizeIncomingFiles(e.dataTransfer.files);
         if (accepted.length > 0) {
           add(accepted);
+          tell(accepted);
         }
       }
     };
@@ -703,7 +738,7 @@ export const PromptInput = ({
       document.removeEventListener("dragover", onDragOver);
       document.removeEventListener("drop", onDrop);
     };
-  }, [add, globalDrop, sanitizeIncomingFiles]);
+  }, [add, tell, globalDrop, sanitizeIncomingFiles]);
 
   useEffect(
     () => () => {
@@ -722,6 +757,7 @@ export const PromptInput = ({
       const accepted = sanitizeIncomingFiles(event.currentTarget.files);
       if (accepted.length > 0) {
         add(accepted);
+        tell(accepted);
       }
     }
     // Reset input value to allow selecting files that were previously removed
@@ -950,6 +986,9 @@ export const PromptInputTextarea = ({
         : files;
       if (accepted.length > 0) {
         attachments.add(accepted);
+        controller?.personAttached.report(
+          Array.from(accepted, (file) => file.name),
+        );
       }
     }
   };

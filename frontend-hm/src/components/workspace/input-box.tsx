@@ -484,7 +484,7 @@ export function InputBox({
   } = useModels();
   const { user } = useAuth();
   const { thread, isMock } = useThread();
-  const { attachments, textInput } = usePromptInputController();
+  const { attachments, textInput, personAttached } = usePromptInputController();
   const setTextInput = textInput.setInput;
   const latestInputText = useRef(textInput.value);
   latestInputText.current = textInput.value;
@@ -2661,6 +2661,7 @@ export function InputBox({
         }
         if (accepted.length > 0) {
           attachments.add(accepted);
+          personAttached.report(accepted.map((file) => file.name));
         }
         return;
       }
@@ -2675,7 +2676,7 @@ export function InputBox({
         updateInlineSkillTextInput(event.currentTarget);
       }
     },
-    [attachments, updateInlineSkillTextInput],
+    [attachments, updateInlineSkillTextInput, personAttached],
   );
 
   const handleInlineSkillKeyDown = useCallback(
@@ -3702,6 +3703,7 @@ export function InputBox({
                     }
                     close={() => setOpenPicker(null)}
                     onSaved={(file, sourceTitle) => {
+                      personAttached.report([file.filename]);
                       if (agentFiles) {
                         agentFiles.restoreFiles([file]);
                       } else if (sourceTitle !== undefined) {
