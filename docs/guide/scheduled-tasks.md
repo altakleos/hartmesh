@@ -100,9 +100,9 @@ task that starts now.
   that person resumes them. Read what a task does before you do.
 
 **Who can open it.** A task is closed unless whoever has it in hand switches on
-**Open to everyone**. Then everyone who can use the synth, now or later, can open
-the whole task with its results and files, and is asked its questions. The first
-answer counts. A private synth has no such switch. A task made at set times is
+**Open to everyone**. From then on it is open to all of the synth's people, those
+added later included: they read the task, its results and its files, and can
+answer what it asks. The first answer counts. A private synth has no such switch. A task made at set times is
 in the hands of the synth's owner; a task given to start now stays with whoever
 gave it, and passes to the owner if that person's account is turned off or
 deleted.
