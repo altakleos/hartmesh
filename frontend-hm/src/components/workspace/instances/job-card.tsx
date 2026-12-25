@@ -278,9 +278,10 @@ function Card({
   useEffect(
     () =>
       personAttached.subscribe(([filename]) => {
-        if (!filename) return;
+        // A choice ends the press, also one of which every file was refused.
         const asked = waiting.current;
         waiting.current = null;
+        if (!filename) return;
         const number =
           asked ??
           (openRows.current.length === 1 ? openRows.current[0] : undefined);
