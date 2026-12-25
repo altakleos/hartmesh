@@ -551,6 +551,42 @@ async def test_open_to_everyone_it_is_read_by_who_can_use_the_synth_until_it_is_
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("person", [CAROL, BOB], ids=["colleague", "giver"])
+@pytest.mark.parametrize("route", ["/stream", "/join"])
+async def test_a_stream_that_is_open_when_the_task_closes_ends_with_the_next_sign_of_life(case, monkeypatch, route, person):
+    from app.gateway import agent_conversations
+    from app.gateway.routers import thread_runs
+
+    given = case.given[0]
+    sent = [f"data: {given.says(part)}\n\n" for part in ("before", "after")]
+    checked = asyncio.Event()
+    check = agent_conversations.require_conversation
+
+    async def checks(*args):
+        try:
+            return await check(*args)
+        finally:
+            checked.set()
+
+    async def running(*args, **kwargs):
+        checked.clear()
+        yield sent[0]
+        # The route runs ahead of what is handed on: the first piece goes out before the task closes.
+        await checked.wait()
+        await case.turn(given, False)
+        yield ": heartbeat\n\n"
+        yield sent[1]
+
+    monkeypatch.setattr(agent_conversations, "require_conversation", checks)
+    monkeypatch.setattr(thread_runs, "sse_consumer", running)
+    monkeypatch.setattr(MemoryStreamBridge, "supports_cross_process", True)
+    await case.turn(given, True)
+    answer = await case.ask(person, "GET", RUN + route, given)
+    assert answer.status_code == 200, answer.text
+    assert answer.text == sent[0] + (": heartbeat\n\n" + sent[1] if person == given.holder else "")
+
+
+@pytest.mark.asyncio
 async def test_without_access_to_the_synth_the_giver_is_told_nothing_of_it_either(case):
     given = case.given[0]
     await set_access(case.sf, case.agent.id, BOB, None)
