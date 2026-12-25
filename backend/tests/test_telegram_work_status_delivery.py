@@ -11,7 +11,7 @@ from test_telegram_work_status import status_attempt
 from test_work_attention_pages import work_pages as work_pages
 
 from deerflow.agent_instances.work_execution_contract import ReportWork
-from deerflow.persistence.telegram_bots.model import TelegramOutboxRow
+from deerflow.persistence.telegram_bots.model import TelegramOutboxRow, TelegramPersonSettingsRow
 
 
 async def prepare(e, item):
@@ -186,6 +186,51 @@ async def test_status_final_sdk_check_revalidates_source_and_authority(work_deli
     assert changed
     calls = [call for call in e.channel.bot.request.calls if call.endpoint == "sendMessage"]
     assert len(calls) == (1 if change == "preferences" else 0)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("gone", [False, True])
+async def test_a_status_whose_source_moves_during_its_renewal_is_read_again(work_delivery, monkeypatch, gone):
+    """Between the read and the write of a renewal the workspace becomes ready. Only a source that is gone ends the message."""
+    from _telegram_bot_test_support import ManualClock
+
+    from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkEventRow
+
+    e = work_delivery
+    item, _work, execution, scope, _run, _worker = await status_attempt(e)
+    clock = ManualClock(e.sender.outbox.clock())
+    e.sender.outbox.clock = clock.now
+    e.channel._now = clock.now
+    plans = await prepare(e, item)
+    async with e.db.sessions.begin() as writer:
+        (await writer.get(TelegramPersonSettingsRow, e.link.owner_user_id)).locale = "zh-CN"
+    original, reads = plans.settings.get, []
+
+    async def moves(*args, **kwargs):
+        settings = await original(*args, **kwargs)
+        reads.append(True)
+        if len(reads) == 2:
+            async with e.db.sessions.begin() as writer:
+                (await writer.get(AgentWorkAttemptRow, scope.attempt_id)).workspace_ready_at = clock.now()
+                if gone:
+                    (await writer.get(AgentWorkEventRow, item.event_id)).actor_id = "different-person"
+        return settings
+
+    monkeypatch.setattr(plans.settings, "get", moves)
+    message(e.channel.bot.request, identity=2106)
+    assert await e.sender.tick() == 1
+    await e.sender.drain()
+    assert len(reads) >= 2
+    async with e.db.sessions() as reader:
+        assert (await reader.get(TelegramOutboxRow, item.id)).state == ("skipped" if gone else "pending")
+    for _ in range(3):
+        clock.advance(2)
+        await e.sender.tick()
+        await e.sender.drain()
+    sent = [call for call in e.channel.bot.request.calls if call.endpoint == "sendMessage"]
+    async with e.db.sessions() as reader:
+        row = await reader.get(TelegramOutboxRow, item.id)
+        assert (row.state, row.skip_reason, len(sent)) == (("skipped", "superseded", 0) if gone else ("sent", None, 1)), e.dispatch_errors
 
 
 @pytest.mark.asyncio

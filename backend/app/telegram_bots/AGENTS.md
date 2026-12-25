@@ -537,6 +537,12 @@ gives them an outcome, because a row with none is claimed again every second ahe
 rest of its bot's deliveries: `SourceGone` skips the row and ends what hung on it, its
 Retry delivery and a prompt it would have shown, which settles its message, with
 `delivery.gone` and no Retry, since no retry can send it, and `SourceNotRead` backs off.
+A third, `ProductSourceRetired`, skips a row whose Work or command source is gone. Work that
+moves between a renewal's read and its write raises the same error, so a renewal that reads
+its source before it holds the writer wraps the write in `renewal` (`work_renewal.py`), which
+reads again and retries in one second when the source is only different.
+`retire_obsolete_status` ends a status edit without parts whose status message was skipped,
+never existed or already shows the current revision; left pending, it is prepared every second.
 Raw `send_part` returns acknowledgement IDs and calls no planner.
 `defer_token_verification` journals only the closed classification continuation
 of an observed failure. A server wait releases its claim; an unverified network

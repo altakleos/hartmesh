@@ -17,6 +17,7 @@ from app.telegram_bots.work_actions import same_body
 from app.telegram_bots.work_details import WorkDetailProjection
 from app.telegram_bots.work_news_delivery import frozen_news
 from app.telegram_bots.work_news_sources import same_news_origin
+from app.telegram_bots.work_renewal import renewal
 from app.telegram_bots.work_result_identity import digest
 from app.telegram_bots.work_status import STATUS_KEYS, StatusProjection, WorkStatusRead
 from app.telegram_bots.work_status_delivery import notice
@@ -312,7 +313,13 @@ class WorkStatusUpdates:
         return await await_drained(perform())
 
     async def refresh(self, captured, source, clock, admission):
-        async with self.outbox._writer(captured.link.id) as (writer, binding):
+        async def moved():
+            detail = await self.reader.details.detail(captured.link, captured.item.work_id) if "detail" in source else None
+            current = _SourceProjection(captured.link, captured.item, clock, reader=self.reader, detail=detail)
+            await admission(projection=current)
+            return compatible(source, current.context, captured.item) and not same_body(source, current.context)
+
+        async with renewal(moved), self.outbox._writer(captured.link.id) as (writer, binding):
             row = await writer.get(TelegramOutboxRow, captured.item.id, with_for_update=True, populate_existing=True)
             current = self.outbox._sending(binding, row, link_id=captured.link.id, part_id=captured.part["part_id"], claim_owner=captured.claim_owner, claim_id=captured.claim_id, token_revision=captured.token_revision)
             if current != captured:

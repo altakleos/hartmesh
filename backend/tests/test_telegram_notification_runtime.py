@@ -622,3 +622,19 @@ async def test_file_outcome_retry_preserves_evidence_and_closes_warning(work_del
         original = await reader.get(TelegramCallbackRow, callback_id)
         assert original is not None and original.consumed_at is not None
     await owner.stop()
+
+
+@pytest.mark.asyncio
+async def test_a_status_change_without_its_status_message_is_not_prepared_for_ever(work_delivery):
+    from test_telegram_status_updates import progress
+    from test_telegram_work_status import status_attempt
+
+    e = work_delivery
+    _item, _work, execution, scope, _run, worker = await status_attempt(e)
+    owner = await runtime(e)  # It ends every row so far, the status message with them.
+    change = await progress(e, execution, scope, worker, "Checked the first guide.")
+    await owner.before_send()
+    async with e.db.sessions() as reader:
+        row = await reader.get(TelegramOutboxRow, change)
+        assert (row.state, row.skip_reason) == ("skipped", "superseded")
+    await owner.stop()
