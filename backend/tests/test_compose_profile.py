@@ -646,7 +646,7 @@ def test_readme_carries_the_hold_file_lines():
     readme = (PROFILE / "README.md").read_text(encoding="utf-8")
     section = readme.split("### Stopping agents in an emergency", 1)[1].split("###", 1)[0]
     for line in (
-        "printf 'incident 4711: runaway assignment\\n' > /srv/hartmesh/operator/agents-hold",
+        "printf 'incident 4711: runaway task\\n' > /srv/hartmesh/operator/agents-hold",
         "chown 1000:1000 /srv/hartmesh/operator/agents-hold; chmod 0640 /srv/hartmesh/operator/agents-hold",
         "rm /srv/hartmesh/operator/agents-hold",
         "grep 'agents: held'",

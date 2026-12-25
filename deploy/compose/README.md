@@ -2787,7 +2787,7 @@ one-at-a-time budget and shows `queued` while it waits. Not measured: an
 unattended run against the tenant's own model route on a leased guest, and the
 Gateway's memory under scheduled work.
 
-A synth's task is separate from the scheduled queue. A scheduled run and a Work
+A synth's task without a set time is separate from the scheduled queue. A scheduled run and a Work
 attempt can occupy both sandbox slots; scheduler concurrency does not count Work.
 
 ## Storage and agents
@@ -2909,7 +2909,7 @@ with no personal or Shared bind and no legacy-folder fallback. An unavailable
 company Space omits Shared while personal files remain usable. First-party file
 routes return a structured refusal when their own role is unavailable.
 
-**When a synth cannot reach a site.** A workspace reaches the sites of the standing list, `sandbox.network.allow_domains` of this profile's `config.yaml`, and no other (§ "`SANDBOX_EGRESS=allowlist` (the default)"). That list is the provider's, and nobody at the customer changes it. A person is asked about a blocked site in one case only: in a conversation of the synth's owner's own. The card "A site is blocked" then offers "Allow for 5 minutes" and "Keep blocked", and an allowance holds for every conversation and assignment of that synth for those minutes. Nobody is asked while a synth works on an assignment, nor in a conversation of anybody but its owner: the connection stays blocked, the work goes on, and the conversation shows one line that names the site. The owner reads "{name} tried to reach {host}, which is not on the list of sites allowed here. Allow {host} for {minutes} minutes for all of {name}'s conversations and assignments, or keep {host} blocked. The permanent list is set by {provider}." Every other reader reads a line that says "which is not on the list of sites allowed here" and whom to ask. A request to add a site therefore reaches the provider, and widening the standing list remains the operator's decision, as for every sandbox. Web search and web fetch are not governed by the list: they run from the Gateway, as they do for an ordinary chat.
+**When a synth cannot reach a site.** A workspace reaches the sites of the standing list, `sandbox.network.allow_domains` of this profile's `config.yaml`, and no other (§ "`SANDBOX_EGRESS=allowlist` (the default)"). That list is the provider's, and nobody at the customer changes it. A person is asked about a blocked site in one case only: in a conversation of the synth's owner's own. The card "A site is blocked" then offers "Allow for 5 minutes" and "Keep blocked", and an allowance holds for every conversation and task of that synth for those minutes. Nobody is asked while a synth works on a task, nor in a conversation of anybody but its owner: the connection stays blocked, the work goes on, and the conversation shows one line that names the site. The owner reads "{name} tried to reach {host}, which is not on the list of sites allowed here. Allow {host} for {minutes} minutes for all of {name}'s conversations and tasks, or keep {host} blocked. The permanent list is set by {provider}." Every other reader reads a line that says "which is not on the list of sites allowed here" and whom to ask. A request to add a site therefore reaches the provider, and widening the standing list remains the operator's decision, as for every sandbox. Web search and web fetch are not governed by the list: they run from the Gateway, as they do for an ordinary chat.
 
 ### Fixed-image trim policy
 
@@ -3299,7 +3299,7 @@ The migration's line appears at the start that applied it only, and not after a 
 
 After the upgrade `ai list` shows each synth's `sharing` (`private` or `shared`) and its owner, or, for a synth without an owner, `owner_id` null with `previous_owner_id` and `ownerless_reason`. A synth still being set up at the upgrade does not finish; the Gateway removes it 24 hours after it was created. A file move waits while the synth's workspace is open; the Gateway closes an idle workspace itself for it. Nobody opens that synth's files until its move is complete, and its runs are refused as busy meanwhile.
 
-A synth's workspace has no `/mnt/user-data/workspace`, `/mnt/user-data/uploads` or `/mnt/user-data/outputs` links, as since the release named in § "Paths under `/mnt/user-data`". From this release the synth's file tools and commands translate these names to the folder of the conversation or assignment it is working on, and no longer to the top of the synth's files. A path written inside a file, such as a script with a fixed path, is not translated and fails with "No such file or directory"; such a script names its paths explicitly.
+A synth's workspace has no `/mnt/user-data/workspace`, `/mnt/user-data/uploads` or `/mnt/user-data/outputs` links, as since the release named in § "Paths under `/mnt/user-data`". From this release the synth's file tools and commands translate these names to the folder of the conversation or task it is working on, and no longer to the top of the synth's files. A path written inside a file, such as a script with a fixed path, is not translated and fails with "No such file or directory"; such a script names its paths explicitly.
 
 The configuration format moves up by one version, which the bundle's template carries and the Gateway renders by itself.
 
@@ -3409,8 +3409,8 @@ The same happens after a change to the sandbox mounts or network settings. From
 until the container was removed.
 On startup the host contains workspaces associated with orphaned runs and settles
 their attempts as failed. Work can then be explicitly resumed. Nothing restarts
-an assignment automatically. An idle workspace expires after 1800 seconds in
-this profile. Restart when people and synths are not working.
+a synth's task automatically; one that comes again runs at its next set time.
+An idle workspace expires after 1800 seconds in this profile. Restart when people and synths are not working.
 
 ### Commands
 
@@ -3519,11 +3519,11 @@ same intent and re-read its recorded/current state rather than assuming rollback
 A remote runner’s exit code may differ from the command’s; inspect `returncode`.
 
 
-Ids of synths, Spaces, slots, attachments, assignments, attempts and file operations are 32 hexadecimal characters. Ids of people and of runs are UUIDs. A Docker host is named by the engine's ID, the value `docker info --format '{{.ID}}'` prints. A kind is one of `user`, `synth`, `company`; `ai verify` shows a slot an earlier release prepared, not yet relabelled, with its recorded kind `assistant` or `employee`.
+Ids of synths, Spaces, slots, attachments, a synth's tasks, attempts and file operations are 32 hexadecimal characters. Ids of people and of runs are UUIDs. A Docker host is named by the engine's ID, the value `docker info --format '{{.ID}}'` prints. A kind is one of `user`, `synth`, `company`; `ai verify` shows a slot an earlier release prepared, not yet relabelled, with its recorded kind `assistant` or `employee`.
 
-`close-workspace`, `export` and `delete` act on a workspace that may be in use. Each refuses while a reply or an assignment of that synth is in flight. A run counts as in flight while the run store holds it unfinished under a lease that has not expired. `--end-running-work` lifts the refusal, and it cancels nothing. The verb closes the workspace first, with the reason `operator`, and the Gateway ends each run of that workspace at the run's next model call: a reply ends with the error `ResidentInterrupted` and the reason `operator`, and an assignment's attempt is settled as failed with the same reason. `--wait-seconds <n>` bounds how long the verb waits for those runs to end and for those attempts to be settled; the default is 120. A run that is waiting for a long answer of the model, or for a tool that does not use the workspace, ends only after that, and is listed as unconfirmed until then. A run whose model was already writing its last answer makes no further model call: it ends with that answer, and its conversation shows no notice. The two flags have the names the account commands use (§ "Sign-in"); only the bound on the wait means the same.
+`close-workspace`, `export` and `delete` act on a workspace that may be in use. Each refuses while a reply or a task of that synth is in flight. A run counts as in flight while the run store holds it unfinished under a lease that has not expired. `--end-running-work` lifts the refusal, and it cancels nothing. The verb closes the workspace first, with the reason `operator`, and the Gateway ends each run of that workspace at the run's next model call: a reply ends with the error `ResidentInterrupted` and the reason `operator`, and a task's attempt is settled as failed with the same reason. `--wait-seconds <n>` bounds how long the verb waits for those runs to end and for those attempts to be settled; the default is 120. A run that is waiting for a long answer of the model, or for a tool that does not use the workspace, ends only after that, and is listed as unconfirmed until then. A run whose model was already writing its last answer makes no further model call: it ends with that answer, and its conversation shows no notice. The two flags have the names the account commands use (§ "Sign-in"); only the bound on the wait means the same.
 
-What people read after `--end-running-work`: in a conversation whose reply was cut, "{name}'s workspace was restarted, which stopped this reply. Send your message again."; on an assignment that was running, "Interrupted", "{name}'s workspace was closed for maintenance by {provider} while {name} was working on this.", "What {name} had done is kept in {name}'s files; nothing was submitted for review." and the button Resume. Without the flag nothing is in flight and nobody notices: the next message starts a workspace.
+What people read after `--end-running-work`: in a conversation whose reply was cut, "{name}'s workspace was restarted, which stopped this reply. Send your message again."; on a task that was running, "Interrupted", "{name}'s workspace was closed for maintenance by {provider} while {name} was working on this.", "What {name} had done is kept in {name}'s files; nothing was submitted for review." and the button Resume. Without the flag nothing is in flight and nobody notices: the next message starts a workspace.
 
 #### `python -m app.gateway.agent_instances`
 
@@ -3573,8 +3573,8 @@ It reads every synth from the database, each one's Space, the record of its work
 | `instances[].workspace` | object or null | Null when no workspace record is open. Otherwise `attachment_id` (string), `phase` (`pending`, `active` or `fence_pending`), `container_id` (string or null), `container` (`running`, `exited`, `absent` or `unknown`), `host_id` (string: the Docker host that started it). `unknown` preserves a foreign host's unobservable container state or a preparation that returned no container ID; neither proves absence. Such records remain visible. |
 | `instances[].execution` | string or null | `ready` or `unavailable`, for this synth; null for a `provisioning` or `deleted` one. |
 | `instances[].execution_reason` | string or null | `host-replaced`, `space-unverified`, `operator-hold` or `storage-unavailable` when `execution` is `unavailable`. |
-| `instances[].runs_in_flight` | integer | Replies and assignments in flight. |
-| `instances[].attempts_unresolved` | integer | Assignment attempts that are neither finished nor settled. |
+| `instances[].runs_in_flight` | integer | Replies and tasks of the synth in flight. |
+| `instances[].attempts_unresolved` | integer | Attempts at the synth's tasks that are neither finished nor settled. |
 | `instances[].last_run_at` | string or null | When its last run started, ISO 8601. |
 
 Example:
@@ -3635,9 +3635,9 @@ A Docker daemon that does not answer from inside the container is not a refusal 
 | `upgrade_moves_pending` | integer | Synths that are not deleted whose earlier files have not yet moved into their before-upgrade folder (§ "Upgrading to synths"). |
 | `releases` | object | `pending` (integer: deleted Spaces of every kind whose slot the Gateway is still to free). |
 | `sandbox_slots` | object | `limit` (integer: `sandbox.replicas`), `workspaces_running` and `chat_sandboxes_running` (integers, or null when the daemon did not answer: running containers named `hartmesh-space-…` and `deer-flow-sandbox-…`). |
-| `runs_in_flight` | integer | Replies and assignments of synths in flight. |
+| `runs_in_flight` | integer | Replies and tasks of synths in flight. |
 | `attachments_active` | integer | Workspace records that are not closed. |
-| `attempts_unresolved` | integer | Assignment attempts neither finished nor settled. |
+| `attempts_unresolved` | integer | Attempts at synths' tasks neither finished nor settled. |
 | `file_operations_pending` | integer | File operations and publications on Spaces of every kind with no recorded outcome. |
 | `pending_operations` | array | First 200 pending operations, sorted by Space and operation ID. Each names the Space, operation, generation, action, owning instance (null for non-Homes), and all current attachment IDs with their mount generation, incarnation, Docker host, container and phase. |
 | `pending_operations_truncated` | boolean | True when more rows exist. Use `ai pending` for the full paginated inventory. Each page returns `total`, `operations` and `next_after`. |
@@ -3661,13 +3661,13 @@ ai close-workspace 4f1c2d7e9a0b4c6d8e1f3a5b7c9d0e2f
 ai close-workspace 4f1c2d7e9a0b4c6d8e1f3a5b7c9d0e2f --end-running-work --wait-seconds 60
 ```
 
-It removes one synth's workspace container. It starts nothing: the next message or assignment starts a new workspace, in about half a minute. Use it before `resize` of that synth's slot, when a workspace misbehaves, or when the synth's Space must be still. In order:
+It removes one synth's workspace container. It starts nothing: the next message or task starts a new workspace, in about half a minute. Use it before `resize` of that synth's slot, when a workspace misbehaves, or when the synth's Space must be still. In order:
 
 1. It finds the synth, whatever its status.
 2. It reads the workspace records of its Space that are not closed. With none, it stops: verdict `already_closed`, exit 0.
 3. It reads the runs of that synth that are in flight. With one or more and no `--end-running-work`, it refuses.
 4. For each record, it removes the workspace container, its relay and its two networks, requires the Docker daemon to confirm that the container is gone, and marks the record closed with the reason `operator`, this Docker host as the one that closed it, and the time. It cancels no run and starts no container.
-5. It waits, for at most `--wait-seconds`, until every run found in step 3 has ended and every assignment attempt of that synth that was unfinished is settled. It settles nothing itself. The Gateway does both: it ends each run of the closed workspace at the run's next model call and then settles its attempt as failed with the reason `operator`; an unfinished attempt that has no run in flight is settled at the Gateway's next pass, within 60 seconds. A run that is waiting for a long answer of the model, or for a tool that does not use the workspace, ends only after that; when the wait runs out first, it is listed in `runs_unconfirmed`.
+5. It waits, for at most `--wait-seconds`, until every run found in step 3 has ended and every unfinished attempt at a task of that synth is settled. It settles nothing itself. The Gateway does both: it ends each run of the closed workspace at the run's next model call and then settles its attempt as failed with the reason `operator`; an unfinished attempt that has no run in flight is settled at the Gateway's next pass, within 60 seconds. A run that is waiting for a long answer of the model, or for a tool that does not use the workspace, ends only after that; when the wait runs out first, it is listed in `runs_unconfirmed`.
 
 | Field | Type | Meaning |
 | --- | --- | --- |
@@ -3678,11 +3678,11 @@ It removes one synth's workspace container. It starts nothing: the next message 
 | `runs_found` | integer | Runs in flight when the command started. |
 | `runs_ended` | integer | Of those, the runs that had ended when the command returned. |
 | `runs_unconfirmed` | array of strings | Ids of the runs that had not ended when the wait ran out. |
-| `attempts_settled` | array of objects | The assignment attempts the Gateway settled during the wait: `attempt_id`, `work_id` (strings), `run_id` (string or null), `reason` (string or null: the stored containment reason; null when the attempt completed normally during the wait). |
+| `attempts_settled` | array of objects | The attempts at tasks the Gateway settled during the wait: `attempt_id`, `work_id` (strings), `run_id` (string or null), `reason` (string or null: the stored containment reason; null when the attempt completed normally during the wait). |
 | `attempts_unconfirmed` | array of strings | Ids of the attempts still unfinished when the wait ran out. |
 | `waited_seconds` | number | How long step 5 waited. |
 
-Example, with `--end-running-work` while an assignment was running:
+Example, with `--end-running-work` while a synth's task was running:
 
 ```json
 {"attachments": [{"attachment_id": "a1b2c3d4e5f60718293a4b5c6d7e8f90", "container_id": "9b0e6c1d2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c", "fence_reason": "operator", "fenced_at": "2026-11-03T09:20:41+00:00"}], "attachments_unconfirmed": [], "attempts_settled": [{"attempt_id": "77aa0b1c2d3e4f5a8b6c7d8e9f0a1b2c", "reason": "operator", "run_id": "0c3e9a1b-2d4f-4a6c-8e0b-1d3f5a7c9e2b", "work_id": "5d10a2b3c4d54e6f8a7b9c0d1e2f3a4b"}], "attempts_unconfirmed": [], "command": "close-workspace", "instance_id": "4f1c2d7e9a0b4c6d8e1f3a5b7c9d0e2f", "note": "workspace of 4f1c2d7e9a0b4c6d8e1f3a5b7c9d0e2f closed: 1 container removed; 1 run ended; 1 attempt settled as failed (operator); the next message starts a new workspace", "returncode": 0, "runs_ended": 1, "runs_found": 1, "runs_unconfirmed": [], "verdict": "closed", "waited_seconds": 3.4}
@@ -3874,7 +3874,7 @@ It is for two situations. The first is a synth that has no owner, at a customer 
 
 The Gateway frees the slot, and not the verb, because the Gateway keeps its own list of the slots in use: a slot freed behind it would stay taken until its next restart. For the same reason the release waits while storage is `unavailable` for the deployment (§ "Reading the start-up lines").
 
-A run in flight is treated as by every verb that closes a workspace. Without `--end-running-work` the verb refuses while a reply or an assignment of that synth is in flight, and nothing is changed. With it, the verb closes the workspace with the reason `operator`, the Gateway ends each run at the run's next model call and settles its attempt as failed with that reason, and the deletion goes ahead only once every such run has ended and every such attempt is settled. A private synth starts no run while its owner's account is turned off, so only work that was in flight at that moment is concerned.
+A run in flight is treated as by every verb that closes a workspace. Without `--end-running-work` the verb refuses while a reply or a task of that synth is in flight, and nothing is changed. With it, the verb closes the workspace with the reason `operator`, the Gateway ends each run at the run's next model call and settles its attempt as failed with that reason, and the deletion goes ahead only once every such run has ended and every such attempt is settled. A private synth starts no run while its owner's account is turned off, so only work that was in flight at that moment is concerned.
 
 Afterwards `list` shows the synth only with `--all`. While its slot is not free yet, `list` still shows it without the flag, with `"release": "pending"`.
 
@@ -3943,7 +3943,7 @@ It records the operator's statement that the Docker host named by `--from` no lo
 3. Without `--acknowledge-old-host-gone` it refuses and reports the count.
 4. With the flag it writes one row to `storage_host_replacements`: the old id, this id, the count and the time. A row that already exists gives verdict `already_adopted`, exit 0.
 
-It closes nothing itself. At its next start the Gateway closes each of those records, with the reason `host-replaced`, once its own daemon confirms that no such container exists here, and settles the assignment attempts that were running in them. Run `hm restart gateway` after it.
+It closes nothing itself. At its next start the Gateway closes each of those records, with the reason `host-replaced`, once its own daemon confirms that no such container exists here, and settles the attempts at synths' tasks that were running in them. Run `hm restart gateway` after it.
 
 | Field | Type | Meaning |
 | --- | --- | --- |
@@ -4193,7 +4193,7 @@ stack. Maintenance closes locally owned workspaces at its next
 60-second pass. Ordinary chats and people's files remain available.
 
 ```bash
-printf 'incident 4711: runaway assignment\n' > /srv/hartmesh/operator/agents-hold
+printf 'incident 4711: runaway task\n' > /srv/hartmesh/operator/agents-hold
 chown 1000:1000 /srv/hartmesh/operator/agents-hold; chmod 0640 /srv/hartmesh/operator/agents-hold
 hm logs --no-log-prefix gateway | grep 'agents: held'
 # later
@@ -4207,7 +4207,8 @@ operator’s `ai status` include the optional first line. The journal escapes co
 characters. An empty or unreadable reason still holds execution.
 `/health` reports agents `held`. Removing it lifts the hold at admission, but
 qualification must still succeed. The next message or explicit activation starts
-work; removing the file starts no assignment.
+work. Removing the file starts no synth's task without a set time; a set time
+that came during the hold and still waits in the queue starts then.
 
 ### Full Spaces, the data disk, and unverified Spaces
 
@@ -4222,7 +4223,7 @@ An unavailable User Space instead permits text chat without files. Company
 capacity/refusal affects Shared without closing personal file access.
 
 
-A synth whose Space is full refuses a new reply or assignment with `files-full`;
+A synth whose Space is full refuses a new reply or task with `files-full`;
 commands already running can receive `No space left on device`. Its files and
 history remain. Free files through authorized Space controls while its workspace
 is contained, or grow its identified slot after removing holders. An unverified
@@ -4314,7 +4315,7 @@ Two things in the tenant bundle (§ "Tenant bundle") shape what a person sees wh
 
 The example is the first of the release's three roles, written as this file: installed as it stands, it offers that one role and the blank brief. Start from it and change the texts.
 
-The file is a JSON list of at most 8 roles. `id` is 1 to 40 characters of `a` to `z`, `0` to `9` and `-`, and distinct. `name` is one plain line of at most 60 characters. `description` is one plain line of at most 200. `soul` is plain text of at most 16,000 characters. `skills` is optional: at most 16 names from the public skill library (§ "Public skills"); a name the library does not carry is dropped and named in the journal. `work_policy` is optional and has the fields shown; `default_priority` is `low`, `normal`, `high` or `urgent`, and `max_derived_per_activation` is 1 to 20. `work_policy.enabled` is accepted and ignored, because every synth takes assignments. An unknown key refuses the file.
+The file is a JSON list of at most 8 roles. `id` is 1 to 40 characters of `a` to `z`, `0` to `9` and `-`, and distinct. `name` is one plain line of at most 60 characters. `description` is one plain line of at most 200. `soul` is plain text of at most 16,000 characters. `skills` is optional: at most 16 names from the public skill library (§ "Public skills"); a name the library does not carry is dropped and named in the journal. `work_policy` is optional and has the fields shown; `default_priority` is `low`, `normal`, `high` or `urgent`, and `max_derived_per_activation` is 1 to 20. `work_policy.enabled` is accepted and ignored, because every synth takes tasks. An unknown key refuses the file.
 
 The file follows the rule of `starters.json`. A missing file leaves the release's three roles. A malformed one leaves them too and is named in the journal as `tenant bundle: roles.json: <rule>`, never with the value. `[]` is a deliberate choice: only the blank brief is offered. Install it as the other bundle files are installed, readable by uid 1000:
 
@@ -5037,7 +5038,7 @@ Telegram is a service of its own, and some of what it does no setting of this pr
 
 ## MCP connections
 
-Personal chats, custom agents and schedules use the MCP connections configured for them. When company connections are enabled, a synth's owner switches a company connection on for that synth on that synth's **Settings** tab. That synth can use the grant in conversations, assignments, work started by a package the operator has approved, and the final reply for an unattended large job. Each of those uses can call the service without asking for permission first. Anyone who has access to the synth can ask it to send information it can read, including conversations, attachments, its files and the company’s Shared folder. The synth can also act on information returned by an outside service. Give only the connections the work needs and use a service account with limited rights. The service sees that account regardless of who asked. Helpers have no connection of their own. The owner's changes apply from the next action. Telegram shows the synth's answers. Open the conversation on the web for connection activity.
+Personal chats, custom agents and schedules use the MCP connections configured for them. When company connections are enabled, a synth's owner switches a company connection on for that synth on that synth's **Settings** tab. That synth can use the grant in conversations, its tasks, work started by a package the operator has approved, and the final reply for an unattended large job. Each of those uses can call the service without asking for permission first. Anyone who has access to the synth can ask it to send information it can read, including conversations, attachments, its files and the company’s Shared folder. The synth can also act on information returned by an outside service. Give only the connections the work needs and use a service account with limited rights. The service sees that account regardless of who asked. Helpers have no connection of their own. The owner's changes apply from the next action. Telegram shows the synth's answers. Open the conversation on the web for connection activity.
 
 A synth owner can grant a company connection made by sign-in on the synth's **Settings** tab in the same way as a company connection added by address.
 
@@ -5859,7 +5860,7 @@ Start with the lines of § “Reading the start-up lines” and `cn status`, the
 
 Set `HARTMESH_BATCHES=on` in the tenant environment and recreate the Gateway to enable personal batches and large jobs in conversations with synths. An absent setting means `off`. Other values fail configuration rendering. The renderer owns `subagent_batches.enabled`. The shared template sets limits for agent jobs separately from the existing personal worker.
 
-In Ultra mode a large job starts after the requesting reply ends. The conversation stays busy until the job ends. One job occupies a workspace execution slot. It has up to 50 checks, 15 minutes of work, and one hour to start. If the checks reach their deadline, Batches shows how many missed it and marks the affected checks. The final reply uses the available results. The requester can stop the job from Batches or with Stop in the conversation. The synth's owner can stop a running turn through the conversation's Stop control, and the requester sees that the owner stopped it. Personal background batches retain their existing limits and tools. Both kinds can consume additional model tokens. Telegram, assignments and schedules do not start agent jobs.
+In Ultra mode a large job starts after the requesting reply ends. The conversation stays busy until the job ends. One job occupies a workspace execution slot. It has up to 50 checks, 15 minutes of work, and one hour to start. If the checks reach their deadline, Batches shows how many missed it and marks the affected checks. The final reply uses the available results. The requester can stop the job from Batches or with Stop in the conversation. The synth's owner can stop a running turn through the conversation's Stop control, and the requester sees that the owner stopped it. Personal background batches retain their existing limits and tools. Both kinds can consume additional model tokens. Telegram, synths' tasks and schedules do not start agent jobs.
 
 The checks use the synth's Home and permitted web tools. People in the conversation can ask about files in that Home. The final reply can use the company connections the owner switched on for the synth, including sending information to an external service while the requester is away. Check results, including text from the web, reach that reply. Setting `HARTMESH_AGENT_CONNECTIONS=off` removes those connection tools.
 
