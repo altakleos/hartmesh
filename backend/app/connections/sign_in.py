@@ -433,16 +433,15 @@ class ForSynth(NamedTuple):
     choice: str | None
 
 
-async def _switch_on_for(service, agents, hashed, user, service_id, wanted):
+async def _switch_on_for(service, agents, hashed, user, entry, wanted):
     """The account is connected whatever happens here; the line on return says how the switch went."""
     from app.connections.personal_grants import change_personal_grant
 
     on = False
     if agents is not None:
-        entry = service.catalog.entry(service_id)
-        choice = wanted.choice if entry is not None and entry.actions else None
+        choice = wanted.choice if entry.actions else None
         try:
-            await change_personal_grant(agents, service, PrincipalRef("human", user), wanted.synth_id, service_id, give=True, choice=choice)
+            await change_personal_grant(agents, service, PrincipalRef("human", user), wanted.synth_id, entry.id, give=True, choice=choice)
             on = True
         except Exception:
             logger.warning("A new connection was not switched on for its synth", exc_info=True)
@@ -487,7 +486,7 @@ async def callback(service, *, user, administrator, parameters, slack=None, agen
                 outcome, detail = "sign-in-unreachable", None
             wanted = await _write(_finish, service, hashed, user, administrator, result, outcome, detail, not valid and body.get("error") == "invalid_client", body if valid else None)
             if wanted is not None:
-                await _switch_on_for(service, agents, hashed, user, entry.id, wanted)
+                await _switch_on_for(service, agents, hashed, user, entry, wanted)
 
     await await_drained(exchange())
     return result.path
