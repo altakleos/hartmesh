@@ -568,8 +568,8 @@ class ConnectionService:
 
     def switching(self, session, service_id, asked, scope, administrator, *, synth=None):
         """What to remember for an attempt that is to switch its service on; None for every other attempt."""
-        # For a person's own account: an administrator's "Connect" for a synth, without being asked for it.
-        wished = synth_start.SYNTH_START_READY if synth is not None else asked and scope == "company"
+        # A person's own account switches a service on only from the "Connect" of a synth.
+        wished = asked and (synth_start.SYNTH_START_READY if synth is not None else scope == "company")
         if not (first_page.FIRST_PAGE_READY and wished and administrator):
             return None
         row = session.get(ConnectionServiceRow, service_id, with_for_update=True)

@@ -595,6 +595,20 @@ test("only an administrator reads of the provider and of switching the service o
   }
 });
 
+test("the sign-in asks for the service to be switched on only where the question said so", async () => {
+  mock.role = "admin";
+  rows = [service({ state: "switched-off" })];
+  write = async () =>
+    answer(200, { authorize_url: "https://sign-in.example.test/" });
+  show();
+  const { window } = await question();
+  fireEvent.click(
+    within(window).getByRole("button", { name: "Continue to Sample Works" }),
+  );
+  await waitFor(() => expect(mock.leave).toHaveBeenCalled());
+  expect(writes().map(([, , body]) => body.switch_on)).toEqual([true]);
+});
+
 test("a refused sign-in leaves the question open and says why", async () => {
   rows = [service({ state: "not-connected" })];
   write = async () => answer(409, { reason: "sign-in-stopped" });

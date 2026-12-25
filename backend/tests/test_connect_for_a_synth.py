@@ -4,7 +4,9 @@ Who may use a synth is stood in for here, except in the tests at the end.
 Every service is one of the repository's invented examples.
 """
 
-from datetime import UTC, datetime
+import importlib
+import os
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
 
@@ -13,6 +15,7 @@ import pytest_asyncio
 import sqlalchemy as sa
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
+from sqlalchemy.engine import make_url
 from support.provider_app_company import database as database
 from support.service_endpoint_stub import ServiceEndpointStub
 from test_compose_user_assignment import account_storage as account_storage
@@ -27,6 +30,7 @@ from app.connections import sign_in_routes as routes
 from app.gateway import first_page
 from deerflow.agent_instances.contract import AgentDenied
 from deerflow.config import app_config, synth_start
+from deerflow.persistence.postgres_schema import dsn_with_search_path
 from deerflow.persistence.service_connections.model import ConnectionServiceRow, ServiceConnectionRow, ServiceSignInRow, SynthConnectionGrantRow
 
 pytestmark = pytest.mark.asyncio
@@ -74,7 +78,7 @@ def here(tmp_path, monkeypatch, database):
         yield made
 
 
-async def begin(here, synth, *, admin=False, choice="with", user=None):
+async def begin(here, synth, *, admin=False, choice="with", user=None, switch_on=False):
     return await sign_in.start(
         here.service,
         here.slug,
@@ -85,6 +89,7 @@ async def begin(here, synth, *, admin=False, choice="with", user=None):
         product="Company Assistant",
         synth=synth,
         choice=choice,
+        switch_on=switch_on,
     )
 
 
@@ -180,7 +185,7 @@ def switch(here):
 
 async def test_an_administrators_sign_in_for_a_synth_switches_the_service_on_when_it_comes_about(here):
     switched_off(here)
-    url = await begin(here, SYNTH, admin=True)
+    url = await begin(here, SYNTH, admin=True, switch_on=True)
     assert switch(here)[0] is False
     await come_back(here, url, admin=True)
     assert switch(here) == (True, OWNER)
@@ -189,7 +194,7 @@ async def test_an_administrators_sign_in_for_a_synth_switches_the_service_on_whe
 
 async def test_a_cancelled_one_leaves_the_service_off(here):
     switched_off(here)
-    state = parse_qs(urlsplit(await begin(here, SYNTH, admin=True)).query)["state"][0]
+    state = parse_qs(urlsplit(await begin(here, SYNTH, admin=True, switch_on=True)).query)["state"][0]
     await come_back(here, {"state": state, "error": "access_denied"}, admin=True)
     assert switch(here)[0] is False
 
@@ -198,31 +203,80 @@ async def test_while_the_first_page_is_closed_no_sign_in_for_a_synth_switches_a_
     monkeypatch.setattr(first_page, "FIRST_PAGE_READY", False)
     switched_off(here)
     with pytest.raises(sign_in.ConnectionRefusal) as refused:
-        await begin(here, SYNTH, admin=True)
+        await begin(here, SYNTH, admin=True, switch_on=True)
     assert refused.value.reason == "service-off"
 
 
 async def test_nobody_else_switches_a_service_on(here):
     switched_off(here)
     with pytest.raises(sign_in.ConnectionRefusal) as refused:
-        await begin(here, SYNTH)
+        await begin(here, SYNTH, switch_on=True)
     assert refused.value.reason == "service-off"
 
 
 async def test_an_administrator_without_a_synth_still_switches_nothing_on(here):
     switched_off(here)
     with pytest.raises(sign_in.ConnectionRefusal):
-        await begin(here, None, admin=True, choice=None)
+        await begin(here, None, admin=True, choice=None, switch_on=True)
 
 
 async def test_an_administrator_who_is_one_no_longer_brings_nothing_about(here, monkeypatch):
     switched_off(here)
-    url = await begin(here, SYNTH, admin=True)
+    url = await begin(here, SYNTH, admin=True, switch_on=True)
     await come_back(here, url, admin=False)
     assert switch(here)[0] is False and here.switched == []
     with here.sessions() as db:
         assert db.scalars(sa.select(ServiceConnectionRow.id)).all() == []
         assert db.scalars(sa.select(ServiceSignInRow.outcome)).all() == ["not-administrator"]
+
+
+async def test_a_service_switched_off_while_the_question_was_open_is_not_switched_on_unasked(here):
+    # The question was about a service that was on, so it did not say that anything gets switched on.
+    switched_off(here)
+    with pytest.raises(sign_in.ConnectionRefusal) as refused:
+        await begin(here, SYNTH, admin=True)
+    assert refused.value.reason == "service-off"
+    assert switch(here)[0] is False
+    with here.sessions() as db:
+        assert db.scalars(sa.select(ServiceSignInRow.state_hash)).all() == []
+
+
+async def test_a_role_ended_while_the_service_is_on_by_now_stops_nothing(here, monkeypatch):
+    switched_off(here)
+    url = await begin(here, SYNTH, admin=True, switch_on=True)
+    with here.sessions.begin() as db:
+        db.execute(sa.update(ConnectionServiceRow).values(enabled=True, enabled_by="another", enabled_at=datetime.now(UTC)))
+    await come_back(here, url, admin=False)
+    assert switch(here) == (True, "another")
+    assert here.switched == [(SYNTH, OWNER, "with")]
+    line = await told(here, monkeypatch=monkeypatch)
+    assert (line["outcome"], line["switched_on"]) == ("connected", True)
+
+
+async def test_a_read_before_the_switch_is_decided_takes_no_line(here, monkeypatch):
+    between = []
+
+    async def slow(*args, **kwargs):
+        between.append(await told(here, monkeypatch=monkeypatch))
+
+    monkeypatch.setattr("app.connections.personal_grants.change_personal_grant", slow)
+    await come_back(here, await begin(here, SYNTH))
+    assert between == [None]
+    line = await told(here, monkeypatch=monkeypatch)
+    assert (line["outcome"], line["switched_on"]) == ("connected", True)
+
+
+async def test_a_switch_that_was_never_decided_is_not_claimed_either_way(here, monkeypatch):
+    async def nothing(*args, **kwargs):
+        """As where the process ended between the connection and the switch."""
+
+    monkeypatch.setattr(sign_in, "_switch_on_for", nothing)
+    await come_back(here, await begin(here, SYNTH))
+    assert await told(here, monkeypatch=monkeypatch) is None
+    with here.sessions.begin() as db:
+        db.execute(sa.update(ServiceSignInRow).values(outcome_at=datetime.now(UTC) - timedelta(minutes=2)))
+    line = await told(here, monkeypatch=monkeypatch)
+    assert line["outcome"] == "connected" and line["synth"] and "switched_on" not in line
 
 
 async def post(here, body, monkeypatch, *, opened=True):
@@ -269,6 +323,17 @@ async def test_the_route_refuses_what_carries_no_meaning(here, body, monkeypatch
     assert await post(here, body, monkeypatch) == (422, [])
 
 
+async def test_the_route_takes_the_wish_to_switch_on_with_a_synth(here, monkeypatch):
+    # The body is chosen as the routes are made, so they are made again with the gate open.
+    importlib.reload(routes)
+    try:
+        status, seen = await post(here, {"scope": "personal", "synth": SYNTH, "switch_on": True}, monkeypatch)
+        assert status == 200 and (seen[0]["synth"], seen[0]["switch_on"]) == (SYNTH, True)
+    finally:
+        monkeypatch.undo()
+        importlib.reload(routes)
+
+
 async def test_closed_a_synth_is_an_unknown_field(here, monkeypatch):
     assert await post(here, {"scope": "personal", "synth": SYNTH}, monkeypatch, opened=False) == (422, [])
 
@@ -277,7 +342,14 @@ async def test_closed_a_synth_is_an_unknown_field(here, monkeypatch):
 async def real(world, monkeypatch, tmp_path):
     """The same service beside the person's real synths."""
     monkeypatch.setattr(app_config, "agent_connections_enabled", lambda: True)
-    engine = sa.create_engine(world.sf.kw["bind"].url.set(drivername="sqlite"))
+    bind = world.sf.kw["bind"]
+    if bind.dialect.name == "sqlite":
+        url = bind.url.set(drivername="sqlite")
+    else:
+        async with world.sf() as session:
+            schema = await session.scalar(sa.text("select current_schema()"))
+        url = make_url(dsn_with_search_path(os.environ["TEST_POSTGRES_URI"], schema)).set(drivername="postgresql+psycopg")
+    engine = sa.create_engine(url)
     with ServiceEndpointStub(SLUG) as provider:
         made = _install(SLUG, tmp_path, monkeypatch, provider, engine)
         offer(made.service.catalog, actions=ACTIONS)

@@ -368,7 +368,14 @@ def _finish(service, hashed, user, administrator, exchange, outcome, detail, inv
         if pending is None or pending.user_id != user or pending.outcome is not None:
             return
         now = _now()
-        if (pending.scope == "company" or pending.switches_on) and not administrator:
+        switching = _switching(pending)
+        needs_administrator = pending.scope == "company"
+        if switching and not administrator and not needs_administrator:
+            # A person's own account needs no administrator where the service is on by now.
+            row = session.get(ConnectionServiceRow, pending.service_id, with_for_update=True)
+            needs_administrator = not (row and row.enabled)
+            switching = None
+        if needs_administrator and not administrator:
             repo.record_outcome(hashed, user, outcome="not-administrator", detail=None, now=now)
             return
         if invalid_client and exchange.origin == "own":
@@ -377,7 +384,7 @@ def _finish(service, hashed, user, administrator, exchange, outcome, detail, inv
         if tokens is not None:
             claims = _claims(tokens.get("id_token"))
             try:
-                entry = _entry(session, service, pending.service_id, pending.scope, user, administrator, returning=True, origin=exchange.origin, switching=_switching(pending))
+                entry = _entry(session, service, pending.service_id, pending.scope, user, administrator, returning=True, origin=exchange.origin, switching=switching)
                 registered = service.store.registration(session, entry.client_key, exchange.origin, for_use=True)
                 if registered is None or registered.client_id != exchange.client.client_id or _client(service, entry, registered) != exchange.client:
                     raise _setup_needed(entry)
@@ -387,9 +394,9 @@ def _finish(service, hashed, user, administrator, exchange, outcome, detail, inv
                 if private and not service.store.private_accounts_allowed(session, entry):
                     account = label
                     raise ConnectionRefusal("private-account", f"{entry.name} was not connected: this is a private account.")
-                if pending.switches_on:
+                if switching:
                     # Same transaction as the save below: either both are written or neither.
-                    service.switch_on_with_connection(session, entry.id, user, _switching(pending))
+                    service.switch_on_with_connection(session, entry.id, user, switching)
             except ConnectionRefusal as exc:
                 outcome = exc.reason
             else:
