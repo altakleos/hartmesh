@@ -5,6 +5,7 @@ Casey had the address and wrote there. Neither may get it by asking for it.
 """
 
 import copy
+import threading
 import time
 import uuid
 
@@ -157,14 +158,21 @@ def test_an_ordinary_chat_is_its_writers_however_its_replies_ended(house, monkey
     assert ("error",) in house.sql("SELECT status FROM runs WHERE thread_id = :chat", chat=chat)
     _gets_it(house, chat, "a reply that failed")
 
-    chat = house.chat()
+    chat, asked, stopped = house.chat(), threading.Event(), threading.Event()
+
+    def answers_after_the_stop(*_args, **_options):
+        asked.set()
+        assert stopped.wait(60)
+        return ChatResult(generations=[ChatGeneration(message=AIMessage(content=ANSWER))])
+
     with monkeypatch.context() as slow:
-        slow.setattr(AnsweringModel, "_generate", lambda *_args, **_options: time.sleep(3) or ChatResult(generations=[ChatGeneration(message=AIMessage(content=ANSWER))]))
+        slow.setattr(AnsweringModel, "_generate", answers_after_the_stop)
         with house.as_("toni") as asks:
             begun = asks.post(f"/api/threads/{chat}/runs", json=run_with("And then?")).json()["run_id"]
-            time.sleep(1)
-            assert asks.post(f"/api/threads/{chat}/runs/{begun}/cancel?wait=true").status_code in (202, 204)
-    until = time.monotonic() + 30
+            assert asked.wait(60)
+            assert asks.post(f"/api/threads/{chat}/runs/{begun}/cancel").status_code == 202
+            stopped.set()
+    until = time.monotonic() + 60
     while house.sql("SELECT status FROM runs WHERE run_id = :run", run=begun)[0][0] in ("pending", "running"):
         assert time.monotonic() < until
         time.sleep(0.1)
