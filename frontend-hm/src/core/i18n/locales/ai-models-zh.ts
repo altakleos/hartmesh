@@ -1,8 +1,10 @@
 import type { aiModelsEn } from "./ai-models-en";
+import { modelCompaniesZh } from "./model-companies-zh";
 import { modelSummaryZh } from "./model-summary-zh";
 
 export const aiModelsZh: typeof aiModelsEn = {
   ...modelSummaryZh,
+  companies: modelCompaniesZh,
   source: {
     provider: { named: "由 {provider} 提供", unnamed: "由你的服务提供方提供" },
     providerThenKey: {

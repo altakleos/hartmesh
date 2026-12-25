@@ -2,7 +2,8 @@
 
 import asyncio
 import os
-from datetime import UTC
+from dataclasses import replace
+from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -13,7 +14,7 @@ from app.gateway.provider_keys import company
 from app.gateway.provider_keys.cipher import PREVIOUS_WRAPPING_KEY_ENV, WRAPPING_KEY_ENV, ProviderKeyCipher, WrappingKeyInvalid
 from app.gateway.provider_keys.profile import ProfileRenderer, RenderRefused
 from app.gateway.provider_keys.service import CONFIG_PATH_ENV, EFFECTIVE_CONFIG_NAME, ProviderKeyService
-from deerflow.config.company_keys import ROW_REF, KeyRef
+from deerflow.config.company_keys import ROW_REF, KeyRef, _requested_default
 from deerflow.config.managed_models import NO_KEY, ManagedModelStore
 from deerflow.config.model_lists import provider_stamp, unread_fallbacks
 from deerflow.config.model_provider_catalog import load_providers
@@ -247,8 +248,14 @@ def _choices_lines(merged, events, waits=None):
         lines = [f"default in force: {facts.name}, {words}"]
     if waits:
         lines.append(f"earlier release's default: waiting, {waits}")
+    requested = _requested_default(merged)
     for info in merged.row_infos():
-        if info.off is None:
+        if info.starts_off:
+            lines.append(f"{info.name}: off, the model list starts it switched off")
+        elif info.on and info.marked:
+            why = "which a default ignores" if info.name == requested else "but it is set up here"
+            lines.append(f"{info.name}: on; the model list starts it switched off, {why}")
+        elif info.on:
             lines.append(f"{info.name}: on")
         elif info.off.by_id == MOVED_BY:
             lines.append(f"{info.name}: off, as it was in the earlier release it moved from ({_day(info.off.at)})")
@@ -275,7 +282,7 @@ def _states_report(running, policy):
     from deerflow.config.app_config import AppConfig
     from deerflow.config.company_keys import Held, merge
     from deerflow.config.key_states import NO_STATES
-    from deerflow.config.model_choices import NO_CHOICES
+    from deerflow.config.model_choices import Choices, RowSwitch
     from deerflow.config.search_catalog import load_searches
     from deerflow.persistence.model_key_states import ModelKeyNote, ModelKeyState
 
@@ -317,9 +324,11 @@ def _states_report(running, policy):
             }
         )
         merged = merge(config, Held(tuple(keys), providers, -1), states, choices)
-        if choices.off():
-            # Which rows each key and model is asked for, the switches aside.
-            every = merge(config, Held(tuple(keys), providers, -1), states, NO_CHOICES)
+        infos = merged.row_infos()
+        if any(not info.on for info in infos):
+            # Which rows each key and model is asked for, with every row on.
+            everything = Choices({info.name: RowSwitch(info.name, False, "", "", datetime.now(UTC), info.identity, info.listed) for info in infos})
+            every = merge(config, Held(tuple(keys), providers, -1), states, everything)
             for model in every.models:
                 for subject in ((every.key_ref_of(model.name), None), (every.key_ref_of(model.name), every.model_id_of(model.name))):
                     serves.setdefault(subject, set()).add(every.row_of(model.name))
@@ -328,7 +337,7 @@ def _states_report(running, policy):
 
     def unused(subject):
         reached = serves.get(subject)
-        return bool(reached) and reached <= {info.name for info in merged.row_infos() if info.off is not None}
+        return bool(reached) and reached <= {info.name for info in merged.row_infos() if not info.on}
 
     lines, failing = [], []
     for state in states.by_subject.values():
@@ -520,8 +529,7 @@ def inspect_models(options):
     if not profile:
         raise CommandFault("no deployment profile")
     path = Path(os.environ[CONFIG_PATH_ENV])
-    effective = path.with_name(EFFECTIVE_CONFIG_NAME)
-    running = yaml.safe_load((effective if effective.exists() else path).read_text(encoding="utf-8"))
+    running = _in_use(path)
     policy = running["model_policy"]
     keys, carried = _company_settings()
     if options.action:
@@ -558,11 +566,94 @@ def inspect_models(options):
         candidate = yaml.safe_load(candidate)
         report["candidate"] = describe(candidate["model_policy"], carried)
         report["warnings"] = _candidate_warnings(running, candidate)
+        report.update(_recipients(candidate, would=True))
     if not options.check:
         report["company_keys"] = _company_report(profile, (running.get("product_pack") or {}).get("path"))
         report["states"], report["failing"], chosen = _states_report(running, policy)
         report.update(chosen)
+        report.update(_recipients(running))
     return report
+
+
+def _in_use(path: Path) -> dict:
+    """The configuration this installation runs on: *path*, or what was rendered from it."""
+    effective = path.with_name(EFFECTIVE_CONFIG_NAME)
+    return yaml.safe_load((effective if effective.exists() else path).read_text(encoding="utf-8"))
+
+
+def inspect_pack(directory):
+    """What *directory*, used as this installation's pack, would say of its models: lines, and why its list is refused (or None).
+
+    The template is rendered with that pack, the customer's own file and the
+    settings and keys of today, as the Gateway would at its next start.
+    """
+    profile = ProfileRenderer.from_environ(os.environ)
+    if not profile:
+        return {}, None
+    env = dict(os.environ)
+    try:
+        profile = profile.with_pack(directory)
+        if profile.pin_model_inputs(env):
+            _apply_saved_keys(profile, env)
+        document = yaml.safe_load(profile.render(env))
+    except RenderRefused as exc:
+        return {}, str(exc)
+    return _recipients(document, would=True), None
+
+
+def _recipients(document, *, would=False):
+    """Where each model's text goes, what the marks switch off, and what is missing of the companies (``model_recipients``)."""
+    from app.connections import model_recipients
+    from app.connections.cli import _load_service
+    from deerflow.config import where_text_goes
+    from deerflow.config.app_config import AppConfig
+
+    catalog = load_providers((document.get("product_pack") or {}).get("path"))
+    # While the pages are closed, a pack and lists that say nothing of it are reported as before.
+    told = where_text_goes.WHERE_TEXT_GOES_READY or bool(catalog.recipients)
+    service = _load_service()
+    try:
+        # The store of custom agents and the memory are the installation's own, which a pack or a list does not change.
+        installed = AppConfig.from_file()
+        with service.store.transaction() as session:
+            merged, _ = _merged(document, catalog.providers, session, memory=installed.memory)
+            if not told and not any(info.marked or info.good_for for info in merged.row_infos()):
+                return {}
+            # Counted only for models a mark touches.
+            touched = {info.name for info in merged.row_infos() if info.starts_off}
+            use = model_recipients.read_use(session, installed) if touched else model_recipients.Use(None, None)
+            kept = touched & use.chosen if would else frozenset()
+            if kept:
+                # The next start writes these down as on (``model_choices._keep_marked``).
+                merged, _ = _merged(document, catalog.providers, session, kept=kept, memory=installed.memory)
+            was = _merged(_in_use(Path(os.environ[CONFIG_PATH_ENV])), catalog.providers, session)[0].default_row() if would and touched else None
+    except Exception as exc:  # noqa: BLE001 - the rest is still reported; the type alone, as text could quote a key
+        if not told:
+            return {}
+        return {"where_text_goes": [f"where text goes could not be worked out ({type(exc).__name__})"], "marks": [], "companies": []}
+    finally:
+        service.close()
+    return model_recipients.report(merged, catalog, use, would=would, kept=kept, was=was)
+
+
+def _merged(document, providers, session, *, kept=(), **settings):
+    """*document*'s rows merged with the stored company keys and choices, as the Gateway would merge them; and the choices.
+
+    *kept*: models that count as switched on.
+    """
+    from deerflow.config.app_config import AppConfig
+    from deerflow.config.company_keys import Held, merge
+    from deerflow.config.key_states import NO_STATES
+    from deerflow.config.model_choices import RowSwitch
+
+    policy = document["model_policy"]
+    choices, _ = _stored_choices(session)
+    if kept:
+        choices = replace(choices, switches={**choices.switches, **{name: RowSwitch(name, False, "", "", datetime.now(UTC)) for name in kept}})
+    rows = list(session.scalars(select(CompanyModelKey).order_by(CompanyModelKey.sequence))) if inspect(session.connection()).has_table(CompanyModelKey.__tablename__) else []
+    keys = company._held(rows, company.cipher(), providers, warn=False) if _company_keys_allowed(policy) else []
+    config = AppConfig.model_validate({"models": document.get("models") or [], "model_policy": policy, "product_pack": document.get("product_pack"), "sandbox": {"use": "deerflow.sandbox.local:LocalSandboxProvider"}, **settings})
+    return merge(config, Held(tuple(keys), providers, -1), NO_STATES, choices), choices
 
 
 def _candidate_warnings(running, candidate):
@@ -572,22 +663,14 @@ def _candidate_warnings(running, candidate):
     switches, as the Gateway would merge them after the file is installed.
     """
     from app.connections.cli import _load_service
-    from deerflow.config.app_config import AppConfig
-    from deerflow.config.company_keys import Held, merge
-    from deerflow.config.key_states import NO_STATES
 
-    policy = candidate["model_policy"]
     providers = load_providers((running.get("product_pack") or {}).get("path")).providers
     service = _load_service()
     try:
         with service.store.transaction() as session:
-            choices, _ = _stored_choices(session)
-            rows = list(session.scalars(select(CompanyModelKey).order_by(CompanyModelKey.sequence))) if inspect(session.connection()).has_table(CompanyModelKey.__tablename__) else []
-            keys = company._held(rows, company.cipher(), providers, warn=False) if _company_keys_allowed(policy) else []
+            merged, choices = _merged({**candidate, "product_pack": running.get("product_pack")}, providers, session)
     finally:
         service.close()
-    config = AppConfig.model_validate({"models": candidate.get("models") or [], "model_policy": policy, "product_pack": running.get("product_pack"), "sandbox": {"use": "deerflow.sandbox.local:LocalSandboxProvider"}})
-    merged = merge(config, Held(tuple(keys), providers, -1), NO_STATES, choices)
     warnings = []
     if not merged.rows():
         warnings.append("with this file and today's switches, every model would be off")

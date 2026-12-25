@@ -17,6 +17,7 @@ from fastapi import FastAPI, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 
+from app.gateway import first_page
 from app.gateway.auth_disabled import AUTH_SOURCE_INTERNAL, AUTH_SOURCE_PAT, warn_if_auth_disabled_enabled
 from app.gateway.auth_middleware import AuthMiddleware
 from app.gateway.browser_capability import ensure_browser_runtime_available
@@ -82,6 +83,7 @@ from app.gateway.routers import (
     subagents,
     suggestions,
     synth_files,
+    synth_tasks,
     thread_activity,
     thread_export,
     thread_runs,
@@ -92,6 +94,7 @@ from app.gateway.routers import (
     user_preferences,
     voice_input,
 )
+from app.gateway.routers import first_page as first_page_routes
 from app.gateway.trace_middleware import TraceMiddleware
 from app.telegram_bots.router import router as telegram_bots_router
 from deerflow.config import app_config as deerflow_app_config
@@ -686,6 +689,7 @@ async def _start_scheduled_task_notification_delivery(app: FastAPI, startup_conf
 
     try:
         from app.scheduler.notification_delivery import NotificationDeliveryWorker
+        from deerflow.agent_instances import task_access
         from deerflow.persistence.engine import get_session_factory
         from deerflow.persistence.run import RunRepository
         from deerflow.persistence.scheduled_task_runs.sql import run_reply_for_summary
@@ -738,6 +742,12 @@ async def _start_scheduled_task_notification_delivery(app: FastAPI, startup_conf
                 return False
             return True
 
+        async def resolve_task_reader(delivery: dict[str, Any]) -> bool:
+            payload = delivery.get("payload") or {}
+            async with get_session_factory()() as session:
+                # An older row names only its run.
+                return await task_access.may_be_told(session, delivery.get("owner_user_id") or "", work_id=payload.get("work_id"), run_id=delivery.get("run_id"), group=payload.get("target_type") == "group")
+
         prefs_repo = ImNotificationPreferencesRepository(get_session_factory())
         worker = NotificationDeliveryWorker(
             delivery_repo=notification_repo,
@@ -755,6 +765,7 @@ async def _start_scheduled_task_notification_delivery(app: FastAPI, startup_conf
             resolve_notification_preferences=prefs_repo.get,
             resolve_notification_event_preferences=prefs_repo.get_event_preferences,
             resolve_human_input_pending=resolve_human_input_pending,
+            resolve_task_reader=resolve_task_reader,
             poll_interval_seconds=startup_config.scheduler.poll_interval_seconds,
             # Language of notices whose owner has no UI language preference.
             default_locale=startup_config.channel_connections.notification_locale,
@@ -1091,13 +1102,16 @@ async def _gateway_lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
                 return await get_owned_worker_task(app.state.run_manager, run_id)
 
             if getattr(app.state, "scheduled_task_repo", None) is not None and getattr(app.state, "scheduled_task_run_repo", None) is not None:
-                web_notice_observer = None
+                web_notice_observer = time_observer = None
                 if "telegram_bots" in (getattr(startup_config, "model_extra", None) or {}):
                     from app.telegram_bots.config import load_config as load_telegram_config
                     from app.telegram_bots.scheduled_notices import scheduled_notice_observer
+                    from app.telegram_bots.task_time_notices import task_time_observer
                     from deerflow.persistence.engine import get_session_factory
 
-                    web_notice_observer = scheduled_notice_observer(get_session_factory(), load_telegram_config(startup_config))
+                    telegram_config = load_telegram_config(startup_config)
+                    web_notice_observer = scheduled_notice_observer(get_session_factory(), telegram_config)
+                    time_observer = task_time_observer(get_session_factory(), telegram_config)
                 scheduled_task_service = ScheduledTaskService(
                     max_run_seconds=startup_config.scheduler.max_run_seconds,
                     stop_run=_stop_scheduled_run,
@@ -1116,6 +1130,7 @@ async def _gateway_lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
                     connection_repo=notification_connection_repo,
                     notification_repo=scheduled_notification_repo,
                     web_notice_observer=web_notice_observer,
+                    time_observer=time_observer,
                 )
                 app.state.scheduled_task_service = scheduled_task_service
                 if startup_config.scheduler.enabled:
@@ -1485,6 +1500,7 @@ This gateway provides runtime endpoints for agent runs plus custom endpoints for
     # Auth: reject unauthenticated requests to non-public paths (fail-closed safety net)
     from sqlalchemy.exc import DBAPIError
 
+    from app.gateway.cut_waits import AnswersCutWaits
     from app.gateway.refusals import SynthUnavailable, off_handler, refusal_handler, unavailable_handler
     from app.gateway.storable_text import NamesNothing, invalid_handler, unstorable_handler
     from deerflow.agent_instances.contract import Refusal
@@ -1579,14 +1595,17 @@ This gateway provides runtime endpoints for agent runs plus custom endpoints for
 
     # CSRF: Double Submit Cookie pattern for state-changing requests
     app.add_middleware(CSRFMiddleware)
-    from app.gateway.routers import ai_models, company_model_keys, model_states
+    from app.gateway.routers import ai_models, chat_model_choice, company_model_keys, model_states, where_text_goes
 
     app.add_middleware(company_model_keys.PrivateResponses)
     # Outside of everything that asks a database, so strangers get its answer too.
     app.add_middleware(NamesNothing)
+    app.add_middleware(AnswersCutWaits)
     app.include_router(company_model_keys.router)
     app.include_router(model_states.router)
     app.include_router(ai_models.router)
+    app.include_router(where_text_goes.router)
+    app.include_router(chat_model_choice.router)
 
     # CORS: the unified nginx endpoint is same-origin by default. Split-origin
     # browser clients must opt in with this explicit Gateway allowlist so CORS
@@ -1771,6 +1790,8 @@ This gateway provides runtime endpoints for agent runs plus custom endpoints for
     app.include_router(agent_home.router)
     app.include_router(synth_files.router)
     app.include_router(agent_work.router)
+    app.include_router(synth_tasks.router)
+    app.include_router(synth_tasks.lists)
     app.include_router(human_input.router)
     # Projects API is mounted at /api/projects
     app.include_router(projects.router)
@@ -1812,6 +1833,8 @@ This gateway provides runtime endpoints for agent runs plus custom endpoints for
     app.include_router(password_links.router)
     app.include_router(password_links.my_links)
     app.include_router(user_preferences.router)
+    if first_page.FIRST_PAGE_READY:
+        app.include_router(first_page_routes.router)
     app.include_router(telegram_bots_router)
     app.include_router(im_notification_preferences.router)
 

@@ -1,11 +1,14 @@
 """Operator release preserves rows and atomically marks only the owned user Space."""
 
+from types import SimpleNamespace
+
 import pytest
 from sqlalchemy import select
 from test_compose_user_assignment import account_storage as account_storage
 from test_compose_user_assignment import seated_accounts as seated_accounts
 
 from app.gateway import storage_spaces as ss
+from app.gateway.account_data import removal
 from app.gateway.auth.accounts import AccountsCommand, released_email_for
 from app.gateway.auth.models import User
 from deerflow.features.resources import StorageFeatureLinkRow
@@ -309,3 +312,28 @@ async def test_release_drops_the_first_synth_offer_and_keeps_the_other_preferenc
     assert await preferences.get(str(other.id)) == {"first_synth_offer_answered": True}
     await preferences.patch(str(person.id), {"first_synth_offer_answered": True})
     assert await preferences.get(str(person.id)) == {"first_reply_completed": True, "notification_enabled": False}
+
+
+@pytest.mark.asyncio
+async def test_release_takes_what_the_new_chat_kept_of_the_person(account_storage):
+    from deerflow.persistence.first_page import FirstPageRepository
+
+    _app, repo, sf, _files, _catalog, _company = account_storage
+    person = await repo.create_user(User(email="person@example.com", password_hash="fixture-hash"))
+    other = await repo.create_user(User(email="toni@example.com", password_hash="fixture-hash"))
+    rows = FirstPageRepository(sf)
+    for user in (person, other):
+        assert await rows.use(str(user.id), ["pack:garden"])
+    command = AccountsCommand(repo, tokens=None, schedules=None)
+    await command.run("disable", email=person.email)
+
+    assert (await command.run("release-seat", account_id=str(person.id)))["returncode"] == 0
+
+    # What is left goes in the pass that follows a deletion.
+    async def still(_step):
+        return True
+
+    await removal.Removal(_app, sf).look(SimpleNamespace(account_id=str(person.id)), still)
+
+    assert await rows.rows(str(person.id)) == {}
+    assert set(await rows.rows(str(other.id))) == {"pack:garden"}

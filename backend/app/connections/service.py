@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 
-from sqlalchemy import create_engine, delete, event, func, inspect, or_, select, update
+from sqlalchemy import and_, create_engine, delete, event, func, inspect, or_, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import sessionmaker
@@ -21,7 +21,8 @@ from sqlalchemy.orm import sessionmaker
 from app.connections.authority import lock_company_administrator
 from app.connections.cipher import connections_cipher
 from app.connections.sign_in_service import sign_in_service_report
-from app.connections.store import ConnectionRefusal, ConnectionStore, unavailable
+from app.connections.store import ConnectionRefusal, ConnectionStore, Switching, unavailable
+from app.gateway import first_page
 from app.gateway.provider_keys.cipher import WrappingKeyInvalid
 from deerflow.config import synth_start
 from deerflow.config.channel_catalog import SHARED, installed, load_channels
@@ -439,6 +440,11 @@ class ConnectionService:
                 entry for entry in self._offered.values() if entry.kinds.personal == "sign-in" and not snap.by_service.get(entry.id) and self._service_status(entry.id, snap) == "on" and self._sign_in_state(entry, snap) in (None, "open")
             )
 
+    def names_switched_on(self):
+        """The services people can connect or use here now, as the pack orders them."""
+        snap = self._snapshot(company=False)
+        return tuple(entry.name for identifier, entry in self._offered.items() if self._service_status(identifier, snap) == "on")
+
     def feature(self, user_id, administrator):
         snap = self._snapshot(user_id, company=administrator)
         faulty = set()
@@ -560,6 +566,47 @@ class ConnectionService:
             "attention": attention[:200],
         }
 
+    def switching(self, session, service_id, asked, scope, administrator, *, synth=None):
+        """What to remember for an attempt that is to switch its service on; None for every other attempt."""
+        # A person's own account switches a service on only from the "Connect" of a synth.
+        wished = asked and (synth_start.SYNTH_START_READY if synth is not None else scope == "company")
+        if not (first_page.FIRST_PAGE_READY and wished and administrator):
+            return None
+        row = session.get(ConnectionServiceRow, service_id, with_for_update=True)
+        if row is not None and row.enabled:
+            return None
+        return Switching(row.enabled_at if row else None)
+
+    def refuse_taken_name(self, service_id):
+        """An entry of the operator's own under the same name, or its `my_` form, forbids enabling the service."""
+        names = self.read_extensions().get("mcpServers", {})
+        taken = next((name for name in (service_id, "my_" + service_id) if name in names), None)
+        if taken:
+            raise ConnectionRefusal(
+                "name-taken",
+                f'A connection added by address is already called {taken}. Remove it under "Add by address", or add it again under another name, then try again.',
+                name=taken,
+                operator_message=f'name-taken: the company connection "{taken}" added by address uses the name of this service; remove it or add it again under another name in Settings > Connections > Add by address, then run enable again',
+            )
+
+    def switch_on_with_connection(self, session, service_id, actor, switching):
+        """Switch a service on in the transaction that stores its connection, unless the switch moved since the attempt began."""
+        row = session.get(ConnectionServiceRow, service_id, with_for_update=True)
+        if row is not None and row.enabled:
+            return
+        self.refuse_taken_name(service_id)
+        # The condition is in the write itself: where there was no row yet, there was nothing to lock.
+        self._switch_on(session, service_id, actor, datetime.now(UTC), ConnectionServiceRow.enabled_at == switching.seen)
+        row = session.get(ConnectionServiceRow, service_id, with_for_update=True, populate_existing=True)
+        if not row.enabled:
+            raise ConnectionRefusal("service-off", "This service was switched off in the meantime, so nothing was connected.")
+
+    def _switch_on(self, session, service_id, actor, now, *only):
+        values = {"enabled": True, "enabled_by": actor, "enabled_at": now}
+        statement = _insert(session, ConnectionServiceRow).values(service_id=service_id, **values)
+        statement = statement.on_conflict_do_update(index_elements=["service_id"], set_=values, where=and_(ConnectionServiceRow.enabled.is_(False), *only))
+        return session.scalar(statement.returning(ConnectionServiceRow.service_id)) is not None
+
     def set_enabled(self, service_id, enabled, actor, *, operator=False):
         if not operator and self.reason in {"no-secret", "no-database"}:
             raise unavailable(self.reason)
@@ -589,21 +636,11 @@ class ConnectionService:
                     )
             now = datetime.now(UTC)
             if enabled:
-                names = self.read_extensions().get("mcpServers", {})
-                taken = next((name for name in (service_id, "my_" + service_id) if name in names), None)
-                if taken:
-                    raise ConnectionRefusal(
-                        "name-taken",
-                        f'A connection added by address is already called {taken}. Remove it under "Add by address", or add it again under another name, then try again.',
-                        name=taken,
-                        operator_message=f'name-taken: the company connection "{taken}" added by address uses the name of this service; '
-                        "remove it or add it again under another name in Settings > Connections > Add by address, then run enable again",
-                    )
-                statement = _insert(session, ConnectionServiceRow).values(service_id=service_id, enabled=True, enabled_by=actor, enabled_at=now)
-                statement = statement.on_conflict_do_update(index_elements=["service_id"], set_={"enabled": True, "enabled_by": actor, "enabled_at": now}, where=ConnectionServiceRow.enabled.is_(False))
+                self.refuse_taken_name(service_id)
+                changed = self._switch_on(session, service_id, actor, now)
             else:
                 statement = update(ConnectionServiceRow).where(ConnectionServiceRow.service_id == service_id, ConnectionServiceRow.enabled.is_(True)).values(enabled=False, enabled_by=actor, enabled_at=now)
-            changed = session.scalar(statement.returning(ConnectionServiceRow.service_id)) is not None
+                changed = session.scalar(statement.returning(ConnectionServiceRow.service_id)) is not None
             snap = self._snapshot(actor, service_id=service_id, administrator=not operator, session=session)
             if operator:
                 verdict = "enabled" if enabled else "disabled"

@@ -113,14 +113,14 @@ class _OnceAdministrators(_OnceReady):
         return super().matches(scope) if people_page.ADMINISTRATORS_READY else (Match.NONE, {})
 
 
-PREFIX, ADDING, RETURNED = "/api/v1/people", "/api/v1/auth/users", "/api/v1/auth/returned-work"
+PREFIX, ADDING, RETURNED, OWN_NAME = "/api/v1/people", "/api/v1/auth/users", "/api/v1/auth/returned-work", "/api/v1/auth/name"
 router = APIRouter(prefix=PREFIX, tags=["people"], route_class=_OnceReady, include_in_schema=people_page.PEOPLE_PAGE_READY)
 #: Takes the place of the route that answers with a one-time password.
 adding = APIRouter(tags=["people"], route_class=_OnceReady, include_in_schema=people_page.PEOPLE_PAGE_READY)
 #: Becomes a part of ``router`` below.
 _roles = APIRouter(route_class=_OnceAdministrators, include_in_schema=people_page.ADMINISTRATORS_READY)
 #: For anybody, about themselves.
-own = APIRouter(prefix=RETURNED, tags=["people"], route_class=_OnceReady, include_in_schema=people_page.PEOPLE_PAGE_READY)
+own = APIRouter(tags=["people"], route_class=_OnceReady, include_in_schema=people_page.PEOPLE_PAGE_READY)
 
 
 def _day(value: object) -> date:
@@ -296,11 +296,11 @@ async def _act() -> AsyncIterator[_Act]:
         raise HTTPException(500, detail="It is not known whether the account was changed") from None
 
 
-async def _done_before(session, press: account_acts.Asked, caller: str, act: str) -> bool:
+async def _done_before(session, press: account_acts.Asked, caller: str, act: str, *, kind: str = "administrator") -> bool:
     """Whether this caller did just this with the same press; the id of any other act is refused."""
     if await session.get(AccountActRow, press.act_id) is None:
         return False
-    earlier = await account_acts.of_caller(session, press.act_id, caller)
+    earlier = await account_acts.of_caller(session, press.act_id, caller, kind=kind)
     if earlier is None or (earlier.act, earlier.account_id) != (act, press.account_id):
         raise _Refused("act_id_used")
     return True
@@ -533,16 +533,60 @@ async def _returned_work(account_id: str, *, was_read: str | None = None) -> dic
     return answer
 
 
-@own.get("", summary="Read What Works Again")
+@own.get(RETURNED, summary="Read What Works Again")
 async def read_returned_work(myself: Myself) -> dict[str, Any]:
     """After the caller's own account was turned on again; reading it does not count as having read it."""
     return await _returned_work(myself)
 
 
-@own.post("", summary="Say That It Was Read")
+@own.post(RETURNED, summary="Say That It Was Read")
 async def confirm_returned_work(body: Read, myself: Myself) -> dict[str, Any]:
     """The same answer as the read. An ``id`` that is not the current one changes nothing."""
     return await _returned_work(myself, was_read=body.id)
+
+
+async def _name_of(repository: SQLiteUserRepository, account_id: str) -> str | None:
+    """The stored name, read after a commit or on its own: a failure says nothing about an act."""
+    try:
+        async with repository.sessions() as session:
+            row = await session.get(UserRow, account_id)
+    except (SQLAlchemyError, OSError) as error:
+        logger.warning("The name could not be read (%s)", type(error).__name__)
+        raise HTTPException(500, detail="The name could not be read") from None
+    return row.display_name if row is not None else None
+
+
+@own.post(OWN_NAME, summary="Change One's Own Name")
+async def change_own_name(body: NewName, request: Request, myself: Myself) -> dict[str, str | None]:
+    """The People rename applied to the caller's password account; no role is asked for."""
+    repository, press = _repository(), account_acts.Asked(body.act_id, myself)
+
+    async def admit(session) -> None:
+        if str((await account_rules.require_acting_person(request, session)).id) != myself:
+            raise _Refused("not_allowed")
+        if await _done_before(session, press, myself, account_acts.RENAMED, kind="person"):
+            raise _AnsweredBefore()
+        row = await _present(session, myself)
+        if not local_account(row):
+            raise _Refused("company_account")
+        if people_list.cannot_sign_in(row, ways):
+            raise _Refused("cannot_sign_in")
+        act.admitted(session)
+
+    async with _act() as act:
+        ways = await run_file_io(account_rules.sign_in_ways)
+        await repository.rename(myself, body.name, actor=account_acts.person(myself), asked=press, admit=admit)
+    return {"name": await _name_of(repository, myself)}
+
+
+@own.get(OWN_NAME, summary="Ask What Became Of A Change Of Name")
+async def read_own_name(myself: Myself, act_id: Annotated[ActId, Query()]) -> dict[str, Any]:
+    """For a press whose answer got lost: whether it was carried out, and the name as it is now."""
+    repository = _repository()
+    async with _act(), repository.sessions() as session:
+        earlier = await account_acts.of_caller(session, act_id, myself, kind="person")
+    done = earlier is not None and earlier.act == account_acts.RENAMED
+    return {"done": done, "name": await _name_of(repository, myself)}
 
 
 @adding.post(ADDING, status_code=201, summary="Add A Person With A Link")

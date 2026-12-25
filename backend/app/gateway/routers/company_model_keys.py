@@ -13,11 +13,12 @@ from starlette.datastructures import MutableHeaders
 
 from app.gateway.auth import people_page
 from app.gateway.deps import require_admin_user
-from app.gateway.provider_keys import company
+from app.gateway.provider_keys import company, new_companies
 from app.gateway.provider_keys.discovery import MESSAGES, Destination, ProbeError, address, identifier
 from app.gateway.provider_keys.service import KEY_MAX_LENGTH
 from app.gateway.routers import people
 from app.gateway.routers.auth import require_session_source
+from deerflow.config import where_text_goes
 from deerflow.config.app_config import get_app_config
 from deerflow.config.model_provider_catalog import ProviderCatalog, canonical, load_providers, logo_of
 from deerflow.persistence.engine import get_session_factory
@@ -36,6 +37,8 @@ _RUNNING: set[asyncio.Task] = set()
 PREFIX = "/api/company-model-keys"
 # Every route whose answers are kept out of caches: these, "Check again" (``model_states``) and the choices of models (``ai_models``); with the page "People" while it is open (``_private``).
 PRIVATE_PREFIXES = (PREFIX, "/api/model-states", "/api/ai-models")
+WHERE_TEXT_GOES = "/api/where-text-goes"
+WHO_CAN_SEE = "/api/who-can-see"
 ERRORS = {
     **MESSAGES,
     "invalid": "Check the key and model selection.",
@@ -50,6 +53,7 @@ ERRORS = {
     # A change that would take the default model away (``model_choices.keep_default``).
     "default": "The default model answers only through this. Make another model the default first.",
     "last_model": "After this every model would be off, so it needs your confirmation.",
+    "new_companies": new_companies.REFUSED,
     "address_changed": "The address of this model provider has changed. Enter the key again.",
 }
 
@@ -73,8 +77,10 @@ class PrivateResponses:
 
 
 def _private(path):
-    # While the page "People" is closed, its paths answer exactly as one that doesn't exist.
-    return path.startswith(PRIVATE_PREFIXES) or people_page.PEOPLE_PAGE_READY and (path.startswith(people.PREFIX) or path in (people.ADDING, people.RETURNED))
+    # While a page is closed, its paths answer exactly as one that doesn't exist.
+    if people_page.PEOPLE_PAGE_READY and (path.startswith(people.PREFIX) or path in (people.ADDING, people.RETURNED, people.OWN_NAME)):
+        return True
+    return path.startswith(PRIVATE_PREFIXES) or where_text_goes.WHERE_TEXT_GOES_READY and path in (WHERE_TEXT_GOES, WHO_CAN_SEE)
 
 
 def refuse(code, status=422, facts=None):
@@ -130,6 +136,26 @@ def _models(data):
     if not isinstance(models, list) or len(models) > 100 or not all(identifier(m) for m in models) or len(set(models)) != len(models):
         refuse("invalid")
     return models
+
+
+async def _shown(request, data):
+    """The companies the page named, to check the act by; None while the page names none yet."""
+    if not where_text_goes.WHERE_TEXT_GOES_READY:
+        if "companies" in data:
+            refuse("invalid")
+        return None
+    if (shown := new_companies.ids(data.get("companies", []))) is None:
+        refuse("invalid")
+    return await new_companies.asked(request, shown)
+
+
+async def _offered(request, provider, catalog, address, ids):
+    """The models a key can have, with where the text of each would go once the page shows it."""
+    found = await asyncio.to_thread(_choices, provider, catalog, ids)
+    if not where_text_goes.WHERE_TEXT_GOES_READY:
+        return found
+    asked = await new_companies.asked(request)
+    return {**found, **await asyncio.to_thread(asked.of_a_key, provider.id if provider else None, address, found["models"])}
 
 
 async def _policy():
@@ -210,7 +236,7 @@ def _choices(provider, catalog, ids):
     # Off only when each row with that identity is off.
     rows: dict[object, list[bool]] = {}
     for info in config.row_infos():
-        rows.setdefault(canonical(catalog, info.model_provider, info.model_id), []).append(info.off is not None)
+        rows.setdefault(canonical(catalog, info.model_provider, info.model_id), []).append(not info.on)
     result = []
     artwork = load_providers(config.product_pack.path)
     targets = {p.id: {m.id: m for m in p.models} for p in catalog.values()}
@@ -352,30 +378,30 @@ async def check_key(request: Request):
     dest = await _destination(data)
     key = _key(data)
     await company.reserve_check(_sessions(), _clock())
-    choices = await asyncio.to_thread(_choices, dest.provider, dest.catalog, await dest.discover(key))
+    choices = await _offered(request, dest.provider, dest.catalog, dest.base, await dest.discover(key))
     _, first = await _policy()
     return {**choices, "first": first}
 
 
 @router.post("/{key_id}/discover")
-async def discover(key_id: str):
+async def discover(key_id: str, request: Request):
     row = await _row(key_id)
     dest = await _existing(row)
     await company.reserve_check(_sessions(), _clock())
     ids = await dest.discover(_open(row))
-    choices = await asyncio.to_thread(_choices, dest.provider, dest.catalog, ids)
+    choices = await _offered(request, dest.provider, dest.catalog, dest.base, ids)
     return {**choices, **await company.save_inventory(_sessions(), row, ids)}
 
 
 @router.get("/{key_id}/choices")
-async def choices(key_id: str):
+async def choices(key_id: str, request: Request):
     row = await _row(key_id)
     # A cached listing belongs to the saved endpoint. Never attribute a
     # replacement endpoint's capabilities to those IDs.
     catalog = await _catalogue()
     provider = None if company.address_changed(row, catalog) else catalog.get(row.provider)
     ids = row.reached if row.reached is not None else list(dict.fromkeys(m["id"] for m in row.models))
-    return await asyncio.to_thread(_choices, provider, catalog, ids)
+    return await _offered(request, provider, catalog, row.address, ids)
 
 
 async def _candidate(dest, key, *, replacing=None):
@@ -427,7 +453,8 @@ def _chosen(names, existing, results):
 @router.post("")
 async def add(request: Request, actor=Depends(_admin)):
     first = await _allow_add()
-    data = await _body(request, {"provider", "address", "key", "models"})
+    data = await _body(request, {"provider", "address", "key", "models", "companies"})
+    asked = await _shown(request, data)
     dest = await _destination(data)
     key = _key(data)
     names = _models(data)
@@ -445,7 +472,8 @@ async def add(request: Request, actor=Depends(_admin)):
 
         async def store():
             row = company.new_key(data.get("provider"), dest.base, actor, first)
-            return {"id": await company.change(_sessions(), row, actor, "added", key=key, models=models, reached=listed)}
+            changed = await company.change(_sessions(), row, actor, "added", key=key, models=models, reached=listed, asked=asked)
+            return {"id": changed, **(asked.told if asked else {})}
 
         return await _stored(answer, store)
 
@@ -455,7 +483,9 @@ async def add(request: Request, actor=Depends(_admin)):
 @router.put("/{key_id}")
 async def replace(key_id: str, request: Request, actor=Depends(_admin)):
     await _allow_add()
-    data = await _body(request, {"key", "models", "version"})
+    data = await _body(request, {"key", "models", "version", "companies"})
+    # The provider's address can have changed since: the same key would then go to another company.
+    asked = await _shown(request, data)
     key = _key(data)
     row = await _row(key_id, data)
     names = [m["id"] for m in row.models]
@@ -493,8 +523,8 @@ async def replace(key_id: str, request: Request, actor=Depends(_admin)):
         failed = set(names) - passed if keep is None else set(lost)
 
         async def store():
-            await company.change(_sessions(), row, actor, "replaced", key=key, checked_address=dest.base, reached=inventory, keep_ids=keep, failed=failed, lost=lost)
-            return {"replaced": True}
+            await company.change(_sessions(), row, actor, "replaced", key=key, checked_address=dest.base, reached=inventory, keep_ids=keep, failed=failed, lost=lost, asked=asked)
+            return {"replaced": True, **(asked.told if asked else {})}
 
         return await _stored(answer, store)
 
@@ -503,7 +533,8 @@ async def replace(key_id: str, request: Request, actor=Depends(_admin)):
 
 @router.put("/{key_id}/models")
 async def select_models(key_id: str, request: Request, actor=Depends(_admin)):
-    data = await _body(request, {"models", "last_model", "version"})
+    data = await _body(request, {"models", "last_model", "version", "companies"})
+    asked = await _shown(request, data)
     names = _models(data)
     # True: the administrator accepts that every model will be off afterwards.
     last_model = data.get("last_model", False)
@@ -519,15 +550,15 @@ async def select_models(key_id: str, request: Request, actor=Depends(_admin)):
     if not new:
         # No probes precede this edit. A rejected removal can still return
         # its HTTP conflict before the single success line is sent.
-        await await_drained(company.change(_sessions(), row, actor, "selection", models=_chosen(names, row.models, []), last_model=last_model))
-        return Response(json.dumps({"id": row.id, "results": []}) + "\n", media_type=LINES)
+        await await_drained(company.change(_sessions(), row, actor, "selection", models=_chosen(names, row.models, []), last_model=last_model, asked=asked))
+        return Response(json.dumps({"id": row.id, "results": [], **(asked.told if asked else {})}) + "\n", media_type=LINES)
 
     async def work(send):
         results = await _test(dest, key, new, send)
 
         async def store():
-            await company.change(_sessions(), row, actor, "selection", models=_chosen(names, row.models, results), last_model=last_model)
-            return {}
+            await company.change(_sessions(), row, actor, "selection", models=_chosen(names, row.models, results), last_model=last_model, asked=asked)
+            return dict(asked.told) if asked else {}
 
         return await _stored({"id": row.id, "results": results}, store)
 

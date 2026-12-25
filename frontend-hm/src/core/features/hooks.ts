@@ -21,6 +21,7 @@ import {
   selectMcpTasksEnabled,
   selectRunInputsEnabled,
   selectSubagentBatchesCapability,
+  selectSynthTasks,
   selectStorageSpacesEnabled,
   selectStorageState,
   selectSeats,
@@ -28,6 +29,7 @@ import {
   type TelegramFeature,
   selectWorkspacePresentation,
 } from "./api";
+import { featuresKey } from "./where-text-goes";
 
 /** All feature observers share transport, retries and the identity's cache. */
 export function useFeatures<T>(
@@ -39,7 +41,7 @@ export function useFeatures<T>(
 ) {
   const { user } = useAuth();
   return useQuery({
-    queryKey: ["features", user?.id ?? null, user?.system_role ?? null],
+    queryKey: featuresKey(user?.id ?? null, user?.system_role ?? null),
     queryFn: fetchFeatures,
     select,
     // Re-check when a consumer mounts or the window regains focus, preserving
@@ -114,6 +116,11 @@ export function useDocumentTitle(page: string, productName: string) {
 export function useRunInputsEnabled(enabled = true) {
   const { data } = useFeatures(selectRunInputsEnabled);
   return enabled && data === true;
+}
+
+/** Whether synths do tasks at set times. Closed, every screen stays as released. */
+export function useSynthTasks(): boolean {
+  return useFeatures(selectSynthTasks).data === true;
 }
 
 export function useBrowserControlEnabled() {

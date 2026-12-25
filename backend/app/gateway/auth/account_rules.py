@@ -311,22 +311,29 @@ async def refuse_last_release(session: AsyncSession, row: UserRow) -> None:
         raise LastAdministrator()
 
 
-async def require_acting_administrator(request: Any, session: AsyncSession) -> User:
+async def require_acting_person(request: Any, session: AsyncSession) -> User:
     """Who is acting, asked again in the transaction that acts.
 
-    The request was let in a moment ago. An administrator who has since been
-    turned off, limited or signed out finishes nothing. Call it before
-    anything else in the transaction: it takes the installation's lock.
+    The request was let in a moment ago. Whoever has since been turned off or
+    signed out finishes nothing. Call it before anything else in the
+    transaction: it takes the installation's lock.
     """
     from app.gateway.auth.repositories.sqlite import SQLiteUserRepository
-    from app.gateway.auth_disabled import AUTH_SOURCE_AUTH_DISABLED, AUTH_SOURCE_PAT
+    from app.gateway.auth_disabled import AUTH_SOURCE_AUTH_DISABLED
     from app.gateway.deps import resolve_session_cookie
 
     await SQLiteUserRepository.serialize_accounts(session)
-    source = getattr(request.state, "auth_source", None)
-    if source == AUTH_SOURCE_AUTH_DISABLED:
+    if getattr(request.state, "auth_source", None) == AUTH_SOURCE_AUTH_DISABLED:
         return request.state.user
-    user = await resolve_session_cookie(request, session=session)
-    if source == AUTH_SOURCE_PAT or user.system_role != "admin":
+    return await resolve_session_cookie(request, session=session)
+
+
+async def require_acting_administrator(request: Any, session: AsyncSession) -> User:
+    """``require_acting_person``, who has to be an administrator still."""
+    from app.gateway.auth_disabled import AUTH_SOURCE_AUTH_DISABLED, AUTH_SOURCE_PAT
+
+    user = await require_acting_person(request, session)
+    source = getattr(request.state, "auth_source", None)
+    if source == AUTH_SOURCE_PAT or (source != AUTH_SOURCE_AUTH_DISABLED and user.system_role != "admin"):
         raise HTTPException(status_code=403, detail="Admin privileges required.")
     return user

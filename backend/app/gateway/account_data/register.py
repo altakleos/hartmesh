@@ -208,6 +208,7 @@ TABLES: tuple[Table, ...] = (
     ),
     Table("installation_facts", STAYS, _NOBODY, plain="name at"),
     Table("user_preferences", GOES, _OWN, found={"user_id": PERSON}, people="user_id key value"),
+    Table("first_page_rows", GOES, _OWN, found={"user_id": PERSON}, people="user_id key days used_at settled_at"),
     Table("personal_access_tokens", GOES, _OWN, found={"user_id": PERSON}, people="id user_id name last_used_at", plain="token_digest scopes expires_at created_at revoked_at", after=(*_BEFORE_HELD, "identity_holds")),
     Table(
         "identity_holds",
@@ -259,6 +260,7 @@ TABLES: tuple[Table, ...] = (
         plain="id source_kind task_run_id run_id event provider status claim_token attempts parked_attempts max_attempts available_at created_at updated_at sent_at",
     ),
     Table("thread_read_versions", GOES, _OWN, found={"user_id": PERSON}, people="user_id", plain="version"),
+    Table("thread_model_choices", GOES, "The model and thinking time this person chose for a chat; others have their own rows.", found={"user_id": PERSON, "thread_id": CHAT}, people="thread_id user_id", plain="model_name mode changed_at"),
     Table("thread_read_markers", GOES, "How far this person has read; others have their own rows.", found={"user_id": PERSON, "thread_id": CHAT}, people="user_id thread_id", plain="seen_change_seq updated_at"),
     Table("feedback", GOES, "This person's own rating.", found={"user_id": PERSON, "thread_id": CHAT}, people="thread_id user_id rating comment", plain="feedback_id run_id message_id created_at"),
     Table(
@@ -368,7 +370,7 @@ TABLES: tuple[Table, ...] = (
     Table(
         "scheduled_tasks",
         GOES,
-        "The person's own; nobody else can see or run it.",
+        "The person's own; nobody else can see or run it. One that a shared synth does has left them before: `timed_tasks.pass_on` gives it to nobody when the account is deleted.",
         found={"user_id": PERSON},
         people="user_id thread_id origin_thread_id goal_objective stop_condition notification_group_connection_id standing_notes title prompt schedule_spec timezone last_thread_id last_error web_notice unrecorded_scheduled_failure",
         plain="""id context_mode assistant_id schedule_type status overlap_policy last_run_id lease_owner max_runs end_at next_run_at last_run_at lease_expires_at run_count last_occurrence_seq
@@ -382,9 +384,43 @@ TABLES: tuple[Table, ...] = (
         found={"task_id": "scheduled_tasks.id"},
         people="thread_id error goal_objective goal_verdict",
         plain="id task_id run_id trigger status stop_requested_run_id lease_owner occurrence_seq launch_accounted scheduled_for lease_expires_at attempt_count started_at finished_at created_at",
+        after=("service_connections",),
     ),
     Table(
-        "scheduled_task_events", GOES, "What happened to such a task.", found={"user_id": PERSON, "thread_id": CHAT}, people="user_id thread_id payload_json", plain="id task_id occurrence_id anchor event reason_code after_run_id created_at"
+        "scheduled_task_events",
+        GOES,
+        "What happened to such a task.",
+        found={"user_id": PERSON, "thread_id": CHAT},
+        people="user_id thread_id payload_json",
+        plain="id task_id occurrence_id anchor event reason_code after_run_id created_at",
+        after=("service_connections",),
+    ),
+    Table(
+        "scheduled_task_details",
+        GOES,
+        "What such a task needs beside its clock when a synth does it. Where the task stays, `timed_tasks.forget_person` has taken the person's id out, here and in the two tables below.",
+        found={"task_id": "scheduled_tasks.id"},
+        people="done_when sources given_by previous_owner withdrawn_by opened_key opened_by",
+        plain="task_id instance_id responsibility review own_name open_to_everyone given_at revision off_reason off_at withdrawn_at results_from opened_at",
+        after=("service_connections",),
+    ),
+    Table(
+        "scheduled_task_pieces",
+        GOES,
+        "What one run of such a task was for the synth.",
+        found={"occurrence_id": "scheduled_task_runs.id", "task_id": "scheduled_tasks.id"},
+        people="pressed_by detail",
+        plain="occurrence_id task_id work_id repeats due_at activation_id starts held_by held_on skipped first_at last_at limit_at limit_seconds outcome ended_at",
+        after=("service_connections",),
+    ),
+    Table(
+        "scheduled_task_acts",
+        GOES,
+        "The first answer to what this person did with a synth's task, kept for a repeated request.",
+        found={"task_id": "scheduled_tasks.id", "actor_id": PERSON},
+        people="actor_id request result",
+        plain="instance_id operation_id task_id action created_at",
+        after=("service_connections",),
     ),
     Table("projects", GOES, "A project has one person. A conversation that stays may still name it.", found={"user_id": PERSON}, people="user_id name instructions memory presentation", plain="id status created_at updated_at"),
     Table(
@@ -457,7 +493,7 @@ TABLES: tuple[Table, ...] = (
         NAME_REMOVED,
         "The conversation of an assignment points at it and stays, so the row stays; a private synth's assignment loses its words. An assignment of a synth others use keeps everything.",
         found={"instance_id": SYNTH},
-        people="creator_id",
+        people="creator_id giver_id opened_by",
         removed={
             "objective": "",
             "success_criteria": "",
@@ -470,7 +506,7 @@ TABLES: tuple[Table, ...] = (
             "review": {},
             "definition_revision": lambda gone: gone.blank_definition().revision,
         },
-        plain="id instance_id priority status review_state outcome_id due_at assignment_revision revision review_required outcome_assignment_revision created_at updated_at",
+        plain="id instance_id priority status review_state outcome_id due_at assignment_revision revision review_required outcome_assignment_revision created_at updated_at open_to_everyone news_from opened_key",
     ),
     Table(
         "agent_work_attempts",
@@ -568,7 +604,7 @@ TABLES: tuple[Table, ...] = (
         "A sign-in this person began. One that may have added the chat app without leaving a token is the company's to know of, and stays until the operator was told, a month at most.",
         found={"user_id": PERSON},
         people="user_id outcome_detail outcome_account",
-        plain="state_hash service_id scope client_id code_verifier_enc return_to outcome client_origin created_at expires_at consumed_at outcome_at outcome_seen_at choice",
+        plain="state_hash service_id scope client_id code_verifier_enc return_to outcome client_origin created_at expires_at consumed_at outcome_at outcome_seen_at choice switches_on switch_seen_at synth_id switched_on",
     ),
     Table(
         "mcp_oauth_tokens",

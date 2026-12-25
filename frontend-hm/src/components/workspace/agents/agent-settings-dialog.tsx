@@ -90,7 +90,7 @@ export function AgentSettingsDialog({
   // The resolved profile gates which controls are meaningful: thinking and
   // reasoning-effort only apply when the selected model advertises support.
   // When the agent inherits the global default model, fall back to the
-  // effective default (models[0]) so the controls are not hidden for it.
+  // effective default so the controls are not hidden for it.
   const selectedModel = useMemo(
     () => resolveEffectiveModel(models, model),
     [models, model],

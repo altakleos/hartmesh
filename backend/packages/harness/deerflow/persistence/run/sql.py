@@ -155,9 +155,10 @@ class RunRepository(RunStore):
                 query = query.where(RunRow.user_id == user_id)
             return (await session.execute(query.order_by(RunRow.created_at.desc(), RunRow.run_id.desc()).limit(1))).scalar_one_or_none()
 
-    def __init__(self, session_factory: async_sessionmaker[AsyncSession], *, on_thread_admission=None) -> None:
+    def __init__(self, session_factory: async_sessionmaker[AsyncSession], *, on_thread_admission=None, on_run_admitted=None) -> None:
         self._sf = session_factory
         self._on_thread_admission = on_thread_admission
+        self._on_run_admitted = on_run_admitted
 
     @asynccontextmanager
     async def _terminal_session(self):
@@ -1837,6 +1838,8 @@ class RunRepository(RunStore):
                 await session.flush()
                 if not on:
                     raise AccountIsOff("This account is off")
+                if self._on_run_admitted is not None and operation_kind == "run":
+                    await self._on_run_admitted(session, thread_id=thread_id, user_id=user_id)
                 admitted = self._row_to_dict(new_row)
                 await session.commit()
             except IntegrityError as exc:

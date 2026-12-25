@@ -15,7 +15,8 @@ from sqlalchemy import select
 from app.channels.capabilities import supports_proactive_group_notifications, supports_proactive_notifications
 from app.channels.notification_groups import is_notification_group
 from app.scheduler.notification_text import NOTIFICATION_LOCALES
-from app.scheduler.workers import RunWorker, Wait, Worker, is_overlap_conflict
+from app.scheduler.workers import CannotStart, RunWorker, Wait, Worker, is_overlap_conflict
+from deerflow.agent_instances import task_access
 from deerflow.persistence.channel_connections.model import ChannelConnectionRow
 from deerflow.persistence.run.model import RunRow
 from deerflow.persistence.scheduled_task_events import ScheduledTaskEventRepository
@@ -24,6 +25,7 @@ from deerflow.persistence.scheduled_task_runs.finalization import LIFECYCLE_EVEN
 from deerflow.persistence.scheduled_task_runs.model import ScheduledTaskRunRow
 from deerflow.persistence.scheduled_task_runs.notices import WebNoticeObserver
 from deerflow.persistence.scheduled_task_runs.sql import run_number_expression
+from deerflow.persistence.scheduled_tasks.model import SYNTH_CONTEXT_MODE
 from deerflow.persistence.thread_meta.model import ThreadMetaRow
 from deerflow.persistence.user.im_notifications import ImNotificationPreferencesRepository
 from deerflow.persistence.user.model import UserPreferenceRow
@@ -192,6 +194,7 @@ class ScheduledTaskService:
         connection_repo=None,
         notification_repo=None,
         web_notice_observer: WebNoticeObserver | None = None,
+        time_observer: Callable[..., Awaitable[None]] | None = None,
         own_stop_available: bool | None = None,
         resolve_human_input_request: Callable[[RunRecord], Any] | None = None,
         event_store=None,
@@ -241,6 +244,8 @@ class ScheduledTaskService:
         self._workers: tuple[Worker, ...] = (self._run_worker, *workers)
         self._kinds = frozenset().union(*(worker.kinds for worker in self._workers))
         self._install_finalization_observers()
+        if time_observer is not None:
+            task_run_repo.set_time_observer(time_observer)
 
     def _worker_for(self, row: dict[str, Any]) -> Worker:
         kind = row.get("context_mode")
@@ -282,8 +287,10 @@ class ScheduledTaskService:
 
         Lookups never raise for bad data (see ``_record_chat_events``); only
         database errors propagate, because swallowing them would break the
-        same-transaction guarantee.
+        same-transaction guarantee. A synth's task sends none of these.
         """
+        if getattr(task, "context_mode", None) == SYNTH_CONTEXT_MODE:
+            return
         if occurrence is not None and occurrence.trigger == "manual":
             events = tuple(event for event in events if event not in RUN_EVENT_BY_STATUS.values())
         lifecycle = tuple(event for event in events if event in LIFECYCLE_EVENTS)
@@ -548,7 +555,8 @@ class ScheduledTaskService:
         now: datetime,
         trigger: str,
     ) -> dict[str, Any]:
-        self._worker_for(task)  # refuses a kind nobody takes before anything is written
+        worker = self._worker_for(task)  # refuses a kind nobody takes before anything is written
+        hold = getattr(worker, "hold", None) if trigger == "scheduled" else None
         end_check = getattr(self._task_repo, "complete_if_ended", None)
         if trigger == "scheduled" and callable(end_check) and await end_check(task["id"], user_id=task.get("user_id"), now=now):
             return {"outcome": "completed", "task_run_id": None, "run_id": None, "thread_id": task.get("thread_id"), "error": None}
@@ -592,7 +600,8 @@ class ScheduledTaskService:
                 "thread_id": execution_thread_id,
                 "error": str(exc),
             }
-        active = await self._task_run_repo.get_active_run(task["id"])
+        # With ``hold`` admission itself decides what a time does that meets the one before.
+        active = await self._task_run_repo.get_active_run(task["id"]) if hold is None else None
         if active is not None:
             if trigger == "scheduled":
                 await self._release_admission_lease(task, trigger=trigger)
@@ -600,7 +609,7 @@ class ScheduledTaskService:
 
         task_run_id = f"task-run-{uuid.uuid4().hex}"
         try:
-            await self._task_run_repo.create(
+            admitted = await self._task_run_repo.create(
                 run_record_id=task_run_id,
                 task_id=task["id"],
                 thread_id=execution_thread_id,
@@ -613,6 +622,7 @@ class ScheduledTaskService:
                 expected_task_updated_at=task.get("updated_at") if trigger == "manual" else None,
                 expected_task_lease_owner=self._lease_owner if trigger == "scheduled" else None,
                 release_task_lease_status="enabled" if trigger == "scheduled" else None,
+                **({"hold": hold} if hold is not None else {}),
             )
         except ActiveScheduledRunConflict:
             active = await self._task_run_repo.get_active_run(task["id"])
@@ -639,6 +649,9 @@ class ScheduledTaskService:
                 "thread_id": execution_thread_id,
                 "error": TASK_CHANGED_ERROR,
             }
+
+        if hold is not None and admitted["status"] != "queued":
+            return self._held_result(admitted)
 
         # Scheduled admission inserted the queue row and released its parent
         # lease in one transaction. Manual admission verified that this task
@@ -703,9 +716,11 @@ class ScheduledTaskService:
         trigger = queued["trigger"]
         worker = self._worker_for(task)
         try:
-            await worker.preflight()
+            waiting = await worker.preflight()
         except Wait as wait:
             return self._queued_result(task_run_id, execution_thread_id, error=wait.reason)
+        if waiting and task_run_id in waiting:
+            return self._queued_result(task_run_id, execution_thread_id)
         claimed = await self._task_run_repo.claim_queued_run(
             task_run_id,
             lease_owner=self._lease_owner,
@@ -732,7 +747,14 @@ class ScheduledTaskService:
         launch_succeeded = False
         try:
             claim = ScheduledLaunchClaim(task_run_id, self._lease_owner, claim_attempt) if claim_attempt is not None else None
+            hold = getattr(worker, "hold", None)
+            if hold is not None:
+                held = await self._task_run_repo.end_if_held(task_run_id, task_id=task["id"], lease_owner=self._lease_owner, attempt_count=claim_attempt, now=now, hold=hold)
+                if held is not None:
+                    return self._held_result(held)
             result = await worker.start(task, queued, now=now, claim=claim)
+            if result is None:
+                return {"outcome": "launched", "task_run_id": None, "run_id": None, "thread_id": execution_thread_id, "error": None}
             launch_succeeded = True
             launched_run_id = result["run_id"]
             launched_thread_id = result["thread_id"]
@@ -867,6 +889,8 @@ class ScheduledTaskService:
             }
             if claim_attempt is not None:
                 fail_kwargs["expected_attempt_count"] = claim_attempt
+            if isinstance(exc, CannotStart):
+                fail_kwargs["detail"] = exc.detail
             finalized = await self._task_run_repo.fail_launching_run(
                 task_run_id,
                 **fail_kwargs,
@@ -946,6 +970,11 @@ class ScheduledTaskService:
         return self._active_run_conflict_result(thread_id)
 
     @staticmethod
+    def _held_result(ended: dict[str, Any]) -> dict[str, Any]:
+        """A time its worker's ``hold`` kept from starting: it is over."""
+        return {"outcome": ended["status"], "task_run_id": ended["id"], "run_id": None, "thread_id": ended["thread_id"], "error": ended["error"]}
+
+    @staticmethod
     def _queued_result(
         task_run_id: str,
         thread_id: str,
@@ -962,30 +991,30 @@ class ScheduledTaskService:
             "existing": existing,
         }
 
-    async def _ready_kinds(self) -> frozenset[str]:
-        """The kinds whose worker can start something now.
+    async def _ready(self) -> dict[str, frozenset[str]]:
+        """The kinds whose worker can start something now, and the times of theirs that could only wait.
 
-        The batch is bounded: times that could only wait must not fill it and
-        hide another kind's.
+        The batch is bounded: such times must not fill it and hide the others.
         """
         ready: set[str] = set()
+        waiting: set[str] = set()
         for worker in self._workers:
             try:
-                await worker.preflight()
+                waiting.update(await worker.preflight() or ())
             except Wait:
                 continue
             except Exception:
                 logger.exception("Could not ask whether scheduled occurrences of %s can start; they wait", sorted(worker.kinds))
                 continue
             ready |= worker.kinds
-        return frozenset(ready)
+        return {"kinds": frozenset(ready)} | ({"leave_out": frozenset(waiting)} if waiting else {})
 
     async def _drain_queue(self, *, now: datetime) -> None:
         queued_rows = await self._task_run_repo.list_queued_runs(
             limit=max(16, self._max_concurrent_runs * 4),
             per_user_max_concurrent_runs=self._max_concurrent_runs_per_user,
             created_after=now - timedelta(seconds=self._queue_timeout_seconds),
-            kinds=await self._ready_kinds(),
+            **await self._ready(),
         )
         for queued in queued_rows:
             try:
@@ -1033,12 +1062,11 @@ class ScheduledTaskService:
         )
 
     async def _expire_waiting_runs(self, *, now: datetime) -> None:
-        await self._task_run_repo.expire_queued_runs(
-            created_before=now - timedelta(seconds=self._queue_timeout_seconds),
-            error=_QUEUE_TIMEOUT_ERROR,
-            now=now,
-            kinds=self._kinds,
-        )
+        too_old = {"created_before": now - timedelta(seconds=self._queue_timeout_seconds), "error": _QUEUE_TIMEOUT_ERROR, "now": now}
+        holds = {worker.hold: worker.kinds for worker in self._workers if getattr(worker, "hold", None) is not None}
+        for hold, kinds in holds.items():
+            await self._task_run_repo.expire_queued_runs(**too_old, kinds=kinds, hold=hold)
+        await self._task_run_repo.expire_queued_runs(**too_old, kinds=self._kinds.difference(*holds.values()))
 
     async def _scheduled_error(self, record):
         if self._event_store is None or record.status.value != "error":
@@ -1259,6 +1287,10 @@ class ScheduledTaskService:
             "locale": locale,
             "run_status": run_status,
         }
+        # Set by the host, for a run that works on a synth's assignment.
+        work_id = metadata.get("agent_work_id")
+        if work_id is not None:
+            payload["work_id"] = work_id
         if event == "human_input_requested":
             payload["request_id"] = request_id
             if question:
@@ -1280,6 +1312,12 @@ class ScheduledTaskService:
             )
             if not preferences.get(event, False):
                 return
+            if work_id is not None:
+                # Asked again before it is sent.
+                if not await task_access.may_be_told(session, user_id, work_id=work_id):
+                    return
+                if group_connection_id and not await task_access.may_be_told(session, user_id, work_id=work_id, group=True):
+                    group_connection_id = None
             recipients = [(provider, target, payload) for provider, target in candidate_bindings if preferences.get(provider, False)]
             if group_connection_id and candidate_group_provider and preferences.get(candidate_group_provider, False):
                 recipients.append((candidate_group_provider, group_connection_id, {**payload, "target_type": "group"}))

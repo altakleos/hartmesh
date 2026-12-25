@@ -2,6 +2,7 @@ import { ADDED_SENTENCE } from "@/core/agent-instances/added-sentence";
 import { DEFAULT_PRODUCT_NAME } from "@/core/product";
 
 import { chatModelsEn } from "./chat-models-en";
+import { chatOptionsEn } from "./chat-options-en";
 import { connectionsEn } from "./connections-en";
 import { interruptedReplyEn } from "./interrupted-reply";
 import { modelSummaryEn } from "./model-summary-en";
@@ -26,6 +27,7 @@ export function createEnUS(product: string): Translations {
   return {
     aiModels: modelSummaryEn,
     chatModels: chatModelsEn,
+    chatOptions: chatOptionsEn,
     connections: connectionsEn,
     people: {
       you: "You",
@@ -35,6 +37,17 @@ export function createEnUS(product: string): Translations {
       unknown: "a colleague",
     },
     attention: {
+      newResult: "New result",
+      unfinished: "Did not finish",
+      result: "Result",
+      emptyEverything: "No questions or results yet.",
+      emptyTasksHelp: "Questions and results of your synths appear here.",
+      navWaiting: (pending) => `${pending} waiting for you`,
+      menuWaiting: (pending) => `Open the menu, ${pending} waiting for you`,
+      opened: "opened",
+      notStarted: (day) => `It did not start ${day}.`,
+      pausedThen: (day, name) =>
+        `It did not run ${day}, because ${name} was paused.`,
       navCount: (pending) => `${pending} waiting for your reply`,
       title: "Attention",
       question: "Question",
@@ -432,6 +445,8 @@ export function createEnUS(product: string): Translations {
             `${name}'s files are waiting for a change to be settled. If this does not clear, ask an administrator to assign an owner to ${name}.`,
           otherConversation:
             "A file change in a conversation you are not in did not finish. You can accept the files as they are.",
+          otherTask:
+            "A file change in somebody else's task did not finish. You can accept the files as they are.",
           pending: (name) =>
             `A change to ${name}'s files is still pending. New work that needs these files may have to wait.`,
           save: (path) => `Unfinished: saving ${path}`,
@@ -439,8 +454,8 @@ export function createEnUS(product: string): Translations {
           remove: (path) => `Unfinished: deleting ${path}`,
           copy: (path) => `Unfinished: copying a file to ${path}`,
           accept: "Accept the files as they are",
-          confirm: (name) =>
-            `${product} cannot confirm whether this change happened. Accepting stops what ${name} is doing now and keeps the files as they are. A running program stops and may leave a file unfinished. A reply already in progress may still arrive. For an assignment, check its status before continuing.`,
+          confirm: (name, closed) =>
+            `${product} cannot confirm whether this change happened. Accepting stops what ${name} is doing now and keeps the files as they are. A running program stops and may leave a file unfinished. A reply already in progress may still arrive.${closed ? "" : " For an assignment, check its status before continuing."}`,
           acknowledge: "I understand that the file change may be unfinished.",
           settled:
             "The service settled this file change. Check the files before continuing.",
@@ -1222,6 +1237,25 @@ export function createEnUS(product: string): Translations {
           "This conversation belongs to an assignment. Nobody can be added to it or write in it.",
         "not-alone":
           "Someone else is in this conversation now, so it was not deleted. Press Remove from my list again to take it off your list only.",
+        "newer-piece": {
+          result: "A newer result has come since. Ask for changes to that one.",
+          done: "A newer result has come since. Reopen that one if it has to change.",
+          working:
+            "The task has run again since and is being worked on. Wait for the new result.",
+          question:
+            "The task has run again since and asks a question. Answer that one first.",
+          resume:
+            "The task has run again since and waits for “Resume”. Go on with the newer one.",
+          stopped:
+            "The task has run again since and was stopped. Run it again if you still need a result.",
+          unfinished:
+            "The task has run again since and did not finish. Resume that one, or run the task again.",
+          made: "The task has run again since, so nobody works on this earlier one any more.",
+        },
+        "piece-working":
+          "The task is about to run again. Wait for the new result.",
+        "piece-waits":
+          "This task still waits for an answer or for “Resume”. Go on with that first.",
         "not-in-folder": (file) =>
           `${file} is not in this conversation's files or in the library, so it cannot be shown or saved here.`,
         "files-full": {
@@ -2685,6 +2719,15 @@ export function createEnUS(product: string): Translations {
       voiceDetail: "Your words are typed into the box for you to check",
       type: "Type a question",
       typeDetail: "Ask in your own words",
+      startAnother: "Start another way",
+      answerPlaceholder: "Type your answer",
+      useApp: (product: string, app: string) => `Use ${product} in ${app}`,
+      useAppDetail: "Ask, send files and get answers on your phone",
+      useChatApp: (product: string) => `Use ${product} in a chat app`,
+      appsEither: (apps: string[]) =>
+        `${apps.slice(0, -1).join(", ")} or ${apps.at(-1)}`,
+      appsAndMore: (first: string, second: string, total: number) =>
+        `${first}, ${second} and ${total - 2} more`,
     },
     composer: {
       message: "Message",

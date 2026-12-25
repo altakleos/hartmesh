@@ -73,6 +73,8 @@ export function ConnectForSynth({
             signal,
             undefined,
             row.choices ? choice : undefined,
+            // Only where the question said that the service gets switched on.
+            admin && row.state === "switched-off",
             synth.id,
           ),
         ).then(onTried)

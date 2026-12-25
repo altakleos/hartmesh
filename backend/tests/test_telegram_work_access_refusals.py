@@ -11,7 +11,7 @@ from _run_output_capture_test_support import capture_environment as capture_envi
 from _run_output_capture_test_support import output_store as output_store
 from _telegram_bot_test_support import update_payload
 from _telegram_compose_turn_support import PERSON, _delivered, render_compose_config
-from _telegram_work_worker_support import deny_route, installed_worker
+from _telegram_work_worker_support import COLLEAGUE, deny_route, installed_worker
 from sqlalchemy import select
 from telegram import Update
 from test_telegram_callback_commands import press
@@ -23,7 +23,8 @@ from deerflow.agent_instances.work import AgentWork
 from deerflow.agent_instances.work_contract import DelegateWork
 from deerflow.agent_instances.work_execution import WorkExecution
 from deerflow.agent_instances.work_execution_contract import ActivateWork
-from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkEventRow
+from deerflow.persistence.agent_instances.model import AgentInstanceRow
+from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkEventRow, AgentWorkRow
 from deerflow.persistence.telegram_bots.model import TelegramActRow, TelegramBotLinkRow, TelegramCallbackRow, TelegramOutboxRow, TelegramPersonSettingsRow
 from deerflow.persistence.user.model import UserRow
 from deerflow.spaces.contract import PrincipalRef
@@ -248,4 +249,43 @@ async def test_actual_start_press_explains_a_lost_capability(capture_environment
             assert actual is not None
             assert actual.consumed_at is None or capability and actual.closed_reason == "superseded" or change in {"closed-before", "closed-other", "closed-owner"}
             assert ("work_action_id" in actual.payload) is (change == "reserved")
+        assert not e.http_errors and not e.held_errors
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("pressed", ["work_details", "work_start", "work_change", "work_withdraw"])
+async def test_a_button_of_a_task_that_was_closed_meanwhile_answers_without_naming_it(capture_environment, monkeypatch, tmp_path, pressed):
+    await asyncio.to_thread(render_compose_config, tmp_path, monkeypatch, keys={"OPENAI_API_KEY": "sk-synthetic"})
+    async with installed_worker(capture_environment, monkeypatch, tmp_path) as e:
+        request = DelegateWork(operation_id=uuid4().hex, objective="Review the private guide", success_criteria="Report verified gaps")
+        work = await AgentWork(e.app.state.agent_instances).delegate(actor=PrincipalRef("human", e.link.owner_user_id), instance_id=e.instance.id, request=request)
+
+        async def button(kind):
+            async with e.e.sf() as reader:
+                found = await reader.scalar(select(TelegramCallbackRow).where(TelegramCallbackRow.kind == kind, TelegramCallbackRow.target_id == work["id"]))
+            assert found is not None and found.payload["presentation_pending"] is False
+            return found
+
+        assert await e.channel.handle_update(Update.de_json(update_payload(6800, message_id=6800, account=PERSON, text="/work"), e.channel.bot))
+        await e.channel._drain_ingress()
+        await asyncio.wait_for(_delivered(e.e, e.host, e.clock), 30)
+        control = await button("work_details")
+        if pressed != "work_details":
+            assert await e.channel.handle_update(press(e, 6801, control.id, message_id=control.message_id))
+            await e.channel._drain_ingress()
+            await asyncio.wait_for(_delivered(e.e, e.host, e.clock), 30)
+            control = await button(pressed)
+        async with e.e.sf.begin() as writer:
+            (await writer.get(AgentInstanceRow, e.instance.id)).sharing = "shared"
+            row = await writer.get(AgentWorkRow, work["id"])
+            row.giver_id, row.open_to_everyone = COLLEAGUE, False
+
+        before = len(e.normal.calls)
+        assert await e.channel.handle_update(press(e, 6802, control.id, message_id=control.message_id))
+        await e.channel._drain_ingress()
+        await asyncio.wait_for(_delivered(e.e, e.host, e.clock), 30)
+        sent = [call.parameters["text"] for call in e.normal.calls[before:] if "text" in call.parameters and call.endpoint in {"sendMessage", "editMessageText"}]
+        assert sent == [render("stale.not_waiting", "en-US")]
+        async with e.e.sf() as reader:
+            assert await reader.scalar(select(AgentWorkAttemptRow.id).where(AgentWorkAttemptRow.work_id == work["id"])) is None
         assert not e.http_errors and not e.held_errors

@@ -5,9 +5,12 @@ import base64
 import binascii
 import hashlib
 import json
+import logging
 import secrets
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
+from functools import partial
+from typing import NamedTuple
 from urllib.parse import parse_qsl, urlencode, urlsplit
 
 from sqlalchemy import delete, select
@@ -15,7 +18,7 @@ from sqlalchemy import delete, select
 from app.connections import service_status
 from app.connections.authority import hold_person, lock_company_administrator
 from app.connections.company_choice import end_waiting
-from app.connections.store import ConnectionRefusal, unavailable
+from app.connections.store import ConnectionRefusal, Switching, unavailable
 from deerflow.mcp.service_catalog import ServiceEntry
 from deerflow.mcp.service_connections import first_choice, whom_to_ask
 from deerflow.mcp.service_credentials import sign_in_service_refuses
@@ -23,7 +26,10 @@ from deerflow.mcp.service_host_binding import client_hosts, connection_hosts, de
 from deerflow.mcp.service_http import SIGN_IN_ANSWER_BYTES, ServiceTransportError, access_expiry, post_service_json
 from deerflow.persistence.service_connections.model import ConnectionClientRow, ConnectionServiceRow, ServiceConnectionRow, ServiceSignInRow
 from deerflow.persistence.service_connections.sql import CHAT_SIGN_IN, ServiceConnectionRepository, past_sign_ins
+from deerflow.spaces.contract import PrincipalRef
 from deerflow.utils.file_io import await_drained
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -81,7 +87,7 @@ def _setup_needed(entry, *, unreadable=False):
     return ConnectionRefusal("setup-needed", f"{entry.name} is not set up on this installation right now. An administrator can set it up in Settings, Connections.", **({"cause": "secret-unreadable"} if unreadable else {}))
 
 
-def _entry(session, service, service_id, scope, user, administrator, *, returning=False, origin="own"):
+def _entry(session, service, service_id, scope, user, administrator, *, returning=False, origin="own", switching=None):
     if service.reason is not None:
         raise unavailable(service.reason)
     entry = service.catalog.entry(service_id)
@@ -93,7 +99,10 @@ def _entry(session, service, service_id, scope, user, administrator, *, returnin
         raise ConnectionRefusal("service-unknown", "This service is not on the list of services.", status=404)
     switch = session.get(ConnectionServiceRow, service_id, with_for_update=True)
     if not switch or not switch.enabled:
-        raise ConnectionRefusal("service-off", f"{entry.name} is switched off for this company. Ask an administrator to switch it on.")
+        # Only an attempt begun to switch it on passes, and only while nobody has moved the switch since.
+        if switching is None or (switch.enabled_at if switch else None) != switching.seen:
+            raise ConnectionRefusal("service-off", f"{entry.name} is switched off for this company. Ask an administrator to switch it on.")
+        service.refuse_taken_name(service_id)
     if getattr(entry.kinds, scope) != "sign-in":
         raise ConnectionRefusal("kind-not-offered", f"{entry.name} cannot be connected this way.", scope=scope)
     if scope == "company" and not administrator:
@@ -167,12 +176,17 @@ def _registered_connection_moved(session, entry, row, scope, user):
     return connection is not None and hosts_changed(connection.issued_hosts, connection_hosts(entry))
 
 
-def _start(service, service_id, scope, user, administrator, return_to, choice, registration, asked=False):
+def _switching(row):
+    return Switching(row.switch_seen_at) if row.switches_on else None
+
+
+def _start(service, service_id, scope, user, administrator, return_to, choice, registration, asked=False, *, switch_on=False, synth=None):
     if service.reason is not None:
         raise unavailable(service.reason)
     with service.store.transaction(write=True) as session:
         hold_person(session, user)
-        entry = _entry(session, service, service_id, scope, user, administrator)
+        switching = service.switching(session, service_id, switch_on, scope, administrator, synth=synth)
+        entry = _entry(session, service, service_id, scope, user, administrator, switching=switching)
         row = session.get(ConnectionClientRow, entry.client_key, with_for_update=True)
         now = _now()
         if registration is not None:
@@ -208,9 +222,12 @@ def _start(service, service_id, scope, user, administrator, return_to, choice, r
                 client_origin=origin,
                 code_verifier_enc=service.store.cipher.wrap(_verifier_variable(hashed, entry, origin), verifier),
                 return_to=_return_path(return_to),
+                switches_on=switching is not None,
+                switch_seen_at=switching.seen if switching else None,
                 created_at=now,
                 expires_at=now + timedelta(minutes=15),
                 choice=choice,
+                synth_id=synth,
             )
         )
         params = {"response_type": "code", "client_id": client.client_id, "redirect_uri": service.return_address}
@@ -222,14 +239,19 @@ def _start(service, service_id, scope, user, administrator, return_to, choice, r
         return entry.authorization_endpoint + ("&" if "?" in entry.authorization_endpoint else "?") + urlencode(params | entry.authorize_params)
 
 
-async def start(service, service_id, *, scope, user, administrator, return_to, product, choice=None):
-    """``choice``: what everybody may do with the company's account, saved once it is connected."""
+async def start(service, service_id, *, scope, user, administrator, return_to, product, choice=None, switch_on=False, synth=None):
+    """``choice``: what everybody may do with the company's account, saved once it is connected.
+
+    With a ``synth`` the account is the person's own; it is switched on for that
+    synth once connected, and ``choice`` is what the synth may do with it.
+    """
     args = service, service_id, scope, user, administrator, return_to, choice
-    result = await _write(_start, *args, None)
+    begin = partial(_start, *args, switch_on=switch_on, synth=synth)
+    result = await _write(begin, None)
     if isinstance(result, NeedWord):
         if not await service_status.ask(service):
             raise not_answering(service, result.name, administrator)
-        result = await _write(_start, *args, None, True)
+        result = await _write(begin, None, True)
     if not isinstance(result, NeedRegistration):
         return result
     entry = result.entry
@@ -247,7 +269,7 @@ async def start(service, service_id, *, scope, user, administrator, return_to, p
     if not 200 <= status < 300 or not isinstance(new, str) or not new.strip() or len(new) > 255:
         detail = _error_message(body, redact=[v for k in ("client_secret", "registration_access_token") if isinstance(v := body.get(k), str)])
         raise ConnectionRefusal("registration-refused", f"{entry.name} refused to register this installation.", status=502, **({"service_message": detail} if administrator and detail else {}))
-    return await _write(_start, *args, (result.previous, new))
+    return await _write(begin, (result.previous, new))
 
 
 @dataclass(frozen=True)
@@ -258,6 +280,7 @@ class Exchange:
     path: str
     scope: str
     origin: str
+    switching: bool
 
 
 class ChatReturn:
@@ -299,7 +322,7 @@ def _consume(service, hashed, user, administrator, params):
         if not params.get("code") or (entry and entry.issuer and "iss" in params and params["iss"] != entry.issuer):
             return stop("service-refused", detail)
         try:
-            entry = _entry(session, service, row.service_id, row.scope, user, administrator, returning=True, origin=row.client_origin)
+            entry = _entry(session, service, row.service_id, row.scope, user, administrator, returning=True, origin=row.client_origin, switching=_switching(row))
             registered = service.store.registration(session, entry.client_key, row.client_origin, for_use=True)
             if not registered or registered.client_id != row.client_id:
                 return stop("setup-needed")
@@ -309,7 +332,7 @@ def _consume(service, hashed, user, administrator, params):
         verifier = service.store.open(_verifier_variable(hashed, entry, row.client_origin), row.code_verifier_enc)
         if verifier is None:
             return stop("state-invalid")
-        return Exchange(entry, client, verifier.key, location, row.scope, row.client_origin)
+        return Exchange(entry, client, verifier.key, location, row.scope, row.client_origin, row.switches_on)
 
 
 def _claims(token):
@@ -335,7 +358,7 @@ def _private_account(store, entry, origin, claims):
 
 def _finish(service, hashed, user, administrator, exchange, outcome, detail, invalid_client, tokens):
     with service.store.transaction(write=True) as session:
-        if exchange.scope == "company" and administrator:
+        if (exchange.scope == "company" or exchange.switching) and administrator:
             administrator = lock_company_administrator(session, user)
         else:
             hold_person(session, user)
@@ -345,7 +368,14 @@ def _finish(service, hashed, user, administrator, exchange, outcome, detail, inv
         if pending is None or pending.user_id != user or pending.outcome is not None:
             return
         now = _now()
-        if pending.scope == "company" and not administrator:
+        switching = _switching(pending)
+        needs_administrator = pending.scope == "company"
+        if switching and not administrator and not needs_administrator:
+            # A person's own account needs no administrator where the service is on by now.
+            row = session.get(ConnectionServiceRow, pending.service_id, with_for_update=True)
+            needs_administrator = not (row and row.enabled)
+            switching = None
+        if needs_administrator and not administrator:
             repo.record_outcome(hashed, user, outcome="not-administrator", detail=None, now=now)
             return
         if invalid_client and exchange.origin == "own":
@@ -354,7 +384,7 @@ def _finish(service, hashed, user, administrator, exchange, outcome, detail, inv
         if tokens is not None:
             claims = _claims(tokens.get("id_token"))
             try:
-                entry = _entry(session, service, pending.service_id, pending.scope, user, administrator, returning=True, origin=exchange.origin)
+                entry = _entry(session, service, pending.service_id, pending.scope, user, administrator, returning=True, origin=exchange.origin, switching=switching)
                 registered = service.store.registration(session, entry.client_key, exchange.origin, for_use=True)
                 if registered is None or registered.client_id != exchange.client.client_id or _client(service, entry, registered) != exchange.client:
                     raise _setup_needed(entry)
@@ -364,6 +394,9 @@ def _finish(service, hashed, user, administrator, exchange, outcome, detail, inv
                 if private and not service.store.private_accounts_allowed(session, entry):
                     account = label
                     raise ConnectionRefusal("private-account", f"{entry.name} was not connected: this is a private account.")
+                if switching:
+                    # Same transaction as the save below: either both are written or neither.
+                    service.switch_on_with_connection(session, entry.id, user, switching)
             except ConnectionRefusal as exc:
                 outcome = exc.reason
             else:
@@ -390,16 +423,43 @@ def _finish(service, hashed, user, administrator, exchange, outcome, detail, inv
                     scopes_granted=granted.split() if isinstance(granted, str) else list(entry.scopes),
                     access_expires_at=access_expiry(now.timestamp(), seconds),
                     first_choice=first_choice(entry) if pending.scope == "company" else None,
-                    choice=pending.choice,
+                    choice=pending.choice if pending.scope == "company" else None,
                     wrap_for_id=wrap,
                 )
                 if pending.scope == "company":
                     end_waiting(session, entry)
                 outcome = "reconnected" if reconnected else "connected"
         repo.record_outcome(hashed, user, outcome=outcome, detail=detail, now=now, account=account)
+        # A new account only: after "Reconnect" the switches stay as they were.
+        if outcome == "connected" and pending.synth_id is not None:
+            return ForSynth(pending.synth_id, pending.choice)
 
 
-async def callback(service, *, user, administrator, parameters, slack=None):
+class ForSynth(NamedTuple):
+    synth_id: str
+    choice: str | None
+
+
+async def _switch_on_for(service, agents, hashed, user, entry, wanted):
+    """The account is connected whatever happens here; the line on return says how the switch went."""
+    from app.connections.personal_grants import by_current_role, change_personal_grant
+
+    on = False
+    if agents is not None:
+        try:
+            await change_personal_grant(agents, service, PrincipalRef("human", user), wanted.synth_id, entry.id, give=True, choice=wanted.choice, allowed=by_current_role(user))
+            on = True
+        except Exception:
+            logger.warning("A new connection was not switched on for its synth", exc_info=True)
+    await _write(_record_switched_on, service, hashed, user, on)
+
+
+def _record_switched_on(service, hashed, user, on):
+    with service.store.transaction(write=True) as session:
+        ServiceConnectionRepository(session).record_switched_on(hashed, user, on)
+
+
+async def callback(service, *, user, administrator, parameters, slack=None, agents=None):
     """The path to go on to. ``slack`` gives what a returning chat app needs, asked for only then."""
     if not parameters.get("state"):
         return _redirect("/workspace", "invalid")
@@ -430,7 +490,9 @@ async def callback(service, *, user, administrator, parameters, slack=None):
             outcome, detail = "exchange-failed", None if valid else _error_message(body, redact=[*private, *[v for k in ("access_token", "refresh_token", "id_token") if isinstance(v := body.get(k), str)]])
             if provided and not sign_in_service_refuses(status, body) and not valid:
                 outcome, detail = "sign-in-unreachable", None
-            await _write(_finish, service, hashed, user, administrator, result, outcome, detail, not valid and body.get("error") == "invalid_client", body if valid else None)
+            wanted = await _write(_finish, service, hashed, user, administrator, result, outcome, detail, not valid and body.get("error") == "invalid_client", body if valid else None)
+            if wanted is not None:
+                await _switch_on_for(service, agents, hashed, user, entry, wanted)
 
     await await_drained(exchange())
     return result.path

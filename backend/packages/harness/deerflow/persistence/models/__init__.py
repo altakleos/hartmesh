@@ -44,6 +44,7 @@ from deerflow.persistence.channel_thread_bindings.model import ChannelThreadBind
 from deerflow.persistence.company_models import CompanyModelCheck, CompanyModelEvent, CompanyModelKey
 from deerflow.persistence.extension_leases.model import ExtensionExecutionLeaseRow
 from deerflow.persistence.feedback.model import FeedbackRow
+from deerflow.persistence.first_page.model import FirstPageRow
 from deerflow.persistence.login_throttle.model import LoginThrottleRow
 from deerflow.persistence.managed_subagents.model import ManagedSubagentRow
 from deerflow.persistence.mcp_oauth_tokens.model import McpOAuthTokenRow
@@ -56,6 +57,7 @@ from deerflow.persistence.personal_access_tokens.model import PersonalAccessToke
 from deerflow.persistence.projects.model import ProjectDocumentRow, ProjectRow
 from deerflow.persistence.provider_keys.model import ProviderKeyEventRow, ProviderKeyRow
 from deerflow.persistence.run.model import RunChangeClockRow, RunRow
+from deerflow.persistence.scheduled_task_details.model import ScheduledTaskActRow, ScheduledTaskDetailsRow, ScheduledTaskPieceRow
 from deerflow.persistence.scheduled_task_events.model import ScheduledTaskEventRow
 from deerflow.persistence.scheduled_task_runs.model import ScheduledTaskRunRow
 from deerflow.persistence.scheduled_tasks.model import ScheduledTaskRow
@@ -85,6 +87,7 @@ from deerflow.persistence.telegram_bots import (
     TelegramWorkTopicRow,
 )
 from deerflow.persistence.thread_meta.model import ThreadMetaRow
+from deerflow.persistence.thread_model_choices import ThreadModelChoiceRow
 from deerflow.persistence.thread_reads.model import ThreadReadMarkerRow, ThreadReadVersionRow
 from deerflow.persistence.thread_shares.model import ShareArtifactRow, ThreadShareRow
 from deerflow.persistence.tool_approvals.model import ToolApprovalRow
@@ -171,7 +174,10 @@ __all__ = [
     "SkillOperationRow",
     "SkillOwnerRow",
     "SkillProposalRow",
+    "ScheduledTaskActRow",
+    "ScheduledTaskDetailsRow",
     "ScheduledTaskEventRow",
+    "ScheduledTaskPieceRow",
     "ScheduledTaskRow",
     "ScheduledTaskRunRow",
     "ConnectionClientRow",
@@ -194,9 +200,11 @@ __all__ = [
     "SubagentBatchRow",
     "SubagentBatchItemRow",
     "ThreadMetaRow",
+    "ThreadModelChoiceRow",
     "ThreadReadMarkerRow",
     "ThreadReadVersionRow",
     "UserPreferenceRow",
+    "FirstPageRow",
     "AccountActRow",
     "AccountReturnedWorkRow",
     "AccountWorkRow",

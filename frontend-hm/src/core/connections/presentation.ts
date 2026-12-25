@@ -13,12 +13,26 @@ import type {
   Unavailability,
 } from "./types";
 
+const canBeConnected = (row: ServiceView) =>
+  row.status === "off" || row.status === "being-set-up";
+
+/** Nobody can sign in to it before the company's app is entered in its steps. */
+export function needsSetUp(row: ServiceView) {
+  return (
+    row.offered.company === "sign-in" &&
+    row.setup?.client === "provided" &&
+    !["ready", "registers", "registered"].includes(row.setup.state)
+  );
+}
+
 export function serviceGroups(
   services: ServiceView[],
   scope: Scope | "services",
   reason: Unavailability,
   categories: ServiceCategory[] = [],
   locale = "en-US",
+  /** The company's list also takes a service that connecting switches on or that still needs its set-up. */
+  offToo = false,
 ) {
   const categoryOrder = new Map(categories.map(({ id }, index) => [id, index]));
   const available = new Map<string, ServiceView[]>();
@@ -29,13 +43,19 @@ export function serviceGroups(
     if (
       scope !== "services" &&
       !row[scope] &&
-      (reason === "no-secret" || row.status !== "on" || !row.offered[scope])
+      (reason === "no-secret" ||
+        !(row.status === "on" || (offToo && canBeConnected(row))) ||
+        !row.offered[scope])
     )
       continue;
     const key =
       row.category && categoryOrder.has(row.category) ? row.category : "";
     const groups =
-      scope === "company" && row.status !== "on" ? retained : available;
+      scope === "company" &&
+      row.status !== "on" &&
+      !(offToo && !row.company && canBeConnected(row))
+        ? retained
+        : available;
     const group = groups.get(key) ?? [];
     group.push(row);
     groups.set(key, group);

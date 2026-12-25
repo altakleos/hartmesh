@@ -10,6 +10,8 @@ export interface Model {
   default?: boolean;
   /** False while the row cannot answer. Absent: it can. */
   answering?: boolean;
+  /** The heading people find it under. Absent: none. */
+  good_for?: "most_work" | "harder_work";
 }
 
 export interface TokenUsageSettings {

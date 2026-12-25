@@ -18,7 +18,7 @@ from deerflow.persistence.telegram_bots.model import TelegramBotLinkRow, Telegra
 from deerflow.utils.time import coerce_iso
 
 SCHEDULED_NOTICE_KEYS = frozenset({"scheduled.failed", "scheduled.paused"})
-_TEXT_PART_FIELDS = frozenset(
+TEXT_PART_FIELDS = frozenset(
     {
         "kind",
         "source_ref",
@@ -71,7 +71,7 @@ def valid_scheduled_notice(item, part, link, *, config):
         or len(item.parts) != 1
         or item.message_thread_id is not None
         or set(item.payload) - {"scheduled_task", "presentation_version", "notification_reserved_at"}
-        or set(part) - _TEXT_PART_FIELDS
+        or set(part) - TEXT_PART_FIELDS
         or part.get("kind") != "text"
         or part.get("callback_group_id") is not None
         or type(part.get("protect_content", False)) is not bool
@@ -93,10 +93,38 @@ def valid_scheduled_notice(item, part, link, *, config):
     return False
 
 
+def task_title(title):
+    """A task's name for a message: on one line, and without anything that looks like a bot's token."""
+    return re.sub(TOKEN_IN_TEXT, "…", " ".join(title.split()))
+
+
 def scheduled_notice_observer(session_factory, config):
     if not config.enabled:
         return None
     return partial(_enqueue_scheduled_notice, config=config, outbox=Outbox(session_factory, config=config))
+
+
+async def connected_link(session, owner, agent_kind, agent_ref):
+    """The person's connected bot for this agent, locked, when they want to hear more than questions."""
+    bot, settings, bound = TelegramBotLinkRow, TelegramPersonSettingsRow, ChannelConnectionRow
+    row = await session.scalar(
+        select(bot)
+        .join(settings, settings.owner_user_id == bot.owner_user_id)
+        .join(bound, bound.id == bot.connection_id)
+        .where(
+            bot.owner_user_id == owner,
+            bot.agent_kind == agent_kind,
+            bot.agent_ref == agent_ref,
+            bot.state == "connected",
+            bot.chat_id.is_not(None),
+            bound.owner_user_id == owner,
+            bound.provider == "telegram",
+            bound.status == "connected",
+            settings.notify == "all",
+        )
+        .with_for_update(of=bot)
+    )
+    return _snapshot(row) if row is not None else None
 
 
 async def _enqueue_scheduled_notice(session, task, occurrence, previous, *, config, outbox):
@@ -130,33 +158,14 @@ async def _enqueue_scheduled_notice(session, task, occurrence, previous, *, conf
         if recovered is None:
             return
 
-    bot, settings, bound = TelegramBotLinkRow, TelegramPersonSettingsRow, ChannelConnectionRow
-    row = await session.scalar(
-        select(bot)
-        .join(settings, settings.owner_user_id == bot.owner_user_id)
-        .join(bound, bound.id == bot.connection_id)
-        .where(
-            bot.owner_user_id == task.user_id,
-            bot.agent_kind == "lead_agent",
-            bot.agent_ref == "lead_agent",
-            bot.state == "connected",
-            bot.chat_id.is_not(None),
-            bound.owner_user_id == task.user_id,
-            bound.provider == "telegram",
-            bound.status == "connected",
-            settings.notify == "all",
-        )
-        .with_for_update(of=bot)
-    )
-    if row is None:
+    link = await connected_link(session, task.user_id, "lead_agent", "lead_agent")
+    if link is None:
         return
 
-    link = _snapshot(row)
     key = "scheduled.paused" if is_pause else "scheduled.failed"
     identity = occurrence.id if occurrence is not None else stamp
     digest = sha256(f"{task.id}\0{identity}\0{key}\0{link.binding_generation}".encode()).hexdigest()
-    title = re.sub(TOKEN_IN_TEXT, "…", " ".join(task.title.split()))
-    values = {"task": title}
+    values = {"task": task_title(task.title)}
     if not is_pause:
         values["due_at"] = coerce_iso(occurrence.scheduled_for) if occurrence is not None else (task.unrecorded_scheduled_failure or {}).get("scheduled_for", coerce_iso(when))
     part = {"kind": "text", "source_ref": {"key": key, "values": values}}

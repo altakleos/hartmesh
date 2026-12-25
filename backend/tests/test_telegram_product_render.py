@@ -230,7 +230,7 @@ async def test_role_change_inside_rate_limit_wait_retires_provider_copy(monkeypa
     link = SimpleNamespace(id="id", owner_user_id="owner", agent_kind=kind, agent_ref="ref", bot_id=123, connection_id="cid", binding_generation=1, telegram_user_id=5, chat_id=5, token_revision=1)
     values = {"file": "data.txt", "product": "Example"} if key == "file.own_full" else {"name": "Planning", "provider": "Sample Support", "reader_is_administrator": True, "start_failed_again": True}
     part = {"kind": "text", "source_ref": {"key": key, "values": values}}
-    item = SimpleNamespace(dedupe_key="notice:file-admission:1:5:1", payload={}, class_="reply", silent=True, chat_id=5, message_thread_id=None)
+    item = SimpleNamespace(dedupe_key="notice:file-admission:1:5:1", payload={}, parts=[part], class_="reply", silent=True, chat_id=5, message_thread_id=None)
     saved = SimpleNamespace(link=link, item=item, part=part)
     services = SimpleNamespace(
         product_name="Example",

@@ -90,6 +90,8 @@ async def test_sdk_run_reply(monkeypatch, tmp_path, channel, kind, expected):
     reads = []
 
     def answer(request):
+        if request.url.path.endswith("/runs/exact"):
+            return httpx.Response(200, json={"run_id": "exact", "status": "success"})
         if request.method == "GET":
             reads.append(request.url.path)
             if request.url.params["event_types"] != ("run.error" if failed else "llm.stand_in"):
@@ -114,8 +116,8 @@ async def test_sdk_run_reply(monkeypatch, tmp_path, channel, kind, expected):
                 messages = [user, {"type": "ai", "content": "Untranslated", "additional_kwargs": marks}]
                 if kind == "previous":
                     messages.extend([user, {"type": "ai", "content": "Final"}])
-                last = "event: values\ndata: " + json.dumps({"messages": messages}) + "\n\nevent: end\ndata: {}\n\n"
-            return httpx.Response(200, text=first + last, headers={**headers, "Content-Type": "text/event-stream"})
+                last = "event: values\ndata: " + json.dumps({"messages": messages}) + "\n\n"
+            return httpx.Response(200, text=first + last + "event: end\ndata: null\n\n", headers={**headers, "Content-Type": "text/event-stream"})
         result = {"__error__": {"error": "Failed", "message": "server only"}} if failed else {"messages": [{"type": "ai", "content": "Final"}]}
         return httpx.Response(200, json=result, headers=headers)
 
@@ -209,6 +211,7 @@ async def test_buzz_partial_fits_one_target_and_reused_id_starts_clean(tmp_path)
                 yield SimpleNamespace(event="custom", data={"type": "llm.withdrawn", "withdrawn": ["same-id"]})
             else:
                 yield SimpleNamespace(event="messages-tuple", data=[{"type": "AIMessageChunk", "id": "same-id", "content": text}, {}])
+        yield SimpleNamespace(event="end", data=None)
 
     bus.subscribe_outbound(capture)
     msg = InboundMessage(channel_name="buzz", chat_id="1", user_id="user", text="Hi")

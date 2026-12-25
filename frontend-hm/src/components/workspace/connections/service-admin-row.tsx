@@ -394,6 +394,7 @@ export function ServiceAdminRow({
   return (
     <>
       <LowRow
+        data-service={row.service_id}
         name={row.name}
         picture={
           <ServiceTile

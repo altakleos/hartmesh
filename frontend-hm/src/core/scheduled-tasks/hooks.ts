@@ -8,6 +8,7 @@ import { toast } from "sonner";
 
 import { useAuth } from "@/core/auth/AuthProvider";
 import { useI18n } from "@/core/i18n/hooks";
+import { listScheduled, type AnyTask } from "@/core/synth-tasks/api";
 
 import {
   acknowledgeScheduledTaskNotice,
@@ -78,10 +79,14 @@ export function useAcknowledgeScheduledTaskNotice({
   });
 }
 
-export function useScheduledTasks() {
-  return useQuery({
-    queryKey: ["scheduled-tasks"],
-    queryFn: fetchScheduledTasks,
+/** The person's own tasks, and with `ofSynths` those of the synths they own as well. */
+export function useScheduledTasks(ofSynths = false) {
+  return useQuery<AnyTask[]>({
+    queryKey: ofSynths
+      ? ["scheduled-tasks", "with-synths"]
+      : ["scheduled-tasks"],
+    queryFn: ({ signal }) =>
+      ofSynths ? listScheduled(signal) : fetchScheduledTasks(),
     refetchInterval: 15000,
     refetchIntervalInBackground: false,
   });

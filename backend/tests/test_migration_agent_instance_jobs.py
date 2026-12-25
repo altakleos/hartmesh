@@ -9,8 +9,8 @@ from test_migration_0059_synths import template as template
 from deerflow.persistence import models  # noqa: F401 -- register the application schema
 from deerflow.persistence.base import Base
 
-PREVIOUS = "0088_stored_nul"
-REVISION = "0089_agent_instance_jobs"
+PREVIOUS = "0089_tasks_of_synths"
+REVISION = "0090_agent_instance_jobs"
 TABLE = "agent_instance_jobs"
 
 

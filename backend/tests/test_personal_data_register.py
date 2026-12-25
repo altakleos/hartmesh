@@ -231,7 +231,7 @@ def test_what_leads_to_other_files_goes_after_them():
 
 # Found by the person although the row also names a conversation: only this person
 # uses the row, so it goes even from a conversation that stays.
-THEIR_OWN_IN_ANY_CONVERSATION = {"feedback", "thread_read_markers", "tool_approvals", "service_questions", "scheduled_tasks", "scheduled_task_events", "channel_conversations"}
+THEIR_OWN_IN_ANY_CONVERSATION = {"feedback", "thread_model_choices", "thread_read_markers", "tool_approvals", "service_questions", "scheduled_tasks", "scheduled_task_events", "channel_conversations"}
 
 
 def test_what_belongs_to_a_conversation_is_not_found_by_the_person(database):
@@ -299,6 +299,8 @@ ROWS = (
     ("agent_conversation_participants", {"thread_id": "t-both", "user_id": "ann"}, False),
     ("agent_conversation_participants", {"thread_id": "t-both", "user_id": "ben", "added_by": "ann"}, False),
     ("agent_conversations", {"thread_id": "t-ann", "requester_id": "ann"}, False),
+    ("thread_model_choices", {"user_id": "ann", "thread_id": "t-both"}, True),
+    ("thread_model_choices", {"user_id": "ben", "thread_id": "t-both"}, False),
     ("thread_read_markers", {"user_id": "ann", "thread_id": "t-both"}, True),
     ("thread_read_markers", {"user_id": "ben", "thread_id": "t-both"}, False),
     ("feedback", {"feedback_id": "1", "user_id": "ben", "thread_id": "t-both"}, False),
@@ -361,6 +363,12 @@ ROWS = (
     ("scheduled_tasks", {"id": "d-ben", "user_id": "ben"}, False),
     ("scheduled_task_runs", {"id": "1", "task_id": "d-ann"}, True),
     ("scheduled_task_runs", {"id": "2", "task_id": "d-ben"}, False),
+    ("scheduled_task_details", {"task_id": "d-ann", "instance_id": "s-team"}, True),
+    ("scheduled_task_details", {"task_id": "d-ben", "instance_id": "s-team", "given_by": "ann"}, False),
+    ("scheduled_task_pieces", {"occurrence_id": "1", "task_id": "d-ann"}, True),
+    ("scheduled_task_pieces", {"occurrence_id": "2", "task_id": "d-ben", "pressed_by": "ann"}, False),
+    ("scheduled_task_acts", {"instance_id": "s-team", "operation_id": "1", "task_id": "d-ben", "actor_id": "ann"}, True),
+    ("scheduled_task_acts", {"instance_id": "s-team", "operation_id": "2", "task_id": "d-ben", "actor_id": "ben"}, False),
     ("projects", {"id": "j-ann", "user_id": "ann"}, True),
     ("projects", {"id": "j-ben", "user_id": "ben"}, False),
     ("provider_keys", {"variable": "1", "changed_by": "ann"}, False),
@@ -726,11 +734,21 @@ def home(tmp_path_factory):
         patched.delenv("AUTH_JWT_SECRET", raising=False)
         patched.setenv("OPENAI_API_BASE", "http://127.0.0.1:9")
         from app.gateway.auth import config as auth_config
+        from deerflow.agents.memory import manager as memory
         from deerflow.config import app_config, paths
         from deerflow.config.credentials_key import reset_credentials_cipher
         from deerflow.persistence import engine
 
-        for module, name in ((auth_config, "_auth_config"), (app_config, "_app_config"), (app_config, "_app_config_path"), (app_config, "_app_config_mtime"), (paths, "_paths_singleton"), (engine, "_engine"), (engine, "_session_factory")):
+        for module, name in (
+            (auth_config, "_auth_config"),
+            (app_config, "_app_config"),
+            (app_config, "_app_config_path"),
+            (app_config, "_app_config_mtime"),
+            (paths, "_paths_singleton"),
+            (engine, "_engine"),
+            (engine, "_session_factory"),
+            (memory, "_memory_manager"),
+        ):
             patched.setattr(module, name, None, raising=False)
         app_config.get_app_config().database.sqlite_dir = str(home / "db")
         reset_credentials_cipher()

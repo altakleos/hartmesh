@@ -31,9 +31,11 @@ import {
 } from "@/core/agent-instances/connections";
 import { agentBlock } from "@/core/agent-instances/presentation";
 import { isOwner } from "@/core/agent-instances/synths";
-import { useAgentInstances } from "@/core/features";
+import { useAgentInstances, useFeatures } from "@/core/features";
+import { selectSynthTasks } from "@/core/features/api";
 import { useI18n } from "@/core/i18n/hooks";
 import { synthSettingsTranslations } from "@/core/i18n/locales/synth-settings";
+import { taskListsTranslations } from "@/core/i18n/locales/task-lists";
 import {
   telegramNeedsCompanySetup,
   telegramPaused,
@@ -299,6 +301,7 @@ export function SettingsTab({
   const { t, locale } = useI18n();
   const copy = synthSettingsTranslations(locale);
   const feature = useAgentInstances();
+  const synthTasks = useFeatures(selectSynthTasks).data === true;
   const { telegram, bot, readingBots } = useInstanceTelegram(instance);
   const narrow = useIsMobile(1024);
   const owner = isOwner(instance);
@@ -532,7 +535,9 @@ export function SettingsTab({
             </div>
           )}
           <p className="text-muted-foreground text-sm">
-            {copy.automatic(instance.name)}
+            {synthTasks
+              ? taskListsTranslations(locale).worksWhen(instance.name)
+              : copy.automatic(instance.name)}
           </p>
         </div>
         <div className={cn("min-w-0", !selected && "max-lg:hidden")}>

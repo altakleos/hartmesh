@@ -6,7 +6,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 import pytest_asyncio
-from _storage_spaces_test_support import ALICE, BOB, make_storage_fixture, operation
+from _storage_spaces_test_support import ALICE, BOB, make_storage_fixture, operation, task_tables
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from test_service_connection_runtime import installation as installation
@@ -32,11 +32,12 @@ async def make_instances(tmp_path, request, monkeypatch):
     monkeypatch.setattr(agents_api_config, "_agents_api_config", agents_api_config.get_agents_api_config().model_copy(update={"synths_per_user": 10}))
     async for files, sf, catalog in make_storage_fixture(tmp_path, request):
         async with sf.kw["bind"].begin() as connection:
-            # A full Home names its owner.
-            from deerflow.persistence.user.access import HeldConnectionGrantRow
+            # A full Home names its owner, and who reads an assignment depends on whose account is on.
+            from deerflow.persistence.user.access import DisabledIdentityRow, HeldConnectionGrantRow
             from deerflow.persistence.user.model import UserRow
 
             models = (
+                DisabledIdentityRow,
                 HeldConnectionGrantRow,
                 AgentDefinitionRevisionRow,
                 AgentInstanceRow,
@@ -50,6 +51,7 @@ async def make_instances(tmp_path, request, monkeypatch):
                 UserRow,
                 ServiceConnectionRow,
                 SynthConnectionGrantRow,
+                *task_tables(),
             )
             await connection.run_sync(Base.metadata.create_all, tables=[row.__table__ for row in models])
         human = files.registry._resolver._human

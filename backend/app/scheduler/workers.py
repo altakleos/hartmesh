@@ -9,11 +9,13 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Collection
 from datetime import UTC, datetime
 from typing import Any, Protocol
 from zoneinfo import ZoneInfo
 
+from deerflow.agent_instances import timed_tasks
+from deerflow.persistence.scheduled_task_details import ScheduledTaskDetailsRepository
 from deerflow.persistence.scheduled_tasks.model import RUN_CONTEXT_MODES
 from deerflow.runtime import ConflictError
 from deerflow.scheduler.host_notes import RUN_ERROR_LEASE_LOST, RUN_ERROR_RESTARTED
@@ -32,20 +34,38 @@ class Wait(Exception):
         super().__init__(reason)
 
 
+class CannotStart(Exception):
+    """This time cannot start, and waiting would not help. ``str`` is the reason, ``detail`` what is kept beside it."""
+
+    def __init__(self, reason: str, detail: dict[str, str] | None = None) -> None:
+        self.detail = detail
+        super().__init__(reason)
+
+
 class Worker(Protocol):
+    """A worker can also have ``hold(session, task_id, *, besides=None)``.
+
+    It is asked in the transaction that admits a time and again in one before
+    its start, and returns the ``Held`` that keeps it from starting, or None.
+    A repeating task's time is then skipped, and so is a one-time task's for an open question; else that ends as failed.
+    """
+
     kinds: frozenset[str]
     # Past this the scheduler fails the time and asks for ``stop``; None is no limit.
     max_run_seconds: int | None
 
-    async def preflight(self) -> None:
-        """Raise ``Wait`` while no time of these kinds could start.
+    async def preflight(self) -> Collection[str] | None:
+        """The ids of the times in the queue that could only wait now, if any.
 
-        Asked before a time is claimed, so waiting here costs it no attempt and
-        its place in the batch goes to another kind.
+        Raise ``Wait`` while no time of these kinds could start. Asked before a
+        time is claimed, so waiting here costs it no attempt and its place in
+        the batch goes to another.
         """
 
-    async def start(self, task: dict[str, Any], occurrence: dict[str, Any], *, now: datetime, claim: ScheduledLaunchClaim | None) -> dict[str, Any]:
+    async def start(self, task: dict[str, Any], occurrence: dict[str, Any], *, now: datetime, claim: ScheduledLaunchClaim | None) -> dict[str, Any] | None:
         """Start one claimed time and return its ``run_id`` and ``thread_id``.
+
+        None: earlier work went on in its place and the time is gone, so nothing is recorded.
 
         ``Wait`` puts the time back into the queue; any other error fails it.
         The same time can come again, so a start must be repeatable.
@@ -60,7 +80,9 @@ class Worker(Protocol):
     async def recover(self, *, now: datetime, starting: bool = False) -> None:
         """Settle times whose work was lost: on every poll, and once before the first (``starting``).
 
-        An error while starting keeps the scheduler from starting.
+        An error while starting keeps the scheduler from starting. Each recovery
+        of the repositories, the retries too, looks at the kinds of ``RunWorker``
+        unless it is given ``kinds``: any other worker passes its own.
         """
 
 
@@ -175,7 +197,8 @@ class RunWorker:
         if task.get("origin_thread_id") is not None:
             metadata["scheduled_tool_created"] = True  # informational only
         # The stop rule is composed only here, never stored in the prompt.
-        prompt = launch_prompt(task["prompt"], task.get("stop_condition"), can_stop=await self._can_stop_itself())
+        done_when = await self._done_when(task["id"])
+        prompt = launch_prompt(task["prompt"], task.get("stop_condition"), can_stop=await self._can_stop_itself(), done_when=done_when)
         notes = task.get("standing_notes") or []
         if notes:
             prompt += "\n\n<standing_notes>\n" + "\n".join(f"- {note}" for note in notes) + "\n</standing_notes>"
@@ -187,6 +210,8 @@ class RunWorker:
             if previous is not None and previous.get("thread_id") != thread_id:
                 metadata["scheduled_previous_thread_id"] = previous["thread_id"]
         origin, title = await self.provenance(task, occurrence, now=now)
+        if done_when:
+            origin["done_when"] = done_when
         return await self._launch_run(
             thread_id=thread_id,
             assistant_id=task.get("assistant_id"),
@@ -197,6 +222,13 @@ class RunWorker:
             title=title,
             **({"scheduled_launch_claim": claim} if claim is not None else {}),
         )
+
+    async def _done_when(self, task_id: str) -> str | None:
+        """Read beside the task. It fails the start rather than leave out what the person asked for."""
+        if not timed_tasks.SYNTH_TASKS_READY:
+            return None
+        details = await ScheduledTaskDetailsRepository(self._task_repo._sf).get(task_id)
+        return details["done_when"] if details is not None else None
 
     async def _can_stop_itself(self) -> bool:
         """Whether the launched run will be given stop_scheduled_task.

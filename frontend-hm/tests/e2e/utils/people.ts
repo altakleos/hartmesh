@@ -56,6 +56,8 @@ export async function people(
 ) {
   const state = {
     view,
+    /** Whether the server offers this reader the list. */
+    listed,
     done: new Set<string>(),
     acts: [] as { id: string; act: string; act_id: string }[],
     /** How the list is read. */
@@ -100,7 +102,7 @@ export async function people(
             in_use: state.view.people.length,
           },
         },
-        ...(listed && { people: true }),
+        ...(state.listed && { people: true }),
       },
     }),
   );

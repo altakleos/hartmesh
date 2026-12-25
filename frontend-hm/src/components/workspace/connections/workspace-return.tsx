@@ -127,7 +127,9 @@ function ConsumeReturn({
                 (success || works || LEFT_AS_IT_WAS.has(returned.outcome)))
             )
               service = returned.service_id;
-            fromCard = typeof returned.switched_on === "boolean";
+            // Whether the account was switched on is said only once it is connected.
+            const decided = typeof returned.switched_on === "boolean";
+            fromCard = decided || (!success && returned.synth !== undefined);
             if (fromCard) synth = returned.synth?.id;
             returnedService = returned.service_id;
             // Also where the account was there before: it was the synth's turn now.

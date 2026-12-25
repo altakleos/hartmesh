@@ -5,24 +5,38 @@ from sqlalchemy.orm import aliased
 
 from app.telegram_bots.attempt_output import attempt_output, output_identity
 from app.telegram_bots.attempt_text import FILES_REASONS
+from app.telegram_bots.notifications import aware
 from app.telegram_bots.producer import ProductSourceRetired
 from app.telegram_bots.result_notice_sources import fields
+from app.telegram_bots.scheduled_notices import task_title
+from app.telegram_bots.settings import format_time
 from app.telegram_bots.work_actions import same_body
 from app.telegram_bots.work_event_source import event_signature
 from app.telegram_bots.work_result_identity import digest
-from deerflow.agent_instances import agent_access
+from deerflow.agent_instances import agent_access, timed_tasks
+from deerflow.agent_instances.work_execution import TIME_LIMIT
 from deerflow.persistence.agent_instances.model import AgentConversationRow, AgentInstanceRow
 from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkEventRow
 from deerflow.persistence.models.run_event import RunEventRow
 from deerflow.persistence.run.model import RunRow
+from deerflow.persistence.scheduled_task_details.model import ScheduledTaskPieceRow
+from deerflow.persistence.scheduled_tasks.model import ScheduledTaskRow
 from deerflow.persistence.thread_meta.model import ThreadMetaRow
 from deerflow.persistence.user.access import issuer_key
 from deerflow.persistence.user.model import UserRow
 
 
+def next_time(task, clock):
+    """When a task runs next, for its owner to read; nothing while it doesn't. Of a paused synth no message goes out."""
+    if clock is None or task.next_run_at is None or task.status not in {"enabled", "running"}:
+        return None
+    return format_time(aware(task.next_run_at), clock.settings, now=clock.now(), zone=clock.zone, always_day=True)
+
+
 class AttemptNotice:
-    def __init__(self, link, item, *, provider=None):
-        self.link, self.item, self.provider = link, item, provider
+    def __init__(self, link, item, *, provider=None, clock=None):
+        self.link, self.item, self.provider, self.clock = link, item, provider, clock
+        self.timed = timed_tasks.SYNTH_TASKS_READY
         self.route_permissions = frozenset()
         self.no_result = item.payload.get("work_event_intent", {}).get("key") == "attempt.no_result"
 
@@ -47,7 +61,24 @@ class AttemptNotice:
                     ),
                 )
             )
+        if self.timed:
+            self.time_column = len(result.column_descriptions)
+            piece, task = ScheduledTaskPieceRow, ScheduledTaskRow
+            result = result.add_columns(piece, task).outerjoin(piece, piece.work_id == event.work_id).outerjoin(task, task.id == piece.task_id)
         return result
+
+    def _time(self, row, attempt, instance):
+        """What only work that a time of a task started has to say: the task, its own reason and its next time."""
+        piece, task = row[self.time_column : self.time_column + 2] if self.timed else (None, None)
+        if piece is None:
+            return None
+        reason = None
+        if attempt.contained_reason == TIME_LIMIT and piece.limit_seconds is not None:
+            reason = "limit"
+        elif attempt.contained_reason == "lifecycle" or (piece.activation_id == attempt.activation_id and piece.outcome == "paused"):
+            # A new brief stops work as a pause does, and may have come with one.
+            reason = "paused" if instance.definition_revision == attempt.definition_revision else "changed"
+        return {"task": task_title(task.title), "reason": reason, "limit": piece.limit_seconds if reason == "limit" else None, "next": next_time(task, self.clock)}
 
     def qualify(self, rows, event, work, instance, attempt, activation, intent):
         run, intervened, supervisor = rows[0][self.column : self.column + 3]
@@ -79,6 +110,8 @@ class AttemptNotice:
             or (run.run_id, run.thread_id, run.user_id, run.idempotency_key) != (attempt.run_id, attempt.thread_id, attempt.requester_id, "agent-work:" + attempt.id)
             or (run.metadata_json.get("agent_instance_id"), run.metadata_json.get("agent_work_id"), run.metadata_json.get("agent_work_attempt_id")) != (instance.id, work.id, attempt.id)
             or not contained
+            # Work that took too long failed, whatever its run made of being stopped.
+            and attempt.contained_reason != TIME_LIMIT
             and run.status not in {"attempt.failed": {"error", "timeout"}, "attempt.no_result": {"success"}, "attempt.stopped_restart": {"interrupted", "error", "timeout", "success"}}[key]
         ):
             raise ProductSourceRetired()
@@ -122,6 +155,9 @@ class AttemptNotice:
         elif contained and reason == "operator" and not values["reader_is_administrator"]:
             # Older stored notices must reproduce their original wording.
             values["ask_administrator"] = True
+        time = self._time(rows[0], attempt, instance)
+        if time is not None:
+            values["time"] = time
         signature = digest(
             [
                 event_signature(event, None, intent),

@@ -301,6 +301,7 @@ def test_switch_keeps_bindings_and_distinguishes_a_pause_from_deleted_keys(root,
     from test_channel_connections_router import _make_app, _make_repo, _non_admin_user, _user
     from test_channel_runtime_config_db_store import _cipher, _store
 
+    from app.gateway.routers.channel_connections import apps_in_use
     from deerflow.config.app_config import reset_app_config, set_app_config
     from deerflow.persistence.engine import close_engine
 
@@ -318,6 +319,9 @@ def test_switch_keeps_bindings_and_distinguishes_a_pause_from_deleted_keys(root,
 
     def row(c):
         (result,) = c.get("/api/channels/providers").json()["providers"]
+        # The privacy page has the same list.
+        on = result["configured"] and result["switched_on"] and not result.get("withdrawn")
+        assert c.portal.call(apps_in_use, c.app) == ({"slack": "Slack"} if on else {})
         return result
 
     def switch(c, enabled):
