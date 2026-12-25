@@ -15,6 +15,12 @@ ASSIGNMENT_QUESTION_RULE = (
 )
 
 
+def assignment_question_rule() -> str:
+    from deerflow.agent_instances import timed_tasks
+
+    return ASSIGNMENT_QUESTION_RULE.replace("the synth's owner", "whoever gave the assignment") if timed_tasks.SYNTH_TASKS_READY else ASSIGNMENT_QUESTION_RULE
+
+
 @dataclass(frozen=True)
 class RuntimeScope:
     mode: Literal["conversation", "instance", "unavailable"]
@@ -54,7 +60,7 @@ class RuntimeScope:
                     "To show a person one of those files, copy it into this conversation's folder first."
                 )
             if "report_work" in self.tools and not delegated:
-                lines.append(ASSIGNMENT_QUESTION_RULE)
+                lines.append(assignment_question_rule())
         else:
             lines += [
                 "- Files are conversation-scoped; this does not promise deletion at run completion or automatic reuse in another conversation.",

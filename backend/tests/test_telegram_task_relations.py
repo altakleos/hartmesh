@@ -96,9 +96,9 @@ def test_until_scheduled_tasks_are_ready_no_query_changes():
     assert task_relations.holder_name(AgentWorkRow.id, "toni", AgentInstanceRow.owner_id) is AgentInstanceRow.owner_id
 
 
-async def given(e, person, *, opened=True, off=False):
+async def given(e, person, *, opened=True, off=False, sharing="shared"):
     async with e.db.sessions.begin() as writer:
-        (await writer.get(AgentInstanceRow, e.instance.id)).sharing = "shared"
+        (await writer.get(AgentInstanceRow, e.instance.id)).sharing = sharing
         for work in await writer.scalars(select(AgentWorkRow).where(AgentWorkRow.instance_id == e.instance.id)):
             work.creator_id, work.giver_id, work.open_to_everyone = person.subject_id, None, opened
         for attempt in await writer.scalars(select(AgentWorkAttemptRow)):
@@ -135,6 +135,18 @@ async def test_a_question_waits_for_everyone_who_reads_the_task(actions, monkeyp
         async with previous_owner(e, peer):
             await worker.tick()
     assert told(await intents(e)) == ({key} if reads else set())
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("purpose,key", [("information", "ask.info"), ("review", "review.ready")])
+async def test_everything_of_a_private_synth_reaches_its_owner_whoever_gave_it(actions, monkeypatch, purpose, key):
+    e = actions
+    peer, worker = await setup(e)
+    await request(e, peer, purpose)
+    monkeypatch.setattr(timed_tasks, "SYNTH_TASKS_READY", True)
+    await given(e, peer, opened=None, sharing="private")
+    await worker.tick()
+    assert told(await intents(e)) == {key}
 
 
 @pytest.mark.asyncio
