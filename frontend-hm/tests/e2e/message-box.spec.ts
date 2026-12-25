@@ -13,6 +13,19 @@ const composer = (page: Page) =>
 const pressSend = (page: Page) =>
   page.getByRole("button", { name: "Send", exact: true });
 const status = (page: Page) => page.getByTestId("composer-status");
+/** Until then a chat takes no text, or a new one only keeps it for later. */
+const ready = (page: Page) =>
+  expect(
+    page.getByRole("button", { name: "Attach", exact: true }),
+  ).toBeEnabled();
+
+function gate() {
+  let open!: () => void;
+  const passed = new Promise<void>((done) => {
+    open = done;
+  });
+  return { open, passed };
+}
 
 function seed(
   page: Page,
@@ -166,6 +179,7 @@ for (const [code, text, action] of [
         });
     });
     await page.goto(route);
+    await ready(page);
     await composer(page).fill("How many parts are on the second shelf?");
     await pressSend(page).click();
     await expect.poll(() => rejected).toBe(true);
@@ -230,6 +244,7 @@ for (const [code, text, action] of [
     });
     try {
       await page.goto(route);
+      await ready(page);
       await composer(page).fill(sent);
       await pressSend(page).click();
       await expect(page.getByText(sent, { exact: true })).toBeVisible();
@@ -266,6 +281,7 @@ test("@phone a long draft leaves the conversation in view and Send within reach"
   test.setTimeout(60_000);
   seed(page);
   await page.goto(route);
+  await ready(page);
   await composer(page).fill("Look at the shelves once more. ".repeat(20));
   const messages = page.getByRole("log");
   for (const [width, height] of [
@@ -327,6 +343,7 @@ test("@phone where there is room, the message box grows as far as it did", async
 }) => {
   seed(page);
   await page.goto(route);
+  await ready(page);
   const height = () =>
     composer(page).evaluate((box) => box.getBoundingClientRect().height);
   for (const [width, screen] of [
@@ -349,7 +366,7 @@ test("@phone in a low window the line being typed stays in view, also with files
   for (const path of [route, "/workspace/chats/new"]) {
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto(path);
-    await expect(composer(page)).toBeEditable();
+    await ready(page);
     await page
       .locator("input[type=file]")
       .first()
@@ -382,22 +399,119 @@ test("@phone in a low window the line being typed stays in view, also with files
   }
 });
 
-test("@phone in a low window the skills to choose from are all within reach", async ({
+for (const [chat, path] of [
+  ["an open chat", route],
+  ["a new chat", "/workspace/chats/new"],
+] as const)
+  test(`@phone the skills to choose from stand above the message box in ${chat}`, async ({
+    page,
+  }) => {
+    seed(page);
+    const skills = page.getByRole("listbox", { name: "Skill suggestions" });
+    const form = page.locator("form").filter({ has: composer(page) });
+    for (const [width, height] of [
+      [1280, 800],
+      [768, 1024],
+      [390, 844],
+      [390, 400],
+      [640, 360],
+    ] as const) {
+      await page.setViewportSize({ width, height });
+      await page.goto(path);
+      await ready(page);
+      await composer(page).fill("/");
+      await expectPressableTarget(skills.getByRole("option").first(), 44);
+      const [list, box] = await Promise.all([
+        skills.boundingBox(),
+        form.boundingBox(),
+      ]);
+      const gap = box!.y - list!.y - list!.height;
+      expect(gap, `${width} by ${height}`).toBeGreaterThanOrEqual(0);
+      expect(gap, `${width} by ${height}`).toBeLessThan(16);
+    }
+    await skills.getByRole("option", { name: /compact/ }).click();
+    await expect(composer(page)).toHaveValue(/^\/compact/);
+    await expect(composer(page)).toBeFocused();
+  });
+
+/** Opens a new chat whose scripts and answers wait until they are let go. */
+async function openHeld(page: Page) {
+  const scripts = gate();
+  const answers = gate();
+  const running = gate();
+  await page.route(/\/_next\/static\/.*\.js/, async (call) => {
+    await scripts.passed;
+    await call.continue();
+  });
+  await page.route("**/api/**", async (call) => {
+    // The message box itself asks for the skills, so its scripts run by then.
+    if (new URL(call.request().url()).pathname === "/api/skills")
+      running.open();
+    await answers.passed;
+    await call.fallback();
+  });
+  await page.goto("/workspace/chats/new", { waitUntil: "commit" });
+  await expect(page.getByText(/^Getting .+ ready/)).toBeVisible();
+  return {
+    type: async () => {
+      await composer(page).focus();
+      await page.keyboard.type("/");
+    },
+    startScripts: async () => {
+      scripts.open();
+      await running.passed;
+    },
+    answer: () => answers.open(),
+  };
+}
+
+/** The drafts the page has saved. */
+const saved = (page: Page) =>
+  page.evaluate(() => Object.values(sessionStorage).join("\n"));
+
+for (const typed of ["before", "after"] as const)
+  test(`@phone a command chosen while a new chat gets ready stays, "/" typed ${typed} the page's scripts ran`, async ({
+    page,
+  }) => {
+    seed(page);
+    const chat = await openHeld(page);
+    if (typed === "before") await chat.type();
+    await chat.startScripts();
+    if (typed === "after") await chat.type();
+    await expect(
+      page
+        .getByRole("listbox", { name: "Skill suggestions" })
+        .getByRole("option", { name: /compact/ }),
+    ).toBeVisible();
+    await expect(composer(page)).toHaveValue("/");
+    // Enter takes the first command of the list, and sends nothing.
+    await page.keyboard.press("Enter");
+    await expect(composer(page)).toHaveValue(/^\/[a-z]+ $/);
+    const chosen = await composer(page).inputValue();
+    chat.answer();
+    await ready(page);
+    await expect.poll(() => saved(page)).toContain(`"text":"${chosen}"`);
+    await expect(composer(page)).toHaveValue(chosen);
+    await expect(composer(page)).toBeFocused();
+  });
+
+test("@phone the commands are there at once, the skills join them, and an older draft stays away", async ({
   page,
 }) => {
   seed(page);
-  await page.setViewportSize({ width: 390, height: 400 });
-  await page.goto(route);
-  await composer(page).focus();
-  await page.keyboard.type("/");
+  await page.goto("/workspace/chats/new");
+  await ready(page);
+  await composer(page).fill("Count the lower shelf.");
+  await expect.poll(() => saved(page)).toContain("Count the lower shelf.");
+  const chat = await openHeld(page);
+  await chat.startScripts();
+  await chat.type();
   const skills = page.getByRole("listbox", { name: "Skill suggestions" });
-  for (const [width, height] of [
-    [390, 400],
-    [640, 360],
-  ] as const) {
-    await page.setViewportSize({ width, height });
-    await expectPressableTarget(skills.getByRole("option").first(), 44);
-  }
+  await expect(skills.getByRole("option", { name: /compact/ })).toBeVisible();
+  await expect(skills).not.toContainText("frontend-design");
+  chat.answer();
+  await expect(skills).toContainText("frontend-design");
+  await expect(composer(page)).toHaveValue("/");
 });
 
 test("@phone while a reply is written, Stop and Send are in view in a low window", async ({
@@ -415,6 +529,7 @@ test("@phone while a reply is written, Stop and Send are in view in a low window
   });
   await keepReplying(page);
   await page.goto(route);
+  await ready(page);
   const stop = page.getByRole("button", { name: "Stop", exact: true });
   await expect(stop).toBeVisible();
   for (const [width, height] of [
@@ -475,7 +590,7 @@ test("a chat has no second scrollbar where scrollbars take room", async ({
       });
       if (running) await keepReplying(page);
       await page.goto(route);
-      await expect(composer(page)).toBeEditable();
+      await ready(page);
       if (messages.length)
         await expect(
           page.getByRole("log").getByText("That shelf is empty.").last(),
@@ -528,6 +643,7 @@ test("@phone file limits explain each rejected batch and keep attachments that f
 }) => {
   seed(page, { max_files: 2, max_file_size: 1024, max_total_size: 1536 });
   await page.goto(route);
+  await ready(page);
   const picker = page.locator("input[type=file]").first();
   const file = (name: string, length: number) => ({
     name,
