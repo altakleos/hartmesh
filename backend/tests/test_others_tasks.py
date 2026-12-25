@@ -3,6 +3,7 @@
 Bob gives the synth of Alice something. Casey can use the synth, too.
 """
 
+import base64
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from urllib.parse import quote
@@ -152,8 +153,37 @@ async def test_it_comes_in_pages_with_the_same_few_queries(owner, given):
     assert seen == [row.id, *made] and len(queries) == 1
     whole, took = await page(owner.path)
     assert (len(whole["tasks"]), whole["next_cursor"], {took}) == (8, None, queries)
-    for wrong in ("?limit=0", "?limit=101", "?cursor=nothing"):
+    for wrong in ("?limit=0", "?limit=101", "?cursor=nothing", "?cursor=%C3%A4", "?cursor="):
         assert (await owner.ask("GET", owner.path + wrong, by=ALICE)).status_code == 422
+
+
+@pytest.mark.parametrize("over", ["stopped", "done", "withdrawn"])
+async def test_the_position_of_a_page_tells_nothing_of_a_task_the_list_leaves_out(owner, ask, given, monkeypatch, over):
+    monkeypatch.setattr("app.gateway.deps.get_config", lambda: SimpleNamespace(sandbox=SimpleNamespace(replicas=3)))
+    hidden = Owner(Task(owner.company, await given()), ask)
+    if over == "stopped":
+        await hidden.work("cancelled", settled_at=datetime.now(UTC))
+    elif over == "withdrawn":
+        await hidden.task.command(BOB, "cancel")
+    else:
+        outcome_id = await submit_fixture(owner.company.sf, {"id": hidden.task.id, "sources": []})
+        await hidden.task.command(BOB, "accept", outcome_id=outcome_id, evidence_revision=1, basis="outcome_statement", acknowledge_unchecked_sources=True)
+    # The page ends with the one that is over.
+    newest, moment, oldest = await given(), datetime(2026, 11, 3, 4, 5, 6, tzinfo=UTC), owner.task.id
+    for work_id, at in ((newest, moment + timedelta(days=1)), (hidden.task.id, moment), (oldest, moment - timedelta(days=1))):
+        await owner.company.write(AgentWorkRow, AgentWorkRow.id == work_id, created_at=at)
+    seen, path = [], owner.path + "?limit=2"
+    while path is not None:
+        answered = await owner.ask("GET", path, by=ALICE)
+        assert answered.status_code == 200, answered.text
+        shown = answered.json()
+        seen += [one["id"] for one in shown["tasks"]]
+        position = shown["next_cursor"] or ""
+        inside = base64.urlsafe_b64decode(position + "=" * (-len(position) % 4)).decode("latin-1")
+        for said_there in (answered.text, inside):
+            assert hidden.task.id not in said_there and "2026-11-03" not in said_there
+        path = f"{owner.path}?limit=2&cursor={quote(position)}" if position else None
+    assert seen == [newest, oldest]
 
 
 @pytest.mark.parametrize(

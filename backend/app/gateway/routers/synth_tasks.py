@@ -145,7 +145,7 @@ async def make_and_start_work(instance_id: str, body: MakeAndStart, request: Req
 
 @lists.get("/api/agent-instances/{instance_id}/others-tasks")
 @require_permission("agents", "read")
-async def list_others_tasks(instance_id: str, request: Request, limit: int = Query(50, ge=1, le=100), cursor: str | None = Query(None, max_length=200)):
+async def list_others_tasks(instance_id: str, request: Request, limit: int = Query(50, ge=1, le=100), cursor: str | None = Query(None, max_length=400)):
     """For the synth's owner: whose closed tasks there are and how each stands, and nothing of what they say."""
     try:
         return await OthersTasks(AgentWork(await _service(request))).list(actor=await _actor(request), instance_id=instance_id, limit=limit, cursor=cursor)
