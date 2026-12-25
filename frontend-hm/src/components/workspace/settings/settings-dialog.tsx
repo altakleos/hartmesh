@@ -299,8 +299,7 @@ export function SettingsDialog({
   const more = additional.filter(({ id }) => offered.more.includes(id));
   const administration = additional.filter(
     ({ id }) =>
-      offered.administration.includes(id) &&
-      !(id === "people" && peopleTaken),
+      offered.administration.includes(id) && !(id === "people" && peopleTaken),
   );
   const allRows = [...primary, ...more, ...administration];
   const active = defaultSection === "list" ? "account" : defaultSection;
