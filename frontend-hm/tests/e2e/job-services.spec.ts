@@ -140,10 +140,10 @@ async function arrange(
   await page.route("https://sign-in.example.test/**", (route) =>
     route.fulfill({ contentType: "text/html", body: "<h1>Allow it?</h1>" }),
   );
-  let told = false;
+  const told = { once: false, again: () => (told.once = false) };
   await page.route(/\/api\/connections(?:\?.*)?$/, (route) => {
-    const once = route.request().url().includes("returned=1") && !told;
-    if (once) told = true;
+    const once = route.request().url().includes("returned=1") && !told.once;
+    if (once) told.once = true;
     return route.fulfill({
       json: {
         services: [],
@@ -158,7 +158,7 @@ async function arrange(
     });
   });
   const open = (more = "") => page.goto(PATH + more);
-  return { now, writes, open };
+  return { now, writes, open, told };
 }
 
 const card = (page: Page) =>
@@ -286,11 +286,98 @@ test("the account is switched on, allowed more and switched off by keyboard @pho
   expect(writes).toEqual(["PUT", 'PUT {"choice":"with"}', "DELETE"]);
 });
 
+test("with a long message in the box, all of the card can be seen and pressed @phone", async ({
+  page,
+  baseURL,
+  isMobile,
+}) => {
+  test.skip(!isMobile, "The two smallest screens.");
+  test.setTimeout(60_000);
+  const { open } = await arrange(page, baseURL!, shop());
+  await open();
+  const box = page.getByRole("textbox", { name: "Message", exact: true });
+  await box.fill("Look at the shelves once more. ".repeat(20));
+  const send = page.getByRole("button", { name: "Send", exact: true });
+  for (const [width, height] of [
+    [320, 568],
+    [360, 640],
+  ] as const) {
+    await page.setViewportSize({ width, height });
+    await page.evaluate(() =>
+      document.documentElement.style.setProperty(
+        "font-size",
+        "200%",
+        "important",
+      ),
+    );
+    const at = `${width} by ${height}`;
+    await expect(send, at).toBeInViewport({ ratio: 1 });
+    // Everything in it, not only what has the focus, comes clear of the box.
+    for (const part of await card(page).locator("button, p, h2, h3").all()) {
+      if (!(await part.isVisible())) continue;
+      await expect(async () => {
+        await part.evaluate((item) => item.scrollIntoView({ block: "end" }));
+        const clear = await part.evaluate((item) => {
+          const seen = item.getBoundingClientRect();
+          const under = document
+            .querySelector("[data-message-box]")!
+            .closest("form")!
+            .getBoundingClientRect();
+          return Math.round(under.top - seen.bottom);
+        });
+        expect(clear, `${at}: ${await part.textContent()}`).toBeGreaterThan(-1);
+      }).toPass({ timeout: 5000 });
+    }
+    const connect = card(page).getByRole("button", { name: /^Connect/ });
+    await expect(async () => {
+      await box.focus();
+      await connect.focus();
+      await connect.evaluate((item) =>
+        item.scrollIntoView({ block: "nearest" }),
+      );
+      await expectPressableTarget(connect, 24);
+    }).toPass({ timeout: 10_000 });
+    await expectPressableTarget(send, 44);
+  }
+});
+
+test("a phone that is turned keeps the text and the file of the message @phone", async ({
+  page,
+  baseURL,
+}) => {
+  const { open } = await arrange(page, baseURL!, shop());
+  await page.setViewportSize({ width: 390, height: 844 });
+  await open();
+  await expect(card(page)).toBeVisible();
+  const box = page.getByRole("textbox", { name: "Message", exact: true });
+  await expect(box).toBeEditable();
+  await box.fill("Look at these shelves");
+  await page
+    .locator("input[type='file'][multiple]")
+    .first()
+    .setInputFiles({
+      name: "shelf-one.txt",
+      mimeType: "text/plain",
+      buffer: Buffer.from("1"),
+    });
+  const file = page.locator("form").getByText("shelf-one.txt").first();
+  await expect(file).toBeVisible();
+  for (const [width, height] of [
+    [844, 390],
+    [390, 844],
+  ] as const) {
+    await page.setViewportSize({ width, height });
+    await page.waitForTimeout(500);
+    await expect(box, `${width}`).toHaveValue("Look at these shelves");
+    await expect(file, `${width}`).toBeVisible();
+  }
+});
+
 test("what came of the sign-in is told on the card, and not again @phone", async ({
   page,
   baseURL,
 }) => {
-  const { open } = await arrange(
+  const { open, told } = await arrange(
     page,
     baseURL!,
     shop({ state: "in-use", choice: "without", ...connected }),
@@ -314,6 +401,23 @@ test("what came of the sign-in is told on the card, and not again @phone", async
   await expect(line).toContainText(
     "Sample Shop is connected as toni@example.com. Gardener can use it from your next message on.",
   );
+  // The line stands below the row, and is in view without a hand on a phone.
+  await page.setViewportSize({ width: 360, height: 720 });
+  await page.goto(PATH);
+  told.again();
+  await open("?connection_return=1");
+  await expect(line).toContainText("Sample Shop is connected");
+  await expect(line).toBeInViewport({ ratio: 0.95 });
+  await expectPressableTarget(line, 24);
+  // Laid out anew on a wider screen, the card still tells of it.
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await expect(line).toContainText("Sample Shop is connected");
+  const change = card(page).getByRole("button", {
+    name: "Change what it may do",
+  });
+  await change.focus();
+  await page.setViewportSize({ width: 360, height: 720 });
+  await expect(change).toBeFocused();
   await picture(page, "returned");
   await expect(page).not.toHaveURL(/connection_return/);
   await page.reload();
@@ -376,13 +480,6 @@ for (const [language, copy] of Object.entries(words) as [string, Copy][]) {
             }),
           )
           .toBe(true);
-        // Large text on the smallest screen leaves the conversation less height
-        // than a finger's target: the message box and its hint take the rest.
-        const cramped = await page.evaluate(
-          () =>
-            innerWidth === 320 &&
-            document.documentElement.style.fontSize === "200%",
-        );
         for (const control of await card(page)
           .locator("button:not([data-slot=switch])")
           .all()) {
@@ -394,7 +491,7 @@ for (const [language, copy] of Object.entries(words) as [string, Copy][]) {
             );
             await expectPressableTarget(
               control,
-              small && isMobile && !inText && !cramped ? 44 : 24,
+              small && isMobile && !inText ? 44 : 24,
             );
           }).toPass({ timeout: 15_000 });
         }

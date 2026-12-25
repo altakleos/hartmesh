@@ -37,6 +37,7 @@ import {
   useServiceNeeds,
   WORDS,
 } from "./job-services";
+import { useKeptFocus } from "./kept-focus";
 import { useSynthStartCopy } from "./use-synth-start-copy";
 
 /** The names of the files the person has sent in this conversation. */
@@ -160,6 +161,15 @@ export function JobCard(props: JobCardProps) {
   )
     return null;
   return <Card {...props} job={job} hide={() => setHidden(true)} />;
+}
+
+function KeptFocus({
+  place,
+  ...section
+}: { place: string } & React.ComponentProps<"section">) {
+  const part = useRef<HTMLElement>(null);
+  const onFocus = useKeptFocus(place, part);
+  return <section ref={part} onFocus={onFocus} {...section} />;
 }
 
 function Card({
@@ -319,7 +329,8 @@ function Card({
   if (empty || (done && missingIn.current !== threadId)) return null;
 
   return (
-    <section
+    <KeptFocus
+      place={synth.id}
       aria-label={done ? copy.has : copy.needs}
       data-theme-part="card"
       className="bg-card w-full rounded-[var(--card-radius)] border p-3 text-sm"
@@ -401,7 +412,7 @@ function Card({
       <Button
         type="button"
         variant="link"
-        className="px-0"
+        className="px-0 underline"
         // Gone once it is saved: a card that only seemed gone would come back.
         onClick={() =>
           save(
@@ -414,7 +425,7 @@ function Card({
       >
         {copy.hide}
       </Button>
-    </section>
+    </KeptFocus>
   );
 }
 

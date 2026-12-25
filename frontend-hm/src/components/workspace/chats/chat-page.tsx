@@ -728,7 +728,14 @@ export default function ChatPage() {
                   />
                 </Suspense>
               )}
-              <div className="flex min-h-0 max-w-full grow flex-col">
+              <div
+                className={cn(
+                  "flex min-h-0 max-w-full grow flex-col",
+                  // Where even the message box doesn't fit, its end is reached
+                  // by scrolling.
+                  !isWelcomeMode && "overflow-x-clip overflow-y-auto",
+                )}
+              >
                 {conversationLoad === "failed" ? (
                   <>
                     <ConversationLoadNotice />
