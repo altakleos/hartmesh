@@ -2029,6 +2029,11 @@ export function InputBox({
       ? matches.filter(({ kind }) => kind === "skill")
       : matches;
   }, [builtinSlashCommands, selectedSlashSkill, skills, slashSkillQuery]);
+  // Large text or a low screen: the conversation keeps its room. While a reply is
+  // written, the choice above the text needs room too, and Stop and Send stay.
+  const textRoom = busyComposer
+    ? "max-h-[min(12rem,27dvh,max(3rem,100dvh-20.5rem))]"
+    : "max-h-[min(12rem,27dvh)]";
   // A selected skill does not close the catalog: `/` reopens it so a skill can
   // be found by browsing and swapped without first clearing the chip.
   const showSkillSuggestions =
@@ -2979,7 +2984,7 @@ export function InputBox({
         <div className="absolute right-0 bottom-full left-0 z-40 mb-2 px-1">
           <div
             aria-label="Skill suggestions"
-            className="bg-popover/95 text-popover-foreground border-border max-h-72 overflow-y-auto rounded-xl border p-1 shadow-lg backdrop-blur-sm"
+            className="bg-popover/95 text-popover-foreground border-border max-h-[min(18rem,40dvh)] overflow-y-auto rounded-xl border p-1 shadow-lg backdrop-blur-sm"
             role="listbox"
           >
             {skillSuggestions.map((suggestion, index) => {
@@ -3545,7 +3550,12 @@ export function InputBox({
             />
           )}
           {selectedSlashSkill ? (
-            <div className="max-h-48 min-h-6 w-full min-w-0 cursor-text overflow-y-auto text-base leading-6 break-all whitespace-pre-wrap md:text-sm">
+            <div
+              className={cn(
+                "min-h-6 w-full min-w-0 cursor-text overflow-y-auto text-base leading-6 break-all whitespace-pre-wrap md:text-sm",
+                textRoom,
+              )}
+            >
               <SlashSkillChip
                 name={selectedSlashSkill.name}
                 className="mr-2 max-w-[min(11rem,45%)] align-top"
@@ -3589,6 +3599,7 @@ export function InputBox({
               data-message-box
               className={cn(
                 "min-h-6! w-full min-w-0 p-0! leading-6!",
+                textRoom,
                 earlyComposer && "relative",
               )}
               id={textareaId}
@@ -3805,7 +3816,7 @@ export function InputBox({
         </PromptInputFooter>
       </PromptInput>
       {!isWelcomeMode && (
-        <div className="bg-background invisible absolute right-0 -bottom-[17px] left-0 z-0 h-4 print:visible forced-colors:visible" />
+        <div className="bg-background absolute right-0 -bottom-4 left-0 z-0 hidden h-4 print:block forced-colors:block" />
       )}
 
       {earlyComposer && (
