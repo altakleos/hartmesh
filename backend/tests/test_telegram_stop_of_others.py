@@ -1,0 +1,250 @@
+"""``/stop`` in the chat of a synth's owner also ends work they cannot read, and says nothing of what it was."""
+
+import json
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+from uuid import uuid4
+
+import pytest
+import pytest_asyncio
+from _telegram_bot_test_support import make_update
+from _telegram_repository_test_support import db as db
+from sqlalchemy import select
+from test_telegram_activation import seeded_attempt
+from test_telegram_callback_commands import press
+from test_telegram_work_chat_runtime import installed_work_runtime
+from test_telegram_work_preview_recovery import dispatch
+from test_telegram_work_source_delivery import work_delivery as work_delivery
+from test_work_attention_pages import work_pages as work_pages
+
+from app.telegram_bots.turns import ChatTurns
+from deerflow.agent_instances import timed_tasks
+from deerflow.agent_instances.work_contract import DelegateWork
+from deerflow.persistence.agent_instances.model import AgentInstanceRow
+from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkEventRow, AgentWorkRow
+from deerflow.persistence.telegram_bots.model import TelegramActRow, TelegramCallbackRow, TelegramInboundMarkRow, TelegramOutboxRow
+from deerflow.runtime.runs.manager import CancelOutcome
+
+pytestmark = pytest.mark.asyncio
+SECRET = "Quincefold ledger"
+
+
+class Chat:
+    """The owner's chat with a synth that works on something of a colleague's."""
+
+    def __init__(self, e, owner):
+        self.e, self.owner, self.runs, self.stopped = e, owner, {}, []
+
+        async def cancel(run_id):
+            self.stopped.append(run_id)
+            return CancelOutcome.requested
+
+        self.manager = SimpleNamespace(get=AsyncMock(side_effect=lambda run_id, **_: self.runs.get(run_id)), cancel=AsyncMock(side_effect=cancel))
+
+    async def begins(self, work):
+        attempt_id, run, _manager = await seeded_attempt(SimpleNamespace(**{**vars(self.e), "work": work}))
+        self.runs[run.run_id] = run
+        self.e.http_app.state.run_manager = self.manager
+        return attempt_id, run.run_id
+
+    async def colleague_gives(self, *, opened=False):
+        e = self.e
+        work = await e.human.work.delegate(actor=e.actor, instance_id=e.instance.id, request=DelegateWork(operation_id=uuid4().hex, objective=SECRET, success_criteria=SECRET))
+        async with e.db.sessions.begin() as session:
+            (await session.get(AgentInstanceRow, e.instance.id)).sharing = "shared"
+            row = await session.get(AgentWorkRow, work["id"])
+            row.creator_id, row.open_to_everyone = "colleague", opened
+        return work, *await self.begins(work)
+
+    async def says(self, update_id, text):
+        assert await self.e.channel.handle_update(make_update(update_id, account=self.e.link.chat_id, text=text))
+        await self.e.channel._drain_ingress()
+
+    async def mark(self, message_id):
+        async with self.e.db.sessions() as session:
+            return await session.get(TelegramInboundMarkRow, (self.e.link.id, message_id, self.e.link.chat_id))
+
+    async def shown(self, message_id):
+        """The question "What should stop?" once it is sent, and its buttons."""
+        async with self.e.db.sessions() as session:
+            card = await session.scalar(select(TelegramOutboxRow).where(TelegramOutboxRow.payload["command_stop_intent"]["message_id"].as_integer() == message_id))
+        assert card is not None and card.parts
+        self.e.identity = card.id
+        await dispatch(self.e, message_id + 1)
+        assert not self.e.dispatch_errors, self.e.dispatch_errors
+        async with self.e.db.sessions() as session:
+            rows = list(await session.scalars(select(TelegramCallbackRow).where(TelegramCallbackRow.payload["anchor_outbox_id"].as_string() == card.id)))
+        return card.parts[0]["visible_text"], {row.payload["choice"]: row for row in rows}
+
+    async def presses(self, update_id, button):
+        self.e.channel.bot.request.enqueue("answerCallbackQuery", result=True)
+        update = press(self.e, update_id, button.id, message_id=button.message_id)
+        assert await self.e.channel.handle_update(update)
+        await self.e.channel._drain_ingress()
+        return update
+
+    async def replies(self):
+        """What it answered, with every word kept or sent for it."""
+        async with self.e.db.sessions() as session:
+            rows = list(await session.scalars(select(TelegramOutboxRow)))
+            kept = [row.payload for row in rows] + [row.parts for row in rows] + [mark.route_basis for mark in await session.scalars(select(TelegramInboundMarkRow))]
+        assert SECRET not in json.dumps(kept, default=str)
+        return [part["source_ref"]["key"] for row in rows for part in row.parts if row.dedupe_key.startswith("notice:command-stop-others:")]
+
+    async def stands(self, attempt_id):
+        async with self.e.db.sessions() as session:
+            return (await session.get(AgentWorkAttemptRow, attempt_id)).status
+
+    async def acts(self):
+        async with self.e.db.sessions() as session:
+            return list(await session.scalars(select(TelegramActRow).where(TelegramActRow.kind == "stop")))
+
+
+@pytest_asyncio.fixture
+async def chat(work_delivery, monkeypatch):
+    monkeypatch.setattr(timed_tasks, "SYNTH_TASKS_READY", True)
+    e = work_delivery
+    owner = await installed_work_runtime(e)
+    owner.host.turns = ChatTurns(owner.host)
+    e.acts = owner.host.acts
+    try:
+        yield Chat(e, owner)
+    finally:
+        await owner.host.turns.stop()
+        await owner.stop()
+
+
+async def test_the_owner_is_asked_first_and_everything_ends_it(chat):
+    _work, attempt_id, run_id = await chat.colleague_gives()
+    await chat.says(7001, "/stop")
+    assert chat.stopped == [] and await chat.stands(attempt_id) == "running"
+    text, buttons = await chat.shown(7001)
+    assert text == f"{chat.e.instance.name} is working on something else.\n\nWhat should stop?"
+    assert set(buttons) == {"all"}
+
+    update = await chat.presses(7003, buttons["all"])
+    assert chat.stopped == [run_id] and await chat.stands(attempt_id) == "stopping"
+    assert await chat.replies() == ["stop.others"]
+    assert await chat.acts() == [], "a saved act names the task"
+    assert (await chat.mark(7001)).route_complete
+    async with chat.e.db.sessions() as session:
+        event = await session.scalar(select(AgentWorkEventRow).where(AgentWorkEventRow.action == "stop"))
+        assert event.actor_id == chat.e.link.owner_user_id
+
+    assert await chat.e.channel.handle_update(update)
+    await chat.e.channel._drain_ingress()
+    assert chat.stopped == [run_id] and await chat.replies() == ["stop.others"]
+
+
+async def test_everything_is_the_owners_own_work_and_the_others(chat):
+    own_attempt, own_run = await chat.begins(chat.e.work)
+    _work, attempt_id, run_id = await chat.colleague_gives()
+    await chat.says(7011, "/stop")
+    text, buttons = await chat.shown(7011)
+    assert text.startswith(f"{chat.e.instance.name} is working on something else.")
+    assert set(buttons) == {"all", "attempt:" + own_attempt}
+    await chat.presses(7013, buttons["all"])
+    assert set(chat.stopped) == {own_run, run_id}
+    assert {await chat.stands(own_attempt), await chat.stands(attempt_id)} == {"stopping"}
+    assert await chat.replies() == ["stop.others"] and [act.work_id for act in await chat.acts()] == [chat.e.work["id"]]
+    assert (await chat.mark(7011)).route_complete
+
+
+async def test_one_of_the_owners_own_leaves_the_others_alone(chat):
+    own_attempt, own_run = await chat.begins(chat.e.work)
+    _work, attempt_id, _run_id = await chat.colleague_gives()
+    await chat.says(7021, "/stop")
+    _text, buttons = await chat.shown(7021)
+    await chat.presses(7023, buttons["attempt:" + own_attempt])
+    assert chat.stopped == [own_run] and await chat.stands(attempt_id) == "running"
+    assert await chat.replies() == [] and (await chat.mark(7021)).route_complete
+
+
+@pytest.mark.parametrize("change", ["ended", "newer", "handed-over", "late"])
+async def test_only_the_work_of_then_ends_and_only_by_its_owner(chat, change):
+    work, attempt_id, _run_id = await chat.colleague_gives()
+    await chat.says(7031, "/stop")
+    _text, buttons = await chat.shown(7031)
+    if change in {"ended", "newer"}:
+        async with chat.e.db.sessions.begin() as session:
+            attempt = await session.get(AgentWorkAttemptRow, attempt_id)
+            attempt.status, attempt.settled_at = "cancelled", chat.e.clock.now()
+    newer = (await chat.begins(work))[0] if change == "newer" else None
+    if change == "handed-over":
+        async with chat.e.db.sessions.begin() as session:
+            (await session.get(AgentInstanceRow, chat.e.instance.id)).owner_id = "colleague"
+            await chat.e.db.hold(session, chat.e.instance.id, chat.e.link.owner_user_id, "shared")
+    await chat.presses(7033, buttons["all"]) if change != "late" else None
+    if change == "late":
+        from app.telegram_bots import work_command_stop_others
+
+        stop, seen = work_command_stop_others.stop_one, []
+
+        async def interrupted(*args, **kwargs):
+            seen.append(args)
+            raise RuntimeError("Synthetic interruption")
+
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setattr(work_command_stop_others, "stop_one", interrupted)
+            await chat.presses(7033, buttons["all"])
+            assert seen and not (await chat.mark(7031)).route_complete
+        assert work_command_stop_others.stop_one is stop
+        chat.e.clock.advance(3601)
+        await chat.owner.recover_inputs(lambda: True, link_id=chat.e.link.id)
+        assert await chat.replies() == ["stop.failed"]
+    assert chat.stopped == []
+    assert await chat.stands(newer or attempt_id) == ("cancelled" if change == "ended" else "running")
+    if change != "handed-over":
+        assert await chat.replies() == ["stop.failed" if change == "late" else "stop.nothing"]
+        assert (await chat.mark(7031)).route_complete
+
+
+async def test_what_was_interrupted_goes_on_by_itself(chat, monkeypatch):
+    from app.telegram_bots import work_command_stop_others
+
+    _work, attempt_id, run_id = await chat.colleague_gives()
+    await chat.says(7041, "/stop")
+    _text, buttons = await chat.shown(7041)
+    with monkeypatch.context() as patch:
+        patch.setattr(work_command_stop_others, "dispatch_work_stop", AsyncMock(side_effect=RuntimeError("Synthetic interruption")))
+        await chat.presses(7043, buttons["all"])
+    assert await chat.stands(attempt_id) == "stopping" and chat.stopped == [] and not (await chat.mark(7041)).route_complete
+    await chat.owner.recover_inputs(lambda: True, link_id=chat.e.link.id)
+    assert chat.stopped == [run_id] and await chat.replies() == ["stop.others"] and (await chat.mark(7041)).route_complete
+
+
+async def test_a_colleague_learns_of_no_closed_task(chat):
+    _work, attempt_id, _run_id = await chat.colleague_gives()
+    async with chat.e.db.sessions.begin() as session:
+        (await session.get(AgentInstanceRow, chat.e.instance.id)).owner_id = "somebody"
+        await chat.e.db.hold(session, chat.e.instance.id, chat.e.link.owner_user_id, "shared")
+    await chat.says(7051, "/stop")
+    assert (await chat.mark(7051)).route_kind != "command_stop" and await chat.stands(attempt_id) == "running" and chat.stopped == []
+
+
+async def test_while_the_switch_is_off_nothing_of_it_is_there(chat, monkeypatch):
+    monkeypatch.setattr(timed_tasks, "SYNTH_TASKS_READY", False)
+    _work, attempt_id, _run_id = await chat.colleague_gives()
+    await chat.says(7061, "/stop")
+    assert (await chat.mark(7061)).route_kind != "command_stop" and await chat.stands(attempt_id) == "running" and chat.stopped == []
+
+
+async def test_it_is_kept_until_its_answer_is_sent_and_goes_then(chat):
+    from datetime import timedelta
+
+    from app.telegram_bots.retention import sweep_rows
+
+    await chat.colleague_gives()
+    await chat.says(7071, "/stop")
+    _text, buttons = await chat.shown(7071)
+    await chat.presses(7073, buttons["all"])
+    e = chat.e
+    await sweep_rows(e.db.sessions, e.clock.now() + timedelta(days=8), callback_max_age_days=180)
+    assert await chat.mark(7071) is not None
+    async with e.db.sessions.begin() as session:
+        for row in await session.scalars(select(TelegramOutboxRow)):
+            row.state, row.closed_at = "sent", e.clock.now()
+        mark = await session.get(TelegramInboundMarkRow, (e.link.id, 7071, e.link.chat_id))
+        mark.state, mark.closed_at = "done", e.clock.now()
+    await sweep_rows(e.db.sessions, e.clock.now() + timedelta(days=181), callback_max_age_days=180)
+    assert await chat.mark(7071) is None

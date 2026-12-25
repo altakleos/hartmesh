@@ -5,6 +5,8 @@ from app.channels.model_sentences import SENTENCES
 TEXTS: dict[str, str] = {
     "label.make_assignment": "Make this an assignment",
     "stop.which": "What should stop?",
+    "stop.others": "{name} is stopping the other work. Whoever gave it can resume it later.",
+    "work.something_else": "{name} is working on something else.",
     "label.stop_assignment": '"{objective}"',
     "label.stop_everything": "Everything",
     "label.stop_answer": "The answer",

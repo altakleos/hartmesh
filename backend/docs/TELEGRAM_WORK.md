@@ -1957,6 +1957,13 @@ Expired unselected choices close without native actions. A retired binding's
 maintenance uses Link -> Outbox -> Input locks and preserves pending SDK claims.
 Malformed families retain only their independently identified original scope.
 
+While `SYNTH_TASKS_READY` is on, the synth's owner also reaches running work on
+tasks they cannot read. `work_command_stop_others.py` keeps each by task id and
+the key of `OthersTasks`, in the basis' optional `others`. The question says only
+that the synth works on something else, is always asked, and gives these no
+button: `Everything` includes them. No act is saved, since an act holds the
+task's words; one reply, `stop_others_receipt`, answers for all of them.
+
 An active answer adds The answer and Everything choices using the actual
 ChatTurns origins, callback owner and publication captured before Work reads.
 `work_command_stop_answers.py` never constructs a replacement turn. Its durable

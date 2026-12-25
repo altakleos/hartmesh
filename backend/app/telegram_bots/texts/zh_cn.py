@@ -5,6 +5,8 @@ from app.channels.model_sentences import SENTENCES
 TEXTS: dict[str, str] = {
     "label.make_assignment": "设为任务",
     "stop.which": "要停止哪一项？",
+    "stop.others": "{name} 正在停止其他工作。交办任务的人之后可以恢复执行。",
+    "work.something_else": "{name} 正在处理其他工作。",
     "label.stop_assignment": "“{objective}”",
     "label.stop_everything": "全部停止",
     "label.stop_answer": "当前回答",

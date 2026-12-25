@@ -12,6 +12,7 @@ from app.telegram_bots.producer import ProductSourceRetired, _item, keyboard_cle
 from app.telegram_bots.work_actions import same_body
 from app.telegram_bots.work_command_stop_choices import CommandStopChoicePlans, CommandStopChoiceReader, choice_intent
 from app.telegram_bots.work_command_stop_origins import CommandStopProof, command_basis, operation_id, selected_targets
+from app.telegram_bots.work_command_stop_others import capture_others, run_others, selected_others
 from app.telegram_bots.work_news_delivery import WorkNewsSources
 from app.telegram_bots.work_result_identity import digest
 from app.telegram_bots.work_view_origins import anchor_signature
@@ -75,10 +76,11 @@ class WorkCommandStops:
                     buttons = work_buttons(detail.record, owner_id=link.owner_user_id, permissions=detail.permissions, held=detail.held, request=detail.request)
                     for line in buttons:
                         targets.extend({"work_id": detail.record["id"], "attempt_id": button["target_id"]} for button in line if button.get("kind") == "stop_attempt")
-                if not targets:
+                others = await capture_others(self.chat.views.reader.work, link)
+                if not targets and not others:
                     return False
-                selection = {"kind": "command", "choice": "attempt:" + targets[0]["attempt_id"]} if len(targets) == 1 and answer is None else None
-                basis = {"version": 1, "input": origin_facts(origin), "owner_user_id": link.owner_user_id, "instance_id": link.agent_ref, "answer": answer, "targets": targets, "selection": selection}
+                selection = {"kind": "command", "choice": "attempt:" + targets[0]["attempt_id"]} if len(targets) == 1 and answer is None and not others else None
+                basis = {"version": 1, "input": origin_facts(origin), "owner_user_id": link.owner_user_id, "instance_id": link.agent_ref, "answer": answer, "targets": targets, "selection": selection, **others}
                 async with self.callbacks.writer(link, guard) as writer:
                     mark = (await self.outbox.inbox._rows(writer, [origin]))[0]
                     self.outbox.inbox._current(link, mark)
@@ -154,6 +156,12 @@ class WorkCommandStops:
             except Exception as exc:
                 # Each original target owns an independent promise. A failed
                 # read or observation cannot prevent another target settling.
+                guard.current()
+                failure = failure or exc
+        if selected_others(basis):
+            try:
+                await run_others(self, link, origin, basis, guard=guard)
+            except Exception as exc:
                 guard.current()
                 failure = failure or exc
         if failure is not None:

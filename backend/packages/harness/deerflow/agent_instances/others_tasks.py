@@ -87,6 +87,16 @@ class OthersTasks:
             await self._owned(session, actor, instance_id)
             return {"tasks": await _found(session, instance_id, actor.subject_id)}
 
+    async def under_way(self, *, actor, instance_id) -> dict:
+        """The synth's name and what the owner could end of others' closed tasks: only ids and keys, never shown to anybody."""
+        async with self._sf() as session:
+            await self._owned(session, actor, instance_id)
+            work, attempt = AgentWorkRow, AgentWorkAttemptRow
+            query = select(work.id, attempt.id).join(attempt, attempt.work_id == work.id).join(AgentInstanceRow, AgentInstanceRow.id == work.instance_id)
+            query = query.where(work.instance_id == instance_id, attempt.status.in_(_CAN_END), not_(task_access.reads(actor.subject_id))).order_by(work.created_at, work.id)
+            name = await session.scalar(select(AgentInstanceRow.name).where(AgentInstanceRow.id == instance_id))
+            return {"name": name, "work": [{"work_id": work_id, "key": _key(attempt_id)} for work_id, attempt_id in await session.execute(query)]}
+
     async def stop(self, *, actor, instance_id, work_id, operation_id, key, can_stop) -> tuple[dict, str]:
         """Ask the work with this key to end. Returns the task as it now stands, and the attempt whose run is to be cancelled."""
 

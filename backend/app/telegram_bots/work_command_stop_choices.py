@@ -61,7 +61,10 @@ def present_stop_choices(source, basis, link):
             ]
         )
     keyboard.append([{"label": "label.stop_everything", "kind": "stop_which", "target_kind": "link", "target_id": link.id, "payload": {"choice": "all"}, "expires_at": source.work["expires_at"]}])
-    parts = tuple({"kind": "text", "html": chunk, "visible_text": visible_text(chunk), "protect_content": source.protected} for chunk in split_html(render("stop.which", basis["locale"])))
+    question = render("stop.which", basis["locale"])
+    if "others" in source.work["basis"]:
+        question = render("work.something_else", basis["locale"], name=source.work["basis"]["others"]["name"]) + "\n\n" + question
+    parts = tuple({"kind": "text", "html": chunk, "visible_text": visible_text(chunk), "protect_content": source.protected} for chunk in split_html(question))
     return WorkViewPresentation(parts, tuple(tuple(line) for line in canonical_keyboard(keyboard)))
 
 
@@ -93,10 +96,12 @@ class CommandStopChoiceProjection:
         self.details = [WorkDetailProjection(reader, link, value.record, value.request, expected=value) for value in details]
 
     def extend(self, query):
-        first = self.details[0]
-        result = first.extend(query, work_ids=[value.record["id"] for value in self.details])
-        for value in self.details:
-            value.column = first.column
+        result = query
+        if self.details:
+            first = self.details[0]
+            result = first.extend(query, work_ids=[value.record["id"] for value in self.details])
+            for value in self.details:
+                value.column = first.column
         self.column = len(result.column_descriptions)
         self.delivery_column = self.column
         delivery, mark, settings = aliased(TelegramOutboxRow), aliased(TelegramInboundMarkRow), aliased(TelegramPersonSettingsRow)
