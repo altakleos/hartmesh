@@ -615,6 +615,18 @@ FORMS.update(
 
 FORMS.update(
     {
+        "denied.respond": {"tasks": "只有此任务所属的人可以回答。"},
+        "denied.decide": {"tasks": "只有此任务所属的人可以做此决定。"},
+        "denied.accept": {"tasks": "只有此任务所属的人可以接受此结果。"},
+        "denied.changes": {"tasks": "只有此任务所属的人可以要求修改。"},
+        "denied.other": {"tasks": "只有此任务所属的人可以这样做。"},
+        "start.brief_changed": {"tasks": "保存这个任务后，{name}的职责说明发生了更改。此任务所属的人需要先在网页上确认任务仍然适合，{name}才能继续处理。"},
+        "work.status.needs_confirmation": {"tasks": "等待按新的职责说明确认"},
+    }
+)
+
+FORMS.update(
+    {
         "help.agent": {"no_voice": TEXTS["help.agent"].replace("、照片或语音消息", "、照片")},
         "privacy.synth": {"private": "只有你能使用 {name}，它永远无法共享。"},
         "privacy.memory": {

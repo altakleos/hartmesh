@@ -5,8 +5,12 @@ from types import SimpleNamespace
 
 import pytest
 
+from app.telegram_bots import errors
+from app.telegram_bots.execution_notices import execution_notice
+from app.telegram_bots.render import render_plain
 from app.telegram_bots.texts import en, zh_cn
 from deerflow.agent_instances import chat_tools, timed_tasks, work_tools
+from deerflow.agent_instances.contract import AlreadyAnswered, NotGiver
 from deerflow.agents.runtime_scope import ASSIGNMENT_QUESTION_RULE, RuntimeScope
 
 EVERYBODY = re.compile(r"\b(everyone|everybody|anyone|anybody|all colleagues|with access)\b|每个人|所有人|任何人|任何共享对象|大家", re.IGNORECASE)
@@ -42,6 +46,25 @@ def test_telegram_says_of_no_task_that_everybody_reads_it(language):
     assert len(texts) > 300
     found = {key for key, text in texts for part in re.split(r"(?<=[.!?。！？])\s*|\n", text) if EVERYBODY.search(part) and TASK.search(part)}
     assert found == ABOUT_ITS_MEMORY
+
+
+ONLY_THE_OWNER = ["denied.respond", "denied.decide", "denied.accept", "denied.changes", "denied.other", "start.brief_changed", "work.status.needs_confirmation"]
+
+
+@pytest.mark.parametrize("locale,owner", [("en", "owner"), ("zh-CN", "所有者")])
+@pytest.mark.parametrize("key", ONLY_THE_OWNER)
+def test_a_refusal_no_longer_names_the_synths_owner(monkeypatch, key, locale, owner):
+    assert owner in render_plain(key, locale, name="Nova")
+    monkeypatch.setattr(timed_tasks, "SYNTH_TASKS_READY", True)
+    assert owner not in render_plain(key, locale, name="Nova")
+
+
+def test_what_only_the_giver_does_is_refused_for_that_and_not_as_a_failure():
+    kinds = {"accept": "denied.accept", "decide": "denied.decide", "respond": "denied.respond", "changes_requested": "denied.changes", "activate": "denied.other"}
+    assert {kind: errors.text_key_for(kind, NotGiver()) for kind in kinds} == kinds
+    assert errors.text_key_for("respond", AlreadyAnswered("casey")) == "stale.changed_resend"
+    refused = {"state": "refused", "reason": NotGiver().reason, "cancel_requested_at": None}
+    assert [execution_notice(SimpleNamespace(kind=kind, **refused)).key for kind in ("activate", "stop")] == ["denied.other", "stop.not_yours"]
 
 
 def test_the_synth_is_told_who_reads_a_task_and_whom_it_asks(monkeypatch):

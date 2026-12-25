@@ -32,8 +32,8 @@ _START_REASONS = {
     "files-full": "start.refused.files-full",
     "superseded": "start.superseded",
 }
-# A Start is refused for the account's permissions ("ceiling") or because the person has no access to the synth.
-_ACCESS_REASONS = {"ceiling": "denied.start", "not-visible": "access.agent_off", "unavailable": "access.agent_off"}
+# A Start is refused for the account's permissions ("ceiling"), because the task is somebody else's or because the person has no access to the synth.
+_ACCESS_REASONS = {"ceiling": "denied.start", "not-giver": "denied.other", "not-visible": "access.agent_off", "unavailable": "access.agent_off"}
 
 
 def execution_notice(act, *, original=None, dispatch=None):
@@ -79,7 +79,6 @@ def execution_notice(act, *, original=None, dispatch=None):
         if act.state in {"pending", "waiting"}:
             return None
         if act.state in {"refused", "conflict"}:
-            return ExecutionNotice(
-                "stop.nothing" if act.reason == "no-running-attempt" else "denied.permission" if act.reason == "ceiling" else "stop.not_yours" if act.reason in {"denied", "not-owner", "ownerless", "grant-required"} else "stop.failed"
-            )
+            not_yours = act.reason in {"denied", "not-owner", "ownerless", "grant-required", "not-giver"}
+            return ExecutionNotice("stop.nothing" if act.reason == "no-running-attempt" else "denied.permission" if act.reason == "ceiling" else "stop.not_yours" if not_yours else "stop.failed")
     raise ValueError("unsupported-execution-outcome")

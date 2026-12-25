@@ -32,7 +32,7 @@ INSTANCE_RUN_STOP_REASONS: Mapping[str, str] = MappingProxyType(
 )
 # Why a saved action was refused for who the person is. "grant-required" and
 # "not-visible" are the reasons actions saved by earlier releases carry.
-ACCESS_REASONS = frozenset({"denied", "ceiling", "unavailable", "not-owner", "ownerless", "grant-required", "not-visible", "agent-not-active"})
+ACCESS_REASONS = frozenset({"denied", "ceiling", "unavailable", "not-owner", "ownerless", "grant-required", "not-visible", "agent-not-active", "not-giver"})
 CAPACITY_KEYS = frozenset({"busy.queued", "busy.thread", "busy.starting_elsewhere", "busy.two_conversations"})
 STORAGE_REFERENCE_WORDS: Mapping[str, str] = MappingProxyType(
     {
@@ -213,7 +213,9 @@ def text_key_for(kind, exc):
             return "link.limited"
         if reason == "attempt-unresolved":
             return "decide.wait" if kind in {"decide", "accept"} else "tap.failed"
-        if reason in {"not-owner", "ownerless"}:
+        if reason == "already-answered":
+            return "stale.changed_resend"
+        if reason in {"not-owner", "ownerless", "not-giver"}:
             return WORK_DENIALS.get(kind, "denied.other")
     if isinstance(exc, AgentDenied):
         return WORK_DENIALS.get(kind, "denied.other")

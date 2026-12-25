@@ -649,6 +649,21 @@ FORMS.update(
     }
 )
 
+# Once synths have scheduled tasks, a task belongs to whoever gave it.
+FORMS.update(
+    {
+        "denied.respond": {"tasks": "Only the person this task belongs to can answer it."},
+        "denied.decide": {"tasks": "Only the person this task belongs to can decide this."},
+        "denied.accept": {"tasks": "Only the person this task belongs to can accept this."},
+        "denied.changes": {"tasks": "Only the person this task belongs to can ask for changes."},
+        "denied.other": {"tasks": "Only the person this task belongs to can do that."},
+        "start.brief_changed": {
+            "tasks": "{name}'s brief changed after this task was saved. The person it belongs to has to confirm on the web that the task still fits before {name} can work on it.",
+        },
+        "work.status.needs_confirmation": {"tasks": "Waiting to be confirmed for the new brief"},
+    }
+)
+
 FORMS.update(
     {
         "help.agent": {"no_voice": TEXTS["help.agent"].replace(", a photo or a voice note", ", a photo")},
