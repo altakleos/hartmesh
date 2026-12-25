@@ -103,9 +103,10 @@ async function show(locale?: "zh-CN" | "en-US", view = "") {
     access: nav.user === "casey" ? "owner" : "shared",
   });
   server.synths = [synth];
+  let shown!: ReturnType<typeof renderSynth>;
   await act(
     async () =>
-      void renderSynth(
+      void (shown = renderSynth(
         <WorkPanel
           instance={synth}
           canRead
@@ -117,9 +118,10 @@ async function show(locale?: "zh-CN" | "en-US", view = "") {
           view={view as "edit"}
         />,
         locale,
-      ),
+      )),
   );
   if (!view) await screen.findByText("Which shelves?");
+  return shown;
 }
 const card = () => screen.getByText("Which shelves?").closest("section")!;
 const button = (name: string) => screen.queryByRole("button", { name });
@@ -629,6 +631,45 @@ test.each([
     ).toBeNull();
   },
 );
+
+test("closing whose answer was lost, and was stored, is never told as failed", async () => {
+  asks({ open_to_everyone: true });
+  const view = await show();
+  const control = await screen.findByRole("switch");
+  server.answers = [new Error("lost")];
+  const failed = /^That did not work/;
+  // The server stored it.
+  server.work = { ...server.work!, open_to_everyone: false };
+  // It is read again before the last of the other readings is there.
+  let go = () => undefined as void;
+  const last = new Promise<void>((done) => (go = done));
+  const answers = nav.fetch.getMockImplementation()!;
+  nav.fetch.mockImplementation(async (url: string, init?: RequestInit) => {
+    if (url.includes(`/work/${WORK}/history`)) await last;
+    return answers(url, init) as Promise<Response>;
+  });
+  await act(async () => void fireEvent.click(control));
+  await waitFor(() =>
+    expect(screen.getByRole("switch").getAttribute("aria-checked")).toBe(
+      "false",
+    ),
+  );
+  await act(async () => go());
+  await waitFor(() => expect(control.closest("[aria-busy=true]")).toBeNull());
+  expect(sent().map(({ path }) => path)).toEqual([
+    `/api/agent-instances/${NOVA}/work/${WORK}/open-to-everyone`,
+  ]);
+  expect(server.answers).toEqual([]);
+  expect(screen.queryByText(failed)).toBeNull();
+  server.work = { ...server.work, open_to_everyone: true };
+  await act(async () => void (await view.client.refetchQueries()));
+  await waitFor(() =>
+    expect(screen.getByRole("switch").getAttribute("aria-checked")).toBe(
+      "true",
+    ),
+  );
+  expect(screen.queryByText(failed)).toBeNull();
+});
 
 test("where it is not known whether everyone is asked, the focus is on what is told", async () => {
   asks();

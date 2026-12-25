@@ -891,6 +891,21 @@ describe("other people's closed tasks", () => {
     },
   );
 
+  test("whose stop failed while they went from the list have nothing to stop", async () => {
+    server.others = [other({ state: "working", at: since })];
+    server.answers = [json({ detail: "x" }, 503)];
+    await tab({}, undefined, id);
+    fireEvent.click(await screen.findByRole("button", { name: "Stop" }));
+    server.others = [];
+    await act(
+      async () =>
+        void fireEvent.click(screen.getByRole("button", { name: "Stop now" })),
+    );
+    await waitFor(() => expect(box()).toBe("Only Bo Lind can open this task."));
+    expect(screen.queryByText(/could not be stopped/)).toBeNull();
+    expect(screen.getByText(/^There is nothing to stop: Nova/)).toBeTruthy();
+  });
+
   test("keep the focus when the work ends by itself and Stop goes", async () => {
     server.others = [other({ state: "working", at: since })];
     const { client } = await tab({}, undefined, id);
@@ -939,8 +954,14 @@ describe("other people's closed tasks", () => {
     server.others = later();
     await act(async () => void (await client.refetchQueries()));
     await waitFor(() => expect(screen.queryByText(failed)).toBeNull());
-    const newer = screen.queryByText(/has already ended\. Nova is working/);
-    expect(!!newer).toBe(when === "newer work begins");
+    // Whoever pressed Stop learns how things are instead.
+    expect(
+      screen.getByText(
+        when === "newer work begins"
+          ? /has already ended\. Nova is working/
+          : /^There is nothing to stop: Nova/,
+      ),
+    ).toBeTruthy();
   });
 
   test("whose stop got stuck can be stopped again, after a failure and after a while", async () => {

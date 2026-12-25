@@ -448,6 +448,58 @@ it("retires an unconfirmed start once the page shows that it runs", async () => 
   await waitFor(() => expect(screen.queryByText(copy.unconfirmed)).toBeNull());
   expect(screen.queryByRole("button", { name: copy.retry })).toBeNull();
 });
+it("asks no more whether a withdrawal was saved once the page shows it", async () => {
+  let value = record();
+  rs.mocked(api.listWork).mockImplementation(async () => ({ work: [value] }));
+  rs.mocked(api.getWork).mockImplementation(async () => value);
+  rs.mocked(api.commandWork).mockRejectedValueOnce(new TypeError("offline"));
+  const view = show();
+  await open();
+  await press("Withdraw…");
+  await press("Withdraw");
+  await screen.findAllByText(/It is not confirmed that this was saved/);
+  value = record({ revision: 2, status: "cancelled" });
+  await act(() => view.client.invalidateQueries({ queryKey: ["agent-work"] }));
+  await waitFor(() =>
+    expect(screen.queryAllByText(/It is not confirmed/)).toEqual([]),
+  );
+  expect(screen.queryByRole("button", { name: copy.retry })).toBeNull();
+});
+it.each(["start", "withdrawal"])(
+  "tells of a lost %s only where it was asked for",
+  async (act_) => {
+    const other = record({
+      id: "9".repeat(32),
+      objective: "Count the shelves",
+    });
+    rs.mocked(api.listWork).mockResolvedValue({ work: [record(), other] });
+    rs.mocked(api.getWork).mockImplementation(async (_, id) =>
+      id === other.id ? other : record(),
+    );
+    rs.mocked(api.activateWork).mockRejectedValueOnce(new TypeError("offline"));
+    rs.mocked(api.commandWork).mockRejectedValueOnce(new TypeError("offline"));
+    show();
+    await open();
+    if (act_ === "start") await press("Work on this");
+    else {
+      await press("Withdraw…");
+      await press("Withdraw");
+    }
+    const told = act_ === "start" ? copy.unconfirmed : /It is not confirmed/;
+    await screen.findAllByText(told);
+    await open("Count the shelves");
+    await screen.findByRole("heading", { name: "Count the shelves" });
+    expect(screen.queryAllByText(told)).toEqual([]);
+    expect(screen.queryByRole("button", { name: copy.retry })).toBeNull();
+    // Nothing is locked there without a word.
+    expect(
+      screen.getByRole<HTMLButtonElement>("button", { name: "Work on this" })
+        .disabled,
+    ).toBe(false);
+    await open();
+    expect((await screen.findAllByText(told)).length).toBeGreaterThan(0);
+  },
+);
 const receipt: api.LifecycleOperation = {
   operation_id: "f".repeat(32),
   action: "suspend",

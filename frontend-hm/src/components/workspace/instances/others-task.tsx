@@ -25,6 +25,7 @@ import { cn } from "@/lib/utils";
 
 import { NARROW_BUTTON } from "./narrow-button";
 import { StopDialog } from "./stop-dialog";
+import { useStopTold } from "./stop-told";
 
 function useGiver(id: string | null) {
   const { t } = useI18n();
@@ -134,12 +135,15 @@ export function OthersTaskDetail({
   const capture = useSpaceActionSignal();
   const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [notice, setNotice] = useState<{
-    text: string;
-    /** The work whose stop it speaks of. */
-    attempt: string;
-    about: "failed" | "ended" | "newer";
-  } | null>(null);
+  const told = useStopTold(
+    instance.name,
+    {
+      of: task.id,
+      attempt: task.attempt,
+      over: !listed || !task.attempt,
+    },
+    { busy, tellEnd: true },
+  );
   // Names the work that was shown when Stop was pressed. Kept until the server
   // answered, so that asking again about the same work is the same request.
   const request = useRef<OthersStop>(undefined);
@@ -153,23 +157,7 @@ export function OthersTaskDetail({
     listed &&
     canStop &&
     !!task.attempt &&
-    (!stopping ||
-      late ||
-      (notice?.about === "failed" && notice.attempt === task.attempt));
-  // It goes with the work it speaks of, and does not come back.
-  if (notice && !busy) {
-    const replaced = !!task.attempt && notice.attempt !== task.attempt;
-    if (notice.about === "failed" && listed && replaced)
-      setNotice({
-        text: texts.newerWork(instance.name),
-        attempt: notice.attempt,
-        about: "newer",
-      });
-    else if (
-      notice.about === "ended" ? listed && replaced : !listed || !task.attempt
-    )
-      setNotice(null);
-  }
+    (!stopping || late || !!told.said?.failed);
   const offered = useRef(stoppable);
   useLayoutEffect(() => {
     // Stop had the focus and went with it.
@@ -192,7 +180,7 @@ export function OthersTaskDetail({
     const { attempt } = request.current;
     const signal = capture();
     setBusy(true);
-    setNotice(null);
+    told.clear();
     try {
       const stopped = await stopOthersTask(
         instance.id,
@@ -218,29 +206,16 @@ export function OthersTaskDetail({
     } catch (error) {
       if (signal.aborted) return;
       if (!(error instanceof InstanceApiError) || error.status >= 500) {
-        setNotice({ text: copy.stopFailed, attempt, about: "failed" });
+        told.failed(attempt);
         return;
       }
       request.current = undefined;
-      if (error.reason === "newer-work")
-        setNotice({
-          text: texts.newerWork(instance.name),
-          attempt,
-          about: "newer",
-        });
+      if (error.reason === "newer-work") told.newer();
       else if (error.status === 404 || error.reason === "already-ended")
-        setNotice({
-          text: copy.stopNothing(instance.name),
-          attempt,
-          about: "ended",
-        });
+        told.nothing(attempt);
       // Opened by its giver meanwhile, its own page comes here.
       else if (error.reason !== "task-open")
-        setNotice({
-          text: t.agentInstances.operationError,
-          attempt,
-          about: "failed",
-        });
+        told.failed(attempt, { text: t.agentInstances.operationError });
     } finally {
       if (!signal.aborted) {
         setBusy(false);
@@ -293,7 +268,7 @@ export function OthersTaskDetail({
             {copy.stop}
           </Button>
         )}
-        {notice && <p role="status">{notice.text}</p>}
+        {told.said && <p role="status">{told.said.text}</p>}
       </div>
       <StopDialog
         open={asking}

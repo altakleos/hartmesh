@@ -1,6 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useLayoutEffect, useRef, useState } from "react";
 
+import { useTold, type Page } from "@/core/acts/told";
 import * as api from "@/core/agent-instances/api";
 import {
   synthRefusal,
@@ -38,21 +39,19 @@ export function useSubmission(
   const lock = useRef(false);
   const [sending, setSending] = useState<Submission>();
   const [retry, setRetry] = useState<Submission>();
-  const [failure, setFailure] = useState("");
-  /** How things stood when the failure was first shown. */
-  const [failedAt, setFailedAt] = useState<string>();
-  const stands = JSON.stringify([
-    record.id,
-    record.status,
-    record.attempt?.id,
-    record.attempt?.status,
-    request?.id,
-    request?.state,
-  ]);
-  if (failure && !sending) {
-    if (failedAt === undefined) setFailedAt(stands);
-    else if (failedAt !== stands) setFailure("");
-  } else if (!failure && failedAt !== undefined) setFailedAt(undefined);
+  const about = request?.id ?? record.id;
+  const refusal = useTold<string, Page>(
+    {
+      of: about,
+      stands: JSON.stringify([
+        record.status,
+        record.attempt?.id,
+        record.attempt?.status,
+        request?.state,
+      ]),
+    },
+    { busy: !!sending },
+  );
   const [stale, setStale] = useState(false);
   const [legacyAnswered, setLegacyAnswered] = useState<string>();
   const [changeRequest, setChangeRequest] = useState<{
@@ -107,7 +106,7 @@ export function useSubmission(
     const signal = capture();
     setSending(action);
     setMissedStart(undefined);
-    setFailure("");
+    refusal.tell(null);
     setStale(false);
     setKept(undefined);
     setFaster(undefined);
@@ -239,12 +238,17 @@ export function useSubmission(
             typeof error.extra.path === "string"
               ? (error.extra.path.split("/").at(-1) ?? "")
               : "";
-          setFailure(
-            synthRefusal(t, error.reason, reader, {
-              file,
-              extra: error.extra,
-            }) ?? t.agentInstances.operationError,
-          );
+          refusal.tell({
+            of: about,
+            lost: false,
+            // The form goes with the question once it is answered.
+            wished: () => false,
+            said:
+              synthRefusal(t, error.reason, reader, {
+                file,
+                extra: error.extra,
+              }) ?? t.agentInstances.operationError,
+          });
           focus("[data-save-notice]");
         }
       } else {
@@ -276,7 +280,7 @@ export function useSubmission(
         : undefined,
     answeredHere: !!request && savedHere.current === request.id,
     legacyAnswered,
-    failure,
+    failure: refusal.said,
     stale: stale ? pages.stale : null,
     /** Who answered before this answer came; null where that is not known. */
     faster,

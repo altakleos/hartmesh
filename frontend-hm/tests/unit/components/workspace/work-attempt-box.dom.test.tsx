@@ -258,6 +258,64 @@ test.each(["cancelled", "failed", "succeeded"] as const)(
     ).toBeNull();
   },
 );
+const newer = (props: WorkAttemptBoxProps, id = "f".repeat(32)) => ({
+  ...props,
+  record: { ...props.record, attempt: { ...props.record.attempt!, id } },
+});
+test.each([
+  ["got no answer", () => Promise.reject(new TypeError("PRIVATE"))],
+  [
+    "came too late",
+    () =>
+      Promise.reject(
+        new api.InstanceApiError(409, "PRIVATE", "no-running-attempt"),
+      ),
+  ],
+])("a stop that %s says so once newer work is there", async (_, answer) => {
+  rs.mocked(api.commandWork).mockImplementationOnce(answer);
+  const props = options();
+  const view = show(props);
+  fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+  fireEvent.click(screen.getByRole("button", { name: "Stop now" }));
+  await screen.findByText(/could not be stopped|nothing to stop/);
+  view.rerender(view.ui(newer(props)));
+  expect(screen.getByRole("status").textContent).toBe(
+    "The work you wanted to stop has already ended. Researcher is working on this again.",
+  );
+  expect(screen.queryByRole("button", { name: /^Retry/ })).toBeNull();
+  expect(screen.getByRole("button", { name: "Stop" })).toBeTruthy();
+});
+test("newer work that comes while a stop is under way does not take its answer away", async () => {
+  let fail!: (error: Error) => void;
+  rs.mocked(api.commandWork).mockReturnValueOnce(
+    new Promise((_, reject) => (fail = reject)),
+  );
+  const props = options();
+  const view = show(props);
+  fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+  fireEvent.click(screen.getByRole("button", { name: "Stop now" }));
+  view.rerender(view.ui(newer(props)));
+  await act(async () => fail(new TypeError("PRIVATE")));
+  expect(screen.getByRole("status").textContent).toMatch(
+    /has already ended\. Researcher is working/,
+  );
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+test("newer work can be stopped although the stop of the last one arrived", async () => {
+  const props = options();
+  const view = show(props);
+  fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+  fireEvent.click(screen.getByRole("button", { name: "Stop now" }));
+  await screen.findByText(/^Stopping Researcher/);
+  view.rerender(view.ui(newer(props)));
+  expect(screen.queryByRole("status")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+  fireEvent.click(screen.getByRole("button", { name: "Stop now" }));
+  await waitFor(() => expect(api.commandWork).toHaveBeenCalledTimes(2));
+  expect(rs.mocked(api.commandWork).mock.calls[1]![2]).toMatchObject({
+    attempt_id: "f".repeat(32),
+  });
+});
 test("the owner stops what another person started", () => {
   const props = options();
   props.record.attempt!.requester_id = "colleague";

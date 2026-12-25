@@ -13,6 +13,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Switch } from "@/components/ui/switch";
+import { useTold, type Page } from "@/core/acts/told";
 import { hasCeiling } from "@/core/agent-instances/presentation";
 import { getSharing, type SynthView } from "@/core/agent-instances/synths";
 import { useAuth } from "@/core/auth/AuthProvider";
@@ -181,7 +182,10 @@ export function AskToOpen({
 }
 
 /** What the server says about who can open a task. */
-type Openness = Pick<SynthTask, "open_to_everyone" | "mine">;
+type Openness = Pick<SynthTask, "open_to_everyone" | "mine"> & {
+  /** Nobody answered, so it counts as open until it was read again. */
+  assumed?: boolean;
+};
 
 /**
  * For the line under a task's name; nothing where it is not known or goes
@@ -211,31 +215,36 @@ export function TaskSwitch({
   return typeof task.open_to_everyone === "boolean" &&
     task.mine &&
     hasCeiling(user?.permissions, "agents:write") ? (
-    <SavedSwitch {...props} open={task.open_to_everyone} />
+    <SavedSwitch {...props} task={task} />
   ) : null;
 }
 
 /**
  * Turns the switch of a stored task, and has every screen say what is stored.
  * `sent` is what was sent until then. `turn` tells whether it was stored.
- * `failed` goes once the task is known to stand as it was meant to.
  */
-export function useTurning(target: SwitchOf, open: boolean, stale: boolean) {
+export function useTurning(
+  target: SwitchOf,
+  { open_to_everyone, assumed }: Openness,
+  stale: boolean,
+) {
+  const open = !!open_to_everyone;
   const client = useQueryClient();
   const capture = useSpaceActionSignal();
   const busy = useRef(false);
   const [sent, setSent] = useState<boolean>();
-  const [failed, setFailed] = useState<{ next: boolean; stood?: true }>();
-  // Without an answer it counts as open until it was read again. Only what was
-  // read as it had been, and is as it was meant to be now, was done elsewhere.
-  if (failed && !failed.stood && failed.next !== open)
-    setFailed({ ...failed, stood: true });
-  if (failed?.stood && failed.next === open && !stale) setFailed(undefined);
+  // What the page shows until it was read again is not what the server said.
+  const reading = assumed && !stale;
+  const its = "task" in target ? target.task : target.work;
+  const failure = useTold<true, Page & { open: boolean }>(
+    stale ? undefined : { of: its, open },
+    { busy: sent !== undefined || reading },
+  );
   async function turn(next: boolean) {
     if (busy.current) return false;
     busy.current = true;
     const signal = capture();
-    setFailed(undefined);
+    failure.tell(null);
     setSent(next);
     const error: unknown = await turnSwitch(target, next, signal).then(
       () => null,
@@ -245,7 +254,6 @@ export function useTurning(target: SwitchOf, open: boolean, stale: boolean) {
       // What is stored now; without an answer it may be open. Reading it again
       // corrects this, and where that fails it goes on standing.
       const known = !error ? next : isRefused(error) ? open : true;
-      const its = "task" in target ? target.task : target.work;
       for (const queryKey of [["synth-tasks"], ["agent-work"]]) {
         await client.cancelQueries({ queryKey });
         client.setQueriesData<unknown>({ queryKey }, (read: unknown) => {
@@ -254,7 +262,11 @@ export function useTurning(target: SwitchOf, open: boolean, stale: boolean) {
             | null
             | undefined;
           return one?.id === its || one?.task?.id === its
-            ? { ...one, open_to_everyone: known }
+            ? {
+                ...one,
+                open_to_everyone: known,
+                assumed: !!error && !isRefused(error),
+              }
             : read;
         });
       }
@@ -267,10 +279,16 @@ export function useTurning(target: SwitchOf, open: boolean, stale: boolean) {
     busy.current = false;
     if (signal.aborted) return false;
     setSent(undefined);
-    setFailed(error ? { next } : undefined);
+    if (error)
+      failure.tell({
+        of: its,
+        lost: !isRefused(error),
+        wished: (page) => page.open === next,
+        said: true,
+      });
     return !error;
   }
-  return { sent, failed: !!failed && (stale || failed.next !== open), turn };
+  return { sent, failed: !!failure.said && !reading, turn };
 }
 
 /** At a question of a closed task: asks the giver, and then everyone. */
@@ -321,12 +339,12 @@ export function AskEveryone({
 function SavedSwitch({
   target,
   synth,
-  open,
+  task,
   stale,
 }: {
   target: SwitchOf;
   synth: Pick<SynthView, "id" | "name">;
-  open: boolean;
+  task: Openness;
   stale: boolean;
 }) {
   const { t, locale } = useI18n();
@@ -335,7 +353,8 @@ function SavedSwitch({
   const control = useRef<HTMLButtonElement>(null);
   const [asking, setAsking] = useState(false);
   const [heard, setHeard] = useState("");
-  const { sent, failed, turn } = useTurning(target, open, stale);
+  const { sent, failed, turn } = useTurning(target, task, stale);
+  const open = !!task.open_to_everyone;
   const now = sent === true || open;
   const line = (on: boolean) => (on ? copy.everyone(synth.name) : copy.onlyYou);
   async function send(next: boolean) {

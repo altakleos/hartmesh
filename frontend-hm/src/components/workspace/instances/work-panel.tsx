@@ -21,6 +21,7 @@ import {
   useTurning,
 } from "@/components/workspace/tasks/task-open";
 import { useKept } from "@/components/workspace/tasks/use-kept";
+import { useTold, type Page } from "@/core/acts/told";
 import {
   synthURL,
   type AssignmentView,
@@ -131,6 +132,35 @@ interface Props {
   view?: AssignmentView | null;
   lifecycleOperations?: api.LifecycleOperation[];
 }
+/** What came of the newest act on the assignments: a sentence, a refused start, or the same request once more. */
+interface Outcome {
+  error?: string;
+  start?: { refusal: Refusal; action: string; combined?: boolean };
+  retry?: Pending;
+}
+/** Whether the page shows what was asked for. A start that is only reserved may still need its retry. */
+function shows(intent: Pending, lost: boolean, before?: string | null) {
+  return ({ record }: Page & { record?: api.WorkRecord }) => {
+    if (!record || intent.kind === "delegate") return false;
+    if (intent.kind === "command")
+      return intent.body.action === "cancel"
+        ? record.status === "cancelled"
+        : intent.body.action === "reopen"
+          ? ["open", "blocked"].includes(record.status)
+          : intent.body.action === "reconcile_mandate" &&
+            !record.needs_mandate_reconciliation;
+    const { attempt } = record;
+    if (!attempt) return false;
+    if (!lost && unresolved(record)) return true;
+    return (
+      ["running", "stopping"].includes(attempt.status) ||
+      (!unresolved(record) &&
+        (attempt.activation_id === intent.body.operation_id ||
+          (before !== undefined && attempt.id !== before)))
+    );
+  };
+}
+
 type Pending =
   | {
       kind: "delegate";
@@ -144,6 +174,9 @@ type Pending =
       work: string;
       body: api.WorkActivation;
     };
+
+/** The place of an assignment that does not exist yet. */
+const NEW = "new";
 
 function unresolved(record: api.WorkRecord) {
   return (
@@ -212,11 +245,6 @@ function WorkControls({
     listPosition.current = { id, top: 0 };
   }, [isList]);
   const focusedView = useRef<string | null>(null);
-  const [pending, setPending] = useState<Pending | null>(null);
-  // Back and Forward can revisit a form while a different action is unconfirmed.
-  // Only the form that issued a submission may offer that submission again.
-  const canOpenNew = !pending || pending.kind === "delegate";
-  const creating = view === "new" && canOpenNew;
   const [newFormParent, setNewFormParent] = useState<string | null>(null);
   const selected =
     initialWork && /^[0-9a-f]{32}$/.test(initialWork) ? initialWork : null;
@@ -272,8 +300,7 @@ function WorkControls({
   function leaveForm(href: string) {
     if (href === window.history.state?.assignmentParent) window.history.back();
     else router.replace(href, { scroll: false });
-    setPending(null);
-    setError(null);
+    tellOutcome(null);
     setSuggested(undefined);
   }
   const [suggested, setSuggested] = useState<{
@@ -283,9 +310,6 @@ function WorkControls({
   }>();
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
-  const [error, setError] = useState<string | null>(null);
-  /** How things stood when it was first shown. */
-  const [errorAt, setErrorAt] = useState<string>();
   const [editRetry, setEditRetry] = useState<{
     work: string;
     revision: number;
@@ -298,21 +322,6 @@ function WorkControls({
         suggested?.source,
       ])
     : undefined;
-  const refusal = useRef<HTMLParagraphElement>(null);
-  useLayoutEffect(() => {
-    if (error && refusal.current) {
-      refusal.current.focus();
-      refusal.current.scrollIntoView?.({ block: "center" });
-    }
-  }, [error]);
-  const [activationFailure, setActivationFailure] = useState<{
-    work: string;
-    combined?: boolean;
-    /** The last one before it, if that is known. */
-    attempt?: string | null;
-    refusal: Refusal;
-    action: string;
-  } | null>(null);
   const [formVersion, setFormVersion] = useState(0);
   const [saved, setSaved] = useState<{ id: string; message: string } | null>(
     null,
@@ -347,6 +356,33 @@ function WorkControls({
     refetchInterval: ({ state: { data } }) =>
       data === null && listedOther ? false : 3000,
   });
+  const outcome = useTold<Outcome, Page & { record?: api.WorkRecord }>(
+    {
+      of: view === "new" ? NEW : (selected ?? NEW),
+      general: view === "new" || !selected,
+      attempt: detail.data?.attempt?.id,
+      over: ["completed", "cancelled"].includes(detail.data?.status ?? ""),
+      record: detail.data ?? undefined,
+    },
+    { busy },
+  );
+  const { said, tell: tellOutcome } = outcome;
+  const {
+    error = null,
+    start: refusedStart,
+    retry: pending = null,
+  } = said ?? {};
+  // Back and Forward can revisit a form while a different action is unconfirmed.
+  // Only the form that issued a submission may offer that submission again.
+  const canOpenNew = !pending || pending.kind === "delegate";
+  const creating = view === "new" && canOpenNew;
+  const refusal = useRef<HTMLParagraphElement>(null);
+  useLayoutEffect(() => {
+    if (error && refusal.current) {
+      refusal.current.focus();
+      refusal.current.scrollIntoView?.({ block: "center" });
+    }
+  }, [error]);
   // A task that went away meanwhile was in the same hands before.
   const known = useKept(selected, detail.data);
   // It leaves the list when it ends. What was open stays there, and says less.
@@ -434,33 +470,6 @@ function WorkControls({
     detail.data?.attempt?.status === "uncertain";
   const showingHistory = view === "history" && selected !== null && !other;
   const form = creating || !!editingRecord;
-  const seen = detail.data;
-  // The page shows what came of a start whose answer was lost.
-  if (
-    pending?.kind === "activate" &&
-    !busy &&
-    seen?.id === pending.work &&
-    seen.attempt &&
-    (["running", "stopping"].includes(seen.attempt.status) ||
-      (!unresolved(seen) &&
-        seen.attempt.activation_id === pending.body.operation_id))
-  ) {
-    setPending(null);
-    setError(null);
-  }
-  // A refusal goes with what it spoke about.
-  const stands = JSON.stringify([
-    selected,
-    seen?.status,
-    seen?.review_state,
-    seen?.human_input_request_id,
-    seen?.attempt?.id,
-    seen?.attempt?.status,
-  ]);
-  if (error && !busy && !form && !pending) {
-    if (errorAt === undefined) setErrorAt(stands);
-    else if (errorAt !== stands) setError(null);
-  } else if (!error && errorAt !== undefined) setErrorAt(undefined);
   const detailHref =
     attention?.href ??
     (selected
@@ -547,23 +556,17 @@ function WorkControls({
         ?.querySelector<HTMLElement>("[data-assignment-heading]")
         ?.focus({ preventScroll: true });
   }, [isOther, pageKey]);
-  useEffect(() => {
-    if (
-      activationFailure &&
-      detail.data?.id === activationFailure.work &&
-      (unresolved(detail.data) ||
-        !["open", "blocked"].includes(detail.data.status) ||
-        (activationFailure.attempt !== undefined &&
-          activationFailure.attempt !== (detail.data.attempt?.id ?? null)))
-    )
-      setActivationFailure(null);
-  }, [activationFailure, detail.data]);
   // It was given with "Now" a moment ago, and could not be started.
   useEffect(() => {
     const refusal = selected ? takeRefusal(selected) : null;
     if (selected && refusal)
-      setActivationFailure({ work: selected, refusal, action: copy.activate });
-  }, [selected, copy.activate]);
+      tellOutcome({
+        of: selected,
+        lost: false,
+        wished: ({ record }) => !!record && unresolved(record),
+        said: { start: { refusal, action: copy.activate } },
+      });
+  }, [selected, copy.activate, tellOutcome]);
   async function execute(intent: Pending) {
     const combined = intent.kind === "activate" && intent.combined;
     if (busyRef.current || !account.active) return;
@@ -571,9 +574,19 @@ function WorkControls({
     const signal = captureSignal();
     setBusy(true);
     setSaved(null);
-    setPending(intent);
-    setError(null);
-    setActivationFailure(null);
+    const of = intent.kind === "delegate" ? NEW : intent.work;
+    const before =
+      detail.data?.id === of ? (detail.data.attempt?.id ?? null) : undefined;
+    const tell = (said: Outcome, lost = false, attempt?: string | null) =>
+      tellOutcome({
+        of,
+        lost,
+        attempt,
+        wished: shows(intent, lost, before),
+        onOver: intent.kind === "command" && intent.body.action === "reopen",
+        said,
+      });
+    tell({ retry: intent }, true);
     try {
       const result =
         intent.kind === "delegate"
@@ -592,7 +605,7 @@ function WorkControls({
                 signal,
               );
       if (signal.aborted || !account.active) return;
-      setPending(null);
+      tellOutcome(null);
       const edited = intent.kind === "command" && intent.body.action === "edit";
       if (intent.kind === "delegate") storeAssignmentText(intent.draftKey);
       if (intent.kind === "delegate" || edited) {
@@ -633,9 +646,9 @@ function WorkControls({
         failure.status >= 400 &&
         failure.status < 500;
       let observed: api.WorkRecord | null = null;
+      let unreserved = false;
       if (definite && failure.reason === "work-changed" && !combined) {
-        setPending(null);
-        setError(pages.stale);
+        tell({ error: pages.stale });
         await client.invalidateQueries({ queryKey: key });
         if (
           !signal.aborted &&
@@ -654,7 +667,7 @@ function WorkControls({
         return;
       }
       if (definite) {
-        let unreserved = intent.kind !== "activate";
+        unreserved = intent.kind !== "activate";
         if (intent.kind === "activate") {
           try {
             const current = await api.getWork(instance.id, intent.work, signal);
@@ -668,36 +681,39 @@ function WorkControls({
           }
         }
         if (signal.aborted || !account.active) return;
-        if (unreserved) setPending(null);
       }
-      if (
-        definite &&
-        intent.kind === "activate" &&
-        observed &&
-        unresolved(observed)
-      ) {
-        setPending(null);
-      } else if (definite && intent.kind === "activate" && observed) {
-        setActivationFailure({
-          work: intent.work,
-          combined,
-          attempt: observed.attempt?.id ?? null,
-          refusal: readRefusal(failure) ?? { extra: {} },
-          action: observed.attempt ? copy.resume : copy.activate,
-        });
+      if (definite && intent.kind === "activate" && observed) {
+        if (unresolved(observed)) tellOutcome(null);
+        else
+          tell(
+            {
+              start: {
+                combined,
+                refusal: readRefusal(failure) ?? { extra: {} },
+                action: observed.attempt ? copy.resume : copy.activate,
+              },
+            },
+            false,
+            observed.attempt?.id ?? null,
+          );
       } else
-        setError(
-          definite && intent.kind !== "activate"
-            ? (synthRefusal(t, failure.reason, reader, {
-                file:
-                  typeof failure.extra.path === "string"
-                    ? (failure.extra.path.split("/").at(-1) ?? "")
-                    : "",
-                extra: failure.extra,
-              }) ?? t.agentInstances.operationError)
-            : intent.kind === "command"
-              ? pages.commandUnconfirmed
-              : copy.unconfirmed,
+        tell(
+          {
+            retry: unreserved ? undefined : intent,
+            error:
+              definite && intent.kind !== "activate"
+                ? (synthRefusal(t, failure.reason, reader, {
+                    file:
+                      typeof failure.extra.path === "string"
+                        ? (failure.extra.path.split("/").at(-1) ?? "")
+                        : "",
+                    extra: failure.extra,
+                  }) ?? t.agentInstances.operationError)
+                : intent.kind === "command"
+                  ? pages.commandUnconfirmed
+                  : copy.unconfirmed,
+          },
+          !unreserved,
         );
       if (definite) await client.invalidateQueries({ queryKey: key });
     } finally {
@@ -768,16 +784,15 @@ function WorkControls({
           {error}
         </p>
       )}
-      {selected === activationFailure?.work &&
-        !activationFailure.combined &&
+      {refusedStart &&
+        !refusedStart.combined &&
         !detailUnavailable &&
-        detail.data &&
-        !unresolved(detail.data) && (
+        detail.data && (
           <WorkActivationRefusal
             instance={instance}
             reader={reader}
-            refusal={activationFailure.refusal}
-            action={activationFailure.action}
+            refusal={refusedStart.refusal}
+            action={refusedStart.action}
             capacity={capacity}
           />
         )}
@@ -1054,10 +1069,7 @@ function WorkControls({
                       />
                     }
                     startFailure={
-                      activationFailure?.combined &&
-                      activationFailure.work === selected
-                        ? activationFailure.refusal
-                        : undefined
+                      refusedStart?.combined ? refusedStart.refusal : undefined
                     }
                     actionError={error}
                     record={detail.data}
@@ -1730,7 +1742,7 @@ function WorkDetail({
     record.task
       ? { task: record.task.id }
       : { instance: instance.id, work: record.id },
-    !!liveRecord.open_to_everyone,
+    liveRecord,
     stale,
   );
   const askedEveryone = useRef(false);
