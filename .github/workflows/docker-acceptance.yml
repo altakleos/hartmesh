@@ -64,8 +64,9 @@ jobs:
         run: |
           instance_image=$(backend/.venv/bin/python -c 'import yaml; print(yaml.safe_load(open("deploy/compose/config.yaml", encoding="utf-8"))["sandbox"]["image"])')
           relay_image=$(backend/.venv/bin/python -c 'import yaml; print(yaml.safe_load(open("deploy/compose/config.yaml", encoding="utf-8"))["sandbox"]["network"]["proxy_image"])')
-          docker pull "$instance_image"
-          docker pull "$relay_image"
+          # Shorter limits than the script's ten minutes, so that every try fits this job.
+          PULL_PINNED_TIMEOUT=150 bash scripts/pull_pinned_images.sh "$instance_image"
+          PULL_PINNED_TIMEOUT=30 bash scripts/pull_pinned_images.sh "$relay_image"
           echo "HARTMESH_INSTANCE_AIO_IMAGE=$instance_image" >> "$GITHUB_ENV"
       - name: Qualify actual disk, inode, staging and native view limits
         working-directory: backend

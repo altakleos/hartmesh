@@ -14,8 +14,8 @@ SCRIPT = ROOT / "scripts/pull_pinned_images.sh"
 HERE = "ghcr.io/example/present@sha256:" + "a" * 64
 AWAY = "ghcr.io/example/absent@sha256:" + "b" * 64
 
-# A docker that has the images named in $PRESENT, fails the first $FAILS pulls,
-# and stalls on the first pull when $STALL is set.
+# A docker that has the images named in $PRESENT, fails the first $FAILS pulls
+# with $SAYS on stderr, and stalls on the first pull when $STALL is set.
 FAKE_DOCKER = """#!/usr/bin/env bash
 echo "$*" >> "$CALLS"
 case "$1 $2" in
@@ -23,7 +23,7 @@ case "$1 $2" in
   "pull --quiet")
     count=$(grep -c '^pull ' "$CALLS")
     if [ -n "${STALL:-}" ] && [ "$count" -eq 1 ]; then exec "$REAL_SLEEP" 30; fi
-    if [ "$count" -le "$FAILS" ]; then echo "registry said no" >&2; exit 7; fi
+    if [ "$count" -le "$FAILS" ]; then echo "${SAYS:-registry said no}" >&2; exit 7; fi
     echo "$3" ;;
   *) exit 99 ;;
 esac
@@ -128,6 +128,38 @@ def test_bad_settings_are_refused(tmp_path, env):
 def test_no_image_is_a_usage_error(tmp_path):
     result, _ = _run(tmp_path)
     assert result.returncode == 2 and "usage:" in result.stderr
+
+
+@pytest.mark.parametrize(
+    ("says", "fails"),
+    [('Get "https://ghcr.io/v2/": EOF', 1), ('Get "https://ghcr.io/v2/": EOF', 99), ("manifest unknown", 99)],
+    ids=["one EOF", "EOF every time", "manifest unknown"],
+)
+def test_the_log_names_the_image_and_shows_what_the_registry_said(tmp_path, says, fails):
+    result, calls = _run(tmp_path, AWAY, fails=fails, env={"SAYS": says})
+    assert says in result.stderr and f"::{AWAY}: " in result.stdout
+    if fails == 1:
+        assert result.returncode == 0 and len(_pulls(calls)) == 2 and _sleeps(tmp_path) == ["15"]
+    else:
+        # A permanent error costs two pauses and no more.
+        assert result.returncode == 7 and len(_pulls(calls)) == 3 and _sleeps(tmp_path) == ["15", "45"]
+        assert f"::error title=Image pull failed::{AWAY}" in result.stdout
+
+
+# A pull with no time limit of its own. A comment on the line above that starts
+# "# Bare pull:" says why one is wanted.
+BARE_PULL = re.compile(r"^(?:(?:if|!|sudo|then|do)\s+)*docker\s+(?:image\s+|compose\s+)?pull\b|(?:&&|\|\||;)\s*(?:sudo\s+)?docker\s+(?:image\s+)?pull\b")
+
+
+def test_no_workflow_pulls_an_image_without_trying_again():
+    found = []
+    for path in sorted([*(ROOT / ".github/workflows").glob("*.y*ml"), *(ROOT / ".github/actions").rglob("*.y*ml")]):
+        lines = [line.strip() for line in path.read_text(encoding="utf-8").splitlines()]
+        for number, line in enumerate(lines):
+            command = line.removeprefix("- ").removeprefix("run:").strip()
+            if BARE_PULL.search(command) and not lines[number - 1].startswith("# Bare pull:"):
+                found.append(f"{path.relative_to(ROOT)}:{number + 1}: {line}")
+    assert not found, "use scripts/pull_pinned_images.sh:\n" + "\n".join(found)
 
 
 def test_the_compose_lanes_ask_the_registry_only_for_missing_images():
