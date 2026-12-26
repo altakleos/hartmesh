@@ -4,6 +4,7 @@ from datetime import UTC, datetime
 
 import pytest
 from _telegram_repository_test_support import db as db
+from _telegram_work_test_support import look_again
 from sqlalchemy import select
 from test_telegram_bot_adapter import message
 from test_telegram_outbox_workers import Clock
@@ -212,6 +213,7 @@ async def test_protected_full_preview_requires_the_saved_reveal_receipt(work_del
     e.clock.advance(10)
     assert await e.sender.tick() == 1
     await e.sender.drain()
+    await look_again(e)
     assert not [call for call in e.channel.bot.request.calls if call.endpoint == "editMessageText"]
     async with e.db.sessions() as reader:
         assert (await reader.get(TelegramOutboxRow, e.identity)).state == "skipped"

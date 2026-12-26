@@ -10,10 +10,11 @@ from app.telegram_bots.producer import ProductSourceRetired
 from app.telegram_bots.result_notice_sources import fields
 from app.telegram_bots.scheduled_notices import task_title
 from app.telegram_bots.settings import format_time
+from app.telegram_bots.task_relations import is_told, owns_the_synth
 from app.telegram_bots.work_actions import same_body
 from app.telegram_bots.work_event_source import event_signature
 from app.telegram_bots.work_result_identity import digest
-from deerflow.agent_instances import agent_access, timed_tasks
+from deerflow.agent_instances import timed_tasks
 from deerflow.agent_instances.work_execution import TIME_LIMIT
 from deerflow.persistence.agent_instances.model import AgentConversationRow, AgentInstanceRow
 from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkEventRow
@@ -78,7 +79,11 @@ class AttemptNotice:
         elif attempt.contained_reason == "lifecycle" or (piece.activation_id == attempt.activation_id and piece.outcome == "paused"):
             # A new brief stops work as a pause does, and may have come with one.
             reason = "paused" if instance.definition_revision == attempt.definition_revision else "changed"
-        return {"task": task_title(task.title), "reason": reason, "limit": piece.limit_seconds if reason == "limit" else None, "next": next_time(task, self.clock)}
+        from app.gateway.synth_worker import STARTS
+
+        # Without any right nothing was read about them.
+        blocked = bool(self.route_permissions) and not self.route_permissions.issuperset(STARTS)
+        return {"task": task_title(task.title), "reason": reason, "limit": piece.limit_seconds if reason == "limit" else None, "next": next_time(task, self.clock), **({"blocked": True} if blocked else {})}
 
     def qualify(self, rows, event, work, instance, attempt, activation, intent):
         run, intervened, supervisor = rows[0][self.column : self.column + 3]
@@ -88,7 +93,8 @@ class AttemptNotice:
         if (
             attempt is None
             or activation is None
-            or (attempt.work_id, attempt.activation_id, attempt.requester_id, attempt.status) != (work.id, activation.operation_id, self.link.owner_user_id, expected_status)
+            or (attempt.work_id, attempt.activation_id, attempt.status) != (work.id, activation.operation_id, expected_status)
+            or not is_told(rows[0][2], self.link.owner_user_id, {attempt.requester_id})
             or attempt.settled_at is None
             or (activation.work_id, activation.instance_id, activation.action) != (work.id, instance.id, "activate")
             or contained
@@ -118,7 +124,8 @@ class AttemptNotice:
         if key == "attempt.stopped_restart" and intervened or key == "attempt.no_result" and (event.result.get("status") != "open" or event.result.get("outcome") is not None or event.result.get("blocker") is not None):
             raise ProductSourceRetired()
         reason = attempt.contained_reason if contained else run.stop_reason if run is not None and key == "attempt.failed" else None
-        manager = agent_access.manages(rows[0][2])
+        # Full files are the synth's, so this is about its owner.
+        manager = owns_the_synth(rows[0][2])
         user = rows[0][5]
         limited = any(row[7] is not None and row[7].role != "admin" and (not user.oauth_issuer or row[7].issuer == issuer_key(user.oauth_issuer)) for row in rows) if user.oauth_id and user.oauth_provider else False
         thread_id, excerpt = None, None

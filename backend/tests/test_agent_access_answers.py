@@ -117,6 +117,7 @@ ROUTES = {
     "others-tasks": ("GET", AGENT + "/others-tasks", {}),
     "stop-others-task": ("POST", AGENT + f"/others-tasks/{WORK}/stop", {"json": {"operation_id": OPERATION, "attempt": "a" * 32}}),
     "open-to-everyone": ("PUT", AGENT + f"/work/{WORK}/open-to-everyone", {"json": {"open": False}}),
+    "opened": ("POST", AGENT + f"/work/{WORK}/opened", {"json": {"key": "k"}}),
     "command": ("POST", AGENT + f"/work/{WORK}/commands", {"json": {"operation_id": OPERATION, "expected_revision": STALE, "expected_assignment_revision": STALE, "action": "cancel"}}),
     "input": (
         "POST",
@@ -170,7 +171,7 @@ ROUTES = {
     "leave-conversation": ("POST", AGENT + "/conversations/{thread_id}/participants/leave", {"json": {}}),
 }
 # These exist only once synths have tasks at set times, which is so while one of them is asked.
-WITH_SET_TIMES = {"tasks", "make-and-start", "others-tasks", "stop-others-task", "open-to-everyone"}
+WITH_SET_TIMES = {"tasks", "make-and-start", "others-tasks", "stop-others-task", "open-to-everyone", "opened"}
 
 # These are there only behind the gate; every other route is asked as released.
 ONCE_OPEN = {"needed-services", "choose-for-my-connection", "choose-for-connection", "keep-first-conversation", "note-given-file", "forget-given-file", "hide-card"}
@@ -179,6 +180,7 @@ ANSWERS = {
     "gone": (404, {"detail": "This synth is not available.", "reason": "unavailable"}),
     "not-owner": (403, {"detail": "Only alice, who owns Analyst, can do this.", "reason": "not-owner", "owner_id": "alice"}),
     "not-giver": (403, {"detail": "Only whoever gave the task decides who sees it.", "reason": "not-giver"}),
+    "not-in-hand": (403, {"detail": "Only whoever gave the task can do this.", "reason": "not-giver"}),
     "ownerless": (409, {"detail": "Analyst has no owner right now, so this cannot be changed. An administrator can assign an owner.", "reason": "ownerless"}),
     "pending": (409, {"detail": "Something else is being done to Analyst right now. Try again when it has finished.", "reason": "lifecycle-pending", "operation_id": PENDING}),
     "no-person": (409, {"detail": "carol cannot be chosen, because their account is turned off or no longer exists.", "reason": "person-unavailable", "user_id": "carol"}),

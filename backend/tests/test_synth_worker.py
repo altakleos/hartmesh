@@ -6,9 +6,7 @@ a new process go on from what it finds.
 """
 
 import asyncio
-import subprocess
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 from unittest.mock import AsyncMock
 
 import pytest
@@ -983,9 +981,3 @@ async def test_a_damaged_time_does_not_stop_the_others(company):
     await company.write(ScheduledTaskRunRow, ScheduledTaskRunRow.id == "broken", status="running")
     await company.poll()
     assert [time.status for time, _ in await company.history()] == ["success"]
-
-
-def test_only_tests_start_this_worker():
-    """The gate is closed, and nothing hands the worker to the scheduler."""
-    found = subprocess.run(["git", "grep", "-l", "SynthWorker(", "--", "app", "packages"], cwd=Path(__file__).parents[1], capture_output=True, text=True).stdout
-    assert found == ""

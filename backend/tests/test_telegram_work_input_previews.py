@@ -4,6 +4,7 @@ from uuid import uuid4
 
 import pytest
 from _telegram_repository_test_support import db as db
+from _telegram_work_test_support import look_again
 from sqlalchemy import select
 from test_telegram_work_control_admission import admissions, stage
 from test_telegram_work_input_capture import accept, capture, prompt
@@ -173,6 +174,7 @@ async def test_final_sdk_input_proof_rejects_changed_accepted_origin(work_delive
     e.clock.advance(10)
     await e.sender.tick()
     await e.sender.drain()
+    await look_again(e)
     async with e.db.sessions() as reader:
         assert (await reader.get(TelegramOutboxRow, identity)).state == "skipped"
     assert changed and not [call for call in e.channel.bot.request.calls[before:] if call.endpoint == "sendMessage"]

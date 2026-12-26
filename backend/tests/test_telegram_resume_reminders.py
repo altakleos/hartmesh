@@ -7,6 +7,7 @@ from uuid import uuid4
 import pytest
 from _telegram_bot_test_support import ManualClock
 from _telegram_repository_test_support import db as db
+from _telegram_work_test_support import look_again
 from sqlalchemy import select
 from test_telegram_bot_adapter import message
 from test_telegram_work_news_delivery import prepare
@@ -132,6 +133,7 @@ async def test_reminder_obeys_quiet_summary_and_question_preferences(work_delive
         message(e.channel.bot.request, identity=2711)
     await e.sender.tick()
     await e.sender.drain()
+    await look_again(e)
     if expected == "sent":
         assert not e.dispatch_errors, e.dispatch_errors
     async with e.db.sessions() as reader:
@@ -196,6 +198,7 @@ async def test_reminder_skips_after_actual_work_transition_at_final_boundary(wor
     clock.advance(3610)
     assert await e.sender.tick() == 1
     await e.sender.drain()
+    await look_again(e)
     assert changed and not [call for call in e.channel.bot.request.calls if call.endpoint == "sendMessage"]
     async with e.db.sessions() as reader:
         row = await reader.get(TelegramOutboxRow, item.id)
@@ -313,6 +316,7 @@ async def test_reminder_final_settings_fence_observes_summary_enable(work_delive
     clock.advance(3610)
     assert await e.sender.tick() == 1
     await e.sender.drain()
+    await look_again(e)
     assert len(reads) >= 2 and not [call for call in e.channel.bot.request.calls if call.endpoint == "sendMessage"]
     async with e.db.sessions() as reader:
         row = await reader.get(TelegramOutboxRow, item.id)

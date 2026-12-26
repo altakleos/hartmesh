@@ -9,13 +9,15 @@ from sqlalchemy.orm import aliased
 
 from app.telegram_bots.attention_authority import prepare_attention
 from app.telegram_bots.callbacks import CallbackGroup, CallbackRefused, _aware, _row, _validate_rows
+from app.telegram_bots.errors import text_key_for
 from app.telegram_bots.inbox import InboxRow, validate_chat_file
 from app.telegram_bots.links import prepare_publication_guard
 from app.telegram_bots.producer import keyboard_cleanup_row
 from app.telegram_bots.work_actions import _ACT_SCOPE, same_body
 from app.telegram_bots.work_input_capture import _TEXT
 from app.telegram_bots.work_interaction_delivery import acknowledged_source
-from deerflow.agent_instances.contract import AgentConflict, AgentDenied
+from deerflow.agent_instances import task_access, timed_tasks
+from deerflow.agent_instances.contract import AgentConflict, AgentDenied, NotGiver
 from deerflow.agent_instances.human_input import HumanInput
 from deerflow.agent_instances.human_input_contract import Respond
 from deerflow.persistence.agent_instances.human_input import HumanInputRequestRow
@@ -137,6 +139,9 @@ class WorkCardInputs:
                 else:
                     for row in rows:
                         self.callbacks._usable(row)
+                    if data["purpose"] == "comment" and timed_tasks.SYNTH_TASKS_READY and not await task_access.held_by(writer, [data["work_id"]], link.owner_user_id):
+                        # Refused before anything is used up: the card's buttons go on deciding.
+                        raise NotGiver
                     composed.fresh_capture = True
                     composed.require_current = data["version"] == 4
                     operation = uuid4().hex
@@ -172,6 +177,15 @@ class WorkCardInputs:
                 return composed.captured
 
         return await await_drained(perform())
+
+    async def refuse(self, link, origin, *, source_outbox_id, guard):
+        """Answer a reply that ``capture`` refused with ``NotGiver``. It ends with that, and its card stays as it is."""
+        async with self.callbacks.writer(link, guard) as writer:
+            name = acknowledged_source(link, await writer.get(TelegramOutboxRow, source_outbox_id)).request["instance_name"]
+            mark = InboxRow.from_row((await self.inbox._rows(writer, [origin]))[0])
+            held = await self.inbox.route(mark, kind="work_card_hold", target_id=source_outbox_id, basis={"source_outbox_id": source_outbox_id}, operation_ids=[], session=writer)
+            parts = [{"kind": "text", "source_ref": {"key": text_key_for("respond", NotGiver()), "values": {"name": name}}, "reply_to_message_id": origin.message_id}]
+            await self.plans.outbox.plan_product(link, source_id=f"work-card-refused:{source_outbox_id}.{origin.message_id}", parts=parts, inbox_rows=[held], finish_route=True, session=writer)
 
     async def stage(self, link, origin, *, guard):
         async def perform():

@@ -10,7 +10,7 @@ from app.telegram_bots.producer import ProductSourceRetired
 from app.telegram_bots.work_actions import same_body, thaw
 from app.telegram_bots.work_input_capture import _TEXT
 from app.telegram_bots.work_input_lifetime import input_current
-from deerflow.agent_instances.contract import AgentConflict
+from deerflow.agent_instances.contract import AgentConflict, NotGiver
 from deerflow.persistence.telegram_bots.model import TelegramActRow, TelegramInboundMarkRow
 from deerflow.utils.file_io import await_drained
 
@@ -277,7 +277,11 @@ class WorkFileInputs:
         return await await_drained(perform())
 
     async def _apply(self, channel, link, origin, source, guard, *, recover=False):
-        captured = await self.cards.capture(link, origin, source_outbox_id=source, guard=guard)
+        try:
+            captured = await self.cards.capture(link, origin, source_outbox_id=source, guard=guard)
+        except NotGiver:
+            await self.cards.refuse(link, origin, source_outbox_id=source, guard=guard)
+            return True
         # A submitted response owns its file intent. Its canonical receipt must
         # survive Home changes and file-journal collection without another put.
         if "work_action_id" not in captured.route_basis:

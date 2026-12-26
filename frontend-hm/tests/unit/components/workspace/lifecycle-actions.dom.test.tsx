@@ -229,6 +229,41 @@ test("a running assignment is named and the explicit stop-and-apply preserves th
   expect(calls[1]![1].operation_id).toBe(calls[0]![1].operation_id);
   expect(calls[1]![1]).not.toHaveProperty("only_if_idle");
 });
+test("work that the reader cannot open is not named when it is in the way", async () => {
+  rs.mocked(api.changeInstanceLifecycle).mockRejectedValueOnce(
+    new api.InstanceApiError(409, "private", "work-in-flight", undefined, {
+      run_ids: ["run-one", "run-two"],
+    }),
+  );
+  const named = {
+    work_id: "work",
+    objective: "Check the totals",
+    requester_id: "colleague",
+    started_at: "2026-11-01T00:00:00Z",
+  };
+  rs.mocked(synths.getSynth).mockResolvedValue({
+    ...agent,
+    working: true,
+    activity: {
+      ...agent.activity,
+      assignments: [
+        named,
+        {
+          work_id: null,
+          objective: null,
+          requester_id: null,
+          started_at: null,
+        },
+      ],
+    },
+  });
+  show();
+  fireEvent.click(screen.getByRole("button", { name: "Save brief" }));
+  const dialog = await screen.findByRole("dialog");
+  // Naming one alone would say that it is all there is.
+  expect(dialog.textContent).not.toMatch(/null|Check the totals/);
+  expect(dialog.textContent).toContain("Saving the brief restarts Researcher");
+});
 test("empty run_ids retries once without a needless interruption dialog", async () => {
   rs.mocked(api.changeInstanceLifecycle).mockRejectedValueOnce(
     new api.InstanceApiError(409, "private", "work-in-flight", undefined, {

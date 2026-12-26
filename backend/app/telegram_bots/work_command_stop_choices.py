@@ -21,6 +21,7 @@ from app.telegram_bots.work_news_sources import WorkNewsRead
 from app.telegram_bots.work_result_identity import digest
 from app.telegram_bots.work_view_sources import WorkViewReader, detail_read
 from app.telegram_bots.work_views import WorkViewPresentation
+from deerflow.agent_instances import task_access
 from deerflow.persistence.telegram_bots.model import TelegramInboundMarkRow, TelegramOutboxRow, TelegramPersonSettingsRow
 from deerflow.utils.file_io import await_drained
 
@@ -45,6 +46,8 @@ def present_stop_choices(source, basis, link):
     if source.work["basis"]["answer"] is not None:
         keyboard.append([{"label": "label.stop_answer", "kind": "stop_which", "target_kind": "link", "target_id": link.id, "payload": {"choice": "answer"}, "expires_at": source.work["expires_at"]}])
     for target, detail in zip(source.work["basis"]["targets"], source.work["details"], strict=True):
+        if detail is None:
+            continue
         objective = " ".join(detail["record"]["objective"].split())
         title = objective if len(objective) <= 24 else objective[:24] + "…"
         keyboard.append(
@@ -61,7 +64,11 @@ def present_stop_choices(source, basis, link):
             ]
         )
     keyboard.append([{"label": "label.stop_everything", "kind": "stop_which", "target_kind": "link", "target_id": link.id, "payload": {"choice": "all"}, "expires_at": source.work["expires_at"]}])
-    parts = tuple({"kind": "text", "html": chunk, "visible_text": visible_text(chunk), "protect_content": source.protected} for chunk in split_html(render("stop.which", basis["locale"])))
+    question = render("stop.which", basis["locale"])
+    others = source.work["basis"].get("others")
+    if others is not None and (others["unread"] or None in source.work["details"]):
+        question = render("work.something_else", basis["locale"], name=others["name"]) + "\n\n" + question
+    parts = tuple({"kind": "text", "html": chunk, "visible_text": visible_text(chunk), "protect_content": source.protected} for chunk in split_html(question))
     return WorkViewPresentation(parts, tuple(tuple(line) for line in canonical_keyboard(keyboard)))
 
 
@@ -74,7 +81,9 @@ class CommandStopChoiceReader(WorkViewReader):
                 if mark is None:
                     raise ProductSourceRetired()
                 basis = command_basis(mark)
-            details = [await self.detail(link, target["work_id"]) for target in basis["targets"]]
+                # The owner may end what they cannot read any more, but it is not named.
+                named = [target["work_id"] for target in basis["targets"] if "others" not in basis or await task_access.may_read(reader, target["work_id"], link.owner_user_id)]
+            details = [await self.detail(link, target["work_id"]) if target["work_id"] in named else None for target in basis["targets"]]
             clock = await self.prepare_clock(link, item)
             projection = CommandStopChoiceProjection(self, link, item, basis=basis, details=details, clock=clock)
             prepared = await prepare_attention(self, link)
@@ -89,14 +98,17 @@ class CommandStopChoiceProjection:
         self.reader, self.link, self.item, self.expected, self.clock = reader, link, item, source, clock
         self.intent = choice_intent(item)
         self.basis = thaw(source.work["basis"]) if source is not None else basis
-        details = [detail_read(value) for value in source.work["details"]] if source is not None else details
-        self.details = [WorkDetailProjection(reader, link, value.record, value.request, expected=value) for value in details]
+        details = [detail_read(value) if value is not None else None for value in source.work["details"]] if source is not None else details
+        self.unnamed = [value is None for value in details]
+        self.details = [WorkDetailProjection(reader, link, value.record, value.request, expected=value) for value in details if value is not None]
 
     def extend(self, query):
-        first = self.details[0]
-        result = first.extend(query, work_ids=[value.record["id"] for value in self.details])
-        for value in self.details:
-            value.column = first.column
+        result = query
+        if self.details:
+            first = self.details[0]
+            result = first.extend(query, work_ids=[value.record["id"] for value in self.details])
+            for value in self.details:
+                value.column = first.column
         self.column = len(result.column_descriptions)
         self.delivery_column = self.column
         delivery, mark, settings = aliased(TelegramOutboxRow), aliased(TelegramInboundMarkRow), aliased(TelegramPersonSettingsRow)
@@ -130,8 +142,10 @@ class CommandStopChoiceProjection:
                 raise ProductSourceRetired()
             value.check_with_permissions(matching, held)
             details.append(value.source)
+        named = iter(details)
+        shown = [None if unnamed else next(named) for unnamed in self.unnamed]
         expires = aware(mark.accepted_at) + timedelta(days=self.reader.links.config.callbacks.max_age_days)
-        data = thaw({"intent": self.intent, "basis": self.basis, "details": tuple(asdict(value) for value in details), "timezone": settings.timezone, "expires_at": expires.isoformat()})
+        data = thaw({"intent": self.intent, "basis": self.basis, "details": tuple(asdict(value) if value is not None else None for value in shown), "timezone": settings.timezone, "expires_at": expires.isoformat()})
         source = WorkNewsRead(None, "command.stop", {}, any(value.protected for value in details), data, digest([self.link.id, self.link.binding_generation, self.intent]), digest(data))
         if self.expected is not None and not same_body(asdict(source), asdict(self.expected)):
             raise ProductSourceRetired()

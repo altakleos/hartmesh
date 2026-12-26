@@ -15,9 +15,11 @@ from deerflow.agent_instances.contract import Refusal
 from deerflow.persistence.agent_instances.human_input import HumanInputRequestRow, HumanInputResponseRow
 from deerflow.persistence.agent_instances.model import AgentInstanceRow
 from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkEventRow, AgentWorkRow
+from deerflow.persistence.run.model import RunRow
 from deerflow.persistence.scheduled_task_details.model import NEW_OWNER, NO_OWNER, Held, ScheduledTaskActRow, ScheduledTaskDetailsRow, ScheduledTaskPieceRow
 from deerflow.persistence.scheduled_task_runs.model import ScheduledTaskRunRow
 from deerflow.persistence.scheduled_tasks.model import ACTIVE_RUN_STATUSES, TERMINAL_TASK_STATUSES, ScheduledTaskRow
+from deerflow.runtime.run_origin import origin_kind_of
 
 SYNTH_TASKS_READY = False
 
@@ -80,6 +82,18 @@ async def made_by(session, work_id: str) -> dict | None:
     piece = ScheduledTaskPieceRow
     found = (await session.execute(select(piece.task_id, piece.occurrence_id).where(piece.work_id == work_id))).one_or_none() if SYNTH_TASKS_READY else None
     return found and {"id": found.task_id, "time": found.occurrence_id if await newest(session, found.task_id) != work_id else None}
+
+
+async def started_by_schedule(session, attempt: AgentWorkAttemptRow) -> bool:
+    """Whether a time that came began this attempt, and not a person who pressed something."""
+    time, piece = ScheduledTaskRunRow, ScheduledTaskPieceRow
+    its_time = select(time.trigger).join(piece, piece.occurrence_id == time.id).where(piece.work_id == attempt.work_id, piece.activation_id == attempt.activation_id)
+    trigger = await session.scalar(its_time) if SYNTH_TASKS_READY else "manual"
+    if trigger is not None:
+        return trigger != "manual"
+    # A date that goes on with answered work leaves no time behind (``use_up_date``), but the run says it.
+    run = await session.get(RunRow, attempt.run_id) if attempt.run_id is not None else None
+    return run is not None and origin_kind_of(run.metadata_json) == "schedule"
 
 
 async def last_made(session, task_id: str) -> str | None:

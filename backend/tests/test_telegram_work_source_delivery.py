@@ -7,7 +7,7 @@ from uuid import uuid4
 import pytest
 import pytest_asyncio
 from _telegram_repository_test_support import db as db
-from _telegram_work_test_support import other_space
+from _telegram_work_test_support import look_again, other_space
 from sqlalchemy import select
 from test_telegram_bot_adapter import message
 from test_work_attention_pages import work_pages as work_pages
@@ -119,13 +119,15 @@ async def test_final_work_snapshot_refuses_changes_after_source_preparation(work
     monkeypatch.setattr(sources.settings, "get", withdraw)
     assert await e.sender.tick() == 1
     await e.sender.drain()
+    await look_again(e)
     assert changed and e.dispatch_errors
     assert not any(call.endpoint == "sendMessage" for call in e.channel.bot.request.calls)
     async with e.db.sessions() as reader:
         row = await reader.get(TelegramOutboxRow, e.identity)
         if retire == "claim":
             assert row.claim_id == "foreign-claim"
-        elif retire == "work_revision":
+        elif retire in {"work_revision", "grant"}:
+            # Without access nothing is sent, and what is queued waits, as when it was queued only now.
             assert row.state == "pending"
         else:
             assert row.state == "skipped"
@@ -267,6 +269,7 @@ async def test_reference_access_is_rechecked_with_the_claim_before_sdk_dispatch(
     monkeypatch.setattr(sources.settings, "get", withdraw)
     assert await e.sender.tick() == 1
     await e.sender.drain()
+    await look_again(e)
     assert changed
     assert not any(call.endpoint == "sendMessage" for call in e.channel.bot.request.calls)
     async with e.db.sessions() as reader:

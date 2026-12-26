@@ -64,8 +64,15 @@ const taskListsEnglish = {
       : `Its ${count} scheduled tasks do not run either.`,
   withHandOver: (count: number, firstName: string) =>
     count === 1
-      ? `Its scheduled task is off until ${firstName} resumes it.`
-      : `Its ${count} scheduled tasks are off until ${firstName} resumes them.`,
+      ? `Its scheduled task is off until ${firstName} resumes it. ${firstName} can then read it, with all results.`
+      : `Its ${count} scheduled tasks are off until ${firstName} resumes them. ${firstName} can then read them, with all results.`,
+  /** Of a synth at work on what the reader cannot open. */
+  somethingElse: (name: string) => `${name} is working on something else.`,
+  /** What people get with a synth, or with several. */
+  sharing: (name?: string) =>
+    name
+      ? `The people you add can talk to ${name}, open its library and see the tasks that are open to everyone. They cannot read your conversations, and you cannot read theirs. Sharing gives ${name} none of their files.`
+      : "The people you add can talk to these synths, open their library and see the tasks that are open to everyone. They cannot read your conversations, and you cannot read theirs. Sharing gives the synths none of their files.",
 };
 export type TaskListTexts = typeof taskListsEnglish;
 
@@ -125,8 +132,13 @@ const taskListsChinese: TaskListTexts = {
       : `它的 ${count} 个定时任务也不会执行。`,
   withHandOver: (count, firstName) =>
     count === 1
-      ? `它的定时任务将关闭，直到 ${firstName} 恢复。`
-      : `它的 ${count} 个定时任务将关闭，直到 ${firstName} 恢复。`,
+      ? `它的定时任务将关闭，直到 ${firstName} 恢复。此后，${firstName} 可以阅读它及其全部结果。`
+      : `它的 ${count} 个定时任务将关闭，直到 ${firstName} 恢复。此后，${firstName} 可以阅读它们及其全部结果。`,
+  somethingElse: (name) => `${name} 正在处理其他工作。`,
+  sharing: (name) =>
+    name
+      ? `添加的人可以与 ${name} 对话、打开它的资料库，并查看对所有人开放的任务。他们无法阅读你的对话，你也无法阅读他们的对话。共享不会将他们的文件交给 ${name}。`
+      : "你添加的人可以与这些 Synth 对话、打开它们的资料库，并查看对所有人开放的任务。他们无法阅读你的对话，你也无法阅读他们的对话。共享不会让 Synth 获得对方的任何文件。",
 };
 
 export function taskListsTranslations(locale: Locale): TaskListTexts {

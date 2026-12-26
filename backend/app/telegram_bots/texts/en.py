@@ -5,6 +5,8 @@ from app.channels.model_sentences import SENTENCES
 TEXTS: dict[str, str] = {
     "label.make_assignment": "Make this an assignment",
     "stop.which": "What should stop?",
+    "stop.others": "{name} is stopping this work. Whoever gave it can resume it later.",
+    "work.something_else": "{name} is working on something else.",
     "label.stop_assignment": '"{objective}"',
     "label.stop_everything": "Everything",
     "label.stop_answer": "The answer",
@@ -254,6 +256,7 @@ TEXTS: dict[str, str] = {
     "ask.saved_echo": 'Saved as your answer: "{text}"',
     "ask.saved_next": "Saved. {name} has not picked this up yet.",
     "ask.saved_for": "Only {person} can resume it.",
+    "ask.saved_for_nobody": "Nobody can resume it at the moment.",
     "ask.saved_running": "Saved. {name} is working and will read it.",
     "ask.cant_saved": "Noted. The question stays open for someone who can answer.",
     "ask.cant_saved_manager": "Noted. The question stays open. To let {name} go on without this, change the assignment to say so, then resume.",
@@ -267,6 +270,7 @@ TEXTS: dict[str, str] = {
     "denied.accept": "Only {name}'s owner can accept this.",
     "denied.changes": "Only {name}'s owner can ask for changes.",
     "denied.other": "Only {name}'s owner can do that.",
+    "denied.not_giver": "Only whoever gave this task can do that.",
     "denied.permission": "Your account does not have the permission for this. Ask an administrator.",
     "stale.changed_resend": "This changed since the message was sent. The current version is below.",
     "stale.closed": "This question is closed.",
@@ -688,6 +692,7 @@ TEXTS.update(
     {
         "ask.info": 'Question for "{objective}"\n{name} asks: {question}\nWhy: {reason}\nWanted: {expected_response}',
         "ask.decision": 'Decision needed for "{objective}"\n{name} asks: {question}\nWhy: {reason}\nWanted: {expected_response}',
+        "ask.works_for": "{name}, working for {person}",
         "ask.comment_line": 'Comment from {person}: "{text}"',
         "review.ready": 'Ready for review: "{objective}"\n{name} reports: {statement}',
         "concealed.question": "A question is waiting.",

@@ -184,7 +184,12 @@ export function SynthTaskRow({
   const pages = assignmentPagesTranslations(locale);
   const texts = taskListsTranslations(locale);
   const times = taskTimeFormat(task, locale, copy);
-  const next = nextOf(task, locale, copy, schedulerRunning);
+  const next = nextOf(
+    task,
+    locale,
+    copy,
+    schedulerRunning && task.next_blocked !== "ceiling",
+  );
   const standing = taskStanding(task);
   const day = "at" in standing && standing.at ? times.day(standing.at) : "";
   const waiting =

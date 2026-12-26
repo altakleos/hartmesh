@@ -142,7 +142,8 @@ async def test_what_cannot_start_keeps_the_answer_and_waits_for_the_giver(room):
     assert told(await room.answer(CASEY)) == {"started": False, "waits_for": "bob"}
     (kept,) = await room.company.rows(HumanInputResponseRow)
     assert (kept.actor_id, await room.began()) == ("casey", [])
-    assert await room.task.waits(BOB, "answered")
+    assert await room.task.to_resume(BOB) == [(room.task.id, "casey", "answered")]
+    assert not await room.task.waits(BOB, "answered")
 
 
 async def test_the_giver_who_may_not_start_work_is_asked_first(room, monkeypatch):

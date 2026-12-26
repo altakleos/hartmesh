@@ -772,8 +772,8 @@ export function createEnUS(product: string): Translations {
         takeOff: (person) => `Take ${person} off the list`,
         givesOne: (name) =>
           `The people you add can talk to ${name}, open its library and see its assignments. They cannot read your conversations, and you cannot read theirs. Sharing gives ${name} none of their files.`,
-        peopleGetOne: (remembers) =>
-          `The people you add can use it, open its library, see its assignments and read its instructions. They can't open your conversations${remembers ? ", but it may tell them things you told it" : ""}.`,
+        peopleGetOne: (remembers, onlyOpenTasks) =>
+          `The people you add can use it, open its library, see ${onlyOpenTasks ? "the tasks that are open to everyone" : "its assignments"} and read its instructions. They can't open your conversations${remembers ? ", but it may tell them things you told it" : ""}.`,
         failedOne: (name) => `${name} could not be shared. Try again.`,
         failedMany: "The sharing could not be changed. Try again.",
         sharedTitle: "Shared",
