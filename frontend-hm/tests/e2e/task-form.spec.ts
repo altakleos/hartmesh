@@ -672,3 +672,33 @@ for (const zh of [false, true])
     await form.locator("button[type=submit]").click();
     await shoot("10");
   });
+
+for (const zh of [false, true])
+  test(`@phone a day that has passed is not said to run, Chinese ${zh}`, async ({
+    page,
+  }) => {
+    const { form, sent } = await open(page, { zh });
+    await form.getByRole("radio", { name: zh ? "单次" : "Once" }).check();
+    const day = form.getByLabel(zh ? "日期" : "Day", { exact: true });
+    const box = form.getByTestId("schedule-preview");
+    await day.fill("2027-01-04");
+    await expect(box).toContainText(zh ? "执行" : "Runs ");
+    await day.fill("2026-01-01");
+    await expect(box).toBeHidden();
+    const past = form.getByText(
+      zh ? "该时间已过，请选择更晚的时间。" : /That time has passed/,
+    );
+    await expect(past).toHaveCount(0);
+    await form
+      .getByLabel(/^(What should|需要做什么)/)
+      .fill("Count the shelves and say what is missing.");
+    await form
+      .getByRole("button", { name: zh ? "安排" : "Schedule", exact: true })
+      .click();
+    await expect(past).toBeVisible();
+    await expect(box).toBeHidden();
+    await fits(page);
+    expect(sent).toEqual([]);
+    await day.fill("2027-01-04");
+    await expect(box).toContainText(zh ? "执行" : "Runs ");
+  });
