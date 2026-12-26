@@ -10,6 +10,8 @@ from pathlib import Path
 
 import pytest
 
+from deerflow.agent_instances.work_execution_contract import ReportWork
+
 PROVIDER = Path(__file__).resolve().parents[2] / "docker/acceptance/provider.py"
 
 
@@ -200,6 +202,26 @@ def test_work_ask_reads_context_then_requests_input_then_stops(reply):
     newer = json.loads(context)
     newer["work"]["revision"] = 11
     assert tool_call(reply(work_body([json.dumps(newer)])))[1]["report"]["expected_revision"] == 11
+
+
+def test_work_ask_takes_an_answer_in_and_then_reports_the_outcome(reply):
+    request = {"id": "c" * 32, "revision": 2, "request_revision": 1}
+    told = json.loads(work_context("acceptance:work:ask"))
+    # Nobody answered yet: it asks, and does not assess an empty set.
+    assert tool_call(reply(work_body([json.dumps(told | {"request": request, "responses": []})])))[1]["report"]["action"] == "request_input"
+    context = json.dumps(told | {"request": request | {"purpose": "information"}, "responses": [{"id": "d" * 32, "text": "The second"}]})
+    name, taken = tool_call(reply(work_body([context])))
+    assert name == "report_work" and {key: taken["report"][key] for key in ("action", "expected_revision", "request_basis")} == {
+        "action": "assess_input",
+        "expected_revision": 7,
+        "request_basis": request | {"response_ids": ["d" * 32]},
+    }
+    name, ended = tool_call(reply(work_body([context, json.dumps({"revision": 8})])))
+    assert name == "report_work" and (ended["report"]["action"], ended["report"]["expected_revision"]) == ("outcome", 8)
+    assert ended["report"]["operation_id"] != taken["report"]["operation_id"]
+    for report in (taken, ended):
+        ReportWork.model_validate(report["report"])
+    assert reply(work_body([context, json.dumps({"revision": 8}), "recorded"])) == {"content": "Work acceptance complete."}
 
 
 @pytest.mark.parametrize("invalid", ["clarification", "missing", "user-only", "incomplete"])

@@ -24,6 +24,7 @@ import yaml
 from _compose_upgrade_rehearsal import (
     ACCESS,
     AGENTS,
+    ASSIGNMENTS,
     BASE_ENV,
     CHECKS,
     HOLDER_LABEL_FILTER,
@@ -75,6 +76,7 @@ from _compose_upgrade_rehearsal import (
     probe,
     protected_mark_sql,
     quiesce_problems,
+    reading_problems,
     receipt_problems,
     receipts,
     relabel_line,
@@ -515,6 +517,10 @@ PINS = (
     ("migration-line", "backend/packages/harness/deerflow/persistence/migrations/versions/0059_synths.py", "agents: upgrade to synths applied"),
     ("renderer-old-keys-warning", "deploy/compose/gateway/render_config.py", "no longer read and"),
     ("accounts-through-upgrade", "backend/packages/harness/deerflow/persistence/migrations/versions/0085_account_work.py", '"account_work"'),
+    ("assignments-through-upgrade", "backend/app/gateway/routers/synth_tasks.py", '"/api/attention"'),
+    ("assignments-go-on", "backend/packages/harness/deerflow/agent_instances/contract.py", 'reason="not-giver"'),
+    ("assignments-go-on", "backend/app/gateway/answer_starts.py", '{"started": True}'),
+    ("task-at-a-set-time", "backend/app/gateway/routers/synth_tasks.py", 'prefix="/api/synth-tasks"'),
 )
 
 
@@ -839,6 +845,50 @@ def test_a_schedule_must_have_run_once_to_its_end_and_have_a_date_to_come():
         assert schedule_problems({**task, **wrong}, [run], now), wrong
     for runs in ([], [run, run], [{"status": "running"}, run], [{"status": "failed", "error": "x"}]):
         assert schedule_problems(task, runs, now), runs
+
+
+# Assignments --------------------------------------------------------------------------------------------------------
+
+
+def test_the_assignments_hold_every_case_the_upgrade_must_carry():
+    assert {(given.synth, given.giver, given.status) for given in ASSIGNMENTS.values()} == {
+        ("shared", "admin", "completed"),
+        ("shared", "member", "completed"),
+        ("shared", "member", "submitted"),
+        ("shared", "member", "blocked"),
+        ("private", "admin", "completed"),
+    }
+    assert any(given.status == "completed" and not given.accepted for given in ASSIGNMENTS.values()), "what was accepted is news to nobody in any release"
+    provider = product_source("docker/acceptance/provider.py")
+    assert all(f'"{given.objective}" in objective' in provider for given in ASSIGNMENTS.values())
+
+
+def test_what_was_read_before_must_be_read_again_and_may_have_more_beside_it():
+    before = {"work": {"status": "submitted", "execution_available": True, "attempt": {"id": "a"}}, "history": [{"action": "delegate"}], "file": "proof"}
+    after = {"work": {"status": "submitted", "execution_available": False, "attempt": {"id": "a", "by_schedule": True}, "mine": None}, "history": [{"action": "delegate"}], "file": "proof"}
+    assert reading_problems(before, before) == reading_problems(before, after) == []
+    assert reading_problems({"can_answer": True}, {"can_answer": False}) == []
+    for wrong in (
+        404,
+        after | {"file": "other"},
+        after | {"history": []},
+        after | {"history": [{"action": "delegate"}, {"action": "accept"}]},
+        after | {"work": after["work"] | {"status": "completed"}},
+        after | {"work": after["work"] | {"attempt": None}},
+        {key: value for key, value in after.items() if key != "file"},
+    ):
+        assert reading_problems(before, wrong), wrong
+    assert reading_problems(404, 404) == [] and reading_problems(404, after)
+
+
+def test_assignments_are_read_before_anything_runs_and_used_once_their_stranger_is_back():
+    phase = source_of(PHASE_TESTS[2])
+    assert phase.index("'assignments-through-upgrade'") < phase.index("'connection-data-through-upgrade'") < phase.index("'new-runs-work'")
+    assert phase.index("'accounts-through-upgrade'") < phase.index("'assignments-go-on'") < phase.index("'task-at-a-set-time'") < phase.index("'stuck-schedule-runs-again'")
+    seeded = source_of(PHASE_TESTS[0])
+    assert seeded.index("seed_accounts(") < seeded.index("r.saved['assignments'] =") < seeded.index("r.saved['ai_list']")
+    assert "seed_assignments(" in source_of("seed_synths")
+    assert "'assignments-after-restore'" in source_of("way_back_by_snapshot")
 
 
 def test_a_resize_that_fails_still_brings_the_stack_back():

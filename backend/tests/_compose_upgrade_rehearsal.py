@@ -465,6 +465,41 @@ def schedule_problems(task: Mapping, runs: Sequence[Mapping], now: datetime) -> 
     return problems
 
 
+@dataclass(frozen=True)
+class Assignment:
+    """One assignment the older release leaves: whose it is, what the scripted model does with it and how it then stands."""
+
+    synth: str
+    giver: str
+    objective: str
+    status: str
+    accepted: bool = False
+
+
+# The shared synth's results wait for its owner, as every brief has it unless it says otherwise. The private one's
+# are done as they are reported: only such an end could be told as new after the upgrade.
+ASSIGNMENTS = {
+    "owner-finished": Assignment("shared", "admin", "acceptance:work:outcome", "completed", accepted=True),
+    "member-finished": Assignment("shared", "member", "acceptance:work:outcome", "completed", accepted=True),
+    "member-to-accept": Assignment("shared", "member", "acceptance:work:outcome", "submitted"),
+    "member-asks": Assignment("shared", "member", "acceptance:work:ask", "blocked"),
+    "private-finished": Assignment("private", "admin", "acceptance:work:outcome", "completed"),
+}
+ASSIGNMENT_TABLES = ("agent_work", "agent_work_attempts", "agent_work_events", "human_input_requests", "human_input_responses", "human_input_events")
+# Whether the Gateway can start work just now, and what this person may do: not what they read.
+NOT_READ = frozenset({"execution_available", "availability", "execution_reason", "can_answer", "can_decide", "can_recover_response", "can_recover_management"})
+
+
+def reading_problems(before, after, where: str = "") -> list[str]:
+    """What a person read before must be there again, unchanged; a later release may say more beside it."""
+    if isinstance(before, Mapping) and isinstance(after, Mapping):
+        missing = [f"{where}/{key} is gone" for key in before if key not in NOT_READ and key not in after]
+        return missing + [problem for key, value in before.items() if key not in NOT_READ and key in after for problem in reading_problems(value, after[key], f"{where}/{key}")]
+    if isinstance(before, list) and isinstance(after, list) and len(before) == len(after):
+        return [problem for index, (old, new) in enumerate(zip(before, after, strict=True)) for problem in reading_problems(old, new, f"{where}/{index}")]
+    return [] if before == after else [f"{where} was {str(before)[:300]!r} and is {str(after)[:300]!r}"]
+
+
 def owners_over(agents: Mapping[str, Agent], per_user: int) -> dict[str, int]:
     """The people who own more synths than one person may, and how many they own."""
     owned = {}
@@ -1161,6 +1196,10 @@ CHECKS = {
     "connection-data-through-upgrade": CheckSpec(SAME, EVERY_SCENARIO, "old connections work, encrypted rows survive, new tables start empty and the default Gateway only offers dated services"),
     "accounts-through-upgrade": CheckSpec(SAME, AGENTS_ONLY, "an account the older release turned off is off and comes back with its schedule, one it released is deleted for good, an access token works, the last administrator stays"),
     "stuck-schedule-runs-again": CheckSpec(SAME, AGENTS_ONLY, "a schedule left running without a lease in the upgraded database runs once, to its end, and gets its next date"),
+    "assignments-through-upgrade": CheckSpec(SAME, AGENTS_ONLY, "everybody reads each assignment, its history, question and file as before or is refused as before, and Attention has only what still waits"),
+    "assignments-go-on": CheckSpec(SAME, AGENTS_ONLY, "somebody without the synth finds none, only the person who gave an assignment accepts its result, and an answered question lets the work go on to its end"),
+    "task-at-a-set-time": CheckSpec(SAME, AGENTS_ONLY, "a task given for a minute from now runs once, and its result waits in its giver's Attention alone"),
+    "assignments-after-restore": CheckSpec(SAME, AGENTS_ONLY, "the restored older release has every row of the assignments and shows them as it did", frozenset({"snapshot"})),
     "connection-data-after-restore": CheckSpec(SAME, EVERY_SCENARIO, "the restored older image has its exact saved connection data and no candidate-only changes", frozenset({"snapshot"})),
     "existing-data-unchanged": CheckSpec(ALL_PAIRS, EVERY_SCENARIO, "conversations and the files their runs presented open unchanged before any new run; Homes the upgrade does not move are unchanged"),
     "administrators-through-upgrade": CheckSpec(ALL_PAIRS, EVERY_SCENARIO, "every account has the role and the sessions it had, and each administrator one source without a person or a date"),

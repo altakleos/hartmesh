@@ -415,6 +415,14 @@ code. The candidate must hold it, with who added it and when, and so must the
 older release after the way back. A release that saves no search keys is said so
 in the evidence.
 
+Between two releases with synths, the `agents` job also carries assignments: finished
+ones, one whose result waits and one that waits for an answer. After the upgrade
+everybody must read what they read before, nothing that ended before may count as
+new, and only the person who gave an assignment may accept its result. An answer
+must let the work go on, and a new task at a set time must run once. The restored
+older release must have the same rows. Read `assignments-before.json` and
+`assignments-after-upgrade.json`.
+
 Every job also compares who is an administrator. The upgrade must leave each
 account its role and its sessions and record one source per administrator. An
 administrator then gives the role on the page **People** and ends it, and
