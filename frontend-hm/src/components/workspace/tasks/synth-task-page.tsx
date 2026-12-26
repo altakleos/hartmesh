@@ -1,6 +1,5 @@
 "use client";
 
-import { refusedFile } from "@/core/agent-instances/refusals";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronLeftIcon } from "lucide-react";
 import Link from "next/link";
@@ -32,6 +31,7 @@ import {
 } from "@/core/agent-instances/api";
 import { dayText } from "@/core/agent-instances/dates";
 import { agentBlock, hasCeiling } from "@/core/agent-instances/presentation";
+import { refusedFile } from "@/core/agent-instances/refusals";
 import { getSynth, type SynthDetail } from "@/core/agent-instances/synths";
 import { readAccessible } from "@/core/attention/read";
 import { useAuth } from "@/core/auth/AuthProvider";

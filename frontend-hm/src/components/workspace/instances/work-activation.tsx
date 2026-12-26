@@ -1,4 +1,3 @@
-import type { VisibleWorkSource } from "@/core/agent-instances/api";
 import { Info } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useId, useRef, useState } from "react";
@@ -6,6 +5,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { usePersonName } from "@/components/workspace/person-name";
 import { synthURL } from "@/core/agent-instances/addresses";
+import type { VisibleWorkSource } from "@/core/agent-instances/api";
 import type { WorkCapacity, WorkRecord } from "@/core/agent-instances/api";
 import type { Refusal } from "@/core/agent-instances/errors";
 import {

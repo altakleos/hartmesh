@@ -718,10 +718,7 @@ function WorkControls({
                     file:
                       typeof failure.extra.path === "string"
                         ? (failure.extra.path.split("/").at(-1) ?? "")
-                        : refusedFile(
-                            intent.body.sources,
-                            instance.home_id,
-                          ),
+                        : refusedFile(intent.body.sources, instance.home_id),
                     extra: failure.extra,
                   }) ?? t.agentInstances.operationError)
                 : intent.kind === "command"
