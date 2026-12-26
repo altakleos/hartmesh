@@ -1,7 +1,7 @@
 from dataclasses import replace
-from types import SimpleNamespace
 
 import pytest
+from mcp.types import CallToolResult, TextContent
 
 from deerflow.mcp.tasks import TaskReference, TaskStatus, TaskSubmitRequest
 from deerflow.mcp.tasks.ordinary import McpTaskProtocolError, OrdinaryMcpTaskDriver
@@ -18,9 +18,9 @@ class FakeCaller:
 
 
 def _result(structured_content, *, text="ignored", is_error=False):
-    return SimpleNamespace(
+    return CallToolResult(
         structuredContent=structured_content,
-        content=[SimpleNamespace(type="text", text=text)],
+        content=[TextContent(type="text", text=text)],
         isError=is_error,
     )
 
@@ -148,7 +148,7 @@ async def test_tool_errors_preserve_only_a_bounded_first_text_detail(
 ) -> None:
     detail = "remote service unavailable: " + "x" * 600
     result = _result(None, text=detail, is_error=True)
-    result.content.append(SimpleNamespace(type="text", text="second block must not be included"))
+    result.content.append(TextContent(type="text", text="second block must not be included"))
     driver = OrdinaryMcpTaskDriver(FakeCaller(result))
 
     with pytest.raises(RuntimeError) as exc_info:

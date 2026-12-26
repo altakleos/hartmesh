@@ -9,7 +9,8 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from langchain.agents import AgentState as _AgentState
 from langchain_core.tools import ToolException
-from support.mcp_fake_client import remote_service
+from mcp.types import CallToolResult
+from support.mcp_fake_client import remote_service, remote_sessions
 
 from deerflow.config.extensions_config import (
     ExtensionsConfig,
@@ -550,7 +551,7 @@ def _task_caller(config: ExtensionsConfig) -> tuple[Any, dict[str, str], Any]:
     from deerflow.mcp.task_tool_caller import McpTaskToolCaller
 
     opened: dict[str, str] = {}
-    result = SimpleNamespace(structuredContent={"task_id": "remote-1", "status": "running"}, isError=False)
+    result = CallToolResult(content=[], structuredContent={"task_id": "remote-1", "status": "running"})
 
     class _SessionContext:
         def __init__(self, connection, **_kwargs):
@@ -614,7 +615,7 @@ def test_durable_submit_carries_the_request_scoped_headers():
     builder.add_edge("tools", END)
     graph = builder.compile()
 
-    with patch("deerflow.mcp.wire.open_remote_session", session_context):
+    with remote_sessions(session_context):
         asyncio.run(
             graph.ainvoke(
                 {"messages": [AIMessage(content="", tool_calls=[{"name": "submit_report", "args": {}, "id": "call_1", "type": "tool_call"}])]},
@@ -634,7 +635,7 @@ async def test_durable_status_poll_keeps_the_server_credential():
     caller, opened, session_context = _task_caller(_task_config())
     driver = OrdinaryMcpTaskDriver(caller)
 
-    with patch("deerflow.mcp.wire.open_remote_session", session_context):
+    with remote_sessions(session_context):
         snapshot = await driver.get_status(
             TaskReference(
                 local_task_id="local-1",
@@ -678,7 +679,7 @@ async def test_durable_task_calls_are_not_denied_for_a_missing_run_context():
             }
         }
     )
-    result = SimpleNamespace(structuredContent={"task_id": "remote-1", "status": "running"}, isError=False)
+    result = CallToolResult(content=[], structuredContent={"task_id": "remote-1", "status": "running"})
     session = SimpleNamespace(initialize=AsyncMock(), call_tool=AsyncMock(return_value=result))
 
     class _SessionContext:
@@ -693,7 +694,7 @@ async def test_durable_task_calls_are_not_denied_for_a_missing_run_context():
         oauth_token_manager=SimpleNamespace(has_oauth_servers=lambda: False, get_authorization_header=AsyncMock(return_value=None)),
     )
 
-    with patch("deerflow.mcp.wire.open_remote_session", MagicMock(return_value=_SessionContext())):
+    with remote_sessions(MagicMock(return_value=_SessionContext())):
         actual = await caller.call_tool(
             server_name="reports",
             tool_name="status",
@@ -702,7 +703,7 @@ async def test_durable_task_calls_are_not_denied_for_a_missing_run_context():
             thread_id="thread-1",
         )
 
-    assert actual is result
+    assert actual.structuredContent == result.structuredContent
 
 
 # ---------------------------------------------------------------------------

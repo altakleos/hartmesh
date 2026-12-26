@@ -133,4 +133,5 @@ def test_publishes_one_declaration_per_bound_name_across_servers():
         tools = asyncio.run(get_mcp_tools())
 
     assert [t.name for t in tools] == ["a_b_x"]
-    assert tools[0] is tools_a[0]
+    assert tools[0].server_name == "a"
+    assert tools[0].coroutine is tools_a[0].coroutine

@@ -370,7 +370,7 @@ def get_available_tools(
         except ImportError:
             if mcp_plugins is not None:
                 mcp_tools = []
-            logger.warning("MCP module not available. Install 'langchain-mcp-adapters' package to enable MCP tools.")
+            logger.warning("MCP module not available. Install the 'mcp' package to enable MCP tools.")
         except Exception:
             # Tool caching, pool cleanup and plugin filtering raise ordinary
             # exceptions whose messages are safe and needed for debugging.

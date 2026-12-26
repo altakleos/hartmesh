@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from typing import Any, Literal, Protocol
 
+from langchain_core.messages import ToolMessage
+from langgraph.types import Command
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from deerflow.constants import MCP_TASK_REMOTE_ID_MAX_LENGTH
@@ -14,6 +16,7 @@ from deerflow.mcp.tasks.models import (
     TaskSubmission,
     TaskSubmitRequest,
 )
+from deerflow.mcp.tool_call import ToolAnswer, texts_of
 
 ORDINARY_MCP_TASK_DRIVER = "ordinary-tools"
 _MAX_TOOL_ERROR_DETAIL_CHARS = 500
@@ -109,31 +112,21 @@ def _connection_scope(data: dict[str, Any]) -> Literal["deployment", "personal"]
     return scope
 
 
-def _first_error_text(call_result: Any) -> str | None:
-    content = getattr(call_result, "content", None)
-    if not isinstance(content, (list, tuple)):
-        return None
-    for item in content:
-        if isinstance(item, dict):
-            if item.get("type") != "text":
-                continue
-            text = item.get("text")
-        else:
-            if getattr(item, "type", None) != "text":
-                continue
-            text = getattr(item, "text", None)
-        if isinstance(text, str) and (text := text.strip()):
-            return text[:_MAX_TOOL_ERROR_DETAIL_CHARS]
-    return None
+def _first_error_text(answer: ToolAnswer) -> str | None:
+    return next((text.strip()[:_MAX_TOOL_ERROR_DETAIL_CHARS] for text in texts_of(answer.content) if text.strip()), None)
 
 
 def _structured_content(call_result: Any, *, tool_name: str) -> Any:
-    if bool(getattr(call_result, "isError", False)):
+    if isinstance(call_result, (ToolMessage, Command)):
+        raise McpTaskProtocolError(f"An interceptor answered MCP task tool {tool_name!r} with a message instead of a result")
+    # A field with another name must stop here: read as absent, it would end a running task for good.
+    answer = ToolAnswer.from_library(call_result)
+    if answer.isError:
         message = f"MCP task tool {tool_name!r} returned an error"
-        if detail := _first_error_text(call_result):
+        if detail := _first_error_text(answer):
             message = f"{message}: {detail}"
         raise RuntimeError(message)
-    value = getattr(call_result, "structuredContent", None)
+    value = answer.structuredContent
     if value is None:
         raise McpTaskProtocolError(f"MCP task tool {tool_name!r} must return structuredContent; text content is not parsed")
     return value

@@ -152,6 +152,7 @@ def test_mcp_discovery_failure_log_redacts_resolved_credentials(caplog):
     mock_client_instance.get_tools = AsyncMock(side_effect=get_tools_for_server)
     # HartMesh selects the enabled servers before building their connections.
     config = MagicMock(model_extra={})
+    config.model_copy.return_value = config
     config.get_enabled_mcp_servers.return_value = {"A": MagicMock()}
 
     with (

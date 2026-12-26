@@ -9,6 +9,7 @@ import pytest
 from langchain_core.messages import ToolMessage
 from langchain_core.utils.function_calling import convert_to_openai_tool
 from support.mcp_endpoint_stubs import EndpointStub
+from support.mcp_fake_client import named_at
 from test_agent_execution_runtime import execution
 
 from deerflow.agent_instances import connections
@@ -321,7 +322,7 @@ async def test_failed_call_uses_fixed_guidance_and_one_attempt(tmp_path, monkeyp
             raise httpx.HTTPStatusError(private_value, request=request, response=httpx.Response(401, request=request))
         raise ValueError(private_value)
 
-    actual = StructuredTool.from_function(coroutine=answer, name="notes_echo", description="Echo a note.")
+    actual = named_at(StructuredTool.from_function(coroutine=answer, name="notes_echo", description="Echo a note."), "notes")
 
     async def lookup(name, *, expected_definition):
         return cache.CompanyServerTools(tools=(actual,), definition=expected_definition)

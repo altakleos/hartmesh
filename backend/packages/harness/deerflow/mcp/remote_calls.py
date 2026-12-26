@@ -17,12 +17,7 @@ from pydantic import ConfigDict
 
 from deerflow.mcp import stateless_http, wire
 from deerflow.mcp.answer_shape import answer_shape, shape_logger
-from deerflow.mcp.tool_call import answer_json_position
-
-# The names that tests still look for here.
-from deerflow.mcp.wire import Replay, _binding, call_remote_tool, client_identity, forms, list_remote_tools, replaying
-
-__all__ = ["Replay", "_binding", "answer_json_position", "answer_shape", "call_remote_tool", "client_identity", "list_remote_tools", "replaying"]
+from deerflow.mcp.wire import forms
 
 PROTOCOL_VERSION_KEY = "io.modelcontextprotocol/protocolVersion"
 CLIENT_INFO_KEY = "io.modelcontextprotocol/clientInfo"
@@ -31,10 +26,13 @@ CAPABILITIES = {"elicitation": {"form": {}}}
 _declares_questions = True  # Tests switch it off to see a service that requires the declaration.
 
 
-def client_meta(identity: types.Implementation, *, stateless: bool) -> types.RequestParams.Meta:
-    """``_meta`` of a listing or call. Only the stateless form names a version, and only its own."""
+def client_meta(identity: types.Implementation, *, stateless: bool, questions: bool = True) -> types.RequestParams.Meta:
+    """``_meta`` of a listing or call. Only the stateless form names a version, and only its own.
+
+    ``questions`` says that a person can be asked during this request.
+    """
     meta: dict[str, Any] = {CLIENT_INFO_KEY: {"name": identity.name, "version": identity.version}}
-    if _declares_questions:
+    if questions and _declares_questions:
         meta[CLIENT_CAPABILITIES_KEY] = CAPABILITIES
     if stateless:
         # The capabilities are required here, also when there are none.
@@ -108,12 +106,11 @@ class _StatelessSender:
 
 
 @asynccontextmanager
-async def _handshake(connection: dict[str, Any], identity: types.Implementation, init_timeout: float | None):
-    connection = {**connection, "session_kwargs": {**(connection.get("session_kwargs") or {}), "client_info": identity}}
-    async with wire.open_remote_session(connection) as session:
+async def _handshake(connection: dict[str, Any], identity: types.Implementation, init_timeout: float | None, questions: bool):
+    async with wire.open_remote_session(connection, identity) as session:
         async with asyncio.timeout(init_timeout):
             initialized = await session.initialize()
-        yield _HandshakeSender(session, client_meta(identity, stateless=False), getattr(initialized, "protocolVersion", None))
+        yield _HandshakeSender(session, client_meta(identity, stateless=False, questions=questions), getattr(initialized, "protocolVersion", None))
 
 
 def _refused(failure: BaseException) -> bool:
@@ -136,7 +133,9 @@ async def _ask(client: Any, connection: dict[str, Any], meta: types.RequestParam
 
 
 @asynccontextmanager
-async def _session(connection: dict[str, Any], identity: types.Implementation, init_timeout: float | None, *, server: str, tool: str, stateless: bool | None = None, ask_limit: float | None = None, replay_round: int = 0):
+async def _session(
+    connection: dict[str, Any], identity: types.Implementation, init_timeout: float | None, *, server: str, tool: str, stateless: bool | None = None, ask_limit: float | None = None, replay_round: int = 0, questions: bool = True
+):
     """The sender for this server. ``stateless`` fixes the form; otherwise it is remembered or asked.
 
     Nothing but the question and the handshake is sent here, so a refused
@@ -153,7 +152,7 @@ async def _session(connection: dict[str, Any], identity: types.Implementation, i
     try:
         while True:
             if form is not False:
-                meta = client_meta(identity, stateless=True)
+                meta = client_meta(identity, stateless=True, questions=questions)
                 async with stateless_http.stateless_client(connection) as client:
                     if form is None:
                         found = await _ask(client, connection, meta, ask_limit or init_timeout, server)
@@ -166,7 +165,7 @@ async def _session(connection: dict[str, Any], identity: types.Implementation, i
                 forms.forget(connection)
                 raise refused
             try:
-                async with _handshake(connection, identity, init_timeout) as sender:
+                async with _handshake(connection, identity, init_timeout, questions) as sender:
                     protocol, opened = sender.protocol, True
                     if found is not None and not found.clear:
                         forms.remember(connection, False, stateless_http.UNCLEAR_SECONDS)

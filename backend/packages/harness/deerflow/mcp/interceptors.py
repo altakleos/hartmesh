@@ -16,6 +16,51 @@ from deerflow.reflection import resolve_variable
 logger = logging.getLogger(__name__)
 
 
+# The example configuration used to hold this line, so installations made from it still do.
+_EXAMPLE_LINE = "my_package.mcp.auth:build_auth_interceptor"
+_REMOVED_PACKAGE = "langchain_mcp_adapters"
+
+
+class McpInterceptorUnavailable(RuntimeError):
+    """A configured interceptor does not load. What it checks or adds is not known, so nothing is sent without it."""
+
+
+def _missing_package(error: BaseException | None) -> str | None:
+    while error is not None:
+        if isinstance(error, ModuleNotFoundError) and error.name:
+            return error.name.partition(".")[0]
+        error = error.__cause__
+    return None
+
+
+def load_configured_interceptors(extensions_config: ExtensionsConfig, *, resolver: Any = resolve_variable, target_logger: logging.Logger = logger) -> list[Any]:
+    """The operator's own ``mcpInterceptors``; raises ``McpInterceptorUnavailable`` when one does not load."""
+    interceptors: list[Any] = []
+    for path in normalize_mcp_interceptor_paths((extensions_config.model_extra or {}).get("mcpInterceptors")):
+        if not isinstance(path, str) or not path.strip():
+            # Its type alone: a misplaced value can be a credential.
+            found = "an empty text" if isinstance(path, str) else type(path).__name__
+            raise McpInterceptorUnavailable(f'mcpInterceptors must be a list of "module:builder" texts, and holds {found}. Repair it, or take it out if it is not needed.')
+        try:
+            interceptor = resolver(path)()
+        except Exception as exc:
+            missing = _missing_package(exc)
+            if path == _EXAMPLE_LINE and missing == "my_package":
+                target_logger.warning("Skipping %s in mcpInterceptors: it is the line of the example file. Remove it.", path)
+                continue
+            if missing == _REMOVED_PACKAGE:
+                fault = f"It imports {_REMOVED_PACKAGE}, which is not part of this version any more. Import ToolCall (for MCPToolCallRequest) and ToolAnswer from deerflow.mcp.tool_call instead."
+            else:
+                fault = f"Loading it failed ({type(exc).__name__}). Repair it, or take it out of mcpInterceptors if it is not needed."
+            raise McpInterceptorUnavailable(f"{path} in mcpInterceptors does not load. {fault}") from exc
+        if callable(interceptor):
+            interceptors.append(interceptor)
+            target_logger.info("Loaded MCP interceptor: %s", path)
+        elif interceptor is not None:
+            raise McpInterceptorUnavailable(f"{path} in mcpInterceptors returned {type(interceptor).__name__} instead of a function.")
+    return interceptors
+
+
 def build_mcp_tool_interceptors(
     extensions_config: ExtensionsConfig,
     *,
@@ -26,7 +71,10 @@ def build_mcp_tool_interceptors(
     resolver: Any = resolve_variable,
     target_logger: logging.Logger = logger,
 ) -> list[Any]:
-    """Build OAuth, agent/user auth, context headers, then custom interceptors."""
+    """Build OAuth, agent/user auth, context headers, then custom interceptors.
+
+    Raises ``McpInterceptorUnavailable`` when a custom one does not load.
+    """
     from deerflow.mcp.service_connections import StoredConnectionDefinition, service_connection_interceptor
 
     stored = [server for server in extensions_config.mcp_servers.values() if isinstance(server, StoredConnectionDefinition)]
@@ -59,32 +107,7 @@ def build_mcp_tool_interceptors(
     if context_headers_interceptor is not None:
         interceptors.append(context_headers_interceptor)
 
-    raw_value = (extensions_config.model_extra or {}).get("mcpInterceptors")
-    if raw_value is not None and not isinstance(raw_value, (str, list)):
-        target_logger.warning(
-            "mcpInterceptors must be a list of strings, got %s; skipping",
-            type(raw_value).__name__,
-        )
-    raw_paths = normalize_mcp_interceptor_paths(raw_value)
-
-    for interceptor_path in raw_paths:
-        try:
-            builder = resolver(interceptor_path)
-            interceptor = builder()
-            if callable(interceptor):
-                interceptors.append(interceptor)
-                target_logger.info("Loaded MCP interceptor: %s", interceptor_path)
-            elif interceptor is not None:
-                target_logger.warning(
-                    "Builder %s returned non-callable %s; skipping",
-                    interceptor_path,
-                    type(interceptor).__name__,
-                )
-        except Exception:
-            target_logger.warning(
-                f"Failed to load MCP interceptor {interceptor_path}",
-                exc_info=True,
-            )
+    interceptors.extend(load_configured_interceptors(extensions_config, resolver=resolver, target_logger=target_logger))
     return interceptors
 
 

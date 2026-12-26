@@ -145,6 +145,7 @@ const checkReasons = [
   "timeout",
   "bad-token-format",
   "address-not-public",
+  "interceptor-unavailable",
 ] as const;
 type ConnectionCheckReason = (typeof checkReasons)[number];
 export type ConnectionCheck =

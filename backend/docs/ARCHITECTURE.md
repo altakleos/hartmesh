@@ -307,8 +307,8 @@ extensions_config.json:
                                    │
                                    ▼
                       ┌─────────────────────────┐
-                      │  MultiServerMCPClient   │
-                      │  (langchain-mcp-adapters)│
+                      │  deerflow.mcp           │
+                      │  (Python library: mcp)  │
                       └────────────┬────────────┘
                                    │
               ┌────────────────────┼────────────────────┐

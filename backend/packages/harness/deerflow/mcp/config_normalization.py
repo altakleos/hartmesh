@@ -15,18 +15,17 @@ TASK_PRESENTATION_FIELDS = ("description", "routing", "tools", "tool_name_prefix
 
 
 def normalize_mcp_interceptor_paths(raw: Any) -> list[Any]:
-    """Return the custom interceptor paths a raw ``mcpInterceptors`` value selects.
+    """Return the entries a raw ``mcpInterceptors`` value holds, faulty ones included.
 
-    Mirrors what ``build_mcp_tool_interceptors`` consumes: a bare string is one
-    path, a list is used verbatim (order and duplicates preserved), and any
-    other value — including a missing key and ``None`` — selects no custom
-    interceptors.
+    A list is used verbatim (order and duplicates preserved). Only a missing
+    key, ``None`` and an empty list mean no interceptors. Anything else is one
+    entry: a bare string is a path, and a value of the wrong shape is an entry
+    that does not load. Read as "none", it would leave cached tools in use
+    without the check that the operator meant to add.
     """
-    if isinstance(raw, str):
-        return [raw]
-    if isinstance(raw, list):
-        return list(raw)
-    return []
+    if raw is None:
+        return []
+    return list(raw) if isinstance(raw, list) else [raw]
 
 
 def normalize_mcp_server_config(server: Any, *, task_runtime: bool = False) -> dict[str, Any]:

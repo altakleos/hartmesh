@@ -5305,12 +5305,12 @@ class _FakeStreamAgent:
 )
 async def test_subagent_mcp_uses_captured_thread_incarnation(classes, monkeypatch, tmp_path, scope_kwargs, expected_scope):
     """A real child ToolNode must receive the parent's captured MCP scope."""
-    from langchain_core.tools import StructuredTool
     from langgraph.graph import END, START, MessagesState, StateGraph
     from langgraph.prebuilt import ToolNode
     from mcp.types import CallToolResult
 
     from deerflow.mcp import tools as mcp_tools
+    from deerflow.mcp.tool_call import McpTool
 
     executor_module = importlib.import_module("deerflow.subagents.executor")
     monkeypatch.setattr(executor_module, "build_tracing_callbacks", lambda: [])
@@ -5320,7 +5320,7 @@ async def test_subagent_mcp_uses_captured_thread_incarnation(classes, monkeypatc
     monkeypatch.setattr(mcp_tools, "call_pooled_session_tool", call_remote)
     monkeypatch.setattr(mcp_tools, "_prepare_stdio_workspace", lambda *args, **kwargs: (tmp_path, tmp_path, {}))
     tool = mcp_tools._make_session_pool_tool(
-        StructuredTool(name="server_probe", description="Probe MCP", args_schema={"type": "object", "properties": {}}, coroutine=AsyncMock()),
+        McpTool(name="server_probe", server_name="server", remote_name="probe", description="Probe MCP", args_schema={"type": "object", "properties": {}}, coroutine=AsyncMock()),
         "server",
         {"transport": "stdio", "command": "unused"},
     )

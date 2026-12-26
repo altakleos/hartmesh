@@ -327,6 +327,12 @@ the task poller indefinitely. Set it to `null` to disable:
 }
 ```
 
+In the `env` values of a stdio server that the operator configured, `${NAME}`
+is filled in from the Gateway's environment when the server starts, also in
+the middle of a value. A name that is not set stays as written, and a warning
+names it. In a personal connection, an administrator's own included, `${NAME}`
+is ordinary text.
+
 `tool_call_timeout` limits each individual stdio tool call in seconds. Ordinary
 durable-task submit/status/cancel calls also honor it for `http` and `sse`
 servers, independently of transport idle timeouts, so a live connection that
@@ -866,8 +872,17 @@ interceptor paths. Do not put credentials in either metadata surface; use
 but are removed from persisted and API-visible run configuration copies.
 
 - A single string value is accepted and normalized to a one-element list.
-- Invalid paths or builder failures are logged as warnings without blocking other interceptors.
-- The builder return value must be `callable`; non-callable values are skipped with a warning.
+- Interceptors apply to the servers in `extensions_config.json`. Personal connections and connections made from the
+  catalogue do not use them.
+- An interceptor may be a check, so nothing is sent without it. While an entry does not load (a wrong path, a missing
+  package, a builder that fails or returns something that is not callable, a value that is not a text), those servers
+  give no tools and are not contacted. This also holds for a change made while the Gateway runs. The log has an error
+  that names the entry and what to change. `make doctor` shows the same, and the connection check in Settings gives the
+  reason. Remove an entry that is not needed.
+- Background tasks load the interceptors only when the Gateway starts. If one does not load then, calls of stored tasks
+  fail and are tried again. **Restart the Gateway after the repair**; the tasks then go on.
+- The line `my_package.mcp.auth:build_auth_interceptor`, which the example file used to hold, is skipped with a warning
+  where there is no such package.
 
 ### Migrating legacy MCP credentials
 
@@ -903,7 +918,8 @@ described in the rest of this document. With it:
   (HTTP 400, "Values that begin with `$` are not accepted for MCP connections
   on this deployment."). A personal connection's values, an administrator's
   included, were never substituted on any deployment, so a leading `$` there
-  is ordinary text and is accepted.
+  is ordinary text and is accepted. The same holds for `${NAME}` inside the
+  `env` values of a stdio server.
 - **Remote connections use public addresses.** Every HTTP/SSE connection the
   Gateway opens and every OAuth token request goes through the public-endpoint
   client: the address must be a public HTTP(S) one, it is checked at each

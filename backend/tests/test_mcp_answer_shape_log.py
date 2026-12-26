@@ -45,7 +45,7 @@ async def test_remote_session_failure_has_one_shape_and_no_body(caplog, monkeypa
     failure = ExceptionGroup("transport", [httpx.HTTPStatusError(SECRETS[1], request=request, response=response)])
 
     @asynccontextmanager
-    async def session(connection):
+    async def session(connection, identity):
         client = AsyncMock()
         client.initialize.return_value = SimpleNamespace(protocolVersion="2025-06-18")
         if phase == "initialize":

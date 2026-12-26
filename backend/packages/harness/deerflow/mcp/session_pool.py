@@ -1,8 +1,7 @@
 """Persistent MCP session pool for stateful tool calls.
 
-When MCP tools are loaded via langchain-mcp-adapters with ``session=None``,
-each tool call creates a new MCP session. For stateful servers like Playwright,
-this means browser state (opened pages, filled forms) is lost between calls.
+With a new MCP session for each tool call, a stateful server like Playwright
+would lose browser state (opened pages, filled forms) between calls.
 
 This module provides a session pool that maintains persistent MCP sessions,
 scoped by ``(server_name, scope_key, owning_loop, ownership_domain)``. Consecutive calls on
@@ -49,7 +48,7 @@ import logging
 import threading
 import weakref
 from collections import OrderedDict
-from collections.abc import Collection, Iterator, Mapping
+from collections.abc import Collection, Coroutine, Iterator, Mapping
 from concurrent.futures import Future
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -58,9 +57,9 @@ from typing import Any, Literal
 import anyio
 from mcp import ClientSession
 from mcp.shared.exceptions import McpError
-from mcp.types import CONNECTION_CLOSED
+from mcp.types import CONNECTION_CLOSED, ErrorData
 
-from deerflow.mcp.local_session import open_local_session
+from deerflow.mcp.local_session import open_local_session, with_environment
 from deerflow.mcp_scope import mcp_scope_belongs_to_thread, mcp_scope_owner, mcp_scope_thread
 
 logger = logging.getLogger(__name__)
@@ -185,6 +184,26 @@ async def _finish_session_cleanup(
     return cancelled
 
 
+async def _until_session_ends(call: Coroutine[Any, Any, Any], owner: Any) -> Any:
+    """The answer, or ``Connection closed`` once the session's *owner* is done.
+
+    The library ends a call when the server goes away, but not when its own
+    session is closed from this side: the caller would wait for good.
+    """
+    if not isinstance(owner, asyncio.Task):  # Tests may use a pool of their own.
+        return await call
+    running = asyncio.ensure_future(call)
+    try:
+        await asyncio.wait({running, owner}, return_when=asyncio.FIRST_COMPLETED)
+        if running.done():
+            return running.result()
+    finally:
+        if not running.done():
+            running.cancel()
+            await asyncio.gather(running, return_exceptions=True)
+    raise McpError(ErrorData(code=CONNECTION_CLOSED, message="Connection closed"))
+
+
 async def call_pooled_session_tool(
     session: ClientSession,
     pool: MCPSessionPool,
@@ -197,9 +216,9 @@ async def call_pooled_session_tool(
     domain: MCPPoolDomain = "deployment",
 ) -> Any:
     """Protect a pooled tool call from LRU eviction and retire on disconnect."""
-    with pool._session_call(server_name, scope_key, session, domain=domain):
+    with pool._session_call(server_name, scope_key, session, domain=domain) as owner:
         try:
-            return await session.call_tool(tool_name, arguments, **call_kwargs)
+            return await _until_session_ends(session.call_tool(tool_name, arguments, **call_kwargs), owner)
         except Exception as error:
             if _is_mcp_transport_disconnect(error):
                 cleanup_call = pool.close_session_if_current(server_name, scope_key, session) if domain == "deployment" else pool.close_session_if_current(server_name, scope_key, session, domain=domain)
@@ -426,8 +445,8 @@ class MCPSessionPool:
         session: ClientSession,
         *,
         domain: MCPPoolDomain,
-    ) -> Iterator[None]:
-        """Protect a tool call from capacity eviction, but not explicit close."""
+    ) -> Iterator[asyncio.Task[Any]]:
+        """Protect a tool call from capacity eviction, but not explicit close; yields the session's owner."""
         key = (server_name, scope_key, asyncio.get_running_loop(), domain)
         with self._lock:
             entry = self._entries.get(key)
@@ -436,7 +455,7 @@ class MCPSessionPool:
             owner = entry[2]
             self._active_calls[owner] = self._active_calls.get(owner, 0) + 1
         try:
-            yield
+            yield owner
         finally:
             with self._lock:
                 remaining = self._active_calls[owner] - 1
@@ -485,7 +504,7 @@ class MCPSessionPool:
         expected_binding: ServerBinding,
     ) -> None:
         """Own one MCP session and fence promotion against binding replacement."""
-        cm = open_local_session(connection)
+        cm = open_local_session(with_environment(connection, domain=expected_binding.domain))
         try:
             session = await cm.__aenter__()
         except BaseException as error:

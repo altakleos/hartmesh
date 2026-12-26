@@ -3094,6 +3094,8 @@ export function createZhCN(product: string): Translations {
             timeout: "服务未能及时响应。",
             "bad-token-format": "已保存的令牌格式不受支持。",
             "address-not-public": "部署的连接策略不允许使用此服务地址。",
+            "interceptor-unavailable":
+              "此部署在调用此服务前执行的检查无法加载，因此未发送任何内容。网关日志中会写明其名称。",
           },
           connected: (n) => `已连接，共 ${n} 个工具。`,
         },

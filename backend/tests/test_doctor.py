@@ -277,6 +277,25 @@ class TestCheckConfigVersion:
 
 
 # ---------------------------------------------------------------------------
+# check_mcp_interceptors
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(("source", "status"), [("def build():\n    return print\n", "ok"), ("import langchain_mcp_adapters\n", "warn")])
+def test_an_interceptor_that_does_not_load_is_named_with_what_to_change(tmp_path, monkeypatch, source, status):
+    (tmp_path / "doctors_interceptor.py").write_text(source, encoding="utf-8")
+    monkeypatch.syspath_prepend(str(tmp_path))
+    monkeypatch.delitem(sys.modules, "doctors_interceptor", raising=False)
+    extensions = tmp_path / "extensions.json"
+    extensions.write_text(json.dumps({"mcpInterceptors": ["doctors_interceptor:build"], "mcpServers": {}}), encoding="utf-8")
+    monkeypatch.setenv("DEER_FLOW_EXTENSIONS_CONFIG_PATH", str(extensions))
+    result = doctor.check_mcp_interceptors()
+    assert result.status == status
+    if status == "warn":
+        assert "doctors_interceptor:build" in result.fix and "deerflow.mcp.tool_call" in result.fix
+
+
+# ---------------------------------------------------------------------------
 # check_config_loadable
 # ---------------------------------------------------------------------------
 

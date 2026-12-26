@@ -35,7 +35,7 @@ from mcp.shared._httpx_utils import create_mcp_http_client, stream_within_origin
 from mcp.shared.exceptions import McpError
 from pydantic_core import from_json
 
-from deerflow.mcp.wire import CLEAR_SECONDS, STATELESS_VERSION, UNCLEAR_SECONDS, FormMemory, forms
+from deerflow.mcp.wire import CLEAR_SECONDS, HTTP_SECONDS, SILENT_SECONDS, STATELESS_VERSION, UNCLEAR_SECONDS, FormMemory, forms
 
 __all__ = ["CLEAR_SECONDS", "STATELESS_VERSION", "UNCLEAR_SECONDS", "FormMemory", "forms"]
 
@@ -112,15 +112,7 @@ def worth_a_handshake(failure: BaseException) -> bool:
 @asynccontextmanager
 async def stateless_client(connection: dict[str, Any]):
     """The connection's own HTTP client: its factory, headers, authentication and time limits."""
-    from langchain_mcp_adapters import sessions
-
-    def seconds(value: Any) -> float:
-        return value.total_seconds() if hasattr(value, "total_seconds") else float(value)
-
-    timeout = httpx.Timeout(
-        seconds(connection.get("timeout", sessions.DEFAULT_STREAMABLE_HTTP_TIMEOUT)),
-        read=seconds(connection.get("sse_read_timeout", sessions.DEFAULT_STREAMABLE_HTTP_SSE_READ_TIMEOUT)),
-    )
+    timeout = httpx.Timeout(HTTP_SECONDS, read=SILENT_SECONDS)
     factory = connection.get("httpx_client_factory") or create_mcp_http_client
     async with factory(headers=connection.get("headers"), timeout=timeout, auth=connection.get("auth")) as client:
         yield client

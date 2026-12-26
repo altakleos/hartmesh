@@ -16,7 +16,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from langchain_core.tools import StructuredTool
 from pydantic import BaseModel, Field
-from support.mcp_fake_client import listing_of
+from support.mcp_fake_client import listing_of, named_at
 
 from deerflow.config.extensions_config import ExtensionsConfig, McpServerConfig
 from deerflow.constants import DEFAULT_MCP_SESSION_INIT_TIMEOUT
@@ -127,11 +127,10 @@ async def test_session_init_timeout_raises_when_session_creation_hangs(tmp_path,
         caplog.at_level(logging.WARNING, logger="deerflow.mcp.tools"),
     ):
         wrapped = _make_session_pool_tool(
-            _tool("github_search"),
+            named_at(_tool("github_search"), "github", prefixed=False),
             "github",
             {"transport": "stdio", "command": "mcp-server", "args": []},
             session_init_timeout=0.05,
-            tool_name_prefix=False,
         )
         loop = asyncio.get_running_loop()
         start = loop.time()
@@ -230,11 +229,10 @@ async def test_session_init_timeout_does_not_block_fast_session(tmp_path) -> Non
         ),
     ):
         wrapped = _make_session_pool_tool(
-            _tool("github_search"),
+            named_at(_tool("github_search"), "github", prefixed=False),
             "github",
             {"transport": "stdio", "command": "mcp-server", "args": []},
             session_init_timeout=5.0,
-            tool_name_prefix=False,
         )
         await wrapped.coroutine(query="repositories")
 

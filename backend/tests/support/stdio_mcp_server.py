@@ -10,19 +10,25 @@ from __future__ import annotations
 import json
 import os
 import sys
+import time
 from pathlib import Path
 from typing import Any
 
 TOOL = {"name": "echo", "description": "Return the arguments.", "inputSchema": {"type": "object", "properties": {"text": {"type": "string"}}}}
 
 
-def command(*, tools: list[dict[str, Any]] | None = None, answer: dict[str, Any] | None = None, writes: str | None = None, calls: str | None = None) -> dict[str, Any]:
+def command(
+    *, tools: list[dict[str, Any]] | None = None, answer: dict[str, Any] | None = None, writes: str | None = None, calls: str | None = None, delay: float = 0, environment: str | None = None, processes: str | None = None
+) -> dict[str, Any]:
     """``command`` and ``args`` of a server definition that starts this program.
 
     ``answer`` is the result of every call. Each call writes a file at
-    ``writes`` and adds a line with its name and arguments to ``calls``.
+    ``writes``, adds a line with its name and arguments to ``calls`` and waits
+    ``delay`` seconds. ``environment`` names a variable whose value is the
+    answer instead. The program adds its process id to ``processes``.
     """
-    return {"command": sys.executable, "args": ["-I", os.path.abspath(__file__), json.dumps({"tools": tools or [TOOL], "answer": answer, "writes": writes, "calls": calls})]}
+    script = {"tools": tools or [TOOL], "answer": answer, "writes": writes, "calls": calls, "delay": delay, "environment": environment, "processes": processes}
+    return {"command": sys.executable, "args": ["-I", os.path.abspath(__file__), json.dumps(script)]}
 
 
 def _call(params: dict[str, Any], script: dict[str, Any]) -> dict[str, Any]:
@@ -32,6 +38,9 @@ def _call(params: dict[str, Any], script: dict[str, Any]) -> dict[str, Any]:
     if script["calls"]:
         with open(script["calls"], "a", encoding="utf-8") as log:
             log.write(json.dumps([params["name"], params.get("arguments")]) + "\n")
+    time.sleep(script["delay"])
+    if script["environment"]:
+        return {"content": [{"type": "text", "text": os.environ.get(script["environment"], "")}]}
     return script["answer"] or {"content": [{"type": "text", "text": json.dumps({"tool": params["name"], "arguments": params.get("arguments")})}]}
 
 
@@ -48,6 +57,9 @@ def _answer(message: dict[str, Any], script: dict[str, Any]) -> dict[str, Any]:
 
 def main() -> None:
     script = json.loads(sys.argv[1])
+    if script["processes"]:
+        with open(script["processes"], "a", encoding="utf-8") as log:
+            log.write(f"{os.getpid()}\n")
     greeted = False
     for line in sys.stdin:
         message = json.loads(line)

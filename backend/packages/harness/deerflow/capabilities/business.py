@@ -14,10 +14,13 @@ import os
 import re
 import sys
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import Annotated, Any, Literal
 
 import httpx
 from mcp.server.fastmcp import FastMCP
+from mcp.server.fastmcp.exceptions import ToolError
 from mcp.types import ToolAnnotations
 from pydantic import Field
 
@@ -152,6 +155,19 @@ class BusinessClient:
         return await self._request(method, "https://api.hubapi.com" + path, headers={"Authorization": f"Bearer {self.credentials['access_token']}"}, **kwargs)
 
 
+@contextmanager
+def _failures_shown() -> Iterator[None]:
+    """Pass a failure's text on to the caller.
+
+    "Delivery may be unknown, check before retrying" keeps a message from
+    being sent twice. The library promises only ``ToolError`` to be shown.
+    """
+    try:
+        yield
+    except ValueError as exc:
+        raise ToolError(str(exc)) from None
+
+
 def build_server(provider: str) -> FastMCP:
     if provider not in CREDENTIALS:
         raise ValueError("Unknown business provider")
@@ -165,19 +181,22 @@ def build_server(provider: str) -> FastMCP:
         @server.tool(annotations=ToolAnnotations(readOnlyHint=True, destructiveHint=False, openWorldHint=True))
         async def get_companies(limit: Annotated[int, Field(ge=1, le=100)] = 10, after: str | None = None) -> dict[str, Any]:
             """Read a page of HubSpot companies; pass next_after to retrieve the next page."""
-            return await client().get_companies(limit, after)
+            with _failures_shown():
+                return await client().get_companies(limit, after)
 
         @server.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=True))
         async def create_contact(email: str, firstname: str = "", lastname: str = "", phone: str = "", company: str = "", jobtitle: str = "") -> dict[str, Any]:
             """Create a real HubSpot contact when requested. Do not retry an uncertain write without checking for duplicates."""
-            return await client().create_contact(email, firstname, lastname, phone, company, jobtitle)
+            with _failures_shown():
+                return await client().create_contact(email, firstname, lastname, phone, company, jobtitle)
 
     else:
 
         @server.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=True))
         async def send_message(content: str, message_type: Literal["text", "markdown"] = "text", title: str = "Notification") -> dict[str, Any]:
             """Send a real notification to the configured group robot when requested. Does not read chats. Do not automatically retry uncertain delivery."""
-            return await client().send_message(content, message_type, title)
+            with _failures_shown():
+                return await client().send_message(content, message_type, title)
 
     return server
 

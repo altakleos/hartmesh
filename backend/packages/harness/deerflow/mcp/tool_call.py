@@ -21,7 +21,7 @@ from dataclasses import dataclass, replace
 from inspect import Parameter, Signature
 from typing import Any
 
-from langchain_core.tools import BaseTool, StructuredTool
+from langchain_core.tools import StructuredTool
 from mcp.shared import exceptions as library_errors
 
 
@@ -218,11 +218,3 @@ def injected_runtime(arguments: dict[str, Any]) -> Any | None:
     from langchain.tools import ToolRuntime
 
     return next((value for value in arguments.values() if isinstance(value, ToolRuntime)), None)
-
-
-def original_tool_name(tool: BaseTool, server_name: str, *, prefixed: bool) -> str:
-    """The tool's name at its service."""
-    if isinstance(tool, McpTool):
-        return tool.remote_name
-    # A tool that the archived package built knows only its name with the prefix.
-    return tool.name.removeprefix(f"{server_name}_") if prefixed else tool.name

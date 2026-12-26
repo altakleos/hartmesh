@@ -25,13 +25,13 @@ BACKEND_DIR = Path(__file__).resolve().parents[1]
 
 _GRAPH_SOURCE = """
 from langchain_core.messages import AIMessage
-from langchain_core.tools import StructuredTool
 from langgraph.prebuilt import ToolNode
 from langgraph.graph import END, START, MessagesState, StateGraph
 from langgraph.runtime import Runtime
 from mcp.types import CallToolResult, TextContent
 
 from deerflow.mcp import tools as mcp_tools
+from deerflow.mcp.tool_call import McpTool
 
 
 class _FakePool:
@@ -61,8 +61,10 @@ async def _call_remote(
 
 mcp_tools.call_pooled_session_tool = _call_remote
 pooled_probe = mcp_tools._make_session_pool_tool(
-    StructuredTool(
+    McpTool(
         name="probe",
+        server_name="test-server",
+        remote_name="probe",
         description="Return the standalone run's pooled MCP session scope.",
         args_schema={"type": "object", "properties": {}},
         coroutine=_unused_probe,

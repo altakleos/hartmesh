@@ -63,7 +63,7 @@ def build_user_scoped_auth_interceptor(extensions_config: ExtensionsConfig) -> A
     user_auth_by_server: dict[str, McpUserScopedAuthConfig] = {}
     # The server's static header spellings, so a configured ``header`` that
     # differs from the static one only in case still *replaces* it at the
-    # adapter's case-sensitive connection merge (see ``mcp/headers.py``).
+    # case-sensitive connection merge (see ``mcp/headers.py``).
     spellings_by_server: dict[str, dict[str, str]] = {}
     for server_name, server_config in extensions_config.get_enabled_mcp_servers().items():
         if server_config.user_auth is None or not server_config.user_auth.enabled:
@@ -91,7 +91,7 @@ def build_user_scoped_auth_interceptor(extensions_config: ExtensionsConfig) -> A
         if user_auth is None:
             return await handler(request)
 
-        # Prefer the runtime attached to the request (set by the adapter when
+        # Prefer the runtime attached to the request (set by the tool when
         # the call originates inside a graph); fall back to the ambient
         # LangGraph runtime, then to resolve_runtime_user_id's own chain
         # (LangGraph auth config → request-scoped user ContextVar → default).

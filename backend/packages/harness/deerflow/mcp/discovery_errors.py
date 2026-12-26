@@ -6,7 +6,7 @@ from typing import Literal
 
 import httpx
 
-DiscoveryReason = Literal["changed", "busy", "refused", "unreachable", "not-mcp", "timeout", "bad-token-format", "address-not-public"]
+DiscoveryReason = Literal["changed", "busy", "refused", "unreachable", "not-mcp", "timeout", "bad-token-format", "address-not-public", "interceptor-unavailable"]
 
 
 class InvalidCredentialHeader(ValueError):
@@ -22,6 +22,7 @@ class NotAnMcpMessage(ValueError):
 
 
 def discovery_failure(error: Exception) -> DiscoveryReason:
+    from deerflow.mcp.interceptors import McpInterceptorUnavailable
     from deerflow.mcp.oauth import McpOAuthReauthorizationRequired
     from deerflow.mcp.tasks.runtime import McpTaskConfigurationError
 
@@ -33,6 +34,8 @@ def discovery_failure(error: Exception) -> DiscoveryReason:
             if reason in reasons:
                 return reason
         return "not-mcp"
+    if isinstance(error, McpInterceptorUnavailable):
+        return "interceptor-unavailable"
     if isinstance(error, EndpointAddressRefused):
         return "address-not-public"
     if isinstance(error, InvalidCredentialHeader):
@@ -87,7 +90,7 @@ def check_discovery_media(connections):
     try:
         yield
     finally:
-        # The adapter may retain a shallow copy in a callable tool. From this
+        # A callable tool may retain a shallow copy. From this
         # point even a retained factory delegates directly to the ordinary one.
         armed = False
         for connection, original in originals:

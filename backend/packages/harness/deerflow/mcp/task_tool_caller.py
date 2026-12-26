@@ -19,9 +19,10 @@ from deerflow.mcp.agent_auth import McpAgentAuthorizationError, bind_task_agent_
 from deerflow.mcp.client import build_server_params
 from deerflow.mcp.context_headers import build_context_headers_interceptor
 from deerflow.mcp.headers import apply_header_overrides
-from deerflow.mcp.interceptors import build_mcp_tool_interceptors
+from deerflow.mcp.interceptors import McpInterceptorUnavailable, build_mcp_tool_interceptors
 from deerflow.mcp.oauth import OAuthTokenManager, build_oauth_tool_interceptor
 from deerflow.mcp.personal_access import require_personal_mcp_access
+from deerflow.mcp.service_questions import ServiceAsksFirst
 from deerflow.mcp.session_pool import (
     MCPPoolDomain,
     MCPSessionPool,
@@ -29,7 +30,7 @@ from deerflow.mcp.session_pool import (
     get_session_pool,
     normalized_connection_fingerprint,
 )
-from deerflow.mcp.tasks.ordinary import McpTaskConnectionUnavailableError
+from deerflow.mcp.tasks.ordinary import McpTaskConnectionUnavailableError, McpTaskProtocolError
 from deerflow.mcp.tasks.runtime import get_mcp_task_oauth_token_manager
 from deerflow.mcp.tool_call import ToolCall
 from deerflow.mcp.user_config import PersonalMcpConfigSnapshot, load_user_mcp_config_if_changed
@@ -82,21 +83,29 @@ class McpTaskToolCaller:
         connection_scope: Literal["deployment", "personal"] = "deployment",
     ) -> None:
         self._extensions_config = extensions_config
+        self._schemas: dict[str, dict[str, Any]] = {}  # For each remote server, its tools' ``inputSchema``.
         self._personal_callers: OrderedDict[str, tuple[PersonalMcpConfigSnapshot, McpTaskToolCaller | None]] = OrderedDict()
         self._personal_callers_lock = threading.Lock()
         self._oauth_token_manager = oauth_token_manager or get_mcp_task_oauth_token_manager(extensions_config)
         context_headers_interceptor = build_context_headers_interceptor(extensions_config)
         # Built once so the two chains keep an identical interceptor order and a
         # custom ``mcpInterceptors`` builder is invoked exactly once.
-        self._submit_interceptors = build_mcp_tool_interceptors(
-            extensions_config,
-            connection_scope=connection_scope,
-            oauth_builder=lambda config: build_oauth_tool_interceptor(
-                config,
-                token_manager=self._oauth_token_manager,
-            ),
-            context_headers_builder=lambda _config: context_headers_interceptor,
-        )
+        self._unavailable: str | None = None
+        try:
+            self._submit_interceptors = build_mcp_tool_interceptors(
+                extensions_config,
+                connection_scope=connection_scope,
+                oauth_builder=lambda config: build_oauth_tool_interceptor(
+                    config,
+                    token_manager=self._oauth_token_manager,
+                ),
+                context_headers_builder=lambda _config: context_headers_interceptor,
+            )
+        except McpInterceptorUnavailable as exc:
+            # The Gateway starts and stored tasks are kept: each call fails, and
+            # is tried again, until the interceptor loads after a restart.
+            self._unavailable, self._submit_interceptors = f"{exc} Then restart the Gateway: background tasks load it only at the start.", []
+            logger.error("MCP tasks cannot run: %s", self._unavailable, exc_info=exc.__cause__)
         # Submitting a durable task is awaited inline inside the Agent's tool
         # call, so ``config.context.secrets`` is still reachable through the
         # ambient LangGraph runtime and the submit goes out under the caller's
@@ -187,6 +196,8 @@ class McpTaskToolCaller:
         request_scoped_headers: bool,
         connection_scope: MCPPoolDomain,
     ) -> Any:
+        if self._unavailable is not None:
+            raise McpInterceptorUnavailable(self._unavailable)
         is_background_call = not request_scoped_headers
         interceptors = self._interceptors if is_background_call else self._submit_interceptors
         server_config = self._extensions_config.get_enabled_mcp_servers().get(server_name)
@@ -337,42 +348,20 @@ class McpTaskToolCaller:
                     effective_connection.get("headers") or {},
                     dict(request.headers),
                 )
-            captured: BaseException | None = None
-            call_result: Any | None = None
-            # Bound transport entry and initialization together, keeping the
-            # library's AnyIO context managers in the same task for cleanup.
             try:
-                async with (
-                    asyncio.timeout(session_init_timeout_seconds) as init_timeout,
-                    wire.open_remote_session(effective_connection) as remote_session,
-                ):
-                    await remote_session.initialize()
-                    # Tool calls have their own independent timeout below.
-                    init_timeout.reschedule(None)
-                    try:
-                        call = remote_session.call_tool(
-                            request.name,
-                            request.args,
-                            **call_kwargs,
-                        )
-                        if timeout_seconds:
-                            call_result = await asyncio.wait_for(
-                                call,
-                                timeout=timeout_seconds,
-                            )
-                        else:
-                            call_result = await call
-                    except BaseException as exc:  # raised after a clean disconnect
-                        captured = exc
-            except TimeoutError:
-                if not init_timeout.expired():
-                    raise
-                raise TimeoutError(f"MCP task session initialization for server {server_name!r} timed out after {session_init_timeout_seconds}s") from None
-            if captured is not None:
-                raise captured
-            if call_result is None:
-                raise RuntimeError(f"MCP task tool {request.name!r} returned no result")
-            return call_result
+                return await wire.call_remote_tool(
+                    effective_connection,
+                    request.name,
+                    request.args,
+                    server="address",
+                    server_name=server_name,
+                    connection_scope=connection_scope,
+                    init_timeout=session_init_timeout_seconds or None,
+                    task=wire.TaskCall(timeout_seconds or None, self._schemas.setdefault(server_name, {})),
+                )
+            except ServiceAsksFirst:
+                # No question was declared. Asked again, the service would ask again.
+                raise McpTaskProtocolError(f"MCP task tool {request.name!r} asked a question that nobody can answer in the background") from None
 
         handler = execute
         for interceptor in reversed(interceptors):

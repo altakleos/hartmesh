@@ -131,7 +131,7 @@ class McpTaskToolsetConfig(BaseModel):
     """One ordinary submit/status/cancel contract exposed by an MCP server.
 
     Tool names are the exact raw names advertised by that server. The
-    presentation prefix added by ``langchain-mcp-adapters`` is deliberately not
+    presentation prefix that discovery adds is deliberately not
     part of this durable binding.
     """
 

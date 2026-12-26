@@ -8,7 +8,7 @@ from langchain_core.tools import StructuredTool
 from langgraph.graph import END, START, MessagesState, StateGraph
 from langgraph.prebuilt import ToolNode
 from pydantic import BaseModel
-from support.mcp_fake_client import listing_of
+from support.mcp_fake_client import listing_of, named_at
 
 from deerflow.config.extensions_config import ExtensionsConfig, McpServerConfig
 from deerflow.mcp.tasks.runtime import (
@@ -27,11 +27,14 @@ def _tool(name: str, *, description: str | None = None) -> StructuredTool:
     async def call(topic: str):
         return topic
 
-    return StructuredTool(
-        name=name,
-        description=description if description is not None else name,
-        args_schema=_SubmitArgs,
-        coroutine=call,
+    return named_at(
+        StructuredTool(
+            name=name,
+            description=description if description is not None else name,
+            args_schema=_SubmitArgs,
+            coroutine=call,
+        ),
+        "reports",
     )
 
 
@@ -71,7 +74,6 @@ def test_unconfigured_server_tools_are_returned_unchanged() -> None:
         tools,
         server_name="reports",
         server_config=McpServerConfig(),
-        tool_name_prefix=True,
     )
 
     assert configured == tools
@@ -90,7 +92,6 @@ def test_configured_status_and_cancel_tools_are_hidden_from_the_agent() -> None:
         tools,
         server_name="reports",
         server_config=_server_config(),
-        tool_name_prefix=True,
     )
 
     assert [tool.name for tool in configured] == ["reports_submit_report", "reports_search"]
@@ -110,7 +111,6 @@ def test_submit_wrapper_preserves_server_description_and_appends_background_cont
         tools,
         server_name="reports",
         server_config=_server_config(),
-        tool_name_prefix=False,
     )
 
     assert configured[0].description == (
@@ -124,7 +124,6 @@ def test_configured_task_toolsets_fail_when_a_raw_tool_is_missing() -> None:
             [_tool("reports_submit_report"), _tool("reports_get_report_status")],
             server_name="reports",
             server_config=_server_config(),
-            tool_name_prefix=True,
         )
 
 
@@ -142,7 +141,6 @@ async def test_submit_wrapper_persists_before_returning_only_the_local_handle(co
             ],
             server_name="reports",
             server_config=_server_config(),
-            tool_name_prefix=False,
             connection_scope=connection_scope,
         )
         submit_tool = configured[0]
@@ -189,22 +187,24 @@ async def test_submit_wrapper_keeps_a_business_argument_named_runtime() -> None:
             return arguments
 
         def tool(name: str) -> StructuredTool:
-            return StructuredTool(
-                name=name,
-                description=name,
-                args_schema={
-                    "type": "object",
-                    "properties": {"runtime": {"type": "string"}, "code": {"type": "string"}},
-                    "required": ["runtime", "code"],
-                },
-                coroutine=call,
+            return named_at(
+                StructuredTool(
+                    name=name,
+                    description=name,
+                    args_schema={
+                        "type": "object",
+                        "properties": {"runtime": {"type": "string"}, "code": {"type": "string"}},
+                        "required": ["runtime", "code"],
+                    },
+                    coroutine=call,
+                ),
+                "reports",
             )
 
         configured = _configure_task_tools_for_server(
             [tool("submit_report"), tool("get_report_status"), tool("cancel_report")],
             server_name="reports",
             server_config=_server_config(),
-            tool_name_prefix=False,
         )
         builder = StateGraph(MessagesState, context_schema=dict)
         builder.add_node("tools", ToolNode([configured[0]]))
@@ -232,7 +232,6 @@ async def test_submit_wrapper_fails_clearly_without_gateway_task_runtime() -> No
         [_tool("submit_report"), _tool("get_report_status"), _tool("cancel_report")],
         server_name="reports",
         server_config=_server_config(),
-        tool_name_prefix=False,
     )
 
     with pytest.raises(McpTaskConfigurationError, match="not initialized"):

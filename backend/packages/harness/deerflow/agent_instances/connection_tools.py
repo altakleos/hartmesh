@@ -55,6 +55,7 @@ _GUIDANCE = {
     "refused": "The outside service refused this request.",
     "timeout": "The service took too long to list its tools. The action was not sent.",
     "address-not-public": "The company endpoint policy refuses this address. Ask an administrator to check it.",
+    "interceptor-unavailable": "A check that this installation runs before calls to this service is not working, so nothing was sent. Ask an administrator to tell the provider.",
     "bad-token-format": "The connection's credential is incorrectly formatted. Ask an administrator to check it.",
     "not-mcp": "The service did not answer as a tool connection. Ask an administrator to check it.",
     "failed": "The outside action could not be confirmed. Check the service before repeating it.",
@@ -181,12 +182,6 @@ class IssuedConnectionInventory(list):
         given = max((connection for connection, _ in self if name.startswith(connection + "_") and len(name) > len(connection) + 1), key=len, default=None)
         tool = self.limited.get(given)
         return tool and tool.model_copy(update={"name": name, "remote_name": name.removeprefix(given + "_")})
-
-
-def _original_name(tool, item):
-    from deerflow.mcp.tool_call import original_tool_name
-
-    return original_tool_name(tool, item.name, prefixed=item.server.tool_name_prefix)
 
 
 # Some transports finish handshakes during cancellation. Retain their tasks
@@ -415,7 +410,7 @@ class InstanceConnectionTool(BaseTool):
                     if reason == "held-back":
                         await self._note_choice(execution, resolve, result.names)
                     raise self._refusal(reason)
-            matches = [tool for tool in result.tools if _original_name(tool, item) == self.remote_name]
+            matches = [tool for tool in result.tools if tool.remote_name == self.remote_name]
             if len(matches) != 1:
                 raise ConnectionRefused("tool-removed" if not matches else "changed")
             actual = matches[0]
@@ -564,7 +559,7 @@ async def issue_connection_tools(execution):
                 name=remote.name,
                 description=remote.description,
                 args_schema=schema,
-                remote_name=_original_name(remote, item),
+                remote_name=remote.remote_name,
                 **identity,
             )
             if target := (remote.metadata or {}).get("service_question_target"):

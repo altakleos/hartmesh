@@ -25,7 +25,8 @@ from deerflow.config.paths import VIRTUAL_PATH_PREFIX, Paths, get_paths
 from deerflow.constants import DEFAULT_MCP_SESSION_INIT_TIMEOUT, MCP_TMP_SUBDIR
 from deerflow.mcp.client import build_servers_config
 from deerflow.mcp.headers import apply_header_overrides
-from deerflow.mcp.interceptors import build_mcp_tool_interceptors, compose_tool_interceptors
+from deerflow.mcp.interceptors import McpInterceptorUnavailable, build_mcp_tool_interceptors, compose_tool_interceptors
+from deerflow.mcp.local_session import list_local_tools, with_environment
 from deerflow.mcp.oauth import OAuthTokenManager, build_oauth_tool_interceptor, get_initial_oauth_headers
 from deerflow.mcp.service_answers import answer_rules_tool
 from deerflow.mcp.session_pool import (
@@ -44,7 +45,7 @@ from deerflow.mcp.tasks.runtime import (
     get_mcp_task_submitter,
     validate_mcp_task_config_snapshot,
 )
-from deerflow.mcp.tool_call import ToolAnswer, ToolCall, answer_json_position, build_mcp_tool, original_tool_name, texts_of, whole_answer_json
+from deerflow.mcp.tool_call import ToolAnswer, ToolCall, answer_json_position, build_mcp_tool, texts_of, whole_answer_json
 from deerflow.mcp.wire import REMOTE_TRANSPORTS, list_remote_tools, remote_call_interceptor
 from deerflow.mcp_scope import mcp_session_scope_key, runtime_thread_incarnation
 from deerflow.reflection import resolve_variable
@@ -721,7 +722,6 @@ def _make_session_pool_tool(
     tool_interceptors: list[Any] | None = None,
     tool_call_timeout: float | None = None,
     session_init_timeout: float | None = None,
-    tool_name_prefix: bool = True,
     ownership_domain: MCPPoolDomain = "deployment",
     *,
     pool: MCPSessionPool | None = None,
@@ -737,7 +737,7 @@ def _make_session_pool_tool(
     The configured ``tool_interceptors`` (OAuth, custom) are preserved and
     applied on every call before invoking the pooled session.
     """
-    original_name = original_tool_name(tool, server_name, prefixed=tool_name_prefix)
+    original_name = tool.remote_name
 
     if pool is None:
         pool = get_session_pool()
@@ -985,14 +985,13 @@ def _configure_task_tools_for_server(
     *,
     server_name: str,
     server_config: McpServerConfig,
-    tool_name_prefix: bool,
     connection_scope: str = "deployment",
 ) -> list[BaseTool]:
     """Hide driver-only tools and replace submit with a durable wrapper."""
     if not server_config.task_toolsets:
         return tools
 
-    raw_names = [original_tool_name(tool, server_name, prefixed=tool_name_prefix) for tool in tools]
+    raw_names = [tool.remote_name for tool in tools]
     expected = {
         raw_name
         for toolset in server_config.task_toolsets
@@ -1099,17 +1098,6 @@ def _flatten_server_tool_groups(
     return flattened
 
 
-def _load_mcp_adapter_symbols() -> tuple[Any, Any] | None:
-    """Load the adapter symbols needed for discovery, or fail closed."""
-    try:
-        from langchain_mcp_adapters.client import MultiServerMCPClient
-        from langchain_mcp_adapters.tools import load_mcp_tools
-    except ImportError:
-        logger.warning("langchain-mcp-adapters not installed. Install it to enable MCP tools: pip install langchain-mcp-adapters")
-        return None
-    return MultiServerMCPClient, load_mcp_tools
-
-
 @dataclass(frozen=True, slots=True)
 class _RawServerDiscovery:
     tools: list[BaseTool]
@@ -1120,13 +1108,12 @@ class _RawServerDiscovery:
 class _PreparedServerClient:
     server_name: str
     connection: dict[str, Any]
-    client: Any
-    load_mcp_tools_fn: Any
     tool_interceptors: list[Any]
     tool_name_prefix: bool
     session_init_timeout: float | None
+    connection_scope: MCPPoolDomain = "deployment"
     server_kind: str = "address"
-    remote_send: Any = None
+    remote_send: Any = None  # Only a remote server has one.
 
 
 @dataclass(frozen=True, slots=True)
@@ -1146,8 +1133,6 @@ def _prepare_server_client(
     server_name: str,
     connection: dict[str, Any],
     *,
-    client_cls: Any,
-    load_mcp_tools_fn: Any,
     initial_oauth_header: str | None,
     oauth_token_manager: OAuthTokenManager,
     connection_scope: MCPPoolDomain = "deployment",
@@ -1193,19 +1178,13 @@ def _prepare_server_client(
     # added further out are already in place; the product sends the call.
     remote_send = remote_call_interceptor(connection, server=server_kind, init_timeout=session_init_timeout, omitted=omitted, server_name=server_name, connection_scope=connection_scope) if transport in REMOTE_TRANSPORTS else None
 
-    client = client_cls(
-        {server_name: connection},
-        tool_interceptors=tool_interceptors,
-        tool_name_prefix=True,
-    )
     return _PreparedServerClient(
         server_name=server_name,
         connection=connection,
-        client=client,
-        load_mcp_tools_fn=load_mcp_tools_fn,
         tool_interceptors=tool_interceptors,
         tool_name_prefix=tool_name_prefix,
         session_init_timeout=session_init_timeout,
+        connection_scope=connection_scope,
         server_kind=server_kind,
         remote_send=remote_send,
     )
@@ -1213,24 +1192,15 @@ def _prepare_server_client(
 
 async def _list_server_tools(prepared_client: _PreparedServerClient) -> list[BaseTool]:
     """Discovery of one server. The tests put their own function in this place."""
-    if prepared_client.connection.get("transport") in REMOTE_TRANSPORTS:
-        return await _list_remote_server_tools(prepared_client)
-    if prepared_client.tool_name_prefix:
-        return await prepared_client.client.get_tools(server_name=prepared_client.server_name)
-    return await prepared_client.load_mcp_tools_fn(
-        None,
-        connection=prepared_client.connection,
-        callbacks=prepared_client.client.callbacks,
-        server_name=prepared_client.server_name,
-        tool_interceptors=prepared_client.client.tool_interceptors,
-        tool_name_prefix=False,
-    )
+    if prepared_client.remote_send is not None:
+        listed = await list_remote_tools(prepared_client.connection, server=prepared_client.server_kind, limit=prepared_client.session_init_timeout)
+        return [_remote_tool(prepared_client, tool) for tool in listed]
+    listed = await list_local_tools(with_environment(prepared_client.connection, domain=prepared_client.connection_scope))
+    return [_listed_tool(prepared_client, tool, _needs_a_session) for tool in listed]
 
 
-async def _list_remote_server_tools(prepared_client: _PreparedServerClient) -> list[BaseTool]:
-    """Discovery of a remote server through the product's own listing (``wire``)."""
-    listed = await list_remote_tools(prepared_client.connection, server=prepared_client.server_kind, limit=prepared_client.session_init_timeout)
-    return [_remote_tool(prepared_client, tool) for tool in listed]
+async def _needs_a_session(runtime: Any, arguments: dict[str, Any]) -> Any:
+    raise RuntimeError("A local MCP tool is called through the session pool")
 
 
 def _remote_tool(prepared_client: _PreparedServerClient, listed: Any) -> BaseTool:
@@ -1243,18 +1213,23 @@ def _remote_tool(prepared_client: _PreparedServerClient, listed: Any) -> BaseToo
         answer = await handler(ToolCall(name=listed.name, args=arguments, server_name=server_name, runtime=runtime))
         return _convert_call_tool_result(answer, data_shown=True)
 
-    annotations = listed.annotations.model_dump() if listed.annotations is not None else {}
+    # Server and original tool, so a refusal can cover every connection of a service.
+    return _listed_tool(prepared_client, listed, call, service_question_target={"server": server_name, "tool": listed.name})
+
+
+def _listed_tool(prepared_client: _PreparedServerClient, listed: Any, call: Callable[..., Any], **metadata: Any) -> BaseTool:
+    server_name = prepared_client.server_name
     return build_mcp_tool(
         call,
         name=f"{server_name}_{listed.name}" if prepared_client.tool_name_prefix else listed.name,
         description=listed.description or "",
         args_schema=listed.inputSchema,
         metadata={
-            **annotations,
+            **(listed.annotations.model_dump() if listed.annotations is not None else {}),
             **({"_meta": listed.meta} if listed.meta is not None else {}),
-            # Server and original tool, so a refusal can cover every connection of a service.
-            "service_question_target": {"server": server_name, "tool": listed.name},
-        },
+            **metadata,
+        }
+        or None,
         server_name=server_name,
         remote_name=listed.name,
     )
@@ -1317,7 +1292,6 @@ def _wrap_discovered_server_tools(
     connection: dict[str, Any],
     raw_discovery: _RawServerDiscovery,
     *,
-    tool_name_prefix: bool,
     session_init_timeout: float | None,
     pool: MCPSessionPool | None,
     binding: ServerBinding | None,
@@ -1326,9 +1300,9 @@ def _wrap_discovered_server_tools(
 ) -> ServerDiscoveryResult:
     """Validate, tag, wrap, and task-configure one successful discovery.
 
-    ``tool_name_prefix`` and ``session_init_timeout`` are supplied by the
-    prepared client so discovery and wrapping share one derivation of the
-    server config instead of two that can drift apart.
+    ``session_init_timeout`` is supplied by the prepared client so
+    discovery and wrapping share one derivation of the server config instead of
+    two that can drift apart.
     """
     server_cfg = extensions_config.mcp_servers.get(server_name)
     transport = connection.get("transport", "stdio")
@@ -1337,7 +1311,7 @@ def _wrap_discovered_server_tools(
     current_server_tools: list[BaseTool] = []
 
     for tool in raw_discovery.tools:
-        original_name = original_tool_name(tool, server_name, prefixed=tool_name_prefix)
+        original_name = tool.remote_name
         if isinstance(server_cfg, StoredConnectionDefinition) and not include_service_tool(server_cfg, original_name, tool):
             continue
         if not _VALID_MCP_TOOL_NAME.fullmatch(tool.name or ""):
@@ -1362,7 +1336,6 @@ def _wrap_discovered_server_tools(
                     raw_discovery.tool_interceptors,
                     tool_call_timeout=_timeout,
                     session_init_timeout=session_init_timeout,
-                    tool_name_prefix=tool_name_prefix,
                     ownership_domain=ownership_domain,
                     pool=pool,
                     binding=binding,
@@ -1384,7 +1357,6 @@ def _wrap_discovered_server_tools(
             current_server_tools,
             server_name=server_name,
             server_config=server_cfg,
-            tool_name_prefix=tool_name_prefix,
             connection_scope=connection_scope,
         )
 
@@ -1493,14 +1465,12 @@ def _prepare_server_discovery(
 
 
 async def _discover_and_wrap_prepared(
-    adapter_symbols: tuple[Any, Any],
     prepared: _PreparedServerDiscovery,
     *,
     raise_on_error: bool = False,
     deployment_path: Path | None = None,
 ) -> dict[str, ServerDiscoveryResult]:
     """Run the OAuth/discovery phase, then wrap successful results in order."""
-    client_cls, load_mcp_tools_fn = adapter_symbols
     extensions_config = prepared.config
     if prepared.connection_scope == "personal":
         oauth_token_manager = OAuthTokenManager.from_extensions_config(extensions_config, owner_user_id=prepared.personal_user_id)
@@ -1521,19 +1491,24 @@ async def _discover_and_wrap_prepared(
     if raise_on_error and asyncio.current_task().cancelling():
         raise asyncio.CancelledError
 
-    prepared_clients = [
-        _prepare_server_client(
-            extensions_config,
-            server_name,
-            prepared.connections[server_name],
-            client_cls=client_cls,
-            load_mcp_tools_fn=load_mcp_tools_fn,
-            initial_oauth_header=initial_oauth_headers.get(server_name),
-            oauth_token_manager=oauth_token_manager,
-            connection_scope=prepared.connection_scope,
-        )
-        for server_name in prepared.server_names
-    ]
+    prepared_clients = []
+    for server_name in prepared.server_names:
+        try:
+            prepared_client = _prepare_server_client(
+                extensions_config,
+                server_name,
+                prepared.connections[server_name],
+                initial_oauth_header=initial_oauth_headers.get(server_name),
+                oauth_token_manager=oauth_token_manager,
+                connection_scope=prepared.connection_scope,
+            )
+        except McpInterceptorUnavailable as exc:
+            # The message names the configured line, never a value of the connection.
+            logger.error("MCP server '%s' gives no tools: %s", server_name, exc, exc_info=exc.__cause__)
+            if raise_on_error:
+                raise
+            continue
+        prepared_clients.append(prepared_client)
 
     pairs = await asyncio.gather(
         *(
@@ -1558,7 +1533,6 @@ async def _discover_and_wrap_prepared(
             server_name,
             prepared_client.connection,
             raw_discovery,
-            tool_name_prefix=prepared_client.tool_name_prefix,
             session_init_timeout=prepared_client.session_init_timeout,
             pool=prepared.pool,
             binding=prepared.bindings.get(server_name),
@@ -1608,10 +1582,6 @@ async def get_mcp_tools_by_server(
         A server whose discovery failed or timed out is **absent**; a server
         that succeeded with zero tools is **present** with ``tools=()``.
     """
-    adapter_symbols = _load_mcp_adapter_symbols()
-    if adapter_symbols is None:
-        return {}
-
     extensions_config = await _resolve_discovery_config(extensions_config, personal_user_id)
     prepared = _prepare_server_discovery(
         extensions_config,
@@ -1625,8 +1595,8 @@ async def get_mcp_tools_by_server(
         from deerflow.mcp.discovery_errors import check_discovery_media
 
         with check_discovery_media(prepared.connections):
-            return await _discover_and_wrap_prepared(adapter_symbols, prepared, raise_on_error=True, deployment_path=deployment_path)
-    return await _discover_and_wrap_prepared(adapter_symbols, prepared)
+            return await _discover_and_wrap_prepared(prepared, raise_on_error=True, deployment_path=deployment_path)
+    return await _discover_and_wrap_prepared(prepared)
 
 
 async def get_mcp_tools(
@@ -1656,13 +1626,8 @@ async def get_mcp_tools(
 
     Returns:
         Wrapped tools from every enabled server, in enabled-server declaration
-        order. Returns an empty list when the adapter is unavailable or when a
-        discovery-phase failure is caught by the handler described above.
+        order. Returns an empty list when a discovery-phase failure is caught by the handler described above.
     """
-    adapter_symbols = _load_mcp_adapter_symbols()
-    if adapter_symbols is None:
-        return []
-
     extensions_config = await _resolve_discovery_config(extensions_config, personal_user_id)
     prepared = _prepare_server_discovery(
         extensions_config,
@@ -1674,7 +1639,7 @@ async def get_mcp_tools(
         return []
 
     try:
-        groups = await _discover_and_wrap_prepared(adapter_symbols, prepared)
+        groups = await _discover_and_wrap_prepared(prepared)
         return _flatten_server_tool_groups(extensions_config.get_enabled_mcp_servers(), groups)
     except (McpTaskConfigurationError, StaleMCPBindingError):
         raise

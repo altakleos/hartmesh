@@ -182,6 +182,7 @@ describe("checking a saved connection", () => {
     "timeout",
     "bad-token-format",
     "address-not-public",
+    "interceptor-unavailable",
   ])("accepts the fixed reason %s", async (reason) => {
     mockedFetch.mockResolvedValueOnce(
       Response.json({ status: "failed", reason, extra: "upstream message" }),
