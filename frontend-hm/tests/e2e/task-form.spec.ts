@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 
 import type { SynthView } from "../../src/core/agent-instances/synths";
 import { workRecord } from "../fixtures/agent-work";
@@ -382,6 +382,56 @@ test("@phone at a synth it starts at the edge and its buttons stand at the foot"
     await fits(page);
   }
 });
+
+for (const zh of [false, true])
+  for (const [name, address] of [
+    [
+      "in a synth's tab",
+      `/workspace/instances?instance=${NOVA}&tab=work&assignment=new`,
+    ],
+    ["on the page", undefined],
+    ["in a window", `/workspace/chats/${MOCK_THREAD_ID}`],
+  ] as const)
+    for (const large of [false, true])
+      test(`@phone the buttons ${name} never cover what is typed, large text ${large}, Chinese ${zh}`, async ({
+        page,
+        isMobile,
+      }) => {
+        test.skip(!isMobile, "There is room");
+        await page.setViewportSize({ width: 360, height: 640 });
+        const { form } = await open(page, { zh, address });
+        if (large)
+          await page.addStyleTag({ content: "html{font-size:200%!important}" });
+        const foot = form.locator(":scope > div:last-of-type");
+        // How far the line that is typed on, the last one, reaches under the buttons.
+        const covered = async (field: Locator) => {
+          const end = await field.evaluate((area) => {
+            const { borderBottomWidth, paddingBottom } = getComputedStyle(area);
+            return (
+              area.getBoundingClientRect().bottom -
+              parseFloat(borderBottomWidth) -
+              parseFloat(paddingBottom)
+            );
+          });
+          return end - (await foot.boundingBox())!.y;
+        };
+        const words = form.getByRole("textbox").first();
+        await words.fill("Count one more shelf.\n".repeat(30));
+        await words.press("ControlOrMeta+End");
+        await page.keyboard.type("Then say what is missing.");
+        await expect.poll(() => covered(words)).toBeLessThanOrEqual(0);
+        const details = form.getByRole("button", {
+          name: zh ? "详细设置" : "Details",
+        });
+        if ((await details.getAttribute("aria-expanded")) === "false")
+          await details.press("Enter");
+        else await details.focus();
+        await page.keyboard.press("Tab");
+        const done = form.getByLabel(/^(How will you know|如何判断)/);
+        await expect(done).toBeFocused();
+        await expect.poll(() => covered(done)).toBeLessThanOrEqual(0);
+        await expect(done).toBeInViewport();
+      });
 
 const EDIT = "/workspace/scheduled-tasks?task=shelves&edit=1";
 const CHAT = `/workspace/chats/${MOCK_THREAD_ID}`;

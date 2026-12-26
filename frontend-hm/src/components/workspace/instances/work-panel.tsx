@@ -2092,10 +2092,14 @@ function WorkDetail({
       )}
     </>
   );
+  // Beside its other parts, or beside those of the task it was done for.
+  const FilesHeading = task ? "h3" : "h2";
   const besides = (
     <>
       <section aria-label={t.agentInstances.tabs.files} className="space-y-2">
-        <h5 className="font-medium">{t.agentInstances.tabs.files}</h5>
+        <FilesHeading className="font-medium">
+          {t.agentInstances.tabs.files}
+        </FilesHeading>
         <AreaFiles
           key={record.id}
           synth={instance}
