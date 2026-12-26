@@ -3,7 +3,7 @@
 import { useEffect, useId, useRef, useState, type RefObject } from "react";
 
 import {
-  activeConnectionNames,
+  activeConnectionsWithChoice,
   useInstanceConnections,
 } from "@/core/agent-instances/connections";
 import { isOwner, type SynthView } from "@/core/agent-instances/synths";
@@ -193,11 +193,18 @@ function SynthUses({
   synth: SynthView;
   settled: (lines: string[]) => void;
 }) {
-  const { locale } = useI18n();
+  const { t, locale } = useI18n();
   const copy = taskFormTranslations(locale);
   const { query, data } = useInstanceConnections(synth);
   const names = [
-    ...new Set(activeConnectionNames(data?.connections ?? [])),
+    ...new Set(
+      activeConnectionsWithChoice(
+        data?.connections ?? [],
+        t.connections.company.choice.named,
+        locale === "zh-CN" ? "zh" : "en",
+        t.pages.appName,
+      ),
+    ),
   ].sort((a, b) => a.localeCompare(b, locale));
   return (
     <Uses

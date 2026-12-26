@@ -31,7 +31,7 @@ from deerflow.config.model_provider_catalog import load_providers
 from deerflow.config.search_catalog import load_searches
 from deerflow.config.sign_in_service import SignInServiceSettings, missing_for_chat_app, return_address
 from deerflow.mcp.service_catalog import ServiceEntry, configured_service_catalog
-from deerflow.mcp.service_connections import app_reason, choice_problem, private_reason
+from deerflow.mcp.service_connections import app_reason, choice_problem, choice_shown, private_reason
 from deerflow.mcp.service_host_binding import client_hosts, connection_hosts, hosts_changed
 from deerflow.mcp.service_pack import pack_summary
 from deerflow.mcp.theme_pack import load_themes
@@ -355,7 +355,7 @@ class ConnectionService:
         is_company = row.scope == "company"
         state, reason = self._state(row, snap)
         # Everybody may know what the company's account may be used for. One that nobody can read is not shown.
-        chosen = {"choice": row.choice if row.choice in (WITH, WITHOUT) else None} if is_company and synth_start.SYNTH_START_READY else {}
+        chosen = {"choice": row.choice if row.choice in (WITH, WITHOUT) else None} if is_company and synth_start.SYNTH_START_READY and choice_shown(self._offered.get(row.service_id), row.choice) else {}
         if is_company and not administrator:
             return {"state": state, **chosen} if state not in {"switched-off", "no-longer-offered"} else None
         entry = self._entry_of(row)
@@ -409,7 +409,7 @@ class ConnectionService:
             "company": self._connection_view(company, snap, administrator) if company else None,
         }
         if synth_start.SYNTH_START_READY:
-            # Also before anybody is connected: the question comes first.
+            # Also before anybody is connected: the question comes first. None tells the page that choices exist here, and that this service has none.
             view["choices"] = display.choices.model_dump(by_alias=True) if entry and entry.actions and display.choices else None
         if sign_in_state := self._sign_in_state(entry, snap):
             view["sign_in_state"] = sign_in_state

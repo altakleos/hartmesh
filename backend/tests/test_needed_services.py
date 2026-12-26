@@ -298,6 +298,7 @@ def path(agent, *services):
 
 @pytest.mark.asyncio
 async def test_closed_the_address_is_as_unknown_as_any_other(world, monkeypatch):
+    monkeypatch.setattr(synth_start, "SYNTH_START_READY", False)
     agent = await world.synth("private")
     async with browser(world, monkeypatch, world.owner, installation(world)) as http:
         answer = await http.get(path(agent.id, "sample-mail"))

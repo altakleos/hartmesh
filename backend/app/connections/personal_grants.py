@@ -16,7 +16,7 @@ from deerflow.agent_instances.contract import AgentConflict, AgentDenied
 from deerflow.agent_instances.ownership import hold_people
 from deerflow.config import app_config, synth_start
 from deerflow.config.agents_api_config import get_agents_api_config
-from deerflow.mcp.service_connections import choice_problem, first_choice
+from deerflow.mcp.service_connections import choice_problem, choice_shown, first_choice
 from deerflow.persistence.agent_instances.model import AgentInstanceRow
 from deerflow.persistence.readers import reader_session
 from deerflow.persistence.service_connections.model import WITH, WITHOUT, ConnectionServiceRow, ServiceConnectionRow, SynthConnectionGrantRow
@@ -92,7 +92,9 @@ def _list(db, service, actor_id, synth):
             limited = entry is not None and getattr(entry.tools, kind) is not None
             note = entry.display.limit_notes.get(kind) if limited else None
             chosen = {}
-            if synth_start.SYNTH_START_READY:
+            # A switch for what is not offered any more can still be taken back; the page tells it by its choice.
+            stuck = grant is not None and state == "no-longer-offered"
+            if synth_start.SYNTH_START_READY and (stuck or choice_shown(entry, *([grant.choice] if grant else []))):
                 words = entry.display.choices if entry and entry.actions else None
                 chosen = {"choice": grant.choice if grant and grant.choice in (WITH, WITHOUT) else None, "choices": words.model_dump(by_alias=True) if words else None}
             result.append(

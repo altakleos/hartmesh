@@ -1651,7 +1651,7 @@ suggestions:
 # return 503 on every route until it is fixed.
 
 ui:
-  # Optional deployment-owned role briefs; no roles are enabled by default.
+  # Optional deployment-owned roles with their instructions; no roles are enabled by default.
   roles: []
   # product_name: HartMesh
   # about_markdown: |
@@ -1688,6 +1688,14 @@ input_polish:
   max_chars: 4000
   # Optional fast model for draft polishing. Leave null to use the default chat model.
   # For best UX, set this to your lowest-latency inexpensive model.
+  model_name: null
+
+# Let the page that creates a synth write its instructions from a short description.
+synth_instructions:
+  enabled: true
+  # Maximum number of characters of the description.
+  max_chars: 2000
+  # Optional model. Leave null to use the default chat model.
   model_name: null
 
 

@@ -1277,7 +1277,8 @@ The layout is the skill's contract, and every file is optional:
 ├── provider.json       {"display_name": "Example Hosting",
 │                        "support_url": "https://support.example.com/help"}
 ├── starters.json       optional rows of a new chat (the pack's `starters/` otherwise)
-├── roles.json          optional role briefs (§ "Roles and the provider’s name")
+├── roles.json          optional jobs for new synths (the pack's `roles/`
+│                       otherwise; § "Roles and the provider’s name")
 └── report-profiles/    <name>.json, loaded by the skill by name ahead of its
                         own `profiles/` (a `services-generic.json` here replaces
                         the built-in one)
@@ -2805,8 +2806,8 @@ shared-mount and disk preflight before the first start or upgrade.
 A **Space** is a fixed-capacity ext4 filesystem inside a fully allocated image
 on the data disk. A **slot** is a prepared filesystem, assigned or free, with
 kind `user`, `synth` or `company`. The **pool** holds the slots at
-`/srv/hartmesh/spaces`. A **synth** is a persistent AI agent with a name, a
-brief, one memory and a Space of its own. Anybody at the customer can create
+`/srv/hartmesh/spaces`. A **synth** is a persistent AI agent with a name,
+instructions, one memory and a Space of its own. Anybody at the customer can create
 one and becomes its owner. When creating it, the person chooses between a
 private synth, which only they can ever use, and a shared synth, which they
 share with colleagues; the choice cannot be changed later. Its Space holds its
@@ -4299,7 +4300,54 @@ files: it records host/operator failure and replays no write. An ambiguous publi
 
 Two things in the tenant bundle (§ "Tenant bundle") shape what a person sees when adding a synth. Both are optional, and both are read live: an edit reaches the next page load, with no restart.
 
-**Roles.** When a person adds a synth, the product offers a short list of roles and, always, a blank brief. A role is a starting point: a name, a description, the standing instructions the synth begins with and the skills it may use. The release ships three roles that name no industry, in `ui.roles` of the template: a reporting analyst, a researcher and a newsletter writer. The operator replaces the list for one tenant with `/srv/hartmesh/operator/tenant/roles.json`:
+**Jobs.** When a person adds a synth, the product offers a short list of jobs, a box to describe the synth in one's own words, and, always, the choice to write the instructions oneself. The box needs a model the person may use; `synth_instructions` in `config.yaml` names another one or switches the box off. A job is a starting point: a title, a line about it, a suggested name, the instructions the synth begins with, what it needs and the skills it may use. The list is the first of these that there is:
+
+1. the tenant's `roles.json`,
+2. the product pack's `roles/roles.json`,
+3. the release's three roles that name no industry, in `ui.roles` of the template: a reporting analyst, a researcher and a newsletter writer.
+
+`roles/roles.json` holds at most 8 jobs, every text in English and Chinese:
+
+```json
+{
+  "format": 1,
+  "roles": [
+    {
+      "id": "plant-notes",
+      "title": {"en": "Keep notes on the plants", "zh": "记录植物情况"},
+      "text": {"en": "Writes down what you tell it, by bed and by date.", "zh": "按苗床和日期记录你说的内容。"},
+      "name": {"en": "Plant notes", "zh": "植物记录"},
+      "instructions": {"en": "You keep notes on the plants of this company.", "zh": "你负责记录本公司植物的情况。"},
+      "icon": "document",
+      "needs": [
+        {"file": {"en": "A plan of the beds", "zh": "苗床平面图"}, "for": "library"},
+        {
+          "service": "sample-calendar",
+          "with": {"en": "It enters the watering days.", "zh": "它会填写浇水日期。"},
+          "without": {"en": "It lists the watering days here.", "zh": "它会在这里列出浇水日期。"}
+        }
+      ],
+      "first": {"en": "Today I looked at bed ", "zh": "今天我查看了苗床 "}
+    }
+  ]
+}
+```
+
+| Field | Rule |
+| --- | --- |
+| `id` | 1 to 40 characters of `a` to `z`, `0` to `9` and `-`, and distinct |
+| `title`, `name` | One line of at most 60 characters |
+| `text` | One line of at most 120 characters |
+| `instructions` | At most 16,000 characters |
+| `icon` | Optional: a pictogram this release has, as for a service |
+| `needs` | Optional, at most 4: a `file` (60 characters) given with a message (`"for": "message"`) or kept in the library (`"for": "library"`), or a `service` of the pack with one sentence each (160 characters) for `with` and `without` |
+| `requires` | Optional, at most 4 services of the pack. The job is shown only where all of them are offered |
+| `first` | Optional: what the person sends first, at most 2,000 characters. It waits in the message box |
+| `skills`, `work_policy` | Optional, as below |
+
+In this form, `title`, `text`, `name`, `instructions`, `first` and the texts of `needs` may not hold an invisible character, such as a zero-width space, a soft hyphen or a Unicode tag: nobody sees it, and the model reads it. Emoji and the joiners that Arabic and Indic scripts need are fine. The one-language form below and `ui.roles` are not checked for all of these. A need for a service that is not offered here is not shown. An entry with a fault is left out and named in the journal and by `cn pack`, never with the value; the others are kept.
+
+The tenant's `roles.json` takes the same form, and still takes the one below, in one language:
 
 ```json
 [
@@ -4324,17 +4372,17 @@ Two things in the tenant bundle (§ "Tenant bundle") shape what a person sees wh
 ]
 ```
 
-The example is the first of the release's three roles, written as this file: installed as it stands, it offers that one role and the blank brief. Start from it and change the texts.
+The example is the first of the release's three roles, written as this file: installed as it stands, it offers that one role and the choice to write the instructions oneself. Start from it and change the texts.
 
-The file is a JSON list of at most 8 roles. `id` is 1 to 40 characters of `a` to `z`, `0` to `9` and `-`, and distinct. `name` is one plain line of at most 60 characters. `description` is one plain line of at most 200. `soul` is plain text of at most 16,000 characters. `skills` is optional: at most 16 names from the public skill library (§ "Public skills"); a name the library does not carry is dropped and named in the journal. `work_policy` is optional and has the fields shown; `default_priority` is `low`, `normal`, `high` or `urgent`, and `max_derived_per_activation` is 1 to 20. `work_policy.enabled` is accepted and ignored, because every synth takes tasks. An unknown key refuses the file.
+In this form the file is a JSON list of at most 8 roles. `id` is 1 to 40 characters of `a` to `z`, `0` to `9` and `-`, and distinct. `name` is one plain line of at most 60 characters. `description` is one plain line of at most 200. `soul` is plain text of at most 16,000 characters. `skills` is optional: at most 16 names from the public skill library (§ "Public skills"); a name the library does not carry is dropped and named in the journal. `work_policy` is optional and has the fields shown; `default_priority` is `low`, `normal`, `high` or `urgent`, and `max_derived_per_activation` is 1 to 20. `work_policy.enabled` is accepted and ignored, because every synth takes tasks. An unknown key leaves out the entry.
 
-The file follows the rule of `starters.json`. A missing file leaves the release's three roles. A malformed one leaves them too and is named in the journal as `tenant bundle: roles.json: <rule>`, never with the value. `[]` is a deliberate choice: only the blank brief is offered. Install it as the other bundle files are installed, readable by uid 1000:
+A missing file gives way to the pack's list, and so does one that cannot be read or has nothing but faulty entries; the journal names it as `customer's roles.json: <rule>`, never with the value. `[]` is a deliberate choice: no job is offered, and people write the instructions themselves. Install it as the other bundle files are installed, readable by uid 1000:
 
 ```bash
 install -o 1000 -g 1000 -m 0640 roles.json /srv/hartmesh/operator/tenant/roles.json
 ```
 
-A role is used once, when the synth is added: the instructions become that synth's brief and are edited by its owner afterwards. Changing or removing a role changes no existing synth.
+A job is used once, when the synth is added: its instructions become the synth's own and are edited by its owner afterwards. The owner goes on seeing what the job needs. Changing or removing a job changes no existing synth.
 
 **The provider's name.** Several sentences tell a person to ask the provider: when storage is unavailable, when files are full, when no seat is free, when the number of synths allowed is reached, when a workspace does not start. They take the name and the link from `provider.json` in the tenant bundle, the same file that already names the provider in About (§ "Tenant bundle"):
 
@@ -5366,6 +5414,7 @@ fictional services on `example.com`.
 | `connections/services/<id>.json` | One service's connection settings, optional display information and optional `omitted` rule |
 | `connections/clients/<key>.json` | Optional vendor label, setup guide, disconnect notes, `blocked` rule, `approvals_address` and `shared` for a client registration |
 | `connections/pictures/<name>.png` or `.jpg` | Optional picture used by a service |
+| `roles/roles.json` | Optional jobs a new synth may begin with (§ "Roles and the provider's name") |
 | `themes/themes.json` | Optional ordered categories and default theme |
 | `themes/<id>/theme.json` | English and Chinese names, drawing settings, dark palette and optional light palette |
 | `themes/<id>/*.svg` and `*.woff2` | Background artwork and typefaces referenced by that theme |
@@ -5526,6 +5575,43 @@ administrator press **Disconnect Slack** or **Switch back** first, and then
 remove `shared` and restart. Without that step the app counts as ended there: the
 row says so, the accounts are kept, and everything works again once `shared` is
 back.
+
+#### What a synth may do with a service
+
+A service entry may sort its tools with `actions`. Whoever switches the service
+on for a synth then chooses between two amounts. An administrator chooses the
+same for the company's connection, and that holds for everything that uses it:
+chats, custom agents, chat apps, tasks and synths. A synth gets the smaller of
+the two. A person's own connection is limited only in a synth, not in their chats.
+
+```json
+"actions": {
+  "critical": ["water_beds"],
+  "ordinary": ["count_leaves"],
+  "sorted": "2026-12-02"
+}
+```
+
+- All three are needed, and no tool may be in both lists; otherwise the service
+  is not offered. `sorted` is the day somebody last compared the lists with the
+  vendor's tools. A tool in neither list counts as critical.
+- A new switch starts with the smaller amount, which holds the critical tools
+  back. So does a new connection of the company. Whoever connects may pick the
+  other one while connecting. What was connected or switched on before `actions`
+  was added keeps everything until somebody chooses less.
+- `display.choices` may word the two amounts: `without` and `with`, each with a
+  `name` (40 characters) and a `text` (160), and an optional `note` (300). Each
+  is `{en, zh}` and may use `{service}` and `{product}`. Without them, or with
+  one mistake in them, general words are shown.
+- A service without `actions` works as before and shows no choice.
+- An earlier release leaves a service with `actions` out of the catalogue: add
+  the field only after the upgrade.
+- Do not take `actions` away again to undo a limit. Whatever has the smaller
+  amount then gets nothing of the service, and nobody can choose any more. Put
+  `actions` back and it works as before. The only other ways out give
+  **everything, critical tools included**: switching the service off and on for
+  the synth, and for the company's connection disconnecting and connecting it
+  again, after which each synth has to be switched on again.
 
 #### What a service leaves out and blocks
 

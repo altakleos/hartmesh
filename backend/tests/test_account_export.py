@@ -1441,6 +1441,7 @@ def test_a_prepared_export_rechecks_synth_access_before_disclosing_it(tmp_path, 
         monkeypatch.setattr(account_export, "password_links_export_document", AsyncMock(return_value=None))
         monkeypatch.setattr(account_export, "model_choices_export_document", AsyncMock(return_value=None))
         monkeypatch.setattr(account_export, "administrator_sources_export_document", AsyncMock(return_value=None))
+        monkeypatch.setattr(account_export, "synth_jobs_export_document", AsyncMock(return_value=None))
         monkeypatch.setattr("app.gateway.storage_spaces.human_lookup", lambda _store: AsyncMock(return_value=object()))
         monkeypatch.setattr(account_export, "_telegram_synths", AsyncMock(side_effect=lambda _session, _user_id, refs: set() if revoked else set(refs)))
 

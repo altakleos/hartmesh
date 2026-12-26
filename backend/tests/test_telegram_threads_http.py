@@ -28,7 +28,7 @@ from app.telegram_bots.gateway_client import GatewayClientOwner
 from deerflow.agent_instances.conversations import AgentConversations
 from deerflow.agent_instances.directory import InstanceDirectory
 from deerflow.agent_instances.service import AgentInstances
-from deerflow.persistence.agent_instances.model import AgentConversationParticipantRow, AgentConversationRow, AgentDefinitionRevisionRow, AgentInstanceGrantRow, AgentInstanceRow
+from deerflow.persistence.agent_instances.model import AgentConversationParticipantRow, AgentConversationRow, AgentDefinitionRevisionRow, AgentInstanceGrantRow, AgentInstanceJobRow, AgentInstanceRow
 from deerflow.persistence.agent_instances.work import AgentWorkRow
 from deerflow.persistence.base import Base
 from deerflow.persistence.channel_connections.model import ChannelConversationRow
@@ -51,6 +51,8 @@ async def http_environment(db, monkeypatch, *, instance_transport=None):
         AgentDefinitionRevisionRow.__table__,
         AgentInstanceRow.__table__,
         AgentInstanceGrantRow.__table__,
+        # Telegram names a synth by the job it was made for.
+        AgentInstanceJobRow.__table__,
         AgentWorkRow.__table__,
         AgentConversationRow.__table__,
         AgentConversationParticipantRow.__table__,

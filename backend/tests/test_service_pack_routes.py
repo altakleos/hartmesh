@@ -118,7 +118,9 @@ def test_startup_list_and_operator_share_one_pack(pack, sessions, browser, capsy
         "unverified",
         "setup",
         "key_fields",
+        "choices",
     }
+    assert mail["choices"] is None
     assert mail["picture"] == service.catalog.picture_url("sample-mail")
     assert mail["glyph"] == "mail"
     assert mail["shared"] == {"vendor": "Sample Suite", "services": ["Sample Calendar", "Sample Mail"]}

@@ -282,7 +282,7 @@ test(
     await brief.evaluate((link) => link.focus({ preventScroll: true }));
     await page.keyboard.press("Space");
     await expect(
-      page.getByRole("heading", { name: "Brief", exact: true }),
+      page.getByRole("heading", { name: "Its instructions", exact: true }),
     ).toBeFocused();
     await page.goBack();
     await expect(brief).toBeFocused();
@@ -290,7 +290,7 @@ test(
 );
 
 test(
-  "a wide settings page opens Brief beside the rows and marks the current section",
+  "a wide settings page opens the instructions beside the rows and marks the current section",
   { tag: tags },
   async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 800 });
@@ -300,7 +300,7 @@ test(
     await expect(brief).toHaveAttribute("aria-current", "page");
     expect((await brief.boundingBox())?.width).toBe(260);
     await expect(
-      page.getByRole("heading", { name: "Brief", exact: true }),
+      page.getByRole("heading", { name: "Its instructions", exact: true }),
     ).toBeVisible();
     const people = sectionRow(page, "people");
     await press(page, people);
@@ -690,10 +690,13 @@ for (const intent of [
       let button: string;
       if (intent === "brief") {
         await page.goto(`${settings}&section=brief`);
-        scope = page.getByRole("region", { name: "Brief", exact: true });
-        field = scope.getByRole("textbox", { name: "Brief" });
+        scope = page.getByRole("region", {
+          name: "Its instructions",
+          exact: true,
+        });
+        field = scope.getByRole("textbox", { name: "Instructions" });
         value = "Watch for delayed orders.";
-        button = "Save brief";
+        button = "Save instructions";
       } else if (intent === "remove") {
         await page.goto(`${settings}&section=people`);
         await press(
@@ -740,7 +743,7 @@ for (const intent of [
       );
       if (intent === "brief")
         await expect(scope.getByRole("status")).toHaveText(
-          "The brief was saved.",
+          "The instructions were saved.",
         );
       else await expect(scope).toBeHidden();
       expect(attempts).toHaveLength(2);

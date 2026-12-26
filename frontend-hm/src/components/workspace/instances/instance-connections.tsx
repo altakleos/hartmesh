@@ -23,7 +23,7 @@ import { LowRow } from "@/components/workspace/settings/low-row";
 import { InstanceApiError } from "@/core/agent-instances/api";
 import {
   activeConnectionNames,
-  activeConnections,
+  activeConnectionsWithChoice,
   heldChoice,
   isManaged,
   setConnection,
@@ -118,18 +118,12 @@ export function ConnectionsReadOnly({ instance }: { instance: Synth }) {
   if (query.isPending) return <p role="status">{t.common.loading}</p>;
   if (!data)
     return <p role="alert">{t.agentInstances.connections.loadFailed}</p>;
-  const names = activeConnections(data.connections)
-    .map((row) => {
-      const service = row.service_name ?? row.name;
-      const choice = choiceName(row.choices, heldChoice(row), language, {
-        service,
-        product: t.pages.appName,
-      });
-      return choice
-        ? fill(t.connections.company.choice.named, { service, choice })
-        : service;
-    })
-    .join(", ");
+  const names = activeConnectionsWithChoice(
+    data.connections,
+    t.connections.company.choice.named,
+    language,
+    t.pages.appName,
+  ).join(", ");
   return (
     <p>
       {!names

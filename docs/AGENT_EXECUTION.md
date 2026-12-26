@@ -90,12 +90,15 @@ and `loaded_at`, the server's time before the list was read, which
 `POST /api/agent-instances` requires provider permissions `agents:read` and
 `agents:write`. Anybody may call it. Send a UUID-hex `creation_id`, a display
 `name`, `sharing` (`private` or `shared`, required, never changed afterwards), a
-`brief` of at most 65536 characters and optional `settings` (the fields of
+`brief` (its instructions) of at most 65536 characters and optional `settings` (the fields of
 `AgentConfig` an owner chooses). The requester becomes the owner. The same
-`creation_id` with the same name, `sharing` and brief answers as the first
-request; with another one it gets 409.
+`creation_id` with the same name, `sharing` and `brief` answers as the first
+request; with another one it gets 409. It may also carry a `job` (`id` and `digest` from
+the list; `job-changed` when the job is another one now) or the `needs` of a
+description in one's own words, or, for a shared synth alone, `copy_of`, the private synth
+whose instructions it takes over.
 
-The host stores the brief exactly as sent and every setting not sent at its
+The host stores the instructions exactly as sent and every setting not sent at its
 default, under the configuration name `synth-<creation id>`, as a SHA-256
 revision. Nothing reads or writes a person's custom agents. Requests
 cannot provide an owner, principal, revision, filesystem path or configuration snapshot.
@@ -371,7 +374,7 @@ and `memory:write` in addition. A fact's `source` in an answer or an export is
 `conversation`, `assignment` or `manual`, never a thread id. Imports normalize
 and cap facts and bring no summaries and no thread ids. Every run of the synth
 uses the one memory, whoever sends, without any summary; the step that writes it
-is given the synth's brief and labels each turn with its sender's name.
+is given the synth's instructions and labels each turn with its sender's name.
 
 Clear/import advance a SQL epoch in the same commit. Queued jobs retain their
 original epoch across reload/CAS retries; generation, current grants, Space and
@@ -391,7 +394,7 @@ refuses used memory or provenance; configuration format is unchanged.
 **Synths** (`/workspace/synths`) lists the synths a person owns or uses. Each
 synth has Conversations, Files, Assignments and Settings. Everyone with access can
 change their personal connection switches in Settings. The owner also manages
-the brief, sharing, company connections, memory and Telegram policy.
+the instructions, sharing, company connections, memory and Telegram policy.
 
 The existing chat page uses the canonical thread row’s `agent_instance` binding. A failed or unknown binding keeps legacy actions and file
 requests unavailable. Bound conversations do not prewarm a sandbox or expose
@@ -405,8 +408,9 @@ execution mounts no ambient requester or Project directory.
 `include_provisioning=true`. `DELETE /api/agent-instances/{id}` abandons an
 unfinished creation and requires its captured `creation_id`. The conversations
 list is `GET /api/agent-instances/{id}/conversations`. `GET /api/agent-instances/roles`
-reads role starting points from `ui.roles` or the live tenant `roles.json`; changing
-one never changes an already adopted brief.
+reads role starting points from the live tenant `roles.json`, the product pack or
+`ui.roles`, as `roles` in English and as `jobs` in both languages with a `digest`; changing
+one never changes instructions a synth already has.
 
 `POST /api/agent-instances/{id}/lifecycle` accepts captured `generation`, UUID-hex
 `operation_id`, and `action`: `suspend`, `delete`, `restore` or `adopt`.

@@ -35,6 +35,7 @@ import { LowRow } from "../low-row";
 import { openWhoCanSee } from "../who-can-see";
 
 import type { AIModelsLayer } from "./layer";
+import { useLostRole } from "./lost-role";
 import { ModelDetails, SwitchOnQuestion } from "./model-details";
 import { Notice } from "./notice";
 import { Notices } from "./notices";
@@ -79,6 +80,7 @@ export function useModelEdit<T extends HTMLElement>({
   onAct,
 }: ScreenProps) {
   const [pending, setPending] = useState<string | null>(null);
+  const lost = useLostRole();
   const [refusal, setRefusal] = useState<{ name: string; text: string } | null>(
     null,
   );
@@ -143,7 +145,9 @@ export function useModelEdit<T extends HTMLElement>({
       if (error)
         setRefusal({
           name: row.name,
-          text: refusalText(error, shownName(row), context.copy, failed),
+          text:
+            lost(error) ??
+            refusalText(error, shownName(row), context.copy, failed),
         });
       restore.current = row.name;
     }

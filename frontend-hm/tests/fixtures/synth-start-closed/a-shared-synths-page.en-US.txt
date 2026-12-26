@@ -20,7 +20,7 @@
     - tab "Settings" [selected]
   - tabpanel "Settings":
     - button "Name Researcher"
-    - link "Brief Research carefully and explain evidence.":
+    - link "Instructions Research carefully and explain evidence.":
       - /url: /workspace/instances?instance=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&tab=settings&section=brief
     - link "Shared with 1 person":
       - /url: /workspace/instances?instance=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&tab=settings&section=people
@@ -34,15 +34,15 @@
     - button "Hand over… Make a colleague its owner"
     - button "Delete… Removes it, its memory and all its files"
     - paragraph: Nothing starts Researcher on a schedule. It works when someone sends a message or starts a task.
-    - region "Brief":
-      - heading "Brief" [level=2]
-      - text: Brief
-      - textbox "Brief": Research carefully and explain evidence.
-      - paragraph: This brief also guides what Researcher remembers. A line that only says not to pass something on does not keep it from remembering it. If you want something not remembered, say so in the brief.
-      - paragraph: Researcher follows what this brief says about what to keep to itself. It is an instruction, not a lock.
+    - region "Its instructions":
+      - heading "Its instructions" [level=2]
+      - text: Instructions
+      - textbox "Instructions": Research carefully and explain evidence.
+      - paragraph: If it should not remember something, say so here.
+      - paragraph: Researcher follows what its instructions say about what to keep to itself, but it can still slip.
       - group: Advanced settings
-      - paragraph: Saving the brief stops what Researcher is doing now; the next message starts it again. After that, unfinished tasks wait until you confirm them on the Tasks tab.
-      - button "Save brief"
+      - paragraph: Saving the instructions stops what Researcher is doing now; the next message starts it again. After that, unfinished tasks wait until you confirm them on the Tasks tab.
+      - button "Save instructions"
 
 ## connections
 - main:
@@ -66,7 +66,7 @@
     - tab "Settings" [selected]
   - tabpanel "Settings":
     - button "Name Researcher"
-    - link "Brief Research carefully and explain evidence.":
+    - link "Instructions Research carefully and explain evidence.":
       - /url: /workspace/instances?instance=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&tab=settings&section=brief
     - link "Shared with 1 person":
       - /url: /workspace/instances?instance=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&tab=settings&section=people
@@ -113,7 +113,7 @@
     - tab "Settings" [selected]
   - tabpanel "Settings":
     - button "Name Researcher"
-    - link "Brief Research carefully and explain evidence.":
+    - link "Instructions Research carefully and explain evidence.":
       - /url: /workspace/instances?instance=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&tab=settings&section=brief
     - link "Shared with 1 person":
       - /url: /workspace/instances?instance=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&tab=settings&section=people
@@ -172,7 +172,7 @@
     - tab "Settings" [selected]
   - tabpanel "Settings":
     - button "Name Researcher"
-    - link "Brief Research carefully and explain evidence.":
+    - link "Instructions Research carefully and explain evidence.":
       - /url: /workspace/instances?instance=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&tab=settings&section=brief
     - link "Shared with 1 person":
       - /url: /workspace/instances?instance=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&tab=settings&section=people

@@ -28,6 +28,7 @@ from _compose_upgrade_rehearsal import (
     ASSIGNMENTS,
     BASE_ENV,
     CHECKS,
+    FIRST_PAGE_CHECKS,
     HOLDER_LABEL_FILTER,
     HOLDER_NAME_FILTERS,
     OPEN,
@@ -35,6 +36,8 @@ from _compose_upgrade_rehearsal import (
     RUNTIME_INSTANCE_FIELDS,
     SCENARIOS,
     SUPPORTED_PAIRS,
+    TENANT_STARTERS,
+    TENANT_STARTERS_PATH,
     WAIT_REASONS,
     WAY_BACK_CHOICES,
     Checks,
@@ -87,6 +90,7 @@ from _compose_upgrade_rehearsal import (
     removed_keys_warning,
     scenario_env,
     schedule_problems,
+    starter_row,
     storage_init_keys,
     stored_agents,
     stored_assignment_problems,
@@ -99,6 +103,9 @@ from _compose_upgrade_rehearsal import (
     waiting_for,
     waiting_line,
 )
+
+from app.gateway import first_page
+from deerflow.config.starter_catalog import load_starters
 
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOW = ROOT / ".github/workflows/upgrade-rehearsal.yml"
@@ -526,6 +533,8 @@ PINS = (
     ("assignments-go-on", "backend/packages/harness/deerflow/agent_instances/contract.py", 'reason="not-giver"'),
     ("assignments-go-on", "backend/app/gateway/answer_starts.py", '{"started": True}'),
     ("task-at-a-set-time", "backend/app/gateway/routers/synth_tasks.py", 'prefix="/api/synth-tasks"'),
+    ("first-page-through-upgrade", "backend/app/gateway/routers/first_page.py", 'prefix="/api/first-page"'),
+    ("first-page-through-upgrade", "backend/packages/harness/deerflow/persistence/migrations/versions/0098_first_page_marks.py", '"key": "before"'),
 )
 
 
@@ -541,6 +550,13 @@ def test_every_check_is_declared_once_and_run_by_name_in_the_hosted_module():
         if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "run" and node.args and isinstance(node.args[0], ast.Constant) and isinstance(node.args[0].value, str):
             names.add(node.args[0].value)
     assert {name for name in names if name in CHECKS or "-" in name} == set(CHECKS)
+
+
+def test_the_old_form_of_the_tenants_starters_is_the_row_the_rehearsal_expects(tmp_path):
+    (tmp_path / TENANT_STARTERS_PATH.name).write_text(json.dumps(TENANT_STARTERS), encoding="utf-8")
+    found = load_starters(None, tmp_path)
+    assert (found.source, found.problems) == ("customer", ())
+    assert [first_page._shown(row) for row in found.rows] == [starter_row()]
 
 
 # Who reads what -----------------------------------------------------------------------------------------------------
@@ -1270,6 +1286,22 @@ def test_evidence_document_must_record_every_check_of_the_dispatch_as_passed(sce
     document = finished(scenario=scenario)
     del document["checks"]["migration-line"]
     assert document_problems(document, way_back="snapshot", scenario=scenario)
+
+
+def test_the_first_page_checks_do_not_apply_to_a_release_that_has_the_page(tmp_path):
+    evidence = Evidence(tmp_path / "evidence.json", way_back="snapshot")
+    evidence.declare("synths-to-synths", "agents", "snapshot")
+    evidence.older_has_first_page()
+    assert [evidence.document["checks"][name]["outcome"] for name in FIRST_PAGE_CHECKS] == ["not-applicable"] * 2
+    document = finished(pair="synths-to-synths")
+    document["older_release_has_first_page"] = True
+    assert len(document_problems(document, way_back="snapshot", scenario="agents")) == len(FIRST_PAGE_CHECKS)
+    for name in FIRST_PAGE_CHECKS:
+        document["checks"][name]["outcome"] = "not-applicable"
+    assert document_problems(document, way_back="snapshot", scenario="agents") == []
+    # Without that fact they have to pass.
+    del document["older_release_has_first_page"]
+    assert len(document_problems(document, way_back="snapshot", scenario="agents")) == len(FIRST_PAGE_CHECKS)
 
 
 def test_a_check_of_another_pair_must_stay_not_applicable():

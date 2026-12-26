@@ -67,6 +67,8 @@ from _compose_upgrade_rehearsal import (
     RUNTIME_INSTANCE_FIELDS,
     RUNTIME_SPACE_FIELDS,
     SCENARIOS,
+    TENANT_STARTERS,
+    TENANT_STARTERS_PATH,
     WAY_BACK_CHOICES,
     Checks,
     DataDisk,
@@ -111,6 +113,7 @@ from _compose_upgrade_rehearsal import (
     removed_keys_warning,
     scenario_env,
     schedule_problems,
+    starter_row,
     stored_agents,
     stored_assignment_problems,
     surplus_line,
@@ -901,6 +904,114 @@ def seed_accounts(r, phase):
 SEEDS = {"agents": seed_old_agents, "synths": seed_synths, "no-agents": seed_no_agents}
 
 
+# The new chat's first page -----------------------------------------------------------------------------------------
+
+PREFERENCES = "/api/v1/auth/preferences"
+
+
+def install_starters(r):
+    """The tenant folder's starters, as the operator installs a bundle file."""
+    with TemporaryDirectory() as folder:
+        source = Path(folder) / TENANT_STARTERS_PATH.name
+        source.write_text(json.dumps(TENANT_STARTERS), encoding="utf-8")
+        r.older.invoke(["sudo", "install", "-m", "0644", str(source), str(TENANT_STARTERS_PATH)])
+
+
+def own(person):
+    return {"X-Expected-User-Id": person.user["id"]}
+
+
+def preferences(person):
+    return person.request("GET", PREFERENCES, headers=own(person)).json()
+
+
+def people_states(r):
+    return {person["id"]: person["state"] for person in r.person("admin").request("GET", "/api/v1/people").json()["people"]}
+
+
+def first_page_rows(bundle, where="TRUE"):
+    """How many rows of new chats match; a release from before the table has none."""
+    if bundle.psql("SELECT to_regclass('first_page_rows') IS NOT NULL") != "t":
+        return 0
+    return int(bundle.psql(f"SELECT count(*) FROM first_page_rows WHERE {where}"))
+
+
+def seed_first_page(r, phase):
+    """Who had an answer and who had none, one setting, and the people, as a release without the first page has them."""
+    features = r.person("admin").request("GET", "/api/features").json()
+    if features.get("first_page"):
+        r.saved["first_page"] = phase["first_page"] = None
+        r.evidence.older_has_first_page()
+        return
+    # The older release reads the same file, so it is where the candidate will look.
+    assert [starter["id"] for starter in features["ui"]["starters"]] == [starter["id"] for starter in TENANT_STARTERS], features["ui"]
+    ids = dict(r.user_ids)
+    if r.data == "synths":
+        newcomer = sign_in(r.older, PERSON_EMAILS["newcomer"], PERSON_PASSWORD, how="register")
+        ids["newcomer"] = newcomer.user["id"]
+        newcomer.client.close()
+        eventually(lambda: not pending_operations(r.older), timeout=300, interval=5)
+    # Without agents the member never ran anything; with synths they did.
+    fresh, answered = ("newcomer", ["admin", "member"]) if r.data == "synths" else ("member", ["admin"])
+    member = r.person("member")
+    member.request("PATCH", PREFERENCES, headers=own(member), json={"notification_enabled": False}, expected=204)
+    r.saved["first_page"] = phase["first_page"] = {
+        "fresh": fresh,
+        "answered": answered,
+        "ids": ids,
+        "preferences": preferences(member),
+        "people": people_states(r),
+        "rows": first_page_rows(r.older),
+    }
+
+
+def check_first_page(r):
+    saved = r.saved["first_page"]
+    bundle, admin, member = r.candidate, r.person("admin"), r.person("member")
+    answered = sorted(saved["ids"][label] for label in saved["answered"])
+    marked = json.loads(bundle.psql("SELECT COALESCE(json_agg(user_id), '[]') FROM first_page_rows WHERE key = 'before'"))
+    assert (sorted(marked), first_page_rows(bundle)) == (answered, len(answered)), (marked, saved["ids"])
+    features = admin.request("GET", "/api/features").json()
+    assert features.get("first_page") is True and "starters" not in features["ui"], features
+
+    day = datetime.now(UTC).date().isoformat()
+    pages, replied = {}, {}
+    for label in (*saved["answered"], saved["fresh"]):
+        person = sign_in(bundle, PERSON_EMAILS[label], PERSON_PASSWORD) if label == "newcomer" else r.person(label)
+        pages[label] = page = person.request("GET", "/api/first-page", params={"day": day}, headers=own(person)).json()
+        assert page["rows"] == ([] if label in saved["answered"] else [starter_row()]), (label, page)
+        assert page["synths"] == [], (label, page)
+        if label == "admin":
+            assert page["company"] and page["company"]["key"] == "company", page
+        else:
+            assert page["company"] is None, (label, page)
+        # What the page greets by.
+        replied[label] = preferences(person).get("first_reply_completed")
+        assert (replied[label] is True) == (label in saved["answered"]), (label, replied[label])
+        if label == "newcomer":
+            person.client.close()
+    company = admin.request("GET", "/api/first-page/company", headers=own(admin)).json()
+    assert company["away"] is False and company["people"] >= 2, company
+    member.request("GET", "/api/first-page/company", headers=own(member), expected=403)
+
+    used = f"key = '{starter_row()['key']}' AND used_at IS NOT NULL"
+    counts = first_page_rows(bundle, used), first_page_rows(bundle, "settled_at IS NOT NULL"), first_page_rows(bundle, f"user_id = {literal(saved['ids'][saved['fresh']])}")
+    assert counts == (len(answered), len(answered), 0), counts
+    assert preferences(member) == saved["preferences"], preferences(member)
+    return {"marked": len(marked), "first_reply_completed": replied, "pages": pages, "company": company}
+
+
+def check_restored_first_page(r):
+    saved = r.saved["first_page"]
+    assert people_states(r) == saved["people"], people_states(r)
+    assert first_page_rows(r.older) == saved["rows"]
+    assert preferences(r.person("member")) == saved["preferences"]
+    assert not r.person("admin").request("GET", "/api/features").json().get("first_page")
+    if saved["fresh"] == "newcomer":
+        sign_in(r.older, PERSON_EMAILS["newcomer"], PERSON_PASSWORD).client.close()
+    return {"people": len(saved["people"]), "rows": saved["rows"]}
+
+
 # The rehearsed first starts of an upgrade that moves files ---------------------------------------------------------
 
 
@@ -1184,7 +1295,9 @@ def check_accounts(r):
     assert status == 200, "an access token of before the upgrade no longer works"
     listed = admin.request("GET", "/api/v1/people").json()
     states = {person["id"]: person["state"] for person in listed["people"]}
-    assert states == {r.user_ids["admin"]: "on", r.user_ids["member"]: "on", leaver["id"]: "off"} and listed["seats"]["in_use"] == 3, listed
+    first_page = r.saved.get("first_page")
+    newcomer = {first_page["ids"]["newcomer"]: "on"} if first_page and "newcomer" in first_page["ids"] else {}
+    assert states == {r.user_ids["admin"]: "on", r.user_ids["member"]: "on", leaver["id"]: "off", **newcomer} and listed["seats"]["in_use"] == 3 + len(newcomer), listed
     code, document = bundle.accounts("disable", required("HARTMESH_BUNDLE_ADMIN_EMAIL"))
     assert code == 1 and document["error"] == "last_administrator", document
 
@@ -1543,6 +1656,8 @@ def way_back_by_snapshot(r, phase):
     r.checks.run("restored-older-release", restored)
     if r.pair.kind == "synths-to-synths":
         r.checks.run("connection-data-after-restore", lambda: check_restored_connections(r))
+        if r.saved["first_page"] is not None:
+            r.checks.run("first-page-after-restore", lambda: check_restored_first_page(r))
     if r.data == "synths":
         r.checks.run("assignments-after-restore", lambda: check_restored_assignments(r))
     return r.older
@@ -1567,6 +1682,8 @@ def test_phase_1_install_the_older_release_and_create_its_data(rehearsal):
     phase.update(release=r.release, pair=r.pair.kind, scenario=r.scenario)
     refusal = pair_refusal(r.pair, r.way_back)
     assert refusal is None, refusal
+    if r.pair.kind == "synths-to-synths":
+        install_starters(r)
     bring_up(r, r.older, "older-first-start")
     phase["images"] = running_images(r.older)
     assert phase["images"] == r.images["older"]
@@ -1580,6 +1697,7 @@ def test_phase_1_install_the_older_release_and_create_its_data(rehearsal):
             seed_accounts(r, phase)
             r.saved["assignments"] = saved_assignments(r)
             r.write("assignments-before.json", r.saved["assignments"])
+        seed_first_page(r, phase)
     r.saved["search_key"] = phase["search_key"] = search_key_fixture(r, r.older, "seed")
     r.saved["administrators"] = phase["administrators"] = administrators_fixture(r.older, "inspect")
 
@@ -1675,6 +1793,9 @@ def test_phase_3_existing_data_works_on_the_candidate(rehearsal):
         r.checks.run("agents-keep-their-identity", lambda: _same_identities(r, listing))
         if r.data == "synths":
             r.checks.run("assignments-through-upgrade", lambda: check_assignments(r))
+        # Before any new run, so that nobody has had an answer only since the upgrade.
+        if r.saved["first_page"] is not None:
+            r.checks.run("first-page-through-upgrade", lambda: check_first_page(r))
         r.checks.run("connection-data-through-upgrade", lambda: check_connection_upgrade(r))
     if r.upgrades_agents and r.data == "no-agents":
         r.checks.run("synth-slots-prepared", lambda: check_synth_slots_prepared(r, logs))

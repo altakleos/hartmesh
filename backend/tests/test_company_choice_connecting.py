@@ -15,6 +15,7 @@ from support.provider_app_company import BOTH_DATABASES
 from support.provider_app_company import company as company
 from support.provider_app_company import database as database
 from test_company_choice_saved import ACTIONS, CRITICAL, ORDINARY, offer, sort_tools
+from test_company_choice_saved import closed as closed
 from test_company_choice_saved import opened as opened
 from test_company_choice_saved import requests as requests
 
@@ -115,7 +116,7 @@ async def test_the_request_names_it_for_the_company_only(company, post, opened):
     assert len(_pending(here)) == 2
 
 
-async def test_closed_a_named_choice_is_an_unknown_field(company, post, monkeypatch):
+async def test_closed_a_named_choice_is_an_unknown_field(company, post, closed, monkeypatch):
     here = company()
     ask = post(here)
     choice, unknown = [await ask({"scope": "company", field: "with"}) for field in ("choice", "choicf")]
@@ -144,7 +145,7 @@ def key(company, requests, monkeypatch):
 
 
 async def test_a_key_is_saved_with_the_choice_that_is_named_and_a_new_key_keeps_it(key, opened):
-    offer(key.here.service.catalog, key.here.slug)
+    sort_tools(key.here)
     answer = await key.save("?choice=with")
     assert answer.status_code == 200, answer.text
     assert answer.json()["choice"] == "with" and key.here.row().choice == "with"
@@ -222,7 +223,7 @@ async def test_a_first_key_ends_what_waits_by_the_choice_it_is_saved_with(key, o
     assert _states(key.here) == {CRITICAL: "held_back", ORDINARY: "open"}
 
 
-async def test_closed_a_choice_beside_a_key_is_not_read(key):
+async def test_closed_a_choice_beside_a_key_is_not_read(key, closed):
     answer = await key.save("?choice=without")
     assert answer.status_code == 200 and "choice" not in answer.json()
     assert key.here.row().choice == "with"

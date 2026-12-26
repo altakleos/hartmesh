@@ -40,6 +40,11 @@ def opened(monkeypatch):
     monkeypatch.setattr(synth_start, "SYNTH_START_READY", True)
 
 
+@pytest.fixture
+def closed(monkeypatch):
+    monkeypatch.setattr(synth_start, "SYNTH_START_READY", False)
+
+
 def offer(catalog, service_id, *, actions=ACTIONS):
     entry = catalog.entry(service_id)
     display = entry.display.model_copy(update={"choices": GENERAL_CHOICES if actions else None})
@@ -131,7 +136,10 @@ async def test_a_request_with_a_token_changes_nothing(company, opened, monkeypat
 async def test_a_service_without_sorted_tools_gives_everything_and_has_nothing_to_choose(company, requests, opened):
     here = company()
     await here.connect(ADMINISTRATOR, scope="company")
-    assert here.row().choice == "with" and here.view(ADMINISTRATOR)["choices"] is None
+    assert here.row().choice == "with"
+    for person in (ADMINISTRATOR, "ana"):
+        view = here.view(person)
+        assert view["choices"] is None and not {"choice", "losing"} & view["company"].keys()
     refused = await requests(here)("PUT", f"/api/connections/{here.slug}/choice", json={"choice": "without"})
     assert (refused.status_code, refused.json()["reason"]) == (409, "no-choice")
     # What was given stays given when the tools are sorted later.
@@ -141,7 +149,7 @@ async def test_a_service_without_sorted_tools_gives_everything_and_has_nothing_t
 
 
 @pytest.mark.parametrize("actions", [ACTIONS, None], ids=["sorted", "unsorted"])
-async def test_closed_no_answer_tells_of_it_and_the_address_is_unknown(company, requests, actions):
+async def test_closed_no_answer_tells_of_it_and_the_address_is_unknown(company, requests, closed, actions):
     here = company()
     await here.connect(ADMINISTRATOR, scope="company")
     assert here.row().choice == "with"
@@ -243,6 +251,30 @@ def lent(company, tmp_path, monkeypatch, opened):
 def entry_of(here, synth):
     entries = json.loads(here.file.read_text()).get("agentConnections", {}).get("agents", {}).get(synth, {})
     return entries.get(connections.catalogue_binding(here.row().id))
+
+
+async def test_a_synths_row_speaks_of_a_choice_only_where_there_is_one_or_one_still_limits(lent, instances, monkeypatch):
+    here = await lent()
+    agents, authority, threads, _sf = await conversations(instances)
+    agent = await create(agents)
+    path = f"/api/agent-instances/{agent.id}/connections"
+    owner = application(agents, authority, threads, monkeypatch, ALICE)
+    words = {"choice", "company_choice", "choices"}
+
+    async def row():
+        return (await ask(owner, "GET", path)).json()["connections"][0]
+
+    first = await row()
+    assert (await ask(owner, "PUT", f"{path}/{first['id']}")).status_code == 204
+    sort_tools(here, None)
+    # Both were left at less: the reader still learns why nothing is given.
+    assert words <= (await row()).keys()
+    here.change(choice="with")
+    assert (await row())["choice"] == "without"
+    assert (await ask(owner, "DELETE", f"{path}/{first['id']}")).status_code == 204
+    assert not words & (await row()).keys()
+    assert (await ask(owner, "PUT", f"{path}/{first['id']}")).status_code == 204
+    assert entry_of(here, agent.id)["choice"] == "with" and not words & (await row()).keys()
 
 
 async def test_the_owner_chooses_for_the_synth_and_everybody_with_it_reads_the_choice(lent, instances, monkeypatch):
@@ -381,7 +413,7 @@ async def test_a_choice_named_for_a_connection_by_address_is_refused(tmp_path, m
 async def test_nothing_to_choose_without_sorted_tools_and_a_switch_never_begins_with_more_than_the_company_leaves(lent):
     here = await lent(None)
     [row] = connections.list_connections("employee", manager=True)
-    assert (row["company_choice"], row["choices"]) == ("with", None)
+    assert not {"choice", "company_choice", "choices"} & row.keys()
     connections.change_grant("employee", row["id"], "ana", give=True)
     assert entry_of(here, "employee")["choice"] == "with"
     with pytest.raises(AgentConflict) as refused:

@@ -394,7 +394,9 @@ ownership or split points before documenting and reviewing budget increases.
 The frontend build job in CI runs the script with `--built`: it fails when
 English New chat links the Chinese dictionary and checks no budget. Lint
 refuses a static import of `zh-CN` or `*-zh`: Chinese words outside
-`Translations` reach components through `core/i18n/locales/chinese-words.ts`.
+`Translations` reach components through `localeWords` in
+`core/i18n/locales/chinese-words.ts`. It throws in a unit test that reads them
+unloaded: import `core/i18n/locales/zh-CN` in that test.
 A synth conversation's parts load through `chats/synth-parts.ts`; do not import
 them statically into the chat page.
 Defer `ConversationHeader` actions, account theme sync and server search results.

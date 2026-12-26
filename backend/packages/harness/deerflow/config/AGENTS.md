@@ -7,8 +7,8 @@ pack's `starters/`, else built in), entry by entry, empty lists included.
 `ui.starters` is accepted, unread, and logged once.
 `job_catalog.py` reads the jobs a synth may begin with (customer's `roles.json`,
 else the pack's `roles/`, else `ui.roles`); both share `pack_list.py`. A service
-that is not offered is no fault: `listed()` hides the job or need. Jobs wait
-behind `synth_start.SYNTH_START_READY`, never a setting. Closed, `tenant_bundle.py`
+that is not offered is no fault: `listed()` hides the job or need. Jobs are
+opened by `synth_start.SYNTH_START_READY`, never a setting. Closed, `tenant_bundle.py`
 reads `roles.json` and `test_synth_start_closed.py` pins every released answer.
 Ask `ui.technical_screens` AND administrator, never `ui.profile`, whether a person is shown them.
 

@@ -21,6 +21,7 @@ from app.connections.cipher import connections_cipher
 from app.connections.service import build_service
 from app.gateway.routers import connections
 from app.gateway.routers.features import ConnectionSignInFeature
+from deerflow.config import synth_start
 from deerflow.mcp.service_catalog import load_service_pack
 from deerflow.mcp.service_host_binding import client_hosts, connection_hosts
 from deerflow.persistence.service_connections.model import ConnectionClientRow, ConnectionServiceRow, ServiceConnectionRow
@@ -237,6 +238,10 @@ def read_answers(service, pack, monkeypatch, capsys):
     with _log_lines() as lines:
         service.startup()
     answers = {"start lines": lines, **dict(_people(service, monkeypatch)), "operator": dict(_operator(service, pack, monkeypatch, capsys))}
+    if synth_start.SYNTH_START_READY:
+        # The one word that the recording does not have: this pack sorts no tools, so there is nothing to choose.
+        for person in ("administrator", "member"):
+            assert {row.pop("choices") for row in answers[person]["list"]["services"]} == {None}
     known = {line for name in ("model_providers", "searches") for line in answers["operator"]["cn pack"]["pack"].pop(name)}
     answers["operator"]["pack report"] = [line for line in answers["operator"]["pack report"] if line not in known]
     text = json.dumps(answers).replace(str(pack), "<pack>").replace(service.catalog.report.digest, "<digest>")
