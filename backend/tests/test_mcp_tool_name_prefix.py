@@ -4,7 +4,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from langchain_core.tools import StructuredTool
 from pydantic import BaseModel, Field
-from support.mcp_fake_client import listing_of
+from support.mcp_fake_client import listing_of, named_at
 
 from app.gateway.routers.mcp import McpServerConfigResponse
 from deerflow.config.extensions_config import ExtensionsConfig, McpServerConfig
@@ -120,7 +120,7 @@ async def test_mcp_tool_name_prefix_can_be_disabled_per_server_without_disabling
     assert routing["priority"] == 99
     wrap_tool.assert_called_once()
     assert wrap_tool.call_args.args[1] == "semantic_scholar"
-    assert wrap_tool.call_args.kwargs["tool_name_prefix"] is False
+    assert wrap_tool.call_args.args[0].remote_name == "semantic_scholar_search_papers"
 
 
 @pytest.mark.asyncio
@@ -172,7 +172,7 @@ async def test_personal_discovery_routes_stdio_wrapper_to_personal_pool_domain()
 @pytest.mark.asyncio
 async def test_unprefixed_stdio_tool_keeps_server_like_original_name(tmp_path: Path) -> None:
     """Pooling must not strip a prefix that belongs to the MCP tool itself."""
-    original_tool = _tool("github_search")
+    original_tool = named_at(_tool("github_search"), "github", prefixed=False)
     mock_session = AsyncMock()
     mock_session.call_tool = AsyncMock(return_value=MagicMock(content=[], isError=False, structuredContent=None))
     mock_pool = MagicMock()
@@ -190,7 +190,6 @@ async def test_unprefixed_stdio_tool_keeps_server_like_original_name(tmp_path: P
             original_tool,
             "github",
             {"transport": "stdio", "command": "mcp-server", "args": []},
-            tool_name_prefix=False,
         )
         await wrapped.coroutine(query="repositories")
 
@@ -199,7 +198,7 @@ async def test_unprefixed_stdio_tool_keeps_server_like_original_name(tmp_path: P
 
 @pytest.mark.asyncio
 async def test_personal_stdio_wrapper_uses_personal_pool_domain(tmp_path: Path) -> None:
-    original_tool = _tool("github_search")
+    original_tool = named_at(_tool("github_search"), "github")
     mock_session = AsyncMock()
     mock_session.call_tool = AsyncMock(return_value=MagicMock(content=[], isError=False, structuredContent=None))
     mock_pool = MagicMock()

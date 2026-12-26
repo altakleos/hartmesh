@@ -339,3 +339,16 @@ def test_custom_interceptor_builder_runs_once_per_enabled_server():
     assert per_client[0] is built[0]
     assert per_client[1] is built[1]
     assert per_client[0] is not per_client[1]
+
+
+def test_an_interceptor_that_imports_a_missing_package_is_skipped_with_a_warning(tmp_path, monkeypatch, caplog):
+    """An interceptor written for the client package of earlier releases does not stop the tools."""
+    (tmp_path / "older_interceptor.py").write_text("import a_package_that_is_not_installed\n\n\ndef build():\n    return None\n", encoding="utf-8")
+    monkeypatch.syspath_prepend(str(tmp_path))
+    p = _make_patches(interceptor_paths=["older_interceptor:build"])
+
+    with p["client_cls"] as client_cls, p["from_file"], p["build_servers"], p["oauth_headers"], p["oauth_interceptor"], caplog.at_level("WARNING"):
+        asyncio.run(get_mcp_tools())
+
+    client_cls.assert_called_once()  # The server's tools were still asked for.
+    assert "Failed to load MCP interceptor older_interceptor:build" in caplog.text

@@ -3,14 +3,13 @@
 from __future__ import annotations
 
 import asyncio
-import builtins
 import logging
 from unittest.mock import AsyncMock, MagicMock
 
 import httpx
 import pytest
 from langchain_core.tools import StructuredTool
-from support.mcp_fake_client import listing_of
+from support.mcp_fake_client import listing_of, named_at
 
 from deerflow.config.extensions_config import ExtensionsConfig
 from deerflow.mcp.oauth import get_initial_oauth_headers
@@ -123,28 +122,6 @@ async def test_get_mcp_tools_config_load_errors_propagate(monkeypatch):
 
     from_file.assert_called_once()
     logger_error.assert_not_called()
-
-
-@pytest.mark.asyncio
-async def test_get_mcp_tools_missing_adapter_returns_before_side_effects(monkeypatch):
-    from_file = MagicMock(side_effect=AssertionError("config must not load"))
-    get_session_pool = MagicMock(side_effect=AssertionError("pool must not resolve"))
-    real_import = builtins.__import__
-
-    def fake_import(name, globals=None, locals=None, fromlist=(), level=0):
-        if name.startswith("langchain_mcp_adapters"):
-            raise ImportError("missing adapter")
-        return real_import(name, globals, locals, fromlist, level)
-
-    monkeypatch.setattr("deerflow.mcp.tools.ExtensionsConfig.from_file", from_file)
-    monkeypatch.setattr("deerflow.mcp.tools.get_session_pool", get_session_pool)
-    monkeypatch.setattr(builtins, "__import__", fake_import)
-
-    tools = await get_mcp_tools()
-
-    assert tools == []
-    from_file.assert_not_called()
-    get_session_pool.assert_not_called()
 
 
 @pytest.mark.asyncio
@@ -441,7 +418,7 @@ async def test_get_mcp_tools_flattens_grouped_discovery_in_enabled_order(monkeyp
     a, b = _tool("A_search"), _tool("B_search")
     calls: list[object] = []
 
-    async def fake_grouped(_adapter_symbols, prepared):
+    async def fake_grouped(prepared):
         calls.append(prepared)
         return {
             "B": ServerDiscoveryResult(tools=(b,)),
@@ -466,9 +443,9 @@ async def test_get_mcp_tools_full_discovery_preserves_name_order_and_loads_confi
         }
     )
 
-    a_first = _tool("A_first")
-    b_first = _tool("B_first")
-    b_second = _tool("B_second")
+    a_first = named_at(_tool("A_first"), "A")
+    b_first = named_at(_tool("B_first"), "B")
+    b_second = named_at(_tool("B_second"), "B")
 
     class FakeClient:
         def __init__(self, connections, **kwargs):
@@ -580,7 +557,7 @@ async def test_personal_discovery_uses_personal_pool_domain_and_task_scope(monke
         ownership_domains.append(kwargs["ownership_domain"])
         return tool
 
-    def fake_configure(tools, *, server_name, server_config, tool_name_prefix, connection_scope="deployment"):
+    def fake_configure(tools, *, server_name, server_config, connection_scope="deployment"):
         connection_scopes.append(connection_scope)
         return tools
 

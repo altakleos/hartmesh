@@ -8,10 +8,12 @@ the *static* one — the credential the injection was meant to replace.
 
 import asyncio
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock
 
 import pytest
+from mcp.types import CallToolResult
 from pydantic import ValidationError
+from support.mcp_fake_client import remote_sessions
 
 from deerflow.config.extensions_config import ExtensionsConfig, McpServerConfig, McpUserScopedAuthConfig
 from deerflow.mcp.headers import (
@@ -252,7 +254,7 @@ async def test_durable_task_call_sends_one_authorization_header():
         }
     )
     opened: dict[str, str] = {}
-    result = SimpleNamespace(structuredContent={"task_id": "remote-1", "status": "running"}, isError=False)
+    result = CallToolResult(content=[], structuredContent={"task_id": "remote-1", "status": "running"})
 
     class _SessionContext:
         def __init__(self, connection, **_kwargs):
@@ -269,7 +271,7 @@ async def test_durable_task_call_sends_one_authorization_header():
         oauth_token_manager=SimpleNamespace(has_oauth_servers=lambda: False, get_authorization_header=AsyncMock(return_value="Bearer oauth-token")),
     )
 
-    with patch("deerflow.mcp.wire.open_remote_session", _SessionContext):
+    with remote_sessions(_SessionContext):
         await caller.call_tool(
             server_name="reports",
             tool_name="status",

@@ -35,9 +35,9 @@ what the product needs:
 
 What the library's ``call_tool`` did and this path does not: it validated
 ``structuredContent`` against the tool's output schema (after a ``tools/list``
-of its own on every fresh session) and passed the adapter's progress callback,
-which the product never set. stdio servers and durable task toolsets keep the
-library's path and see no change.
+of its own on every fresh session) and passed a progress callback, which the
+product never set. Durable tasks' calls come here too (``TaskCall``).
+Local servers are called through ``session_pool``.
 
 The memory of which form each address took last is here too. The requests
 themselves are made in ``remote_calls`` and ``stateless_http``.
@@ -50,7 +50,8 @@ import hashlib
 import json
 import time
 from collections import OrderedDict
-from contextlib import AbstractAsyncContextManager
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from functools import cache
@@ -60,6 +61,10 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from mcp import ClientSession, types
+from mcp.client.sse import sse_client
+from mcp.client.streamable_http import streamablehttp_client
+from mcp.shared import exceptions as library_errors
+from mcp.shared._httpx_utils import create_mcp_http_client
 
 from deerflow.mcp.answer_shape import answer_shape
 from deerflow.mcp.headers import apply_header_overrides
@@ -70,6 +75,10 @@ REMOTE_TRANSPORTS = frozenset({"http", "sse"})
 STATELESS_VERSION = "2026-07-28"
 CLEAR_SECONDS = 3600.0
 UNCLEAR_SECONDS = 600.0
+# To connect and send, and the longest silence while an answer is awaited.
+HTTP_SECONDS = 30.0
+SSE_SECONDS = 5.0
+SILENT_SECONDS = 300.0
 _MAX_PAGES = 1000
 # JSON-RPC "invalid params": how a service is assumed to refuse a stored question it no longer takes.
 _STATE_REFUSED = -32602
@@ -172,12 +181,16 @@ def client_identity() -> types.Implementation:
     return types.Implementation(name=name, version=_release())
 
 
-def open_remote_session(connection: dict[str, Any]) -> AbstractAsyncContextManager[ClientSession]:
+@asynccontextmanager
+async def open_remote_session(connection: dict[str, Any], identity: types.Implementation) -> AsyncIterator[ClientSession]:
     """A connection of its own to a remote server, for the handshake form; not yet initialized."""
-    # Looked up at each call: tests put their own function in its place.
-    from langchain_mcp_adapters.sessions import create_session
-
-    return create_session(connection)
+    options = {"headers": connection.get("headers"), "auth": connection.get("auth"), "httpx_client_factory": connection.get("httpx_client_factory") or create_mcp_http_client}
+    if connection["transport"] == "sse":
+        opened = sse_client(connection["url"], timeout=SSE_SECONDS, sse_read_timeout=SILENT_SECONDS, **options)
+    else:
+        opened = streamablehttp_client(connection["url"], timeout=HTTP_SECONDS, sse_read_timeout=SILENT_SECONDS, **options)
+    async with opened as (read, write, *_), ClientSession(read, write, client_info=identity) as session:
+        yield session
 
 
 async def list_remote_tools(connection: dict[str, Any], *, server: str, limit: float | None = None) -> list[types.Tool]:
@@ -233,16 +246,8 @@ async def _list_tools(connection: dict[str, Any], identity: types.Implementation
         if opened is not None and not sender.stateless:
             opened.append(True)  # ``initialize`` has worked.
         try:
-            cursor = None
-            for _ in range(_MAX_PAGES):
-                page = await sender.list(cursor)
-                tools.extend(page.tools)
-                cursor = page.nextCursor
-                if not cursor:
-                    break
-            else:
-                raise RuntimeError(f"Reached max of {_MAX_PAGES} iterations while listing tools.")
-        except Exception as exc:  # Handled outside the session, as the adapter does.
+            tools = await _all_pages(sender)
+        except Exception as exc:  # Handled outside the session, where the library can no longer change it.
             failure = exc
     answer_shape(server=server, tool="tools/list", protocol=sender.protocol, failure=failure, tools=None if failure else len(tools))
     return tools, sender.stateless, failure
@@ -254,6 +259,41 @@ def _not_read(replay: Replay | None, failure: BaseException | None) -> None:
 
     if replay is not None and failure is not None and http_status_of(failure) == 401:
         replay.sent.clear()
+
+
+@dataclass
+class TaskCall:
+    """What sets a durable task's call apart from one in a conversation.
+
+    Nobody can answer a question, so none is declared. ``call_timeout`` bounds
+    the call, and the caller's ``init_timeout`` everything before it. The
+    descriptions of the tools are not at hand after a restart, but the
+    stateless form needs them for a tool's own headers: they are listed on the
+    call's connection when ``schemas`` does not have them yet.
+    """
+
+    call_timeout: float | None
+    schemas: dict[str, Any]
+
+
+async def _all_pages(sender: Any) -> list[types.Tool]:
+    tools: list[types.Tool] = []
+    cursor = None
+    for _ in range(_MAX_PAGES):
+        page = await sender.list(cursor)
+        tools.extend(page.tools)
+        cursor = page.nextCursor
+        if not cursor:
+            return tools
+    raise RuntimeError(f"Reached max of {_MAX_PAGES} iterations while listing tools.")
+
+
+async def _task_input_schema(sender: Any, task: TaskCall, name: str) -> Any:
+    if not sender.stateless:
+        return None
+    if name not in task.schemas:
+        task.schemas.update({name: None, **{tool.name: tool.inputSchema for tool in await _all_pages(sender)}})
+    return task.schemas[name]
 
 
 async def call_remote_tool(
@@ -268,6 +308,7 @@ async def call_remote_tool(
     input_schema: Any = None,
     server_name: str | None = None,
     connection_scope: str | None = None,
+    task: TaskCall | None = None,
 ) -> types.CallToolResult:
     """One ``tools/call`` with the product's ``_meta``, read whole.
 
@@ -282,7 +323,7 @@ async def call_remote_tool(
     replay = replaying.get()
     scope = "personal" if connection_scope == "personal" else "company"
     bindings = {stateless: _binding(connection, server, scope, stateless=stateless) for stateless in (True, False)}
-    replay = replay if replay is not None and replay.tool == name else None
+    replay = replay if replay is not None and replay.tool == name and task is None else None
     form = None
     if replay is not None:
         # The answer goes back in the form the question came in, whatever is remembered now.
@@ -290,16 +331,26 @@ async def call_remote_tool(
         if form is None:
             raise ConnectionChangedError
     replay_round = replay.round if replay else 0
+    bring_up = asyncio.timeout(init_timeout if task else None)
     try:
-        async with remote_calls._session(connection, identity, init_timeout, server=server, tool=name, stateless=form, replay_round=replay_round) as sender:
+        async with (
+            bring_up,
+            remote_calls._session(connection, identity, init_timeout, server=server, tool=name, stateless=form, replay_round=replay_round, questions=task is None) as sender,
+        ):
             extra = {"requestState": replay.state, "inputResponses": replay.responses} if replay is not None else {}
             if replay is not None:
                 replay.sent.append(True)
             try:
-                answer = await sender.call(name, arguments, extra, input_schema)
-            except Exception as exc:  # Re-raised outside the session, as the adapter does.
+                if task:
+                    input_schema = await _task_input_schema(sender, task, name)
+                bring_up.reschedule(None)
+                async with asyncio.timeout(task.call_timeout if task else None):
+                    answer = await sender.call(name, arguments, extra, input_schema)
+            except Exception as exc:  # Re-raised outside the session, where the library can no longer change it.
                 failure = exc
     except Exception as exc:
+        if bring_up.expired():
+            raise TimeoutError(f"MCP task session initialization for server {server_name!r} timed out after {init_timeout}s") from None
         _not_read(replay, exc)
         if (own := own_error(exc)) is not exc:
             raise own from None
@@ -307,6 +358,8 @@ async def call_remote_tool(
     _not_read(replay, failure)
     answer_shape(server=server, tool=name, protocol=sender.protocol, answer=answer, failure=failure, omitted=omitted, output_schema=output_schema, replay_round=replay_round)
     if failure is not None:
+        if task is not None and isinstance(failure, library_errors.McpError):
+            task.schemas.clear()  # The service may have changed its tools.
         failure = own_error(failure)
         if replay is not None and isinstance(failure, McpError) and failure.code == _STATE_REFUSED:
             raise ServiceQuestionExpired() from None

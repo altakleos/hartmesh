@@ -5,6 +5,8 @@ from unittest.mock import AsyncMock
 
 import pytest
 import pytest_asyncio
+from mcp.types import CallToolResult, TextContent
+from support.mcp_fake_client import remote_sessions
 
 from app.mcp_tasks import McpTaskService
 from deerflow.config.database_config import DatabaseConfig
@@ -34,7 +36,7 @@ class FakeMcpServer:
 
     async def call_tool(self, *, tool_name, arguments, **_scope):
         if tool_name == "submit_report":
-            return SimpleNamespace(
+            return CallToolResult(
                 structuredContent={"task_id": arguments["remote_id"], "status": "running"},
                 content=[],
                 isError=False,
@@ -43,13 +45,13 @@ class FakeMcpServer:
             status_result = self.status_results.pop(0)
             if not isinstance(status_result, dict):
                 return status_result
-            return SimpleNamespace(
+            return CallToolResult(
                 structuredContent=status_result,
                 content=[],
                 isError=False,
             )
         if tool_name == "cancel_report":
-            return SimpleNamespace(
+            return CallToolResult(
                 structuredContent={"task_id": arguments["task_id"], "status": "cancelled"},
                 content=[],
                 isError=False,
@@ -182,9 +184,9 @@ async def test_status_tool_error_retries_with_detail_before_structured_failure_t
     )
     fake_server.status_results.extend(
         [
-            SimpleNamespace(
+            CallToolResult(
                 structuredContent=None,
-                content=[SimpleNamespace(type="text", text="upstream temporarily unavailable")],
+                content=[TextContent(type="text", text="upstream temporarily unavailable")],
                 isError=True,
             ),
             {
@@ -218,7 +220,7 @@ async def test_status_tool_error_retries_with_detail_before_structured_failure_t
 @pytest.mark.no_auto_user
 @pytest.mark.parametrize("transport", ["http", "sse"])
 @pytest.mark.parametrize("operation", ["poll", "cancel"])
-async def test_recovered_task_authenticates_as_persisted_owner(tmp_path, monkeypatch, transport: str, operation: str) -> None:
+async def test_recovered_task_authenticates_as_persisted_owner(tmp_path, request, transport: str, operation: str) -> None:
     await init_engine_from_config(DatabaseConfig(backend="sqlite", sqlite_dir=str(tmp_path)))
     session_factory = get_session_factory()
     assert session_factory is not None
@@ -251,7 +253,9 @@ async def test_recovered_task_authenticates_as_persisted_owner(tmp_path, monkeyp
         opened_headers.append(dict(connection["headers"]))
         yield SimpleNamespace(initialize=AsyncMock(), call_tool=call_tool)
 
-    monkeypatch.setattr("deerflow.mcp.wire.open_remote_session", create_session)
+    fake = remote_sessions(create_session)
+    fake.__enter__()
+    request.addfinalizer(lambda: fake.__exit__(None, None, None))
     first_process = _service(repo, McpTaskToolCaller(config))
     foreground_user = SimpleNamespace(id="user-1")
     user_token = set_current_user(foreground_user)
@@ -289,7 +293,7 @@ async def test_recovered_task_authenticates_as_persisted_owner(tmp_path, monkeyp
     [("poll", True), ("cancel", True), ("poll", False)],
     ids=["poll-shared-task", "cancel-shared-task", "poll-task-not-found"],
 )
-async def test_recovered_task_with_request_and_user_credentials(tmp_path, monkeypatch, transport: str, operation: str, owner_can_access: bool) -> None:
+async def test_recovered_task_with_request_and_user_credentials(tmp_path, request, transport: str, operation: str, owner_can_access: bool) -> None:
     from langchain_core.messages import AIMessage
     from langchain_core.tools import tool
     from langgraph.graph import END, START, MessagesState, StateGraph
@@ -326,12 +330,14 @@ async def test_recovered_task_with_request_and_user_credentials(tmp_path, monkey
         async def call_tool(name, arguments):
             tool_names.append(name)
             if connection["headers"]["Authorization"] == "Bearer task-owner" and not owner_can_access:
-                return SimpleNamespace(structuredContent={"task_id": arguments["task_id"], "status": "failed", "error_code": "task_not_found"}, content=[], isError=False)
+                return CallToolResult(content=[], structuredContent={"task_id": arguments["task_id"], "status": "failed", "error_code": "task_not_found"})
             return await fake_server.call_tool(tool_name=name, arguments=arguments)
 
         yield SimpleNamespace(initialize=AsyncMock(), call_tool=call_tool)
 
-    monkeypatch.setattr("deerflow.mcp.wire.open_remote_session", create_session)
+    fake = remote_sessions(create_session)
+    fake.__enter__()
+    request.addfinalizer(lambda: fake.__exit__(None, None, None))
     first_process = _service(repo, McpTaskToolCaller(config))
 
     @tool

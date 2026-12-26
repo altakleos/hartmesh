@@ -20,6 +20,7 @@ from langchain_core.messages import AIMessage
 from langgraph.graph import END, START, MessagesState, StateGraph
 from langgraph.prebuilt import ToolNode
 from sqlalchemy.orm import sessionmaker
+from support.mcp_fake_client import remote_sessions
 
 from deerflow.config.credentials_key import CredentialsCipher
 from deerflow.config.extensions_config import ExtensionsConfig
@@ -271,7 +272,7 @@ async def test_changed_task_credentials_still_require_restart(task_config, rotat
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("transport", ["http", "sse"])
-async def test_task_transports_share_discovery_token(task_config, rotating_server, monkeypatch, transport):
+async def test_task_transports_share_discovery_token(task_config, rotating_server, monkeypatch, request, transport):
     _path, startup = task_config
     startup.mcp_servers["reports"].type = transport
     set_mcp_task_config_snapshot(startup)
@@ -285,8 +286,10 @@ async def test_task_transports_share_discovery_token(task_config, rotating_serve
         connections.append(connection)
         yield SimpleNamespace(initialize=AsyncMock(), call_tool=AsyncMock(return_value="ok"))
 
-    monkeypatch.setattr("deerflow.mcp.wire.open_remote_session", create_session)
-    assert await caller.call_tool(server_name="reports", tool_name="status_report", arguments={}, user_id="user-1", thread_id="thread-1") == "ok"
+    fake = remote_sessions(create_session)
+    fake.__enter__()
+    request.addfinalizer(lambda: fake.__exit__(None, None, None))
+    assert (await caller.call_tool(server_name="reports", tool_name="status_report", arguments={}, user_id="user-1", thread_id="thread-1")).content[0].text == "ok"
     assert connections[0]["transport"] == transport
     assert connections[0]["headers"] == {"Authorization": "Bearer access-1"}
     assert rotating_server.refresh_requests == ["refresh-0"]

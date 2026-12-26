@@ -15,7 +15,7 @@ import anyio
 import pytest
 from mcp.shared.exceptions import McpError
 from mcp.types import CONNECTION_CLOSED, CallToolResult, ErrorData, TextContent
-from support.mcp_fake_client import listing_of
+from support.mcp_fake_client import listing_of, named_at
 
 from deerflow.mcp.session_pool import MCPSessionPool, call_pooled_session_tool, current_session_pool, get_session_pool, reset_session_pool
 from deerflow.mcp_scope import (
@@ -719,7 +719,7 @@ def _make_test_pool_tool(*, pool, call_tool, tool_interceptors=None):
 
     with patch("deerflow.mcp.tools.get_session_pool", return_value=pool):
         wrapped = _make_session_pool_tool(
-            original_tool,
+            named_at(original_tool, "srv"),
             "srv",
             {"transport": "stdio", "command": "x", "args": []},
             tool_interceptors=tool_interceptors,
@@ -777,7 +777,7 @@ mcp.run(transport="stdio")
     runtime.config = {}
 
     with patch("deerflow.mcp.tools.get_paths", return_value=Paths(tmp_path)):
-        wrapped = _make_session_pool_tool(original_tool, "crash", connection)
+        wrapped = _make_session_pool_tool(named_at(original_tool, "crash"), "crash", connection)
         with pytest.raises(McpError, match="Connection closed") as exc_info:
             await wrapped.coroutine(deerflow_runtime=runtime)
 
@@ -847,7 +847,7 @@ async def test_session_pool_tool_keeps_a_business_argument_named_runtime(tmp_pat
     pool.get_session = AsyncMock(return_value=session)
     pool.close_session_if_current = AsyncMock()
     with patch("deerflow.mcp.tools.get_session_pool", return_value=pool):
-        wrapped = _make_session_pool_tool(original_tool, "srv", {"transport": "stdio", "command": "x", "args": []})
+        wrapped = _make_session_pool_tool(named_at(original_tool, "srv"), "srv", {"transport": "stdio", "command": "x", "args": []})
 
     builder = StateGraph(MessagesState, context_schema=dict)
     builder.add_node("tools", ToolNode([wrapped]))
@@ -1031,7 +1031,6 @@ async def test_late_disconnect_from_old_session_does_not_evict_replacement(tmp_p
     from deerflow.mcp.tools import _make_session_pool_tool
 
     first_failure = asyncio.Event()
-    late_failure = asyncio.Event()
     both_started = asyncio.Event()
     call_count = 0
 
@@ -1040,7 +1039,7 @@ async def test_late_disconnect_from_old_session_does_not_evict_replacement(tmp_p
         call_count += 1
         if call_count == 2:
             both_started.set()
-        await (first_failure if arguments["value"] == 1 else late_failure).wait()
+        await (first_failure if arguments["value"] == 1 else asyncio.Event()).wait()
         raise anyio.ClosedResourceError
 
     old_session = AsyncMock()
@@ -1073,7 +1072,7 @@ async def test_late_disconnect_from_old_session_does_not_evict_replacement(tmp_p
         patch("deerflow.mcp.session_pool.open_local_session", side_effect=create_session),
     ):
         wrapped = _make_session_pool_tool(
-            original_tool,
+            named_at(original_tool, "srv"),
             "srv",
             {"transport": "stdio", "command": "x", "args": []},
         )
@@ -1087,9 +1086,9 @@ async def test_late_disconnect_from_old_session_does_not_evict_replacement(tmp_p
             await first_call
 
         await wrapped.coroutine(deerflow_runtime=runtime, value=3)
-        late_failure.set()
-        with pytest.raises(anyio.ClosedResourceError):
-            await late_call
+        # The other call ends with its session, whether or not the server still answers.
+        with pytest.raises(McpError, match="Connection closed"):
+            await asyncio.wait_for(late_call, timeout=1)
 
     assert pool._entries[("srv", "test-user-autouse:default", asyncio.get_running_loop(), "deployment")][0] is replacement
     await pool.close_all()
@@ -1098,7 +1097,7 @@ async def test_late_disconnect_from_old_session_does_not_evict_replacement(tmp_p
 @pytest.mark.asyncio
 async def test_session_pool_tool_wrapping():
     """The wrapper tool delegates to a pool-managed session."""
-    # Build a dummy StructuredTool (as returned by langchain-mcp-adapters).
+    # Build a dummy StructuredTool (as discovery returns it).
     from langchain_core.tools import StructuredTool
     from pydantic import BaseModel, Field
 
@@ -1124,7 +1123,7 @@ async def test_session_pool_tool_wrapping():
     connection = {"transport": "stdio", "command": "pw", "args": []}
 
     with patch("deerflow.mcp.session_pool.open_local_session", return_value=mock_cm):
-        wrapped = _make_session_pool_tool(original_tool, "playwright", connection)
+        wrapped = _make_session_pool_tool(named_at(original_tool, "playwright"), "playwright", connection)
 
         # Simulate a tool call with a runtime context containing thread_id.
         mock_runtime = MagicMock()
@@ -1175,7 +1174,7 @@ async def test_session_pool_tool_pins_cwd_and_temp_env(tmp_path):
         patch("deerflow.mcp.tools.get_paths", return_value=paths),
         patch("deerflow.mcp.session_pool.open_local_session", return_value=mock_cm) as create_session,
     ):
-        wrapped = _make_session_pool_tool(original_tool, "playwright", connection)
+        wrapped = _make_session_pool_tool(named_at(original_tool, "playwright"), "playwright", connection)
         await wrapped.coroutine(deerflow_runtime=mock_runtime, url="https://example.com")
 
     session_connection = create_session.call_args.args[0]
@@ -1231,7 +1230,7 @@ async def test_session_pool_tool_does_not_override_explicit_tmpdir(tmp_path):
         patch("deerflow.mcp.tools.get_paths", return_value=paths),
         patch("deerflow.mcp.session_pool.open_local_session", return_value=mock_cm) as create_session,
     ):
-        wrapped = _make_session_pool_tool(original_tool, "playwright", connection)
+        wrapped = _make_session_pool_tool(named_at(original_tool, "playwright"), "playwright", connection)
         await wrapped.coroutine(deerflow_runtime=mock_runtime, url="https://example.com")
 
     session_connection = create_session.call_args.args[0]
@@ -1278,7 +1277,7 @@ async def test_session_pool_tool_does_not_override_explicit_cwd(tmp_path):
         patch("deerflow.mcp.tools.get_paths", return_value=paths),
         patch("deerflow.mcp.session_pool.open_local_session", return_value=mock_cm) as create_session,
     ):
-        wrapped = _make_session_pool_tool(original_tool, "playwright", connection)
+        wrapped = _make_session_pool_tool(named_at(original_tool, "playwright"), "playwright", connection)
         await wrapped.coroutine(deerflow_runtime=mock_runtime, url="https://example.com")
 
     session_connection = create_session.call_args.args[0]
@@ -1325,7 +1324,7 @@ async def test_session_pool_tool_skips_fs_work_for_non_stdio_transport(tmp_path)
         patch("deerflow.mcp.tools.get_paths", return_value=paths) as get_paths,
         patch("deerflow.mcp.session_pool.open_local_session", return_value=mock_cm) as create_session,
     ):
-        wrapped = _make_session_pool_tool(original_tool, "srv", connection)
+        wrapped = _make_session_pool_tool(named_at(original_tool, "srv"), "srv", connection)
         await wrapped.coroutine(deerflow_runtime=mock_runtime, url="https://example.com")
 
     session_connection = create_session.call_args.args[0]
@@ -1379,7 +1378,7 @@ async def test_session_pool_tool_skips_after_walk_when_no_text_content(tmp_path)
         patch("deerflow.mcp.session_pool.open_local_session", return_value=mock_cm),
         patch("deerflow.mcp.tools._changed_workspace_files") as changed_files,
     ):
-        wrapped = _make_session_pool_tool(original_tool, "playwright", connection)
+        wrapped = _make_session_pool_tool(named_at(original_tool, "playwright"), "playwright", connection)
         await wrapped.coroutine(deerflow_runtime=mock_runtime, url="https://example.com")
 
     changed_files.assert_not_called()
@@ -1425,7 +1424,7 @@ async def test_session_pool_tool_runs_after_walk_when_text_content_present(tmp_p
         patch("deerflow.mcp.session_pool.open_local_session", return_value=mock_cm),
         patch("deerflow.mcp.tools._changed_workspace_files", return_value=[]) as changed_files,
     ):
-        wrapped = _make_session_pool_tool(original_tool, "playwright", connection)
+        wrapped = _make_session_pool_tool(named_at(original_tool, "playwright"), "playwright", connection)
         await wrapped.coroutine(deerflow_runtime=mock_runtime, url="https://example.com")
 
     changed_files.assert_called_once()
@@ -1464,7 +1463,7 @@ async def test_session_pool_tool_forwards_interceptor_headers():
 
     with patch("deerflow.mcp.session_pool.open_local_session", return_value=mock_cm):
         wrapped = _make_session_pool_tool(
-            original_tool,
+            named_at(original_tool, "srv"),
             "srv",
             {"transport": "stdio", "command": "x", "args": []},
             tool_interceptors=[header_interceptor],
@@ -1513,7 +1512,7 @@ async def test_session_pool_interceptor_reads_request_scoped_secret():
         ),
     ):
         wrapped = _make_session_pool_tool(
-            original_tool,
+            named_at(original_tool, "srv"),
             "srv",
             {"transport": "stdio", "command": "x", "args": []},
             tool_interceptors=[secret_header_interceptor],
@@ -1559,7 +1558,7 @@ async def test_session_pool_tool_no_headers_omits_meta():
 
     with patch("deerflow.mcp.session_pool.open_local_session", return_value=mock_cm):
         wrapped = _make_session_pool_tool(
-            original_tool,
+            named_at(original_tool, "srv"),
             "srv",
             {"transport": "stdio", "command": "x", "args": []},
             tool_interceptors=[passthrough_interceptor],
@@ -1603,7 +1602,7 @@ async def test_session_pool_tool_ignores_unsupported_header_type(caplog):
 
     with patch("deerflow.mcp.session_pool.open_local_session", return_value=mock_cm):
         wrapped = _make_session_pool_tool(
-            original_tool,
+            named_at(original_tool, "srv"),
             "srv",
             {"transport": "stdio", "command": "x", "args": []},
             tool_interceptors=[invalid_header_interceptor],
@@ -1640,7 +1639,7 @@ async def test_session_pool_tool_extracts_thread_id():
     mock_cm.__aexit__ = AsyncMock(return_value=False)
 
     with patch("deerflow.mcp.session_pool.open_local_session", return_value=mock_cm):
-        wrapped = _make_session_pool_tool(original_tool, "server", {"transport": "stdio", "command": "x", "args": []})
+        wrapped = _make_session_pool_tool(named_at(original_tool, "server"), "server", {"transport": "stdio", "command": "x", "args": []})
 
         mock_runtime = MagicMock()
         mock_runtime.context = {"thread_incarnation": "incarnation-1"}
@@ -1685,7 +1684,7 @@ async def test_session_pool_tool_default_scope():
     mock_cm.__aexit__ = AsyncMock(return_value=False)
 
     with patch("deerflow.mcp.session_pool.open_local_session", return_value=mock_cm):
-        wrapped = _make_session_pool_tool(original_tool, "server", {"transport": "stdio", "command": "x", "args": []})
+        wrapped = _make_session_pool_tool(named_at(original_tool, "server"), "server", {"transport": "stdio", "command": "x", "args": []})
 
         # No thread_id in runtime at all.
         await wrapped.coroutine(deerflow_runtime=None, x=1)
@@ -1725,7 +1724,7 @@ async def test_session_pool_tool_get_config_fallback():
         patch("deerflow.mcp.session_pool.open_local_session", return_value=mock_cm),
         patch("deerflow.mcp.tools.get_config", return_value=fake_config),
     ):
-        wrapped = _make_session_pool_tool(original_tool, "server", {"transport": "stdio", "command": "x", "args": []})
+        wrapped = _make_session_pool_tool(named_at(original_tool, "server"), "server", {"transport": "stdio", "command": "x", "args": []})
 
         # runtime=None — get_config() fallback should provide thread_id
         await wrapped.coroutine(deerflow_runtime=None, x=1)
@@ -1762,7 +1761,7 @@ def test_session_pool_tool_sync_wrapper_path_is_safe():
     connection = {"transport": "stdio", "command": "pw", "args": []}
 
     with patch("deerflow.mcp.session_pool.open_local_session", return_value=mock_cm):
-        wrapped = _make_session_pool_tool(original_tool, "playwright", connection)
+        wrapped = _make_session_pool_tool(named_at(original_tool, "playwright"), "playwright", connection)
         # Attach the sync wrapper exactly as get_mcp_tools() does.
         wrapped.func = make_sync_tool_wrapper(wrapped.coroutine, wrapped.name)
 
@@ -1910,7 +1909,7 @@ async def test_non_stdio_tool_call_timeout_warns_that_it_is_ignored(caplog):
 
         tools = await get_mcp_tools()
 
-    assert tools == [http_tool]
+    assert [tool.name for tool in tools] == ["remote_search"]
     assert any(record.levelno == logging.WARNING and "remote" in record.getMessage() and "tool_call_timeout" in record.getMessage() and "stdio" in record.getMessage() for record in caplog.records)
 
 
@@ -3175,7 +3174,7 @@ async def test_mcp_tools_routed_to_source_server_with_prefix_overlap():
 
     routed: list[tuple[str, str]] = []
 
-    def fake_wrap(tool, server_name, connection, interceptors, tool_call_timeout=None, session_init_timeout=None, tool_name_prefix=True, **_kwargs):
+    def fake_wrap(tool, server_name, connection, interceptors, tool_call_timeout=None, session_init_timeout=None, **_kwargs):
         routed.append((tool.name, server_name))
         return tool
 

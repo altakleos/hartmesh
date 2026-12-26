@@ -2,7 +2,6 @@ import asyncio
 import sys
 from collections.abc import Coroutine
 from contextlib import asynccontextmanager, suppress
-from datetime import timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -11,7 +10,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import anyio
 import pytest
 from mcp.shared.exceptions import McpError
-from mcp.types import CONNECTION_CLOSED, ErrorData
+from mcp.types import CONNECTION_CLOSED, CallToolResult, ErrorData
+from support.mcp_fake_client import remote_sessions
 
 from deerflow.config.extensions_config import ExtensionsConfig, McpUserScopedAuthConfig
 from deerflow.config.paths import Paths
@@ -114,7 +114,7 @@ def test_task_session_scope_includes_user_thread_and_incarnation() -> None:
 
 @pytest.mark.asyncio
 async def test_stdio_task_call_reuses_exact_scope_and_raw_tool_name() -> None:
-    result = SimpleNamespace(structuredContent={"task_id": "remote-1", "status": "running"}, isError=False)
+    result = CallToolResult(content=[], structuredContent={"task_id": "remote-1", "status": "running"})
     session = SimpleNamespace(call_tool=AsyncMock(return_value=result))
     pool = MagicMock()
     pool.get_session = AsyncMock(return_value=session)
@@ -149,7 +149,7 @@ async def test_stdio_task_call_reuses_exact_scope_and_raw_tool_name() -> None:
 
 @pytest.mark.asyncio
 async def test_personal_stdio_task_call_uses_personal_pool_domain() -> None:
-    result = SimpleNamespace(structuredContent={"task_id": "remote-1", "status": "running"}, isError=False)
+    result = CallToolResult(content=[], structuredContent={"task_id": "remote-1", "status": "running"})
     session = SimpleNamespace(call_tool=AsyncMock(return_value=result))
     pool = MagicMock()
     pool.get_session = AsyncMock(return_value=session)
@@ -251,7 +251,7 @@ async def test_task_without_applicable_user_auth_preserves_interceptor_context(t
             patch("deerflow.mcp.task_tool_caller.get_session_pool", return_value=pool),
             patch("deerflow.mcp.task_tool_caller._prepare_stdio_connection", side_effect=lambda connection, **_kwargs: connection),
             patch("deerflow.mcp.session_pool.open_local_session", return_value=_SessionContext(session)),
-            patch("deerflow.mcp.wire.open_remote_session", return_value=_SessionContext(session)),
+            remote_sessions(MagicMock(return_value=_SessionContext(session))),
         ):
             result = await caller.call_tool(
                 server_name="reports",
@@ -260,7 +260,7 @@ async def test_task_without_applicable_user_auth_preserves_interceptor_context(t
                 user_id="user-1",
                 thread_id="thread-1",
             )
-        assert result == "result"
+        assert (result if transport == "stdio" else result.content[0].text) == "result"
         assert observed_users == [ambient_user]
         assert get_current_user() is ambient_user
     finally:
@@ -504,7 +504,7 @@ async def test_stdio_task_session_initialization_respects_configured_timeout() -
 
 @pytest.mark.asyncio
 async def test_http_task_call_authenticates_session_initialization() -> None:
-    result = SimpleNamespace(structuredContent={"task_id": "remote-1", "status": "running"}, isError=False)
+    result = CallToolResult(content=[], structuredContent={"task_id": "remote-1", "status": "running"})
     session = SimpleNamespace(
         initialize=AsyncMock(),
         call_tool=AsyncMock(return_value=result),
@@ -518,10 +518,7 @@ async def test_http_task_call_authenticates_session_initialization() -> None:
         ),
     )
 
-    with patch(
-        "deerflow.mcp.wire.open_remote_session",
-        create_session,
-    ):
+    with remote_sessions(create_session):
         actual = await caller.call_tool(
             server_name="reports",
             tool_name="status_report",
@@ -531,7 +528,7 @@ async def test_http_task_call_authenticates_session_initialization() -> None:
             thread_incarnation=None,
         )
 
-    assert actual is result
+    assert actual.structuredContent == result.structuredContent
     create_session.assert_called_once_with(
         {
             "transport": "http",
@@ -559,7 +556,7 @@ async def test_remote_task_uses_persisted_user_for_user_scoped_auth(transport: s
     config = _remote_config(transport)
     config.mcp_servers["reports"].user_auth = McpUserScopedAuthConfig(users={"user-1": "Bearer user-token"})
     remote_status = "running" if operation == "get_status" else "cancelled"
-    result = SimpleNamespace(structuredContent={"task_id": "remote-1", "status": remote_status}, isError=False)
+    result = CallToolResult(content=[], structuredContent={"task_id": "remote-1", "status": remote_status})
     session = SimpleNamespace(initialize=AsyncMock(), call_tool=AsyncMock(return_value=result))
     create_session = MagicMock(return_value=_SessionContext(session))
     caller = McpTaskToolCaller(config)
@@ -573,7 +570,7 @@ async def test_remote_task_uses_persisted_user_for_user_scoped_auth(transport: s
         driver_data={"status_tool": "status_report", "cancel_tool": "cancel_report"},
     )
     previous_user = get_current_user()
-    with patch("deerflow.mcp.wire.open_remote_session", create_session):
+    with remote_sessions(create_session):
         snapshot = await getattr(driver, operation)(reference)
 
     assert get_current_user() is previous_user
@@ -615,7 +612,7 @@ async def test_concurrent_task_calls_keep_user_credentials_isolated(transport: s
         assert get_current_user() is user
 
     previous_user = get_current_user()
-    with patch("deerflow.mcp.wire.open_remote_session", create_session):
+    with remote_sessions(create_session):
         tasks = [
             asyncio.create_task(
                 caller.call_tool(
@@ -636,7 +633,7 @@ async def test_concurrent_task_calls_keep_user_credentials_isolated(transport: s
                     task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
 
-    assert results == ["user-1", "user-2"]
+    assert [answer.content[0].text for answer in results] == ["user-1", "user-2"]
     assert opened == {"user-1": "Bearer one", "user-2": "Bearer two"}
     assert get_current_user() is previous_user
 
@@ -657,7 +654,7 @@ async def test_task_user_auth_denial_does_not_fall_back_to_another_user(transpor
     previous_user = SimpleNamespace(id="other-user")
     token = set_current_user(previous_user)
     try:
-        with patch("deerflow.mcp.wire.open_remote_session") as create_session, pytest.raises(ToolException) as error:
+        with remote_sessions(MagicMock()) as create_session, pytest.raises(ToolException) as error:
             await caller.call_tool(
                 server_name="reports",
                 tool_name="status_report",
@@ -684,7 +681,7 @@ async def test_task_user_context_restored_after_remote_error(transport: str, pha
     getattr(session, phase).side_effect = original_error
     previous_user = get_current_user()
 
-    with patch("deerflow.mcp.wire.open_remote_session", return_value=_SessionContext(session)):
+    with remote_sessions(MagicMock(return_value=_SessionContext(session))):
         with pytest.raises(RuntimeError) as error:
             await _remote_status_call(config)
 
@@ -714,7 +711,7 @@ async def test_task_user_context_restored_after_cancellation(transport: str) -> 
             assert get_current_user() is previous_user
             context_restored.set()
 
-    with patch("deerflow.mcp.wire.open_remote_session", return_value=_SessionContext(session)):
+    with remote_sessions(MagicMock(return_value=_SessionContext(session))):
         task = asyncio.create_task(call_with_context_check())
         try:
             await asyncio.wait_for(started.wait(), timeout=5)
@@ -739,7 +736,7 @@ async def test_task_user_auth_passthrough_keeps_server_credential(transport: str
     config.mcp_servers["reports"].user_auth = McpUserScopedAuthConfig(users={}, on_missing="passthrough")
     session = SimpleNamespace(initialize=AsyncMock(), call_tool=AsyncMock(return_value="result"))
 
-    with patch("deerflow.mcp.wire.open_remote_session", return_value=_SessionContext(session)) as create_session:
+    with remote_sessions(MagicMock(return_value=_SessionContext(session))) as create_session:
         await McpTaskToolCaller(config).call_tool(
             server_name="reports",
             tool_name="status_report",
@@ -764,7 +761,7 @@ async def test_task_submit_preserves_the_foreground_user_context(transport: str)
     session = SimpleNamespace(initialize=initialize, call_tool=AsyncMock(return_value="submitted"))
     token = set_current_user(foreground_user)
     try:
-        with patch("deerflow.mcp.wire.open_remote_session", return_value=_SessionContext(session)):
+        with remote_sessions(MagicMock(return_value=_SessionContext(session))):
             result = await McpTaskToolCaller(config).call_tool(
                 server_name="reports",
                 tool_name="submit_report",
@@ -773,7 +770,7 @@ async def test_task_submit_preserves_the_foreground_user_context(transport: str)
                 thread_id="thread-1",
                 request_scoped_headers=True,
             )
-        assert result == "submitted"
+        assert result.content[0].text == "submitted"
         assert get_current_user() is foreground_user
     finally:
         reset_current_user(token)
@@ -800,10 +797,7 @@ async def test_remote_task_session_initialization_respects_configured_timeout(tr
         ),
     )
 
-    with patch(
-        "deerflow.mcp.wire.open_remote_session",
-        MagicMock(return_value=_SessionContext(session)),
-    ):
+    with remote_sessions(MagicMock(return_value=_SessionContext(session))):
         await _assert_configured_timeout(
             expected_message="MCP task session initialization for server 'reports' timed out after 0.01s",
             awaitable=caller.call_tool(
@@ -840,10 +834,7 @@ async def test_remote_task_call_respects_configured_timeout(transport: str) -> N
         ),
     )
 
-    with patch(
-        "deerflow.mcp.wire.open_remote_session",
-        MagicMock(return_value=_SessionContext(session)),
-    ):
+    with remote_sessions(MagicMock(return_value=_SessionContext(session))):
         await _assert_configured_timeout(
             expected_message="",
             awaitable=caller.call_tool(
@@ -859,7 +850,6 @@ async def test_remote_task_call_respects_configured_timeout(transport: str) -> N
     session.call_tool.assert_awaited_once_with(
         "status_report",
         {"task_id": "remote-1"},
-        read_timeout_seconds=timedelta(seconds=0.01),
     )
 
 
@@ -870,7 +860,7 @@ async def test_remote_task_unrelated_timeout_is_not_relabelled(transport: str, p
     config = _remote_config(transport)
     config.mcp_servers["reports"].session_init_timeout = 1.0
     original = TimeoutError(f"original {phase} timeout")
-    session = SimpleNamespace(initialize=AsyncMock(), call_tool=AsyncMock(return_value={"ok": True}))
+    session = SimpleNamespace(initialize=AsyncMock(), call_tool=AsyncMock(return_value="ok"))
     if phase == "initialize":
         session.initialize.side_effect = original
     elif phase == "call":
@@ -884,7 +874,7 @@ async def test_remote_task_unrelated_timeout_is_not_relabelled(transport: str, p
         if phase == "cleanup":
             raise original
 
-    with patch("deerflow.mcp.wire.open_remote_session", fake_session):
+    with remote_sessions(fake_session):
         with pytest.raises(TimeoutError) as error:
             await _remote_status_call(config)
     assert error.value is original
@@ -907,7 +897,7 @@ async def test_remote_task_session_open_respects_configured_timeout(transport: s
         finally:
             closed.set()
 
-    with patch("deerflow.mcp.wire.open_remote_session", slow_session):
+    with remote_sessions(slow_session):
         await _assert_configured_timeout(expected_message="MCP task session initialization for server 'reports' timed out after 0.01s", awaitable=_remote_status_call(config))
 
     assert closed.is_set()
@@ -932,7 +922,7 @@ async def test_remote_task_connection_and_initialize_share_timeout(transport: st
             await asyncio.sleep(0.3)
             yield session
 
-    with patch("deerflow.mcp.wire.open_remote_session", slow_session):
+    with remote_sessions(slow_session):
         await _assert_configured_timeout(expected_message="MCP task session initialization for server 'reports' timed out after 0.5s", awaitable=_remote_status_call(config), wait_timeout=2)
 
     session.initialize.assert_awaited_once()
@@ -946,7 +936,7 @@ async def test_remote_task_initialization_timeout_does_not_limit_tool_call(trans
     config = _remote_config(transport)
     config.mcp_servers["reports"].session_init_timeout = init_timeout
     config.mcp_servers["reports"].tool_call_timeout = 1.0
-    result = SimpleNamespace(structuredContent={"status": "completed"}, isError=False)
+    result = CallToolResult(content=[], structuredContent={"status": "completed"})
     closed = asyncio.Event()
 
     async def slow_call(*_args, **_kwargs):
@@ -965,11 +955,11 @@ async def test_remote_task_initialization_timeout_does_not_limit_tool_call(trans
                 assert asyncio.current_task() is owner
                 closed.set()
 
-    with patch("deerflow.mcp.wire.open_remote_session", task_group_session):
-        assert await _remote_status_call(config) is result
+    with remote_sessions(task_group_session):
+        assert (await _remote_status_call(config)).structuredContent == result.structuredContent
 
     assert closed.is_set()
-    session.call_tool.assert_awaited_once_with("status_report", {"task_id": "remote-1"}, read_timeout_seconds=timedelta(seconds=1))
+    session.call_tool.assert_awaited_once_with("status_report", {"task_id": "remote-1"})
 
 
 @pytest.mark.asyncio
@@ -1004,7 +994,7 @@ async def test_remote_task_session_preserves_external_cancellation(transport: st
             assert asyncio.current_task() is owner
             closed.set()
 
-    with patch("deerflow.mcp.wire.open_remote_session", task_group_session):
+    with remote_sessions(task_group_session):
         task = asyncio.create_task(_remote_status_call(config))
         try:
             await asyncio.wait_for(reached.wait(), 1)

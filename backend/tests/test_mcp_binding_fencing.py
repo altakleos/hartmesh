@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from langchain_core.tools import StructuredTool
 from pydantic import BaseModel
-from support.mcp_fake_client import listing_of
+from support.mcp_fake_client import listing_of, named_at
 
 from deerflow.config.extensions_config import ExtensionsConfig
 from deerflow.mcp import session_pool as session_pool_module
@@ -268,11 +268,14 @@ async def test_discovery_captures_pool_and_binding_before_first_await():
     async def raw_tool() -> str:
         return "ok"
 
-    tool = StructuredTool(
-        name="A_echo",
-        description="echo",
-        args_schema=_EmptyArgs,
-        coroutine=raw_tool,
+    tool = named_at(
+        StructuredTool(
+            name="A_echo",
+            description="echo",
+            args_schema=_EmptyArgs,
+            coroutine=raw_tool,
+        ),
+        "A",
     )
 
     class FakeClient:

@@ -87,7 +87,7 @@ def check_discovery_media(connections):
     try:
         yield
     finally:
-        # The adapter may retain a shallow copy in a callable tool. From this
+        # A callable tool may retain a shallow copy. From this
         # point even a retained factory delegates directly to the ordinary one.
         armed = False
         for connection, original in originals:
