@@ -35,6 +35,8 @@ from _compose_upgrade_rehearsal import (
     RUNTIME_INSTANCE_FIELDS,
     SCENARIOS,
     SUPPORTED_PAIRS,
+    TENANT_STARTERS,
+    TENANT_STARTERS_PATH,
     WAIT_REASONS,
     WAY_BACK_CHOICES,
     Checks,
@@ -87,6 +89,7 @@ from _compose_upgrade_rehearsal import (
     removed_keys_warning,
     scenario_env,
     schedule_problems,
+    starter_row,
     storage_init_keys,
     stored_agents,
     stored_assignment_problems,
@@ -99,6 +102,9 @@ from _compose_upgrade_rehearsal import (
     waiting_for,
     waiting_line,
 )
+
+from app.gateway import first_page
+from deerflow.config.starter_catalog import load_starters
 
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOW = ROOT / ".github/workflows/upgrade-rehearsal.yml"
@@ -526,6 +532,8 @@ PINS = (
     ("assignments-go-on", "backend/packages/harness/deerflow/agent_instances/contract.py", 'reason="not-giver"'),
     ("assignments-go-on", "backend/app/gateway/answer_starts.py", '{"started": True}'),
     ("task-at-a-set-time", "backend/app/gateway/routers/synth_tasks.py", 'prefix="/api/synth-tasks"'),
+    ("first-page-through-upgrade", "backend/app/gateway/routers/first_page.py", 'prefix="/api/first-page"'),
+    ("first-page-through-upgrade", "backend/packages/harness/deerflow/persistence/migrations/versions/0098_first_page_marks.py", '"key": "before"'),
 )
 
 
@@ -541,6 +549,13 @@ def test_every_check_is_declared_once_and_run_by_name_in_the_hosted_module():
         if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "run" and node.args and isinstance(node.args[0], ast.Constant) and isinstance(node.args[0].value, str):
             names.add(node.args[0].value)
     assert {name for name in names if name in CHECKS or "-" in name} == set(CHECKS)
+
+
+def test_the_old_form_of_the_tenants_starters_is_the_row_the_rehearsal_expects(tmp_path):
+    (tmp_path / TENANT_STARTERS_PATH.name).write_text(json.dumps(TENANT_STARTERS), encoding="utf-8")
+    found = load_starters(None, tmp_path)
+    assert (found.source, found.problems) == ("customer", ())
+    assert [first_page._shown(row) for row in found.rows] == [starter_row()]
 
 
 # Who reads what -----------------------------------------------------------------------------------------------------
