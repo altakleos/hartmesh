@@ -26,6 +26,7 @@ import { cn } from "@/lib/utils";
 
 import { ActionDialog, ServiceTile } from "../../connections/parts";
 
+import { useLostRole } from "./lost-role";
 import { Notice } from "./notice";
 import { SearchNotice, useSearchCopy } from "./web-search-status";
 
@@ -140,6 +141,7 @@ function Settings({
     title,
   } = useSearchCopy();
   const lifetime = useFileActionLifetime();
+  const lost = useLostRole();
   const query = useWebSearch();
   const cache = useQueryClient();
   const data = searchesIn(query.data);
@@ -322,6 +324,7 @@ function Settings({
         go("search");
       }
     } catch (error) {
+      const role = lost(error);
       const refusal = refused(error);
       const stale = refusal?.code === "stale";
       // Refresh the facts without repeating an action on a changed key.
@@ -341,7 +344,7 @@ function Settings({
         refusal?.code ?? "",
       );
       const generic = refusal ? copy.failed : words.acts.unanswered;
-      fail(fill(known ?? generic, { name: label }));
+      fail(role ?? fill(known ?? generic, { name: label }));
       field.current?.focus();
     } finally {
       turn.end();
