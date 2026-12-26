@@ -20,18 +20,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A new chat greets people** until their first answer and offers up to three rows to begin with, for example to tell it about your work, attach a file, speak, or connect a chat app. The rows can also be the provider's or the company's own. A row goes once it was used, or seen on enough days, three unless the list says otherwise.
 - **A synth that somebody shared with you** has a row of its own, until you write to it or have seen the row on three days.
 - **Administrators get the page "Set up HartMesh for your company":** tools, people, chat apps and AI models. It shows what is done and can be put away. It is in the menu and in Settings, and a new chat has a row for it on up to three days.
-- **Connecting a service for the company from that page also switches it on,** once the connection exists.
+- **In "Company connections", connecting a service for the company also switches it on,** once the connection exists. Switched-off services are listed there too.
 - **"Who can see what"** in Settings, for everybody: who can read your chats, where they are kept, how synths treat them, and what the AI models get.
 
 ### For people who already use HartMesh
 
-- Whoever had an answer before is not greeted. Of today's list they see no row, only rows that are added later, and no row for synths shared with them before. Administrators see the company's row on up to three days.
-- The earlier rows of a new chat and the card that offered Telegram are gone, also for people who never connected it.
+- Whoever had an answer before is not greeted. They don't see this release's rows, only rows added later, and no row for synths shared with them before. Administrators see the company's row on up to three days.
+- The earlier rows of a new chat and the card that offered Telegram are gone, also for people who never connected Telegram.
 - No chat, setting or connection changes.
 
 ### Repairs you may notice
 
-- **Files you attached are no longer lost when you sign in to a service from the chat.** The text came back, the files did not, and nothing said so. They are now kept in your browser for 15 minutes. If that is too late, you are told to attach them again. If the browser can't keep them, you are asked before you leave the page.
+- **Files you attached are no longer lost when you sign in to a service from the chat.** The text came back, the files did not, and nothing said so. They are now kept in your browser for 15 minutes. If you come back later, you are told to attach them again. If the browser can't keep them, you are asked before you leave the page.
+- When the server can't say what it offers, pages such as Files no longer keep asking it without end.
 - The list after "/" stays below the top of the page on a low screen.
 - "Files are not available right now" no longer flashes while a chat is opening.
 - **Accepting an unfinished file change works in a narrow or low window.** A long file path or button label pushed text and the button out of it.
@@ -57,7 +58,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Two migrations follow `0097_results_count_from_now` and run automatically, in this order:
 
-- `0099_sign_in_synth` adds two empty columns to sign-ins to services, for a synth's first conversation. Not visible. The pages on who gets what you write are not visible yet either; they need no migration here.
+- `0099_sign_in_synth` adds two empty columns to sign-ins to services, for a synth's first conversation. Not visible.
 - `0098_first_page_marks` runs after it, although its number is lower. It adds no table or column. For each account that already had an answer it writes one row, so that these people are not shown the first day's rows.
 
 v2.2.0+hartmesh.139 doesn't start on this database. Restore the snapshot. Both migrations can also be taken back to `0097_results_count_from_now` with this release before .139 starts, which keeps what was done since. The Compose profile has no command for that.
