@@ -419,9 +419,10 @@ Between two releases with synths, the `agents` job also carries assignments: fin
 ones, one whose result waits and one that waits for an answer. After the upgrade
 everybody must read what they read before, nothing that ended before may count as
 new, and only the person who gave an assignment may accept its result. An answer
-must let the work go on, and a new task at a set time must run once. The restored
-older release must have the same rows. Read `assignments-before.json` and
-`assignments-after-upgrade.json`.
+must let the work go on, and a new task at a set time must run once. Where the older
+release starts every task closed, the job opens the shared ones there and leaves one
+closed, which must stay its giver's alone. The restored older release must have the
+same rows. Read `assignments-before.json` and `assignments-after-upgrade.json`.
 
 Every job also compares who is an administrator. The upgrade must leave each
 account its role and its sessions and record one source per administrator. An

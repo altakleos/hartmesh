@@ -16,6 +16,7 @@ import os
 import re
 import subprocess
 import sys
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -44,6 +45,7 @@ from _compose_upgrade_rehearsal import (
     access_problems,
     agent_identities,
     applicable,
+    assignments_given,
     bundle_images,
     document_problems,
     expected_listing,
@@ -79,6 +81,7 @@ from _compose_upgrade_rehearsal import (
     reading_problems,
     receipt_problems,
     receipts,
+    refused_readings,
     relabel_line,
     release_product,
     removed_keys_warning,
@@ -93,6 +96,7 @@ from _compose_upgrade_rehearsal import (
     tree,
     tree_problems,
     unpaired_refusals,
+    waiting_for,
     waiting_line,
 )
 
@@ -889,7 +893,34 @@ def test_an_upgraded_assignment_says_since_when_it_is_news_and_only_a_shared_one
     assert stored_assignment_problems([private, shared], ids, given) == []
     for wrong in ([shared | {"news_from": None}, private], [shared, private | {"news_from": None}], [shared, private | {"open_to_everyone": True}], [shared | {"open_to_everyone": None}, private], [shared]):
         assert len(stored_assignment_problems(wrong, ids, given)) == 1, wrong
+    closed = {"shared-one": ASSIGNMENTS["member-keeps-closed"]}
+    assert stored_assignment_problems([shared | {"open_to_everyone": False}], {"shared-one": "a"}, closed) == []
+    assert len(stored_assignment_problems([shared], {"shared-one": "a"}, closed)) == 1
     assert "stored_assignment_problems(assignment_rows(r.candidate)['agent_work'], r.assignments)" in source_of("check_assignments")
+
+
+def test_only_an_older_release_whose_tasks_start_closed_leaves_a_closed_one():
+    without, beside = assignments_given(False), assignments_given(True)
+    assert beside == ASSIGNMENTS and beside.keys() - without.keys() == {"member-keeps-closed"}
+    closed = ASSIGNMENTS["member-keeps-closed"]
+    assert (closed.synth, closed.giver, closed.closed) == ("shared", "member", True)
+    assert refused_readings(without) == ["private-finished read by member"]
+    assert refused_readings(beside) == ["member-keeps-closed read by admin", "private-finished read by member"]
+    # The release says so itself, and whoever gave the others opens them.
+    seeded = source_of("seed_assignments")
+    assert "request('GET', '/api/features').json().get('synth_tasks') is True" in seeded
+    assert seeded.index("/open-to-everyone") < seeded.index("activate(") and "{'open': True}" in seeded
+
+
+def test_what_waits_for_each_person_follows_from_what_the_older_release_left():
+    asks, review, closed, result = ("information", "member-asks"), ("review", "member-to-accept"), ("review", "member-keeps-closed"), ("result", "private-finished")
+    without, beside = assignments_given(False), assignments_given(True)
+    assert (waiting_for("admin", without), waiting_for("member", without)) == ([asks], [asks, review])
+    # That release told its owner of the result already, and nobody has opened it since.
+    assert (waiting_for("admin", beside), waiting_for("member", beside)) == ([asks, result], [asks, closed, review])
+    used = {"member-to-accept": replace(ASSIGNMENTS["member-to-accept"], status="completed", accepted=True), "member-asks": replace(ASSIGNMENTS["member-asks"], status="submitted")}
+    assert (waiting_for("admin", without | used), waiting_for("member", without | used)) == ([], [("review", "member-asks")])
+    assert (waiting_for("admin", beside | used), waiting_for("member", beside | used)) == ([result], [("review", "member-asks"), closed])
 
 
 def test_assignments_are_read_before_anything_runs_and_used_once_their_stranger_is_back():

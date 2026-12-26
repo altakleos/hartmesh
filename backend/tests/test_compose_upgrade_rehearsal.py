@@ -36,6 +36,7 @@ import json
 import os
 import time
 import uuid
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -74,6 +75,7 @@ from _compose_upgrade_rehearsal import (
     Pair,
     access_problems,
     agent_identities,
+    assignments_given,
     bundle_images,
     default_catalogue_evidence,
     expected_listing,
@@ -102,6 +104,7 @@ from _compose_upgrade_rehearsal import (
     quiesce_problems,
     reading_problems,
     receipts,
+    refused_readings,
     relabel_line,
     release_pack,
     release_product,
@@ -114,6 +117,7 @@ from _compose_upgrade_rehearsal import (
     telegram_thread_sql,
     top_entries,
     tree_problems,
+    waiting_for,
     waiting_line,
 )
 from test_compose_instance_acceptance import ARTIFACT, MARKER, Bundle, Person, activate, await_attempt, await_execution_ready, eventually, required, synth_path, work_path
@@ -781,17 +785,23 @@ def accept(r, person, label, *, expected=200):
 
 
 def seed_assignments(r, phase):
-    """Every assignment of ``ASSIGNMENTS``, given, worked on and accepted through the older release's own routes."""
-    for label, given in ASSIGNMENTS.items():
+    """Every assignment this older release can leave, given, worked on and accepted through its own routes.
+
+    Where tasks start closed, whoever gave one opens it and accepts its result; before that the synth's owner accepted.
+    """
+    start_closed = r.person("admin").request("GET", "/api/features").json().get("synth_tasks") is True
+    for label, given in assignments_given(start_closed).items():
         person, synth = r.person(given.giver), held_by(r, label)
         body = {"operation_id": uuid.uuid4().hex, "objective": given.objective, "success_criteria": f"Rehearsal {label}"}
         work = person.request("POST", work_path(synth), json=body, expected=201).json()
         r.assignments[label] = work["id"]
+        if start_closed and given.synth == "shared" and not given.closed:
+            person.request("PUT", work_path(synth, work["id"]) + "/open-to-everyone", json={"open": True})
         # The work before can still be leaving the only place there is.
         eventually(lambda: "activation_receipt" in activate(person, synth, work, expected=(200, 409)), timeout=60, interval=2)
         settled = await_attempt(person, synth, work["id"], {"succeeded", "failed"})
         if given.accepted:
-            settled = accept(r, r.person("admin"), label)
+            settled = accept(r, person if start_closed else r.person("admin"), label)
         assert (settled["status"], settled["attempt"]["status"]) == (given.status, "succeeded"), (label, settled)
     phase["assignments"] = r.assignments
 
@@ -819,11 +829,15 @@ def assignment_rows(bundle):
     return {table: json.loads(bundle.psql(f"SELECT COALESCE(json_agg(t ORDER BY t.id), '[]') FROM {table} t")) for table in ASSIGNMENT_TABLES}
 
 
+def assignments_left(r):
+    return {label: ASSIGNMENTS[label] for label in r.assignments}
+
+
 def saved_assignments(r):
     """The rows of the assignments and what each person reads of them, once nothing more is added on the older release."""
     read = read_assignments(r)
     refused = sorted(name for name, value in read.items() if value == 404)
-    assert refused == ["private-finished read by member"], refused
+    assert refused == refused_readings(assignments_left(r)), refused
     assert all(value["file"] == "WORK-ACCEPTANCE-PROOF\n" for value in read.values() if value != 404 and value["work"]["outcome"])
     return {"read": read, "rows": assignment_rows(r.older)}
 
@@ -1270,10 +1284,9 @@ def check_assignments(r):
     r.write("assignments-after-upgrade.json", current)
     problems = reading_problems(r.saved["assignments"]["read"], current)
     problems += stored_assignment_problems(assignment_rows(r.candidate)["agent_work"], r.assignments)
-    asks = ("information", "member-asks")
     # What was open to the synth's people stays open to them, so either of them may answer.
-    for reader, expected in (("admin", [asks]), ("member", [asks, ("review", "member-to-accept")])):
-        if (found := attention(r, r.person(reader))) != expected:
+    for reader in ("admin", "member"):
+        if (found := attention(r, r.person(reader))) != (expected := waiting_for(reader, assignments_left(r))):
             problems.append(f"{reader}'s Attention has {found}, not {expected}")
     assert not problems, problems
 
@@ -1311,8 +1324,11 @@ def check_assignments_go_on(r):
     # As its giver's work, though somebody else answered.
     assert (work["status"], work["attempt"]["requester_id"]) == ("submitted", r.user_ids["member"]), work
     assert work["outcome"]["statement"] == "Acceptance outcome: the answer was used.", work
+    now = assignments_left(r)
+    now["member-to-accept"] = replace(now["member-to-accept"], status="completed", accepted=True)
+    now["member-asks"] = replace(now["member-asks"], status="submitted")
     waiting = attention(r, admin), attention(r, member)
-    assert waiting == ([], [("review", "member-asks")]), waiting
+    assert waiting == (waiting_for("admin", now), waiting_for("member", now)), waiting
     return {"answered": question["id"], "attempt": work["attempt"]["id"]}
 
 
