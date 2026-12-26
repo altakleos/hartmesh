@@ -22,7 +22,7 @@ const faults = (page: Page) =>
     )!;
     const row = [
       ...form.querySelectorAll<HTMLElement>(
-        '[data-testid="add-attachments-button"],[data-testid="voice-input-button"],[data-testid="composer-options"],[type="submit"]',
+        '[data-testid="add-attachments-button"],[data-testid="voice-input-button"],[data-testid="voice-transcription-button"],[data-testid="composer-options"],[type="submit"]',
       ),
     ];
     const boxes = row.map((control) => control.getBoundingClientRect());
@@ -32,7 +32,12 @@ const faults = (page: Page) =>
     const middle = (box: DOMRect) => box.top + box.height / 2;
     boxes.forEach((box, place) => {
       const name = row[place]!.dataset.testid ?? "send";
-      if (box.width < 43.9 || box.height < 43.9) found.push(`small: ${name}`);
+      // The button that records for the server is smaller beside a mouse.
+      const least =
+        name === "voice-transcription-button" && innerWidth >= 640
+          ? 35.9
+          : 43.9;
+      if (box.width < least || box.height < least) found.push(`small: ${name}`);
       if (box.left < 0 || box.right > innerWidth) found.push(`out: ${name}`);
       if (Math.abs(middle(box) - middle(boxes[0]!)) > 2)
         found.push(`another row: ${name}`);
@@ -56,14 +61,128 @@ const faults = (page: Page) =>
     return found;
   });
 
-for (const [width, scale] of [
+/** A browser that listens, and a microphone that records, until told to stop. */
+function microphone() {
+  class SpeechRecognition {
+    onstart?: () => void;
+    onend?: () => void;
+    start() {
+      this.onstart?.();
+    }
+    stop() {
+      this.onend?.();
+    }
+    abort() {
+      this.onend?.();
+    }
+  }
+  class MediaRecorder {
+    static isTypeSupported = () => true;
+    state = "inactive";
+    mimeType = "audio/webm";
+    start() {
+      this.state = "recording";
+    }
+    stop() {
+      this.state = "inactive";
+    }
+  }
+  const values = { SpeechRecognition, MediaRecorder };
+  for (const [name, value] of Object.entries(values))
+    Object.defineProperty(globalThis, name, { configurable: true, value });
+  Object.defineProperty(navigator, "mediaDevices", {
+    configurable: true,
+    value: { getUserMedia: () => Promise.resolve({ getTracks: () => [] }) },
+  });
+}
+
+const SIZES = [
   [320, 100],
   [320, 200],
   [360, 100],
   [360, 200],
   [768, 100],
   [1280, 100],
-] as const)
+] as const;
+
+for (const [width, scale] of SIZES)
+  for (const locale of ["en-US", "zh-CN"])
+    for (const state of ["dictating", "recording", "answering"] as const)
+      test(`${width}px at ${scale}% in ${locale}: the row stays one while ${state} @phone`, async ({
+        page,
+        context,
+        baseURL,
+      }) => {
+        await context.addCookies([
+          { name: "locale", value: locale, url: baseURL! },
+        ]);
+        await page.setViewportSize({ width, height: 800 });
+        await page.addInitScript(microphone);
+        const long = model("long", NAMES[40]);
+        const server = await serve(page, {
+          models: [usual, long],
+          chat: { model_name: "long", mode: "ultra" },
+          voiceInput:
+            state === "recording"
+              ? {
+                  enabled: true,
+                  max_audio_bytes: 1_000_000,
+                  max_duration_seconds: 120,
+                }
+              : undefined,
+          run: () => new Promise<void>(() => undefined),
+        });
+        await page.goto(`/workspace/chats/${MOCK_THREAD_ID}`);
+        if (scale !== 100)
+          await page.addStyleTag({
+            content: `html{font-size:${scale}%!important}`,
+          });
+        await expect(button(page)).toContainText(NAMES[40]);
+        const box = page.locator("textarea").first();
+        const words = "Count the shelves, and then count them again. ".repeat(
+          9,
+        );
+        await box.fill(words);
+        const speak = page.getByTestId(
+          state === "recording"
+            ? "voice-transcription-button"
+            : "voice-input-button",
+        );
+        if (state !== "answering") {
+          await speak.click();
+          await expect(speak).toHaveAttribute("aria-pressed", "true");
+          await expect.poll(() => faults(page)).toEqual([]);
+          return;
+        }
+        const send = page.locator('form [type="submit"]').first();
+        await send.click();
+        await expect.poll(() => server.sent.length).toBe(1);
+        await box.fill(words);
+        // "Stop" stands in the place of the options meanwhile.
+        const stop = page.getByRole("button", {
+          name: locale === "en-US" ? "Stop" : "停止",
+          exact: true,
+        });
+        await expect(stop).toBeVisible();
+        await expect(button(page)).toHaveCount(0);
+        const row = [page.getByTestId("add-attachments-button"), speak];
+        await expect(async () => {
+          let right = 0;
+          const middles: number[] = [];
+          for (const control of [...row, stop, send]) {
+            const place = (await control.boundingBox())!;
+            expect(place.x).toBeGreaterThanOrEqual(right - 0.5);
+            right = place.x + place.width;
+            middles.push(place.y + place.height / 2);
+          }
+          expect(right).toBeLessThanOrEqual(width);
+          expect(
+            Math.max(...middles) - Math.min(...middles),
+          ).toBeLessThanOrEqual(2);
+        }).toPass({ timeout: 5_000 });
+      });
+
+for (const [width, scale] of SIZES)
   for (const locale of ["en-US", "zh-CN"])
     test(`${width}px at ${scale}% in ${locale}: the button names the model in one row @phone`, async ({
       page,

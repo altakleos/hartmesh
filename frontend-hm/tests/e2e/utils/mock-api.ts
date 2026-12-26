@@ -156,6 +156,8 @@ export type MockAPIOptions = {
     branding?: Record<string, unknown>;
     /** The new chat's rows come from the server; off unless a spec opts in. */
     firstPage?: boolean;
+    /** The server writes down what is recorded; without it the browser may. */
+    voiceInput?: Record<string, unknown>;
     seats?: { allowed: number; in_use: number };
   };
   runStreamHandler?: (route: Route) => Promise<void>;
@@ -1480,6 +1482,7 @@ export function mockLangGraphAPI(page: Page, options?: MockAPIOptions) {
           where_text_goes: featureFlags.whereTextGoes,
           telegram: featureFlags.telegram,
           first_page: options?.features?.firstPage,
+          voice_input: options?.features?.voiceInput,
           branding: options?.features?.branding,
           ui: { technical_screens: featureFlags.technicalScreens },
           storage_spaces: {
