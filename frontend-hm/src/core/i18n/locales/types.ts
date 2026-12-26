@@ -421,6 +421,7 @@ export interface Translations {
       recovery: {
         reader: (name: string, owner: string) => string;
         readerOwnerless: (name: string) => string;
+        readerOwner: (name: string) => string;
         otherConversation: string;
         otherTask: string;
         pending: (name: string) => string;
@@ -2076,6 +2077,7 @@ export interface Translations {
     appsAndMore: (first: string, second: string, total: number) => string;
   };
   composer: {
+    stopReply: string;
     message: string;
     placeholder: string;
     attach: string;

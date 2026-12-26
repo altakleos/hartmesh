@@ -201,7 +201,7 @@ test.describe("Thread history", () => {
     legacy = false;
     await page.reload();
     await expect(page.getByText(partial.content)).toBeVisible();
-    await page.getByRole("button", { name: "Stop", exact: true }).click();
+    await page.getByRole("button", { name: "Stop reply", exact: true }).click();
     await expect.poll(() => cancellations).toBeGreaterThan(0);
 
     requests.length = 0;

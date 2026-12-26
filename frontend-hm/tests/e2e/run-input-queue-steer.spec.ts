@@ -130,7 +130,7 @@ for (const mode of ["queue", "steer"] as const) {
       const textarea = page.getByPlaceholder("Type your message");
       const send = page.getByRole("button", { name: "Send", exact: true });
       await expect(
-        page.getByRole("button", { name: "Stop", exact: true }),
+        page.getByRole("button", { name: "Stop reply", exact: true }),
       ).toBeVisible();
       await textarea.fill(INPUT_TEXT);
       if (mode === "steer") {
@@ -536,7 +536,7 @@ test("Stop cancels a run the chat followed", async ({ page }) => {
   try {
     await page.goto(`/workspace/chats/${MOCK_THREAD_ID}`);
     await expect.poll(() => streams.has(RUN_A)).toBe(true);
-    await page.getByRole("button", { name: "Stop", exact: true }).click();
+    await page.getByRole("button", { name: "Stop reply", exact: true }).click();
     await expect.poll(() => cancelled).toContain(RUN_A);
   } finally {
     for (const route of streams.values())

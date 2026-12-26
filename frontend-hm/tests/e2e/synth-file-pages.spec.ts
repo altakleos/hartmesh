@@ -424,3 +424,39 @@ for (const place of ["library", "conversations"] as const) {
     ).toEqual({ containers: [], covers: "0,0,390,844", window: "0,0,390,844" });
   });
 }
+
+test("accepting a change of a long path keeps its buttons on the screen at 200% text @phone", async ({
+  page,
+}) => {
+  const state = await setupAgents(page);
+  state.recovery = [
+    {
+      operation_id: "unfinished-save",
+      generation: 1,
+      action: "write",
+      path: `library/${"a1b2c3d4".repeat(4)}/report.txt`,
+      place: "library",
+      created_at: "2026-02-01T12:00:00Z",
+    },
+  ];
+  await page.setViewportSize({ width: 360, height: 640 });
+  await page.goto(library);
+  await page.addStyleTag({ content: "html{font-size:200%!important}" });
+  const accept = page.getByRole("button", {
+    name: "Accept the files as they are",
+  });
+  await accept.click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("checkbox").check();
+  for (const button of [
+    dialog.getByRole("button", { name: "Accept the files as they are" }),
+    dialog.getByRole("button", { name: "Cancel" }),
+  ]) {
+    const box = (await button.boundingBox())!;
+    expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width).toBeLessThanOrEqual(360);
+  }
+  expect(
+    await dialog.evaluate((el) => el.scrollWidth - el.clientWidth),
+  ).toBeLessThanOrEqual(0);
+});

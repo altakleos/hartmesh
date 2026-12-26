@@ -186,3 +186,23 @@ describe("counts", () => {
     );
   });
 });
+
+describe("a source that is not shared", () => {
+  it("names the file the server sends", () => {
+    for (const t of [enUS, zhCN])
+      expect(
+        synthRefusal(t, "source-not-shared", owner, {
+          extra: { file: "prices.csv" },
+        }),
+      ).toContain("prices.csv");
+  });
+
+  it("stays a whole sentence when no name is known", () => {
+    expect(synthRefusal(enUS, "source-not-shared", owner)).toContain(
+      "Save the file to the library first",
+    );
+    expect(synthRefusal(zhCN, "source-not-shared", owner)).toContain(
+      "请先将该文件保存到资料库",
+    );
+  });
+});

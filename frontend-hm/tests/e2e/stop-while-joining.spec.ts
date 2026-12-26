@@ -140,7 +140,7 @@ async function openRunningChat(
   return {
     joins,
     seen,
-    stop: page.getByRole("button", { name: "Stop", exact: true }),
+    stop: page.getByRole("button", { name: "Stop reply", exact: true }),
     send: page.getByRole("button", { name: "Send", exact: true }),
     box: page.getByRole("textbox", { name: "Message", exact: true }),
     notice: page
@@ -258,3 +258,30 @@ test("Stop while the page joins goes on to the message that waits in line", asyn
   await expect.poll(() => joins, { timeout: 5000 }).toEqual([RUN, NEXT_RUN]);
   await expect(stop).toBeEnabled();
 });
+
+for (const synth of [false, true]) {
+  test(`@phone keyboard Stop keeps the focus while the server answers in ${synth ? "a chat with a synth" : "an ordinary chat"}`, async ({
+    page,
+  }) => {
+    let answer!: () => void;
+    const answered = new Promise<void>((resolve) => {
+      answer = resolve;
+    });
+    const { box, notice, stop } = await openRunningChat(page, {
+      synth,
+      beforeCancel: () => answered,
+    });
+    await stop.focus();
+    await page.keyboard.press("Enter");
+    // While the request is out, focus is not dropped onto the page.
+    await page.evaluate(
+      () => new Promise((resolve) => requestAnimationFrame(resolve)),
+    );
+    expect(
+      await page.evaluate(() => document.activeElement === document.body),
+    ).toBe(false);
+    answer();
+    await expect(notice).toBeVisible();
+    await expect(box).toBeFocused();
+  });
+}

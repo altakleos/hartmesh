@@ -89,7 +89,9 @@ export function whyRefused(
     return { at: "files", text: copy.fileGone(extra.file) };
   if (CHANGED.has(reason)) return { at: "save", text: copy.changed };
   const text =
-    reason === "unavailable" ? null : synthRefusal(t, reason, reader);
+    reason === "unavailable"
+      ? null
+      : synthRefusal(t, reason, reader, { extra });
   return {
     at: text && ABOUT_WHO.has(reason) ? "who" : "save",
     text: text ?? t.agentInstances.operationError,

@@ -44,7 +44,7 @@ async function holdReply(page: Page) {
   });
   return async () => {
     await expect(
-      page.getByRole("button", { name: "Stop", exact: true }),
+      page.getByRole("button", { name: "Stop reply", exact: true }),
     ).toBeVisible();
     // The page reads the conversation again once the run has ended.
     const reloaded = page.waitForResponse("**/messages/page**");
@@ -181,7 +181,7 @@ for (const kind of ["interrupted", "failed"] as const) {
     ).toBeVisible();
     // The composer offers to send again once the turn has ended.
     await expect(
-      page.getByRole("button", { name: "Stop", exact: true }),
+      page.getByRole("button", { name: "Stop reply", exact: true }),
     ).toHaveCount(0);
     await expect(page.locator('textarea[name="message"]')).toBeEnabled();
     await reloaded();

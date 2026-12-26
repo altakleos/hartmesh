@@ -204,7 +204,7 @@ test("the offer appears only after the first reply finishes and returns on reope
     await composer.fill("Count the items for the next delivery.");
     await page.getByRole("button", { name: "Send", exact: true }).click();
     await expect(
-      page.getByRole("button", { name: "Stop", exact: true }),
+      page.getByRole("button", { name: "Stop reply", exact: true }),
     ).toBeVisible();
     await expect(offer(page)).toHaveCount(0);
     finish();

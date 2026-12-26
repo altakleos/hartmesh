@@ -422,6 +422,7 @@ export function createZhCN(product: string): Translations {
             `${name} 的文件仍有一项变更待确认。如果一直没有进展，请联系 ${owner}。`,
           readerOwnerless: (name) =>
             `${name} 的文件仍有一项变更待确认。如果一直没有进展，请联系管理员为 ${name} 指定所有者。`,
+          readerOwner: (name) => `${name} 的文件仍有一项变更待确认。`,
           otherConversation:
             "你未参与的某个对话中有一项文件更改未完成。你可以按现状接受这些文件。",
           otherTask:
@@ -1190,7 +1191,7 @@ export function createZhCN(product: string): Translations {
             `${name} 的文件空间已满，无法开始新的工作。请删除你参与的对话中的文件或只有你参与的对话。`,
         },
         "source-not-shared": (name, file) =>
-          `只有 ${name} 资料库中、它的任务中或公司共享中的文件可以提供给任务。请先将 ${file} 保存到资料库，再从资料库中选择。`,
+          `只有 ${name} 资料库中、它的任务中或公司共享中的文件可以提供给任务。请先将${file ? ` ${file} ` : "该文件"}保存到资料库，再从资料库中选择。`,
         "same-owner": (person, name) =>
           `${person} 已是 ${name} 的所有者，因此未作任何更改。`,
         "not-yours": "你只能删除自己保存到资料库的文件。",
@@ -2498,6 +2499,7 @@ export function createZhCN(product: string): Translations {
         `${first}、${second} 等 ${total} 个应用`,
     },
     composer: {
+      stopReply: "停止回复",
       message: "消息",
       placeholder: "输入消息",
       attach: "附件",

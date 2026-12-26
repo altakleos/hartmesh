@@ -98,7 +98,7 @@ async function openStreamingChat(page: Page, path: string) {
     async finish() {
       response!.end(frame("end", {}));
       await expect(
-        page.getByRole("button", { name: "Stop", exact: true }),
+        page.getByRole("button", { name: "Stop reply", exact: true }),
       ).toHaveCount(0);
       await expect(page.getByTestId("latest-reply-actions")).toBeVisible();
     },

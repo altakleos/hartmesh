@@ -134,13 +134,14 @@ export function SynthTaskBox({
         if (box.why === "waited_too_long")
           return [copy.why.queue_timeout, again ?? undefined];
         const detail = task.last?.detail;
-        const why = detail?.file
-          ? join(page.fileGone(detail.file, name), isOwner && page.otherFile)
-          : detail?.code === "ceiling"
-            ? notAllowed
-            : synthRefusal(t, detail?.code, reader, {
-                extra: detail ?? undefined,
-              });
+        const why =
+          detail?.code === "source-missing" && detail.file
+            ? join(page.fileGone(detail.file, name), isOwner && page.otherFile)
+            : detail?.code === "ceiling"
+              ? notAllowed
+              : synthRefusal(t, detail?.code, reader, {
+                  extra: detail ?? undefined,
+                });
         return [page.didNotStart(when(box.at)), join(why, again) || undefined];
       }
       case "first":

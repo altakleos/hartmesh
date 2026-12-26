@@ -23,6 +23,8 @@ import { useI18n } from "@/core/i18n/hooks";
 import { useSpaceActionSignal } from "@/core/spaces/lifetime";
 
 const MINUTE = 60_000;
+/** A long label takes a second line instead of leaving a narrow window. */
+const WRAPS = "h-auto min-h-9 max-w-full whitespace-normal";
 
 /** The unfinished file changes of a synth that the reader may accept. */
 export function useFileRecovery(instance: string, enabled = true) {
@@ -60,9 +62,11 @@ export function WaitingForChange({ reader }: { reader: RefusalReader }) {
   const copy = t.agentInstances.files.recovery;
   return waited ? (
     <p role="status">
-      {reader.owner === null
-        ? copy.readerOwnerless(reader.name)
-        : copy.reader(reader.name, reader.owner)}
+      {reader.isOwner
+        ? copy.readerOwner(reader.name)
+        : reader.owner === null
+          ? copy.readerOwnerless(reader.name)
+          : copy.reader(reader.name, reader.owner)}
     </p>
   ) : null;
 }
@@ -142,10 +146,13 @@ export function FileRecoveryNotice({
           <p>{copy.pending(instance.name)}</p>
           {operations.map((operation) => (
             <div key={operation.operation_id} className="space-y-1">
-              <p className="break-words">{describe(operation, copy)}</p>
+              <p className="[overflow-wrap:anywhere]">
+                {describe(operation, copy)}
+              </p>
               <Button
                 type="button"
                 variant="outline"
+                className={WRAPS}
                 disabled={busy}
                 onClick={() => {
                   setSelection(operation);
@@ -175,7 +182,9 @@ export function FileRecoveryNotice({
             <DialogDescription>
               {copy.confirm(instance.name, selected.place === "other-task")}
             </DialogDescription>
-            <p className="break-words">{describe(selected, copy)}</p>
+            <p className="[overflow-wrap:anywhere]">
+              {describe(selected, copy)}
+            </p>
             <label className="flex items-center gap-2">
               <input
                 type="checkbox"
@@ -195,6 +204,7 @@ export function FileRecoveryNotice({
               </Button>
               <Button
                 type="button"
+                className={WRAPS}
                 disabled={!acknowledged || busy}
                 onClick={() => void accept(selected)}
               >
