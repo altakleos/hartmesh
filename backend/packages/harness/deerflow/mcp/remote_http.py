@@ -32,9 +32,10 @@ from pydantic_core import from_json
 
 from deerflow.mcp.call_outcome import nothing_left
 from deerflow.mcp.discovery_errors import NotAnMcpMessage
-from deerflow.mcp.personal_network import NO_SUCH_NAME, PublicEndpoints
+from deerflow.mcp.personal_network import PublicEndpoints
 from deerflow.mcp.tool_call import own_error
 
+_NO_SUCH_NAME = "The name in the address of the service was not found"
 _CERTIFICATE_REFUSED = "The certificate of the service was not accepted"
 # One event of a stream, and one plain answer once unpacked.
 ANSWER_BYTES = 32 * 1024 * 1024
@@ -81,12 +82,12 @@ def told(failure: Exception) -> Exception:
 
 def _known_reason(failure: BaseException) -> str | None:
     """What a person who sets up a connection can act on. The errors below ``failure`` say it, in words that may quote the address."""
-    if (text := str(failure)) in (NO_SUCH_NAME, _CERTIFICATE_REFUSED):
+    if (text := str(failure)) in (_NO_SUCH_NAME, _CERTIFICATE_REFUSED):
         return text  # It was told before.
     seen: list[BaseException] = []
     while failure is not None and not any(failure is one for one in seen):
         if isinstance(failure, socket.gaierror):
-            return NO_SUCH_NAME
+            return _NO_SUCH_NAME
         if isinstance(failure, SSLCertVerificationError):
             return _CERTIFICATE_REFUSED
         seen.append(failure)

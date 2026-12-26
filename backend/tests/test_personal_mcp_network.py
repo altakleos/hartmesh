@@ -6,23 +6,22 @@ from types import SimpleNamespace
 
 import httpcore
 import httpcore2
-import httpx
-import httpx2
 import pytest
 from httpcore._backends.anyio import AnyIOBackend
 from httpcore2._backends.anyio import AnyIOBackend as AnyIOBackend2
 from support.mcp_wire_clients import without_wrapping
 
-from deerflow.mcp.personal_network import personal_httpx_client_factory
-from deerflow.mcp.remote_http import personal_client
+from deerflow.mcp.discovery_errors import EndpointAddressRefused, discovery_failure
+from deerflow.mcp.personal_network import personal_httpx_client_factory, tenant_written_httpx_client_factory
+from deerflow.mcp.remote_http import personal_client, tenant_written_client
 
 
 @pytest.fixture(params=["httpx", "httpx2"])
 def library(request):
     """One HTTP library: the client under the rules, and what opens its connections."""
     if request.param == "httpx":
-        return SimpleNamespace(client=personal_httpx_client_factory, backend=AnyIOBackend, refused=httpcore.ConnectError, http=httpx)
-    return SimpleNamespace(client=lambda **options: without_wrapping(personal_client(**options)), backend=AnyIOBackend2, refused=httpcore2.ConnectError, http=httpx2)
+        return SimpleNamespace(client=personal_httpx_client_factory, backend=AnyIOBackend, refused=httpcore.ConnectError, tenant_written=tenant_written_httpx_client_factory)
+    return SimpleNamespace(client=lambda **options: without_wrapping(personal_client(**options)), backend=AnyIOBackend2, refused=httpcore2.ConnectError, tenant_written=lambda **options: without_wrapping(tenant_written_client(**options)))
 
 
 class RecordingStream(httpcore.AsyncNetworkStream, httpcore2.AsyncNetworkStream):
@@ -123,17 +122,22 @@ async def test_personal_transport_blocks_private_addresses_before_connect(librar
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(("addresses", "says"), [([], "name .* was not found"), (["8.8.8.8", "127.0.0.1"], "public HTTP"), (["2606:4700:4700::1111", "::1"], "public HTTP")])
-async def test_personal_transport_rejects_empty_or_mixed_dns_answers(library, monkeypatch, addresses, says):
-    monkeypatch.setattr("deerflow.mcp.personal_network.resolve_host_addresses", lambda host: [ipaddress.ip_address(address) for address in addresses])
+@pytest.mark.parametrize("rules", ["personal", "written by a tenant"])
+async def test_a_missing_name_reads_like_a_private_or_mixed_one(library, monkeypatch, rules):
+    """Otherwise the error tells which names exist in the inner network."""
+    client, whose = (library.client, "Personal MCP") if rules == "personal" else (library.tenant_written, "MCP")
 
     async def connect(*args, **kwargs):
         pytest.fail("Rejected DNS answers reached TCP connect")
 
     monkeypatch.setattr(library.backend, "connect_tcp", connect)
-    async with library.client() as client:
-        with pytest.raises(ValueError if addresses else library.http.ConnectError, match=says):
-            await client.get("https://mcp.example/mcp")
+    for addresses in ([], ["10.0.0.7"], ["8.8.8.8", "127.0.0.1"], ["2606:4700:4700::1111", "::1"]):
+        monkeypatch.setattr("deerflow.mcp.personal_network.resolve_host_addresses", lambda host, found=addresses: [ipaddress.ip_address(address) for address in found])
+        async with client() as http:
+            with pytest.raises(Exception) as refused:  # noqa: B017 - its class and text are what counts
+                await http.get("https://mcp.example/mcp")
+        assert (type(refused.value), str(refused.value)) == (EndpointAddressRefused, f"{whose} connections require a public HTTP(S) endpoint")
+        assert discovery_failure(refused.value) == "address-not-public"
 
 
 @pytest.mark.asyncio

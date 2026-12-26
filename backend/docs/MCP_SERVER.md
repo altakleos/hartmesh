@@ -821,11 +821,12 @@ Each entry is a Python import path in `module:variable` format (resolved via `re
 | `CallToolResult(…).isError`, `ImageContent(…).mimeType` of objects **you** create | `is_error`, `mime_type`; the arguments `isError=` and `mimeType=` still work. Or create a `ToolAnswer`, which has both. |
 | `link.uri.host` | `uri` is a text now: `urlsplit(str(link.uri)).hostname`, which works in both versions |
 
-Three kinds of check find nothing any more, **without an error**, so what they took out reaches the model:
+Four kinds of check find nothing any more, **without an error**, so what they took out reaches the model:
 
-- `type(block) is ImageContent`, and the same for audio, links, enclosed files and `type(answer) is CallToolResult`. Use `isinstance`. For `TextContent` both work.
+- `type(block) is ImageContent`, and the same for audio, links, enclosed files, their contents (`type(block.resource) is TextResourceContents`) and `type(answer) is CallToolResult`. Use `isinstance`. For `TextContent` both work.
 - the class name of the answer, which is `ToolAnswer`. The parts keep the class names they had.
 - a loop over `model_fields` that looks for `isError`, `structuredContent` or `mimeType`. The fields listed there have the new names.
+- `isinstance(answer.structuredContent, dict)` as the only case. It can also be a list, a text or a number now; with version 1 such a call failed. Handle every kind, or set it to `None`.
 
 An answer with a part of an unknown kind, or one that lacks a required field, never reaches an interceptor or the model. The call ends as "outcome unknown", as before. The same happens if an interceptor returns such a part.
 
