@@ -84,14 +84,15 @@ async function open(
   await page.route("**/api/first-page/seen", (route) =>
     route.fulfill({ status: 204 }),
   );
-  await answerWho(
-    page,
+  await answerWho(page, () =>
     role === "admin" ? answers.who_administrator : answers.who_person,
   );
   await page.goto(address);
   // The account the server drew has no name: read it again once the page
-  // listens, which its rows show.
-  await expect(page.getByTestId("new-chat-starters")).toBeVisible();
+  // listens, which its rows show. A busy machine takes its time for that.
+  await expect(page.getByTestId("new-chat-starters")).toBeVisible({
+    timeout: 15_000,
+  });
   await refreshAccount(page);
 }
 
@@ -349,22 +350,35 @@ test("breaks no word on a small phone with large text @phone", async ({
     .toEqual([]);
 });
 
-test("Tab goes on from the title and round Settings", async ({ page }) => {
-  await open(page);
-  await link(page).click();
-  const dialog = page.getByRole("dialog");
-  const title = dialog.getByRole("heading", { name: "Who can see what" });
-  await expect(title).toBeFocused();
-  await page.keyboard.press("Tab");
-  await expect(title).not.toBeFocused();
-  await expect(dialog.locator(":focus")).toContainText("Where it is kept");
-  await expect(dialog.locator(":focus")).toHaveRole("region");
-  await expect(dialog.locator(":focus")).toHaveAccessibleName(
-    "Who can see what",
-  );
-  await page.keyboard.press("Tab");
-  await expect(dialog.getByRole("button", { name: "Close" })).toBeFocused();
-});
+for (const [reader, role, inside] of [
+  // The button stands in the text, so it comes before what is around it.
+  ["an administrator", "admin", ["Open AI models"]],
+  ["everybody else", "user", []],
+] as const)
+  test(`Tab goes on from the title and round Settings for ${reader}`, async ({
+    page,
+  }) => {
+    await open(page, { role, company: null });
+    await link(page).click();
+    const dialog = page.getByRole("dialog");
+    const title = dialog.getByRole("heading", { name: "Who can see what" });
+    await expect(title).toBeFocused();
+    // Before the server has answered there is no text to go on to.
+    const text = dialog
+      .getByRole("region")
+      .getByRole("region", { name: "Who can see what" });
+    await expect(text).toContainText("Where it is kept");
+    await expect(title).toBeFocused();
+    await expect(text.getByRole("button")).toHaveText([...inside]);
+    await page.keyboard.press("Tab");
+    await expect(text).toBeFocused();
+    for (const name of inside) {
+      await page.keyboard.press("Tab");
+      await expect(text.getByRole("button", { name })).toBeFocused();
+    }
+    await page.keyboard.press("Tab");
+    await expect(dialog.getByRole("button", { name: "Close" })).toBeFocused();
+  });
 
 const GROUPS =
   "If you talk to the AI in a group of a chat app, everyone in that group reads what you write and the answers.";

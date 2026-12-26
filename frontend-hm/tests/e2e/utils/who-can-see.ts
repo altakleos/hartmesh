@@ -11,9 +11,13 @@ export const answers = JSON.parse(
   ),
 );
 
-/** "Who can see what" in the server's words. */
-export async function answerWho(page: Page, body = answers.who_administrator) {
-  await page.route("**/api/who-can-see?*", (route) =>
-    route.fulfill({ json: body }),
-  );
+/** "Who can see what" in the server's words; *told* gives them for a language. */
+export async function answerWho(
+  page: Page,
+  told: (language: string | null) => object = () => answers.who_administrator,
+) {
+  await page.route("**/api/who-can-see?*", (route) => {
+    const { searchParams } = new URL(route.request().url());
+    return route.fulfill({ json: told(searchParams.get("language")) });
+  });
 }

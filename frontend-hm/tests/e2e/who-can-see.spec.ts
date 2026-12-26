@@ -69,7 +69,7 @@ test("from AI models to its part here and back @phone", async ({ page }) => {
 
 test("from the options of a chat and back to them @phone", async ({ page }) => {
   await serve(page);
-  await answerWho(page, answers.who_person);
+  await answerWho(page, () => answers.who_person);
   await page.goto(`/workspace/chats/${MOCK_THREAD_ID}`);
   const options = page.getByTestId("composer-options");
   await options.click();
@@ -121,7 +121,7 @@ for (const about of ["models", "people"] as const)
         },
       ],
     });
-    await answerWho(page, answers.who_person);
+    await answerWho(page, () => answers.who_person);
     await page.goto(`/workspace/chats/${MOCK_THREAD_ID}`);
     const open = page.getByRole("button", { name: 'Open "Who can see what"' });
     await expect(page.getByText("Birch Example gets it.")).toBeVisible();
