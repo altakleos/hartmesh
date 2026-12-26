@@ -27,7 +27,7 @@ from test_timed_task_attention import questions
 from test_timed_task_owners import give_to
 from test_work_execution import execution as execution
 
-from deerflow.agent_instances import timed_tasks
+from deerflow.agent_instances import task_access, timed_tasks, work_news
 from deerflow.agent_instances.ownership import accounts_turned_off, accounts_turned_on
 from deerflow.agent_instances.sharing import change_person
 from deerflow.config.auth_config import LOCAL_ACCOUNT_ISSUER
@@ -380,6 +380,43 @@ async def test_who_opens_it(news, turn):
     await news.opens(attempt.id)
     after = await news.task.row()
     assert (after.revision, after.updated_at) == (before.revision, before.updated_at), "opening changes nothing of the task"
+
+
+@pytest.mark.parametrize("where", ["page", "list"])
+@pytest.mark.parametrize("again", [False, True], ids=["first", "again"])
+async def test_an_end_that_comes_during_a_read_is_named_by_the_next_one(news, monkeypatch, where, again):
+    """The read says what it saw. An end it names without showing it would count as seen."""
+    before = await news.ended() if again else await news.work("running")
+    standing, came = task_access.standing, []
+
+    async def ends_first(*args):
+        if not came:
+            came.append(await news.ended() if again else before)
+            await news.ends(came[0], "failed")
+        return await standing(*args)
+
+    monkeypatch.setattr(task_access, "standing", ends_first)
+    path = news.record if where == "page" else news.record.rsplit("/", 1)[0]
+
+    async def read():
+        answered = await news.ask("GET", path, by=BOB)
+        assert answered.status_code == 200, answered.text
+        record = answered.json()
+        (record,) = [record] if where == "page" else [one for one in record["work"] if one["id"] == news.task.id]
+        return record["attempt"]["id"], record["attempt"]["status"], record["attempt"]["settled_at"] is None, record["news_key"]
+
+    assert await read() == (before.id, *(("failed", False) if again else ("running", True)), None)
+    assert await read() == (came[0].id, "failed", False, came[0].id)
+
+
+async def test_what_ended_is_read_as_it_ended_also_by_who_had_read_it_before(news):
+    attempt = await news.work("running")
+    async with news.company.sf() as session:
+        held = await session.get(AgentWorkAttemptRow, attempt.id)
+        assert held.settled_at is None
+        await news.ends(attempt, "failed")
+        (one,) = await work_news.waiting(session, BOB.subject_id)
+        assert (one.key, one.state, one.at is None) == (attempt.id, "error", False)
 
 
 async def test_closed_nothing_of_it_exists(news, monkeypatch):

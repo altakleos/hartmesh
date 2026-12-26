@@ -73,9 +73,13 @@ async def _pieces(session, work_ids) -> dict[str, _Piece]:
     work_ids = set(work_ids) - {None}
     if not work_ids:
         return {}
-    rows = await session.execute(AgentWork._with_attempt(select(AgentWorkRow).where(AgentWorkRow.id.in_(work_ids))))
-    pieces = {work.id: _Piece(work, attempt) for work, attempt in rows}
-    question, event = HumanInputRequestRow, AgentWorkEventRow
+    rows = await session.execute(AgentWork._with_attempt(select(AgentWorkRow).where(AgentWorkRow.id.in_(work_ids))).execution_options(populate_existing=True))
+    return await _what_decides(session, {work.id: _Piece(work, attempt) for work, attempt in rows})
+
+
+async def _what_decides(session, pieces: dict[str, _Piece]) -> dict[str, _Piece]:
+    """Adds to assignments that are read already what was asked and ordered of them."""
+    question, event, work_ids = HumanInputRequestRow, AgentWorkEventRow, set(pieces)
     asked = select(question.work_id, question.state).where(question.work_id.in_(work_ids), question.state != "closed", question.purpose != "review")
     for work_id, state in await session.execute(asked):
         pieces[work_id].question = state
@@ -105,7 +109,7 @@ async def _newest(session, task_ids, *where) -> dict[str, tuple]:
     time, piece = ScheduledTaskRunRow, ScheduledTaskPieceRow
     last = select(piece.task_id, func.max(time.occurrence_seq).label("seq")).join(time, time.id == piece.occurrence_id).where(piece.task_id.in_(task_ids), *where).group_by(piece.task_id).subquery()
     query = select(time, piece).join(piece, piece.occurrence_id == time.id).join(last, (last.c.task_id == time.task_id) & (last.c.seq == time.occurrence_seq))
-    return {row.task_id: (row, beside) for row, beside in await session.execute(query)}
+    return {row.task_id: (row, beside) for row, beside in await session.execute(query.execution_options(populate_existing=True))}
 
 
 def _came_to_something():
@@ -130,7 +134,8 @@ async def _came_last(session, task_ids) -> dict[str, tuple]:
     # Read by their ids: joined to the search, PostgreSQL without statistics goes through every time.
     found = [time_id for time_id in await session.scalars(select(last).select_from(task).where(task.id.in_(task_ids))) if time_id is not None]
     query = select(time, piece).join(piece, piece.occurrence_id == time.id).where(time.id.in_(found))
-    return {row.task_id: (row, beside) for row, beside in await session.execute(query)}
+    # The same time was read before as the newest, and may have ended since.
+    return {row.task_id: (row, beside) for row, beside in await session.execute(query.execution_options(populate_existing=True))}
 
 
 def _time(row, beside, pieces) -> dict:

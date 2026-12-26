@@ -54,6 +54,11 @@ def test_what_only_the_giver_does_is_refused_for_that_and_not_as_a_failure():
     assert errors.text_key_for("respond", AlreadyAnswered("casey")) == "stale.changed_resend"
     refused = {"state": "refused", "reason": NotGiver().reason, "cancel_requested_at": None}
     assert [execution_notice(SimpleNamespace(kind=kind, **refused)).key for kind in ("activate", "stop")] == ["denied.not_giver", "stop.not_yours"]
+    # Stopping is the one act that the synth's owner has beside the giver.
+    assert [language.TEXTS["stop.not_yours"] for language in (en, zh_cn)] == [
+        "{person} started this. Only the person whose task this is, or {name}'s owner, can stop it.",
+        "这是 {person} 开始的。只有交办此任务的人或 {name} 的所有者可以停止。",
+    ]
 
 
 def test_the_synth_is_told_who_reads_a_task_and_whom_it_asks():

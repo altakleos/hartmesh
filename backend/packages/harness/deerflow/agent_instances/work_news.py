@@ -15,7 +15,7 @@ from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.orm import aliased
 
 from deerflow.agent_instances import agent_access, task_access
-from deerflow.agent_instances.timed_task_views import _pieces, _utc
+from deerflow.agent_instances.timed_task_views import _Piece, _utc, _what_decides
 from deerflow.agent_instances.work import UNRESOLVED, AgentWork
 from deerflow.agent_instances.work_execution import TIME_LIMIT
 from deerflow.persistence.agent_instances.model import AgentInstanceRow
@@ -73,10 +73,11 @@ def _ended_by():
 
 async def _read(session, user_id: str, query) -> list[tuple[tuple[datetime, str], News | None]]:
     """The place and the news of each row of ``_ended``, or None where it is none. Up to ``_BATCH`` take no more queries than one."""
-    rows, pieces = (await session.execute(query)).tuples().all(), {}
+    # The values the query chose by: the session may hold the same work from before it ended.
+    rows, pieces = (await session.execute(query.execution_options(populate_existing=True))).tuples().all(), {}
     for first in range(0, len(rows), _BATCH):
         # A database takes only so many ids at once.
-        pieces |= await _pieces(session, [work.id for work, *_rest in rows[first : first + _BATCH]])
+        pieces |= await _what_decides(session, {work.id: _Piece(work, attempt) for work, _synth, attempt, _by in rows[first : first + _BATCH]})
     found = []
     for work, synth, attempt, by in rows:
         state, kind = pieces[work.id].state(None), None

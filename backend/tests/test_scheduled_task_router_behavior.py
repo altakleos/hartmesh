@@ -79,6 +79,9 @@ class _Repo:
         self.active_status = None
         self.cancelled_queue = False
 
+    async def words_beside(self, tasks):
+        return tasks
+
     async def list_by_user(self, user_id: str):
         return [item for item in self.items.values() if item["user_id"] == user_id]
 

@@ -238,8 +238,11 @@ class AgentWork:
                 stands = await task_access.standing(session, snapshot["id"])
                 value |= stands.seen_by(actor.subject_id)
                 # What Attention names for it, so that opening its page ends that waiting. One made at a set time has its task's.
-                news = await work_news.waiting(session, actor.subject_id, AgentWorkRow.id == snapshot["id"]) if value["mine"] and stands.task_id is None else []
-                value["news_key"] = news[0].key if news else None
+                over = value["attempt"] is not None and value["attempt"]["settled_at"] is not None
+                news = await work_news.waiting(session, actor.subject_id, AgentWorkRow.id == snapshot["id"]) if over and value["mine"] and stands.task_id is None else []
+                # An end that came while this was read is not in what the person is shown: named, it would count as seen.
+                shown = {snapshot.get("outcome_id") or value["attempt"]["id"]} if over else set()
+                value["news_key"] = next((one.key for one in news if one.key in shown), None)
         return self._execution_projection(value, execution_state)
 
     @staticmethod
@@ -351,7 +354,7 @@ class AgentWork:
             record = await self._project(session, actor, parent, self._snapshot(row), attempt=attempt)
             if web_detail and agent_access.manages(view.access):
                 record["brief_changed_at"] = _date(parent.brief_changed_at) if parent.brief_changed_at else None
-            if web_detail and attempt is not None and attempt.status in {"starting", "running"}:
+            if web_detail and attempt is not None and record["attempt"]["status"] in {"starting", "running"}:
                 record["attempt"]["started_at"] = _date(attempt.created_at)
                 if await timed_tasks.started_by_schedule(session, attempt):
                     record["attempt"]["by_schedule"] = True

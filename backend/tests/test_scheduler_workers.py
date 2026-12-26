@@ -24,6 +24,7 @@ from app.scheduler import ScheduledTaskService
 from app.scheduler.workers import Wait
 from deerflow.persistence.base import Base
 from deerflow.persistence.run.model import RunChangeClockRow, RunRow
+from deerflow.persistence.scheduled_task_details.model import ScheduledTaskDetailsRow
 from deerflow.persistence.scheduled_task_runs import ScheduledTaskRunRepository
 from deerflow.persistence.scheduled_task_runs.model import ScheduledTaskRunRow
 from deerflow.persistence.scheduled_task_runs.retirement import EXECUTION_RETIREMENT_PENDING
@@ -32,7 +33,7 @@ from deerflow.persistence.scheduled_tasks.model import ScheduledTaskRow
 
 COURIER = "courier"
 RUN = "fresh_thread_per_run"
-TABLES = [ScheduledTaskRow.__table__, ScheduledTaskRunRow.__table__, RunRow.__table__, RunChangeClockRow.__table__, Base.metadata.tables["users"]]
+TABLES = [ScheduledTaskRow.__table__, ScheduledTaskDetailsRow.__table__, ScheduledTaskRunRow.__table__, RunRow.__table__, RunChangeClockRow.__table__, Base.metadata.tables["users"]]
 
 
 def _asyncpg_url(url: str) -> str:

@@ -15,7 +15,6 @@ from typing import Any, Protocol
 from zoneinfo import ZoneInfo
 
 from deerflow.agent_instances import timed_tasks
-from deerflow.persistence.scheduled_task_details import ScheduledTaskDetailsRepository
 from deerflow.persistence.scheduled_tasks.model import RUN_CONTEXT_MODES
 from deerflow.runtime import ConflictError
 from deerflow.scheduler.host_notes import RUN_ERROR_LEASE_LOST, RUN_ERROR_RESTARTED
@@ -197,7 +196,7 @@ class RunWorker:
         if task.get("origin_thread_id") is not None:
             metadata["scheduled_tool_created"] = True  # informational only
         # The stop rule is composed only here, never stored in the prompt.
-        done_when = await self._done_when(task["id"])
+        done_when = await self._done_when(task)
         prompt = launch_prompt(task["prompt"], task.get("stop_condition"), can_stop=await self._can_stop_itself(), done_when=done_when)
         notes = task.get("standing_notes") or []
         if notes:
@@ -223,12 +222,12 @@ class RunWorker:
             **({"scheduled_launch_claim": claim} if claim is not None else {}),
         )
 
-    async def _done_when(self, task_id: str) -> str | None:
+    async def _done_when(self, task: dict[str, Any]) -> str | None:
         """Read beside the task. It fails the start rather than leave out what the person asked for."""
         if not timed_tasks.SYNTH_TASKS_READY:
             return None
-        details = await ScheduledTaskDetailsRepository(self._task_repo._sf).get(task_id)
-        return details["done_when"] if details is not None else None
+        (words,) = await self._task_repo.words_beside([task])
+        return words["done_when"]
 
     async def _can_stop_itself(self) -> bool:
         """Whether the launched run will be given stop_scheduled_task.

@@ -23,11 +23,12 @@ from test_timed_task_views import _new_process, many
 from test_timed_task_views import read as read
 from test_work_execution import execution as execution
 
-from deerflow.agent_instances import timed_tasks
+from deerflow.agent_instances import timed_task_views, timed_tasks
 from deerflow.agent_instances.contract import ResidentBusy
 from deerflow.persistence.agent_instances.human_input import HumanInputRequestRow
 from deerflow.persistence.agent_instances.work import AgentWorkRow
-from deerflow.persistence.scheduled_task_details.model import ScheduledTaskDetailsRow
+from deerflow.persistence.scheduled_task_details.model import ScheduledTaskDetailsRow, ScheduledTaskPieceRow
+from deerflow.persistence.scheduled_task_runs.model import ScheduledTaskRunRow
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.usefixtures("open_tasks")]
 ATTENTION = "/api/attention"
@@ -149,6 +150,27 @@ async def test_while_the_next_time_only_waits_the_piece_before_is_what_is_opened
     assert (task["state"], task["piece"]["id"]) == ("waiting", works[0].scope.work_id)
     assert (await opened(task["key"])).json()["waits"] is False
     assert await waits() == []
+
+
+async def test_a_time_that_ends_during_a_read_is_not_named_as_still_waiting(company, read, monkeypatch):
+    """Named under a page that says it waits, its end would count as seen."""
+    await company.give()
+    _no_room(company, monkeypatch, *[ResidentBusy("Analyst")] * 4)
+    await company.poll()
+    came_last, ended = timed_task_views._came_last, []
+
+    async def ends_first(*args):
+        if not ended:
+            ended.append(True)
+            await company.write(ScheduledTaskPieceRow, outcome="could_not_start", ended_at=datetime.now(UTC))
+            await company.write(ScheduledTaskRunRow, status="failed")
+        return await came_last(*args)
+
+    assert (await read(f"{TASKS}/weekly"))["state"] == "waiting"
+    monkeypatch.setattr(timed_task_views, "_came_last", ends_first)
+    crossed, after = [await read(f"{TASKS}/weekly") for _ in range(2)]
+    assert ended and (after["state"], after["key"]) == ("could_not_start", after["last"]["id"])
+    assert [crossed[name] for name in ("state", "key", "last", "ended_at")] == [after[name] for name in ("state", "key", "last", "ended_at")]
 
 
 async def a_file_is_gone(company):

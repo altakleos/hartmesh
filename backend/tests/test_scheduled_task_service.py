@@ -22,6 +22,9 @@ class DummyTaskRepo:
         self.cancelled_stuck_once = None
         self.reconciled_stuck_once = None
 
+    async def words_beside(self, tasks):
+        return [{**task, "done_when": None} for task in tasks]
+
     async def cancel_stuck_once_tasks(self, *, error):
         self.cancelled_stuck_once = error
         return 0

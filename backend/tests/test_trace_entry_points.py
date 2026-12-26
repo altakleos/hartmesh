@@ -12,11 +12,9 @@ downstream falls back to an unattributed id.
 from __future__ import annotations
 
 import asyncio
-from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
 
 import pytest
 
@@ -59,10 +57,8 @@ class _StubTaskRepo:
     async def update_after_launch(self, *_args, **_kwargs):
         return None
 
-    @asynccontextmanager
-    async def _sf(self):
-        """A database in which nothing more is said about the task."""
-        yield SimpleNamespace(get=AsyncMock(return_value=None))
+    async def words_beside(self, tasks):
+        return [{**task, "done_when": None} for task in tasks]
 
 
 class _StubRunRepo:

@@ -14,6 +14,7 @@ from app.gateway.auth.models import User
 from app.gateway.auth_disabled import AUTH_SOURCE_SESSION
 from app.gateway.routers import scheduled_tasks
 from deerflow.persistence.base import Base
+from deerflow.persistence.scheduled_task_details.model import ScheduledTaskDetailsRow
 from deerflow.persistence.scheduled_task_runs.model import ScheduledTaskRunRow
 from deerflow.persistence.scheduled_tasks import ScheduledTaskRepository
 from deerflow.persistence.scheduled_tasks.model import ScheduledTaskRow
@@ -25,7 +26,9 @@ async def quota_routes(tmp_path, monkeypatch):
     engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'quota-routes.db'}")
     try:
         async with engine.begin() as connection:
-            await connection.run_sync(lambda sync: Base.metadata.create_all(sync, tables=[Base.metadata.tables["users"], IdentityHoldRow.__table__, ScheduledTaskRow.__table__, ScheduledTaskRunRow.__table__]))
+            await connection.run_sync(
+                lambda sync: Base.metadata.create_all(sync, tables=[Base.metadata.tables["users"], IdentityHoldRow.__table__, ScheduledTaskRow.__table__, ScheduledTaskDetailsRow.__table__, ScheduledTaskRunRow.__table__])
+            )
         repo = ScheduledTaskRepository(async_sessionmaker(engine, expire_on_commit=False))
         user = User(id=UUID("12345678-1234-1234-1234-123456789abc"), email="quota-test@example.com", password_hash="unused", system_role="user")
         app = make_authed_test_app(user_factory=lambda: user, bind_current_user=True)
