@@ -9,6 +9,7 @@ from sqlalchemy.sql.functions import FunctionElement
 from sqlalchemy.types import TypeDecorator
 
 from app.telegram_bots.producer import ProductSourceRetired
+from app.telegram_bots.task_relations import related, with_relations
 from deerflow.agent_instances import agent_access
 from deerflow.persistence.agent_instances.model import AgentInstanceRow
 from deerflow.persistence.telegram_bots.model import TelegramBotLinkRow, TelegramInstancePolicyRow
@@ -119,12 +120,14 @@ class DigestProjection:
         if not 1 <= len(members) <= 10:
             raise ValueError("invalid-digest-source-count")
         self.link, self.members = link, tuple(members)
-        self.widths, self.offsets, self.decoders = [], [], []
+        self.widths, self.offsets, self.decoders, self.sources = [], [], [], []
 
     def extend(self, query):
-        self.widths, self.offsets, self.decoders = [], [], []
+        self.widths, self.offsets, self.decoders, self.sources = [], [], [], []
         for index, projection in enumerate(self.members):
             source = projection.extend(_member_base(self.link))
+            self.sources.append(len(source.column_descriptions))
+            source = with_relations(source, self.link.owner_user_id)
             nested = source.subquery(f"digest_member_{index}")
             columns, decoders = _source_columns(source, nested)
             self.decoders.append(decoders)
@@ -134,10 +137,11 @@ class DigestProjection:
         return query
 
     def check_with_permissions(self, rows, held):
-        for projection, offset, width, decoders in zip(self.members, self.offsets, self.widths, self.decoders, strict=True):
+        for projection, offset, width, decoders, source in zip(self.members, self.offsets, self.widths, self.decoders, self.sources, strict=True):
             projected = [(*row[:8], *(decode(value) for decode, value in zip(decoders, row[offset : offset + width], strict=True))) for row in rows]
             if not projected or all(value is None for value in projected[0][8:]):
                 raise ProductSourceRetired()
+            projected = related(projected, source)
             qualified = getattr(projection, "check_with_permissions", None)
             if qualified is not None:
                 qualified(projected, held)

@@ -10,7 +10,7 @@ from sqlalchemy.orm import aliased
 from app.telegram_bots.attention import AttentionReader
 from app.telegram_bots.attention_authority import current_attention, prepare_attention
 from app.telegram_bots.authority import AuthorityUnavailable
-from app.telegram_bots.questions import waits_for
+from app.telegram_bots.task_relations import holder_name, name_shown, waits_for_reader
 from app.telegram_bots.work_actions import same_body
 from app.telegram_bots.work_result_identity import digest
 from app.telegram_bots.work_start_retention import closed_start
@@ -129,7 +129,7 @@ class WorkDetailProjection:
                 request,
                 definition,
                 creator.email,
-                owner.email,
+                holder_name(work.id, self.link.owner_user_id, owner.email),
                 pending,
                 waiting,
                 marker,
@@ -215,9 +215,9 @@ class WorkDetailProjection:
         )
         current_request = None
         if request is not None and HumanInput._source_current(request, work):
-            answers = "agents:write" in held and waits_for(instance.owner_id, self.link.owner_user_id)
+            answers = "agents:write" in held and waits_for_reader(permissions, request.purpose)
             current_request = {**_fields(request, _REQUEST), "can_answer": answers, "can_decide": answers}
-        source = WorkDetailRead(record, current_request, creator, owner if current_request is not None else None, permissions, tuple(sorted(held)), policy == "protected", pending, "")
+        source = WorkDetailRead(record, current_request, creator, name_shown(owner) if current_request is not None else None, permissions, tuple(sorted(held)), policy == "protected", pending, "")
         self.source = WorkDetailRead(**{**asdict(source), "signature": digest(asdict(source))})
         if self.expected is not None and not same_body(asdict(self.source), asdict(self.expected)):
             raise AuthorityUnavailable()

@@ -76,7 +76,7 @@ def starts(monkeypatch):
 
     begun = []
 
-    async def activate(request, *, instance_id, work_id, body):
+    async def activate(request, *, instance_id, work_id, body, admission):
         begun.append((get_effective_user_id(), work_id, body.operation_id))
 
     async def allowed(*_needed):
@@ -117,6 +117,21 @@ async def test_the_owners_answer_to_a_colleagues_task_lets_the_colleagues_work_g
     assert act.state == "done"
     ((person, work_id, _start),) = starts
     assert (person, work_id) == ("casey", e.work["id"])
+
+
+@pytest.mark.asyncio
+async def test_whoever_answers_later_is_shown_the_question_as_it_stands(actions, starts, monkeypatch):
+    """That a colleague was faster is no refusal for who the person is, so nothing says that only somebody else may answer."""
+    from deerflow.agent_instances.contract import AlreadyAnswered
+    from deerflow.agent_instances.human_input import HumanInput
+
+    async def late(self, **_kwargs):
+        raise AlreadyAnswered("casey")
+
+    await given_by_casey(actions)
+    monkeypatch.setattr(HumanInput, "respond", late)
+    act = await actions.acts.respond(actions.link, operation_id=operation(), request_id=actions.request["id"], request_revision=1, assignment_revision=1, text="The current guide.")
+    assert (act.state, act.reason, starts) == ("conflict", "already-answered", [])
 
 
 @pytest.mark.asyncio

@@ -622,3 +622,69 @@ async def test_file_outcome_retry_preserves_evidence_and_closes_warning(work_del
         original = await reader.get(TelegramCallbackRow, callback_id)
         assert original is not None and original.consumed_at is not None
     await owner.stop()
+
+
+@pytest.mark.asyncio
+async def test_a_status_change_without_its_status_message_is_not_prepared_for_ever(work_delivery):
+    from test_telegram_status_updates import progress
+    from test_telegram_work_status import status_attempt
+
+    e = work_delivery
+    _item, _work, execution, scope, _run, worker = await status_attempt(e)
+    owner = await runtime(e)  # It ends every row so far, the status message with them.
+    change = await progress(e, execution, scope, worker, "Checked the first guide.")
+    await owner.before_send()
+    async with e.db.sessions() as reader:
+        row = await reader.get(TelegramOutboxRow, change)
+        assert (row.state, row.skip_reason) == ("skipped", "superseded")
+    await owner.stop()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("case", ["held", "may-not-be-written-to", "ended"])
+async def test_a_delivery_that_cannot_be_prepared_waits_for_a_bounded_time_and_ends_with_one_warning(work_delivery, monkeypatch, caplog, case):
+    from datetime import timedelta
+
+    from _telegram_bot_test_support import ManualClock
+    from test_telegram_status_updates import progress
+    from test_telegram_work_status import status_attempt
+
+    from app.telegram_bots.notification_runtime import HELD_FOR
+    from app.telegram_bots.producer import DeliveryEligibility, ProductSourceRetired, SourceEnded
+
+    e = work_delivery
+    item, _work, execution, scope, _run, worker = await status_attempt(e)
+    clock = ManualClock(e.sender.outbox.clock())
+    e.sender.outbox.clock = clock.now
+    owner = await runtime(e, preserve=True)
+    async with e.db.sessions.begin() as writer:
+        for row in await writer.scalars(select(TelegramOutboxRow)):
+            row.state = "pending" if row.id == item.id else "sent"  # The status message is due, so nothing else ends its change.
+    change = await progress(e, execution, scope, worker, "Checked the first guide.")
+
+    async def gone(link, identity):
+        raise SourceEnded() if case == "ended" else ProductSourceRetired()
+
+    async def refused(*args, **kwargs):
+        return DeliveryEligibility.wait()
+
+    monkeypatch.setattr(owner.host.work_status_update_sources, "materialize", gone)
+    if case == "may-not-be-written-to":
+        monkeypatch.setattr(owner.host.authority, "delivery", refused)
+
+    async def state():
+        async with e.db.sessions() as reader:
+            row = await reader.get(TelegramOutboxRow, change)
+            return row.state, row.skip_reason
+
+    await owner.prepare_deliveries()
+    assert await state() == (("skipped", "source-gone") if case == "ended" else ("pending", None))
+    clock.advance((HELD_FOR - timedelta(seconds=1)).total_seconds())
+    await owner.prepare_deliveries()
+    assert (await state())[0] == ("skipped" if case == "ended" else "pending")
+    for _ in range(3):
+        clock.advance(2)
+        await owner.prepare_deliveries()
+    assert await state() == (("pending", None) if case == "may-not-be-written-to" else ("skipped", "source-gone"))
+    assert len([record for record in caplog.records if "ended without its source" in record.message and change in record.message]) == (case != "may-not-be-written-to")
+    await owner.stop()

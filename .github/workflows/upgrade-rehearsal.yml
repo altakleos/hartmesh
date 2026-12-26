@@ -211,10 +211,9 @@ jobs:
       - name: Prefetch every pinned image of both bundles
         run: |
           for directory in "$REHEARSAL_OLDER_DIR" "$REHEARSAL_CANDIDATE_DIR"; do
-            while IFS= read -r image; do
-              case "$image" in *@sha256:*) ;; *) echo "bundle image is not digest-pinned: $image"; exit 1 ;; esac
-              docker pull "$image"
-            done < "$directory/images.txt"
+            # The script refuses an image that is not pinned by digest.
+            mapfile -t images < "$directory/images.txt"
+            PULL_PINNED_TIMEOUT=150 bash scripts/pull_pinned_images.sh "${images[@]}"
           done
 
       - name: Rehearse populated SQLite connections on the signed images

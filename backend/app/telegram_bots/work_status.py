@@ -11,9 +11,9 @@ from app.telegram_bots.attention_authority import prepare_attention
 from app.telegram_bots.authority import AccessOff, CeilingRefused
 from app.telegram_bots.notifications import aware
 from app.telegram_bots.producer import ProductSourceRetired, _item
-from app.telegram_bots.questions import waits_for
 from app.telegram_bots.result_notice_sources import fields
 from app.telegram_bots.settings import _snapshot, format_time
+from app.telegram_bots.task_relations import holder_name, name_shown, waits_for_reader
 from app.telegram_bots.work_actions import request_for, same_body
 from app.telegram_bots.work_event_source import event_signature
 from app.telegram_bots.work_result_identity import digest
@@ -97,8 +97,9 @@ class StatusProjection:
                 conditions.append(candidate.revision < terminal.revision)
             return select(candidate.id).where(*conditions).order_by(candidate.revision.desc()).limit(1).correlate(work, attempt, activation, terminal).scalar_subquery()
 
+        waited_for = holder_name(work.id, self.link.owner_user_id, recipient.email)
         return (
-            query.add_columns(work, attempt, activation, event, delivery, progress, terminal, cause, request, recipient.email, settings, RunRow, trigger_request, receipt, prior_activation, source_act)
+            query.add_columns(work, attempt, activation, event, delivery, progress, terminal, cause, request, waited_for, settings, RunRow, trigger_request, receipt, prior_activation, source_act)
             .join(work, work.id == self.item.work_id)
             .join(attempt, and_(attempt.id == self.item.payload.get("work_event_intent", {}).get("attempt_id"), attempt.work_id == work.id))
             .join(activation, and_(activation.work_id == work.id, activation.operation_id == attempt.activation_id))
@@ -129,6 +130,7 @@ class StatusProjection:
     def check(self, rows, *, compare_source=True):
         instance, policy = rows[0][1], rows[0][3]
         work, attempt, activation, event, delivery, progress, terminal, cause, request, person, preferences = rows[0][self.column : self.column + 11]
+        person = name_shown(person)
         run = rows[0][self.column + 11]
         trigger_request, receipt, prior_activation = rows[0][self.column + 12 : self.column + 15]
         act = rows[0][self.column + 15]
@@ -261,7 +263,7 @@ class StatusProjection:
         elif attempt.status == "stopping":
             key = "status.stopping"
         elif request is not None and request.state == "pending":
-            key = "status.waiting_you" if waits_for(instance.owner_id, self.link.owner_user_id) else "status.waiting_answer"
+            key = "status.waiting_you" if waits_for_reader(rows[0][2], request.purpose) else "status.waiting_answer"
         else:
             key = "status.starting" if attempt.workspace_ready_at is None and not note else "status.working"
         origin = digest([event_signature(activation, None, {}), fields(attempt, ("id", "work_id", "activation_id", "requester_id", "assignment_revision", "thread_id", "incarnation", "request")), aware(attempt.created_at).isoformat()])

@@ -49,7 +49,7 @@ jobs:
         run: |
           if test -n "$PUBLISHED_IMAGE"; then
             case "$PUBLISHED_IMAGE" in *@sha256:*) ;; *) echo 'An immutable image digest is required'; exit 1 ;; esac
-            docker pull "$PUBLISHED_IMAGE"
+            PULL_PINNED_TIMEOUT=300 bash scripts/pull_pinned_images.sh "$PUBLISHED_IMAGE"
             echo "BACKEND_IMAGE=$PUBLISHED_IMAGE" >> "$GITHUB_ENV"
           else
             docker build --build-arg UV_EXTRAS=postgres -t localhost:80/hartmesh-backend:memory -f backend/Dockerfile .
@@ -66,7 +66,7 @@ jobs:
       - name: Qualify empty preparation, five fresh containers and five restarts
         run: |
           baseline=$(git show v2.2.0+hartmesh.55:deploy/compose/images.txt | head -n 1)
-          docker pull "$baseline"
+          PULL_PINNED_TIMEOUT=300 bash scripts/pull_pinned_images.sh "$baseline"
           python3 scripts/qualify_storage_init_memory.py --image "$BACKEND_IMAGE" --baseline-image "$baseline" --artifacts "$RUNNER_TEMP/storage-memory-evidence"
       - name: Preserve exact-image memory and preparation evidence
         if: always()

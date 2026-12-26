@@ -233,7 +233,7 @@ jobs:
             python3 scripts/release_artifacts.py verify-candidate --repository "$GITHUB_REPOSITORY" \
               --component "$component" --version "$version" --image "$image" --revision "$GITHUB_SHA"
           done
-          docker pull "$FRONTEND"
+          bash scripts/pull_pinned_images.sh "$FRONTEND"
           echo "HARTMESH_BROWSER_FRONTEND=$FRONTEND" >> "$GITHUB_ENV"
 
       - name: Verify the signed workspace browser pair
@@ -268,7 +268,7 @@ jobs:
           CANDIDATE: ${{ inputs.backend_image }}
         run: |
           [[ "$CANDIDATE" =~ ^ghcr\.io/altakleos/hartmesh-backend@sha256:[0-9a-f]{64}$ ]]
-          docker pull "$CANDIDATE"
+          bash scripts/pull_pinned_images.sh "$CANDIDATE"
           echo "BACKEND_REF=$CANDIDATE" >> "$GITHUB_ENV"
           docker run --rm --entrypoint sh "$CANDIDATE" -c 'set -eu; command -v nsenter; command -v setpriv; docker --version' > "$EVIDENCE/backend-tools.txt"
 

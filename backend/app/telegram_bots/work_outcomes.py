@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 
 from app.telegram_bots.errors import WORK_DENIALS, key_for_reader
-from deerflow.agent_instances import agent_access
+from app.telegram_bots.task_relations import has_in_hand
 from deerflow.agent_instances.work import UNRESOLVED
 
 
@@ -43,7 +43,7 @@ def outcome_text(act, *, purpose, permissions, attempt_status, continued=False, 
     if act.kind == "respond":
         disposition = act.body.get("disposition", "supplied")
         if disposition != "supplied":
-            return WorkOutcomeText(key_for_reader("ask.cant_saved", permissions), open_assignment=agent_access.manages(permissions))
+            return WorkOutcomeText(key_for_reader("ask.cant_saved", permissions), open_assignment=has_in_hand(permissions))
         if purpose in {"decision", "review"}:
             return WorkOutcomeText("decide.comment_saved")
         unresolved = attempt_status in UNRESOLVED

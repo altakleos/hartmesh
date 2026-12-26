@@ -101,6 +101,29 @@ async def test_nothing_is_promised_when_no_time_follows(work_delivery, monkeypat
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("may", [True, False])
+async def test_no_next_start_is_promised_to_an_owner_who_may_not_start_work(work_delivery, monkeypatch, may):
+    from app.gateway import authz
+    from app.telegram_bots.attempt_text import attempt_html
+    from app.telegram_bots.work_news_sources import WorkNewsReader
+
+    e = work_delivery
+    item = await ended(e, "attempt.failed", reason="unrecognized")
+    await timed(e, monkeypatch, work_id=item.work_id)
+    if not may:
+        resolve = authz.resolve_route_permissions
+
+        async def without(*args, **kwargs):
+            return set(await resolve(*args, **kwargs)) - {"runs:create"}
+
+        monkeypatch.setattr(authz, "resolve_route_permissions", without)
+    reader = WorkNewsReader(work=e.human.work, authority=e.live.authority, links=e.db.links, clock=lambda: e.sender.outbox.clock())
+    source = await reader.read(e.link, item)
+    text = attempt_html(source.key, source.values, "en-US")
+    assert text.endswith("It will try again Fri 7 Mar, 09:00." if may else "is kept in its files. Your account does not have the permission for this. Ask an administrator.")
+
+
+@pytest.mark.asyncio
 async def test_a_next_time_that_moved_before_sending_is_the_one_told(work_delivery, monkeypatch):
     e = work_delivery
     item = await ended(e, "attempt.failed", reason="unrecognized")

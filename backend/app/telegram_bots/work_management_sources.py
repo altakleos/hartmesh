@@ -12,6 +12,7 @@ from app.telegram_bots.attention_authority import prepare_attention
 from app.telegram_bots.notifications import aware
 from app.telegram_bots.producer import ProductSourceRetired, _item
 from app.telegram_bots.settings import format_work_dates, format_work_due
+from app.telegram_bots.task_relations import has_in_hand
 from app.telegram_bots.work_actions import same_body, thaw
 from app.telegram_bots.work_details import WorkDetailProjection
 from app.telegram_bots.work_edit_drafts import snapshot_edit
@@ -24,7 +25,6 @@ from app.telegram_bots.work_management_recovery import ManagementRecoveryProof, 
 from app.telegram_bots.work_news_sources import WorkNewsRead
 from app.telegram_bots.work_result_identity import digest
 from app.telegram_bots.work_view_sources import WorkViewReader, detail_read
-from deerflow.agent_instances import agent_access
 from deerflow.persistence.agent_instances.work import AgentWorkEventRow
 from deerflow.persistence.telegram_bots.model import TelegramActRow, TelegramCallbackRow, TelegramOutboxRow, TelegramPersonSettingsRow
 from deerflow.utils.file_io import await_drained
@@ -285,7 +285,7 @@ class WorkManagementProjection:
         if self.detail is not None:
             self.detail.check_with_permissions(rows, held)
         root, act, event, delivery, settings = self.check_ownership(rows)
-        if not self.origin_only and (not agent_access.manages(rows[0][2]) or "agents:write" not in held):
+        if not self.origin_only and (not has_in_hand(rows[0][2]) or "agents:write" not in held):
             raise ProductSourceRetired()
         source = management_source(
             self.link,

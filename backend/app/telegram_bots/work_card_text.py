@@ -9,6 +9,7 @@ from app.telegram_bots.inbox import InboxRow
 from app.telegram_bots.producer import ProductSourceRetired
 from app.telegram_bots.work_card_inputs import WorkCardInputs
 from app.telegram_bots.work_input_lifetime import input_current
+from deerflow.agent_instances.contract import NotGiver
 from deerflow.persistence.telegram_bots.model import TelegramInboundMarkRow, TelegramOutboxRow
 from deerflow.utils.file_io import await_drained
 
@@ -120,7 +121,11 @@ class WorkCardText:
             if prompt_id is not None:
                 await self.prompt_input(channel, link, origin, prompt_id, guard)
                 return
-            await self.cards.capture(link, origin, source_outbox_id=source_id, guard=guard)
+            try:
+                await self.cards.capture(link, origin, source_outbox_id=source_id, guard=guard)
+            except NotGiver:
+                await self.cards.refuse(link, origin, source_outbox_id=source_id, guard=guard)
+                return
             staged = await self.cards.stage(link, origin, guard=guard)
             if staged.attempts == 0:
                 expected = {"id": staged.id, "kind": staged.kind, "body": staged.body, "attempts": staged.attempts}

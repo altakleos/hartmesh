@@ -2,6 +2,7 @@
 
 import pytest
 from _telegram_repository_test_support import db as db
+from _telegram_work_test_support import look_again
 from sqlalchemy import select
 from test_telegram_bot_adapter import message
 from test_telegram_status_updates import progress, shown
@@ -236,6 +237,7 @@ async def test_stale_pin_is_retired_after_work_ends(work_delivery):
     clock.advance(2)
     await e.sender.tick()
     await e.sender.drain()
+    await look_again(e)
     assert not [call for call in e.channel.bot.request.calls if call.endpoint == "pinChatMessage"]
     async with e.db.sessions() as reader:
         assert (await reader.get(TelegramOutboxRow, identity)).state == "skipped"
@@ -327,7 +329,7 @@ async def test_status_pin_shutdown_drains_a_dispatched_sdk_request(work_delivery
 
 
 @pytest.mark.asyncio
-async def test_skipped_pin_is_retried_after_a_late_display_change(work_delivery, monkeypatch):
+async def test_a_pin_is_tried_again_after_a_late_display_change(work_delivery, monkeypatch):
     from app.telegram_bots.work_status_pins import WorkStatusPins
     from deerflow.persistence.telegram_bots.model import TelegramPersonSettingsRow
 
@@ -354,11 +356,10 @@ async def test_skipped_pin_is_retried_after_a_late_display_change(work_delivery,
     assert not [call for call in e.channel.bot.request.calls if call.endpoint == "pinChatMessage"]
     async with e.db.sessions() as reader:
         row = await reader.get(TelegramOutboxRow, identity)
-        assert row.state == "skipped" and row.parts[0].get("dispatched_at")
-    assert await pins.plan(e.link, root.id) not in (None, identity)
-    clock.advance(2)
-    await e.sender.tick()
-    await e.sender.drain()
+        assert row.state == "pending" and row.parts[0].get("dispatched_at")
+    await look_again(e)
+    async with e.db.sessions() as reader:
+        assert (await reader.get(TelegramOutboxRow, identity)).state == "sent"
     assert len([call for call in e.channel.bot.request.calls if call.endpoint == "pinChatMessage"]) == 1
 
 
@@ -399,6 +400,7 @@ async def test_malformed_pin_capsule_retires_without_poisoning_retry(work_delive
     clock.advance(2)
     await e.sender.tick()
     await e.sender.drain()
+    await look_again(e)
     assert not [call for call in e.channel.bot.request.calls if call.endpoint == "pinChatMessage"]
     async with e.db.sessions() as reader:
         assert (await reader.get(TelegramOutboxRow, identity)).state == "skipped"
