@@ -25,6 +25,7 @@ import { KeyEditor } from "./key-editor";
 import { RemovalQuestion } from "./key-remove";
 import { rows, useKeyCopy } from "./keys-list";
 import { closeAIModelsLayer, openAIModelsLayer } from "./layer";
+import { useLostRole } from "./lost-role";
 import { Notices } from "./notices";
 
 export type Details = ScreenProps & {
@@ -50,6 +51,7 @@ export const usesKey = (row: ModelRow, item: SavedKey, id?: string) =>
 export function useKeyAction({ refresh, onAct, failed, layer }: Details) {
   const { copy, provider, t } = useKeyCopy();
   const account = useFileActionLifetime();
+  const lost = useLostRole();
   const [pending, setPending] = useState("");
   const [error, setError] = useState("");
   const feedback = useRef<HTMLParagraphElement>(null);
@@ -87,6 +89,7 @@ export function useKeyAction({ refresh, onAct, failed, layer }: Details) {
         await refresh();
     } catch (reason) {
       if (signal.aborted) return;
+      const role = lost(reason);
       const code = reason instanceof AIModelsRefusal ? reason.code : null;
       const changed = ["changed", "missing", "default", "last_model"].includes(
         code ?? "",
@@ -95,7 +98,8 @@ export function useKeyAction({ refresh, onAct, failed, layer }: Details) {
       if (live() && reason instanceof AIModelsRefusal) refused?.(reason);
       if (live() && !changed)
         setError(
-          valueIn(copy.failure, code) ??
+          role ??
+            valueIn(copy.failure, code) ??
             valueIn(
               {
                 busy: copy.busy,

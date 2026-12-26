@@ -11,6 +11,7 @@ import {
 } from "@testing-library/react";
 
 const gateway = rs.hoisted(() => ({
+  refreshUser: rs.fn(),
   respond: rs.fn<(url: string, init: RequestInit) => Promise<Response>>(),
   users: rs.fn(async () => ({
     users: [{ id: "person-7", name: "Sam River" }],
@@ -19,7 +20,10 @@ const gateway = rs.hoisted(() => ({
 rs.mock("@/core/api/fetcher", () => ({ fetch: gateway.respond }));
 rs.mock("@/core/config", () => ({ getBackendBaseURL: () => "" }));
 rs.mock("@/core/auth/AuthProvider", () => ({
-  useAuth: () => ({ user: { id: "reader", system_role: "admin" } }),
+  useAuth: () => ({
+    user: { id: "reader", system_role: "admin" },
+    refreshUser: gateway.refreshUser,
+  }),
 }));
 rs.mock("@/core/people/api", () => ({ getPeople: gateway.users }));
 rs.mock("@/core/features/hooks", () => ({
@@ -502,6 +506,15 @@ describe("key replacement", () => {
     ]);
     expect(screen.queryByPlaceholderText("Paste the key")).toBeNull();
     expect(document.body.innerHTML).not.toContain(sample);
+  });
+  it("says that only an administrator can, where the role was lost meanwhile", async () => {
+    const { answers } = await replace();
+    answers.push(Promise.resolve(lines([], { code: "not_administrator" })));
+    await press("Replace");
+    expect(
+      await screen.findByText("Only an administrator can do this."),
+    ).toBeTruthy();
+    expect(gateway.refreshUser).toHaveBeenCalled();
   });
   it("keeps the draft when none works", async () => {
     const { answers } = await replace();
