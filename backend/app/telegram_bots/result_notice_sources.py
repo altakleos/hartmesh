@@ -10,8 +10,8 @@ from app.telegram_bots.attention import AttentionReader
 from app.telegram_bots.attention_authority import _SCOPE, prepare_attention
 from app.telegram_bots.authority import AccessOff, CeilingRefused
 from app.telegram_bots.producer import ProductSourceRetired, _item
-from app.telegram_bots.questions import waits_for
 from app.telegram_bots.scheduled_notices import task_title
+from app.telegram_bots.task_relations import holder_name, is_told, name_shown, waits_for_reader
 from app.telegram_bots.work_event_source import event_signature
 from app.telegram_bots.work_result_identity import digest, qualify_identity, result_identity
 from app.telegram_bots.work_result_navigation import NavigationOrigin, qualify_navigation, require_navigation
@@ -89,7 +89,7 @@ class ResultNoticeProjection:
             piece = ScheduledTaskPieceRow
             named = select(ScheduledTaskRow.title).join(piece, piece.task_id == ScheduledTaskRow.id).where(piece.work_id == work.id).correlate(work).scalar_subquery()
         return (
-            query.add_columns(work, event, attempt, request, person.email, suggestion, delivery, self.spaces.expression(), suggestion_attempt, named)
+            query.add_columns(work, event, attempt, request, holder_name(work.id, self.link.owner_user_id, person.email), suggestion, delivery, self.spaces.expression(), suggestion_attempt, named)
             .join(work, and_(work.id == self.item.work_id, work.instance_id == TelegramBotLinkRow.agent_ref))
             .join(event, event.id == self.item.event_id)
             .join(attempt, and_(attempt.id == self.item.payload["work_event_intent"].get("attempt_id"), attempt.work_id == work.id))
@@ -101,9 +101,10 @@ class ResultNoticeProjection:
         )
 
     def check(self, rows):
-        bot, instance, _grant, policy = rows[0][:4]
+        bot, instance, held, policy = rows[0][:4]
         work, event, attempt, request, person, suggestion, delivery, spaces = rows[0][self.column : self.column + 8]
         suggestion_attempt, named = rows[0][self.column + 8 : self.column + 10]
+        person = name_shown(person)
         if self.source is None and named is not None:
             # A time of a task made it, so the message calls it as the task is called.
             self.work = {**self.work, "task": task_title(named)}
@@ -140,8 +141,10 @@ class ResultNoticeProjection:
             or self.work.get("task") != (task_title(named) if named is not None else None)
         ):
             raise ProductSourceRetired()
+        heard = {attempt.requester_id, work.creator_id}
+        told = is_told(held, self.link.owner_user_id, heard) or self.any_owner and self.link.owner_user_id in heard
         if key == "result.done":
-            if work.status != "completed" or work.review_required or self.link.owner_user_id not in {attempt.requester_id, work.creator_id} or request is not None:
+            if work.status != "completed" or work.review_required or not told or request is not None:
                 raise ProductSourceRetired()
             person = None
         elif (
@@ -152,7 +155,7 @@ class ResultNoticeProjection:
             or (request.instance_id, request.work_id, request.assignment_revision, request.basis_id, request.basis_revision) != (work.instance_id, work.id, work.assignment_revision, work.outcome_id, work.outcome["evidence_revision"])
             or self.link.owner_user_id != attempt.requester_id
             or not self.any_owner
-            and waits_for(instance.owner_id, self.link.owner_user_id)
+            and (waits_for_reader(held, "review") or not told)
         ):
             raise ProductSourceRetired()
         if self.any_owner:

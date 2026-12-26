@@ -43,7 +43,7 @@ import AttentionPage from "@/app/workspace/attention/page";
 import { AttentionNav } from "@/components/workspace/attention/nav";
 import { WorkPanel } from "@/components/workspace/instances/work-panel";
 import type { WorkRecord } from "@/core/agent-instances/api";
-import type { AttentionEntry } from "@/core/attention/entries";
+import type { AttentionEntry, TaskEntry } from "@/core/attention/entries";
 import { useAgentInstances } from "@/core/features";
 import type { SynthTask, TaskTime } from "@/core/synth-tasks/api";
 
@@ -91,6 +91,8 @@ const server = {
   works: {} as Record<string, WorkRecord>,
   earlier: [] as TaskTime[],
   opened: [] as string[],
+  /** Where the web reported it. */
+  reported: [] as string[],
   commands: [] as Record<string, unknown>[],
   asked: [] as string[],
   settledAt: "",
@@ -107,7 +109,9 @@ function gate() {
   return [closed, () => act(async () => open())] as const;
 }
 const waits = (entry: AttentionEntry) =>
-  entry.kind === "request" ? entry.request.state === "pending" : entry.waits;
+  entry.kind === "request"
+    ? entry.request.state === "pending" || !!entry.to_resume
+    : entry.waits;
 
 async function gateway(input: RequestInfo | URL, init?: RequestInit) {
   const url = new URL(
@@ -144,6 +148,7 @@ async function gateway(input: RequestInfo | URL, init?: RequestInit) {
     return page;
   }
   if (path.endsWith("/opened")) {
+    server.reported.push(path);
     const { key } = JSON.parse(init?.body as string) as { key: string };
     if (server.failOpened-- > 0) throw new TypeError("offline");
     server.opened.push(key);
@@ -153,6 +158,8 @@ async function gateway(input: RequestInfo | URL, init?: RequestInit) {
         ? ({ ...entry, waits: false } as AttentionEntry)
         : entry,
     );
+    for (const work of Object.values(server.works))
+      if (work.news_key === key) work.news_key = null;
     return answer({ id: "count", waits: false });
   }
   if (path.endsWith("/earlier")) {
@@ -275,6 +282,7 @@ beforeEach(() => {
     works: { [PIECE]: reported() },
     earlier: [],
     opened: [],
+    reported: [],
     commands: [],
     asked: [],
     settledAt: ago(1),
@@ -307,7 +315,9 @@ it("lists questions, results and failed times in one order, each by its kind, ti
   expect(rows()).toEqual(["b1", RESULT, "a1", "f1"]);
   await row(/^Question Which list\? Stock keeper · today$/);
   await row(/^New result Count the shelves Stock keeper · yesterday$/);
-  await row(/^Did not finish Wash the van Stock keeper · Jan 5/);
+  await row(
+    /^Did not finish Wash the van Stock keeper stopped because of an error · Jan 5/,
+  );
   expect(screen.getByLabelText("4 waiting for you").textContent).toBe("4");
   expect(server.asked.some((path) => path.includes("/human-input"))).toBe(
     false,
@@ -554,6 +564,228 @@ it("loads all that waits, and older ones of everything when asked", async () => 
   expect(screen.queryByRole("button", { name: "Show older" })).toBeNull();
 });
 
+/** Work without a set time. */
+const given = (overrides: Partial<TaskEntry> = {}) =>
+  taskEntry({
+    task: { id: null, name: "Compare the two lists\nand say which counts" },
+    time_id: null,
+    ...overrides,
+  });
+
+it.each(["toni", "bo"])(
+  "reports work without a set time where it was done, also on the synth of %s",
+  async (owner) => {
+    server.owner = owner;
+    server.entries = [given({ at: ago(1), key: "n1" })];
+    server.tasks = [];
+    server.works = {
+      [PIECE]: reported({
+        objective: "Compare",
+        mine: "giver",
+        news_key: "n1",
+      }),
+    };
+    start();
+    fireEvent.click(
+      await row(/^New result Compare the two lists Stock keeper · yesterday$/),
+    );
+    await screen.findByText("All 40 shelves are counted.");
+    await waitFor(() => expect(server.opened).toEqual(["n1"]));
+    expect(server.reported[0]).toMatch(
+      new RegExp(`/api/agent-instances/${SYNTH}/work/${PIECE}/opened$`),
+    );
+    await screen.findByRole("tab", { name: "Waiting for you" });
+    await row(/^New result · opened Compare/);
+  },
+);
+
+it("reports nothing of work that asks something, or that is news to nobody", async () => {
+  server.tasks = [];
+  server.works = {
+    [PIECE]: reported({ mine: "giver", news_key: null }),
+  };
+  start(`?synth=${SYNTH}&work=${PIECE}`);
+  await screen.findByText("All 40 shelves are counted.");
+  await act(async () => new Promise((done) => setTimeout(done, 30)));
+  expect(server.opened).toEqual([]);
+});
+
+it("keeps two of them apart that were opened", async () => {
+  server.tasks = [];
+  const second = "7".repeat(32);
+  server.entries = [
+    given({ at: ago(1), key: "n1" }),
+    given({
+      at: ago(2),
+      key: "n2",
+      work_id: second,
+      task: { id: null, name: "Read the lease" },
+    }),
+  ];
+  server.works = {
+    [PIECE]: reported({ mine: "giver", news_key: "n1" }),
+    [second]: reported({ id: second, mine: "giver", news_key: "n2" }),
+  };
+  const { client } = start();
+  fireEvent.click(await row(/Compare/));
+  await waitFor(() => expect(server.opened).toEqual(["n1"]));
+  fireEvent.click(await row(/Read the lease/));
+  await waitFor(() => expect(server.opened).toEqual(["n1", "n2"]));
+  await act(() => client.invalidateQueries({ queryKey: ["attention"] }));
+  expect(rows()).toEqual(["n1", "n2"]);
+  // Now the first asks something, and that stands in its place.
+  server.entries.push(
+    questionEntry({ id: "q9", updated_at: ago(0), work_id: PIECE }),
+  );
+  await act(() => client.invalidateQueries({ queryKey: ["attention"] }));
+  await waitFor(() => expect(rows()).toEqual(["q9", "n2"]));
+});
+
+it("moves the focus on when the row that had it leaves", async () => {
+  server.tasks = [];
+  server.entries = ["n1", "n2", "n3"].map((key, at) =>
+    given({
+      key,
+      at: ago(at + 1),
+      work_id: key[1]!.repeat(32),
+      task: { id: null, name: `Compare ${key}` },
+    }),
+  );
+  const { client } = start();
+  const focus = async (name: RegExp) => {
+    const one = await row(name);
+    act(() => one.focus());
+  };
+  const without = async (key: string) => {
+    server.entries = server.entries.filter((entry) => entry.key !== key);
+    await act(() => client.invalidateQueries({ queryKey: ["attention"] }));
+    await waitFor(() => expect(rows()).not.toContain(key));
+  };
+  await focus(/Compare n2/);
+  await without("n2");
+  expect(document.activeElement).toBe(await row(/Compare n3/));
+  // There is none after the last one.
+  await without("n3");
+  expect(document.activeElement).toBe(await row(/Compare n1/));
+  await without("n1");
+  expect(document.activeElement?.textContent).toBe("Nothing needs your input.");
+});
+
+it("leaves the focus alone where it is elsewhere", async () => {
+  server.tasks = [];
+  server.entries = [given({ at: ago(1), key: "n1" })];
+  const { client } = start();
+  const one = await row(/Compare the two lists/);
+  act(() => one.focus());
+  act(() => one.blur());
+  server.entries = [];
+  await act(() => client.invalidateQueries({ queryKey: ["attention"] }));
+  await waitFor(() => expect(rows()).toEqual([]));
+  expect(document.activeElement).toBe(document.body);
+});
+
+it("takes an opened one away once the reader may not open it any more", async () => {
+  server.tasks = [];
+  server.entries = [given({ at: ago(1), key: "n1" })];
+  server.works = {
+    [PIECE]: reported({ mine: "giver", news_key: "n1" }),
+  };
+  const { client } = start();
+  fireEvent.click(await row(/Compare the two lists/));
+  await waitFor(() => expect(server.opened).toEqual(["n1"]));
+  await row(/^New result · opened Compare/);
+  server.works = {};
+  await act(() => client.invalidateQueries({ queryKey: ["attention"] }));
+  await waitFor(() => expect(rows()).toEqual([]));
+  expect(
+    screen.queryByRole("button", { name: /Compare the two lists/ }),
+  ).toBeNull();
+});
+
+it.each([
+  ["en-US", "bo", /^Stopped Read the lease By Bo · yesterday$/],
+  ["en-US", null, /^Stopped Read the lease Stock keeper · yesterday$/],
+  ["zh-CN", "bo", /^已停止 Read the lease 由 Bo 停止 · 昨天$/],
+] as const)("says who stopped the work (%s, %s)", async (locale, by, told) => {
+  server.entries = [
+    given({
+      kind: "stopped",
+      key: "s1",
+      at: ago(1),
+      by,
+      task: { id: null, name: "Read the lease" },
+    }),
+  ];
+  await act(async () => void start("", locale));
+  await row(told);
+});
+
+it("says for whom the synth asks, and only to somebody else", async () => {
+  server.entries = [
+    questionEntry({
+      id: "a1",
+      question: "Which aisle?",
+      updated_at: ago(1),
+      giver_id: "bo",
+      mine: null,
+    }),
+    questionEntry({
+      id: "b1",
+      question: "Which list?",
+      updated_at: ago(2),
+      giver_id: "bo",
+      mine: "account-off",
+    }),
+  ];
+  const view = start();
+  await row(
+    /^Question Which aisle\? Stock keeper, working for Bo · yesterday$/,
+  );
+  await row(/^Question Which list\? Stock keeper · /);
+  view.unmount();
+  await act(async () => void start("", "zh-CN"));
+  await row(/Stock keeper，正在为 Bo 工作 · 昨天$/);
+});
+
+it("leads whoever has a task in hand to the work that nobody resumed", async () => {
+  server.tasks = [];
+  server.entries = [
+    {
+      ...questionEntry({
+        id: "a1",
+        question: "Which aisle?",
+        state: "closed",
+        closed_reason: "decided",
+        updated_at: ago(0),
+        work_id: PIECE,
+        giver_id: "toni",
+        mine: "giver",
+      }),
+      to_resume: true,
+    },
+  ];
+  server.works = {
+    [PIECE]: reported({
+      status: "open",
+      review_state: "none",
+      outcome: null,
+      mine: "giver",
+      last_action: "decide",
+    }),
+  };
+  start();
+  fireEvent.click(
+    await row(/^Answered · not resumed Which aisle\? Stock keeper · today$/),
+  );
+  await screen.findByRole("button", { name: "Resume" });
+  expect(new URLSearchParams(location.search).get("work")).toBe(PIECE);
+  const [entry] = screen.getAllByRole("button", { name: /Which aisle/ });
+  expect(entry!.getAttribute("aria-current")).toBe("true");
+  // It waits until the work goes on, not until it was seen.
+  expect(rows()).toEqual(["a1"]);
+  expect(server.opened).toEqual([]);
+});
+
 it("speaks Chinese", async () => {
   server.entries = [
     taskEntry({ at: ago(1) }),
@@ -561,12 +793,13 @@ it("speaks Chinese", async () => {
       kind: "unfinished",
       key: "f1",
       at: ago(0),
+      state: "error",
       task: { id: "wash", name: "Wash the van" },
     }),
   ];
   await act(async () => void start("", "zh-CN"));
   await row(/^新结果 Count the shelves Stock keeper · 昨天$/);
-  await row(/^未完成 Wash the van Stock keeper · 今天$/);
+  await row(/^未完成 Wash the van Stock keeper 因出错而停止 · 今天$/);
 });
 
 const askForChanges = async () => {

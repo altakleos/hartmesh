@@ -37,7 +37,7 @@ ACCESS_PRESSES = QUESTION_PRESSES | RESUME_PRESSES | {"assign_from_suggestion"}
 # What a press that ends running work needs, whichever question or assignment it is on.
 STOP_PRESSES = {"stop_answer": frozenset({"runs:cancel"}), "stop_which": frozenset({"runs:cancel"})}
 # Replies that a refusal for another reason gives, which the missing permission replaces.
-REPLACEABLE = frozenset({"stale.not_waiting", "tap.failed", "denied.respond", "denied.decide", "denied.accept", "denied.changes", "denied.other", "denied.permission", "denied.start"})
+REPLACEABLE = frozenset({"stale.not_waiting", "tap.failed", "denied.respond", "denied.decide", "denied.accept", "denied.changes", "denied.other", "denied.not_giver", "denied.permission", "denied.start"})
 
 
 async def resume_refusal(reader, link, work_id):

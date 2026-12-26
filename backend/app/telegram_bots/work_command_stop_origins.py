@@ -30,18 +30,18 @@ def selected_targets(basis):
     if choice == "answer" and basis["answer"] is not None:
         return []
     if choice == "all":
-        return basis["targets"]
+        return basis["targets"] if "work" not in selection else []
     targets = [target for target in basis["targets"] if choice == "attempt:" + target["attempt_id"]]
     if not targets:
         raise ProductSourceRetired()
-    return targets
+    return targets if "work" not in selection else []
 
 
 def command_basis(mark):
     basis = thaw(mark.route_basis.get("stop_command"))
     if (
         type(basis) is not dict
-        or set(basis) != {"version", "input", "owner_user_id", "instance_id", "answer", "targets", "selection"}
+        or set(basis) - {"others"} != {"version", "input", "owner_user_id", "instance_id", "answer", "targets", "selection"}
         or type(basis["version"]) is not int
         or basis["version"] != 1
         or type(basis["owner_user_id"]) is not str
@@ -55,12 +55,14 @@ def command_basis(mark):
         or mark.sanitized_input != {"command": "stop"}
         or mark.route_target_id != digest(["command-stop", basis["input"]])[:32]
         or type(basis["targets"]) is not list
-        or not basis["targets"]
+        or not (basis["targets"] or "others" in basis)
     ):
         raise ProductSourceRetired()
     targets = basis["targets"]
     from app.telegram_bots.work_command_stop_answers import read_answer
+    from app.telegram_bots.work_command_stop_others import read_others
 
+    read_others(basis)
     read_answer(basis["answer"], incoming=basis["input"])
     for target in targets:
         if type(target) is not dict or set(target) != {"work_id", "attempt_id"} or any(type(value) is not str or len(value) != 32 or any(ch not in "0123456789abcdef" for ch in value) for value in target.values()):
@@ -72,7 +74,7 @@ def command_basis(mark):
         if mark.operation_ids:
             raise ProductSourceRetired()
         return basis
-    if type(selection) is not dict or selection.get("kind") not in {"command", "callback"} or set(selection) != {"kind", "choice"} | ({"origin"} if selection["kind"] == "callback" else set()):
+    if type(selection) is not dict or selection.get("kind") not in {"command", "callback"} or set(selection) - {"work"} != {"kind", "choice"} | ({"origin"} if selection["kind"] == "callback" else set()):
         raise ProductSourceRetired()
     if selection["kind"] == "command" and (basis["answer"] is not None or len(targets) != 1 or selection["choice"] != "attempt:" + targets[0]["attempt_id"]):
         raise ProductSourceRetired()

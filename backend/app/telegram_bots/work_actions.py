@@ -25,7 +25,7 @@ from app.telegram_bots.work_management_actions import ManagementActionMethods
 from app.telegram_bots.work_start_actions import ActivationActionMethods
 from app.telegram_bots.work_stop_actions import StopActionMethods
 from deerflow.agent_instances import agent_access
-from deerflow.agent_instances.contract import AgentConflict, AgentDenied, Refusal
+from deerflow.agent_instances.contract import AgentConflict, AgentDenied, AlreadyAnswered, Refusal
 from deerflow.agent_instances.human_input import HumanInput
 from deerflow.agent_instances.human_input_contract import Respond
 from deerflow.agent_instances.work_contract import DelegateWork, WorkCommand
@@ -231,6 +231,11 @@ class WorkActionMethods(ContinuationActionMethods, ManagementActionMethods, Stop
             if state == "done":
                 return await self._complete_activation(captured, result)
             return await self._activation_outcome(captured, state=state, reason=reason, result=result)
+        if captured.kind in {"respond", "decide"} and state == "done":
+            from app.gateway.answer_starts import go_on
+
+            # The answer is saved. Before the act is done, so that a restart in between comes here again.
+            await go_on(self.authority.app, self.work, actor=PrincipalRef("human", captured.owner_user_id), instance_id=captured.instance_id, operation_id=captured.id)
         from app.telegram_bots.acts import _snapshot
 
         async with self.outbox._writer(captured.link_id) as (session, link):
@@ -351,7 +356,7 @@ class WorkActionMethods(ContinuationActionMethods, ManagementActionMethods, Stop
             else:
                 result = await self.work.command(actor=actor, instance_id=act.instance_id, work_id=act.work_id, request=body, can_stop=False, admission=admission)
             return await self._work_outcome(act, state="done", result=result)
-        except AgentConflict as exc:
+        except (AgentConflict, AlreadyAnswered) as exc:
             reason = getattr(exc, "reason", None)
             return await self._work_outcome(act, state="pending" if reason == "attempt-unresolved" else "conflict", reason=reason or "changed")
         except (AgentDenied, AccessOff, CeilingRefused, Refusal, ValueError) as exc:

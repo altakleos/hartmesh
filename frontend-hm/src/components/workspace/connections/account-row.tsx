@@ -65,7 +65,9 @@ import { LowRow, type LowRowLink } from "../settings/low-row";
 import {
   ActionDialog,
   CompanyTerms,
+  ChangedMeanwhile,
   CompanyWarning,
+  NotTested,
   ServiceLimit,
   ServiceTile,
   WaitingButton,
@@ -133,10 +135,12 @@ function whomToAsk(
 export function CompanyRow({
   row,
   reason,
+  oneAct,
   open,
 }: {
   row: ServiceView;
   reason: Unavailability;
+  oneAct: boolean;
   /** `connecting` goes straight to the question or the key. */
   open: (button: HTMLButtonElement, connecting: boolean) => void;
 }) {
@@ -182,14 +186,6 @@ export function CompanyRow({
       picture={
         <ServiceTile name={row.name} picture={row.picture} glyph={row.glyph} />
       }
-      mark={
-        <ChoiceMark>
-          {choiceName(row.choices, c?.choice, language, {
-            service: row.name,
-            product: t.pages.appName,
-          })}
-        </ChoiceMark>
-      }
       state={
         c
           ? c.state !== "connected"
@@ -202,6 +198,17 @@ export function CompanyRow({
           : canConnect
             ? copy.sheets.notConnected
             : copy.signIn.state["app-unavailable"]
+      }
+      mark={
+        <>
+          <ChoiceMark>
+            {choiceName(row.choices, c?.choice, language, {
+              service: row.name,
+              product: t.pages.appName,
+            })}
+          </ChoiceMark>
+          {oneAct && row.unverified && <NotTested />}
+        </>
       }
       linkSubject={row.name}
       separator={separator}
@@ -374,6 +381,7 @@ export function AccountRow({
   reason,
   admin,
   connecting = false,
+  oneAct = false,
   sheet,
   person,
   notify,
@@ -384,6 +392,8 @@ export function AccountRow({
   admin: boolean;
   /** Only the question or the key of a company connection, without its window. */
   connecting?: boolean;
+  /** Connecting a service that is off also switches it on. */
+  oneAct?: boolean;
   sheet: { close: () => void; opener: RefObject<HTMLElement | null> };
   person: (id: string | null) => string;
   notify: (s: string, focusService?: string) => void;
@@ -404,6 +414,11 @@ export function AccountRow({
   // keeps what it showed until the list says so.
   const c = (row[scope] ?? (company ? opened : null)) as ServiceView["company"];
   const method = c && "method" in c ? c.method : row.offered[scope];
+  // Settled as the question opens, so that only what was read is sent.
+  const offNow = oneAct && company && !c && row.status === "off";
+  const [switches, setSwitches] = useState(offNow);
+  /** How often the service has changed under this question. */
+  const [said, setSaid] = useState(0);
   const [dialog, setDialog] = useState<
     "company" | "key" | "disconnect" | "choice" | null
   >(connecting ? (method === "key" ? "key" : "company") : null);
@@ -488,6 +503,22 @@ export function AccountRow({
   const keptOnly = reason === "no-secret";
   const canCheck = c?.state === "connected" && !keptOnly;
   const date = dateText(c?.connected_at ?? null, locale);
+  /** Says so, and asks again, where the service changed under the question. */
+  function moved() {
+    if (!oneAct || switches === offNow) return false;
+    setSwitches(offNow);
+    setError("");
+    setSaid((times) => times + 1);
+    return true;
+  }
+  const untested = oneAct && !!row.unverified;
+  const alsoOn = switches
+    ? fmt(
+        row.offered.personal
+          ? copy.company.alsoOn
+          : copy.company.alsoOnCompanyOnly,
+      )
+    : "";
   function close() {
     if (connecting) {
       sheet.close();
@@ -496,15 +527,28 @@ export function AccountRow({
     setDialog(null);
     setFields({});
     setError("");
+    setSaid(0);
   }
+  const changed = said > 0 && (
+    <ChangedMeanwhile key={said} text={fmt(copy.company.switchMoved)} />
+  );
   function start() {
+    if (moved()) return;
     setLeaving(again ? "again" : "primary");
     setMessage("");
     const navigate = (target: string) =>
       closeSettingsLayers(() => window.location.assign(target));
     void run(
       (signal) =>
-        signIn(row.service_id, scope, true, signal, navigate, first?.value),
+        signIn(
+          row.service_id,
+          scope,
+          true,
+          signal,
+          navigate,
+          first?.value,
+          ...(switches ? ([true] as const) : []),
+        ),
       close,
       // Nothing changes here yet, and nothing waits for the next read.
       { update: (data) => data },
@@ -715,6 +759,9 @@ export function AccountRow({
           onConfirm={start}
           error={error}
           approvals
+          notice={changed}
+          also={alsoOn}
+          untested={untested}
         />
       )}
       {dialog === "choice" && c && row.choices && (
@@ -796,8 +843,16 @@ export function AccountRow({
           returnFocus={asker}
           onClose={close}
           onConfirm={() =>
+            !moved() &&
             void run(
-              (signal) => saveKey(row.service_id, fields, signal, first?.value),
+              (signal) =>
+                saveKey(
+                  row.service_id,
+                  fields,
+                  signal,
+                  first?.value,
+                  ...(switches ? ([true] as const) : []),
+                ),
               () =>
                 setDone(
                   [
@@ -814,6 +869,8 @@ export function AccountRow({
             )
           }
         >
+          {changed}
+          {untested && <NotTested />}
           {introduces && (
             <>
               <p>{entryText(row.description, language)}</p>
@@ -824,6 +881,7 @@ export function AccountRow({
             <CompanyTerms row={row} approvals first={first} />
           )}
           <p>{fmt(copy.key.intro)}</p>
+          {alsoOn && <p>{alsoOn}</p>}
           {row.key_fields?.map((field) => {
             const hint = entryText(field.help, language);
             const id = `${fieldPrefix}-${field.name}`;

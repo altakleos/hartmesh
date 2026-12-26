@@ -2,6 +2,7 @@ import { ADDED_SENTENCE } from "@/core/agent-instances/added-sentence";
 import { DEFAULT_PRODUCT_NAME } from "@/core/product";
 
 import { chatModelsEn } from "./chat-models-en";
+import { chatOptionsEn } from "./chat-options-en";
 import { connectionsEn } from "./connections-en";
 import { interruptedReplyEn } from "./interrupted-reply";
 import { modelSummaryEn } from "./model-summary-en";
@@ -26,6 +27,7 @@ export function createEnUS(product: string): Translations {
   return {
     aiModels: modelSummaryEn,
     chatModels: chatModelsEn,
+    chatOptions: chatOptionsEn,
     connections: connectionsEn,
     people: {
       you: "You",
@@ -770,8 +772,8 @@ export function createEnUS(product: string): Translations {
         takeOff: (person) => `Take ${person} off the list`,
         givesOne: (name) =>
           `The people you add can talk to ${name}, open its library and see its assignments. They cannot read your conversations, and you cannot read theirs. Sharing gives ${name} none of their files.`,
-        peopleGetOne: (remembers) =>
-          `The people you add can use it, open its library, see its assignments and read its instructions. They can't open your conversations${remembers ? ", but it may tell them things you told it" : ""}.`,
+        peopleGetOne: (remembers, onlyOpenTasks) =>
+          `The people you add can use it, open its library, see ${onlyOpenTasks ? "the tasks that are open to everyone" : "its assignments"} and read its instructions. They can't open your conversations${remembers ? ", but it may tell them things you told it" : ""}.`,
         failedOne: (name) => `${name} could not be shared. Try again.`,
         failedMany: "The sharing could not be changed. Try again.",
         sharedTitle: "Shared",
@@ -2717,6 +2719,15 @@ export function createEnUS(product: string): Translations {
       voiceDetail: "Your words are typed into the box for you to check",
       type: "Type a question",
       typeDetail: "Ask in your own words",
+      startAnother: "Start another way",
+      answerPlaceholder: "Type your answer",
+      useApp: (product: string, app: string) => `Use ${product} in ${app}`,
+      useAppDetail: "Ask, send files and get answers on your phone",
+      useChatApp: (product: string) => `Use ${product} in a chat app`,
+      appsEither: (apps: string[]) =>
+        `${apps.slice(0, -1).join(", ")} or ${apps.at(-1)}`,
+      appsAndMore: (first: string, second: string, total: number) =>
+        `${first}, ${second} and ${total - 2} more`,
     },
     composer: {
       message: "Message",

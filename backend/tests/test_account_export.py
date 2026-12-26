@@ -1439,6 +1439,7 @@ def test_a_prepared_export_rechecks_synth_access_before_disclosing_it(tmp_path, 
         monkeypatch.setattr(account_export, "preferences_export_document", AsyncMock(return_value=None))
         monkeypatch.setattr(account_export, "service_questions_export_document", AsyncMock(return_value=None))
         monkeypatch.setattr(account_export, "password_links_export_document", AsyncMock(return_value=None))
+        monkeypatch.setattr(account_export, "model_choices_export_document", AsyncMock(return_value=None))
         monkeypatch.setattr(account_export, "administrator_sources_export_document", AsyncMock(return_value=None))
         monkeypatch.setattr("app.gateway.storage_spaces.human_lookup", lambda _store: AsyncMock(return_value=object()))
         monkeypatch.setattr(account_export, "_telegram_synths", AsyncMock(side_effect=lambda _session, _user_id, refs: set() if revoked else set(refs)))
@@ -1817,6 +1818,32 @@ async def test_the_archive_says_when_the_person_got_a_link_to_choose_their_passw
     links.assert_awaited_once_with(A_ID)
     assert json.loads(entries["password-links.json"]) == rows
     assert b"`password-links.json`" in entries["README.md"]
+
+
+@pytest.mark.anyio
+async def test_the_archive_has_the_models_the_person_chose_for_their_conversations(tmp_path, monkeypatch) -> None:
+    from datetime import UTC, datetime
+
+    from deerflow.persistence import engine
+    from deerflow.persistence.thread_model_choices import ThreadModelChoices
+
+    deployment = _Deployment(tmp_path, monkeypatch)
+    entries = _archive(await deployment.export(PERSON_A))
+    assert "model-choices.json" not in entries and b"model-choices" not in entries["README.md"]
+
+    document = account_export.model_choices_export_document
+    rows = [{"thread_id": "t", "model_name": "large", "mode": None, "changed_at": datetime(2026, 1, 1, tzinfo=UTC)}]
+    monkeypatch.setattr(ThreadModelChoices, "of", AsyncMock(return_value=rows))
+    monkeypatch.setattr(engine, "get_session_factory", lambda: object())
+    told = await document(A_ID)
+    ThreadModelChoices.of.assert_awaited_once_with(A_ID)
+    assert told == [{**rows[0], "changed_at": "2026-01-01T00:00:00+00:00"}]
+
+    monkeypatch.undo()
+    deployment = _Deployment(tmp_path / "again", monkeypatch)
+    monkeypatch.setattr(account_export, "model_choices_export_document", AsyncMock(return_value=told))
+    entries = _archive(await deployment.export(PERSON_A))
+    assert json.loads(entries["model-choices.json"]) == told and b"`model-choices.json`" in entries["README.md"]
 
 
 @pytest.mark.anyio

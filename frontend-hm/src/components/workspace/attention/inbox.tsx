@@ -95,6 +95,7 @@ export function State({
     queryFn: ({ signal }) => getWork(row.instance_id, row.work_id, signal),
     enabled: view !== "pending" && row.state === "answered",
     retry: false,
+    gcTime: 0,
     refetchInterval: 30000,
   });
   const owner = usePersonName(

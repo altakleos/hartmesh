@@ -30,7 +30,8 @@ from langchain_core.messages import BaseMessage, ChatMessage, HumanMessage, Syst
 from langchain_core.messages.utils import convert_to_messages
 from langgraph.types import Command
 
-from app.gateway.auth_disabled import AUTH_DISABLED_USER_ID, AUTH_SOURCE_INTERNAL, get_auth_disabled_user, is_auth_disabled
+from app.gateway import chat_model_choice, first_page
+from app.gateway.auth_disabled import AUTH_DISABLED_USER_ID, AUTH_SOURCE_INTERNAL, AUTH_SOURCE_SESSION, get_auth_disabled_user, is_auth_disabled
 from app.gateway.authz import require_cancel_permission_if, resolve_route_permissions
 from app.gateway.channel_execution import CHANNEL_TURN_ID_KEY, ChannelExecutionProofError, ChannelExecutionReceipt, ChannelExecutionRequest, receipt_from_run_kwargs
 from app.gateway.channel_execution_reads import channel_lookup_unavailable, live_channel_human
@@ -52,6 +53,7 @@ from app.gateway.run_models import RunCreateRequest
 from app.gateway.run_origin import INTERFACE_REQUEST, REPLY_DESTINATION, resolve_request_origin, stamp_reply_destination
 from app.gateway.storable_text import make_storable, refuse_unstorable
 from app.gateway.utils import sanitize_log_param
+from app.gateway.who_can_see_here import bind_for_the_ai
 from app.mcp_tasks.errors import PermanentNotificationError
 from deerflow.agent_instances.contract import AgentDenied
 from deerflow.agents.human_input import HumanInputResponse, extract_unanswered_human_input_request, read_human_input_response
@@ -127,7 +129,7 @@ from deerflow.runtime.secret_context import (
 )
 from deerflow.runtime.stream_modes import normalize_stream_modes
 from deerflow.runtime.turn_phases import mark_first_stream_text
-from deerflow.runtime.user_context import reset_current_user, set_current_user
+from deerflow.runtime.user_context import get_effective_user_id, reset_current_user, set_current_user
 from deerflow.sandbox.lease import SANDBOX_SERVER_OWNED_CONTEXT_KEYS
 from deerflow.scheduler.runtime import ScheduledLaunchClaim, scheduler_tools_enabled
 from deerflow.scheduler.schedules import validate_timezone
@@ -3274,6 +3276,20 @@ async def _start_run(
         # that carries agent configuration (model_name, thinking_enabled, etc.).
         # Only agent-relevant keys are forwarded; unknown keys (e.g. thread_id) are ignored.
         merge_run_context_overrides(config, getattr(body, "context", None), internal=is_internal_caller)
+        writer = owner_user_id or str(getattr(user, "id", None) or get_effective_user_id())
+        left_choice = None
+        if work_attempt is None and scheduled_task_runtime is None:
+            left_choice = await chat_model_choice.apply(
+                request.app,
+                config,
+                app_config=app_config,
+                thread_id=thread_id,
+                person=writer,
+                auth_source=getattr(request.state, "auth_source", None),
+                origin=origin,
+                channel=body_context.get("channel_name"),
+                told=body_context.get(chat_model_choice.TOLD),
+            )
         # The lead agent also reads legacy run config. Resolve it with the
         # same context precedence before creating the run.
         options = {**(config.get("configurable") or {}), **(config.get("context") or {})}
@@ -3531,6 +3547,9 @@ async def _start_run(
             and resolve_run_interaction_policy(config).mode is RunInteractionMode.INTERACTIVE
         ):
             run_ctx = replace(run_ctx, web_chat_lead=instance_execution is None, synth_web_queue=instance_execution is not None)
+        if work_attempt is None and scheduled_task_runtime is None and capture_intent is None and agent_job is None and resolve_run_interaction_policy(config).mode is RunInteractionMode.INTERACTIVE:
+            asker = instance_execution.requester.subject_id if instance_execution is not None else owner_user_id or (str(user.id) if user is not None else None)
+            run_ctx = replace(run_ctx, who_can_see=bind_for_the_ai(request, app_config, asker, thread_id=thread_id, origin=origin, alone=instance_execution is None, locale=ui_locale(config.get("context"))))
         if scheduled_task_runtime is not None:
             run_ctx = replace(run_ctx, scheduled_task_runtime=dict(scheduled_task_runtime))
         conversation_references = list(getattr(body, "conversation_references", None) or [])
@@ -3713,6 +3732,8 @@ async def _start_run(
                     abort_task.cancel()
                     abort_task.add_done_callback(_consume_task_result)
             owner = current_capture_io_owner()
+            if metadata_record is not None:
+                await chat_model_choice.keep(request.app, thread_id, writer, left_choice)
             if metadata_failure is not None and (owner is None or not owner.retired):
                 # Going on would leave words in a conversation that no row says is anybody's.
                 known = isinstance(metadata_failure, (LookupError, TimeoutError))
@@ -4111,6 +4132,19 @@ async def _start_run(
         # title from the checkpoint and calls thread_store.update_display_name
         # after the run completes.
 
+        # A new chat's rows are used by what a person sends the main assistant.
+        if (
+            first_page.FIRST_PAGE_READY
+            and getattr(request.state, "auth_source", None) == AUTH_SOURCE_SESSION
+            and user is not None
+            and instance_execution is None
+            and work_attempt is None
+            and current_human_message is not None
+            and scope_assistant_id == _DEFAULT_ASSISTANT_ID
+            and body.assistant_id in (None, _DEFAULT_ASSISTANT_ID)
+            and not scope_runtime_config.get("is_bootstrap")
+        ):
+            await first_page.note_sent(app_config, str(user.id), current_human_message.additional_kwargs)
         return RunStart(record, created=True, reused=False)
     finally:
         try:

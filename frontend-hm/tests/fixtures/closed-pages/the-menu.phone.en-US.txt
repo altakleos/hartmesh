@@ -1,0 +1,87 @@
+## /workspace/chats/new
+- navigation "Workspace":
+  - text: HartMesh
+  - button "Close the menu"
+  - link "New chat":
+    - /url: /workspace/chats/new
+  - list:
+    - listitem:
+      - link "Attention":
+        - /url: /workspace/attention
+    - listitem:
+      - link "Chats":
+        - /url: /workspace/chats
+    - listitem:
+      - link "Synths":
+        - /url: /workspace/synths
+    - listitem:
+      - link "Files":
+        - /url: /workspace/files
+    - listitem:
+      - link "Scheduled tasks":
+        - /url: /workspace/scheduled-tasks
+  - text: Recent chats
+  - paragraph: No chats yet. Your conversations will be listed here.
+  - list "Recent chats"
+  - list:
+    - listitem:
+      - button "Signed in as default@test.local. Settings and more": default@test.local Settings and more
+
+## /workspace/chats
+- navigation "Workspace":
+  - text: HartMesh
+  - button "Close the menu"
+  - link "New chat":
+    - /url: /workspace/chats/new
+  - list:
+    - listitem:
+      - link "Attention":
+        - /url: /workspace/attention
+    - listitem:
+      - link "Chats":
+        - /url: /workspace/chats
+    - listitem:
+      - link "Synths":
+        - /url: /workspace/synths
+    - listitem:
+      - link "Files":
+        - /url: /workspace/files
+    - listitem:
+      - link "Scheduled tasks":
+        - /url: /workspace/scheduled-tasks
+  - text: Recent chats
+  - paragraph: No chats yet. Your conversations will be listed here.
+  - list "Recent chats"
+  - list:
+    - listitem:
+      - button "Signed in as default@test.local. Settings and more": default@test.local Settings and more
+
+## the account's menu
+- dialog "default@test.local":
+  - heading "default@test.local" [level=2]
+  - paragraph: Signed in as default@test.local
+  - button "Settings"
+  - button "Download all my data"
+  - button "About HartMesh"
+  - button "Sign out"
+  - button "Close"
+
+## asked
+GET /api/agent-instances/notices
+GET /api/ai-models/summary
+GET /api/channels/providers
+GET /api/features
+GET /api/human-input ?limit&offset&view
+GET /api/models
+GET /api/plugins
+GET /api/scheduled-tasks
+GET /api/scheduled-tasks/notices
+GET /api/skills
+GET /api/suggestions/config
+GET /api/threads/{id}/uploads/limits
+GET /api/v1/auth/me
+GET /api/v1/auth/preferences
+GET /api/v1/themes
+POST /api/langgraph/threads/search {limit, metadata.deerflow_sidecar, metadata.parent_thread_id, offset, sort_by, sort_order}
+POST /api/langgraph/threads/search {limit, offset, select[], sort_by, sort_order}
+POST /api/threads/{id}/workspace/prewarm

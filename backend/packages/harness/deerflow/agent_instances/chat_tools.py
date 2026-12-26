@@ -1,6 +1,7 @@
 """Artifact-only chat offers; clients own presentation and explicit consent."""
 
 import json
+import re
 from datetime import datetime
 from hashlib import sha256
 from typing import Annotated, Literal
@@ -11,6 +12,7 @@ from langgraph.graph import END
 from langgraph.types import Command
 from pydantic import Field, StringConstraints, field_validator, model_serializer
 
+from deerflow.agent_instances import timed_tasks
 from deerflow.agent_instances.conversations import AGENT_EXECUTION_CONTEXT_KEY, AgentExecution
 from deerflow.agent_instances.run_paths import run_paths
 from deerflow.agent_instances.work_contract import Statement, StrictModel, WorkSource
@@ -43,7 +45,17 @@ def show_web_page(page: WebPageKey, runtime: ToolRuntime[dict | None]) -> ToolMe
 
 def chat_tools(execution: AgentExecution) -> list:
     """Tools for a normal conversation with a synth."""
-    return [show_web_page, save_to_library, propose_assignment] if execution.work is None else [show_web_page, save_to_library]
+    if execution.work is not None:
+        return [show_web_page, save_to_library]
+    return [show_web_page, save_to_library, as_tasks_are_read(propose_assignment, "everyone with access to you can", "whoever can read the assignment can")]
+
+
+def as_tasks_are_read(tool, before, now):
+    """The tool as the model reads it, with what is true once an assignment may be closed to others."""
+    if not timed_tasks.SYNTH_TASKS_READY:
+        return tool
+    # The words may be on two lines.
+    return tool.model_copy(update={"description": re.sub(r"\s+".join(before.split()), now, tool.description)})
 
 
 _HELPER_REFUSAL = "Only the synth itself can save to the library, not a helper."

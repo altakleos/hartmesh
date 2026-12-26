@@ -24,9 +24,9 @@ def limit_text(seconds, locale):
     return render("task.hour", locale) if seconds == 3600 else render("task.hours", locale, n=seconds // 3600)
 
 
-def with_next(body, key, locale, moment):
-    """Add when the task runs next. After several lines it has its own."""
-    sentence = render(key, locale, next=moment)
+def with_next(body, key, locale, moment, *, blocked=False):
+    """Add when the task runs next, or that its owner may not start it then. After several lines it has its own."""
+    sentence = render("denied.permission", locale) if blocked else render(key, locale, next=moment)
     return body + ("\n" if "\n" in body else "" if locale == "zh-CN" else " ") + sentence
 
 
@@ -46,7 +46,7 @@ def attempt_html(key, values, locale):
     else:
         body = _attempt_html(key, values, locale, title="").removeprefix("\n")
     if time["next"] is not None:
-        body = with_next(body, "task.again", locale, time["next"])
+        body = with_next(body, "task.again", locale, time["next"], blocked=time.get("blocked") is True)
     return render("task.unfinished", locale, task=time["task"]) + "\n" + body
 
 

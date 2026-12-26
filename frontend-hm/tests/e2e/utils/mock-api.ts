@@ -124,10 +124,15 @@ export type MockAPIOptions = {
     mcpTasksEnabled?: boolean;
     /** Report Queue/Steer support (`run_inputs`); off unless a spec opts in. */
     runInputs?: boolean;
+    chatModelChoice?: boolean;
+    whereTextGoes?: boolean;
     telegram?: Record<string, unknown> | null;
     /** What the server says of this person; the token counts follow it. */
     technicalScreens?: boolean;
     branding?: Record<string, unknown>;
+    /** The new chat's rows come from the server; off unless a spec opts in. */
+    firstPage?: boolean;
+    seats?: { allowed: number; in_use: number };
   };
   runStreamHandler?: (route: Route) => Promise<void>;
 };
@@ -333,6 +338,8 @@ export function mockLangGraphAPI(page: Page, options?: MockAPIOptions) {
     browserControlEnabled: options?.features?.browserControlEnabled ?? true,
     mcpTasksEnabled: options?.features?.mcpTasksEnabled ?? true,
     runInputs: options?.features?.runInputs ?? false,
+    chatModelChoice: options?.features?.chatModelChoice,
+    whereTextGoes: options?.features?.whereTextGoes,
     telegram: options?.features?.telegram ?? null,
     technicalScreens: options?.features?.technicalScreens ?? false,
   };
@@ -1444,17 +1451,24 @@ export function mockLangGraphAPI(page: Page, options?: MockAPIOptions) {
           browser_control: { enabled: featureFlags.browserControlEnabled },
           mcp_tasks: { enabled: featureFlags.mcpTasksEnabled },
           run_inputs: featureFlags.runInputs,
+          // Absent, as from a server that keeps no choices.
+          chat_model_choice: featureFlags.chatModelChoice,
+          where_text_goes: featureFlags.whereTextGoes,
           telegram: featureFlags.telegram,
+          first_page: options?.features?.firstPage,
           branding: options?.features?.branding,
           ui: { technical_screens: featureFlags.technicalScreens },
           storage_spaces: {
-            enabled: false,
-            state: "off",
+            // Seats are counted only where storage is on.
+            enabled: !!options?.features?.seats,
+            state: options?.features?.seats ? "ready" : "off",
             reason: null,
             own: "ready",
             user_spaces: false,
           },
-          accounts: { seats: { allowed: 0, in_use: 0 } },
+          accounts: {
+            seats: options?.features?.seats ?? { allowed: 0, in_use: 0 },
+          },
         }),
       });
     }

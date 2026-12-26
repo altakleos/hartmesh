@@ -7,13 +7,14 @@ from uuid import uuid4
 import pytest
 from _telegram_bot_test_support import ManualClock
 from _telegram_repository_test_support import db as db
+from _telegram_work_test_support import look_again
 from sqlalchemy import select
 from test_telegram_bot_adapter import message
 from test_telegram_work_news_delivery import prepare
 from test_telegram_work_source_delivery import work_delivery as work_delivery
 from test_work_attention_pages import work_pages as work_pages
 
-from app.telegram_bots.producer import _item
+from app.telegram_bots.producer import ProductSourceRetired, _item
 from deerflow.persistence.telegram_bots.model import TelegramActRow, TelegramCallbackRow, TelegramOutboxRow, TelegramPersonSettingsRow
 
 
@@ -132,6 +133,7 @@ async def test_reminder_obeys_quiet_summary_and_question_preferences(work_delive
         message(e.channel.bot.request, identity=2711)
     await e.sender.tick()
     await e.sender.drain()
+    await look_again(e)
     if expected == "sent":
         assert not e.dispatch_errors, e.dispatch_errors
     async with e.db.sessions() as reader:
@@ -140,6 +142,24 @@ async def test_reminder_obeys_quiet_summary_and_question_preferences(work_delive
     calls = [call for call in e.channel.bot.request.calls if call.endpoint == "sendMessage"]
     assert len(calls) == (expected == "sent")
     assert all(call.parameters["disable_notification"] is True for call in calls)
+
+
+@pytest.mark.asyncio
+async def test_nobody_is_reminded_to_resume_what_only_a_colleague_can(work_delivery, monkeypatch):
+    from deerflow.agent_instances import timed_tasks
+    from deerflow.persistence.agent_instances.work import AgentWorkRow
+
+    e = work_delivery
+    clock = ManualClock(e.sender.outbox.clock())
+    e.sender.outbox.clock = clock.now
+    item = await reminder(e)
+    async with e.db.sessions.begin() as writer:
+        await e.db.hold(writer, e.link.agent_ref, "casey", "shared")
+        work = await writer.get(AgentWorkRow, item.work_id)
+        work.giver_id, work.open_to_everyone = "casey", True
+    monkeypatch.setattr(timed_tasks, "SYNTH_TASKS_READY", True)
+    with pytest.raises(ProductSourceRetired, match="resumed"):
+        await prepare(e, item=item)
 
 
 async def change_work(e, item, action):
@@ -178,6 +198,7 @@ async def test_reminder_skips_after_actual_work_transition_at_final_boundary(wor
     clock.advance(3610)
     assert await e.sender.tick() == 1
     await e.sender.drain()
+    await look_again(e)
     assert changed and not [call for call in e.channel.bot.request.calls if call.endpoint == "sendMessage"]
     async with e.db.sessions() as reader:
         row = await reader.get(TelegramOutboxRow, item.id)
@@ -295,6 +316,7 @@ async def test_reminder_final_settings_fence_observes_summary_enable(work_delive
     clock.advance(3610)
     assert await e.sender.tick() == 1
     await e.sender.drain()
+    await look_again(e)
     assert len(reads) >= 2 and not [call for call in e.channel.bot.request.calls if call.endpoint == "sendMessage"]
     async with e.db.sessions() as reader:
         row = await reader.get(TelegramOutboxRow, item.id)

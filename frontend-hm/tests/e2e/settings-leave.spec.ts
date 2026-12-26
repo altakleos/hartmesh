@@ -270,3 +270,34 @@ test("Open custom agents opens in a new tab and leaves Settings open", async ({
     await expect(page).toHaveURL(/files\?settings=customAgents$/);
   }
 });
+
+test("a dialog opened from the palette keeps the focus through a second press @phone", async ({
+  page,
+  hasTouch,
+}) => {
+  mockLangGraphAPI(page, { threads: [] });
+  await openFiles(page);
+  const name = enUS.shortcuts.keyboardShortcuts;
+  const shortcuts = page.getByRole("dialog", { name, exact: true });
+  for (const touch of hasTouch ? [false, true] : [false]) {
+    await page.keyboard.press("ControlOrMeta+k");
+    const item = page.getByRole("option", { name: new RegExp(`^${name}`) });
+    const at = (await item.boundingBox())!;
+    const x = at.x + at.width / 2;
+    const y = at.y + at.height / 2;
+    if (touch) await page.touchscreen.tap(x, y);
+    else await page.mouse.click(x, y);
+    await expect(page.getByRole("dialog")).toHaveCount(1);
+    const holdsFocus = () =>
+      shortcuts.evaluate((dialog) => dialog.contains(document.activeElement));
+    await expect.poll(holdsFocus).toBe(true);
+    if (touch) await page.touchscreen.tap(x, y);
+    else {
+      await page.mouse.down({ clickCount: 2 });
+      await page.mouse.up({ clickCount: 2 });
+    }
+    await expect.poll(holdsFocus).toBe(true);
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+  }
+});

@@ -10,7 +10,7 @@ import pytest
 import pytest_asyncio
 from _storage_spaces_test_support import ALICE, BOB, operation
 from fastapi import HTTPException
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from test_agent_instances import instances as instances
 from test_agent_instances import set_access
 from test_agent_work_records import work as work
@@ -20,6 +20,7 @@ from test_work_internal_caller import app_for, install_launcher
 from deerflow.agent_instances import timed_tasks
 from deerflow.agent_instances.contract import AgentConflict, ResidentWorkLimit
 from deerflow.agent_instances.work_contract import DelegateWork
+from deerflow.config.auth_config import LOCAL_ACCOUNT_ISSUER
 from deerflow.persistence.agent_instances.model import AgentInstanceRow
 from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkRow
 from deerflow.persistence.run.model import RunChangeClockRow, RunRow
@@ -27,6 +28,8 @@ from deerflow.persistence.scheduled_task_details.model import ScheduledTaskDetai
 from deerflow.persistence.scheduled_task_events.model import ScheduledTaskEventRow
 from deerflow.persistence.scheduled_task_runs.model import ScheduledTaskRunRow
 from deerflow.persistence.scheduled_tasks.model import ScheduledTaskRow
+from deerflow.persistence.user.access import DisabledIdentityRow
+from deerflow.persistence.user.model import UserRow
 
 WORDS = "Read the guide. Then list the gaps."
 
@@ -300,17 +303,20 @@ async def test_what_is_refused_before_it_is_made_leaves_nothing(door):
 
 
 @pytest.mark.asyncio
-async def test_whoever_started_a_colleagues_task_is_told_so_although_it_closes_right_after(door, monkeypatch):
+async def test_whoever_started_it_for_a_giver_who_was_off_is_told_so_although_that_one_is_back_right_after(door, monkeypatch):
     from app.gateway import work_execution
 
     words = DelegateWork(operation_id=operation(), objective=WORDS, success_criteria="")
-    task = await door.service.work.delegate(actor=BOB, instance_id=door.instance.id, request=words, open_to_everyone=True)
+    task = await door.service.work.delegate(actor=BOB, instance_id=door.instance.id, request=words)
+    async with door.sf() as session, session.begin():
+        session.add(UserRow(id="bob", email="bob@example.com", password_hash="x", system_role="user"))
+        session.add(DisabledIdentityRow(issuer=LOCAL_ACCOUNT_ISSUER, subject="bob", disabled_at=datetime.now(UTC)))
     start = work_execution.activate_work_run
 
     async def closing(*args, **kwargs):
         scope = await start(*args, **kwargs)
         async with door.sf() as session, session.begin():
-            (await session.get(AgentWorkRow, task["id"])).open_to_everyone = False
+            await session.execute(delete(DisabledIdentityRow))
         return scope
 
     monkeypatch.setattr(work_execution, "activate_work_run", closing)
@@ -320,7 +326,7 @@ async def test_whoever_started_a_colleagues_task_is_told_so_although_it_closes_r
     assert answer.status_code == 200, answer.text
     said = answer.json()
     assert (said["id"], said["objective"], said["attempt"]["id"]) == (task["id"], WORDS, attempt.id)
-    # It is the answer to that one start. Asked for afterwards, the task is closed.
+    # It is the answer to that one start. Asked for afterwards, the task is the giver's again.
     async with door.client() as client:
         assert (await client.get(f"{door.path}/{task['id']}")).status_code == 404
 

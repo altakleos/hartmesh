@@ -47,6 +47,7 @@ export function AssignmentHistory({
     getNextPageParam: (page, _pages, offset) =>
       page.more ? offset + PAGE_SIZE : undefined,
     retry: false,
+    gcTime: 0,
   });
   const events = history.data?.pages.flatMap((page) => page.entries) ?? [];
 

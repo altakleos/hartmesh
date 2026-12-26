@@ -8,6 +8,7 @@ import json
 import secrets
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from urllib.parse import parse_qsl, urlencode, urlsplit
 
 from sqlalchemy import delete, select
@@ -15,7 +16,7 @@ from sqlalchemy import delete, select
 from app.connections import service_status
 from app.connections.authority import hold_person, lock_company_administrator
 from app.connections.company_choice import end_waiting
-from app.connections.store import ConnectionRefusal, unavailable
+from app.connections.store import ConnectionRefusal, Switching, unavailable
 from deerflow.mcp.service_catalog import ServiceEntry
 from deerflow.mcp.service_connections import first_choice, whom_to_ask
 from deerflow.mcp.service_credentials import sign_in_service_refuses
@@ -81,7 +82,7 @@ def _setup_needed(entry, *, unreadable=False):
     return ConnectionRefusal("setup-needed", f"{entry.name} is not set up on this installation right now. An administrator can set it up in Settings, Connections.", **({"cause": "secret-unreadable"} if unreadable else {}))
 
 
-def _entry(session, service, service_id, scope, user, administrator, *, returning=False, origin="own"):
+def _entry(session, service, service_id, scope, user, administrator, *, returning=False, origin="own", switching=None):
     if service.reason is not None:
         raise unavailable(service.reason)
     entry = service.catalog.entry(service_id)
@@ -93,7 +94,10 @@ def _entry(session, service, service_id, scope, user, administrator, *, returnin
         raise ConnectionRefusal("service-unknown", "This service is not on the list of services.", status=404)
     switch = session.get(ConnectionServiceRow, service_id, with_for_update=True)
     if not switch or not switch.enabled:
-        raise ConnectionRefusal("service-off", f"{entry.name} is switched off for this company. Ask an administrator to switch it on.")
+        # Only an attempt begun to switch it on passes, and only while nobody has moved the switch since.
+        if switching is None or (switch.enabled_at if switch else None) != switching.seen:
+            raise ConnectionRefusal("service-off", f"{entry.name} is switched off for this company. Ask an administrator to switch it on.")
+        service.refuse_taken_name(service_id)
     if getattr(entry.kinds, scope) != "sign-in":
         raise ConnectionRefusal("kind-not-offered", f"{entry.name} cannot be connected this way.", scope=scope)
     if scope == "company" and not administrator:
@@ -167,12 +171,17 @@ def _registered_connection_moved(session, entry, row, scope, user):
     return connection is not None and hosts_changed(connection.issued_hosts, connection_hosts(entry))
 
 
-def _start(service, service_id, scope, user, administrator, return_to, choice, registration, asked=False):
+def _switching(row):
+    return Switching(row.switch_seen_at) if row.switches_on else None
+
+
+def _start(service, service_id, scope, user, administrator, return_to, choice, registration, asked=False, *, switch_on=False):
     if service.reason is not None:
         raise unavailable(service.reason)
     with service.store.transaction(write=True) as session:
         hold_person(session, user)
-        entry = _entry(session, service, service_id, scope, user, administrator)
+        switching = service.switching(session, service_id, switch_on, scope, administrator)
+        entry = _entry(session, service, service_id, scope, user, administrator, switching=switching)
         row = session.get(ConnectionClientRow, entry.client_key, with_for_update=True)
         now = _now()
         if registration is not None:
@@ -208,6 +217,8 @@ def _start(service, service_id, scope, user, administrator, return_to, choice, r
                 client_origin=origin,
                 code_verifier_enc=service.store.cipher.wrap(_verifier_variable(hashed, entry, origin), verifier),
                 return_to=_return_path(return_to),
+                switches_on=switching is not None,
+                switch_seen_at=switching.seen if switching else None,
                 created_at=now,
                 expires_at=now + timedelta(minutes=15),
                 choice=choice,
@@ -222,14 +233,15 @@ def _start(service, service_id, scope, user, administrator, return_to, choice, r
         return entry.authorization_endpoint + ("&" if "?" in entry.authorization_endpoint else "?") + urlencode(params | entry.authorize_params)
 
 
-async def start(service, service_id, *, scope, user, administrator, return_to, product, choice=None):
+async def start(service, service_id, *, scope, user, administrator, return_to, product, choice=None, switch_on=False):
     """``choice``: what everybody may do with the company's account, saved once it is connected."""
     args = service, service_id, scope, user, administrator, return_to, choice
-    result = await _write(_start, *args, None)
+    begin = partial(_start, *args, switch_on=switch_on)
+    result = await _write(begin, None)
     if isinstance(result, NeedWord):
         if not await service_status.ask(service):
             raise not_answering(service, result.name, administrator)
-        result = await _write(_start, *args, None, True)
+        result = await _write(begin, None, True)
     if not isinstance(result, NeedRegistration):
         return result
     entry = result.entry
@@ -247,7 +259,7 @@ async def start(service, service_id, *, scope, user, administrator, return_to, p
     if not 200 <= status < 300 or not isinstance(new, str) or not new.strip() or len(new) > 255:
         detail = _error_message(body, redact=[v for k in ("client_secret", "registration_access_token") if isinstance(v := body.get(k), str)])
         raise ConnectionRefusal("registration-refused", f"{entry.name} refused to register this installation.", status=502, **({"service_message": detail} if administrator and detail else {}))
-    return await _write(_start, *args, (result.previous, new))
+    return await _write(begin, (result.previous, new))
 
 
 @dataclass(frozen=True)
@@ -299,7 +311,7 @@ def _consume(service, hashed, user, administrator, params):
         if not params.get("code") or (entry and entry.issuer and "iss" in params and params["iss"] != entry.issuer):
             return stop("service-refused", detail)
         try:
-            entry = _entry(session, service, row.service_id, row.scope, user, administrator, returning=True, origin=row.client_origin)
+            entry = _entry(session, service, row.service_id, row.scope, user, administrator, returning=True, origin=row.client_origin, switching=_switching(row))
             registered = service.store.registration(session, entry.client_key, row.client_origin, for_use=True)
             if not registered or registered.client_id != row.client_id:
                 return stop("setup-needed")
@@ -354,7 +366,7 @@ def _finish(service, hashed, user, administrator, exchange, outcome, detail, inv
         if tokens is not None:
             claims = _claims(tokens.get("id_token"))
             try:
-                entry = _entry(session, service, pending.service_id, pending.scope, user, administrator, returning=True, origin=exchange.origin)
+                entry = _entry(session, service, pending.service_id, pending.scope, user, administrator, returning=True, origin=exchange.origin, switching=_switching(pending))
                 registered = service.store.registration(session, entry.client_key, exchange.origin, for_use=True)
                 if registered is None or registered.client_id != exchange.client.client_id or _client(service, entry, registered) != exchange.client:
                     raise _setup_needed(entry)
@@ -364,6 +376,9 @@ def _finish(service, hashed, user, administrator, exchange, outcome, detail, inv
                 if private and not service.store.private_accounts_allowed(session, entry):
                     account = label
                     raise ConnectionRefusal("private-account", f"{entry.name} was not connected: this is a private account.")
+                if pending.switches_on:
+                    # Same transaction as the save below: either both are written or neither.
+                    service.switch_on_with_connection(session, entry.id, user, _switching(pending))
             except ConnectionRefusal as exc:
                 outcome = exc.reason
             else:

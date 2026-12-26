@@ -1,12 +1,18 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useLayoutEffect, useRef, useState } from "react";
 
+import { useTold, type Page } from "@/core/acts/told";
 import * as api from "@/core/agent-instances/api";
 import {
   synthRefusal,
   type RefusalReader,
 } from "@/core/agent-instances/refusals";
-import { respond, type InputRequest, type Reply } from "@/core/attention/api";
+import {
+  respond,
+  type Handed,
+  type InputRequest,
+  type Reply,
+} from "@/core/attention/api";
 import { useI18n } from "@/core/i18n/hooks";
 import { assignmentPagesTranslations } from "@/core/i18n/locales/assignment-pages";
 import { useSpaceActionSignal } from "@/core/spaces/lifetime";
@@ -23,6 +29,8 @@ export function useSubmission(
   reader: RefusalReader,
   activate: (record: api.WorkRecord) => Promise<void>,
   hold: (locked: boolean) => void,
+  /** Whether the reader can answer, and so is told of an answer from elsewhere. */
+  answers: boolean,
 ) {
   const { t, locale } = useI18n();
   const pages = assignmentPagesTranslations(locale);
@@ -31,7 +39,19 @@ export function useSubmission(
   const lock = useRef(false);
   const [sending, setSending] = useState<Submission>();
   const [retry, setRetry] = useState<Submission>();
-  const [failure, setFailure] = useState("");
+  const about = request?.id ?? record.id;
+  const refusal = useTold<string, Page>(
+    {
+      of: about,
+      stands: JSON.stringify([
+        record.status,
+        record.attempt?.id,
+        record.attempt?.status,
+        request?.state,
+      ]),
+    },
+    { busy: !!sending },
+  );
   const [stale, setStale] = useState(false);
   const [legacyAnswered, setLegacyAnswered] = useState<string>();
   const [changeRequest, setChangeRequest] = useState<{
@@ -44,6 +64,14 @@ export function useSubmission(
     attempt?: string;
   }>();
   const [combined, setCombined] = useState<Act>();
+  // Somebody it is not in the hands of: the server resumes it, not the page.
+  const handsOver = record.mine === null;
+  const [kept, setKept] = useState<{
+    work: string;
+    revision: number;
+    waitsFor: string | null;
+  }>();
+  const [faster, setFaster] = useState<{ by: string | null }>();
   const [target, focus] = useState("");
   const previous = useRef(request);
   const savedHere = useRef<string | undefined>(undefined);
@@ -54,7 +82,7 @@ export function useSubmission(
       last?.state === "pending" &&
       last.id === request?.id &&
       request.state === "answered" &&
-      reader.isOwner &&
+      answers &&
       savedHere.current !== request.id
     ) {
       setStale(true);
@@ -62,7 +90,7 @@ export function useSubmission(
       if (document.activeElement === document.body)
         focus("[data-stale-assignment]");
     }
-  }, [request, reader.isOwner]);
+  }, [request, answers]);
   useLayoutEffect(() => {
     if (!target || sending) return;
     const node = document.querySelector<HTMLElement>(target);
@@ -78,16 +106,20 @@ export function useSubmission(
     const signal = capture();
     setSending(action);
     setMissedStart(undefined);
-    setFailure("");
+    refusal.tell(null);
     setStale(false);
+    setKept(undefined);
+    setFaster(undefined);
     const key = [...queryKey, "record", record.id];
     let saved = false;
     try {
       let current: api.WorkRecord;
+      let handed: Handed;
       if ("reply" in action) {
         const updated = await respond(action.id, action.reply, signal);
         if (signal.aborted) return;
         saved = true;
+        handed = updated;
         if (action.act === "answer") savedHere.current = action.id;
         clear();
         client.setQueryData(
@@ -97,7 +129,12 @@ export function useSubmission(
         try {
           current = await api.getWork(record.instance_id, record.id, signal);
         } catch (error) {
-          if (!signal.aborted && action.resume && action.act === "answer")
+          if (
+            !signal.aborted &&
+            !handsOver &&
+            action.resume &&
+            action.act === "answer"
+          )
             setMissedStart({
               question: action.id,
               attempt: record.attempt?.id,
@@ -113,6 +150,7 @@ export function useSubmission(
         );
         if (signal.aborted) return;
         saved = true;
+        handed = current;
         clear();
         if (action.act === "changes" && action.command.note)
           setChangeRequest({
@@ -124,7 +162,14 @@ export function useSubmission(
       }
       if (signal.aborted) return;
       client.setQueryData(key, current);
-      if (action.resume) {
+      if (handsOver) {
+        if (handed.started === false)
+          setKept({
+            work: current.id,
+            revision: current.revision,
+            waitsFor: handed.waits_for ?? null,
+          });
+      } else if (action.resume) {
         setCombined(action.act);
         await activate(current);
       }
@@ -145,7 +190,14 @@ export function useSubmission(
       ) {
         setRetry(undefined);
         hold(false);
-        if (
+        if (error.status === 409 && error.reason === "already-answered") {
+          const { answered_by: by } = error.extra;
+          void client.invalidateQueries({ queryKey: ["attention"] });
+          await client.invalidateQueries({ queryKey });
+          setFaster({ by: typeof by === "string" ? by : null });
+          setStale(true);
+          focus("[data-stale-assignment]");
+        } else if (
           error.status === 409 &&
           (!error.reason ||
             error.reason === "work-changed" ||
@@ -176,16 +228,27 @@ export function useSubmission(
             focus("[data-stale-assignment]");
           }
         } else {
+          // It is closed by now, or no longer in the reader's hands.
+          if (
+            record.mine !== undefined &&
+            (error.status === 404 || error.reason === "not-giver")
+          )
+            void client.invalidateQueries({ queryKey });
           const file =
             typeof error.extra.path === "string"
               ? (error.extra.path.split("/").at(-1) ?? "")
               : "";
-          setFailure(
-            synthRefusal(t, error.reason, reader, {
-              file,
-              extra: error.extra,
-            }) ?? t.agentInstances.operationError,
-          );
+          refusal.tell({
+            of: about,
+            lost: false,
+            // The form goes with the question once it is answered.
+            wished: () => false,
+            said:
+              synthRefusal(t, error.reason, reader, {
+                file,
+                extra: error.extra,
+              }) ?? t.agentInstances.operationError,
+          });
           focus("[data-save-notice]");
         }
       } else {
@@ -217,7 +280,14 @@ export function useSubmission(
         : undefined,
     answeredHere: !!request && savedHere.current === request.id,
     legacyAnswered,
-    failure,
+    failure: refusal.said,
     stale: stale ? pages.stale : null,
+    /** Who answered before this answer came; null where that is not known. */
+    faster,
+    /** Who can resume it after this answer; null where nobody can. */
+    waitsFor:
+      kept?.work === record.id && kept.revision === record.revision
+        ? kept.waitsFor
+        : undefined,
   };
 }

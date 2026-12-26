@@ -17,9 +17,10 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.gateway.deps import require_admin_user
-from app.gateway.provider_keys import company, model_choices, model_overview
+from app.gateway.provider_keys import company, model_choices, model_overview, new_companies
 from app.gateway.routers import model_states, web_search
 from app.gateway.routers.auth import require_session_source
+from deerflow.config import where_text_goes
 from deerflow.persistence.engine import get_session_factory
 from deerflow.utils.file_io import await_drained
 
@@ -32,6 +33,7 @@ ERRORS = {
     "default": "This model is the default. Make another model the default first.",
     "only_model": "This is the only model switched on, so it stays on.",
     "changed": "Someone changed this a moment ago. Refresh to see it.",
+    "new_companies": new_companies.REFUSED,
     "unavailable": "The model settings are unavailable.",
     "busy": "Too many checks. Try again in a minute.",
     "missing": "This notice is no longer active.",
@@ -86,10 +88,14 @@ def _name(value):
 
 @router.put("/switch")
 async def switch(request: Request, actor=Depends(_admin)):
-    data = await _body(request, {"name", "on"}, {"name", "on"})
-    if type(data["on"]) is not bool:
+    ready = where_text_goes.WHERE_TEXT_GOES_READY
+    # ``companies``: those the page named as getting everybody's chats from now on; none when it leaves them out.
+    data = await _body(request, {"name", "on", "companies"} if ready else {"name", "on"}, {"name", "on"})
+    if type(data["on"]) is not bool or (shown := new_companies.ids(data.get("companies", []))) is None:
         refuse("invalid")
-    return await model_choices.switch(_sessions(), _name(data["name"]), data["on"], actor)
+    asked = await new_companies.asked(request, shown) if ready else None
+    facts = await model_choices.switch(_sessions(), _name(data["name"]), data["on"], actor, asked=asked)
+    return {**facts, **asked.told} if asked else facts
 
 
 @router.put("/default")

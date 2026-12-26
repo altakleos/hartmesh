@@ -8,7 +8,7 @@ explicitly through `ui.starters` or tenant `starters.json`, including empty over
 pack's `starters/`, else built in), entry by entry; no screen calls it yet.
 `job_catalog.py` reads the jobs a synth may begin with (customer's `roles.json`,
 else the pack's `roles/`, else `ui.roles`); both share `pack_list.py`. A service
-that is not offered is no fault: `listed()` hides the job or need. All of it waits
+that is not offered is no fault: `listed()` hides the job or need. Jobs wait
 behind `synth_start.SYNTH_START_READY`, never a setting. Closed, `tenant_bundle.py`
 reads `roles.json` and `test_synth_start_closed.py` pins every released answer.
 Ask `ui.technical_screens` AND administrator, never `ui.profile`, whether a person is shown them.
@@ -353,7 +353,8 @@ default they chose, held like the states (`hold_choices`, version-guarded,
 `NO_CHOICES` until the Gateway holds any; the embedded client never does). The
 merge caches on keys, states and choices, and the client's graph key includes
 them. Before `_place_lines`, `_apply_choices` records `row_infos()` (every row,
-switched off or not, with the keys serving it), drops each row switched off with
+switched off or not, with the keys serving it; `RowInfo.on` covers a switch and
+a list's `starts_off`), drops each row switched off with
 its key entries, and moves the default's entry to `models[0]`. A switch or
 default choice keeps the row name it was made under, the row's model
 (`Identity`: model provider and canonical id, as rows are joined) and whether
@@ -402,6 +403,12 @@ Only the operator check reads a candidate. The CLI reads `model_policy` from
 the effective or base render and never prints environment values.
 `model_policy.unread_fallbacks` names non-bundle rows that still set `fallbacks`;
 `describe` and `render_config.py --check` print `unread_fallbacks(name)` for each.
+What a list says about a model (`starts_off`, `good_for`) never stands on the
+row: `_marks` moves it into `model_policy.rows[]`, as `included` and the list's
+own `order` go into `model_policy`. On the row it could reach a client and
+would undo the checks of skill changes that wait for approval. Once any model
+has a heading, `company_keys._in_order` gives every surface the one order
+(`backend/docs/WHERE_TEXT_GOES.md`).
 A row's thinking fields (`model_lists.THINKING`) replace the provider entry's
 as one group; other fields fill in field by field. Every provider entry's
 `key_field` is `api_key`; a Google row's `gemini_api_key` or `google_api_key`
@@ -475,7 +482,9 @@ file lists removed from its entry, stops the Gateway. Load entries through
 `model_provider_catalog.load_providers` at connection service startup.
 Keep maker entries and images separate from routing. `maker_of` resolves
 aliases before matching prefixes. Serve only snapshot images to admin
-sessions through the provider catalogue router.
+sessions through the provider catalogue router. `recipient_catalog.py` reads
+`models/companies/`, the recipients of messages. Mistakes there become gaps and
+never cost a model: `backend/docs/WHERE_TEXT_GOES.md`.
 An entry keeps every model it ever had, so a saved key still finds its model's
 values; add models, never drop one. Each bundled row's request and answer: `tests/test_bundled_models_answer.py`.
 Keep provider defaults separate from complete deployment rows. In particular,

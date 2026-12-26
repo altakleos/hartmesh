@@ -32,11 +32,12 @@ NOW = datetime(2026, 1, 2, tzinfo=UTC)
 # Every route, schema and field the work adds to the Gateway's description.
 # Each part of the work adds its own here.
 ACTS = {"/api/synth-tasks", "/api/synth-tasks/{task_id}", *(f"/api/synth-tasks/{{task_id}}/{act}" for act in ("pause", "resume", "run", "withdraw"))}
-ATTENTION = {"/api/attention", "/api/synth-tasks/{task_id}/opened", "OpenedTask"}
+ATTENTION = {"/api/attention", "/api/synth-tasks/{task_id}/opened", "/api/agent-instances/{instance_id}/work/{work_id}/opened", "OpenedTask"}
 READS = {"/api/synth-tasks/{task_id}/earlier", "/api/tasks/scheduled", "/api/agent-instances/{instance_id}/tasks"}
 STARTS = {"/api/agent-instances/{instance_id}/work/start", "MakeAndStart"}
 SWITCH = {"/api/agent-instances/{instance_id}/work/{work_id}/open-to-everyone", "/api/synth-tasks/{task_id}/open-to-everyone", "TurnSwitch", "open_to_everyone"}
-ADDED_NAMES = {"synth_tasks", "done_when", "MakeTask", "ChangeTask", "TaskAct", "Times"} | ACTS | READS | ATTENTION | STARTS | SWITCH
+OTHERS = {"/api/agent-instances/{instance_id}/others-tasks", "/api/agent-instances/{instance_id}/others-tasks/{work_id}/stop", "StopOthers"}
+ADDED_NAMES = {"synth_tasks", "done_when", "MakeTask", "ChangeTask", "TaskAct", "Times"} | ACTS | READS | ATTENTION | STARTS | SWITCH | OTHERS
 
 
 def _as_recorded(answers, name):
@@ -156,7 +157,8 @@ def test_the_description_of_the_gateway_names_them_only_while_the_gate_is_open(m
     opened = create_app().openapi()
 
     assert [name for name in ADDED_NAMES if name in json.dumps(closed)] == []
-    assert _names(opened) - _names(closed) == ADDED_NAMES
+    # What is released says "attempt" in its sentences, so only the field with this name is new.
+    assert _names(opened) - _names(closed) == ADDED_NAMES | {"attempt"}
 
 
 def test_the_features_say_nothing_of_them(monkeypatch):

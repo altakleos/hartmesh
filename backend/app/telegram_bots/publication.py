@@ -225,6 +225,7 @@ PRESS_REPLIES = frozenset(
         "denied.accept",
         "denied.changes",
         "denied.other",
+        "denied.not_giver",
         "start.already",
         "start.not_settled",
         "start.needs_review",

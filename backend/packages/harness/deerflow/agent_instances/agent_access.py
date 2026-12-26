@@ -22,13 +22,19 @@ OWNER, SHARED = "owner", "shared"
 
 
 def meets(held) -> bool:
-    """Whether a relation read by these functions is access."""
-    return held in (OWNER, SHARED)
+    """Whether a relation read by these functions is access. One to a task of the synth, ``in-hand/shared`` say, includes it."""
+    return held in (OWNER, SHARED) or _to_a_task(held)
 
 
 def manages(held) -> bool:
     """Whether a relation read by these functions is the owner's."""
+    if _to_a_task(held):
+        raise TypeError("A relation to a task does not say whose the synth is")
     return held == OWNER
+
+
+def _to_a_task(held) -> bool:
+    return isinstance(held, str) and held.endswith(("/" + OWNER, "/" + SHARED))
 
 
 def may_answer(held, purpose) -> bool:
@@ -48,10 +54,23 @@ def people():
     return union_all(owners, shared).subquery()
 
 
-def has_access(user_id):
-    """``access`` in SQL, for a query that reads ``AgentInstanceRow``. A deleted synth gives nobody access."""
+def shared_with(user_id):
+    """What somebody else's synths say was shared with this person, to join: ``c.instance_id`` and ``c.shared_at``.
+
+    It does not look at the synth's status or at whether the synth is still shared.
+    """
     grant = AgentInstanceGrantRow
-    row = select(grant.user_id).where(grant.instance_id == AgentInstanceRow.id, grant.user_id == user_id).correlate(AgentInstanceRow).exists()
+    others = and_(AgentInstanceRow.id == grant.instance_id, AgentInstanceRow.owner_id.is_distinct_from(grant.user_id))
+    return select(grant.instance_id, grant.shared_at).join(AgentInstanceRow, others).where(grant.user_id == user_id).subquery()
+
+
+def has_access(user_id):
+    """``access`` in SQL, for a query that reads ``AgentInstanceRow``. A deleted synth gives nobody access.
+
+    ``user_id`` may be a column of that query, too.
+    """
+    grant = AgentInstanceGrantRow
+    row = select(grant.user_id).where(grant.instance_id == AgentInstanceRow.id, grant.user_id == user_id).correlate_except(grant).exists()
     return and_(AgentInstanceRow.status != "deleted", or_(AgentInstanceRow.owner_id == user_id, row))
 
 

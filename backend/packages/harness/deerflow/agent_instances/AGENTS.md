@@ -11,7 +11,9 @@ person has no access to answer alike. `AgentConversations` (`clause`, `allowed`,
 in it (`agent_conversation_participants`, not left), or whoever reads the assignment
 when its kind is `assignment`. `task_access.py` alone decides who reads a task; ask
 it, never only `agent_access`, and list new readers in `tests/support/task_ways.txt`
-(`test_nobody_reads_anothers_task.py` asks every route). A reserved attempt needs
+(`test_nobody_reads_anothers_task.py` asks every route). `others_tasks.py` tells the
+synth's owner only whose tasks they cannot read and how each stands, and stops the
+attempt whose key was shown. A reserved attempt needs
 only the synth: it goes on when its person no longer reads the task. Callers keep their own refusals, locks and transactions.
 A Home is in company custody and holds one grant, the resident's (19). `area` is
 the host acting on it for one person with the rights their access gives
@@ -419,7 +421,8 @@ its `enabled` is not read and a brief without one has its defaults.
 Model self-update cannot change it or synthesize defaults into old snapshots.
 
 `timed_tasks.SYNTH_TASKS_READY` is false: tasks at set times are built behind it,
-and `test_synth_tasks_closed.py` compares whole released answers. Open, a person's
+and `test_synth_tasks_closed.py` compares whole released answers. The Gateway gives
+the scheduler `SynthWorker` at its start only while it is true. Open, a person's
 `success_criteria` may be `""` (`FinishLine`; never null): no reader shows a heading
 for it, and the synth's Work context leaves it out. `derive` still demands one, and so
 does a new Telegram draft. `ownership.py` changes a synth's tasks in its own transaction
@@ -430,10 +433,13 @@ Spaces, synth, task, times, Work, in that order. Only the owner goes on with a t
 and only with its newest (`timed_tasks.require_newest`); of a repeating task `changes_requested`
 is also allowed on a result nobody reviews. The date of a one-time task resumes work that waits
 for Resume, and Resume uses up that date (`use_up_date`, in `reserve`). `timed_task_views` reads their state
-from the newest Work, as `holds_back` does, in a fixed number of queries. `attention.Attention`
+from the newest Work, as `holds_back` does, in a fixed number of queries; `next_blocked` is
+why the next time would start nothing (`synth_worker.with_rights` adds the owner's rights). `attention.Attention`
 merges questions with results and failed times, which wait until the owner opens their `key`.
 `task_name` alone names a task from its words. `POST …/work/start` (`make_and_start`) derives its
 start from the Work, so a repeat finds both; once the Work exists, a refusal is in the answer.
+`app/gateway/answer_starts.py` starts what somebody else than the holder answered, as the holder's;
+at a Gateway start also what such an answer of the last hour was left without.
 The assistant's tasks: an empty title names one after its words, `done_when` is no goal; both
 stand in `ScheduledTaskDetailsRow`, and a task without a row has a name of its own. An `operation_id` makes one task (`create_once`).
 

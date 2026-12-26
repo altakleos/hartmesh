@@ -34,18 +34,6 @@ a delayed host ACK does not invalidate an explicit reply.
 receipts and named-file ACKs. `work_file_handoff.py` transfers explicit Send-as-new
 choices before chat publication. `work_file_albums.py` collects; `work_album_*`
 owns group capture, receipts, recovery choices and whole ACK. Runtime installs controllers.
-`work_untied_inputs.py` asks before saving unquoted text after the last acknowledged
-Work question, after ordinary clarification routing. Its durable `work_answer`
-route becomes version3 Work input only on the actual Yes callback; No owns one
-ordinary callback publication. Replays reconcile receipts without resubmission.
-`work_untied_delivery.py` joins current claim/input/source/choice facts to final
-account and grant checks at the SDK fence. Keep JSON types and the original input
-snapshot intact across awaited admission; all public operations drain cancellation.
-`work_retained_drafts.py` settles a retained review note on Edit/Discard and a typed
-decision on Back/Add note; it creates no Work action. Final input/action/source
-checks include the transition's own settlement. Editing opens a separate prompt
-against the complete displayed basis. Review-note controls inherit the original input's
-24-hour age, including after repeated refreshes.
 `work_input_refresh.py` preserves typed decisions and review notes across changed
 confirmations. Only unreserved controls or an exact conclusive refusal may refresh;
 unknown/missing journals stay held. A fresh full ACK and press own any new action.
@@ -60,12 +48,7 @@ Capture precedes admission; stored-input resume never reconstructs an Update or
 retries an unknown action. Typed decision confirmations own their original input
 until outcome delivery.
 
-`work_comment_cards.py` supplies receipt-owned outcome V5: saved comments return
-a full current decision/review with fresh controls, while legacy plain outcome
-ACKs remain readable. Further replies own distinct Respond operations. Request
-previews and full comment outcomes share `work_source_spaces.py` for final joined
-Space READ checks; comment publication uses that proof too. Multipart recovery
-preserves the original operation and ACKs.
+Saved comments, unquoted answers and retained drafts: [Work guide](../../docs/TELEGRAM_WORK.md#comment-cards-untied-inputs-and-retained-drafts).
 
 The optional `work_callbacks.py` dispatcher composes existing Work owners; the
 runtime installs it. Stale callbacks refresh only
@@ -76,8 +59,11 @@ outcome and original Act body, then serializes one attempt for that displayed
 attempt count. Delivery ACK and both kinds of shown controls share
 `acknowledged_parts`; keep full typed receipts before any control authority.
 Work outcomes fence controls, receipts, sources and claims. Receipt observation never retries actions. Decision edits follow confirmed callback ancestry and show the Work event time.
-A question waits for the synth's owner and is passed to nobody: `questions.py`
-says whose it is, and only the owner's effects commit. `work_passed_on.py` closes
+A question waits for the synth's owner and is passed to nobody. `task_relations.py`
+alone says whom a message about a task waits for: ask it, never compare with the
+synth's owner. `attention_authority.py` adds the reader's relation to every task a
+source reads to its one last query, once scheduled tasks are ready; a row named
+beside the subject is aliased `BESIDE`. `work_passed_on.py` closes
 unfinished actions and unsent notices of earlier releases that passed one on; their
 buttons answer `stale.not_waiting`. Start names no conversation. A saved Start that
 names one is closed as `conversation-changed`, never sent. Work effects lock instance → link → Act, recheck authority after providers, and
@@ -413,46 +399,22 @@ place: a sealed route and every required delivery must be sent/skipped. An
 auxiliary receipt never completes unfinished processing. Borrowed helpers share
 the caller's writer/session and never own its commit or rollback.
 
-Managed publication custody uses frozen `PublicationRecord`/scope/origin DTOs.
-Reserve a new model-turn identity and versioned execution receipt atomically;
-never adopt a receiptless legacy publication as dispatch-not-started. Exact replay
-compares complete saved origins, canonical input, target, thread and endpoint.
-Dispatch marker/run ID are fresh observations, not immutable caller identity.
-The marker is irreversible and permits one winner; ambiguous commit never
-authorizes another dispatch. Managed explicit retry uses a newly saved callback input.
-The mandatory original-attempt `PublicationGuard` borrows a same-engine writer,
-checks current human/account/connection/link custody and requires literal True
-after its final awaited authority read. Flush mutations before that final guard;
-only commit follows. Keep link/custody -> primary outbox -> sorted inbox order.
-Borrowed publication lookup returns a fresh record and detached complete rows.
-Owned SQL units retain execute/fetch/commit/rollback/exit through cancellation.
-`plan_verified_publication_reply` and closed fixed notices share `reply:<turn_id>` and
-atomic route sealing. Exact canonical proof/presentation replay retains actual
-part acknowledgements; changed plans refuse. Frozen visible-text ranges use
-codepoints, while Telegram chunk limits use UTF-16.
-Strict remote source and artifact/action eligibility stay mandatory. See
-[publication custody](../../docs/TELEGRAM_PUBLICATION_CUSTODY.md).
+Read [publication custody](../../docs/TELEGRAM_PUBLICATION_CUSTODY.md) before changing
+publication reservation, replay, the dispatch marker, `PublicationGuard`, lock order or
+`plan_verified_publication_reply`. Records, scopes and origins are frozen DTOs; dispatch
+marker and run ID are fresh observations, not immutable caller identity. An ambiguous
+commit never authorizes another dispatch. Managed explicit retry uses a newly saved
+callback input. The guard must return literal True after its final awaited authority
+read: flush mutations before it; only commit follows. Borrowed publication lookup returns
+a fresh record and detached complete rows. Strict remote source and artifact/action
+eligibility stay mandatory.
 
 `publication.py` supplies finite callable dispatch/observe/read operations, not an
 input handler or recovery scheduler. Accept only complete saved groups with a
 closed trusted `input_profile`; unknown input refuses. Media and forwarded
-material use their V2 projection.
-An actual bus reservation precedes the irreversible marker. Only its winner may
-commit synchronously after the original creating fence, with no intervening await.
-Bounded progressing discovery must complete before adopting a unique exact run.
-Root attempt thread/endpoint bookmarks supplement authoritative remote proof.
-Owned reserve/marker/bind and verified-primary operations invoke optional public
-`prepare_publication_guard` after codecs, immediately before opening their writer;
-borrowed checks retain same-engine account/custody and no provider work. This is a
-point-in-time policy fence, not cross-system policy atomicity. V2 primary bases
-retain both proofs, inventory and frozen presentation; another saved basis is
-never adopted.
-The existing sender borrows `ModelSource` and rereads every unsent model part.
-Part shape cannot turn a model basis into a fixed source. Unknown/nonempty output
-stays held. Phase one closes creating/sending but retains authorized final reads
-through manager drain; final stop drains coordinator cleanup before the same HTTP
-owner. Failed cleanup retains that owner and listener for retry. Explicit document
-2 uses generic live-host NoUser qualification; see [turn execution](../../docs/TELEGRAM_TURN_EXECUTION.md).
+material use their V2 projection. Another saved primary basis is never adopted.
+Read [turn execution](../../docs/TELEGRAM_TURN_EXECUTION.md) before changing dispatch, run
+discovery, `prepare_publication_guard`, primary bases, `ModelSource` rereads or shutdown.
 
 `gateway_client.py` owns one public SDK/HTTPX client for the independently resolved
 LangGraph URL, prepared TLS, finite timeouts and no environment proxy/key discovery.
@@ -537,6 +499,17 @@ gives them an outcome, because a row with none is claimed again every second ahe
 rest of its bot's deliveries: `SourceGone` skips the row and ends what hung on it, its
 Retry delivery and a prompt it would have shown, which settles its message, with
 `delivery.gone` and no Retry, since no retry can send it, and `SourceNotRead` backs off.
+A third, `ProductSourceRetired`, cannot tell a gone source from one that moved between two
+reads of one claim, so `_run` decides for every family. The third claim in a row that meets
+it or a refusal (`SOURCE_LOOKS`) skips the row; after the first, a claim counts only if
+`source_state` is the same before and after it. A message between looks goes behind every
+other one of its chat. A source that keeps moving, or a row that
+cannot be prepared while its person may be written to, ends after `HELD_FOR` with a warning.
+Raise `SourceEnded` where the source is known to be gone or unreadable: the row ends at once.
+`retire_obsolete_status` ends at once a status edit whose status message was skipped, never
+existed or already shows the current revision.
+Never add a second read to a source for this; add a new fact that messages are written from
+to `source_state`.
 Raw `send_part` returns acknowledgement IDs and calls no planner.
 `defer_token_verification` journals only the closed classification continuation
 of an observed failure. A server wait releases its claim; an unverified network
@@ -658,20 +631,11 @@ facts at delivery. `access.agent_off` names neither the synth nor its owner and 
 Instance conversation/publication and policy authority use the same
 host binding and current access. Read [their lifecycle rules](../../docs/TELEGRAM_BOT_LIFECYCLE.md#instance-conversations-and-policy)
 before changing `publication_authority.py`, `policy.py`, `presentation.py`,
-`roles.py`, or instance delivery.
-Lifecycle deletion requires a confirmed deleted row; missing service authority
-keeps the link. Public profile target evidence lives in `notices.profile_target`.
-Every synth has a policy: its owner changes it, everyone with access reads its
-value. Browser setup requires current access, the policy and execution readiness
-before token inspection. It repeats preflight after the token roundtrip, then
-borrows the capacity writer for locked instance/grant and policy checks on the
-same service/engine. Final human/service authority follows every capacity read.
-Same-bot token repair keeps current access checks but remains available during
-policy/execution holds or archival; a different-bot replacement uses new-setup
-rules. Exact committed replacement receipts still settle without fresh mutation.
-Suspended instances remain connectable;
-provisioning, deleted and archived instances do not. No readiness/provider read
-opens another session inside that writer. Profile 5 gives ordinary bots
-`/synths`; a raised `PROFILE_VERSION` republishes every bot's menu once.
+`roles.py`, browser setup, lifecycle deletion or instance delivery.
+Browser setup repeats preflight after the token roundtrip, then borrows the capacity
+writer; no readiness/provider read opens another session inside it. Exact committed
+replacement receipts still settle without fresh mutation. Provisioning, deleted and
+archived instances are not connectable. A raised `PROFILE_VERSION` republishes every
+bot's menu once.
 
 Managed turns run with `recursion_limit` 1000 (`EXECUTION_RUN_CONFIG` in `app/channels/manager.py`), matching web chats and scheduled runs; a configured channel session value overrides it and the Gateway clamps to `max_recursion_limit`.

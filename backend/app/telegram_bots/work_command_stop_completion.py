@@ -33,6 +33,7 @@ async def complete_selected(plans, link, mark, writer, *, guard):
     basis = command_basis(mark)
     from app.telegram_bots.work_command_stop_answers import answer_receipt_delivery, selected_answer
     from app.telegram_bots.work_command_stop_origins import read_command_choice
+    from app.telegram_bots.work_command_stop_others import ends_as_owner, others_receipt
 
     await read_command_choice(writer, link, basis)
     owned = []
@@ -41,6 +42,11 @@ async def complete_selected(plans, link, mark, writer, *, guard):
         if answer is None:
             return
         owned.append(answer.id)
+    if ends_as_owner(basis):
+        others = await others_receipt(writer, mark, basis)
+        if others is None:
+            return
+        owned.append(others.id)
     for target in selected_targets(basis):
         identity = operation_id(basis["input"], target)
         act = await writer.get(TelegramActRow, identity, with_for_update=True, populate_existing=True)

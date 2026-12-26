@@ -4,6 +4,7 @@ from uuid import uuid4
 
 import pytest
 from _telegram_repository_test_support import db as db
+from _telegram_work_test_support import look_again
 from sqlalchemy import select
 from test_telegram_work_control_admission import admissions, review_confirmation, stage
 from test_telegram_work_interaction_delivery import guard_for, open_view, selected
@@ -184,6 +185,7 @@ async def test_refresh_dispatch_requires_its_exact_consumed_origin(work_delivery
     e.clock.advance(10)
     await e.sender.tick()
     await e.sender.drain()
+    await look_again(e)
     assert not [call for call in e.channel.bot.request.calls[before:] if call.endpoint == "sendMessage"]
     async with e.db.sessions() as reader:
         assert (await reader.get(TelegramOutboxRow, identity)).state == "skipped"

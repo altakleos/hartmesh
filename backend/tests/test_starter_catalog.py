@@ -135,7 +135,7 @@ def test_the_old_form_is_read_as_rows_that_write_into_the_box(tmp_path):
         ({"id": "a", "title": words("T")}, "does: missing"),
     ],
 )
-def test_a_bad_entry_is_left_out_alone_and_reported_without_its_words(tmp_path, entry, said):
+def test_an_invalid_entry_drops_out_with_a_neutral_report(tmp_path, entry, said):
     result = load_starters(write_pack(tmp_path, [ask("before"), entry, ask("after")]), None)
 
     assert ids(result) == ["before", "after"]
@@ -154,6 +154,19 @@ def test_a_repeated_id_is_left_out_and_so_is_what_follows_the_sixth_entry(tmp_pa
         "starters[2].id: repeated",
         "starters[7] and later: more than 6 entries",
     ]
+    # A repeated one has its row.
+    assert result.left_out == ("row-7", "row-8")
+
+
+@pytest.mark.parametrize("where", ["pack", "customer"])
+def test_the_ids_of_entries_without_a_row_are_known_where_they_can_be_read(tmp_path, where):
+    entries = [ask("good"), ask("broken", days=99), "SECRET", {"id": 7}, {"id": "Not an id"}, {"id": "bare"}]
+    pack = write_pack(tmp_path / "pack", entries if where == "pack" else [ask("other", days=99)])
+    tenant = write_tenant(tmp_path / "tenant", {"format": 1, "starters": entries}) if where == "customer" else None
+
+    result = load_starters(pack, tenant)
+
+    assert (result.source, ids(result), result.left_out) == (where, ["good"], ("broken", "bare"))
 
 
 def test_a_very_long_list_is_reported_in_one_line(tmp_path):
@@ -239,8 +252,9 @@ def test_a_broken_file_is_reported_and_the_next_list_is_used(tmp_path, body, whe
 
 
 @pytest.mark.parametrize("where", ["pack", "customer"])
-def test_a_file_too_deep_to_walk_is_reported_like_a_broken_one(tmp_path, where, capsys):
+def test_a_file_too_deep_to_walk_is_reported_like_a_broken_one(tmp_path, where, capsys, monkeypatch):
     """The parser takes this depth, and a walk through what it gives does not."""
+    monkeypatch.setattr("app.gateway.first_page.FIRST_PAGE_READY", True)
     pack = write_pack(tmp_path / "pack", [ask("from-pack")])
     tenant = tmp_path / "tenant"
     body = '{"format": 1, "starters": [{"id": "deep", "title": ' + "[" * 1500 + "]" * 1500 + "}]}"
@@ -279,12 +293,16 @@ def test_a_field_the_document_does_not_have_is_said_and_the_rows_are_read(tmp_pa
     assert result.problems == ("starters/starters.json: unknown fields ignored",)
 
 
-def test_the_pack_report_names_the_rows_and_their_faults(tmp_path, capsys):
+def test_the_pack_report_names_the_rows_and_their_faults(tmp_path, capsys, monkeypatch):
     pack_report.main([str(tmp_path)])
     assert "starters:" not in capsys.readouterr().out
 
     write_pack(tmp_path / "pack", [ask(), ask("broken", days=99)])
     tenant = write_tenant(tmp_path / "tenant", "{SECRET")
+    pack_report.main([str(tmp_path / "pack"), "--tenant", str(tenant)])
+    assert "starters" not in capsys.readouterr().out
+
+    monkeypatch.setattr("app.gateway.first_page.FIRST_PAGE_READY", True)
     pack_report.main([str(tmp_path / "pack"), "--tenant", str(tenant)])
 
     out = capsys.readouterr().out

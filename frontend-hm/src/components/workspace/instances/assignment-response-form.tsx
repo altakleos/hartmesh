@@ -68,7 +68,13 @@ export function AssignmentResponseForm({
   retryRead,
   draftKey,
   resultOf,
+  holds,
+  askEveryone,
 }: {
+  /** The reader has the task in hand. Others can only answer, and it goes on. */
+  holds: boolean;
+  /** Stands beside the ways to answer. */
+  askEveryone?: React.ReactNode;
   /** The day of a result nobody has to review: all that can be asked for is a change of this one. */
   resultOf?: string;
   activation: WorkActivationProps;
@@ -406,7 +412,7 @@ export function AssignmentResponseForm({
           className={
             review
               ? "h-auto flex-auto px-2 whitespace-normal md:flex-none md:px-4"
-              : "text-primary h-auto shrink whitespace-normal"
+              : "text-primary h-auto shrink py-1.5 whitespace-normal"
           }
           variant={review ? "outline" : "ghost"}
           disabled={locked}
@@ -448,7 +454,12 @@ export function AssignmentResponseForm({
         </label>
         {open && error}
         <p className="text-muted-foreground -mt-2 text-sm" id={id + "help"}>
-          {review ? copy.changeHelp(name) : copy.whyHelp(name)}
+          {review
+            ? copy.changeHelp(name)
+            : // Nobody else can open a task that is closed or of a private synth.
+              record.open_to_everyone === undefined || record.open_to_everyone
+              ? copy.whyHelp(name)
+              : copy.whyHelpAlone}
         </p>
         {resultOf !== undefined && (
           <p className="text-muted-foreground -mt-2 text-sm" id={id + "once"}>
@@ -669,12 +680,12 @@ export function AssignmentResponseForm({
             decision ? (
               <>
                 {button("decide", copy.decideResume, true)}
-                {button("decide", copy.decideOnly, false, true)}
+                {holds && button("decide", copy.decideOnly, false, true)}
               </>
             ) : (
               <>
                 {button("answer", copy.saveResume, true)}
-                {button("answer", copy.saveOnly, false, true)}
+                {holds && button("answer", copy.saveOnly, false, true)}
               </>
             )
           ) : decision ? (
@@ -682,11 +693,13 @@ export function AssignmentResponseForm({
           ) : (
             button("answer", copy.save)
           ))}
+        {!retry && askEveryone}
       </div>
       {working && info && (
         <p className="text-muted-foreground text-sm">{copy.working(name)}</p>
       )}
       {info &&
+        holds &&
         request &&
         responses.at(-1)?.disposition !== "cannot_provide" &&
         (!retry || open) &&

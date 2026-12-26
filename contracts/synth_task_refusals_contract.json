@@ -1,9 +1,12 @@
 {
   "version": 1,
-  "description": "Values of reason that /api/synth-tasks*, the switch of a task and going on with a piece of a synth's task answer with, beside those every route of a synth has. A schedule that cannot be is refused with detail.code from scheduled_task_errors_contract.json.",
+  "description": "Values of reason that /api/synth-tasks*, the switch of a task, answering its question, stopping one of the closed tasks of others and going on with a piece of a synth's task answer with, beside those every route of a synth has. already-answered comes with answered_by, a person's id. A stop is refused with already-ended when the work it names is over, with newer-work when other work is running since, and with task-open when the owner can open the task now; none of them stops anything. A schedule that cannot be is refused with detail.code from scheduled_task_errors_contract.json.",
   "reasons": [
+    "already-answered",
+    "already-ended",
     "limit-reached",
     "newer-piece",
+    "newer-work",
     "not-giver",
     "not-owner",
     "ownerless",
@@ -12,8 +15,10 @@
     "private-synth",
     "review-required",
     "source-missing",
+    "stop-not-allowed",
     "task-changed",
     "task-finished",
+    "task-open",
     "task-withdrawn",
     "timed-task",
     "too-often"

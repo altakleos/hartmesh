@@ -8,7 +8,7 @@ from sqlalchemy import and_, func, select
 from sqlalchemy.orm import aliased
 
 from deerflow.agent_instances import agent_access, task_access, timed_tasks, work_files
-from deerflow.agent_instances.contract import PRIVATE, AgentConflict, AgentDenied, Refusal, WorkRefused
+from deerflow.agent_instances.contract import PRIVATE, AgentConflict, AgentDenied, NotGiver, Refusal, WorkRefused
 from deerflow.agent_instances.conversations import AgentConversations
 from deerflow.agent_instances.task_name import task_name
 from deerflow.agent_instances.work_contract import AssignmentFields, DelegateWork, WorkBlocker, WorkCommand, WorkOutcome, WorkReview, WorkSource
@@ -21,6 +21,11 @@ from deerflow.utils.file_io import await_drained
 
 UNRESOLVED = ("starting", "running", "stopping", "uncertain")
 _UNREAD = object()
+# What of an assignment only the synth's owner sets, whoever gave it.
+_OWNERS = frozenset({"priority", "due_at", "review_required"})
+# What somebody answers a synth with, and in whose hands the task was then: kept for the start that follows, told to nobody.
+ANSWERS = frozenset({"human_response", "input", "decide"})
+HELD_BY = "held_by"
 # Whose an assignment is and what was opened of it is no part of its history.
 _ASIDE = frozenset({"open_to_everyone", "giver_id", "news_from", "opened_key", "opened_by"})
 
@@ -49,6 +54,19 @@ class AgentWork:
         if owner:
             await self.agents.require_owner(view, held, session)
         return row, view
+
+    async def _require_in_hand(self, session, actor, view, work_id):
+        """Refuse somebody who reads the assignment and does not have it in hand. Until scheduled tasks are ready the synth's owner has them all."""
+        if not timed_tasks.SYNTH_TASKS_READY:
+            await self.agents.require_owner(view, view.access, session)
+        elif work_id not in await task_access.held_by(session, [work_id], actor.subject_id):
+            raise NotGiver
+
+    async def _require_may_stop(self, session, actor, view, attempt):
+        """The synth's owner ends any work of it. Beside them whoever has the assignment in hand does, or until tasks are ready whoever started it."""
+        if agent_access.manages(view.access) or (not timed_tasks.SYNTH_TASKS_READY and attempt.requester_id == actor.subject_id):
+            return
+        await self._require_in_hand(session, actor, view, attempt.work_id)
 
     async def parent_of_task(self, session, actor, instance_id, task_id):
         """The synth of a scheduled task, locked, for its owner. Whoever does not read the task is not told that it exists."""
@@ -156,6 +174,7 @@ class AgentWork:
         return query.add_columns(AgentWorkAttemptRow).outerjoin(AgentWorkAttemptRow, AgentWorkAttemptRow.id == latest)
 
     async def _project(self, session, actor, parent, snapshot, *, current_attempt=True, execution_state=None, attempt=_UNREAD, at_work=None):
+        snapshot = {name: value for name, value in snapshot.items() if name != HELD_BY}
         await self._validate_snapshot(session, snapshot)
         value = await self._redact(session, actor, parent, snapshot, at_work=at_work)
         if attempt is _UNREAD:
@@ -214,7 +233,13 @@ class AgentWork:
         if timed_tasks.SYNTH_TASKS_READY:
             value["name"] = task_name(value["objective"])
             if current_attempt:
-                value |= (await task_access.standing(session, snapshot["id"])).seen_by(actor.subject_id)
+                from deerflow.agent_instances import work_news
+
+                stands = await task_access.standing(session, snapshot["id"])
+                value |= stands.seen_by(actor.subject_id)
+                # What Attention names for it, so that opening its page ends that waiting. One made at a set time has its task's.
+                news = await work_news.waiting(session, actor.subject_id, AgentWorkRow.id == snapshot["id"]) if value["mine"] and stands.task_id is None else []
+                value["news_key"] = news[0].key if news else None
         return self._execution_projection(value, execution_state)
 
     @staticmethod
@@ -328,6 +353,8 @@ class AgentWork:
                 record["brief_changed_at"] = _date(parent.brief_changed_at) if parent.brief_changed_at else None
             if web_detail and attempt is not None and attempt.status in {"starting", "running"}:
                 record["attempt"]["started_at"] = _date(attempt.created_at)
+                if await timed_tasks.started_by_schedule(session, attempt):
+                    record["attempt"]["by_schedule"] = True
             if web_detail and (task := await timed_tasks.made_by(session, work_id)):
                 record["task"] = task
         state = await self.agents.execution_probe(parent.id) if self.agents.execution_probe is not None else None
@@ -337,13 +364,15 @@ class AgentWork:
         """Read only the original attempt under current cancellation rights.
 
         This view does not project mutable assignment contents, select a latest
-        attempt, probe execution readiness or reserve any work.
+        attempt, probe execution readiness or reserve any work. So the synth's
+        owner has it of a task they cannot read, too.
         """
 
         async def read():
             async with self._sf() as session:
-                parent, _ = await self._parent(session, actor, instance_id)
-                await self._row(session, instance_id, work_id, reader=actor)
+                parent, view = await self._parent(session, actor, instance_id)
+                unread = timed_tasks.SYNTH_TASKS_READY and agent_access.manages(view.access)
+                await self._row(session, instance_id, work_id, reader=None if unread else actor)
                 person = agent_access.people()
                 found = (
                     await session.execute(
@@ -361,8 +390,7 @@ class AgentWork:
                 if found is None:
                     return None
                 attempt, held = found
-                if not agent_access.manages(held) and attempt.requester_id != actor.subject_id:
-                    await self.agents.require_owner(parent, held, session)
+                await self._require_may_stop(session, actor, self.agents._view(parent, held), attempt)
                 return {
                     "id": attempt.id,
                     "work_id": attempt.work_id,
@@ -490,6 +518,9 @@ class AgentWork:
     async def _event(self, session, actor, row, request, action):
         await session.flush()
         snapshot = self._snapshot(row)
+        kept = snapshot
+        if action in ANSWERS and timed_tasks.SYNTH_TASKS_READY:
+            kept = {**snapshot, HELD_BY: (await task_access.standing(session, row.id)).holder_id}
         session.add(
             AgentWorkEventRow(
                 id=uuid4().hex,
@@ -502,7 +533,7 @@ class AgentWork:
                 revision=row.revision,
                 assignment_revision=row.assignment_revision,
                 request=request.model_dump(mode="json", exclude_unset=True),
-                result=snapshot,
+                result=kept,
             )
         )
         await session.flush()
@@ -531,7 +562,7 @@ class AgentWork:
             policy = await self._policy(session, parent)
             if await session.scalar(select(AgentLifecycleRow.operation_id).where(AgentLifecycleRow.instance_id == instance_id, AgentLifecycleRow.phase == "pending")):
                 raise AgentConflict("Resolve the pending lifecycle operation before delegating", reason="lifecycle-pending")
-            if request.model_fields_set & {"priority", "due_at", "review_required"}:
+            if request.model_fields_set & _OWNERS:
                 await self.agents.require_owner(view, view.access, session)
             if policy.review_required and request.review_required is False:
                 raise AgentConflict("The adopted policy requires review", reason="review-required")
@@ -574,6 +605,7 @@ class AgentWork:
                     review_state="none",
                     # One made at a set time goes by its task.
                     open_to_everyone=self.opened(parent, open_to_everyone) if timed_work_id is None else None,
+                    news_from=datetime.now(UTC) if timed_work_id is None else None,
                 )
                 session.add(row)
                 snapshot = await self._event(session, actor, row, request, "delegate")
@@ -590,7 +622,7 @@ class AgentWork:
         decision_sources = []
         if request.action == "decide":
             async with self._sf() as session:
-                await self._parent(session, actor, instance_id, owner=True)
+                await self._parent(session, actor, instance_id, owner=not timed_tasks.SYNTH_TASKS_READY)
                 current = await self._row(session, instance_id, work_id, reader=actor)
                 from deerflow.agent_instances.human_input import HumanInput
 
@@ -603,15 +635,24 @@ class AgentWork:
 
         return await await_drained(perform())
 
-    async def _command(self, session, actor, instance_id, work_id, request, *, can_stop=False, admission=None, decision_sources=()):
-        """``command`` in the caller's transaction, which has locked nothing that comes after the synth."""
+    async def _command(self, session, actor, instance_id, work_id, request, *, can_stop=False, admission=None, decision_sources=(), unread=False):
+        """``command`` in the caller's transaction, which has locked nothing that comes after the synth.
+
+        ``unread``: the caller has checked what this person may do with a task they cannot read, and tells them nothing of the answer.
+        """
         if request.action == "reconcile_attempt":
             candidate = await session.get(AgentInstanceRow, instance_id)
             if candidate is not None:
                 await session.execute(select(SpaceRow).where(SpaceRow.id == candidate.home_id).with_for_update())
         await self._lock_sources(session, decision_sources if request.action == "decide" else request.sources)
-        parent, view = await self._parent(session, actor, instance_id, owner=request.action != "stop", lock=True)
-        row = await self._row(session, instance_id, work_id, reader=actor, lock=True)
+        ready = timed_tasks.SYNTH_TASKS_READY
+        parent, view = await self._parent(session, actor, instance_id, owner=request.action != "stop" and not ready, lock=True)
+        row = await self._row(session, instance_id, work_id, reader=None if unread else actor, lock=True)
+        answers = request.action in {"input", "decide"}
+        if ready and request.action != "stop" and not answers:
+            await self._require_in_hand(session, actor, view, work_id)
+            if request.model_fields_set & _OWNERS:
+                await self.agents.require_owner(view, view.access, session)
         if request.action == "stop":
             # A replay still dispatches cancellation, so authority must
             # be current even when the exact receipt already exists.
@@ -620,11 +661,14 @@ class AgentWork:
             attempt = await session.get(AgentWorkAttemptRow, request.attempt_id)
             if attempt is None or attempt.work_id != row.id:
                 raise Refusal("There is no running attempt to stop", reason="no-running-attempt", status=409)
-            if attempt.requester_id != actor.subject_id:
-                await self.agents.require_owner(view, view.access, session)
+            await self._require_may_stop(session, actor, view, attempt)
         receipt = await self._receipt(session, actor, parent, request, work_id)
         if receipt is not None:
             return receipt
+        if ready and answers:
+            from deerflow.agent_instances.human_input import HumanInput
+
+            await HumanInput(self).require_may_answer(session, actor, parent, row, request.request_basis)
         if admission is not None:
             await admission(session)
         if request.action in {"edit", "reconcile_mandate", "reopen", "changes_requested", "input", "decide"}:

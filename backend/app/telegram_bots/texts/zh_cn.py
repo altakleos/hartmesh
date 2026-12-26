@@ -5,6 +5,8 @@ from app.channels.model_sentences import SENTENCES
 TEXTS: dict[str, str] = {
     "label.make_assignment": "设为任务",
     "stop.which": "要停止哪一项？",
+    "stop.others": "{name} 正在停止这些工作。交办任务的人之后可以恢复执行。",
+    "work.something_else": "{name} 正在处理其他工作。",
     "label.stop_assignment": "“{objective}”",
     "label.stop_everything": "全部停止",
     "label.stop_answer": "当前回答",
@@ -246,6 +248,8 @@ TEXTS: dict[str, str] = {
     "ask.saved_waiting": "已保存。上一步尚未结束。",
     "ask.saved_echo": "已保存为你的回答：“{text}”",
     "ask.saved_next": "已保存。{name} 尚未处理这条回答。",
+    "ask.saved_for": "只有 {person} 可以恢复它。",
+    "ask.saved_for_nobody": "目前没有人可以恢复它。",
     "ask.saved_running": "已保存。{name} 正在工作，会阅读这条回答。",
     "ask.cant_saved": "已记录。问题仍然开放，等待能回答的人。",
     "ask.cant_saved_manager": "已记录。问题仍然开放。若要让 {name} 在缺少这些信息的情况下继续，请修改任务说明后再恢复工作。",
@@ -259,6 +263,7 @@ TEXTS: dict[str, str] = {
     "denied.accept": "只有 {name} 的所有者可以接受此结果。",
     "denied.changes": "只有 {name} 的所有者可以要求修改。",
     "denied.other": "只有 {name} 的所有者可以这样做。",
+    "denied.not_giver": "只有交办此任务的人可以这样做。",
     "denied.permission": "你的账号没有执行此操作的权限。请联系管理员。",
     "stale.changed_resend": "发送消息后，内容发生了变化。下面是当前版本。",
     "stale.closed": "这个问题已关闭。",
@@ -647,6 +652,7 @@ TEXTS.update(
     {
         "ask.info": "关于“{objective}”的问题\n{name}问：{question}\n原因：{reason}\n需要：{expected_response}",
         "ask.decision": "“{objective}”需要决定\n{name}问：{question}\n原因：{reason}\n需要：{expected_response}",
+        "ask.works_for": "{name}，正在为 {person} 工作",
         "ask.comment_line": "来自{person}的评论：“{text}”",
         "review.ready": "等待审核：“{objective}”\n{name}报告：{statement}",
         "concealed.question": "有一个问题等待回答。",

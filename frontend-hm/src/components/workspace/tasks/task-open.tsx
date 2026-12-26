@@ -13,6 +13,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Switch } from "@/components/ui/switch";
+import { useTold, type Page } from "@/core/acts/told";
 import { hasCeiling } from "@/core/agent-instances/presentation";
 import { getSharing, type SynthView } from "@/core/agent-instances/synths";
 import { useAuth } from "@/core/auth/AuthProvider";
@@ -129,11 +130,14 @@ function useToday(synth: Pick<SynthView, "id">) {
 /** Asks before a task is there for more people than whoever gave it. */
 export function AskToOpen({
   synth,
+  question = false,
   returnFocus,
   close,
   confirm,
 }: {
   synth: Pick<SynthView, "id" | "name">;
+  /** Asked at a question of the task, which everyone is then asked. */
+  question?: boolean;
   returnFocus: RefObject<HTMLElement | null>;
   close: () => void;
   confirm: () => void;
@@ -153,10 +157,10 @@ export function AskToOpen({
         }}
       >
         <DialogHeader>
-          <DialogTitle>{copy.title}</DialogTitle>
+          <DialogTitle>{question ? copy.askTitle : copy.title}</DialogTitle>
         </DialogHeader>
         <DialogDescription className="text-foreground text-base wrap-anywhere">
-          {[copy.meaning(synth.name), today]
+          {[(question ? copy.askMeaning : copy.meaning)(synth.name), today]
             .filter(Boolean)
             .join(locale === "zh-CN" ? "" : " ")}
         </DialogDescription>
@@ -169,7 +173,7 @@ export function AskToOpen({
             className="h-auto shrink whitespace-normal"
             onClick={confirm}
           >
-            {copy.switch}
+            {question ? copy.ask : copy.switch}
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -178,7 +182,10 @@ export function AskToOpen({
 }
 
 /** What the server says about who can open a task. */
-type Openness = Pick<SynthTask, "open_to_everyone" | "mine">;
+type Openness = Pick<SynthTask, "open_to_everyone" | "mine"> & {
+  /** Nobody answered, so it counts as open until it was read again. */
+  assumed?: boolean;
+};
 
 /**
  * For the line under a task's name; nothing where it is not known or goes
@@ -208,41 +215,36 @@ export function TaskSwitch({
   return typeof task.open_to_everyone === "boolean" &&
     task.mine &&
     hasCeiling(user?.permissions, "agents:write") ? (
-    <SavedSwitch {...props} open={task.open_to_everyone} />
+    <SavedSwitch {...props} task={task} />
   ) : null;
 }
 
-function SavedSwitch({
-  target,
-  synth,
-  open,
-  stale,
-}: {
-  target: SwitchOf;
-  synth: Pick<SynthView, "id" | "name">;
-  open: boolean;
-  stale: boolean;
-}) {
-  const { t, locale } = useI18n();
-  const copy = taskPageTranslations(locale).open;
+/**
+ * Turns the switch of a stored task, and has every screen say what is stored.
+ * `sent` is what was sent until then. `turn` tells whether it was stored.
+ */
+export function useTurning(
+  target: SwitchOf,
+  { open_to_everyone, assumed }: Openness,
+  stale: boolean,
+) {
+  const open = !!open_to_everyone;
   const client = useQueryClient();
   const capture = useSpaceActionSignal();
-  const id = useId();
-  const control = useRef<HTMLButtonElement>(null);
   const busy = useRef(false);
-  const [asking, setAsking] = useState(false);
-  const [failed, setFailed] = useState(false);
-  const [heard, setHeard] = useState("");
-  // Open from the moment that is sent, and closed only when that is stored.
   const [sent, setSent] = useState<boolean>();
-  const now = sent === true || open;
-  const line = (on: boolean) => (on ? copy.everyone(synth.name) : copy.onlyYou);
-  async function send(next: boolean) {
-    if (busy.current) return;
+  // What the page shows until it was read again is not what the server said.
+  const reading = assumed && !stale;
+  const its = "task" in target ? target.task : target.work;
+  const failure = useTold<true, Page & { open: boolean }>(
+    stale ? undefined : { of: its, open },
+    { busy: sent !== undefined || reading },
+  );
+  async function turn(next: boolean) {
+    if (busy.current) return false;
     busy.current = true;
     const signal = capture();
-    setFailed(false);
-    setHeard("");
+    failure.tell(null);
     setSent(next);
     const error: unknown = await turnSwitch(target, next, signal).then(
       () => null,
@@ -252,16 +254,22 @@ function SavedSwitch({
       // What is stored now; without an answer it may be open. Reading it again
       // corrects this, and where that fails it goes on standing.
       const known = !error ? next : isRefused(error) ? open : true;
-      const [key, its] =
-        "task" in target
-          ? ["synth-tasks", target.task]
-          : ["agent-work", target.work];
-      await client.cancelQueries({ queryKey: [key] });
-      client.setQueriesData<unknown>({ queryKey: [key] }, (task: unknown) =>
-        (task as { id?: string } | null | undefined)?.id === its
-          ? { ...(task as object), open_to_everyone: known }
-          : task,
-      );
+      for (const queryKey of [["synth-tasks"], ["agent-work"]]) {
+        await client.cancelQueries({ queryKey });
+        client.setQueriesData<unknown>({ queryKey }, (read: unknown) => {
+          const one = read as
+            | { id?: string; task?: { id?: string } }
+            | null
+            | undefined;
+          return one?.id === its || one?.task?.id === its
+            ? {
+                ...one,
+                open_to_everyone: known,
+                assumed: !!error && !isRefused(error),
+              }
+            : read;
+        });
+      }
       await Promise.all(
         ["synth-tasks", "scheduled-tasks", "agent-work", "attention"].map(
           (key) => client.invalidateQueries({ queryKey: [key] }),
@@ -269,10 +277,89 @@ function SavedSwitch({
       );
     }
     busy.current = false;
-    if (signal.aborted) return;
+    if (signal.aborted) return false;
     setSent(undefined);
-    setFailed(!!error);
-    if (!error) setHeard(line(next));
+    if (error)
+      failure.tell({
+        of: its,
+        lost: !isRefused(error),
+        wished: (page) => page.open === next,
+        said: true,
+      });
+    return !error;
+  }
+  return { sent, failed: !!failure.said && !reading, turn };
+}
+
+/** At a question of a closed task: asks the giver, and then everyone. */
+export function AskEveryone({
+  button,
+  synth,
+  sending,
+  disabled,
+  ask,
+}: {
+  button: RefObject<HTMLButtonElement | null>;
+  synth: Pick<SynthView, "id" | "name">;
+  sending: boolean;
+  disabled: boolean;
+  ask: () => void;
+}) {
+  const { locale } = useI18n();
+  const [asking, setAsking] = useState(false);
+  return (
+    <>
+      <Button
+        ref={button}
+        type="button"
+        variant="outline"
+        className="h-auto min-w-0 flex-auto px-2 font-semibold whitespace-normal md:flex-none md:px-4"
+        aria-busy={sending}
+        disabled={disabled || sending}
+        onClick={() => setAsking(true)}
+      >
+        {taskPageTranslations(locale).open.ask}
+      </Button>
+      {asking && (
+        <AskToOpen
+          question
+          synth={synth}
+          returnFocus={button}
+          close={() => setAsking(false)}
+          confirm={() => {
+            setAsking(false);
+            ask();
+          }}
+        />
+      )}
+    </>
+  );
+}
+
+function SavedSwitch({
+  target,
+  synth,
+  task,
+  stale,
+}: {
+  target: SwitchOf;
+  synth: Pick<SynthView, "id" | "name">;
+  task: Openness;
+  stale: boolean;
+}) {
+  const { t, locale } = useI18n();
+  const copy = taskPageTranslations(locale).open;
+  const id = useId();
+  const control = useRef<HTMLButtonElement>(null);
+  const [asking, setAsking] = useState(false);
+  const [heard, setHeard] = useState("");
+  const { sent, failed, turn } = useTurning(target, task, stale);
+  const open = !!task.open_to_everyone;
+  const now = sent === true || open;
+  const line = (on: boolean) => (on ? copy.everyone(synth.name) : copy.onlyYou);
+  async function send(next: boolean) {
+    setHeard("");
+    if (await turn(next)) setHeard(line(next));
   }
   return (
     <div className="border-t pt-4" aria-busy={sent !== undefined}>

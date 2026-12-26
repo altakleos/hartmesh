@@ -10,6 +10,9 @@ dependencies = [
     # connection was made was lost, and the work went on. httpx, the model
     # clients and MCP all connect through anyio.
     "anyio>=4.16.0",
+    # The names of countries and parts of the world, in the reader's language
+    # (`deerflow.config.place_names`); its data are Unicode's.
+    "babel>=2.17",
     "beautifulsoup4>=4.12",
     "html5lib>=1.1",
     "croniter>=6.0.0",

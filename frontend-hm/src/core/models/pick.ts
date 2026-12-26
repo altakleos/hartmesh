@@ -23,8 +23,10 @@ import type { Model } from "./types";
 /** Written once the names older versions stored have been adopted. */
 export const MODEL_PICKS_MARKER_KEY = "deerflow.model-pick.adopted";
 
+type Row = Pick<Model, "name" | "default">;
+
 /** The row the server marks as this reader's default; never inferred. */
-export function defaultRow(models: readonly Model[]): Model | undefined {
+export function defaultRow<T extends Row>(models: readonly T[]): T | undefined {
   return models.find((model) => model.default === true);
 }
 
@@ -55,21 +57,27 @@ export function notAnsweringLine(
   return copy.notAnsweringLine(shown.display_name);
 }
 
-function listedRow(models: readonly Model[], name: string | null | undefined) {
+function listedRow<T extends Row>(
+  models: readonly T[],
+  name: string | null | undefined,
+) {
   return name ? models.find((model) => model.name === name) : undefined;
 }
 
 /** The row that answers with no choice, when known: agent model, else flagged row. */
-function rowWithoutPick(models: readonly Model[], agentModel?: string | null) {
+function rowWithoutPick<T extends Row>(
+  models: readonly T[],
+  agentModel?: string | null,
+) {
   return listedRow(models, agentModel) ?? defaultRow(models);
 }
 
 /** Displayed row: choice, agent model, flagged row, row one, in that order. */
-export function shownModel(
-  models: readonly Model[],
+export function shownModel<T extends Row>(
+  models: readonly T[],
   pick: string | undefined,
   agentModel?: string | null,
-): Model | undefined {
+): T | undefined {
   return (
     listedRow(models, pick) ?? rowWithoutPick(models, agentModel) ?? models[0]
   );
@@ -95,9 +103,17 @@ export function pickModel(
   agentModel?: string | null,
 ) {
   updateThreadSettings(threadId, "context", {
-    model_name:
-      rowWithoutPick(models, agentModel)?.name === name ? undefined : name,
+    model_name: pickedName(models, name, agentModel),
   });
+}
+
+/** The name to keep for a choice, or undefined for the row that answers without one. */
+export function pickedName(
+  models: readonly Model[],
+  name: string,
+  agentModel?: string | null,
+): string | undefined {
+  return rowWithoutPick(models, agentModel)?.name === name ? undefined : name;
 }
 
 /** A settings write that is not a pick must carry no model name. */

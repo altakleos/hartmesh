@@ -27,7 +27,10 @@ export function TaskTimeNotice({
   } = useI18n();
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => heading.current?.focus({ preventScroll: true }), [time.id]);
-  useOpened(task.synth.owner_id === user?.id ? task.id : undefined, time.key);
+  useOpened(
+    task.synth.owner_id === user?.id ? { task: task.id } : undefined,
+    time.key,
+  );
   const Heading = narrow ? "h1" : "h2";
   const day = dayText(time.at, locale, true);
   return (

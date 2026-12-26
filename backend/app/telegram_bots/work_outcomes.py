@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 
 from app.telegram_bots.errors import WORK_DENIALS, key_for_reader
-from deerflow.agent_instances import agent_access
+from app.telegram_bots.task_relations import has_in_hand
 from deerflow.agent_instances.work import UNRESOLVED
 
 
@@ -16,8 +16,11 @@ class WorkOutcomeText:
     refresh_request: bool = False
 
 
-def outcome_text(act, *, purpose, permissions, attempt_status, continued=False):
-    """The caller must qualify the exact receipt and current reader before display."""
+def outcome_text(act, *, purpose, permissions, attempt_status, continued=False, holder=None):
+    """The caller must qualify the exact receipt and current reader before display.
+
+    ``holder`` is who has the task in hand, if it is not the reader: only that person resumes it.
+    """
     if act.state == "uncertain":
         return WorkOutcomeText("act.unconfirmed", retry_action=True)
     if act.state in {"pending", "waiting"}:
@@ -40,14 +43,14 @@ def outcome_text(act, *, purpose, permissions, attempt_status, continued=False):
     if act.kind == "respond":
         disposition = act.body.get("disposition", "supplied")
         if disposition != "supplied":
-            return WorkOutcomeText(key_for_reader("ask.cant_saved", permissions), open_assignment=agent_access.manages(permissions))
+            return WorkOutcomeText(key_for_reader("ask.cant_saved", permissions), open_assignment=has_in_hand(permissions))
         if purpose in {"decision", "review"}:
             return WorkOutcomeText("decide.comment_saved")
         unresolved = attempt_status in UNRESOLVED
         key = "ask.saved" if continued else "ask.saved_running" if attempt_status == "running" else "ask.saved_waiting" if unresolved else "ask.saved_next"
-        return WorkOutcomeText(key, echo=act.body.get("text"), open_assignment=not unresolved)
+        return WorkOutcomeText(key, echo=act.body.get("text"), open_assignment=not unresolved and holder is None)
     if act.kind == "decide":
-        return WorkOutcomeText("decide.saved" if continued else "decide.saved_next", open_assignment=True)
+        return WorkOutcomeText("decide.saved" if continued else "decide.saved_next", open_assignment=holder is None)
     if act.kind == "accept":
         return WorkOutcomeText("review.done_line")
     if act.kind == "changes_requested":
@@ -61,18 +64,21 @@ class WorkOutcomePresentation:
     parts: tuple[dict, ...]
 
 
-def present_outcome(act, *, purpose, permissions, attempt_status, locale, values, protected=False, continued=False, file_answer=None):
+def present_outcome(act, *, purpose, permissions, attempt_status, locale, values, protected=False, continued=False, file_answer=None, holder=None, holder_name=None):
     """Render complete text only; the receipt owner separately installs controls."""
     from app.telegram_bots.render import render
     from app.telegram_bots.split import split_html, visible_text
 
-    shown = outcome_text(act, purpose=purpose, permissions=permissions, attempt_status=attempt_status, continued=continued)
+    shown = outcome_text(act, purpose=purpose, permissions=permissions, attempt_status=attempt_status, continued=continued, holder=holder)
     if shown is None:
         return None
     supplied = dict(values)
     if act.kind == "changes_requested" and act.state == "done":
         supplied["text"] = act.body["note"]
     html = render(shown.key, locale, **supplied)
+    if holder is not None and attempt_status != "running" and shown.key in {"ask.saved_next", "ask.saved_waiting", "decide.saved_next"}:
+        # An empty one cannot use the synth now.
+        html += "\n" + (render("ask.saved_for", locale, person=holder_name) if holder else render("ask.saved_for_nobody", locale))
     if act.kind == "decide" and act.state == "done" and "decision_time" in supplied:
         html = render("decide.done_line", locale, time=supplied["decision_time"], decision=act.body["note"]) + "\n\n" + html
     if shown.echo is not None:

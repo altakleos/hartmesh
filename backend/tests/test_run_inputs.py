@@ -745,6 +745,11 @@ async def test_http_input_admission_and_status_are_owner_scoped(input_store, mon
         assert (await client.post(url.replace("/thread/", "/other/"), json=body)).status_code == 404
         items = (await client.get("/api/threads/thread/inputs")).json()["items"]
         assert len(items) == 1 and "context" not in items[0]
+        # What the page knows of the person's model waits with the message, but is written over nothing they choose meanwhile.
+        told = {"model_name": "large", "mode": None}
+        sent = {"request_id": "two", "text": "And an index", "mode": "queue", "context": {"model_choice": {**told, "chosen": True, "more": 1}}}
+        assert (await client.post(url, json=sent)).status_code == 200
+        assert (await RunInputs(input_store, "run", USER_ID).read())["items"][1]["context"] == {"model_choice": {**told, "chosen": False}}
         assert (await client.delete(url + "/one")).status_code == 200
         await input_store.update_status("run", "success")
         retry = await client.post(url + "/one/retry")
