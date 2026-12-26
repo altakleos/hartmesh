@@ -17,7 +17,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Before upgrading
 
-1. **Look which marked models will go.** With the `cn` command of `deploy/compose/README.md`, run `cn models` on the release you have. Under `marks` it names each of them, with its users of the last 30 days and the custom agents set to it. For a pack or a list that is not installed yet, use `cn pack --candidate DIRECTORY` or `cn models --check FILE`.
+1. **Look which marked models will go.** With the `cn` command of `deploy/compose/README.md`, run `cn models` on the release you have. Under `marks` it names each of them, with its users of the last 30 days and the custom agents set to it.
+   - **It speaks only of the models the Gateway runs now.** For a list you have changed or not yet installed, use `cn models --check FILE`, or `cn pack --candidate DIRECTORY` for a pack.
+   - **No `marks` is no proof.** v2.2.0+hartmesh.140 also says nothing when it can't accept the pack's list, or when a marked model has no key yet. Search your models file and the pack's `models/models.yaml` for `starts_off` too. In a list without `format: 2` the mark isn't read.
 2. **To keep a model,** an administrator switches it off and on again in AI models. That it is on is not enough.
 3. **A model stays anyway** if an administrator ever used its switch, if it is the default or was once chosen as the default, or if a company key serves it. If every model would go, one stays.
 4. **Fill `models/companies/` in the product pack.** Without it everything works, but every fact about a company reads "not known". `cn models` lists under `companies` what is missing.
@@ -46,11 +48,10 @@ Whoever picked a model that goes, and every custom agent set to it, is answered 
 
 ### Repairs you may notice
 
-- **Every English new chat loaded the Chinese words too,** since v2.2.0+hartmesh.139. It no longer does.
+- **A new chat opens with less to load,** which counts on a phone with a slow connection. Since v2.2.0+hartmesh.139 every English new chat loaded the Chinese words too, and the parts of a synth's conversation came with every chat.
 - **Somebody who lost the administrator role can no longer finish a change** of models or keys that was still under way, and the page now says that only an administrator can.
 - A scheduled time that has passed no longer reads as coming.
 - "Ask everyone" keeps the keyboard focus when the server refuses.
-
 
 ### Limits
 
