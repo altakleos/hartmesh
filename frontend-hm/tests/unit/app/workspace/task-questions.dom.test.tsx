@@ -14,7 +14,7 @@ import {
   within,
 } from "@testing-library/react";
 
-const nav = rs.hoisted(() => ({ fetch: rs.fn(), user: "toni" }));
+const nav = rs.hoisted(() => ({ fetch: rs.fn(), user: "toni", inactive: "" }));
 rs.mock("next/navigation", () => ({
   useRouter: () => ({ push: rs.fn(), replace: rs.fn() }),
 }));
@@ -33,7 +33,16 @@ rs.mock("@/core/auth/AuthProvider", () => ({
   }),
 }));
 rs.mock("@/components/workspace/person-name", () => {
-  const people = new Map([
+  /** The mark is left out where the sentence itself says it. */
+  class Names extends Map<string, string> {
+    override get(id: string, position?: "bare") {
+      const name = super.get(id);
+      return name && nav.inactive === id && position !== "bare"
+        ? `${name} (no longer active)`
+        : name;
+    }
+  }
+  const people = new Names([
     ["casey", "Casey Hall"],
     ["bo", "Bo Lind"],
     ["toni", "Toni Reed"],
@@ -65,6 +74,7 @@ const ASKED = "4".repeat(32);
 beforeEach(() => {
   serve(nav.fetch);
   nav.user = "toni";
+  nav.inactive = "";
 });
 afterEach(cleanSynth);
 
@@ -265,8 +275,13 @@ describe("the synth's owner, once whoever gave it has left,", () => {
     "reads at its question why (%s, %s)",
     async (mine, locale, told) => {
       nav.user = "casey";
+      nav.inactive = "toni";
       asks({ mine, holder_id: "casey" });
       await show(locale);
+      // Beneath the title it is still told of the name.
+      expect(
+        screen.getAllByText(/^Nova · .*Toni Reed \(no longer active\)/),
+      ).toHaveLength(1);
       const line = await within(card()).findByText(told);
       expect(
         line.compareDocumentPosition(within(card()).getByRole("textbox")),
@@ -277,6 +292,7 @@ describe("the synth's owner, once whoever gave it has left,", () => {
 
   test("reads it at a result to review, and where the work stands still", async () => {
     nav.user = "casey";
+    nav.inactive = "toni";
     const mine = "account-off" as const;
     for (const how of [
       {
@@ -293,7 +309,9 @@ describe("the synth's owner, once whoever gave it has left,", () => {
     ]) {
       asks({ mine, human_input_request_id: null, ...how });
       await show(undefined, "detail");
-      expect(await screen.findAllByText(LEFT)).toHaveLength(1);
+      const [line, ...more] = await screen.findAllByText(LEFT);
+      expect(line!.textContent).toContain("Toni Reed gave this task.");
+      expect(more).toEqual([]);
       cleanSynth();
     }
   });

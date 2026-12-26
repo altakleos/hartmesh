@@ -965,6 +965,145 @@ describe("while it is open", () => {
   });
 });
 
+describe("a result once its task is withdrawn", () => {
+  const SAID = "The task was withdrawn, so it does not run any more.";
+  const withdrawn = () => {
+    server.timed = {
+      ...server.timed!,
+      withdrawn: { by: "toni", at: AT },
+      acts: [],
+    };
+  };
+  const asking = (name = "Request changes") =>
+    screen.queryByRole("button", { name });
+  async function typing(locale?: "zh-CN", name = "Request changes") {
+    await open(undefined, locale);
+    await screen.findByText("All 40 shelves are counted.");
+    press(name);
+    const field = await screen.findByRole<HTMLTextAreaElement>("textbox");
+    fireEvent.change(field, { target: { value: "Count them by hand" } });
+    return field;
+  }
+
+  test("takes no changes from whoever withdrew it on its page", async () => {
+    given();
+    await open();
+    await screen.findByText("All 40 shelves are counted.");
+    expect(asking()).toBeTruthy();
+    withdrawn();
+    press("More");
+    fireEvent.click(await screen.findByRole("button", { name: "Withdraw…" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Withdraw" }));
+    await waitFor(() => expect(box()).toMatch(/^Withdrawn by you, /));
+    await waitFor(() => expect(asking()).toBeNull());
+    expect(screen.getByText("All 40 shelves are counted.")).toBeTruthy();
+  });
+
+  test("closes a window in which nothing was typed, and says it in the box", async () => {
+    given();
+    await open();
+    await screen.findByText("All 40 shelves are counted.");
+    press("Request changes");
+    await screen.findByRole("textbox");
+    withdrawn();
+    await news();
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(asking()).toBeNull();
+    await waitFor(() =>
+      expect(document.activeElement?.textContent).toMatch(/^Withdrawn by you/),
+    );
+  });
+
+  test.each([
+    [undefined, "Request changes", "Cancel", SAID],
+    ["zh-CN", "要求修改", "取消", "任务已撤回，因此不会再执行。"],
+  ] as const)(
+    "leaves what is being typed there to copy, and says why it cannot be sent, %s",
+    async (locale, name, leave, said) => {
+      given();
+      const field = await typing(locale, name);
+      withdrawn();
+      await news();
+      const dialog = await screen.findByRole("dialog");
+      expect((await within(dialog).findByRole("alert")).textContent).toBe(said);
+      expect(field.isConnected).toBe(true);
+      expect(field.value).toBe("Count them by hand");
+      expect([field.readOnly, field.disabled]).toEqual([true, false]);
+      expect(within(dialog).queryByRole("button", { name })).toBeNull();
+      fireEvent.click(within(dialog).getByRole("button", { name: leave }));
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      expect(asking(name)).toBeNull();
+      await waitFor(() =>
+        expect(document.activeElement?.closest("[data-task-box]")).toBeTruthy(),
+      );
+    },
+  );
+
+  test("says so to whoever sent changes before the page knew", async () => {
+    given();
+    const field = await typing();
+    server.answers = [json({ detail: "x", reason: "task-withdrawn" }, 409)];
+    withdrawn();
+    const dialog = screen.getByRole("dialog");
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "Send and resume" }),
+    );
+    await waitFor(() => expect(acted()).toHaveLength(1));
+    await waitFor(() => expect(field.readOnly).toBe(true));
+    expect(
+      within(dialog)
+        .getAllByRole("alert")
+        .map(({ textContent }) => textContent),
+    ).toEqual([SAID]);
+    expect(field.value).toBe("Count them by hand");
+    expect(dialog.contains(document.activeElement)).toBe(true);
+  });
+
+  const reviewed = () =>
+    given(
+      { schedule_type: "once", state: "review", review_required: true },
+      {
+        piece: reported({
+          status: "submitted",
+          review_state: "pending",
+          review_required: true,
+        }),
+      },
+    );
+
+  test("takes the focus from nobody who opens it later", async () => {
+    reviewed();
+    withdrawn();
+    const answer = nav.fetch.getMockImplementation() as (
+      ...call: unknown[]
+    ) => Promise<Response>;
+    let come!: () => void;
+    const comes = new Promise<void>((done) => (come = done));
+    nav.fetch.mockImplementation(async (...call: unknown[]) => {
+      if (/\/work\/\w+$/.test(String(call[0]))) await comes;
+      return answer(...call);
+    });
+    const heading = await open();
+    await waitFor(() => expect(document.activeElement).toBe(heading));
+    act(() => heading.blur());
+    act(come);
+    expect(await screen.findByRole("button", { name: "Accept" })).toBeTruthy();
+    expect(asking()).toBeNull();
+    expect(document.activeElement).toBe(document.body);
+  });
+
+  test("is still accepted where it waits for that", async () => {
+    reviewed();
+    await open();
+    expect(await screen.findByRole("button", { name: "Accept" })).toBeTruthy();
+    expect(asking()).toBeTruthy();
+    withdrawn();
+    await news();
+    await waitFor(() => expect(asking()).toBeNull());
+    expect(screen.getByRole("button", { name: "Accept" })).toBeTruthy();
+  });
+});
+
 describe("the way back", () => {
   test("gives the focus to the row it was opened from", async () => {
     given();

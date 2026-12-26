@@ -669,6 +669,41 @@ test("@phone it is withdrawn after a question, by the keyboard alone", async ({
   await expect(page.getByText(/^Withdrawn by you, today\.$/)).toBeVisible();
   await expect(more).toHaveCount(0);
   await expect(page.getByText(/All 40 shelves are counted/)).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Request changes" }),
+  ).toHaveCount(0);
+});
+
+test("@phone withdrawn elsewhere, it leaves the changes being typed to copy", async ({
+  page,
+}) => {
+  const server = await serve(page, "done");
+  await open(page);
+  const ask = page.getByRole("button", { name: "Request changes" });
+  await ask.press("Enter");
+  const asks = page.getByRole("dialog", { name: "Request changes" });
+  const field = asks.getByRole("textbox");
+  await field.fill("Count them by hand");
+  server.task = {
+    ...server.task,
+    withdrawn: { by: "default", at: at(24) },
+    acts: [],
+  };
+  const said = asks.getByRole("alert");
+  await expect(said).toHaveText(
+    "The task was withdrawn, so it does not run any more.",
+    { timeout: 15_000 },
+  );
+  await expect(said).toBeInViewport({ ratio: 1 });
+  await expect(field).toBeFocused();
+  await expect(field).toHaveValue("Count them by hand");
+  await expect(field).toHaveAttribute("readonly");
+  await expect(asks.getByRole("button", { name: /^Send/ })).toHaveCount(0);
+  await asks.getByRole("button", { name: "Cancel" }).press("Enter");
+  await expect(asks).toHaveCount(0);
+  await expect(ask).toHaveCount(0);
+  await expect(page.locator("[data-task-box] [tabindex='-1']")).toBeFocused();
+  expect(server.sent).toEqual([]);
 });
 
 test("@phone it is opened to everyone after a question, by the keyboard alone", async ({

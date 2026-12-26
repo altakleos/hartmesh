@@ -73,7 +73,7 @@
       - textbox "Brief": Research carefully and explain evidence.
       - paragraph: This brief also guides what Researcher remembers. A line that only says not to pass something on does not keep it from remembering it. If you want something not remembered, say so in the brief.
       - group: Advanced settings
-      - paragraph: Saving the brief stops what Researcher is doing now; the next message starts it again. Open tasks then wait until you confirm them on the Tasks tab.
+      - paragraph: Saving the brief stops what Researcher is doing now; the next message starts it again. After that, unfinished tasks wait until you confirm them on the Tasks tab.
       - button "Save brief"
 
 ## asked
