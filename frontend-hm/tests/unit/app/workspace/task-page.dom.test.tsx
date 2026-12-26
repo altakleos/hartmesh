@@ -1030,6 +1030,13 @@ describe("a result once its task is withdrawn", () => {
       expect(field.value).toBe("Count them by hand");
       expect([field.readOnly, field.disabled]).toEqual([true, false]);
       expect(within(dialog).queryByRole("button", { name })).toBeNull();
+      // Nothing is sent any more, so nothing says what would come of it.
+      expect(dialog.textContent).not.toMatch(
+        /with the task|edit the task|随任务|编辑任务/,
+      );
+      expect(field.getAttribute("aria-describedby")).toBe(
+        within(dialog).getByRole("alert").id,
+      );
       fireEvent.click(within(dialog).getByRole("button", { name: leave }));
       await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
       expect(asking(name)).toBeNull();
@@ -1057,6 +1064,33 @@ describe("a result once its task is withdrawn", () => {
     ).toEqual([SAID]);
     expect(field.value).toBe("Count them by hand");
     expect(dialog.contains(document.activeElement)).toBe(true);
+  });
+
+  test("leaves the words of a window that was only closed to copy", async () => {
+    given();
+    await typing();
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    withdrawn();
+    await news();
+    const field = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+      name: "What should change?",
+    });
+    expect([field.value, field.readOnly]).toEqual(["Count them by hand", true]);
+    expect(
+      screen.getByText(`${SAID} You can still copy what you typed.`),
+    ).toBeTruthy();
+    expect(asking()).toBeNull();
+  });
+
+  test("does not bring back what was thrown away", async () => {
+    given();
+    await typing();
+    press("Cancel");
+    withdrawn();
+    await news();
+    await waitFor(() => expect(asking()).toBeNull());
+    expect(screen.queryByRole("textbox")).toBeNull();
   });
 
   const reviewed = () =>
@@ -1100,7 +1134,22 @@ describe("a result once its task is withdrawn", () => {
     withdrawn();
     await news();
     await waitFor(() => expect(asking()).toBeNull());
-    expect(screen.getByRole("button", { name: "Accept" })).toBeTruthy();
+    let come!: (answer: Response) => void;
+    const answer = nav.fetch.getMockImplementation() as (
+      ...call: unknown[]
+    ) => Promise<Response>;
+    nav.fetch.mockImplementation((...call: unknown[]) =>
+      String(call[0]).endsWith("/commands")
+        ? new Promise<Response>((done) => (come = done))
+        : answer(...call),
+    );
+    fireEvent.click(screen.getByRole("checkbox"));
+    press("Accept");
+    await waitFor(() =>
+      expect(document.querySelector("[aria-busy=true]")).toBeTruthy(),
+    );
+    expect(asking()).toBeNull();
+    await act(async () => come(json({ detail: "x" }, 409)));
   });
 });
 

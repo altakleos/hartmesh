@@ -183,6 +183,18 @@ test("whoever gave a task changes it on somebody else's synth, and its owner doe
   ).toBeNull();
 });
 
+test("only an open question is closed by editing, a result to review is none", async () => {
+  const closes = /^Saving closes the open question\./;
+  asks();
+  await show(undefined, "edit");
+  expect(await screen.findByText(closes)).toBeTruthy();
+  cleanSynth();
+  asks({ status: "submitted", review_state: "pending" }, { purpose: "review" });
+  await show(undefined, "edit");
+  await screen.findByRole("heading", { level: 1, name: "Edit the task" });
+  expect(screen.queryByText(closes)).toBeNull();
+});
+
 test("the giver and the synth's owner stop what works on an open task, a colleague does not", async () => {
   for (const user of ["toni", "casey", "bo"]) {
     nav.user = user;
