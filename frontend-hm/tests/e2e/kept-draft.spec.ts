@@ -265,6 +265,34 @@ test("they are dropped when the sign-in can no longer come back, and that is sai
   await expect(told).toHaveCount(0);
 });
 
+test("the notice stays when a phone is turned, until it is dismissed", async ({
+  page,
+}) => {
+  const [upright, across] = [
+    { width: 360, height: 780 },
+    { width: 780, height: 360 },
+  ];
+  await page.setViewportSize(upright);
+  await arrange(page);
+  await page.clock.install();
+  await leave(page);
+  await page.clock.fastForward("16:00");
+  await page.goto(path);
+  const told = page.getByRole("alert").filter({ hasText: GONE });
+  await expect(told).toBeVisible();
+  for (const size of [across, upright]) {
+    await page.setViewportSize(size);
+    // Long enough for the box to be built anew and to have asked again.
+    await page.waitForTimeout(500);
+    await expect(told).toBeVisible();
+  }
+  await told.getByRole("button", { name: "Dismiss" }).click();
+  await expect(told).toHaveCount(0);
+  await page.setViewportSize(across);
+  await page.waitForTimeout(500);
+  await expect(told).toHaveCount(0);
+});
+
 test("attaching a file again takes the notice away @phone", async ({
   page,
 }) => {

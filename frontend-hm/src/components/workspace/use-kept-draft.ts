@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import {
   beforeLeaving,
+  dismissKeptOver,
   forgetKeptDraft,
   keepDraft,
   takeKeptDraft,
@@ -35,7 +36,10 @@ export function useKeptDraft({
   latest.current = { draftKey, current, restore };
   const [ask, setAsk] = useState<{ answer: (go: boolean) => void }>();
   const [over, setOver] = useState<string>();
-  const dismissOver = useCallback(() => setOver(undefined), []);
+  const dismissOver = useCallback(() => {
+    dismissKeptOver(draftKey);
+    setOver(undefined);
+  }, [draftKey]);
   // What was last focused or pressed: where the question was asked from.
   const focused = useRef<HTMLElement | null>(null);
   const opener = useRef<HTMLElement | null>(null);

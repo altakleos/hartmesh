@@ -227,7 +227,8 @@ export async function keepDraft(owner: string, box: string, draft: Draft) {
 
 /**
  * The draft of this box for this tab, once. Left alone while not ``usable``.
- * "over", once too, where this tab left files that were kept for too short.
+ * "over" where this tab left files that were kept for too short, until
+ * ``dismissKeptOver``: a box built anew, as when a phone is turned, says it too.
  */
 export async function takeKeptDraft(
   owner: string,
@@ -236,11 +237,8 @@ export async function takeKeptDraft(
 ): Promise<Draft | "over" | null> {
   if (!(await used())) return null;
   const { left, files, copied } = marks(box);
-  const without = () => {
-    if (files?.owner !== owner || files.until > Date.now()) return null;
-    mark(box, { copied });
-    return "over";
-  };
+  const without = () =>
+    files?.owner === owner && files.until <= Date.now() ? "over" : null;
   try {
     const found = await change((store) => {
       let taken: KeptRecord | undefined;
@@ -279,6 +277,12 @@ export async function takeKeptDraft(
   } catch {
     return without();
   }
+}
+
+/** The person knows that what this tab left for this box is gone. */
+export function dismissKeptOver(box: string) {
+  const { files, copied } = marks(box);
+  if (files && files.until <= Date.now()) mark(box, { copied });
 }
 
 /** What this tab left or was copied for this box has been sent. */
