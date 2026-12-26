@@ -48,10 +48,22 @@ const config = {
   images: { unoptimized: true },
   allowedDevOrigins: getAllowedDevOrigins(),
   async headers() {
-    // Whoever opens this page brings a secret along. It passes no address on,
-    // search engines leave it out, and no other site can show it in a frame
-    // and cover the line that says whose account it is about.
+    // No other site may show a page in a frame. Said here and in no proxy, so
+    // that every way of running the product has it and none says it twice. What
+    // the Gateway answers under /api passes with the Gateway's own headers.
+    //
+    // /start is opened by whoever brings a secret along. It passes no address
+    // on, search engines leave it out, and not even this origin can show it in
+    // a frame and cover the line that says whose account it is about. It comes
+    // last: for a header set twice, Next.js sends the later value only.
     return [
+      {
+        source: "/((?!api/).*)",
+        headers: [
+          { key: "Content-Security-Policy", value: "frame-ancestors 'self'" },
+          { key: "X-Frame-Options", value: "SAMEORIGIN" },
+        ],
+      },
       {
         source: "/start",
         headers: [

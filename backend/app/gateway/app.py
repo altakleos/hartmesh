@@ -25,6 +25,7 @@ from app.gateway.config import get_gateway_config
 from app.gateway.csrf_middleware import CORS_EXPOSED_HEADERS, CSRFMiddleware, get_configured_cors_origins
 from app.gateway.deps import langgraph_runtime, multi_process_deployment
 from app.gateway.health import READINESS_CHECKPOINTER_CONFIG_ATTR, READINESS_PROVISIONER_URL_ATTR, readiness_payload
+from app.gateway.page_framing import PageFramingMiddleware
 from app.gateway.routers import (
     account_export,
     agent_home,
@@ -1634,6 +1635,10 @@ This gateway provides runtime endpoints for agent runs plus custom endpoints for
             allow_headers=["*"],
             expose_headers=list(CORS_EXPOSED_HEADERS),
         )
+
+    # The Gateway's own HTML pages (the API documentation) do not pass through
+    # the web app, so they say here who may frame them.
+    app.add_middleware(PageFramingMiddleware)
 
     # Request trace correlation: bind one trace id per Gateway HTTP request
     # and write it to the response start headers. Ungated, so it works without
