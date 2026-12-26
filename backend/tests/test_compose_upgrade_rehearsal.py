@@ -65,9 +65,9 @@ from _compose_upgrade_rehearsal import (
     HOLDER_NAME_FILTERS,
     HOME_FILES,
     KEPT_MODEL,
-    MARKED_MODEL,
     MODEL_CHECKS,
     MODELS_PATH,
+    OFF_MODEL,
     OPEN,
     PERSON_EMAILS,
     PERSON_PASSWORD,
@@ -135,7 +135,7 @@ from _compose_upgrade_rehearsal import (
     tree_problems,
     waiting_for,
     waiting_line,
-    with_marked_models,
+    with_more_models,
 )
 from test_compose_instance_acceptance import ARTIFACT, MARKER, Bundle, Person, activate, await_attempt, await_execution_ready, eventually, required, synth_path, work_path
 
@@ -1044,9 +1044,6 @@ def check_restored_first_page(r):
 
 # Models, synths and the rows nothing may change ------------------------------------------------------------------
 
-# Whether the release's model lists know the mark at all: one that does not refuses the whole list.
-KNOWS_MARK = "import pathlib, deerflow.config as c; print(any('starts_off' in p.read_text() for p in pathlib.Path(c.__file__).parent.glob('*.py')))"
-
 
 def run_chat(bundle, person, thread, model=None):
     """One message the scripted model answers at once; the name of the model the run was given to."""
@@ -1069,29 +1066,27 @@ def offered_models(person):
 
 
 def seed_models(r, phase):
-    """Two marked models, one of them switched by an administrator, and a chat with each, on a release that only reports the mark."""
+    """Two more models, a chat with each, and then one of them switched off by an administrator."""
     r.saved["models"] = None
-    if r.person("admin").request("GET", "/api/features").json().get("where_text_goes") or r.older.gateway("python", "-c", KNOWS_MARK) != "True":
-        r.evidence.already_in_older_release(MODEL_CHECKS, "the older release already acts on the mark, or does not know it")
+    if r.person("admin").request("GET", "/api/features").json().get("where_text_goes"):
+        r.evidence.already_in_older_release(MODEL_CHECKS, "the older release already has the pages about where text goes")
         return
     listed = yaml.safe_load(r.older.invoke(["sudo", "cat", str(MODELS_PATH)]).stdout)
-    install(r, MODELS_PATH, yaml.safe_dump(with_marked_models(listed), sort_keys=False))
+    install(r, MODELS_PATH, yaml.safe_dump(with_more_models(listed), sort_keys=False))
     stop_gateway(r.older)
     start_gateway(r.older, r.person("admin"))
     agents_ready(r)
     admin = r.person("admin")
-    assert offered_models(admin) >= {DEFAULT_MODEL, MARKED_MODEL, KEPT_MODEL}
-    for on in (False, True):
-        admin.request("PUT", "/api/ai-models/switch", json={"name": KEPT_MODEL, "on": on})
-    # Its exit status also tells of models that failed a check, so only the report is read.
-    report = r.older.run("exec", "-T", "--user", "1000:1000", "--workdir", "/app/backend", "--env", "PYTHONPATH=.", "gateway", "/app/backend/.venv/bin/python", "-m", "app.connections.cli", "models", check=False)
-    marks = json.loads(report.stdout.splitlines()[-1])["marks"]
-    assert any(MARKED_MODEL in line for line in marks) and not any(KEPT_MODEL in line for line in marks), marks
+    offered = offered_models(admin)
+    assert offered >= {DEFAULT_MODEL, OFF_MODEL, KEPT_MODEL}, offered
     chats = {}
-    for name in (KEPT_MODEL, MARKED_MODEL):
+    for name in (KEPT_MODEL, OFF_MODEL):
         chats[name] = admin.thread()
         assert run_chat(r.older, admin, chats[name], name) == name
-    r.saved["models"] = phase["models"] = {"chats": chats, "marks": marks}
+    admin.request("PUT", "/api/ai-models/switch", json={"name": OFF_MODEL, "on": False})
+    offered = offered_models(admin)
+    assert OFF_MODEL not in offered and KEPT_MODEL in offered, offered
+    r.saved["models"] = phase["models"] = {"chats": chats}
 
 
 def check_models(r):
@@ -1099,13 +1094,13 @@ def check_models(r):
     agents_ready(r)
     assert admin.request("GET", "/api/features").json().get("where_text_goes") is True
     offered = offered_models(admin)
-    assert {DEFAULT_MODEL, KEPT_MODEL} <= offered and MARKED_MODEL not in offered, offered
-    own, marked = saved["chats"][KEPT_MODEL], saved["chats"][MARKED_MODEL]
+    assert {DEFAULT_MODEL, KEPT_MODEL} <= offered and OFF_MODEL not in offered, offered
+    own, off = saved["chats"][KEPT_MODEL], saved["chats"][OFF_MODEL]
     # What the browser of the older release kept by itself and hands over at its first visit.
-    handed = {"chats": {own: KEPT_MODEL, marked: MARKED_MODEL}, "general": {"model_name": MARKED_MODEL, "mode": None}, "new_chats": {"model_name": None, "mode": None}}
+    handed = {"chats": {own: KEPT_MODEL, off: OFF_MODEL}, "general": {"model_name": OFF_MODEL, "mode": None}, "new_chats": {"model_name": None, "mode": None}}
     admin.request("POST", "/api/model-choices/from-browser", json=handed, expected=204)
-    used = {name: run_chat(r.candidate, admin, saved["chats"][name]) for name in (KEPT_MODEL, MARKED_MODEL)}
-    assert used == {KEPT_MODEL: KEPT_MODEL, MARKED_MODEL: DEFAULT_MODEL}, used
+    used = {name: run_chat(r.candidate, admin, saved["chats"][name]) for name in (KEPT_MODEL, OFF_MODEL)}
+    assert used == {KEPT_MODEL: KEPT_MODEL, OFF_MODEL: DEFAULT_MODEL}, used
     kept = {name: admin.request("GET", f"/api/threads/{saved['chats'][name]}/model-choice").json() for name in used}
     assert all(choice["kept"] and choice["model_name"] == name for name, choice in kept.items()), kept
     return {"offered": sorted(offered), "answered_by": used}
@@ -1162,7 +1157,7 @@ def check_restored_rows(r):
     counts = check_rows(r, r.older, RESTORED_TABLES)
     if r.saved["models"] is not None:
         offered = offered_models(r.person("admin"))
-        assert {DEFAULT_MODEL, MARKED_MODEL, KEPT_MODEL} <= offered, offered
+        assert {DEFAULT_MODEL, KEPT_MODEL} <= offered and OFF_MODEL not in offered, offered
     return counts
 
 
@@ -1986,7 +1981,7 @@ def test_phase_3_existing_data_works_on_the_candidate(rehearsal):
     r.checks.run("new-runs-work", runs_work)
     if r.pair.kind == "synths-to-synths":
         if r.saved["models"] is not None:
-            r.checks.run("marked-models-and-chat-choices", lambda: check_models(r))
+            r.checks.run("model-switches-and-chat-choices", lambda: check_models(r))
         if r.data == "synths" and r.saved["synths"] is not None:
             r.checks.run("synths-and-jobs-through-upgrade", lambda: check_synths_and_jobs(r))
     if r.data == "synths":

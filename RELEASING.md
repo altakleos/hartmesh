@@ -445,11 +445,13 @@ the first page, both checks are `not-applicable`.
 Between releases with synths the jobs also compare rows. The candidate's start
 must change none of the synths, their people, switches, conversations or model
 choices, and the restored release must have them, the preferences and the
-new-chat rows as saved. From a release that only reports `starts_off`, the older
-release gets two marked models and an administrator switches one off and on.
-After the upgrade the other is off, a chat that had its own model goes on with
-it, and one that had the marked model is answered by the default with the choice
-kept. From a release without the new beginning of a synth, a `roles.json` in the
+new-chat rows as saved. From a release without the pages about where text goes,
+the older release gets two more models, a chat with each, and an administrator
+switches one off. After the upgrade it is still off, a chat that had its own
+model goes on with it, and one that had the switched-off model is answered by the
+default with the choice kept. The jobs do not rehearse `starts_off`: only a
+versioned model list is read for marks, and its rows cannot go to the scripted
+model. From a release without the new beginning of a synth, a `roles.json` in the
 old form lies in the tenant folder, instructions and people are as before and a
 synth is created from the job it gives. A check whose subject the older release
 already has is `not-applicable`.

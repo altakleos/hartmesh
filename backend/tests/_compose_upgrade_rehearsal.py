@@ -1259,12 +1259,12 @@ CHECKS = {
         SAME, EVERY_SCENARIO, "whoever had an answer is not greeted and gets none of the tenant's old-form rows, whoever had none gets them, an administrator has the company's row and page, settings are as before"
     ),
     "first-page-after-restore": CheckSpec(SAME, EVERY_SCENARIO, "the restored release has the same people, settings and new-chat rows", frozenset({"snapshot"})),
-    "marked-models-and-chat-choices": CheckSpec(
-        SAME, EVERY_SCENARIO, "a marked model nobody acted on is off and one an administrator switched stays, a chat goes on with its own model, one that had the marked model is answered by the default, and the choice is kept"
+    "model-switches-and-chat-choices": CheckSpec(
+        SAME, EVERY_SCENARIO, "a model an administrator switched off stays off, a chat goes on with its own model, one that had the switched-off model is answered by the default, and the choice is kept"
     ),
     "synths-and-jobs-through-upgrade": CheckSpec(SAME, AGENTS_ONLY, "each synth has its instructions and people, the old list of roles is read as jobs, and creating from one answers"),
     "rows-after-the-first-start": CheckSpec(SAME, EVERY_SCENARIO, "the candidate's start changed no row of synths, their people, switches, conversations or model choices"),
-    "rows-after-restore": CheckSpec(SAME, EVERY_SCENARIO, "the restored release has those rows, preferences and new-chat rows as saved, and offers every model again", frozenset({"snapshot"})),
+    "rows-after-restore": CheckSpec(SAME, EVERY_SCENARIO, "the restored release has those rows, preferences and new-chat rows as saved, and offers the same models", frozenset({"snapshot"})),
     "connection-data-after-restore": CheckSpec(SAME, EVERY_SCENARIO, "the restored older image has its exact saved connection data and no candidate-only changes", frozenset({"snapshot"})),
     "existing-data-unchanged": CheckSpec(ALL_PAIRS, EVERY_SCENARIO, "conversations and the files their runs presented open unchanged before any new run; Homes the upgrade does not move are unchanged"),
     "administrators-through-upgrade": CheckSpec(ALL_PAIRS, EVERY_SCENARIO, "every account has the role and the sessions it had, and each administrator one source without a person or a date"),
@@ -1280,15 +1280,16 @@ OUTCOMES = ("passed", "failed", "not-run", "not-applicable")
 TENANT_ROLES_PATH = DATA_DIR / "operator/tenant/roles.json"
 TENANT_ROLES = [{"id": "rehearsal-role", "name": "Rehearsal role", "description": "Writes the rehearsal note.", "soul": "Complete the assigned work using the offered tools."}]
 
-# Models beside the workflow's own, which is the default: one the list marks as starting switched off, and one so
-# marked that an administrator of the older release has switched off and on again.
+# Models beside the workflow's own, which is the default: one that stays on, and one an administrator of the older
+# release switches off. No model is marked ``starts_off``: only a versioned list is read for marks, and its rows go to
+# model providers' own addresses, where the scripted model is not.
 MODELS_PATH = DATA_DIR / "operator/models.yaml"
-DEFAULT_MODEL, MARKED_MODEL, KEPT_MODEL = "acceptance-model", "rehearsal-marked", "rehearsal-kept"
+DEFAULT_MODEL, OFF_MODEL, KEPT_MODEL = "acceptance-model", "rehearsal-switched-off", "rehearsal-kept"
 
 
-def with_marked_models(document: Mapping) -> dict:
+def with_more_models(document: Mapping) -> dict:
     (default, *_rest) = document["models"]
-    added = [{**default, "name": name, "display_name": name, "model": name, "starts_off": True} for name in (MARKED_MODEL, KEPT_MODEL)]
+    added = [{**default, "name": name, "display_name": name, "model": name} for name in (OFF_MODEL, KEPT_MODEL)]
     return {**document, "models": [*document["models"], *added]}
 
 
@@ -1315,7 +1316,7 @@ def row_problems(saved: Mapping, current: Mapping, tables: Sequence[str]) -> lis
 
 # What only an upgrade from a release without it shows; what a release has, its API says in phase 1.
 FIRST_PAGE_CHECKS = ("first-page-through-upgrade", "first-page-after-restore")
-MODEL_CHECKS = ("marked-models-and-chat-choices",)
+MODEL_CHECKS = ("model-switches-and-chat-choices",)
 SYNTH_START_CHECKS = ("synths-and-jobs-through-upgrade",)
 MAY_BE_THERE = (*FIRST_PAGE_CHECKS, *MODEL_CHECKS, *SYNTH_START_CHECKS)
 

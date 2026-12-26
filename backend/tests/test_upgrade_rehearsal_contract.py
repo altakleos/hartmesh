@@ -33,8 +33,8 @@ from _compose_upgrade_rehearsal import (
     HOLDER_LABEL_FILTER,
     HOLDER_NAME_FILTERS,
     KEPT_MODEL,
-    MARKED_MODEL,
     MODEL_CHECKS,
+    OFF_MODEL,
     OPEN,
     PHASE_TESTS,
     RUNTIME_INSTANCE_FIELDS,
@@ -109,7 +109,7 @@ from _compose_upgrade_rehearsal import (
     unpaired_refusals,
     waiting_for,
     waiting_line,
-    with_marked_models,
+    with_more_models,
 )
 
 from app.gateway import first_page
@@ -545,8 +545,8 @@ PINS = (
     ("assignments-go-on", "backend/app/gateway/answer_starts.py", '{"started": True}'),
     ("task-at-a-set-time", "backend/app/gateway/routers/synth_tasks.py", 'prefix="/api/synth-tasks"'),
     ("first-page-through-upgrade", "backend/app/gateway/routers/first_page.py", 'prefix="/api/first-page"'),
-    ("marked-models-and-chat-choices", "backend/app/gateway/routers/chat_model_choice.py", '"/api/model-choices/from-browser"'),
-    ("marked-models-and-chat-choices", "backend/app/gateway/routers/ai_models.py", '"/switch"'),
+    ("model-switches-and-chat-choices", "backend/app/gateway/routers/chat_model_choice.py", '"/api/model-choices/from-browser"'),
+    ("model-switches-and-chat-choices", "backend/app/gateway/routers/ai_models.py", '"/switch"'),
     ("synths-and-jobs-through-upgrade", "backend/app/gateway/routers/agent_instances.py", '@router.get("/roles")'),
     ("first-page-through-upgrade", "backend/packages/harness/deerflow/persistence/migrations/versions/0098_first_page_marks.py", '"key": "before"'),
 )
@@ -1328,11 +1328,13 @@ def test_the_old_list_of_roles_is_the_job_the_rehearsal_expects(tmp_path):
     assert [RoleConfig.model_validate(role).id for role in TENANT_ROLES] == ["rehearsal-role"]
 
 
-def test_the_added_models_are_marked_and_the_default_stays_first():
+def test_the_added_models_follow_the_default_in_the_list_the_workflow_writes():
     listed = {"models": [{"name": DEFAULT_MODEL, "model": DEFAULT_MODEL}]}
-    found = with_marked_models(listed)["models"]
-    assert [(model["name"], model.get("starts_off", False)) for model in found] == [(DEFAULT_MODEL, False), (MARKED_MODEL, True), (KEPT_MODEL, True)]
-    assert len({model["model"] for model in found}) == 3 and len(listed["models"]) == 1
+    written = with_more_models(listed)
+    assert [model["name"] for model in written["models"]] == [DEFAULT_MODEL, OFF_MODEL, KEPT_MODEL]
+    assert len({model["model"] for model in written["models"]}) == 3 and len(listed["models"]) == 1
+    # The earlier form, the only one a row for the scripted model is taken in; it is not read for marks.
+    assert "format" not in written and not any("starts_off" in model for model in written["models"])
 
 
 def test_a_check_of_another_pair_must_stay_not_applicable():
