@@ -73,8 +73,12 @@ prove integration. Logs and artifacts cannot supply this proof. A unit job
 that passed after it retried a test by itself counts as passed.
 
 A read-only replay qualified eight of twelve merges through #758. Missing
-evidence, retries, forced or direct pushes, different trees, changed scripts
-or workflows, forks and API errors retain fresh checks. The backend suite
+evidence, retries, forced or direct pushes, different trees, forks and API
+errors retain fresh checks. So does a merge that changes what judges the
+reuse: the main workflow, the reuse check or the scope script. Other workflow
+and script changes reuse the queue's result, which ran them on the same tree.
+A fault that only a push to `main` would show in them waits for the daily or
+next fresh run. The backend suite
 runs independently every day and on manual dispatch. The single-stack
 Compose rehearsal, push-specific skill review, sandbox image freshness,
 label sync and release workflows keep their independent triggers. Development

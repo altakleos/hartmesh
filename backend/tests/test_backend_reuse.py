@@ -3,6 +3,7 @@
 import importlib.util
 import json
 import re
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -296,3 +297,39 @@ def test_unrelated_push_cannot_cancel_an_unproven_main_regression():
     main = yaml.load((WORKFLOWS / "main-backend.yml").read_text(), Loader=yaml.BaseLoader)
     # Let each individual workflow supersede only an older run of the same suite.
     assert "concurrency" not in main
+
+
+@pytest.mark.parametrize(
+    "path,fresh",
+    [
+        ("scripts/check_backend_reuse.py", True),
+        ("scripts/pr_check_scope.py", True),
+        (".github/workflows/main-backend.yml", True),
+        (".github/workflows/backend-unit-tests.yml", False),
+        (".github/workflows/pr-gate.yml", False),
+        (".github/pr-check-paths.json", False),
+        ("scripts/serve.sh", False),
+    ],
+)
+def test_only_a_change_to_what_judges_the_reuse_needs_fresh_runs(reuse, tmp_path, monkeypatch, path, fresh):
+    monkeypatch.chdir(tmp_path)
+
+    def git(*args):
+        return subprocess.check_output(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *args], text=True).strip()
+
+    def commit():
+        git("add", "-A")
+        git("commit", "-qm", "c", "--allow-empty")
+        return git("rev-parse", "HEAD")
+
+    git("init", "-q")
+    stub = tmp_path / "scripts/pr_check_scope.py"
+    stub.parent.mkdir()
+    stub.write_text("print('{}')\n", encoding="utf-8")
+    before = commit()
+    changed = tmp_path / path
+    changed.parent.mkdir(parents=True, exist_ok=True)
+    changed.write_text("print('{}')  # changed\n", encoding="utf-8")
+    after = commit()
+    monkeypatch.setattr(reuse, "verified_run", lambda **_: 77)
+    assert reuse.check(REPO, before, after) == (None if fresh else 77)

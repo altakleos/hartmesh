@@ -63,6 +63,13 @@ SPECIALIZED = {
     "skill-script-tests": ["skill-script-tests"],
 }
 RUNS = "actions/workflows/pr-gate.yml/runs"
+# What decides whether a result can be reused. A merge that changes one of
+# these cannot be judged by its own new version of it.
+JUDGES = (
+    ".github/workflows/main-backend.yml",
+    "scripts/check_backend_reuse.py",
+    "scripts/pr_check_scope.py",
+)
 
 
 def selected_jobs(scope, reduced=False):
@@ -232,9 +239,9 @@ def check(repository, before, after):
             )
         )
 
-    # Changes to workflow definitions and selection scripts require fresh runs.
+    # The queue ran any other workflow and script change on this same tree.
     if subprocess.run(
-        ["git", "diff", "--quiet", before, after, "--", ".github", "scripts"]
+        ["git", "diff", "--quiet", before, after, "--", *JUDGES]
     ).returncode:
         return None
     tree, *parents = subprocess.check_output(
