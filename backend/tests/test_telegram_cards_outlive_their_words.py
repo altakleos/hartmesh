@@ -209,6 +209,15 @@ def test_a_damaged_message_is_no_card(damage):
         same_parts([{**text("All of it"), **damage}], [text("All of it")])
 
 
+def test_comparing_leaves_the_card_as_it_was():
+    files = [{"filename": "a file", "source": None}, {"filename": "notes.txt", "source": {"id": "one"}}]
+    stored = [{"kind": "document", "files": files}]
+    before = deepcopy(stored)
+    assert same_parts(stored, [{"kind": "document", "files": [{**files[0], "filename": "one file"}, files[1]]}])
+    assert not same_parts(stored, [{"kind": "document", "files": [files[0], {**files[1], "filename": "other.txt"}]}])
+    assert stored == before
+
+
 def test_a_button_is_what_it_does_and_not_what_it_says():
     start = {"label": "label.start", "kind": "work_start", "target_kind": "work", "target_id": "one", "payload": {"work_id": "one"}, "expires_at": None}
     renamed = {**start, "label": "label.choice", "label_values": {"label": "Go"}}

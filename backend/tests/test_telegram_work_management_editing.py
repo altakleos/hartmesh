@@ -1,8 +1,10 @@
 """Saved edit typing owns a correction and never upgrades its original CAS."""
 
+from datetime import UTC, datetime
+
 import pytest
 from _telegram_repository_test_support import db as db
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from test_telegram_assignment_prompt_inputs import accept_reply
 from test_telegram_work_interaction_delivery import guard_for, selected
 from test_telegram_work_management_delivery import open_card, prepare_management
@@ -11,7 +13,8 @@ from test_telegram_work_source_delivery import work_delivery as work_delivery
 from test_work_attention_pages import work_pages as work_pages
 
 from app.telegram_bots.assign import DraftAssignment
-from deerflow.persistence.agent_instances.work import AgentWorkEventRow
+from deerflow.agent_instances import timed_tasks
+from deerflow.persistence.agent_instances.work import AgentWorkEventRow, AgentWorkRow
 from deerflow.persistence.telegram_bots.model import TelegramActRow, TelegramCallbackRow, TelegramOutboxRow
 
 
@@ -107,6 +110,37 @@ async def test_saved_edit_correction_extracts_once_and_saves_only_after_fresh_fu
     current = await e.human.work.get(actor=e.actor, instance_id=e.instance.id, work_id=e.work["id"])
     assert current["objective"] == "Review the expanded guide" and current["success_criteria"] == "List verified corrections"
     assert await edits.answer(e.link, incoming, guard=await guard_for(e)) == parent_id and len(calls) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("asked", [None, datetime(2030, 1, 5, 18, tzinfo=UTC)], ids=["words", "another-date"])
+async def test_the_giver_changes_the_words_and_the_owners_due_date_stays(work_delivery, monkeypatch, asked):
+    e = work_delivery
+    monkeypatch.setattr(timed_tasks, "SYNTH_TASKS_READY", True)
+    due = datetime(2030, 1, 1, 18, tzinfo=UTC)
+    async with e.db.sessions.begin() as writer:
+        await writer.execute(update(AgentWorkRow).where(AgentWorkRow.id == e.work["id"]).values(due_at=due))
+        await e.db.hold(writer, e.instance.id, e.actor.subject_id, "shared")
+    cards, edits, parent_id, _edit = await editing(e)
+
+    async def proposal(words, **kwargs):
+        return DraftAssignment(objective="Review the expanded guide", success_criteria="List verified corrections", due_at=asked, due_text=asked and "by the 5th")
+
+    monkeypatch.setattr("app.telegram_bots.work_management_editing.draft_assignment", proposal)
+    incoming = await accept_reply(e, 6302, "Include the additional chapter", 6301)
+    assert await edits.answer(e.link, incoming, guard=await guard_for(e)) == parent_id
+    e.identity = parent_id
+    e.clock.advance(10)
+    e.channel.bot.request.enqueue("editMessageText", body={"ok": True, "result": {"message_id": 6103, "date": 1, "chat": {"id": e.link.chat_id, "type": "private"}, "text": "Corrected draft"}})
+    assert await e.sender.tick() == 1
+    await e.sender.drain()
+    assert not e.dispatch_errors, e.dispatch_errors
+    save = await selected(e, "work_change_save")
+    act = await cards.confirm(e.link, save.id, chat_id=e.link.chat_id, message_id=save.message_id, message_thread_id=None, guard=await guard_for(e))
+    checked = await e.acts.check(act.id)
+    assert (checked.state, checked.reason) == ("done", None)
+    current = await e.human.work.get(actor=e.actor, instance_id=e.instance.id, work_id=e.work["id"])
+    assert (current["objective"], current["due_at"]) == ("Review the expanded guide", due.isoformat())
 
 
 @pytest.mark.asyncio

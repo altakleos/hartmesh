@@ -17,6 +17,7 @@ from app.telegram_bots.callbacks import CallbackRefused, Prompts
 from app.telegram_bots.inbox import InboxRow
 from app.telegram_bots.links import prepare_publication_guard
 from app.telegram_bots.producer import ProductSourceRetired, _item, keyboard_cleanup_row
+from app.telegram_bots.task_relations import owns_the_synth
 from app.telegram_bots.work_actions import _ACT_SCOPE, same_body, thaw
 from app.telegram_bots.work_edit_drafts import edit_signature, snapshot_edit
 from app.telegram_bots.work_input_capture import accepted_text
@@ -234,6 +235,9 @@ class WorkManagementEdits:
                     # An omitted deadline leaves the saved assignment's date
                     # intact; explicit deadline words may clear or replace it.
                     if proposal.due_at is None and proposal.due_text is None and previous.due_at is not None:
+                        proposal = proposal.model_copy(update={"due_at": previous.due_at})
+                    if not owns_the_synth(detail.permissions):
+                        # Saving it would be refused. The preview shows the date that stays.
                         proposal = proposal.model_copy(update={"due_at": previous.due_at})
                     original = await writer.get(TelegramActRow, intent["draft_id"], with_for_update=True, populate_existing=True)
                     snapshot_edit(link, original)

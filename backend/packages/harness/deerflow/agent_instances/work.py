@@ -654,8 +654,6 @@ class AgentWork:
         answers = request.action in {"input", "decide"}
         if ready and request.action != "stop" and not answers:
             await self._require_in_hand(session, actor, view, work_id)
-            if request.model_fields_set & _OWNERS:
-                await self.agents.require_owner(view, view.access, session)
         if request.action == "stop":
             # A replay still dispatches cancellation, so authority must
             # be current even when the exact receipt already exists.
@@ -678,6 +676,11 @@ class AgentWork:
             await timed_tasks.require_newest(session, work_id, changes=request.action == "changes_requested")
         if row.revision != request.expected_revision or row.assignment_revision != request.expected_assignment_revision or row.revision >= 2147483647:
             raise WorkRevisionConflict("Work changed; reload before acting")
+        if ready and request.action != "stop" and not answers:
+            kept, asked = self._snapshot(row), {field: getattr(request, field) for field in _OWNERS & request.model_fields_set}
+            # Whoever sends them back as they are, as Telegram does with the due date, sets nothing.
+            if any(kept.get(field) != (_date(value) if isinstance(value, datetime) else value) for field, value in asked.items()):
+                await self.agents.require_owner(view, view.access, session)
         active_attempt = await session.scalar(select(AgentWorkAttemptRow).where(AgentWorkAttemptRow.work_id == row.id, AgentWorkAttemptRow.status.in_(UNRESOLVED)))
         if request.action == "stop" and (active_attempt is None or active_attempt.id != request.attempt_id or active_attempt.status not in {"starting", "running"}):
             raise Refusal("There is no running attempt to stop", reason="no-running-attempt", status=409)

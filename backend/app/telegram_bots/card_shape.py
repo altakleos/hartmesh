@@ -37,9 +37,9 @@ def _shape(parts):
             if type(source["values"]["part"]) is not int or source["values"]["part"] != index:
                 raise ValueError("invalid-card")
             del source["values"]["part"]
-        for file in value.get("files", ()):
-            if file["source"] is None:
-                file.pop("filename")  # A file that can't be named is called "a file".
+        if "files" in value:
+            # A file that can't be named is called "a file". The card itself keeps its words.
+            value["files"] = [{key: item for key, item in file.items() if key != "filename" or file["source"] is not None} for file in value["files"]]
         # One text sent as several messages is one text.
         if "html" in part and result and result[-1] == (True, value):
             continue
