@@ -156,10 +156,14 @@ async def a_file_is_gone(company):
     await company.write(ScheduledTaskDetailsRow, sources=[source(company.instance.home_id, "library/gone.txt")])
 
 
-@pytest.mark.parametrize("point", range(4))
-@pytest.mark.parametrize("then", ["the waiting time ends", "a later time ends", "a later time begins"])
-async def test_a_page_shows_a_task_as_it_was_at_one_moment(company, works, read, waits, opened, monkeypatch, then, point):
-    """Something happens before each of the queries that make a page. Mixed, the page could name an end it does not show, which would count as seen."""
+# What happens, before which of the four queries, and where it is read.
+MOMENTS = [(then, point, "page") for then in ("the waiting time ends", "a later time ends", "a later time begins") for point in range(4)]
+MOMENTS += [("the working time ends", 3, "page"), ("a later time begins", 1, "person"), ("a later time begins", 1, "synth")]
+
+
+@pytest.mark.parametrize("then,point,where", MOMENTS)
+async def test_a_task_is_shown_as_it_was_at_one_moment(company, works, read, waits, opened, monkeypatch, then, point, where):
+    """Mixed, the page could name an end it does not show, which would count as seen."""
     if company.sf.kw["bind"].dialect.name == "sqlite":
         # As in the product: somebody who reads keeps nobody from writing.
         async with company.sf.kw["bind"].connect() as connection:
@@ -170,17 +174,19 @@ async def test_a_page_shows_a_task_as_it_was_at_one_moment(company, works, read,
         await company.poll()
     else:
         await company.poll()
-        await reports(works[0])
-        await company.poll()
-        await _new_process(company)
+        if then != "the working time ends":
+            await reports(works[0])
+            await company.poll()
+            await _new_process(company)
         if then == "a later time ends":
             await a_file_is_gone(company)
 
     async def shown():
+        if where != "page":
+            (task,) = (await read("/api/tasks/scheduled" if where == "person" else of(company)))["tasks"]
+            return task
         # The assignment on the page is read for itself.
-        page = {name: value for name, value in (await read(f"{TASKS}/weekly")).items() if name != "piece"}
-        assert (await read("/api/tasks/scheduled"))["tasks"] == (await read(of(company)))["tasks"]
-        return page
+        return {name: value for name, value in (await read(f"{TASKS}/weekly")).items() if name != "piece"}
 
     now, asked, happened = await shown(), [], []
 
@@ -194,6 +200,9 @@ async def test_a_page_shows_a_task_as_it_was_at_one_moment(company, works, read,
                 if then == "the waiting time ends":
                     await company.write(ScheduledTaskPieceRow, outcome="could_not_start", ended_at=datetime.now(UTC))
                     await company.write(ScheduledTaskRunRow, status="failed")
+                elif then == "the working time ends":
+                    await reports(works[0])
+                    await company.poll()
                 else:
                     await company.come_due()
                     await company.poll()
@@ -205,11 +214,12 @@ async def test_a_page_shows_a_task_as_it_was_at_one_moment(company, works, read,
     with monkeypatch.context() as patch:
         for name in ("_came_last", "_newest", "_pieces"):
             patch.setattr(timed_task_views, name, before(getattr(timed_task_views, name)))
-        crossed = {name: value for name, value in (await read(f"{TASKS}/weekly")).items() if name != "piece"}
+        crossed = await shown()
     later = await shown()
-    assert len(asked) == 4 and later["state"] == ("working" if then == "a later time begins" else "could_not_start") != now["state"]
+    comes_to = {"a later time begins": "working", "the working time ends": "result"}.get(then, "could_not_start")
+    assert len(asked) == 4 and later["state"] == comes_to != now["state"]
     assert crossed in (now, later)
-    if then != "a later time begins" and crossed == now:
+    if comes_to == "could_not_start" and crossed == now:
         if now["key"] is not None:
             await opened(now["key"])
         assert await waits() == [("unfinished", "could_not_start")]
