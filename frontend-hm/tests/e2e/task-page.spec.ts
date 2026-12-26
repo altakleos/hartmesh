@@ -437,6 +437,24 @@ for (const zh of [false, true])
     }
   });
 
+test("on a tablet both kinds stand in one column with small buttons", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 768, height: 1024 });
+  for (const [id, show] of [
+    ["synth-task-page", open],
+    ["scheduled-task-detail", openOwn],
+  ] as const) {
+    await serve(page, "done");
+    await show(page);
+    const { x, width } = (await page.getByTestId(id).boundingBox())!;
+    expect([x, width]).toEqual([48, 672]);
+    const edit = page.getByRole("button", { name: "Edit", exact: true });
+    expect((await edit.boundingBox())!.width).toBeLessThan(200);
+    await page.unrouteAll({ behavior: "ignoreErrors" });
+  }
+});
+
 const TIME = "?task=count&time=time-17";
 /** Which of a page's text is seen now, and not waiting behind another one. */
 const seen = (page: Page, words: RegExp) =>
@@ -691,7 +709,7 @@ test("@phone withdrawn elsewhere, it leaves the changes being typed to copy", as
   };
   const said = asks.getByRole("alert");
   await expect(said).toHaveText(
-    "The task was withdrawn, so it does not run any more.",
+    "The task was withdrawn, so it does not run any more. You can still copy what you typed.",
     { timeout: 15_000 },
   );
   await expect(said).toBeInViewport({ ratio: 1 });

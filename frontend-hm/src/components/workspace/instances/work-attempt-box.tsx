@@ -408,7 +408,7 @@ function AttemptBox({
   return (
     <section
       aria-label={copy.execution(name)}
-      className={`relative space-y-3 rounded-xl p-4 pl-11 wrap-anywhere ${label === "failed" ? "bg-destructive/10" : attempt.contained || label === "notStarted" || label === "noResult" || label === "uncertain" ? "bg-amber-500/10" : "bg-accent"}`}
+      className={`relative space-y-3 rounded-xl p-4 pl-11 wrap-anywhere ${label === "failed" || time?.state === "error" || time?.state === "time_limit" ? "bg-destructive/10" : attempt.contained || label === "notStarted" || label === "noResult" || label === "uncertain" ? "bg-amber-500/10" : "bg-accent"}`}
       ref={status}
       tabIndex={-1}
     >

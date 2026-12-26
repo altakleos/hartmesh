@@ -829,7 +829,7 @@ export function TaskForm({
       )}
       <div
         className={cn(
-          "sticky bottom-0 grid grid-cols-2 gap-2 border-t p-3 lg:flex lg:justify-end lg:px-4 lg:[&>button]:min-w-32",
+          "sticky bottom-0 grid grid-cols-2 gap-2 border-t p-3 md:flex md:justify-end md:px-4 md:[&>button]:min-w-32",
           windowed ? "bg-surface" : "bg-background",
         )}
       >

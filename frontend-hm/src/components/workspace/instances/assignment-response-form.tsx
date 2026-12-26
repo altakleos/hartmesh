@@ -155,6 +155,9 @@ export function AssignmentResponseForm({
   const ended =
     review && withdrawn && ![sending?.act, retry?.act].includes("changes");
   const typed = !!reason.trim();
+  const left = [t.synths.refusals["task-withdrawn"], pages.copyTyped].join(
+    locale === "zh-CN" ? "" : " ",
+  );
   const endSaid = useRef<HTMLParagraphElement>(null);
   const hadEnded = useRef(ended);
   useLayoutEffect(() => {
@@ -498,7 +501,7 @@ export function AssignmentResponseForm({
             role="alert"
             className="text-destructive scroll-my-4"
           >
-            {t.synths.refusals["task-withdrawn"]}
+            {left}
           </p>
         )}
         {open && !ended && error}
@@ -555,11 +558,7 @@ export function AssignmentResponseForm({
   );
   const unsent = ended && !open && typed && (
     <div className="space-y-2">
-      <p role="status">
-        {t.synths.refusals["task-withdrawn"]}
-        {locale === "zh-CN" ? "" : " "}
-        {assignmentPagesTranslations(locale).copyTyped}
-      </p>
+      <p role="status">{left}</p>
       <textarea
         data-theme-part="field"
         aria-label={copy.change}
