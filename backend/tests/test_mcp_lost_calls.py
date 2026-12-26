@@ -229,7 +229,20 @@ async def test_a_silent_service_of_the_list_and_a_lost_session(installation, syn
     assert len(stub.requests_of("tools/call")) == 1
 
 
-MALFORMED = {"content": [{"type": "text", "text": 5, "note": "account 4711"}]}
+# Shown as text of the product's own, such a part would pass a filter that looks for the library's classes.
+UNREADABLE = [
+    {"type": "text", "text": 5, "note": "account 4711"},
+    {"type": "note", "text": "account 4711"},
+    {"type": "text", "txt": "account 4711"},
+    {"text": "account 4711"},
+    {"type": "text", "text": "account 4711", "annotations": 5},
+    {"type": "image", "data": "account 4711"},
+    {"type": "audio", "data": "account 4711"},
+    {"type": "resource_link", "uri": "file:///4711"},
+    {"type": "resource", "resource": {"text": "account 4711"}},
+    {"type": "resource", "resource": {"uri": "file:///a", "note": "account 4711"}},
+    "account 4711",
+]
 
 
 @pytest.mark.asyncio
@@ -252,14 +265,19 @@ async def test_any_other_failure_after_the_call_is_unknown_too(serves, answer, m
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("serves", ["handshake", "stateless"])
-async def test_malformed_content_is_shown_and_fails_nothing(serves):
-    """The action was done, and the model sees what came back."""
+@pytest.mark.parametrize("part", UNREADABLE, ids=str)
+async def test_an_answer_with_a_part_that_cannot_be_read_is_unknown(serves, part):
+    """With an interceptor or without. The readable part beside it is not shown either."""
     with ResettingService() as stub:
         stub.serves, stub.cut = serves, None
-        stub.tool_answers["echo"] = {"result": MALFORMED}
+        stub.tool_answers["echo"] = {"result": {"content": [{"type": "text", "text": "done"}, part]}}
         grouped = await get_mcp_tools_by_server(ExtensionsConfig(mcpServers={"records": {"type": "http", "url": stub.url("/mcp")}}), server_names={"records"}, raise_on_error=True)
-        assert "account 4711" in str(await grouped["records"].tools[0].ainvoke({"text": "x"}))
+        [tool] = grouped["records"].tools
+        with pytest.raises(CallOutcomeUnknown) as failed:
+            await tool.ainvoke({"text": "x"})
         assert len(stub.requests_of("tools/call")) == 1
+    _assert_unknown(_shown(tool, failed.value))
+    assert "4711" not in "".join(traceback.format_exception(failed.value))
 
 
 class NobodyListedThis(Exception):

@@ -821,25 +821,38 @@ Each entry is a Python import path in `module:variable` format (resolved via `re
 | `CallToolResult(…).isError`, `ImageContent(…).mimeType` of objects **you** create | `is_error`, `mime_type`; the arguments `isError=` and `mimeType=` still work. Or create a `ToolAnswer`, which has both. |
 | `link.uri.host` | `uri` is a text now: `urlsplit(str(link.uri)).hostname`, which works in both versions |
 
-The same goes for the names inside `annotations` and `icons` (`last_modified`, `mime_type`). A former name that is no longer there raises `AttributeError`; by then the tool has run. Try your interceptor on a test server after the upgrade, and look at what reaches the model.
+Three kinds of check find nothing any more, **without an error**, so what they took out reaches the model:
 
-This filter takes account numbers out of an answer. It works in both versions, because it covers the text and the structured data:
+- `type(block) is ImageContent`, and the same for audio, links, enclosed files and `type(answer) is CallToolResult`. Use `isinstance`. For `TextContent` both work.
+- the class name of the answer, which is `ToolAnswer`. The parts keep the class names they had.
+- a loop over `model_fields` that looks for `isError`, `structuredContent` or `mimeType`. The fields listed there have the new names.
+
+An answer with a part of an unknown kind, or one that lacks a required field, never reaches an interceptor or the model. The call ends as "outcome unknown", as before. The same happens if an interceptor returns such a part.
+
+The names inside `annotations` and `icons` have changed too (`last_modified`, `mime_type`). A former name that is no longer there raises `AttributeError`; by then the tool has run. Try your interceptor on a test server after the upgrade, and look at what reaches the model.
+
+This filter takes account numbers out of the text, the texts of enclosed files and the structured data. It works in both versions. It does not look into pictures, binary files, or the names and addresses of links:
 
 ```python
 import re
 
-from mcp.types import TextContent
+from mcp.types import EmbeddedResource, TextContent, TextResourceContents
 
 ACCOUNT = re.compile(r"\b\d{8,12}\b")
+
+
+def without_accounts(part):
+    if isinstance(part, EmbeddedResource):
+        return part.model_copy(update={"resource": without_accounts(part.resource)})
+    if isinstance(part, (TextContent, TextResourceContents)):
+        return part.model_copy(update={"text": ACCOUNT.sub("…", part.text)})
+    return part
 
 
 def build_account_filter():
     async def interceptor(request, handler):
         answer = await handler(request)
-        content = [
-            block.model_copy(update={"text": ACCOUNT.sub("…", block.text)}) if isinstance(block, TextContent) else block
-            for block in answer.content
-        ]
+        content = [without_accounts(block) for block in answer.content]
         return answer.model_copy(update={"content": content, "structuredContent": None})
 
     return interceptor

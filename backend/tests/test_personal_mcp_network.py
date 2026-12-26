@@ -6,6 +6,8 @@ from types import SimpleNamespace
 
 import httpcore
 import httpcore2
+import httpx
+import httpx2
 import pytest
 from httpcore._backends.anyio import AnyIOBackend
 from httpcore2._backends.anyio import AnyIOBackend as AnyIOBackend2
@@ -19,8 +21,8 @@ from deerflow.mcp.remote_http import personal_client
 def library(request):
     """One HTTP library: the client under the rules, and what opens its connections."""
     if request.param == "httpx":
-        return SimpleNamespace(client=personal_httpx_client_factory, backend=AnyIOBackend, refused=httpcore.ConnectError)
-    return SimpleNamespace(client=lambda **options: without_wrapping(personal_client(**options)), backend=AnyIOBackend2, refused=httpcore2.ConnectError)
+        return SimpleNamespace(client=personal_httpx_client_factory, backend=AnyIOBackend, refused=httpcore.ConnectError, http=httpx)
+    return SimpleNamespace(client=lambda **options: without_wrapping(personal_client(**options)), backend=AnyIOBackend2, refused=httpcore2.ConnectError, http=httpx2)
 
 
 class RecordingStream(httpcore.AsyncNetworkStream, httpcore2.AsyncNetworkStream):
@@ -121,8 +123,8 @@ async def test_personal_transport_blocks_private_addresses_before_connect(librar
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("addresses", [[], ["8.8.8.8", "127.0.0.1"], ["2606:4700:4700::1111", "::1"]])
-async def test_personal_transport_rejects_empty_or_mixed_dns_answers(library, monkeypatch, addresses):
+@pytest.mark.parametrize(("addresses", "says"), [([], "name .* was not found"), (["8.8.8.8", "127.0.0.1"], "public HTTP"), (["2606:4700:4700::1111", "::1"], "public HTTP")])
+async def test_personal_transport_rejects_empty_or_mixed_dns_answers(library, monkeypatch, addresses, says):
     monkeypatch.setattr("deerflow.mcp.personal_network.resolve_host_addresses", lambda host: [ipaddress.ip_address(address) for address in addresses])
 
     async def connect(*args, **kwargs):
@@ -130,7 +132,7 @@ async def test_personal_transport_rejects_empty_or_mixed_dns_answers(library, mo
 
     monkeypatch.setattr(library.backend, "connect_tcp", connect)
     async with library.client() as client:
-        with pytest.raises(ValueError, match="public HTTP"):
+        with pytest.raises(ValueError if addresses else library.http.ConnectError, match=says):
             await client.get("https://mcp.example/mcp")
 
 

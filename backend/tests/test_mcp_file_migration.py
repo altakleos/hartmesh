@@ -22,6 +22,7 @@ from mcp.types import CallToolResult, ResourceLink, TextContent
 from deerflow.config.paths import VIRTUAL_PATH_PREFIX, Paths
 from deerflow.constants import MCP_TMP_SUBDIR
 from deerflow.mcp import tools as mcp_tools
+from deerflow.mcp.call_outcome import CallOutcomeUnknown
 from deerflow.mcp.tool_call import ToolAnswer
 
 
@@ -1385,7 +1386,7 @@ class TestConvertCallToolResultRewrites:
 
         assert content[0]["type"] == "file"
 
-    def test_unknown_content_item_stringified(self, paths: Paths):
+    def test_unknown_content_item_is_not_shown(self, paths: Paths):
         class _Weird:
             def __str__(self) -> str:
                 return "weird-item"
@@ -1394,10 +1395,8 @@ class TestConvertCallToolResultRewrites:
         result.content = [_Weird()]  # bypass pydantic validation on the union
 
         with _patch_paths(paths):
-            content, _ = mcp_tools._convert_call_tool_result(result, thread_id="t1", user_id="u1")
-
-        assert content[0]["type"] == "text"
-        assert content[0]["text"] == '"weird-item"'
+            with pytest.raises(CallOutcomeUnknown):
+                mcp_tools._convert_call_tool_result(result, thread_id="t1", user_id="u1")
 
     def test_error_result_raises_tool_exception(self, paths: Paths):
         from langchain_core.tools import ToolException

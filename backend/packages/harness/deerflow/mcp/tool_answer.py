@@ -81,17 +81,27 @@ class ToolAnswer(_FormerNames, types.CallToolResult):
 
     @classmethod
     def from_library(cls, result: Any) -> ToolAnswer:
-        """Read anew, since an interceptor may have changed it. A field under neither name is an error, never a success."""
-        return cls(
-            content=list(result.content),
-            structuredContent=_either(result, "structuredContent", "structured_content"),
-            isError=bool(_either(result, "isError", "is_error")),
-            meta=result.meta,
-        )
+        """Read anew, since an interceptor may have changed it. A field under neither name is an error, never a success.
+
+        The tool has run. If a part cannot be read, the outcome is unknown.
+        """
+        from deerflow.mcp.call_outcome import CallOutcomeUnknown
+
+        fields = {
+            "content": list(result.content),
+            "structuredContent": _either(result, "structuredContent", "structured_content"),
+            "isError": bool(_either(result, "isError", "is_error")),
+            "meta": result.meta,
+        }
+        try:
+            return cls(**fields)
+        except ValidationError:
+            pass  # Raised below, without this error, which quotes the part.
+        raise CallOutcomeUnknown
 
     @classmethod
     def from_wire(cls, result: dict[str, Any]) -> ToolAnswer:
-        """An answer without ``content`` is a whole one. Whatever cannot be read does not fail an action that was done."""
+        """An answer without ``content`` is a whole one. One with a part that cannot be read is none."""
         content, failed = result.get("content"), result.get("isError")
         return cls(
             content=content if isinstance(content, list) else [],
@@ -106,73 +116,52 @@ def _either(result: Any, former: str, present: str) -> Any:
     return getattr(result, former if former in vars(result) else present)
 
 
-class AnswerPart(BaseModel):
-    """A part of an unknown or incomplete kind. It keeps its fields and is shown as text."""
-
-    model_config = ConfigDict(extra="allow")
-    type: str
-
-
-class _Text(_FormerNames, types.TextContent):
+class ImageContent(_FormerNames, types.ImageContent):
     pass
 
 
-class _Image(_FormerNames, types.ImageContent):
+class AudioContent(_FormerNames, types.AudioContent):
     pass
 
 
-class _Audio(_FormerNames, types.AudioContent):
+class ResourceLink(_FormerNames, types.ResourceLink):
     pass
 
 
-class _Link(_FormerNames, types.ResourceLink):
+class TextResourceContents(_FormerNames, types.TextResourceContents):
     pass
 
 
-class _File(_FormerNames, types.EmbeddedResource):
-    resource: Any
-
-
-class _FileText(_FormerNames, types.TextResourceContents):
+class BlobResourceContents(_FormerNames, types.BlobResourceContents):
     pass
 
 
-class _FileBytes(_FormerNames, types.BlobResourceContents):
-    pass
+class EmbeddedResource(_FormerNames, types.EmbeddedResource):
+    resource: TextResourceContents | BlobResourceContents
 
 
-# The class of each kind, and what it must have.
-_PARTS: dict[str, tuple[type[BaseModel], tuple[str, ...]]] = {
-    "text": (_Text, ("text",)),
-    "image": (_Image, ("data", "mimeType")),
-    "audio": (_Audio, ("data", "mimeType")),
-    "resource_link": (_Link, ("uri", "name")),
+# All the kinds there are. A text part has no field with a former name, so it is the library's own class.
+_PARTS: dict[str, type[BaseModel]] = {
+    "text": types.TextContent,
+    "image": ImageContent,
+    "audio": AudioContent,
+    "resource_link": ResourceLink,
+    "resource": EmbeddedResource,
 }
 
 
-def _made(kind: type[BaseModel], fields: dict[str, Any]) -> BaseModel:
-    try:
-        return kind.model_validate(fields)
-    except ValidationError:  # An odd extra, such as an annotation, does not cost the part.
-        return kind.model_construct(**fields)
-
-
 def answer_part(block: Any) -> BaseModel:
-    if isinstance(block, _FormerNames | AnswerPart):
+    """The part in its class. Any other fails the whole answer: shown as text, it would pass every filter of an interceptor."""
+    if isinstance(block, _FormerNames) or type(block) is types.TextContent and block.type == "text":
         return block
     if isinstance(block, BaseModel):
-        block = block.model_dump(by_alias=True, mode="json", exclude_none=True)
-    if not isinstance(block, dict) or not isinstance(kind := block.get("type"), str):
-        return AnswerPart(type="unknown", value=block)
-    if kind == "resource" and isinstance(inner := block.get("resource"), dict):
-        for field, contents in (("text", _FileText), ("blob", _FileBytes)):
-            if isinstance(inner.get(field), str):
-                return _made(_File, {**block, "resource": _made(contents, {"uri": None, **inner})})
-    elif kind in _PARTS and all(isinstance(block.get(field), str) for field in _PARTS[kind][1]):
-        return _made(_PARTS[kind][0], block)
-    if kind in ("image", "audio") and "data" in block:
-        block = {**block, "data": "(left out)"}  # Of no use to the model as text, and long.
-    return AnswerPart(type="unknown", value=block)
+        block = block.model_dump(by_alias=True, mode="json", exclude_none=True, warnings=False)
+    elif not isinstance(block, dict):
+        block = getattr(block, "__dict__", {})  # An interceptor's own object.
+    kind = block.get("type")
+    if not isinstance(kind, str) or kind not in _PARTS:
+        raise ValueError("A part of the answer is of no known kind")
+    return _PARTS[kind].model_validate(block)
 
 
-__all__ = ["AnswerPart", "ToolAnswer", "answer_part"]
+__all__ = ["ToolAnswer", "answer_part"]

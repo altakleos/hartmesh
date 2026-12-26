@@ -29,17 +29,26 @@ from deerflow.community.endpoint_policy import is_private_endpoint
 from deerflow.community.url_safety import resolve_host_addresses, validate_public_http_url
 from deerflow.mcp.discovery_errors import EndpointAddressRefused
 
+NO_SUCH_NAME = "The name in the address of the service was not found"
+
+
+class _NameNotFound(EndpointAddressRefused):
+    pass
+
 
 def _public_addresses(url: Any, refusal: str) -> list[str]:
     addresses = []
+    unknown = False
 
     def resolve(host):
+        nonlocal unknown
         candidates = resolve_host_addresses(host)
+        unknown = not candidates
         addresses.extend(str(address) for address in candidates)
         return candidates
 
     if validate_public_http_url(str(url), action="connect to", resolver=resolve):
-        raise EndpointAddressRefused(refusal)
+        raise (_NameNotFound if unknown else EndpointAddressRefused)(refusal)
     # Literal IP URLs are validated without calling the resolver.
     return list(dict.fromkeys(addresses)) if addresses else [str(ipaddress.ip_address(url.host))]
 
@@ -65,7 +74,10 @@ class PublicEndpoints:
         # the pinning that depends on it; every other request is vetted again.
         # The host is compared in the encoded form that goes on the wire.
         listed = self._allow_listed_private_endpoints and is_private_endpoint(request.url.scheme, request.url.raw_host.decode("ascii"), request.url.port)
-        addresses = [] if listed else await asyncio.to_thread(_public_addresses, request.url, self._refusal)
+        try:
+            addresses = [] if listed else await asyncio.to_thread(_public_addresses, request.url, self._refusal)
+        except _NameNotFound:
+            raise self.http.ConnectError(NO_SUCH_NAME) from None
         # The synchronous client factory can run on the event loop, so the trust
         # is loaded here, off the loop and once for all connections. Both
         # libraries trust the bundled certificates, not the system's.

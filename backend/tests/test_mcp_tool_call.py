@@ -189,9 +189,9 @@ def _link(uri, **fields):
         ([_text("Two rows.")], {"rows": 2}, ["Two rows.", '{"rows": 2}'], None),
         ([_text(" \n")], {"rows": 2}, ['{"rows": 2}', " \n"], None),
         ([_link("https://files.example.test/notes.pdf", mimeType="application/pdf")], None, ["notes"], [{"name": "notes", "uri": "https://files.example.test/notes.pdf", "mime_type": "application/pdf"}]),
-        ([SimpleNamespace(type="hologram")], None, ["hologram"], None),
+        ([SimpleNamespace(type="text", text="Two rows.")], None, ["Two rows."], None),
     ],
-    ids=["text", "data-only", "data-equal-to-the-text", "text-and-data", "blank-text", "link", "unknown-kind"],
+    ids=["text", "data-only", "data-equal-to-the-text", "text-and-data", "blank-text", "link", "an interceptor's own object"],
 )
 def test_the_conversion(content, data, expected, links):
     answer = ToolAnswer(content=content, structuredContent=data, isError=False, meta=None)

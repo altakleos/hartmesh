@@ -663,7 +663,7 @@ def _convert_call_tool_result(
             else:
                 lc_content.append(create_text_block(text=str(res)))
         else:
-            lc_content.append(create_text_block(text=json.dumps(item.value, ensure_ascii=False, default=str)))
+            raise NotImplementedError("A new kind of part needs a conversion")
 
     artifact = None
     if answer.structuredContent is not None:

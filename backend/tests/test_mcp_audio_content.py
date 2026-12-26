@@ -16,7 +16,6 @@ from deerflow.agents.middlewares.tool_error_handling_middleware import ToolError
 from deerflow.config.extensions_config import ExtensionsConfig
 from deerflow.config.paths import Paths
 from deerflow.mcp.session_pool import MCPSessionPool
-from deerflow.mcp.tool_call import ToolAnswer
 from deerflow.mcp.tools import _convert_call_tool_result, get_mcp_tools
 
 
@@ -43,11 +42,6 @@ def test_audio_conversion_fails_without_stringifying_payload(audio_content, is_e
 
     assert f"Received audio with mime type: {audio_content.mime_type}" in str(exc.value)
     assert audio_content.data not in str(exc.value)
-
-
-def test_audio_without_its_type_is_shown_without_its_data(audio_content):
-    [shown], _ = _convert_call_tool_result(ToolAnswer.from_wire({"content": [{"type": "audio", "data": audio_content.data}]}))
-    assert shown["text"] == '{"type": "audio", "data": "(left out)"}'
 
 
 @pytest.mark.asyncio

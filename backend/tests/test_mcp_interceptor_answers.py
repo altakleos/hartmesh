@@ -13,6 +13,7 @@ import pytest
 from mcp.types import AudioContent, CallToolResult, EmbeddedResource, ImageContent, ResourceLink, TextContent, TextResourceContents
 from support.mcp_endpoint_stubs import EndpointStub
 
+from deerflow.mcp.call_outcome import CallOutcomeUnknown
 from deerflow.mcp.tool_call import McpError, ToolAnswer
 from deerflow.mcp.tools import _convert_call_tool_result
 from deerflow.mcp.wire import remote_call_interceptor
@@ -100,7 +101,7 @@ def test_a_dump_has_the_former_names():
     assert dumped["content"][0]["meta"] == {"a": 1} and dumped["content"][1]["mimeType"] == "image/png"
     assert dumped["content"][4]["resource"]["mimeType"] == "text/plain"
     assert ToolAnswer.from_wire({"content": []}).model_dump(include={"isError"}) == {"isError": False}
-    assert '"isError":false' in ToolAnswer.from_wire({"content": [{"type": "hologram"}]}).model_dump_json()
+    assert '"isError":false' in ToolAnswer.from_wire({"content": BLOCKS}).model_dump_json()
 
 
 def test_an_error_set_by_an_interceptor_is_one():
@@ -111,10 +112,17 @@ def test_an_error_set_by_an_interceptor_is_one():
         assert ToolAnswer.from_library(answer).isError is True
 
 
-@pytest.mark.parametrize("odd", [{"annotations": 5}, {"_meta": 5}, {"annotations": {"priority": "high"}}])
-def test_a_part_with_odd_extras_is_still_its_text(odd):
-    [part] = ToolAnswer.from_wire({"content": [{"type": "text", "text": "done", **odd}]}).content
-    assert isinstance(part, TextContent) and part.text == "done"
+def test_a_filter_finds_the_text_by_its_exact_class_and_the_others_by_name():
+    parts = ToolAnswer.from_wire({"content": BLOCKS}).content
+    assert type(parts[0]) is TextContent
+    assert [type(part).__name__ for part in (*parts, parts[4].resource)] == ["TextContent", "ImageContent", "AudioContent", "ResourceLink", "EmbeddedResource", "TextResourceContents"]
+
+
+@pytest.mark.parametrize("part", [{"type": "note", "text": SECRET}, SimpleNamespace(type="note", text=SECRET), TextContent.model_construct(type="note", text=SECRET), SECRET])
+def test_a_part_of_an_interceptor_that_cannot_be_read_is_not_shown(part):
+    with pytest.raises(CallOutcomeUnknown) as failed:
+        _convert_call_tool_result(SimpleNamespace(content=[part], structuredContent=None, isError=False, meta=None))
+    assert failed.value.__context__ is None
 
 
 def test_the_examples_in_the_guide_work():
@@ -122,7 +130,7 @@ def test_the_examples_in_the_guide_work():
     [example] = [block for block in re.findall(r"```python\n(.*?)```", guide, re.S) if "build_account_filter" in block]
     names = {}
     exec(compile(example, "guide", "exec"), names)  # noqa: S102 - the product's own guide
-    answer = ToolAnswer.from_wire({"content": [{"type": "text", "text": "Account 12345678"}], "structuredContent": {"account": "12345678"}})
+    answer = ToolAnswer.from_wire({"content": [{"type": "text", "text": "Account 12345678"}, {"type": "resource", "resource": {"uri": "file:///a.txt", "text": "Account 12345678"}}], "structuredContent": {"account": "12345678"}})
 
     async def handler(_request):
         return answer

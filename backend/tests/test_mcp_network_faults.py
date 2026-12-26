@@ -204,7 +204,7 @@ async def test_a_refused_address_is_named_as_such_and_nothing_is_sent():
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("path", ["/mcp", "/sse"])
-@pytest.mark.parametrize("result", [{}, {"content": None}, {"content": [{"type": "text"}, {"type": "text", "text": "done"}, 7]}, {"content": [], "structuredContent": {"rows": "many"}}])
+@pytest.mark.parametrize("result", [{}, {"content": None}, {"content": [], "structuredContent": {"rows": "many"}}])
 async def test_an_answer_that_breaks_the_rules_is_no_failure(path, result):
     """The action was done. An error here would have it done again."""
     with FaultyService() as service:

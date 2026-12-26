@@ -225,11 +225,13 @@ async def test_a_certificate_that_is_not_accepted_is_named(untrusted, transport)
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("transport", ["http", "sse"])
-async def test_a_name_that_nobody_knows_is_named(monkeypatch, transport):
+@pytest.mark.parametrize("rules", [None, remote_http.personal_client, remote_http.tenant_written_client], ids=["company", "personal", "written by a tenant"])
+async def test_a_name_that_nobody_knows_is_named(monkeypatch, transport, rules):
     def unknown(*_args, **_options):
         raise socket.gaierror(socket.EAI_NONAME, f"nobody knows {SECRET}")
 
     monkeypatch.setattr(socket, "getaddrinfo", unknown)
     with pytest.raises(httpx2.ConnectError, match="^The name in the address of the service was not found$") as caught:
-        await wire.list_remote_tools({"transport": transport, "url": f"https://{SECRET}.example.test/mcp"}, server="records")
+        await wire.list_remote_tools({"transport": transport, "url": f"https://{SECRET}.example.test/mcp", "httpx_client_factory": rules}, server="records")
     assert SECRET not in _told(caught.value)
+    assert discovery_failure(caught.value) == "unreachable"
