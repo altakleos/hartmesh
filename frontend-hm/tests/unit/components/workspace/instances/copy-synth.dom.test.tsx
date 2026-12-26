@@ -174,13 +174,20 @@ test("Create keeps the changes, and after a reload sends the same creation again
   await waitFor(() => expect(sessionStorage.length).toBe(0));
 });
 
-test("instructions that changed at the source replace the ones kept", async () => {
+test("changed instructions stay, also when those they were made from change", async () => {
+  await show();
+  fireEvent.change(brief(), { target: { value: "Sort them by year." } });
+  for (const read of ["Sort the bulb lists.", "Sort the pod lists."]) {
+    cleanSynth();
+    source({}, read);
+    await show();
+    expect(brief().value).toBe("Sort them by year.");
+  }
+});
+
+test("instructions nobody changed give way to the source's new ones", async () => {
   await show();
   fireEvent.change(name(), { target: { value: "Seeds" } });
-  fireEvent.change(brief(), { target: { value: "Sort them by year." } });
-  cleanSynth();
-  await show();
-  expect(brief().value).toBe("Sort them by year.");
   cleanSynth();
   source({}, "Sort the bulb lists.");
   await show();

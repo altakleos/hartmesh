@@ -154,11 +154,18 @@ function CopySynthForm({
     brief: string;
     source: string;
   }>(keptSynthKey(user?.id ?? "", `copy:${synth.id}`));
-  const [name, setName] = useState(kept?.name ?? suggested.name);
-  const [brief, setBrief] = useState(
-    // Changes to instructions that have since changed are not carried over.
-    (kept?.source === original ? kept.brief : undefined) ?? suggested.brief,
+  // Changed instructions come back with the source they were made from.
+  // Unchanged ones give way to what the source says now.
+  const [changed] = useState(() =>
+    kept?.brief !== undefined &&
+    kept.source !== undefined &&
+    kept.brief !== withSentence(kept.source, locale)
+      ? { brief: kept.brief, source: kept.source }
+      : undefined,
   );
+  const madeFrom = changed?.source ?? original;
+  const [name, setName] = useState(kept?.name ?? suggested.name);
+  const [brief, setBrief] = useState(changed?.brief ?? suggested.brief);
   const [submitted, setSubmitted] = useState(false);
   const heading = useRef<HTMLHeadingElement>(null);
   const nameField = useRef<HTMLInputElement>(null);
@@ -197,8 +204,8 @@ function CopySynthForm({
     drop,
   );
   useEffect(() => {
-    keep(dirty ? { name, brief, source: original } : undefined);
-  }, [brief, dirty, keep, name, original]);
+    keep(dirty ? { name, brief, source: madeFrom } : undefined);
+  }, [brief, dirty, keep, madeFrom, name]);
   const disabled = creation.busy || creation.failure?.type === "unconfirmed";
 
   useLayoutEffect(() => {
