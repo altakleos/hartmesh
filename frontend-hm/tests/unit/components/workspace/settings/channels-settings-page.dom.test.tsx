@@ -72,7 +72,11 @@ rs.mock("@/components/workspace/telegram/bots-section", () => ({
 import { ChannelsSettingsPage } from "@/components/workspace/settings/channels-settings-page";
 import { useSettingsChannels } from "@/components/workspace/settings/use-settings-channels";
 import { I18nContext } from "@/core/i18n/context";
+import { channelsTranslations } from "@/core/i18n/locales/channels";
 import { enUS } from "@/core/i18n/locales/en-US";
+import { DEFAULT_PRODUCT_NAME } from "@/core/product";
+
+const channelCopy = channelsTranslations("en-US", DEFAULT_PRODUCT_NAME);
 
 function Page() {
   const channels = useSettingsChannels(true);
@@ -186,10 +190,10 @@ it("does not infer a missing binding when personal accounts fail to load", () =>
     },
   ];
   renderPage();
-  screen.getByText(enUS.channels.unavailableShort);
-  expect(screen.queryByText(enUS.channels.notConnected)).toBeNull();
+  screen.getByText(channelCopy.unavailableShort);
+  expect(screen.queryByText(channelCopy.notConnected)).toBeNull();
   expect(
-    screen.queryByRole("button", { name: enUS.channels.connect }),
+    screen.queryByRole("button", { name: channelCopy.connect }),
   ).toBeNull();
 });
 

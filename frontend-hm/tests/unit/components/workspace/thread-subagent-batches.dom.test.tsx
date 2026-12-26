@@ -22,6 +22,59 @@ rs.mock("@/core/features", () => ({
   }),
 }));
 
+const jobCopy = {
+  jobState: { waiting: "Waiting", working: "Working", ended: "Ended" },
+  jobReasons: {
+    unavailable: "Unavailable",
+    stopped_by_requester: "Stopped by you.",
+    stopped_by_manager: "Stopped by a manager.",
+  },
+  conversationBusy: "This conversation is busy until the large job ends.",
+  deadlineSummary: (count: number) => `Time limit reached for ${count} checks.`,
+  itemDeadline: "This check did not finish before the time limit.",
+  unavailableNotice: (finished: number, total: number) =>
+    `${finished} of ${total} checks finished`,
+  finishedChecks: (finished: number, total: number) =>
+    `${finished} of ${total} finished`,
+  askAgain: "Ask again",
+  switchedOff: "Off",
+  openPanel: "Open Batches",
+  dismiss: "Dismiss",
+  label: "Batches",
+  title: "Subagent batches",
+  description: "Durable batch work",
+  workerUnavailable:
+    "The batch worker is not running. Historical batches are read-only.",
+  empty: "No batches",
+  emptyHint: "Submit a batch",
+  loadFailed: "Load failed",
+  pause: "Pause",
+  resume: "Resume",
+  providerPause: "The model is unavailable.",
+  cancel: "Cancel",
+  retryItem: "Retry",
+  retryNeedsWorker: "You can retry when the batch worker is running.",
+  exportResults: "Export JSONL",
+  viewItems: "View items",
+  hideItems: "Hide items",
+  itemsFailed: "Items failed",
+  progress: (completed: number, total: number) => `${completed} of ${total}`,
+  limits: (live: number, running: number) => `Live ${live} running ${running}`,
+  status: {
+    queued: "Queued",
+    running: "Running",
+    paused: "Paused",
+    completed: "Completed",
+    failed: "Failed",
+    cancelled: "Cancelled",
+  },
+};
+
+rs.mock("@/core/i18n/locales/subagent-batches", () => ({
+  ...rs.requireActual<object>("@/core/i18n/locales/subagent-batches"),
+  useSubagentBatchesCopy: () => jobCopy,
+}));
+
 rs.mock("@/core/i18n/hooks", () => ({
   useI18n: () => ({
     t: {
@@ -35,56 +88,6 @@ rs.mock("@/core/i18n/hooks", () => ({
         reason: "The actions in that reply did not run.",
       },
       common: { cancel: "Cancel", loading: "Loading", loadMore: "Load more" },
-      subagentBatches: {
-        jobState: { waiting: "Waiting", working: "Working", ended: "Ended" },
-        jobReasons: {
-          unavailable: "Unavailable",
-          stopped_by_requester: "Stopped by you.",
-          stopped_by_manager: "Stopped by a manager.",
-        },
-        conversationBusy: "This conversation is busy until the large job ends.",
-        deadlineSummary: (count: number) =>
-          `Time limit reached for ${count} checks.`,
-        itemDeadline: "This check did not finish before the time limit.",
-        unavailableNotice: (finished: number, total: number) =>
-          `${finished} of ${total} checks finished`,
-        finishedChecks: (finished: number, total: number) =>
-          `${finished} of ${total} finished`,
-        askAgain: "Ask again",
-        switchedOff: "Off",
-        openPanel: "Open Batches",
-        dismiss: "Dismiss",
-        label: "Batches",
-        title: "Subagent batches",
-        description: "Durable batch work",
-        workerUnavailable:
-          "The batch worker is not running. Historical batches are read-only.",
-        empty: "No batches",
-        emptyHint: "Submit a batch",
-        loadFailed: "Load failed",
-        pause: "Pause",
-        resume: "Resume",
-        providerPause: "The model is unavailable.",
-        cancel: "Cancel",
-        retryItem: "Retry",
-        retryNeedsWorker: "You can retry when the batch worker is running.",
-        exportResults: "Export JSONL",
-        viewItems: "View items",
-        hideItems: "Hide items",
-        itemsFailed: "Items failed",
-        progress: (completed: number, total: number) =>
-          `${completed} of ${total}`,
-        limits: (live: number, running: number) =>
-          `Live ${live} running ${running}`,
-        status: {
-          queued: "Queued",
-          running: "Running",
-          paused: "Paused",
-          completed: "Completed",
-          failed: "Failed",
-          cancelled: "Cancelled",
-        },
-      },
     },
   }),
 }));
@@ -121,7 +124,7 @@ rs.mock("@/core/subagent-batches", () => ({
 }));
 
 import { ThreadSubagentBatches } from "@/components/workspace/thread-subagent-batches";
-import { enUS } from "@/core/i18n/locales/en-US";
+import { subagentBatchesTranslations } from "@/core/i18n/locales/subagent-batches";
 
 const HISTORICAL_BATCH = {
   id: "batch-1",
@@ -506,9 +509,11 @@ it.each(["succeeded", "failed", "cancelled"])(
 );
 
 it("uses neutral progress because the summary counts interrupted partials among successes", () => {
-  expect(enUS.subagentBatches.status.completed).toBe("Ended");
-  expect(enUS.subagentBatches.progress(1, 1)).toBe("1 of 1 ended");
-  expect(enUS.subagentBatches.limits(3, 1)).toBe(
+  expect(subagentBatchesTranslations("en-US").status.completed).toBe("Ended");
+  expect(subagentBatchesTranslations("en-US").progress(1, 1)).toBe(
+    "1 of 1 ended",
+  );
+  expect(subagentBatchesTranslations("en-US").limits(3, 1)).toBe(
     "Up to 3 active · up to 1 running",
   );
 });

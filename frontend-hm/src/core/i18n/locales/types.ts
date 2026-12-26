@@ -1664,51 +1664,6 @@ export interface Translations {
     };
   };
 
-  subagentBatches: {
-    providerPause: string;
-    jobState: Record<"waiting" | "working" | "done" | "ended", string>;
-    jobReasons: Record<string, string>;
-    finishedChecks: (finished: number, total: number) => string;
-    conversationBusy: string;
-    deadlineSummary: (count: number) => string;
-    itemDeadline: string;
-    unavailableNotice: (finished: number, total: number) => string;
-    openPanel: string;
-    askAgain: string;
-    switchedOff: string;
-    dismiss: string;
-    followUpPending: string;
-    followUpStopped: string;
-    label: string;
-    title: string;
-    description: string;
-    workerUnavailable: string;
-    empty: string;
-    emptyHint: string;
-    loadFailed: string;
-    active: string;
-    recent: string;
-    pause: string;
-    resume: string;
-    cancel: string;
-    retryItem: string;
-    retryNeedsWorker: string;
-    exportResults: string;
-    viewItems: string;
-    hideItems: string;
-    itemsFailed: string;
-    progress: (completed: number, total: number) => string;
-    limits: (live: number, running: number) => string;
-    status: {
-      queued: string;
-      running: string;
-      paused: string;
-      completed: string;
-      failed: string;
-      cancelled: string;
-    };
-  };
-
   // Scheduled tasks
   scheduledTasks: {
     quota: {
@@ -1968,49 +1923,6 @@ export interface Translations {
     modelLoadRetrying: string;
   };
 
-  // Download all my data
-  accountExport: {
-    menuItem: string;
-    title: string;
-    description: string;
-    onlyYours: string;
-    closeAnytime: string;
-    keepsGoing: string;
-    start: string;
-    preparing: string;
-    stop: string;
-    stopped: string;
-    deleted: string;
-    singleFile: string;
-    download: string;
-    downloaded: string;
-    lessThanMB: string;
-    keptWhileDownloading: string;
-    allDownloaded: string;
-    whatIsInside: string;
-    deleteNow: string;
-    deleteFailed: string;
-    gone: string;
-    noSpace: string;
-    failed: string;
-    tryAgain: string;
-    busy: string;
-    unavailable: string;
-    loadFailed: string;
-    conversationsProgress: (done: number, total: number) => string;
-    filesProgress: (done: number, total: number) => string;
-    ready: (time: string) => string;
-    part: (number: number, count: number) => string;
-    downloadPart: (number: number, count: number) => string;
-    multiPart: (count: number) => string;
-    megabytes: (amount: string) => string;
-    gigabytes: (amount: string) => string;
-    availableUntil: (time: string) => string;
-    todayAt: (time: string) => string;
-    skipped: (count: number) => string;
-    noSpaceAdmin: (provider: string) => string;
-  };
-
   // Conversation
   reply: {
     copy: string;
@@ -2263,49 +2175,6 @@ export interface Translations {
     noContext: string;
     continuing: string;
     selectionCrossesMessages: string;
-  };
-
-  // Channels
-  channels: {
-    title: string;
-    connect: string;
-    modify: string;
-    reconnect: string;
-    disconnect: string;
-    connected: string;
-    notConnected: string;
-    pending: string;
-    revoked: string;
-    disabled: string;
-    unconfigured: string;
-    unavailable: string;
-    unavailableShort: string;
-    tryAgain: string;
-    setupTitle: (name: string) => string;
-    unlink: (name: string) => string;
-    restoreNotifications: string;
-    connectAnother: string;
-    askAdmin: string;
-    disable: (name: string) => string;
-    settingsChanged: string;
-    checkValues: string;
-    codeLimit: string;
-    credentialStorage: string;
-    workspaceId: (id: string) => string;
-    accountId: (id: string) => string;
-    connectionId: (id: string) => string;
-    disabling: (name: string) => string;
-    disableTitle: (name: string) => string;
-    disableImpact: (name: string) => string;
-    saved: string;
-    unconfirmed: string;
-    bindingTitle: (name: string) => string;
-    setupEditTitle: (name: string) => string;
-    setupDescription: string;
-    saveAndConnect: string;
-    saveChanges: string;
-    descriptions: Record<string, string>;
-    connectedAs: (name: string) => string;
   };
 
   // Page titles (document title)

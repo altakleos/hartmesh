@@ -13,6 +13,7 @@ import {
 import { useAuth } from "@/core/auth/AuthProvider";
 import { loadSignInProviders } from "@/core/auth/sign-in-providers";
 import { useI18n } from "@/core/i18n/hooks";
+import { useAccountExportCopy } from "@/core/i18n/locales/account-export";
 import { isStaticWebsiteOnly } from "@/core/static-mode";
 
 import { ChangePasswordDialog } from "./change-password-dialog";
@@ -23,6 +24,7 @@ import { WholeName } from "./whole-name";
 export function AccountSettingsPage() {
   const { user, logout } = useAuth();
   const { t } = useI18n();
+  const exportCopy = useAccountExportCopy();
   const copy = t.settings.account;
   const providerId = user?.oauth_provider;
   const { data: providers } = useQuery({
@@ -110,7 +112,7 @@ export function AccountSettingsPage() {
           >
             <span>
               <span className="block text-sm font-semibold">
-                {t.accountExport.menuItem}
+                {exportCopy.menuItem}
               </span>
               <span className="text-muted-foreground block text-sm">
                 {copy.downloadHint}

@@ -72,6 +72,7 @@ import { useDocumentTitle } from "@/core/features";
 import { sharedCopyDate } from "@/core/file-areas/display";
 import { useProductName } from "@/core/i18n/context";
 import { useI18n } from "@/core/i18n/hooks";
+import { useSubagentBatchesCopy } from "@/core/i18n/locales/subagent-batches";
 import { useThreadScheduledTasks } from "@/core/scheduled-tasks/hooks";
 import { startingTask, taskAddress } from "@/core/scheduled-tasks/origin";
 import { snapshotHref } from "@/core/shared-conversations/api";
@@ -153,6 +154,7 @@ export function ConversationHeader({
   synthWorking?: boolean;
 }) {
   const { t, locale } = useI18n();
+  const jobCopy = useSubagentBatchesCopy();
   const copy = t.chatHeader;
   const productName = useProductName();
   const router = useRouter();
@@ -589,7 +591,7 @@ export function ConversationHeader({
                   }
                   onClick={() => setView("jobs")}
                 >
-                  {t.subagentBatches.label}
+                  {jobCopy.label}
                 </ConversationActionRow>
               )}
               {legacyCapabilities && sidecarAction && (

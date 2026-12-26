@@ -35,6 +35,7 @@ import {
 } from "@/components/ui/sidebar";
 import { useAuth } from "@/core/auth/AuthProvider";
 import { useI18n } from "@/core/i18n/hooks";
+import { useAccountExportCopy } from "@/core/i18n/locales/account-export";
 import { isStaticWebsiteOnly } from "@/core/static-mode";
 import { cn } from "@/lib/utils";
 
@@ -70,6 +71,7 @@ export function WorkspaceAccountMenu({ children }: { children: ReactNode }) {
   const { opener, isMobile, openMobile, setOpenMobile } = sidebar;
   const { user, logout } = useAuth();
   const { t } = useI18n();
+  const exportCopy = useAccountExportCopy();
   const [open, setOpen] = useState(false);
   // On a phone the window closes the menu it was opened from.
   const attention = useAttention({
@@ -163,7 +165,7 @@ export function WorkspaceAccountMenu({ children }: { children: ReactNode }) {
                 onClick={() => setExportOpen(true)}
               >
                 <DownloadIcon />
-                {t.accountExport.menuItem}
+                {exportCopy.menuItem}
               </Button>
             )}
             <Button

@@ -95,19 +95,32 @@ export function evaluateDictionary(measurements) {
   );
 }
 
-async function anyBuiltScriptHoldsDictionary() {
+// The tracing client's own service address. next.config.js keeps the package out
+// of browser bundles.
+export function containsTracingClient(source) {
+  return source.includes("api.smith.langchain.com");
+}
+
+export function evaluateTracingClient(measurements) {
+  return Object.values(measurements).flatMap(({ tracingClient = [] }) =>
+    tracingClient.map(
+      (file) => `browser script ${file} holds the langsmith tracing client`,
+    ),
+  );
+}
+
+async function builtScriptsMatching(matches) {
   const directory = path.join(frontendDir, ".next", "static", "chunks");
+  const found = [];
   for (const file of await readdir(directory, { recursive: true })) {
     if (
       file.endsWith(".js") &&
-      containsChineseDictionary(
-        await readFile(path.join(directory, file), "utf8"),
-      )
+      matches(await readFile(path.join(directory, file), "utf8"))
     ) {
-      return true;
+      found.push(file);
     }
   }
-  return false;
+  return found;
 }
 
 export function formatMeasurementSummary(measurements) {
@@ -202,7 +215,11 @@ async function measureRoute(baseUrl, route) {
     assets,
     chinese,
     ...(route === NEW_CHAT_ROUTE
-      ? { markBuilt: await anyBuiltScriptHoldsDictionary() }
+      ? {
+          markBuilt:
+            (await builtScriptsMatching(containsChineseDictionary)).length > 0,
+          tracingClient: await builtScriptsMatching(containsTracingClient),
+        }
       : {}),
     html: Buffer.byteLength(html),
   };
@@ -316,7 +333,10 @@ async function main() {
   process.stdout.write(`${JSON.stringify(measurements, null, 2)}\n`);
   process.stdout.write(`${formatMeasurementSummary(measurements)}\n`);
 
-  const failures = evaluateDictionary(measurements);
+  const failures = [
+    ...evaluateDictionary(measurements),
+    ...evaluateTracingClient(measurements),
+  ];
   if (check) {
     const budgets = JSON.parse(
       await readFile(

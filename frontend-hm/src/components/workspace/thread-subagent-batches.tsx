@@ -36,6 +36,7 @@ import {
 } from "@/components/ui/sheet";
 import { useSubagentBatchesCapability } from "@/core/features";
 import { useI18n } from "@/core/i18n/hooks";
+import { useSubagentBatchesCopy } from "@/core/i18n/locales/subagent-batches";
 import { safeLocalStorage } from "@/core/settings/local";
 import {
   completedSubagentBatchItems,
@@ -104,6 +105,7 @@ export function ThreadSubagentBatches({
   const sheetOpen = panel?.open ?? localOpen;
   const setSheetOpen = panel?.setOpen ?? setLocalOpen;
   const { t } = useI18n();
+  const jobCopy = useSubagentBatchesCopy();
   const {
     batchesQuery,
     batches,
@@ -124,7 +126,7 @@ export function ThreadSubagentBatches({
         activeJob &&
         createPortal(
           <p role="status" className="bg-muted mb-2 rounded-md p-3 text-sm">
-            {t.subagentBatches.conversationBusy}
+            {jobCopy.conversationBusy}
           </p>,
           noticeContainer,
         )}
@@ -155,11 +157,11 @@ export function ThreadSubagentBatches({
             variant="outline"
             size="sm"
             className="relative"
-            aria-label={t.subagentBatches.label}
+            aria-label={jobCopy.label}
             data-testid="subagent-batches-trigger"
           >
             <Layers3Icon />
-            <span className="hidden xl:inline">{t.subagentBatches.label}</span>
+            <span className="hidden xl:inline">{jobCopy.label}</span>
             {activeCount > 0 && (
               <span className="bg-primary text-primary-foreground grid size-4 place-items-center rounded-full text-[10px] font-semibold">
                 {activeCount > 9 ? "9+" : activeCount}
@@ -172,9 +174,9 @@ export function ThreadSubagentBatches({
         <SheetHeader className="border-border border-b px-5 py-4">
           <SheetTitle className="flex items-center gap-2">
             <Layers3Icon className="size-4" />
-            {t.subagentBatches.title}
+            {jobCopy.title}
           </SheetTitle>
-          <SheetDescription>{t.subagentBatches.description}</SheetDescription>
+          <SheetDescription>{jobCopy.description}</SheetDescription>
         </SheetHeader>
         <div className="min-h-0 flex-1 overflow-y-auto p-4">
           {!workerRunning && (
@@ -182,7 +184,7 @@ export function ThreadSubagentBatches({
               role="status"
               className="border-border bg-muted/50 text-muted-foreground mb-4 rounded-xl border p-3 text-xs"
             >
-              {t.subagentBatches.workerUnavailable}
+              {jobCopy.workerUnavailable}
             </div>
           )}
           {batchesQuery.isLoading ? (
@@ -193,7 +195,7 @@ export function ThreadSubagentBatches({
           ) : batchesQuery.isError ? (
             <div className="border-destructive/30 bg-destructive/5 rounded-xl border p-4 text-sm">
               <p className="text-destructive font-medium">
-                {t.subagentBatches.loadFailed}
+                {jobCopy.loadFailed}
               </p>
               <p className="text-muted-foreground mt-1 text-xs">
                 {batchesQuery.error.message}
@@ -203,9 +205,9 @@ export function ThreadSubagentBatches({
             <div className="text-muted-foreground flex flex-col items-center px-6 py-14 text-center">
               <ArchiveIcon className="mb-3 size-8 opacity-40" />
               <p className="text-foreground text-sm font-medium">
-                {t.subagentBatches.empty}
+                {jobCopy.empty}
               </p>
-              <p className="mt-1 text-xs">{t.subagentBatches.emptyHint}</p>
+              <p className="mt-1 text-xs">{jobCopy.emptyHint}</p>
             </div>
           ) : (
             <div className="space-y-3">
@@ -244,12 +246,12 @@ function UnavailableJobNotice({
   workerRunning: boolean;
   onOpen: () => void;
 }) {
-  const { t } = useI18n();
+  const jobCopy = useSubagentBatchesCopy();
   const [dismissed, setDismissed] = useState(
     () => safeLocalStorage.getItem(storageKey) === "1",
   );
   if (dismissed) return null;
-  const words = t.subagentBatches;
+  const words = jobCopy;
   return (
     <div role="status" className="bg-muted mb-2 rounded-md p-3 text-sm">
       <p>
@@ -297,6 +299,7 @@ function BatchCard({
   onControl: (action: "pause" | "resume" | "cancel") => void;
 }) {
   const { t } = useI18n();
+  const jobCopy = useSubagentBatchesCopy();
   const [open, setOpen] = useState(false);
   const completed = completedSubagentBatchItems(batch);
   const active = isActiveSubagentBatch(batch);
@@ -305,7 +308,7 @@ function BatchCard({
   const canCancel = followUp
     ? workerRunning && batch.controls?.includes("cancel")
     : canControl;
-  const labels = t.subagentBatches.status;
+  const labels = jobCopy.status;
   // The summary counts partial answers as successes. Keep the warning for
   // known items when collapsed, without fetching unopened pages or polling.
   const items = useSubagentBatchItems(threadId, batch.id, {
@@ -329,17 +332,14 @@ function BatchCard({
           </p>
           <p className="text-muted-foreground mt-1 text-xs">
             {batch.subagent_type} ·{" "}
-            {t.subagentBatches.limits(
-              batch.max_live_items,
-              batch.max_running_items,
-            )}
+            {jobCopy.limits(batch.max_live_items, batch.max_running_items)}
           </p>
         </div>
         <Badge variant="outline">{labels[batch.status]}</Badge>
       </div>
       <Progress className="mt-3 h-1.5" value={subagentBatchProgress(batch)} />
       <div className="text-muted-foreground mt-1.5 flex flex-wrap gap-x-3 text-[11px]">
-        <span>{t.subagentBatches.progress(completed, batch.total_items)}</span>
+        <span>{jobCopy.progress(completed, batch.total_items)}</span>
         <span>
           {batch.counts.running} {labels.running.toLowerCase()}
         </span>
@@ -353,7 +353,7 @@ function BatchCard({
         batch.status === "paused" &&
         batch.pause_reason_code === "provider_unavailable" && (
           <p role="status" className="mt-2 text-sm">
-            {t.subagentBatches.providerPause}
+            {jobCopy.providerPause}
           </p>
         )}
       {interrupted && (
@@ -361,15 +361,13 @@ function BatchCard({
       )}
       {followUp && (
         <p className="text-muted-foreground mt-2 text-xs">
-          {t.subagentBatches.jobState[followUp.state] ??
-            t.subagentBatches.followUpStopped}{" "}
-          {followUp.reason &&
-          Object.hasOwn(t.subagentBatches.jobReasons, followUp.reason)
-            ? t.subagentBatches.jobReasons[followUp.reason]
+          {jobCopy.jobState[followUp.state] ?? jobCopy.followUpStopped}{" "}
+          {followUp.reason && Object.hasOwn(jobCopy.jobReasons, followUp.reason)
+            ? jobCopy.jobReasons[followUp.reason]
             : ""}{" "}
-          {t.subagentBatches.finishedChecks(followUp.finished, followUp.total)}
+          {jobCopy.finishedChecks(followUp.finished, followUp.total)}
           {followUp.timed_out
-            ? ` ${t.subagentBatches.deadlineSummary(followUp.timed_out)}`
+            ? ` ${jobCopy.deadlineSummary(followUp.timed_out)}`
             : null}
         </p>
       )}
@@ -379,8 +377,8 @@ function BatchCard({
           <p className="text-muted-foreground mt-2 text-xs">
             {batch.continuation_status === "pending" ||
             batch.continuation_status === "dispatching"
-              ? t.subagentBatches.followUpPending
-              : t.subagentBatches.followUpStopped}
+              ? jobCopy.followUpPending
+              : jobCopy.followUpStopped}
           </p>
         )}
       <div className="mt-3 flex flex-wrap gap-2">
@@ -391,7 +389,7 @@ function BatchCard({
           aria-expanded={open}
           onClick={() => setOpen((value) => !value)}
         >
-          {open ? t.subagentBatches.hideItems : t.subagentBatches.viewItems}
+          {open ? jobCopy.hideItems : jobCopy.viewItems}
         </Button>
         {!followUp &&
         (batch.status === "running" || batch.status === "queued") ? (
@@ -402,7 +400,7 @@ function BatchCard({
             disabled={!canControl || controlling}
             onClick={() => onControl("pause")}
           >
-            <CirclePauseIcon /> {t.subagentBatches.pause}
+            <CirclePauseIcon /> {jobCopy.pause}
           </Button>
         ) : !followUp && batch.status === "paused" ? (
           <Button
@@ -412,7 +410,7 @@ function BatchCard({
             disabled={!canControl || controlling}
             onClick={() => onControl("resume")}
           >
-            <CirclePlayIcon /> {t.subagentBatches.resume}
+            <CirclePlayIcon /> {jobCopy.resume}
           </Button>
         ) : null}
         {(followUp ? batch.controls?.includes("cancel") : active) && (
@@ -423,12 +421,12 @@ function BatchCard({
             disabled={!canCancel || controlling}
             onClick={() => onControl("cancel")}
           >
-            <CircleStopIcon /> {t.subagentBatches.cancel}
+            <CircleStopIcon /> {jobCopy.cancel}
           </Button>
         )}
         <Button asChild type="button" size="sm" variant="outline">
           <a href={subagentBatchResultsUrl(threadId, batch.id)} download>
-            <DownloadIcon /> {t.subagentBatches.exportResults}
+            <DownloadIcon /> {jobCopy.exportResults}
           </a>
         </Button>
       </div>
@@ -456,6 +454,7 @@ function BatchItems({
   workerRunning: boolean;
 }) {
   const { t } = useI18n();
+  const jobCopy = useSubagentBatchesCopy();
   const retry = useRetrySubagentBatchItem(threadId, batch.id);
   if (query.isLoading) {
     return (
@@ -467,7 +466,7 @@ function BatchItems({
   if (query.isError) {
     return (
       <div className="text-destructive mt-3 border-t pt-3 text-xs">
-        {t.subagentBatches.itemsFailed}: {query.error.message}
+        {jobCopy.itemsFailed}: {query.error.message}
       </div>
     );
   }
@@ -531,6 +530,7 @@ function BatchItemRow({
   onRetry: (confirmInterruption: boolean) => void;
 }) {
   const { t } = useI18n();
+  const jobCopy = useSubagentBatchesCopy();
   const row = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const submitted = useRef(false);
@@ -548,7 +548,7 @@ function BatchItemRow({
     (item.stop_reason === "time_limit" || interrupted)
       ? interrupted && item.timed_out === false
         ? t.interruptedReply.jobEnded
-        : t.subagentBatches.itemDeadline
+        : jobCopy.itemDeadline
       : item.error;
   return (
     <div
@@ -630,7 +630,7 @@ function BatchItemRow({
                       onRetry(true);
                     }}
                   >
-                    {t.subagentBatches.retryItem}
+                    {jobCopy.retryItem}
                   </Button>
                 </DialogClose>
               </DialogFooter>
@@ -652,12 +652,12 @@ function BatchItemRow({
           ) : (
             <RotateCcwIcon />
           )}
-          {t.subagentBatches.retryItem}
+          {jobCopy.retryItem}
         </Button>
       )}
       {needsWorker && (
         <p id={reasonId} className="text-muted-foreground mt-1">
-          {t.subagentBatches.retryNeedsWorker}
+          {jobCopy.retryNeedsWorker}
         </p>
       )}
     </div>

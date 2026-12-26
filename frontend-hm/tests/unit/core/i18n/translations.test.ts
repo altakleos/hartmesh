@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "@rstest/core";
 
 import { enUS, zhCN } from "@/core/i18n/locales";
+import { channelsTranslations } from "@/core/i18n/locales/channels";
 import { chineseWords } from "@/core/i18n/locales/chinese-words";
 import { synthSettingsTranslations } from "@/core/i18n/locales/synth-settings";
 import { workspaceFilesTranslations } from "@/core/i18n/locales/workspace-files";
@@ -15,14 +16,15 @@ describe("core copy loading", () => {
       loadTranslations("en-US", "Acme Assist"),
       loadTranslations("zh-CN", "Acme Assist"),
     ]);
-    expect(english.channels.descriptions.buzz).toBe(
+    expect(channelsTranslations("en-US", "Acme Assist").descriptions.buzz).toBe(
       "Buzz channels and direct messages through your Acme Assist agent.",
     );
-    expect(chinese.channels.descriptions.buzz).toBe(
+    expect(channelsTranslations("zh-CN", "Acme Assist").descriptions.buzz).toBe(
       "通过 Acme Assist 智能体接收 Buzz 频道消息和私聊。",
     );
     expect(english.pages.appName).toBe("Acme Assist");
     expect(english.workspace.about).toBe("About Acme Assist");
+    expect(chinese.workspace.about).toBe("关于 Acme Assist");
   });
 
   it("keeps file names and sizes consistent across chat and the file browser", () => {

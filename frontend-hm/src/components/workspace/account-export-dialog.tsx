@@ -36,9 +36,13 @@ import {
 } from "@/core/account-export";
 import { useBranding } from "@/core/features/hooks";
 import { useI18n } from "@/core/i18n/hooks";
+import {
+  type AccountExportTranslations,
+  useAccountExportCopy,
+} from "@/core/i18n/locales/account-export";
 import { cn } from "@/lib/utils";
 
-type Translations = ReturnType<typeof useI18n>["t"]["accountExport"];
+type Translations = AccountExportTranslations;
 
 function whenLabel(value: string, locale: string) {
   const when = new Date(value);
@@ -195,14 +199,14 @@ function Alert({
 }
 
 function NoSpace() {
-  const { t } = useI18n();
+  const exportCopy = useAccountExportCopy();
   const { providerLabel, providerName, supportURL } = useBranding({
     enabled: false,
   });
-  if (!providerLabel) return <p>{t.accountExport.noSpace}</p>;
+  if (!providerLabel) return <p>{exportCopy.noSpace}</p>;
   return (
     <>
-      <p>{t.accountExport.noSpaceAdmin(providerLabel)}</p>
+      <p>{exportCopy.noSpaceAdmin(providerLabel)}</p>
       <ProviderSupportLink
         provider={providerName}
         supportURL={supportURL}
@@ -225,7 +229,7 @@ export function AccountExportDialog({
   standaloneHistory?: boolean;
 }) {
   const { t: all, locale } = useI18n();
-  const t = all.accountExport;
+  const t = useAccountExportCopy();
   const query = useAccountExport(open);
   const start = useStartAccountExport();
   const discard = useDiscardAccountExport();
