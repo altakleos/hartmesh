@@ -407,6 +407,8 @@ for (const [chat, path] of [
     page,
   }) => {
     seed(page);
+    // The "/" of the size before would come back as a draft beside the new one.
+    await page.addInitScript(() => sessionStorage.clear());
     const skills = page.getByRole("listbox", { name: "Skill suggestions" });
     const form = page.locator("form").filter({ has: composer(page) });
     for (const [width, height] of [
@@ -420,6 +422,8 @@ for (const [chat, path] of [
       await page.goto(path);
       await ready(page);
       await composer(page).fill("/");
+      // Once the skills are there, another entry is the first.
+      await expect(skills).toContainText("/data-analysis");
       await expectPressableTarget(skills.getByRole("option").first(), 44);
       const [list, box] = await Promise.all([
         skills.boundingBox(),
