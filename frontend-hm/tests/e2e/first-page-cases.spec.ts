@@ -6,6 +6,7 @@ import { companySetupZh } from "../../src/core/i18n/locales/company-setup-zh";
 import { adminService, answer, connection } from "../fixtures/connection-rows";
 
 import { handleRunStream, mockLangGraphAPI } from "./utils/mock-api";
+import { answerWho } from "./utils/who-can-see";
 
 const words = (en: string) => ({ en, zh: `${en}中` });
 
@@ -102,8 +103,11 @@ async function newChat(
     route.fulfill({ status: 204 }),
   );
   await page.goto("/workspace/chats/new");
+  await expect(rows(page)).toBeVisible(LOADED);
 }
 
+/** The page's first answers are in. A busy machine takes its time for that. */
+const LOADED = { timeout: 15_000 };
 const rows = (page: Page) => page.getByTestId("new-chat-starters");
 const box = (page: Page) => page.locator("textarea[name='message']");
 
@@ -163,7 +167,7 @@ test("greets again after a first answer that failed", async ({ page }) => {
   await page.getByRole("button", { name: "Send", exact: true }).click();
   await refused;
   await page.goto("/workspace/chats/new");
-  await expect(greeting).toBeVisible();
+  await expect(greeting).toBeVisible(LOADED);
   expect(written).toEqual([]);
 });
 
@@ -185,12 +189,16 @@ async function setUp(
     >,
     provider = "Sample IT" as string | null,
     address = "/workspace/setup",
+    /** False: an older server, which has no words for "Who can see what". */
+    worded = true,
+    told = undefined as Parameters<typeof answerWho>[1],
   } = {},
 ) {
   mockLangGraphAPI(page, {
     threads: [],
     features: {
       firstPage: true,
+      whereTextGoes: worded,
       seats: { allowed: 10, in_use: people },
       telegram,
       branding: {
@@ -207,7 +215,10 @@ async function setUp(
   await page.route("**/api/first-page/company**", (route) =>
     route.fulfill({ json: { away: false, people } }),
   );
+  await answerWho(page, told);
   await page.goto(address);
+  // Under Settings, where they are open, the page is hidden from its roles.
+  await expect(page.locator("main h1")).toBeVisible(LOADED);
 }
 
 for (const [done, settings] of [
@@ -228,10 +239,27 @@ for (const [done, settings] of [
     await expect(page.getByText("Everything here is in use.")).toHaveCount(0);
   });
 
-test("an installation without a provider's name says your service provider", async ({
+test("the row to who can see what opens it in the server's words", async ({
   page,
 }) => {
-  await setUp(page, { provider: null });
+  await setUp(page);
+  await page
+    .getByRole("main")
+    .getByRole("button", { name: /Who can see what/ })
+    .click();
+  const dialog = page.getByRole("dialog");
+  await expect(
+    dialog.getByRole("heading", { name: "Others who get something" }),
+  ).toBeVisible();
+  await expect(dialog).toContainText(
+    "Hostwell can read what is kept there, chats included.",
+  );
+});
+
+test("an installation without a provider's name says your service provider, also with an older server", async ({
+  page,
+}) => {
+  await setUp(page, { provider: null, worded: false });
   await expect(
     page.getByRole("main").getByRole("button", { name: /Who can see what/ }),
   ).toBeVisible();
@@ -250,6 +278,8 @@ test("an installation without a provider's name says your service provider", asy
   await expect(dialog).not.toContainText("undefined");
   await expect(dialog).not.toContainText("null");
 });
+
+const NOTE = { kind: "note", text: "A sentence." };
 
 test.describe("in Chinese", () => {
   test.use({ locale: "zh-CN" });
@@ -273,8 +303,32 @@ test.describe("in Chinese", () => {
     await expect(main).not.toContainText(companySetupEn.people);
   });
 
-  test("who can see what", async ({ page }) => {
-    await setUp(page, { address: "/workspace/setup?settings=who" });
+  test("who can see what is asked for in the reader's language", async ({
+    page,
+  }) => {
+    await setUp(page, {
+      address: "/workspace/setup?settings=who",
+      told: (language) => ({
+        parts: [{ id: "chats", title: `Told in ${language}`, blocks: [NOTE] }],
+      }),
+    });
+    const dialog = page.getByRole("dialog");
+    await expect(
+      dialog.getByRole("heading", { name: companySetupZh.whoTitle }),
+    ).toBeVisible();
+    // A first visit begins in English until the reader's language is there, and
+    // may ask in it: what stands in the end counts.
+    await expect(
+      dialog.getByRole("heading", { name: "Told in zh-CN" }),
+    ).toBeVisible();
+    await expect(dialog).not.toContainText("Told in en-US");
+  });
+
+  test("who can see what with an older server", async ({ page }) => {
+    await setUp(page, {
+      address: "/workspace/setup?settings=who",
+      worded: false,
+    });
     const dialog = page.getByRole("dialog");
     await expect(
       dialog.getByRole("heading", { name: companySetupZh.whoTitle }),

@@ -175,11 +175,10 @@ earlier releases.
 marked uncacheable. They require a browser session. `language` takes the browser's
 locale and falls back to English for anything but Chinese.
 
-**Currently disabled.** The constant `WHERE_TEXT_GOES_READY`
-(`deerflow/config/where_text_goes.py`) is not configurable. As long as it is false
-the routes give 404 and are missing from the schema, and `starts_off` has no effect.
-Parsing the pack and the sequence are independent of it. The release that enables it
-can switch flagged models off, which belongs in its release notes.
+The constant `WHERE_TEXT_GOES_READY` (`deerflow/config/where_text_goes.py`) enables
+all of this and is not configurable. If it is false, the routes give 404 and are
+missing from the schema, and `starts_off` has no effect. Parsing the pack and the
+sequence are independent of it.
 
 ### `GET /api/where-text-goes`
 

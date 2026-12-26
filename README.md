@@ -590,13 +590,21 @@ Redis failure or sustained write contention refuses login until the store is
 available. Sandbox prewarming skips busy requests without queuing speculative creates. It also requires the caller's `sandbox:execute`
 permission, in addition to permission to write the conversation.
 
-In **Settings → AI models**, administrators manage model credentials under
+**Settings → AI models** lists, for each model, the companies that receive what
+people write and, where prices are known, what it costs compared with the default.
+Choose a model's name for details. If switching a model on means that one more
+company receives chats, the page asks first. The facts come from the product pack; what it doesn't say is
+shown as not known. Administrators also manage model credentials there, under
 **Your company's own keys**. In **Web search**, choose a service for the
 installation. A successful check of a new search key saves it and selects
 that service. Replacing a key keeps the current selection. Check the destination
 and billing details before submitting a key. When the chosen service fails,
 the built-in search answers in its place, and **Check again** asks the service
 whether it is back.
+
+The server keeps the model and thinking time a person picks for a chat, so both are
+the same on all their devices and in chat apps. In a shared chat everybody has
+their own. A checkbox in the picker makes them the start of new chats, too.
 
 If the selected model disappears, chat
 selects the agent's available default or the first available model; an empty list
@@ -3238,7 +3246,7 @@ Once a channel is connected, you can interact with DeerFlow directly from the ch
 Agent selection is conversation-scoped: `/agent use <name>` starts a fresh conversation and pins that Custom Agent in the thread metadata. Existing conversations never switch agents midway, the selection survives a Gateway restart, and opening the IM-created thread in the Web UI continues through the same Custom Agent.
 Use `/agent use lead_agent` to return to the default agent in a new conversation.
 
-Model selection is conversation-scoped too: `/model <name>` pins a model to the *current* conversation — validated against the caller-visible model list, persisted in the thread metadata so it survives a Gateway restart, and applied from the next message without starting a new conversation. `/model` shows the effective model and its source, `/model default` clears the pin, and `/models` reports the pinned model.
+Model selection is conversation-scoped too: `/model <name>` pins a model to the *current* conversation — validated against the caller-visible model list, kept for this person like a choice in the browser, and applied from the next message without starting a new conversation. `/model` shows the effective model and its source, `/model default` clears the pin, and `/models` reports the pinned model.
 
 Chat apps identify a model change above the answer. Managed Telegram
 also sends that line before a reply containing only files. When no model can
@@ -3420,7 +3428,9 @@ Use it as-is. Or tear it apart and make it yours.
 A new chat greets people until their first answer. It offers rows to begin with:
 shared synths, entries of the tenant's or the product pack's `starters.json`, and
 for administrators a page with the setup steps. A row goes once it has been used, or seen on enough days.
-"Who can see what" in Settings says who can read chats and where they are kept.
+"Who can see what" in Settings names the readers of a chat, its place of storage
+and the companies behind the models. The assistant answers such questions from the same
+facts.
 
 ### Token usage dashboard
 

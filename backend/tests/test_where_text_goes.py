@@ -398,24 +398,24 @@ def test_an_administrator_reads_of_a_model_provider_before_there_is_a_key(pack):
 # ── the routes ────────────────────────────────────────────────────────────────
 
 
-def test_while_closed_neither_path_is_there(admin):  # noqa: F811
-    assert where_text_goes.WHERE_TEXT_GOES_READY is False
+def test_while_closed_neither_path_is_there(admin, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(where_text_goes, "WHERE_TEXT_GOES_READY", False)
     absent = admin.get("/api/there-is-no-such-path")
     for path in (PERSON, PER_MODEL):
         found = admin.get(path)
         assert (found.status_code, found.json()) == (404, absent.json())
-    assert not any("where-text-goes" in path for path in admin.app.openapi()["paths"])
 
 
-def test_while_closed_the_api_description_says_nothing_of_it():
+def test_the_pages_are_open_and_the_api_description_shows_them():
     from app.gateway.app import create_app
 
-    assert where_text_goes.WHERE_TEXT_GOES_READY is False
+    assert where_text_goes.WHERE_TEXT_GOES_READY is True
     description = create_app().openapi()
-    assert not [path for path in description["paths"] if any(part in path for part in ("where-text-goes", "who-can-see", "model-choice"))]
+    paths = {PERSON, PER_MODEL, "/api/who-can-see", "/api/threads/{thread_id}/model-choice", "/api/model-choices/new-chats", "/api/model-choices/from-browser"}
+    assert paths <= description["paths"].keys()
     schemas = description["components"]["schemas"]
-    assert "good_for" not in schemas["ModelResponse"]["properties"]
-    assert not {"where_text_goes", "chat_model_choice"} & schemas["FeaturesResponse"]["properties"].keys()
+    assert "good_for" in schemas["ModelResponse"]["properties"]
+    assert {"where_text_goes", "chat_model_choice"} <= schemas["FeaturesResponse"]["properties"].keys()
 
 
 def test_the_routes_answer_whoever_may_ask_and_follow_each_act(admin, app, remote, monkeypatch):  # noqa: F811

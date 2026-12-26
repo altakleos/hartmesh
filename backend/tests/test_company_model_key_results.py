@@ -32,6 +32,8 @@ remote = company_routes.remote
 
 REPO = Path(__file__).resolve().parents[2]
 HARBOR = REPO / "deploy/compose/examples/product/models/providers/harbor.json"
+# The change brought no company and took none away.
+NOBODY_NEW = {"added": [], "gone": []}
 
 
 def lines(response):
@@ -291,7 +293,7 @@ def test_lines_come_in_the_order_the_tests_end_and_the_last_in_the_order_chosen(
     *each, last = lines(admin.post(ROOT, json=dict(ADD, models=names)))
     assert [line["id"] for line in each] == ["b", "c", "a"]
     assert [r["id"] for r in last["results"]] == names
-    assert set(last) == {"id", "results"}
+    assert set(last) == {"id", "results", "added", "gone"}
 
 
 def test_replacing_and_choosing_models_send_lines_too(admin, monkeypatch):
@@ -301,7 +303,7 @@ def test_replacing_and_choosing_models_send_lines_too(admin, monkeypatch):
     chosen = admin.put(f"{ROOT}/{added}/models", json={"models": names})
     *each, last = lines(chosen)
     assert sorted(line["id"] for line in each) == ["b", "c"]
-    assert last == {"id": added, "results": [{"id": "b", "ok": True}, {"id": "c", "ok": False, "code": "model", "message": MESSAGES["model"]}]}
+    assert last == {"id": added, "results": [{"id": "b", "ok": True}, {"id": "c", "ok": False, "code": "model", "message": MESSAGES["model"]}], **NOBODY_NEW}
     assert admin.get(ROOT).json()["keys"][0]["models"] == ["a", "b"]
     replaced = admin.put(f"{ROOT}/{added}", json={"key": "another-key-for-testing-5678"})
     *each, last = lines(replaced)
@@ -331,7 +333,7 @@ def test_replacement_reports_each_saved_row_with_the_same_model_id(admin, remote
     *each, last = lines(admin.put(f"{ROOT}/{key_id}", json={"key": "another-key-for-testing-5678"}))
     assert calls == ["gpt-4.1", "gpt-4.1"]
     assert each == [{"id": "gpt-4.1", "ok": True}, {"id": "gpt-4.1", "ok": False, "code": second, "message": MESSAGES[second]}]
-    assert last == {"id": key_id, "replaced": True, "results": each}
+    assert last == {"id": key_id, "replaced": True, "results": each, **NOBODY_NEW}
     assert admin.get(ROOT).json()["keys"][0]["last_four"] == "5678"
 
 
@@ -639,8 +641,9 @@ def test_key_storage_and_api_share_the_catalogue(admin, remote, moved):
 
 
 def test_custom_endpoint_has_no_change_marker(admin, remote):
-    data = {"key": KEY, "address": "https://sample.example/v1", "models": IDS}
-    assert lines(admin.post(ROOT, json=data))[-1]["id"]
+    data = {"key": KEY, "address": "https://sample.example/v1"}
+    shown = [one["id"] for one in admin.post(f"{ROOT}/check", json=data).json()["companies"]]
+    assert lines(admin.post(ROOT, json={**data, "models": IDS, "companies": shown}))[-1]["id"]
     (key,) = admin.get(ROOT).json()["keys"]
     assert key["address_changed"] is False
     assert admin.post(f"{ROOT}/{key['id']}/discover").status_code == 200

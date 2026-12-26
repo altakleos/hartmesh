@@ -1,7 +1,7 @@
 import type { Page } from "@playwright/test";
 
 import type { CompanyKeyFixture, read } from "../../fixtures/ai-models";
-import type { whereAnswer } from "../../fixtures/model-companies";
+import { RELAY, whereAnswer } from "../../fixtures/model-companies";
 import { builtIn } from "../../fixtures/web-search";
 
 export type AIModelsGateway = {
@@ -11,8 +11,11 @@ export type AIModelsGateway = {
   refuse: { status: number; code: string } | null;
   /** The reads answer this status instead, while set. */
   failRead: number | null;
-  /** Where each model's text goes; null as from a server that doesn't tell. */
-  where: ReturnType<typeof whereAnswer> | null;
+  /**
+   * Where each model's text goes; null as from a server that can't tell now.
+   * Left out, every row's goes to one invented company.
+   */
+  where?: ReturnType<typeof whereAnswer> | null;
   sent: { route: string; body: Record<string, unknown> }[];
 };
 
@@ -28,7 +31,6 @@ export async function mockAIModels(
     keys: [],
     refuse: null,
     failRead: null,
-    where: null,
     sent: [],
     ...initial,
   };
@@ -44,10 +46,17 @@ export async function mockAIModels(
         })
       : route.fulfill({ json: gateway.read }),
   );
+  const ordinary = () =>
+    whereAnswer(
+      Object.fromEntries(rows().map(({ name }) => [name, { ways: [[RELAY]] }])),
+    );
   await page.route("**/api/ai-models/where-text-goes?*", (route) =>
-    gateway.where
-      ? route.fulfill({ json: gateway.where })
-      : route.fulfill({ status: 404, json: { detail: "Not Found" } }),
+    gateway.where === null
+      ? route.fulfill({
+          status: 503,
+          json: { detail: { code: "unavailable" } },
+        })
+      : route.fulfill({ json: gateway.where ?? ordinary() }),
   );
   await page.route("**/api/ai-models/summary", (route) =>
     route.fulfill({

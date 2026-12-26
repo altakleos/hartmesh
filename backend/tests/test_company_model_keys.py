@@ -167,7 +167,7 @@ def test_an_unchanged_selection_keeps_every_named_model_of_one_model_id(admin, r
 
     kept = admin.put(f"{ROOT}/{key_id}/models", json={"models": ["gpt-4.1"]})
     assert kept.status_code == 200
-    assert last(kept) == {"id": key_id, "results": []}
+    assert last(kept) == {"id": key_id, "results": [], "added": [], "gone": []}
     (row,) = asyncio.run(company.keys(get_session_factory()))
     assert [model["name"] for model in row.models] == ["fast", "long"]
 
@@ -209,10 +209,12 @@ def test_only_public_and_pinned(admin, remote, monkeypatch):
 
 def test_public_address_revalidated_and_immutable(admin, remote, monkeypatch):
     data = {"key": KEY, "address": "https://sample.example/v1"}
-    assert admin.post(ROOT + "/check", json=data).status_code == 200
+    checked = admin.post(ROOT + "/check", json=data)
+    assert checked.status_code == 200
     assert str(remote[0].url) == "https://93.184.216.34/v1/models"
     assert remote[0].headers["host"] == "sample.example"
-    assert admin.post(ROOT, json={**data, "models": IDS}).status_code == 200
+    shown = [one["id"] for one in checked.json()["companies"]]
+    assert admin.post(ROOT, json={**data, "models": IDS, "companies": shown}).status_code == 200
     url = ROOT + "/" + admin.get(ROOT).json()["keys"][0]["id"]
     assert admin.put(url, json=dict(data, address="https://elsewhere.example")).status_code == 422
     monkeypatch.setattr("deerflow.mcp.personal_network.resolve_host_addresses", lambda host: [ipaddress.ip_address("10.1.0.1")])

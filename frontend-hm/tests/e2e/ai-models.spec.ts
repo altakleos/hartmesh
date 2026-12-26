@@ -130,11 +130,15 @@ test("confirms usage counts before disabling a model @phone", async ({
   await press(page, question.getByRole("button", { name: "Switch off" }));
   await expect(target).toBeFocused();
   await expect(target).toHaveAttribute("aria-checked", "false");
-  await expect(target.locator("xpath=ancestor::li[1]")).toContainText(
+  await press(page, dialog.getByRole("button", { name: "About Quarry Max" }));
+  await expect(page.getByRole("dialog", { name: "Quarry Max" })).toContainText(
     "Switched off by Robin Vale",
   );
   expect(state.sent).toEqual([
-    { route: "switch", body: { name: "quarry-max", on: false } },
+    {
+      route: "switch",
+      body: { name: "quarry-max", on: false, companies: [] },
+    },
   ]);
 });
 
@@ -473,7 +477,7 @@ for (const action of ["default", "switch"]) {
     if (paid)
       await press(page, dialog.getByRole("button", { name: /Default model/ }));
     let attempts = 0;
-    await page.route("**/api/ai-models/" + action, async (route) => {
+    await page.route(`**/api/ai-models/${action}*`, async (route) => {
       attempts++;
       if (paid) {
         expect(route.request().postDataJSON().company_pays).toBe(true);

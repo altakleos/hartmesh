@@ -27,6 +27,9 @@ export async function serve(
     /** `silent`: the server never answers. */
     reads = (): boolean | "silent" => true,
     companies = ["Birch Example", "Cedar Example"],
+    voiceInput = undefined as Record<string, unknown> | undefined,
+    /** Answers a message that was sent. */
+    run = (route: Route): Promise<void> => handleRunStream(route),
   } = {},
 ) {
   const nothing: Choice = { model_name: null, mode: null };
@@ -37,7 +40,12 @@ export async function serve(
   };
   mockLangGraphAPI(page, {
     models,
-    features: { chatModelChoice: true, firstPage: true, whereTextGoes: true },
+    features: {
+      chatModelChoice: true,
+      firstPage: true,
+      whereTextGoes: true,
+      voiceInput,
+    },
     threads: [
       {
         thread_id: MOCK_THREAD_ID,
@@ -59,7 +67,7 @@ export async function serve(
           model_name: told.model_name ?? null,
           mode: told.mode ?? null,
         };
-      return handleRunStream(route);
+      return run(route);
     },
   });
   const answer = async (

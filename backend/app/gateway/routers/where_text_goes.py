@@ -1,7 +1,6 @@
 """``GET /api/where-text-goes`` and ``GET /api/who-can-see`` for each signed-in person, and an administrator's answer per model.
 
-Closed until ``where_text_goes.WHERE_TEXT_GOES_READY``: until then no
-path is there. ``language`` is the reader's; the names of places and the notes
+With ``where_text_goes.WHERE_TEXT_GOES_READY`` False no path is there. ``language`` is the reader's; the names of places and the notes
 come in it. Kept by no cache (``company_model_keys.PrivateResponses``).
 """
 

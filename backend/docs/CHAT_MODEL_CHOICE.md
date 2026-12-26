@@ -5,11 +5,10 @@ feature moves them to the server, separately for every participant of a chat, so
 that phone and desktop agree and colleagues in a shared conversation don't
 influence each other.
 
-**Currently disabled** by `WHERE_TEXT_GOES_READY`
-(`deerflow/config/where_text_goes.py`), like the privacy screens. The routes give
-404, branches copy no record and runs consult none. Server code obtains the
-repository from `app/gateway/chat_model_choice.in_use(app)`, which is None until
-then.
+`WHERE_TEXT_GOES_READY` (`deerflow/config/where_text_goes.py`) enables it together
+with the privacy screens. If that is false, the routes give 404, branches copy no
+record and runs consult none. Server code obtains the repository from
+`app/gateway/chat_model_choice.in_use(app)`, which is None then.
 
 ## Storage
 

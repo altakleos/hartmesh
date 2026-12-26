@@ -34,6 +34,8 @@ from deerflow.persistence.thread_meta.model import ThreadMetaRow
 
 ROOT = "/api/ai-models"
 KEYS = "/api/company-model-keys"
+# At its revised address the model provider is somebody new, whom the page names before the change.
+SHOWN = {"companies": [f"provider:{ADD['provider']}"]}
 COLLEAGUE = company.Actor("colleague-id", "colleague")
 
 
@@ -51,6 +53,15 @@ def admin(app):
     client = _admin(app)
     client.headers.update(_csrf(client))
     return client
+
+
+@pytest.fixture
+def providers(admin, monkeypatch):
+    """The model providers as the keys and the pages both read them, for a test that moves one."""
+    catalog = load_providers(None)
+    monkeypatch.setattr(company, "catalogue", lambda config=None: catalog.providers)
+    monkeypatch.setattr("app.gateway.where_text_goes.load_providers", lambda path: catalog)
+    return catalog.providers
 
 
 def rows(client) -> list[str]:
@@ -450,9 +461,8 @@ def test_limit_reports_the_key_covering_the_same_model(admin, remote):
 
 
 @pytest.mark.parametrize("replacement", [KEY, "replacement-value"])
-def test_rebind_after_catalogue_update_uses_input_and_drops_previous_failures(admin, remote, monkeypatch, replacement):
-    catalog = load_providers(None).providers
-    monkeypatch.setattr(company, "catalogue", lambda config=None: catalog)
+def test_rebind_after_catalogue_update_uses_input_and_drops_previous_failures(admin, providers, remote, monkeypatch, replacement):
+    catalog = providers
     key_id = last(admin.post(KEYS, json=ADD))["id"]
     sessions = get_session_factory()
     ref = company_keys.KeyRef("company", key_id)
@@ -476,7 +486,7 @@ def test_rebind_after_catalogue_update_uses_input_and_drops_previous_failures(ad
         return read(row, wrapper)
 
     monkeypatch.setattr(company, "read_key", guard)
-    assert last(admin.put(path, json={"key": replacement}))["replaced"]
+    assert last(admin.put(path, json={"key": replacement, **SHOWN}))["replaced"]
     assert len(remote) == 1 + len(IDS)
     assert all(call.headers["host"] == call.extensions["sni_hostname"] == "revised.example" and call.headers["authorization"] == "Bearer " + replacement for call in remote)
     (current,) = keys()
@@ -625,12 +635,11 @@ def test_check_stops_on_silence_then_reports_current_conditions(admin, monkeypat
 
 
 @pytest.mark.parametrize("change", ["move", "value", "renew"])
-def test_probe_cannot_clear_a_new_failure(admin, remote, monkeypatch, change):
+def test_probe_cannot_clear_a_new_failure(admin, providers, remote, monkeypatch, change):
     from concurrent.futures import ThreadPoolExecutor
     from threading import Event
 
-    catalog = load_providers(None).providers
-    monkeypatch.setattr(company, "catalogue", lambda config=None: catalog)
+    catalog = providers
     key_id = last(admin.post(KEYS, json=ADD))["id"]
     sessions = get_session_factory()
     ref = company_keys.KeyRef("company", key_id)
@@ -659,7 +668,7 @@ def test_probe_cannot_clear_a_new_failure(admin, remote, monkeypatch, change):
                 if change == "move":
                     catalog["openai"].address = "https://revised.example/v1"
                     asyncio.run(company.load(sessions, config))
-                assert last(admin.put(f"{KEYS}/{key_id}", json={"key": KEY if change == "move" else "new-value"}))["replaced"]
+                assert last(admin.put(f"{KEYS}/{key_id}", json={"key": KEY if change == "move" else "new-value", **SHOWN}))["replaced"]
             active = get_app_config()
             current = asyncio.run(store.begin(sessions, active, ref, "refused", provider="openai"))
             assert current
@@ -750,16 +759,15 @@ def test_company_and_operator_receive_relocation_status(install, command, monkey
     assert "openai (OPENAI_API_KEY): address moved" in report and sample not in report
 
 
-def test_replacement_refreshes_explicit_endpoint_in_imported_model(admin, monkeypatch, remote):
-    catalog = load_providers(None).providers
-    monkeypatch.setattr(company, "catalogue", lambda config=None: catalog)
+def test_replacement_refreshes_explicit_endpoint_in_imported_model(admin, providers, remote):
+    catalog = providers
     first = catalog["openai"]
     old = first.address.rstrip("/")
     saved = dict(id=IDS[1], name="from-backup", place=0, entry={"use": first.use, "model": IDS[1], "model_provider": "openai", first.address_field: old})
     row = company.new_key("openai", old, COLLEAGUE, False)
     key_id = asyncio.run(company.change(get_session_factory(), row, COLLEAGUE, "added", key=KEY, models=[saved]))
     first.address = "https://changed.example/v1"
-    assert last(admin.put(f"{KEYS}/{key_id}", json={"key": "new-secret"}))["replaced"]
+    assert last(admin.put(f"{KEYS}/{key_id}", json={"key": "new-secret", **SHOWN}))["replaced"]
     assert get_app_config().address_of("from-backup") == first.address
 
 
