@@ -43,7 +43,9 @@ def show_web_page(page: WebPageKey, runtime: ToolRuntime[dict | None]) -> ToolMe
 
 def chat_tools(execution: AgentExecution) -> list:
     """Tools for a normal conversation with a synth."""
-    return [show_web_page, save_to_library, propose_assignment] if execution.work is None else [show_web_page, save_to_library]
+    if execution.work is not None:
+        return [show_web_page, save_to_library]
+    return [show_web_page, save_to_library, propose_assignment]
 
 
 _HELPER_REFUSAL = "Only the synth itself can save to the library, not a helper."

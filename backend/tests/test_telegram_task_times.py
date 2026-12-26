@@ -291,6 +291,24 @@ async def test_a_time_that_did_not_start_says_why(work_delivery, monkeypatch, ou
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("rights,said", [("lost", "Your account does not have the permission for this. Ask an administrator."), ("unread", "It will try again Fri 7 Mar, 09:00.")])
+async def test_no_next_start_is_promised_to_an_owner_who_may_not_start_work(work_delivery, monkeypatch, rights, said):
+    from app.telegram_bots import task_time_notices
+    from app.telegram_bots.authority import AuthorityUnavailable, CeilingRefused
+
+    e = work_delivery
+    row = await tell(e, monkeypatch, outcome="could_not_start", status="failed", detail={"code": "ceiling"})
+
+    async def require(person, *needed):
+        assert person == e.link.owner_user_id and set(needed) == {"agents:write", "runs:create"}
+        raise CeilingRefused if rights == "lost" else AuthorityUnavailable
+
+    monkeypatch.setattr(task_time_notices, "require", require)
+    text = await task_time_notices.render_time(e.channel._services, e.link, row.parts[0]["source_ref"], now=datetime.now(UTC), plain=True)
+    assert text == f'Did not finish: "Sales overview"\n{e.instance.name} could not start. {said}'
+
+
+@pytest.mark.asyncio
 async def test_a_task_with_one_time_promises_none(work_delivery, monkeypatch):
     e = work_delivery
     await tell(e, monkeypatch, outcome="synth_paused", status="failed", schedule_type="once", next_run_at=None)

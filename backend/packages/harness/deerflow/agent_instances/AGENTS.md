@@ -438,7 +438,8 @@ why the next time would start nothing (`synth_worker.with_rights` adds the owner
 merges questions with results and failed times, which wait until the owner opens their `key`.
 `task_name` alone names a task from its words. `POST …/work/start` (`make_and_start`) derives its
 start from the Work, so a repeat finds both; once the Work exists, a refusal is in the answer.
-`app/gateway/answer_starts.py` starts what somebody else than the holder answered, as the holder's.
+`app/gateway/answer_starts.py` starts what somebody else than the holder answered, as the holder's;
+at a Gateway start also what such an answer of the last hour was left without.
 The assistant's tasks: an empty title names one after its words, `done_when` is no goal; both
 stand in `ScheduledTaskDetailsRow`, and a task without a row has a name of its own. An `operation_id` makes one task (`create_once`).
 

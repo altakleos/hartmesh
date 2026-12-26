@@ -1278,16 +1278,18 @@ async def _gateway_lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
             if app.state.account_work is not None:
                 await app.state.account_work.start()
 
+            from app.gateway.answer_starts import go_on_after_a_restart
             from app.gateway.routers import company_model_keys
 
             upload_cleanup = begin_queued_upload_cleanup(app)
+            missed_answers = asyncio.create_task(go_on_after_a_restart(app))
             try:
                 try:
                     yield
                 finally:
                     # All in one call, as its time limit is part of the stop grace period. What a
                     # company key's tests have not saved by now is not saved.
-                    await end_tasks([upload_cleanup, app.state.left_sessions_task, *company_model_keys.running(), *connection_service.tasks])
+                    await end_tasks([upload_cleanup, missed_answers, app.state.left_sessions_task, *company_model_keys.running(), *connection_service.tasks])
                     connection_service.tasks.clear()
             finally:
                 # Next: it reaches the stores and services that stop after it.

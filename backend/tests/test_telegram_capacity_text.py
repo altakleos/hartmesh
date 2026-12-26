@@ -26,6 +26,21 @@ def test_where_one_runs_at_a_time_it_says_so_in_the_words_of_the_browser(locale,
     assert words in waiting_html(source, objective="Review this guide", locale=locale, people={}, time=lambda value: "09:11")
 
 
+@pytest.mark.parametrize("ready", [True, False])
+@pytest.mark.parametrize("locale,line", [("en", "Reviewer is working on something else."), ("zh-CN", "Reviewer 正在处理其他工作。")])
+def test_of_a_task_the_reader_cannot_open_only_the_synth_is_named(monkeypatch, ready, locale, line):
+    from app.telegram_bots.work_capacity_text import Capacity, waiting_html
+    from deerflow.agent_instances import timed_tasks
+
+    monkeypatch.setattr(timed_tasks, "SYNTH_TASKS_READY", ready)
+    row = {**occupant(), **dict.fromkeys(("work_id", "objective", "started_at", "requester_id"))}
+    source = Capacity.parse({"max": 1, "in_use": 1, "running": [row]})
+    text = waiting_html(source, objective="Review this guide", locale=locale, people={"person-a": "Taylor"}, time=lambda value: "09:11")
+    assert text.endswith("\n" + line) is ready and ("Reviewer" in text) is ready
+    half = Capacity.parse({"max": 1, "in_use": 1, "running": [{**row, "objective": "Check the previous guide"}]})
+    assert half.running == ()
+
+
 def test_room_available_does_not_claim_another_assignment_is_running():
     from app.telegram_bots.work_capacity_text import Capacity, waiting_html
 

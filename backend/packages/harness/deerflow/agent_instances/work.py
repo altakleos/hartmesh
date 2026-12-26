@@ -23,6 +23,9 @@ UNRESOLVED = ("starting", "running", "stopping", "uncertain")
 _UNREAD = object()
 # What of an assignment only the synth's owner sets, whoever gave it.
 _OWNERS = frozenset({"priority", "due_at", "review_required"})
+# What somebody answers a synth with, and in whose hands the task was then: kept for the start that follows, told to nobody.
+ANSWERS = frozenset({"human_response", "input", "decide"})
+HELD_BY = "held_by"
 # Whose an assignment is and what was opened of it is no part of its history.
 _ASIDE = frozenset({"open_to_everyone", "giver_id", "news_from", "opened_key", "opened_by"})
 
@@ -171,6 +174,7 @@ class AgentWork:
         return query.add_columns(AgentWorkAttemptRow).outerjoin(AgentWorkAttemptRow, AgentWorkAttemptRow.id == latest)
 
     async def _project(self, session, actor, parent, snapshot, *, current_attempt=True, execution_state=None, attempt=_UNREAD, at_work=None):
+        snapshot = {name: value for name, value in snapshot.items() if name != HELD_BY}
         await self._validate_snapshot(session, snapshot)
         value = await self._redact(session, actor, parent, snapshot, at_work=at_work)
         if attempt is _UNREAD:
@@ -514,6 +518,9 @@ class AgentWork:
     async def _event(self, session, actor, row, request, action):
         await session.flush()
         snapshot = self._snapshot(row)
+        kept = snapshot
+        if action in ANSWERS and timed_tasks.SYNTH_TASKS_READY:
+            kept = {**snapshot, HELD_BY: (await task_access.standing(session, row.id)).holder_id}
         session.add(
             AgentWorkEventRow(
                 id=uuid4().hex,
@@ -526,7 +533,7 @@ class AgentWork:
                 revision=row.revision,
                 assignment_revision=row.assignment_revision,
                 request=request.model_dump(mode="json", exclude_unset=True),
-                result=snapshot,
+                result=kept,
             )
         )
         await session.flush()

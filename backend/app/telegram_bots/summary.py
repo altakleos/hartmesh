@@ -38,6 +38,10 @@ def sections(attention, *, owner_user_id, since):
     def entry(row, kind, *, request=None):
         return {"kind": kind, "work_id": row["id"], "request_id": request["id"] if request else None, "objective": row["objective"]}
 
+    def held(row, before):
+        # Results, failures and what to start or resume are for whoever has the task in hand; ``mine`` is there once scheduled tasks are ready.
+        return row["mine"] is not None if "mine" in row else before
+
     waiting = []
     for request in attention["pending"]:
         row = work.get(request["work_id"])
@@ -61,15 +65,16 @@ def sections(attention, *, owner_user_id, since):
     for row in work.values():
         attempt = row.get("attempt") or {}
         settled = _time(attempt["settled_at"]) if attempt.get("settled_at") else None
-        if row["status"] in {"completed", "submitted"} and settled is not None and settled >= threshold:
+        mine = held(row, True)
+        if mine and row["status"] in {"completed", "submitted"} and settled is not None and settled >= threshold:
             output["finished"].append((settled, row["id"], entry(row, "finished")))
         if attempt.get("status") in {"starting", "running"}:
             output["working"].append((_time(row["created_at"]), row["id"], entry(row, "working")))
-        if attempt.get("status") == "uncertain" or attempt.get("status") == "failed" and settled is not None and settled >= threshold:
+        if mine and (attempt.get("status") == "uncertain" or attempt.get("status") == "failed" and settled is not None and settled >= threshold):
             output["interrupted"].append((_time(row["created_at"]), row["id"], entry(row, "interrupted")))
-        if row["status"] == "blocked" and row["id"] in answered and settled is not None and attempt.get("status") in {"succeeded", "failed", "cancelled"} and attempt.get("assignment_revision") == row["assignment_revision"]:
+        if mine and row["status"] == "blocked" and row["id"] in answered and settled is not None and attempt.get("status") in {"succeeded", "failed", "cancelled"} and attempt.get("assignment_revision") == row["assignment_revision"]:
             waiting.append((1, _time(row["created_at"]), row["id"], entry(row, "resume")))
-        elif row["status"] == "open" and not attempt and row["creator_id"] == owner_user_id:
+        elif row["status"] == "open" and not attempt and held(row, row["creator_id"] == owner_user_id):
             waiting.append((2, _time(row["created_at"]), row["id"], entry(row, "start")))
     for key in ("finished", "working", "interrupted"):
         ordered = sorted(output[key], key=lambda value: (-value[0] if key == "finished" else value[0], value[1]))

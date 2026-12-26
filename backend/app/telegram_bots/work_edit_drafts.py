@@ -13,10 +13,10 @@ from app.telegram_bots.attention_authority import prepare_attention
 from app.telegram_bots.callbacks import CallbackRefused
 from app.telegram_bots.notifications import aware
 from app.telegram_bots.producer import ProductSourceRetired
+from app.telegram_bots.task_relations import has_in_hand
 from app.telegram_bots.work_actions import _ACT_SCOPE, same_body, thaw
 from app.telegram_bots.work_management_actions import same_binding
 from app.telegram_bots.work_result_identity import digest
-from deerflow.agent_instances import agent_access
 from deerflow.agent_instances.contract import AgentConflict
 from deerflow.agent_instances.work_contract import WorkCommand
 from deerflow.persistence.agent_instances.work import AgentWorkRow
@@ -155,7 +155,7 @@ class EditDraftProjection:
         row, work = rows[0][self.column : self.column + 2]
         snapshot_edit(self.link, row)
         if (
-            not agent_access.manages(rows[0][2])
+            not has_in_hand(rows[0][2])
             or "agents:write" not in held
             or not same_binding(rows[0][0], self.saved)
             or any(getattr(row, key) != getattr(self.saved, key) for key in _ACT_SCOPE)

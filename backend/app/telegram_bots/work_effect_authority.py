@@ -5,8 +5,8 @@ from sqlalchemy.orm import aliased
 
 from app.telegram_bots.attention_authority import prepare_attention
 from app.telegram_bots.authority import AuthorityUnavailable, CeilingRefused
+from app.telegram_bots.task_relations import waits_for_reader
 from app.telegram_bots.work_actions import _ACT_SCOPE, same_body
-from deerflow.agent_instances import agent_access
 from deerflow.agent_instances.contract import AgentDenied
 from deerflow.persistence.agent_instances.human_input import HumanInputRequestRow
 from deerflow.persistence.agent_instances.model import AgentInstanceRow
@@ -94,7 +94,8 @@ class _EffectProjection:
             raise AgentDenied("The action admission is no longer current")
         if transfer_receipt(saved.continuation) is not None:
             raise AgentDenied("The action presentation has been retired")
-        if not agent_access.manages(permissions):
+        # Whether it is a comment on a decision or a review, the answer's own check in this transaction asks.
+        if not waits_for_reader(permissions, {"respond": "information", "decide": "decision"}.get(saved.kind, "review")):
             raise AgentDenied("Only the owner answers, decides and accepts", reason="not-owner")
         if saved.kind in {"decide", "accept"} and bot.acts_paused_since is not None:
             raise AgentDenied("Actions are temporarily paused", reason="actions-paused")

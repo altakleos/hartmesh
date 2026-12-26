@@ -4,14 +4,19 @@ from copy import deepcopy
 from dataclasses import dataclass
 from html import escape
 
+from sqlalchemy import select
+
 from app.telegram_bots.attention import AttentionReader
 from app.telegram_bots.authority import AuthorityUnavailable
 from app.telegram_bots.callbacks import canonical_keyboard
-from app.telegram_bots.questions import answerable
+from app.telegram_bots.questions import answerable, may_decline
 from app.telegram_bots.render import render, render_plain
 from app.telegram_bots.split import split_html, visible_text
+from app.telegram_bots.task_relations import name_shown
+from deerflow.agent_instances import timed_tasks
 from deerflow.agent_instances.contract import AgentConflict, AgentDenied
 from deerflow.agent_instances.human_input import HumanInput
+from deerflow.persistence.user.model import UserRow
 from deerflow.spaces.contract import PrincipalRef
 from deerflow.utils.file_io import await_drained
 
@@ -75,18 +80,28 @@ class WorkRequestReader(AttentionReader):
             offset += len(page["responses"])
         if len({row["id"] for row in responses}) != len(responses):
             raise AuthorityUnavailable()
-        users = bind_user_repo(self.links.session_factory)
-        people = {}
-        for identity in {row["actor_id"] for row in responses if row.get("actor_id")}:
-            user = await users.get_user_by_id(identity)
-            if user is not None:
-                people[identity] = user.email
+        answered = {row["actor_id"] for row in responses if row.get("actor_id")}
+        people, works_for = {}, {}
+        if timed_tasks.SYNTH_TASKS_READY:
+            giver_id = record.get("giver_id") if record.get("giver_id") != link.owner_user_id else None
+            async with self.links.session_factory() as session:
+                names = dict((await session.execute(select(UserRow.id, UserRow.display_name).where(UserRow.id.in_((answered | {giver_id}) - {None})))).tuples().all())
+            people = {identity: shown for identity in answered if (shown := name_shown(names.get(identity)))}
+            if giver_id is not None:
+                works_for = {"works_for": name_shown(names.get(giver_id))}
+        else:
+            users = bind_user_repo(self.links.session_factory)
+            for identity in answered:
+                user = await users.get_user_by_id(identity)
+                if user is not None:
+                    people[identity] = user.email
         current_request = await human.get(actor=actor, request_id=request_id, can_write=writable)
         current_record = await self.work.get(actor=actor, instance_id=link.agent_ref, work_id=request["work_id"])
         if request != current_request or record != current_record:
             raise AgentConflict("Review the current request and all responses")
         if await self._current(link) != authority:
             raise AuthorityUnavailable()
+        request = {**request, **works_for}
         if self.composites:
             from app.telegram_bots.work_view_reads import WorkViewsReader
             from app.telegram_bots.work_views import work_buttons
@@ -118,6 +133,9 @@ def present_request(source, *, locale, concealed=False, outbox_id=None, files_ab
             html += "\n\n" + render("ask.info", locale, **values).partition("\n")[2]
         else:
             html = render("ask.info" if purpose == "information" else "ask.decision", locale, **values)
+        if "works_for" in request:
+            title, _, rest = html.partition("\n")
+            html = "\n".join((title, render("ask.works_for", locale, name=request["instance_name"], person=request["works_for"]), rest))
         choices = request.get("choices") or []
         if choices:
             html += "\n\n" + "\n".join(f"{index}. {escape(choice)}" for index, choice in enumerate(choices, 1))
@@ -143,7 +161,7 @@ def present_request(source, *, locale, concealed=False, outbox_id=None, files_ab
             if purpose == "information":
                 for index, choice in enumerate(choices, 1):
                     keyboard.append([{**button("hi_choice", "label.choice", choice=choice), "label_values": {"label": choice if len(choice) <= 32 else str(index)}}])
-                keyboard.append([button("hi_answer", "label.type_answer" if choices else "label.answer"), button("hi_cant_open", "label.cannot_answer")])
+                keyboard.append([button("hi_answer", "label.type_answer" if choices else "label.answer"), *([button("hi_cant_open", "label.cannot_answer")] if may_decline(request) else [])])
             elif purpose == "decision":
                 for index, choice in enumerate(choices, 1):
                     keyboard.append([{**button("decide_choice", "label.choice", decision=choice), "label_values": {"label": choice if len(choice) <= 32 else str(index)}}])

@@ -10,8 +10,8 @@ from app.telegram_bots.attention_authority import prepare_attention
 from app.telegram_bots.instance_file_exports import require_moved
 from app.telegram_bots.producer import DeliveryClaimRetired, ProductSourceRetired
 from app.telegram_bots.work_actions import same_body
-from deerflow.agent_instances import agent_access
-from deerflow.agent_instances.earlier_files import for_everyone
+from deerflow.agent_instances import agent_access, task_access, timed_tasks
+from deerflow.agent_instances.earlier_files import for_everyone, task_of
 from deerflow.agent_instances.work_contract import WorkOutcome, WorkSource
 from deerflow.persistence.agent_instances.work import AgentWorkRow
 from deerflow.persistence.spaces.model import SpaceGrantRow, SpaceRow
@@ -123,6 +123,11 @@ class _WorkFileProjection:
             .join(space, space.id == value.source["space_id"])
             .outerjoin(grant, and_(grant.space_id == space.id, grant.principal_kind == "human", grant.subject_id == value.link.owner_user_id))
         )
+        # A result may name a file of another task, which the reader of this one may not read.
+        task = task_of(value.source["path"]) if value.source["space_id"] == value.instance.home_id else None
+        self.another = timed_tasks.SYNTH_TASKS_READY and task not in {None, value.work_id}
+        if self.another:
+            result = result.add_columns(task_access.may_read_now(task, value.link.owner_user_id))
         return self.delivery.extend(result) if self.delivery is not None else result
 
     def check(self, rows):
@@ -143,6 +148,8 @@ class _WorkFileProjection:
         value = self.export
         value._current()
         work, space, permission = rows[0][self.column : self.column + 3]
+        if self.another and not rows[0][self.column + 3]:
+            raise SpaceDenied("The original result file is unavailable")
         try:
             outcome = WorkOutcome.model_validate(work.outcome).model_dump()
         except ValueError:

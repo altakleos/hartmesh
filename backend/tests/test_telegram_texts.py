@@ -52,7 +52,7 @@ AGENT_LIST_KEYS = frozenset("cmd.other_chat synths.list synths.shared synths.non
 
 WORK_REQUEST_KEYS = frozenset(
     (
-        "ask.info ask.decision ask.comment_line review.ready result.files_above result.done result.waiting_review result.suggestion concealed.result concealed.question concealed.decision concealed.review "
+        "ask.info ask.decision ask.works_for ask.comment_line review.ready result.files_above result.done result.waiting_review result.suggestion concealed.result concealed.question concealed.decision concealed.review "
         "ask.type_prompt ask.cant_prompt ask.is_this_answer "
         "decide.confirm decide.confirm_note decide.own_prompt decide.note_prompt review.accept_confirm review.changes_prompt review.changes_confirm "
         "voice.confirm_answer voice.discarded voice.transcript_part voice.answer_too_long ask.answer_too_long "
@@ -110,7 +110,7 @@ WORK_VIEW_KEYS = frozenset(
         "work.needs.answer work.needs.decision work.needs.review work.needs.resume work.detail work.detail.latest work.detail.criteria work.detail.due work.detail.given "
         "work.status.not_started work.status.starting work.status.working work.status.stopping work.status.stopped work.status.interrupted work.status.did_not_start work.status.failed work.status.no_result work.status.checking "
         "work.status.waiting_you_answer work.status.waiting_you_decision work.status.review_you work.status.waiting_answer work.status.waiting_decision "
-        "work.status.review work.status.done work.status.withdrawn work.status.needs_confirmation"
+        "work.status.review work.status.done work.status.withdrawn work.status.needs_confirmation work.something_else"
     ).split()
 )
 
@@ -120,7 +120,7 @@ EXECUTION_KEYS = frozenset(
         "start.saved_expired start.changed start.already start.not_settled start.needs_review start.closed start.brief_changed start.settings_changing start.source_missing "
         "start.busy_wait start.busy_gave_up start.cancelled start.cancel_unconfirmed start.refused.run-limit start.refused.restarting start.refused.storage-busy start.refused.files-full "
         "start.wait_seconds start.wait_two_minutes busy.work_limit busy.work_limit_many busy.work_limit_which busy.place_free stop.not_yours stop.unconfirmed "
-        "start.superseded busy.work_limit_over busy.work_limit_which_no_time busy.work_limit_which_no_person busy.work_limit_which_basic stop.which denied.start"
+        "start.superseded busy.work_limit_over busy.work_limit_which_no_time busy.work_limit_which_no_person busy.work_limit_which_basic stop.which stop.others denied.start"
     ).split()
 )
 

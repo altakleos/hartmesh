@@ -4,7 +4,7 @@ from uuid import uuid4
 
 import pytest
 from _telegram_repository_test_support import db as db
-from _telegram_work_test_support import other_space, previous_owner
+from _telegram_work_test_support import look_again, other_space, previous_owner
 from sqlalchemy import select
 from test_telegram_bot_adapter import message
 from test_telegram_work_event_delivery import queued
@@ -220,6 +220,7 @@ async def test_question_update_final_snapshot_rejects_change_after_source_read(w
     monkeypatch.setattr(owner.settings, "get", changed)
     assert await e.sender.tick() == 1
     await e.sender.drain()
+    await look_again(e)
     assert len(calls) >= 2
     assert not [call for call in e.channel.bot.request.calls if call.endpoint == "editMessageText"]
     if change == "answer_time":

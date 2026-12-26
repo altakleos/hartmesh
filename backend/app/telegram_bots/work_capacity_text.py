@@ -7,9 +7,11 @@ from datetime import UTC, datetime
 from hashlib import sha256
 
 from app.telegram_bots.render import render
+from deerflow.agent_instances import timed_tasks
 
 _KEY = re.compile(r"[0-9a-f]{32}\Z")
 _FIELDS = {"instance_id", "instance_name", "work_id", "objective", "started_at", "requester_id"}
+_OF_TASK = _FIELDS - {"instance_id", "instance_name"}
 
 
 def date(value):
@@ -26,22 +28,19 @@ def date(value):
 class Occupant:
     instance_id: str
     instance_name: str
-    work_id: str
-    objective: str
+    # None for a task its reader cannot open.
+    work_id: str | None
+    objective: str | None
     started_at: datetime | None
     requester_id: str | None
 
     @classmethod
     def parse(cls, value):
-        if (
-            type(value) is not dict
-            or set(value) != _FIELDS
-            or any(type(value[key]) is not str or not _KEY.fullmatch(value[key]) for key in ("instance_id", "work_id"))
-            or type(value["instance_name"]) is not str
-            or not 1 <= len(value["instance_name"]) <= 512
-            or type(value["objective"]) is not str
-            or not 1 <= len(value["objective"]) <= 4096
-        ):
+        if type(value) is not dict or set(value) != _FIELDS or type(value["instance_id"]) is not str or not _KEY.fullmatch(value["instance_id"]) or type(value["instance_name"]) is not str or not 1 <= len(value["instance_name"]) <= 512:
+            return None
+        if timed_tasks.SYNTH_TASKS_READY and all(value[key] is None for key in _OF_TASK):
+            return cls(value["instance_id"], value["instance_name"], None, None, None, None)
+        if type(value["work_id"]) is not str or not _KEY.fullmatch(value["work_id"]) or type(value["objective"]) is not str or not 1 <= len(value["objective"]) <= 4096:
             return None
         requester = value["requester_id"]
         return cls(value["instance_id"], value["instance_name"], value["work_id"], value["objective"], date(value["started_at"]), requester if type(requester) is str and 1 <= len(requester) <= 128 else None)
@@ -87,6 +86,8 @@ def waiting_html(capacity, *, objective, locale, people, time):
     text = render(key, locale, objective=objective, n=capacity.in_use, maximum=capacity.maximum)
     if capacity.running:
         occupant = capacity.running[0]
+        if occupant.work_id is None:
+            return text + "\n" + render("work.something_else", locale, name=occupant.instance_name)
         person = people.get(occupant.requester_id) if occupant.requester_id is not None else None
         stamp = time(occupant.started_at) if occupant.started_at is not None else None
         key = "busy.work_limit_which" if person and stamp else "busy.work_limit_which_no_time" if person else "busy.work_limit_which_no_person" if stamp else "busy.work_limit_which_basic"

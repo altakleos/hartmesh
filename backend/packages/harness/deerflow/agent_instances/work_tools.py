@@ -21,6 +21,11 @@ async def on_owner_loop(execution, operation):
     return await asyncio.wrap_future(asyncio.run_coroutine_threadsafe(operation, loop))
 
 
+def work_tools() -> list:
+    """Tools of an attempt."""
+    return [read_work_context, report_work]
+
+
 def _execution(runtime):
     execution = (runtime.context or {}).get(AGENT_EXECUTION_CONTEXT_KEY)
     if not isinstance(execution, AgentExecution) or not isinstance(execution.work, WorkAttempt):

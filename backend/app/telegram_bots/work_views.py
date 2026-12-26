@@ -6,6 +6,7 @@ from app.telegram_bots.callbacks import canonical_keyboard
 from app.telegram_bots.questions import answerable
 from app.telegram_bots.render import _clip, render, render_plain
 from app.telegram_bots.split import split_html, visible_text
+from app.telegram_bots.task_relations import has_in_hand, may_start, may_stop, waits_for_reader
 from deerflow.agent_instances import agent_access
 from deerflow.agent_instances.contract import AgentDenied
 from deerflow.agent_instances.work import UNRESOLVED
@@ -35,12 +36,12 @@ def work_buttons(record, *, owner_id, permissions, held, request=None, lifecycle
         raise AgentDenied("Work details require current access")
     work_id = record["id"]
     writable = "agents:write" in held
-    manager = writable and agent_access.manages(permissions)
+    manager = writable and has_in_hand(permissions)
     attempt = record.get("attempt") or {}
     active = attempt.get("status") in UNRESOLVED
     closed = record["status"] in {"completed", "cancelled"}
     waiting = request is not None and request["state"] == "pending"
-    eligible = waiting and not record["needs_mandate_reconciliation"] and manager and answerable(request)
+    eligible = waiting and not record["needs_mandate_reconciliation"] and writable and waits_for_reader(permissions, request["purpose"]) and answerable(request)
     keyboard = []
     if not closed and eligible:
         request_id = request["id"]
@@ -50,7 +51,7 @@ def work_buttons(record, *, owner_id, permissions, held, request=None, lifecycle
         elif request["purpose"] != "review":
             keyboard.append([_button("label.show_question", "digest_item", "request", request_id, payload)])
     if not closed and active:
-        if writable and "runs:cancel" in held and attempt["status"] in {"starting", "running"} and (manager or attempt.get("requester_id") == owner_id):
+        if writable and "runs:cancel" in held and attempt["status"] in {"starting", "running"} and may_stop(permissions, started=attempt.get("requester_id") == owner_id):
             keyboard.append([_button("label.stop", "stop_attempt", "attempt", attempt["id"], {"work_id": work_id, "attempt_id": attempt["id"]})])
     elif (
         not waiting
@@ -59,6 +60,7 @@ def work_buttons(record, *, owner_id, permissions, held, request=None, lifecycle
         and record["execution_available"]
         and not record["needs_mandate_reconciliation"]
         and not lifecycle_pending
+        and may_start(permissions)
         and START_PERMISSIONS.issubset(held)
     ):
         keyboard.append([_button("label.resume" if attempt else "label.start_now", "work_start", "work", work_id, {"work_id": work_id, "assignment_revision": record["assignment_revision"]})])

@@ -42,6 +42,7 @@ from app.telegram_bots.strangers import STRANGER_REPLY_EVERY_SECONDS as STRANGER
 from app.telegram_bots.strangers import StrangerLedger as StrangerLedger
 from app.telegram_bots.token_pattern import TOKEN_BODY as TOKEN_BODY
 from app.telegram_bots.token_pattern import TOKEN_IN_TEXT
+from deerflow.agent_instances import timed_tasks
 from deerflow.runtime.runs.terminal import failure_chain
 from deerflow.utils.file_io import await_drained
 
@@ -611,7 +612,8 @@ class TelegramBotChannel(TelegramChannel):
         if message is not None and message.chat.type == "private":
             # Before a person is bound, their `/start` is the one thing that can get here.
             purpose = "bound_message" if message.chat_id == link.chat_id else "stranger"
-            self._spawn_ingress(self._ingress_notice("update.refused", self._context(link, message.chat_id, purpose), reply_to=message.message_id))
+            key = "stop.failed" if timed_tasks.SYNTH_TASKS_READY and self._command(message)[0] == "stop" else "update.refused"
+            self._spawn_ingress(self._ingress_notice(key, self._context(link, message.chat_id, purpose), reply_to=message.message_id))
 
     def answer_unheard_press(self, update: Update) -> None:
         """Answer a press that is let go without knowing whether it is old or new."""
