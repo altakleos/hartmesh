@@ -111,6 +111,28 @@ async def test_a_private_synths_task_has_no_switch(company, given, turn, ask):
     assert (shown["open_to_everyone"], shown["giver_id"], shown["mine"]) == (None, "alice", "giver")
 
 
+async def test_a_private_synths_scheduled_task_and_what_it_made_have_none_either(company, turn, ask):
+    own = await create(company.service.agents, name="Private", sharing="private")
+    await company.give(instance=own, details={"open_to_everyone": True})
+    await company.poll()
+    (piece,) = await company.made()
+    shown = (await ask("GET", f"{TASKS}/weekly")).json()
+    assert (shown["open_to_everyone"], shown["mine"]) == (None, "giver")
+    assert said(await ask("PUT", f"{TASKS}/weekly/open-to-everyone", open=True)) == (409, "private-synth")
+    assert said(await turn(piece.id, True, by=ALICE, instance=own))[0] == 409
+    for path in (f"{TASKS}/weekly", f"/api/agent-instances/{own.id}/work/{piece.id}"):
+        assert [(await ask("GET", path, by=person)).status_code for person in (ALICE, BOB)] == [200, 404]
+
+
+async def test_a_task_of_the_assistant_is_the_persons_own_and_has_no_switch(company, ask):
+    await company.give("mine", context_mode="fresh_thread_per_run")
+    refused, unknown = [await ask("PUT", f"{TASKS}/{task_id}/open-to-everyone", open=True) for task_id in ("mine", UNKNOWN)]
+    assert (refused.status_code, refused.json()) == (404, unknown.json())
+    (shown,) = (await ask("GET", "/api/tasks/scheduled")).json()["tasks"]
+    assert shown["id"] == "mine" and not shown["shared"] and shown.get("open_to_everyone") is None
+    assert (await ask("GET", "/api/tasks/scheduled", by=BOB)).json()["tasks"] == []
+
+
 async def test_a_scheduled_task_is_opened_by_the_synths_owner(company, make, ask):
     task_id = (await make()).json()["id"]
     assert (await ask("GET", f"{TASKS}/{task_id}", by=BOB)).status_code == 404

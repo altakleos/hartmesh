@@ -4,7 +4,7 @@ from uuid import uuid4
 
 import pytest
 from _telegram_repository_test_support import db as db
-from _telegram_work_test_support import previous_owner
+from _telegram_work_test_support import look_again, previous_owner
 from sqlalchemy import select
 from test_telegram_work_source_delivery import work_delivery as work_delivery
 from test_work_attention_pages import work_pages as work_pages
@@ -122,6 +122,7 @@ async def test_answer_receipt_withdrawn_at_final_sdk_fence_is_not_sent(work_deli
     await e.sender.drain()
     assert len(reads) == 2
     assert not [call for call in e.channel.bot.request.calls if call.endpoint == "sendMessage"]
+    await look_again(e)
     async with e.db.sessions() as reader:
         assert (await reader.get(TelegramOutboxRow, item.id)).state == "skipped"
 

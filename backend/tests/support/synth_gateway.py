@@ -1,6 +1,6 @@
 """The whole Gateway with a synth in it. Stood in for: the prepared disks, the sandbox, and what the synth thinks.
 
-A synth's work is one turn: it reports a result. ``Desk.closed`` holds it before that.
+A synth's work is one turn: it reports a result, or asks if ``Desk.asks``. ``Desk.closed`` holds it before that.
 """
 
 import asyncio
@@ -18,14 +18,14 @@ from langchain.tools import ToolRuntime
 from langchain_core.messages import AIMessage
 from langchain_core.tools import tool
 
-from support.real_gateway import started_again
+from support.real_gateway import PASSWORD, started_again
 
 
 class Desk:
     """Where the synth works. While it is closed, work begins and does not end."""
 
     def __init__(self):
-        self.begun, self._open = 0, threading.Event()
+        self.begun, self.asks, self._open = 0, False, threading.Event()
         self._open.set()
 
     @contextmanager
@@ -86,11 +86,22 @@ def stand_in(monkeypatch, disks):
 
     @tool
     async def report(runtime: ToolRuntime) -> str:
-        """Report the result."""
+        """Report the result, or ask a question."""
         await desk.work()
         active = runtime.context[AGENT_EXECUTION_CONTEXT_KEY]
-        current = (await active.work.context(active))["work"]
-        await active.work.report(active, ReportWork(operation_id=operation(), expected_revision=current["revision"], action="outcome", statement="Three invoices are unpaid"))
+
+        async def tell(**said):
+            now = await active.work.context(active)
+            await active.work.report(active, ReportWork(operation_id=operation(), expected_revision=now["work"]["revision"], **said))
+
+        if desk.asks:
+            await tell(action="request_input", statement="Which list counts?", purpose="information", reason="There are two", expected_response="One of them")
+            return "asked"
+        now = await active.work.context(active)
+        if now["request"]:
+            basis = {name: now["request"][name] for name in ("id", "revision", "request_revision")}
+            await tell(action="assess_input", statement="It is the second", request_basis={**basis, "response_ids": [answer["id"] for answer in now["responses"]]})
+        await tell(action="outcome", statement="Three invoices are unpaid")
         return "reported"
 
     async def prepare(bound, *, app_config, run_id):
@@ -113,9 +124,39 @@ class Company:
     def __init__(self, browser, desk, config):
         self.browser, self.desk, self._config = browser, desk, config
         self.person = browser.get("/api/v1/auth/me").json()["id"]
-        made = browser.post("/api/agent-instances", json={"creation_id": operation(), "name": "Invoice chaser", "sharing": "private", "brief": "Look after the invoices."})
+        self.synth = self.make_synth("private")
+
+    def make_synth(self, sharing):
+        made = self.browser.post("/api/agent-instances", json={"creation_id": operation(), "name": "Invoice chaser", "sharing": sharing, "brief": "Look after the invoices."})
         assert made.status_code == 201, made.text
-        self.synth = made.json()["id"]
+        return made.json()["id"]
+
+    def share_with_a_colleague(self):
+        """Gives what lets this new person use the browser for a while."""
+        browser = self.browser
+        mine = dict(browser.cookies), browser.headers["X-CSRF-Token"]
+        browser.cookies.clear()
+        joined = browser.post("/api/v1/auth/register", json={"email": "colleague@example.com", "password": PASSWORD})
+        assert joined.status_code == 201, joined.text
+        colleague, theirs = joined.json()["id"], (dict(browser.cookies), browser.cookies["csrf_token"])
+
+        def sits_down(session):
+            browser.cookies.clear()
+            browser.cookies.update(session[0])
+            browser.headers["X-CSRF-Token"] = session[1]
+
+        @contextmanager
+        def there():
+            sits_down(theirs)
+            try:
+                yield
+            finally:
+                sits_down(mine)
+
+        sits_down(mine)
+        shared = browser.post("/api/agent-instances/sharing", json={"instance_ids": [self.synth], "add": [colleague]})
+        assert shared.status_code == 200, shared.text
+        return there
 
     @property
     def scheduler(self):

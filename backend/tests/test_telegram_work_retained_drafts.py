@@ -4,6 +4,7 @@ from datetime import timedelta
 
 import pytest
 from _telegram_repository_test_support import db as db
+from _telegram_work_test_support import look_again
 from sqlalchemy import select
 from test_telegram_work_input_capture import accept, capture, prompt
 from test_telegram_work_input_previews import previews
@@ -215,6 +216,7 @@ async def test_coherent_expiry_rewrite_cannot_extend_original_note(work_delivery
         e.clock.advance(10)
         await e.sender.tick()
         await e.sender.drain()
+        await look_again(e)
         assert not [call for call in e.channel.bot.request.calls[before:] if call.endpoint == "sendMessage"]
         async with e.db.sessions() as reader:
             assert (await reader.get(TelegramOutboxRow, e.identity)).state == "skipped"

@@ -4,10 +4,10 @@ from dataclasses import asdict
 
 from app.telegram_bots.producer import ProductSourceRetired
 from app.telegram_bots.questions import answerable
+from app.telegram_bots.task_relations import waits_for_reader
 from app.telegram_bots.work_actions import same_body
 from app.telegram_bots.work_request_source import same_displayed_basis
 from app.telegram_bots.work_requests import WorkRequestRead, present_request, seen_basis
-from deerflow.agent_instances import agent_access
 
 
 def read_comment(link, read):
@@ -34,7 +34,7 @@ def frozen_comment(link, data, value):
             or request["purpose"] not in {"decision", "review"}
             or request["state"] != "pending"
             or not answerable(request)
-            or not agent_access.manages(data["permissions"])
+            or not waits_for_reader(data["permissions"], request["purpose"])
             or (request["work_id"], request["instance_id"], work["instance_id"]) != (work["id"], link.agent_ref, link.agent_ref)
             or (work["id"], request["id"], work["revision"], request["revision"], source.protected, request["purpose"])
             != (data["work_id"], data["request_id"], data["work_revision"], data["request_revision"], data["protected"], data["purpose"])

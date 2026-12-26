@@ -13,6 +13,7 @@ from app.telegram_bots.notifications import aware
 from app.telegram_bots.producer import ProductSourceRetired
 from app.telegram_bots.result_notice_sources import fields
 from app.telegram_bots.settings import _snapshot, format_time
+from app.telegram_bots.task_relations import is_told
 from app.telegram_bots.work_actions import same_body
 from app.telegram_bots.work_event_source import event_signature
 from app.telegram_bots.work_result_identity import digest
@@ -91,7 +92,8 @@ class StopNews:
                 or attempt.status != "cancelled"
                 or attempt.settled_at is None
                 or attempt.run_id is None
-                or (attempt.work_id, attempt.activation_id, attempt.requester_id) != (work.id, activation.operation_id, self.link.owner_user_id)
+                or (attempt.work_id, attempt.activation_id) != (work.id, activation.operation_id)
+                or not is_told(rows[0][2], self.link.owner_user_id, {attempt.requester_id})
                 or (activation.instance_id, activation.work_id, activation.action) != (event.instance_id, work.id, "activate")
                 or cause.action == "stop"
                 and (settings.timezone != self.clock.settings.timezone or settings.locale != self.clock.settings.locale)

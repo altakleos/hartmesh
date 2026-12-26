@@ -213,6 +213,21 @@ uses canonical receipts or Work blocker/outcome basis, not wall-clock ordering.
 Question edits retain their specific request/assignment revision. Delivery still has
 to prove a current exact acknowledged anchor before editing anything.
 
+While `SYNTH_TASKS_READY` is on, `work_question_readers.py` asks a question that
+still waits of whoever may answer it since: the task was opened, its giver's account
+was turned off, somebody has the synth or their account again. None of these records
+anything for Telegram. After each reading of events one query compares the waiting
+questions with what each connected chat was told, and the question's own event goes
+through the same projection. Told is what was sent or is on its way; a message that
+ended in any other way counts as not told, whatever ended it, and is tried three
+times a day at most. Whoever wants no messages gets a row that says `not-wanted`, so
+nothing is made up for later. A question asked before the chat was connected, or
+longer ago than sent messages are kept, is left out. So a question can have several
+messages of the same age. `question_messages.py` says which of them the chat shows:
+only that one gets the answer and loses its buttons, and a failure is told once.
+Others who read an open task are told for whom the synth works, and get no
+"I can't answer".
+
 Review creation shares the Work settlement event in the current domain service.
 That event can create both the owner's review and a requester result;
 class-specific event dedupe preserves both. Progress and edits retain their
@@ -1361,6 +1376,7 @@ A time that never had a run has no Work event. Whoever ends a time calls
 the reason are read when it is sent and once more at the final SQL snapshot.
 One question, answer or change holding a task back is one message however many
 times it skips. A paused synth's bot sends only the message about the pause.
+Where the owner may no longer start work, both kinds say so instead of naming the next time.
 
 `task_changes.py` owns "Request changes" under the result of a repeating task,
 which has no review and so no request row. The prompt is a `settings_prompts.py`
@@ -1957,6 +1973,15 @@ Expired unselected choices close without native actions. A retired binding's
 maintenance uses Link -> Outbox -> Input locks and preserves pending SDK claims.
 Malformed families retain only their independently identified original scope.
 
+While `SYNTH_TASKS_READY` is on, the synth's owner also reaches running work on
+tasks they cannot read. Then the question is always asked, says that the synth
+works on something else, and has no button for it. What may be named is read again
+for each message. `work_command_stop_others.py` ends what a button of the question
+means by the right of the synth's owner, readable or not: `Everything` is the work
+under way when it is pressed, kept in the selection's `work` by task id and the key
+of `OthersTasks`. No act is saved, since an act needs a reader and holds the task's
+words; one reply that names no task, `stop_others_receipt`, answers for all.
+
 An active answer adds The answer and Everything choices using the actual
 ChatTurns origins, callback owner and publication captured before Work reads.
 `work_command_stop_answers.py` never constructs a replacement turn. Its durable
@@ -2417,6 +2442,30 @@ unknown owners, actual context children, foreign requesters, final authority and
 receipt races, negative Retry custody and aged retention. Native owners come from
 real public reservation APIs; provider/SDK and directory/readiness adapters do
 not qualify native containment or Compose acceptance.
+
+
+## Comment cards, untied inputs and retained drafts
+
+`work_comment_cards.py` supplies receipt-owned outcome V5: saved comments return
+a full current decision/review with fresh controls, while legacy plain outcome
+ACKs remain readable. Further replies own distinct Respond operations. Request
+previews and full comment outcomes share `work_source_spaces.py` for final joined
+Space READ checks; comment publication uses that proof too. Multipart recovery
+preserves the original operation and ACKs.
+
+`work_untied_inputs.py` asks before saving unquoted text after the last acknowledged
+Work question, after ordinary clarification routing. Its durable `work_answer`
+route becomes version3 Work input only on the actual Yes callback; No owns one
+ordinary callback publication. Replays reconcile receipts without resubmission.
+`work_untied_delivery.py` joins current claim/input/source/choice facts to final
+account and grant checks at the SDK fence. Keep JSON types and the original input
+snapshot intact across awaited admission; all public operations drain cancellation.
+
+`work_retained_drafts.py` settles a retained review note on Edit/Discard and a typed
+decision on Back/Add note; it creates no Work action. Final input/action/source
+checks include the transition's own settlement. Editing opens a separate prompt
+against the complete displayed basis. Review-note controls inherit the original input's
+24-hour age, including after repeated refreshes.
 
 
 ## Retry when the agent is unavailable

@@ -10,6 +10,7 @@ from support.real_gateway import installed, signed_in
 from support.synth_gateway import Company, settings, stand_in
 
 from deerflow.agent_instances import timed_tasks
+from deerflow.persistence.agent_instances.human_input import HumanInputRequestRow
 from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkRow
 from deerflow.persistence.run.model import RunRow
 from deerflow.persistence.scheduled_task_details.model import ScheduledTaskPieceRow
@@ -126,6 +127,42 @@ def test_with_the_scheduler_turned_off_nothing_starts_and_nothing_breaks(company
         assert (refused.status_code, refused.json()["detail"]["code"]) == (409, "scheduler_not_running")
         assert company.browser.get(f"/api/synth-tasks/{task_id}").status_code == 200
         assert times(company, task_id) == [] and company.desk.begun == 0
+
+
+@pytest.mark.parametrize("timed", [True, False], ids=["at a set time", "at once"])
+def test_a_colleagues_answer_that_a_restart_left_lying_lets_the_work_go_on(company, monkeypatch, timed):
+    from app.gateway import answer_starts
+
+    company.synth, company.desk.asks = company.make_synth("shared"), True
+    colleague_there = company.share_with_a_colleague()
+    if timed:
+        comes_due(company, made(give(company, schedule_type="cron", schedule_spec={"cron": "0 9 * * 1"}, open_to_everyone=True)))
+    else:
+        body = {"operation_id": operation(), "objective": "Look for unpaid invoices", "success_criteria": "", "open_to_everyone": True}
+        made_now = company.browser.post(f"/api/agent-instances/{company.synth}/work/start", json=body)
+        assert (made_now.status_code, made_now.json().get("refused")) == (201, None), made_now.text
+
+    (question,) = company.until(lambda: company.rows(HumanInputRequestRow))
+    company.until(lambda: all(attempt.settled_at for attempt in company.rows(AgentWorkAttemptRow)))
+    company.desk.asks = False
+
+    async def cut_off(*_args, **_options):
+        return {}
+
+    with monkeypatch.context() as process, colleague_there():
+        process.setattr(answer_starts, "go_on", cut_off)
+        said = {"operation_id": operation(), "expected_request_revision": question.request_revision, "expected_assignment_revision": question.assignment_revision, "text": "The second"}
+        answered = company.browser.post(f"/api/human-input/{question.id}/responses", json=said)
+    assert (answered.status_code, "started" in answered.json()) == (200, False), answered.text
+    assert len(company.rows(AgentWorkAttemptRow)) == 1
+
+    # The scheduler has no part in it.
+    with company.restarted(("enabled: true\n  poll", "enabled: false\n  poll")):
+        (work,) = company.until(lambda: [work for work in company.rows(AgentWorkRow) if work.outcome])
+        assert work.outcome["statement"] == "Three invoices are unpaid"
+        attempts = company.rows(AgentWorkAttemptRow)
+        assert [attempt.requester_id for attempt in attempts] == [company.person] * 2
+        assert len({attempt.run_id for attempt in attempts}) == company.desk.begun == 2
 
 
 @contextmanager
