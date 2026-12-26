@@ -129,7 +129,12 @@ async function within<T>(work: Promise<T>, late: T, wait = WAIT_MS) {
   }
 }
 
-type Marks = { left?: string; copied: string[] };
+type Marks = {
+  left?: string;
+  /** Where the record left has files: whose, and until when. */
+  files?: { owner: string; until: number };
+  copied: string[];
+};
 
 function marks(box: string): Marks {
   try {
@@ -138,6 +143,11 @@ function marks(box: string): Marks {
     ) as Partial<Marks>;
     return {
       left: typeof kept.left === "string" ? kept.left : undefined,
+      files:
+        typeof kept.files?.owner === "string" &&
+        typeof kept.files.until === "number"
+          ? kept.files
+          : undefined,
       copied: Array.isArray(kept.copied) ? kept.copied : [],
     };
   } catch {
@@ -185,7 +195,15 @@ async function put(owner: string, box: string, draft: Draft) {
     store.put(record);
     return () => undefined;
   });
-  mark(box, { ...before, left: id });
+  mark(box, {
+    copied: before.copied,
+    left: id,
+    ...((chosen.length > 0 ||
+      draft.chips.length > 0 ||
+      draft.saved.length > 0) && {
+      files: { owner, until: record.until },
+    }),
+  });
   return files.length === chosen.length;
 }
 
@@ -207,14 +225,22 @@ export async function keepDraft(owner: string, box: string, draft: Draft) {
   return within(put(owner, box, draft), false).catch(() => false);
 }
 
-/** The draft of this box for this tab, once. Left alone while not ``usable``. */
+/**
+ * The draft of this box for this tab, once. Left alone while not ``usable``.
+ * "over", once too, where this tab left files that were kept for too short.
+ */
 export async function takeKeptDraft(
   owner: string,
   box: string,
   usable: (agent: string | null) => boolean,
-): Promise<Draft | null> {
+): Promise<Draft | "over" | null> {
   if (!(await used())) return null;
-  const { left, copied } = marks(box);
+  const { left, files, copied } = marks(box);
+  const without = () => {
+    if (files?.owner !== owner || files.until > Date.now()) return null;
+    mark(box, { copied });
+    return "over";
+  };
   try {
     const found = await change((store) => {
       let taken: KeptRecord | undefined;
@@ -237,7 +263,7 @@ export async function takeKeptDraft(
       };
       return () => taken;
     });
-    if (!found) return null;
+    if (!found) return without();
     mark(box, left ? { copied } : { copied: [...copied, found.id] });
     return {
       text: found.text,
@@ -251,7 +277,7 @@ export async function takeKeptDraft(
       ),
     };
   } catch {
-    return null;
+    return without();
   }
 }
 

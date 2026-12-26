@@ -42,6 +42,7 @@ rs.mock("@/core/threads/kept-draft", () => ({
   },
 }));
 
+import type { CardUploads } from "@/components/workspace/instances/job-files";
 import {
   ServiceReturn,
   ServiceRows,
@@ -60,6 +61,18 @@ import {
   type NeededService,
 } from "@/core/agent-instances/needed-services";
 import type { SynthView } from "@/core/agent-instances/synths";
+
+/** No file of the card is under way. */
+const uploads: CardUploads = {
+  failed: false,
+  underWay: [],
+  refused: [],
+  arrived: [],
+  rows: () => [],
+  add: () => undefined,
+  retry: () => undefined,
+  remove: () => undefined,
+};
 
 import { choiceWords } from "../../../../fixtures/service-choice";
 import { SYNTH_ID, synthView } from "../../../../fixtures/synth";
@@ -131,10 +144,11 @@ afterEach(() => {
 
 function Card({ synth, needs }: { synth: SynthView; needs: ServiceNeed[] }) {
   const services = useServiceNeeds(synth, needs);
+  const reader = { name: synth.name, isOwner: true, owner: null };
   return (
     <section aria-label="card" data-state={services.state}>
       <ul>
-        <ServiceRows services={services} underWay={[]} />
+        <ServiceRows services={services} uploads={uploads} reader={reader} />
       </ul>
       <ServiceReturn services={services} />
     </section>

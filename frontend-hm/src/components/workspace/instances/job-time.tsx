@@ -15,6 +15,9 @@ import { leaving } from "@/core/threads/kept-draft";
 import { CONTROL, ROW, WORDS } from "./job-services";
 import { useSynthStartCopy } from "./use-synth-start-copy";
 
+/** The synth whose form was opened from here: the way back leads to the row again. */
+let leftFor: string | null = null;
+
 /** When the person wants the work done, and the way to a task that does it then. */
 export function TimeRow({
   words,
@@ -48,24 +51,32 @@ export function TimeRow({
   });
   const going = useRef(false);
   const here = useRef(false);
+  const item = useRef<HTMLLIElement>(null);
   useEffect(() => {
     here.current = true;
+    if (leftFor === synth) {
+      leftFor = null;
+      item.current?.scrollIntoView({ block: "center" });
+    }
     return () => {
       here.current = false;
     };
-  }, []);
+  }, [synth]);
   /** What is attached to the message is kept, as before a sign-in. */
   async function go() {
     if (going.current) return;
     going.current = true;
     try {
-      if ((await leaving()) && here.current) router.push(href);
+      if ((await leaving()) && here.current) {
+        leftFor = synth;
+        router.push(href);
+      }
     } finally {
       going.current = false;
     }
   }
   return (
-    <li className={ROW}>
+    <li ref={item} className={ROW}>
       <span
         aria-hidden="true"
         className="bg-muted text-muted-foreground self-start rounded-md p-2"

@@ -219,9 +219,7 @@ async function giveFile(
   });
   await start();
   const chooser = page.waitForEvent("filechooser");
-  await page
-    .getByRole("button", { name: "Add a file: The order form" })
-    .click();
+  await page.getByRole("button", { name: /^(Add a file|添加文件): / }).click();
   await (
     await chooser
   ).setFiles({
@@ -229,7 +227,7 @@ async function giveFile(
     mimeType: "text/plain",
     buffer: Buffer.from("Beans"),
   });
-  await expect(card(page)).toContainText("Uploading…");
+  await expect(card(page)).toContainText(/Uploading…|正在上传…/);
   return { done, noted };
 }
 
@@ -560,13 +558,52 @@ test("nobody leaves for a service before the file they gave is there @phone", as
   await expect(next).toBeDisabled();
   await expect(window.getByRole("button", { name: "Cancel" })).toBeEnabled();
   await picture(page, "question-upload", { again: connect });
+  // Read aloud once it is there, and not at each percent.
+  const heard = window.getByRole("status");
+  await expect(heard).toHaveText("");
   done();
   await expect(next).toBeEnabled();
+  await expect(heard).toHaveText(
+    "It has form.txt, in every conversation. You can continue now.",
+  );
   await expect(window.getByText(/Uploading…/)).toHaveCount(0);
   expect(noted).toEqual(["form.txt"]);
   await next.click();
   await expect(page.getByText("Allow it?")).toBeVisible();
 });
+
+for (const [language, copy] of Object.entries(words) as ["en" | "zh", Copy][])
+  test(`a file refused while the question is open is said there, ${language} @phone`, async ({
+    page,
+    baseURL,
+  }) => {
+    const { state, open } = await arrange(page, baseURL!, shop(), {
+      copy,
+      needs: [FORM, NEED],
+    });
+    const { done, noted } = await giveFile(page, { state, start: open });
+    state.uploadRefusal = "file-too-large";
+    const connect = page.getByRole("button", { name: copy.connect });
+    await connect.click();
+    const window = page.getByRole("dialog", { name: copy.question });
+    const next = window.getByRole("button", { name: copy.next, exact: true });
+    await expect(next).toBeDisabled();
+    // Down at the choice, where the top of the question is out of sight.
+    await window.getByRole("radio").last().scrollIntoViewIfNeeded();
+    done();
+    const refusal = window.getByRole("alert");
+    await expect(refusal).toContainText(
+      { en: "form.txt is larger than 64", zh: "form.txt 超过" }[language],
+    );
+    await expect(refusal).toBeInViewport({ ratio: 1 });
+    await expect(window.getByRole("status")).toHaveText("");
+    await picture(page, `question-refused-${language}`, { again: connect });
+    // Whoever has read it may go on without the file.
+    await expect(next).toBeEnabled();
+    await next.click();
+    await expect(page.getByText("Allow it?")).toBeVisible();
+    expect(noted).toEqual([]);
+  });
 
 for (const arrives of [true, false])
   test(`signing in again waits for the file, which ${arrives ? "arrives" : "is refused"} @phone`, async ({
@@ -651,6 +688,65 @@ test("setting a time keeps the message and its file for the way back @phone", as
   await page.goBack();
   await expect(chip).toBeVisible();
   await expect(box).toHaveValue("Look at the beds by the wall first.");
+});
+
+test("back from the form for a task, the row for the time is in view @phone", async ({
+  page,
+  baseURL,
+}) => {
+  const { open } = await arrange(
+    page,
+    baseURL!,
+    shop({ state: "in-use", choice: "without", ...connected }),
+    { needs: [LIST, FORM, NEED, { time: "every evening" }], tasks: [] },
+  );
+  await page.setViewportSize({ width: 360, height: 640 });
+  await open();
+  const set = page.getByRole("link", { name: "Set a time: every evening" });
+  await set.click();
+  await expect(page).toHaveURL(/assignment=new&when=repeats/);
+  await page.goBack();
+  await expect(set).toBeInViewport({ ratio: 1 });
+  // It stays there while the rest of the page comes in.
+  await page.waitForTimeout(1000);
+  await expect(set).toBeInViewport({ ratio: 1 });
+});
+
+test("a file kept for too short over the form is spoken of @phone", async ({
+  page,
+  baseURL,
+}) => {
+  const { open } = await arrange(page, baseURL!, shop(), {
+    needs: [LIST, { time: "every evening" }],
+    tasks: [],
+  });
+  await page.clock.install();
+  await open();
+  const box = page.locator("textarea[name='message']");
+  await box.fill("Look at the beds by the wall first.");
+  await page
+    .locator("input[type='file'][multiple]")
+    .first()
+    .setInputFiles({
+      name: "note.txt",
+      mimeType: "text/plain",
+      buffer: Buffer.from("Beans"),
+    });
+  await expect(
+    page.locator("form").getByText("note.txt").first(),
+  ).toBeVisible();
+  await page.getByRole("link", { name: "Set a time: every evening" }).click();
+  await expect(page).toHaveURL(/assignment=new&when=repeats/);
+  await page.clock.fastForward("16:00");
+  await page.goBack();
+  const told = page.getByRole("alert").filter({ hasText: "no longer here" });
+  await expect(told).toContainText(
+    "Your attached files are no longer here. They were kept for 15 minutes. Attach them again.",
+  );
+  await expect(box).toHaveValue("Look at the beds by the wall first.");
+  await told.getByRole("button", { name: "Dismiss" }).click();
+  await expect(told).toHaveCount(0);
+  await expect(box).toBeFocused();
 });
 
 test("setting a time waits for a file on its way @phone", async ({
@@ -806,7 +902,10 @@ for (const [language, copy] of Object.entries(words) as [string, Copy][]) {
           window.getByRole("button", { name, exact: true }),
           small && isMobile ? 44 : 24,
         );
-      for (const part of await window.locator("form p, form label").all()) {
+      // One line is only for being read aloud.
+      for (const part of await window
+        .locator("form p:not(.sr-only), form label")
+        .all()) {
         await part.scrollIntoViewIfNeeded();
         await expect(part).toBeInViewport();
       }

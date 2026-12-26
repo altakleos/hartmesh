@@ -101,6 +101,8 @@ export const synthStartEn = {
       `It has ${file} for this conversation. Attach it again in another one.`,
     keeps: "It keeps the file for every conversation.",
     kept: (file: string) => `It has ${file}, in every conversation.`,
+    /** After it, for those who can't see that the button works now. */
+    goOn: "You can continue now.",
     time: "A time to start by itself",
     /** Until a synth can be given a task at set times. */
     notByItself: (words: string) =>
@@ -122,6 +124,9 @@ export const synthStartEn = {
     title: "Your attached files can't be kept while you are away.",
     again: "Attach them again afterwards.",
     go: "Continue",
+    /** On the way back, when they were kept for too short. */
+    over: "Your attached files are no longer here.",
+    overAgain: "They were kept for 15 minutes. Attach them again.",
   },
 };
 export type SynthStartCopy = typeof synthStartEn;

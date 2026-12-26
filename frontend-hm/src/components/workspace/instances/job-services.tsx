@@ -25,6 +25,7 @@ import {
   type NeededService,
   type NeededServiceList,
 } from "@/core/agent-instances/needed-services";
+import type { RefusalReader } from "@/core/agent-instances/refusals";
 import type { SynthView } from "@/core/agent-instances/synths";
 import { useAuth } from "@/core/auth/AuthProvider";
 import { signIn } from "@/core/connections/api";
@@ -177,10 +178,12 @@ export const CONTROL =
 /** One item of the card's list for each service. */
 export function ServiceRows({
   services,
-  underWay,
+  uploads,
+  reader,
 }: {
   services: ServiceNeeds;
-  underWay: CardUploads["underWay"];
+  uploads: CardUploads;
+  reader: RefusalReader;
 }) {
   const copy = useJobServicesCopy();
   const { t } = useConnectionCopy();
@@ -204,7 +207,8 @@ export function ServiceRows({
       row={row}
       need={need}
       listKey={services.listKey}
-      underWay={underWay}
+      uploads={uploads}
+      reader={reader}
     />
   ));
 }
@@ -304,13 +308,15 @@ function ServiceRow({
   row,
   need,
   listKey,
-  underWay,
+  uploads,
+  reader,
 }: {
   synth: Synth;
   row: NeededService;
   need: ServiceNeed;
   listKey: readonly unknown[];
-  underWay: CardUploads["underWay"];
+  uploads: CardUploads;
+  reader: RefusalReader;
 }) {
   const words = useJobServicesCopy();
   const { t, copy, fmt, language } = useConnectionCopy(row.name, row.vendor);
@@ -550,7 +556,8 @@ function ServiceRow({
         <ConnectForSynth
           synth={synth}
           row={row}
-          underWay={underWay}
+          uploads={uploads}
+          reader={reader}
           returnFocus={returnFocus}
           onTried={reread}
           onClose={() => {

@@ -57,6 +57,7 @@ import {
   DialogTrigger,
 } from "@/components/ui/dialog";
 import { closeWorkspaceDialogThen } from "@/components/ui/dialog-history";
+import { StatusBlock } from "@/components/ui/status-block";
 import { RetryContinuedFiles } from "@/components/workspace/shared-conversations/retry-files";
 import { hasCeiling } from "@/core/agent-instances/presentation";
 import type { Agent } from "@/core/agents/types";
@@ -1364,6 +1365,7 @@ export function InputBox({
     },
   });
   const keptCopy = useSynthStartCopy().notKept;
+  const { dismissOver } = kept;
 
   useEffect(() => {
     const goalRequestState = goalRequestStateRef.current;
@@ -1789,6 +1791,7 @@ export function InputBox({
             clearComposerDraft(getSessionComposerDraftStorage(), draftKey);
           }
           void forgetKeptDraft(draftKey);
+          dismissOver();
           dictated.current = false;
           writtenFrom.current = null;
           setAskedRow(null);
@@ -1835,6 +1838,7 @@ export function InputBox({
       pick,
       asked,
       firstPageOpen,
+      dismissOver,
       draftKey,
       draftThreadId,
       invalidateDraftSaveTimer,
@@ -3408,6 +3412,29 @@ export function InputBox({
           </DialogFooter>
         </DialogContent>
       </Dialog>
+      {kept.over && (
+        <StatusBlock
+          kind="incomplete"
+          className="mb-2 p-3"
+          inlineTitle
+          title={keptCopy.over}
+          role="alert"
+          action={
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => {
+                kept.dismissOver();
+                textareaRef.current?.focus();
+              }}
+            >
+              {t.common.dismiss}
+            </Button>
+          }
+        >
+          {keptCopy.overAgain}
+        </StatusBlock>
+      )}
       {manageModels && !earlyComposer && <ModelNoticeLine />}
       <ComposerStatus
         failure={sendFailure}

@@ -284,7 +284,7 @@ function Card({
             </FileRow>
           );
         })}
-        <ServiceRows services={services} underWay={uploads.underWay} />
+        <ServiceRows services={services} uploads={uploads} reader={reader} />
         {times.map((need) => (
           <TimeRow
             key={need.time}

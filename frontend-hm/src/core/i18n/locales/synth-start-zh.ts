@@ -94,6 +94,7 @@ export const synthStartZh: SynthStartCopy = {
       `它已有 ${file}，供本次对话使用。在其他对话中请重新附上。`,
     keeps: "它会保留此文件，供每次对话使用。",
     kept: (file: string) => `它已有 ${file}，每次对话都能使用。`,
+    goOn: "现在可以继续。",
     time: "自动开始的时间",
     notByItself: (words: string) =>
       `你提到了“${words}”。它目前还不能自动开始：需要它工作时，请给它发消息。`,
@@ -113,5 +114,7 @@ export const synthStartZh: SynthStartCopy = {
     title: "你离开期间无法保留附加的文件。",
     again: "请在返回后重新附加。",
     go: "继续",
+    over: "你附加的文件已不在这里。",
+    overAgain: "文件只保留 15 分钟。请重新附加。",
   },
 };

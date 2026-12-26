@@ -107,7 +107,7 @@ function Card({
             </FileRow>
           );
         })}
-        <ServiceRows services={services} underWay={uploads.underWay} />
+        <ServiceRows services={services} uploads={uploads} reader={reader} />
       </ul>
       <ServiceReturn services={services} />
       {(failed || uploads.failed) && (

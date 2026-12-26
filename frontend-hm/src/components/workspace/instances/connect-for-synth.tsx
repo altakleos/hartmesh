@@ -5,6 +5,7 @@ import { useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { ActionDialog } from "@/components/workspace/connections/parts";
 import { ServiceChoiceFields } from "@/components/workspace/connections/service-choice";
 import type { NeededService } from "@/core/agent-instances/needed-services";
+import type { RefusalReader } from "@/core/agent-instances/refusals";
 import type { SynthView } from "@/core/agent-instances/synths";
 import { useAuth } from "@/core/auth/AuthProvider";
 import { signIn } from "@/core/connections/api";
@@ -19,15 +20,18 @@ import {
 } from "@/core/connections/presentation";
 import type { ServiceChoice } from "@/core/connections/types";
 
+import { AgentTransferRow } from "./agent-file-transfer";
 import type { CardUploads } from "./job-files";
 import { ServiceLimitNote } from "./service-limit-note";
 import { useJobServicesCopy } from "./use-job-services-copy";
+import { useSynthStartCopy } from "./use-synth-start-copy";
 
 /** What a person agrees to before leaving to sign in for one synth. */
 export function ConnectForSynth({
   synth,
   row,
-  underWay,
+  uploads,
+  reader,
   returnFocus,
   onTried,
   onClose,
@@ -35,7 +39,8 @@ export function ConnectForSynth({
   synth: Pick<SynthView, "id" | "name" | "sharing">;
   row: NeededService;
   /** Files that leaving now would lose: it waits for them. */
-  underWay: CardUploads["underWay"];
+  uploads: CardUploads;
+  reader: RefusalReader;
   returnFocus: RefObject<HTMLElement | null>;
   /** The sign-in was refused, or the page is about to be left for it. */
   onTried: () => void;
@@ -56,6 +61,16 @@ export function ConnectForSynth({
     // A small screen shows the end of the window only when it is scrolled.
     if (error) outcome.current?.scrollIntoView?.({ block: "nearest" });
   }, [error]);
+  const card = useSynthStartCopy().card;
+  // Those that came while this is open, once all of them are through.
+  const [before] = useState(uploads.arrived.length);
+  const given = uploads.underWay.length ? [] : uploads.arrived.slice(before);
+  const refusal = useRef<HTMLDivElement>(null);
+  const refusals = uploads.refused.length + Number(uploads.failed);
+  useLayoutEffect(() => {
+    // It stands above the choice, which the person may have scrolled to.
+    if (refusals) refusal.current?.scrollIntoView?.({ block: "nearest" });
+  }, [refusals]);
   const values = { service: row.name, product: t.pages.appName };
   const named = { name: synth.name };
   const less = choiceName(row.choices, "without", language, values);
@@ -64,7 +79,7 @@ export function ConnectForSynth({
       title={fmt(copy.title)}
       confirm={fmt(copy.next)}
       busy={busy}
-      disabled={underWay.length > 0}
+      disabled={uploads.underWay.length > 0}
       // There is something to read before the choice.
       atTitle
       returnFocus={returnFocus}
@@ -86,13 +101,35 @@ export function ConnectForSynth({
       }
     >
       {/* First, since it says why the button below can't be pressed yet. */}
-      {underWay.map(({ name, percentage }, index) => (
-        <p key={index} role="status" className="[overflow-wrap:anywhere]">
+      {uploads.underWay.map(({ name, percentage }, index) => (
+        <p key={index} className="[overflow-wrap:anywhere]">
           {name}
           {language === "zh" ? "：" : ": "}
           {t.agentInstances.files.uploading(Math.round(percentage))}
         </p>
       ))}
+      {/* Not each percent: only that it is there, and what can be done now. */}
+      <p role="status" className="sr-only">
+        {given.length > 0 &&
+          [...given.map(card.kept), card.goOn].join(
+            language === "zh" ? "" : " ",
+          )}
+      </p>
+      {(uploads.refused.length > 0 || uploads.failed) && (
+        <div ref={refusal} className="scroll-m-1 space-y-2">
+          {uploads.refused.map((file) => (
+            <AgentTransferRow
+              key={file.id}
+              reader={reader}
+              row={file}
+              conversation
+              retry={() => uploads.retry(file.id)}
+              remove={() => uploads.remove(file.id)}
+            />
+          ))}
+          {uploads.failed && <p role="alert">{card.failed}</p>}
+        </div>
+      )}
       <p>
         {[
           fmt(copy.go),

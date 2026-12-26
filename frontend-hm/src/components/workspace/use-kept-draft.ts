@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import { useAgentInstances } from "@/core/features/hooks";
 import {
@@ -36,6 +36,8 @@ export function useKeptDraft({
   const latest = useRef({ draftKey, current, restore });
   latest.current = { draftKey, current, restore };
   const [ask, setAsk] = useState<{ answer: (go: boolean) => void }>();
+  const [over, setOver] = useState<string>();
+  const dismissOver = useCallback(() => setOver(undefined), []);
   // What was last focused or pressed: where the question was asked from.
   const focused = useRef<HTMLElement | null>(null);
   const opener = useRef<HTMLElement | null>(null);
@@ -67,8 +69,9 @@ export function useKeptDraft({
       // What a synth's conversation holds waits until that synth is known.
       (kept) => kept === null || kept === agent,
     ).then((draft) => {
+      if (draft === "over") setOver(draftKey);
       // Not by cancelling: the tab's own draft is gone from the database now.
-      if (draft && latest.current.draftKey === draftKey)
+      else if (draft && latest.current.draftKey === draftKey)
         latest.current.restore(draft);
     });
     const remove = beforeLeaving(async () => {
@@ -95,6 +98,9 @@ export function useKeptDraft({
   }, [enabled, ready, owner, draftKey, agent]);
 
   return {
+    /** Files were left here, and the time they are kept for ran out. */
+    over: over === draftKey,
+    dismissOver,
     ask: !!ask,
     answer: (go: boolean) => {
       ask?.answer(go);

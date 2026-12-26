@@ -115,6 +115,7 @@ export function useCardUploads(synth: SynthDetail | null, refresh: () => void) {
   const rowsFor = useRef(new Map<string, number>());
   const noting = useRef(new Set<string>());
   const [failed, setFailed] = useState(false);
+  const [arrived, setArrived] = useState<string[]>([]);
   const unnoted = useRef(false);
   const latest = useRef(refresh);
   latest.current = refresh;
@@ -133,6 +134,10 @@ export function useCardUploads(synth: SynthDetail | null, refresh: () => void) {
             void client.invalidateQueries({
               queryKey: listingsKey(user?.id, id),
             });
+            setArrived((all) => [
+              ...all,
+              path.split("/").at(-1) ?? row.file.name,
+            ]);
             latest.current();
           },
           () => {
@@ -176,6 +181,9 @@ export function useCardUploads(synth: SynthDetail | null, refresh: () => void) {
   return {
     failed,
     underWay,
+    refused,
+    /** The names under which files were noted since this page was opened. */
+    arrived,
     /** What the card shows of them: one that is saved is told by its own line. */
     rows: (number: number) =>
       rows.filter(
