@@ -11,7 +11,7 @@ import {
   MessageCircleQuestionIcon,
   TriangleAlertIcon,
 } from "lucide-react";
-import { useId, useState } from "react";
+import { type RefObject, useId, useState } from "react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -63,7 +63,11 @@ export function ThreadBackgroundTasks({
   panel,
 }: {
   threadId: string;
-  panel?: { open: boolean; close: () => void };
+  panel?: {
+    open: boolean;
+    close: () => void;
+    returnFocus: RefObject<HTMLElement | null>;
+  };
 }) {
   const { t } = useI18n();
   const { enabled, tasksQuery, tasks, activeTasks, recentTasks } =
@@ -104,7 +108,16 @@ export function ThreadBackgroundTasks({
           </Button>
         </SheetTrigger>
       )}
-      <SheetContent className="w-[min(92vw,420px)] gap-0 p-0 sm:max-w-[420px]">
+      <SheetContent
+        className="w-[min(92vw,420px)] gap-0 p-0 sm:max-w-[420px]"
+        onCloseAutoFocus={(event) => {
+          // Opened from a menu that is gone by now: go back to its button.
+          const opener = panel?.returnFocus.current;
+          if (!opener?.isConnected) return;
+          event.preventDefault();
+          opener.focus({ preventScroll: true });
+        }}
+      >
         <SheetHeader className="border-border border-b px-5 py-4">
           <SheetTitle className="flex items-center gap-2">
             <ListChecksIcon className="size-4" />

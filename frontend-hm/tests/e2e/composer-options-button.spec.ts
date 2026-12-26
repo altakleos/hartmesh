@@ -520,7 +520,7 @@ for (const [width, height] of [
         if (box === "running answer")
           await expect(
             page.locator("form").getByRole("button", {
-              name: locale === "en-US" ? "Stop" : "停止",
+              name: locale === "en-US" ? "Stop current work" : "停止当前工作",
               exact: true,
             }),
           ).toBeVisible();

@@ -1,5 +1,6 @@
 """What a person reads of tasks at set times: their own, a synth's, and one with its earlier times."""
 
+import json
 from datetime import UTC, datetime, timedelta
 from urllib.parse import quote
 
@@ -32,6 +33,7 @@ from deerflow.persistence.scheduled_task_details.model import ScheduledTaskPiece
 from deerflow.persistence.scheduled_task_runs.model import ScheduledTaskRunRow
 from deerflow.persistence.scheduled_tasks.model import ScheduledTaskRow
 from deerflow.runtime.runs.store.memory import MemoryRunStore
+from deerflow.spaces.contract import Custody, MutationMode
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.usefixtures("open_tasks")]
 
@@ -70,6 +72,16 @@ async def test_who_may_read_a_task(company, read):
         for person in (STRANGER, BOB):
             assert await read(path, by=person, status=404) == unknown
     assert await read("/api/tasks/scheduled", by=BOB) == {"tasks": []}
+
+
+async def test_a_reader_without_a_refused_file_is_told_its_name_nowhere(company, read):
+    private = await company.service.agents.files.create(actor=ALICE, name="My files", custody=Custody.personal(ALICE), mode=MutationMode.NATIVE)
+    await company.give(details={"open_to_everyone": True, "sources": [source(private.id, "salaries.txt")]})
+    await company.poll()
+    seen = [await read(path, by=BOB) for path in (f"{TASKS}/weekly", f"{TASKS}/weekly/earlier", of(company))]
+    assert "salaries" not in json.dumps(seen)
+    assert seen[0]["sources"] == [{"kind": "unavailable", "current_contents": "not_checked"}]
+    assert seen[0]["last"]["detail"] == {"code": "source-not-shared"}
 
 
 async def test_to_a_colleague_a_closed_task_is_one_that_does_not_exist(company, read):

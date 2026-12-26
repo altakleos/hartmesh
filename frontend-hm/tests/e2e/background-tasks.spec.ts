@@ -279,3 +279,36 @@ test("shows, refreshes, and cancels current-chat background tasks", async ({
     }),
   ).toHaveCount(0);
 });
+
+for (const way of ["Escape", "Close"] as const) {
+  test(`closing Background work with ${way} gives the focus back @phone`, async ({
+    page,
+  }) => {
+    mockLangGraphAPI(page, {
+      threads: [{ thread_id: MOCK_THREAD_ID, title: "Background work" }],
+    });
+    await page.route(`**/api/threads/${MOCK_THREAD_ID}/mcp-tasks*`, (route) =>
+      route.fulfill({ json: [] }),
+    );
+    await page.goto(`/workspace/chats/${MOCK_THREAD_ID}`);
+    const opener = page.getByTestId("conversation-more");
+    await expect(async () => {
+      await opener.focus();
+      await page.keyboard.press("Enter");
+      await expect(opener).toHaveAttribute("aria-expanded", "true", {
+        timeout: 1000,
+      });
+    }).toPass();
+    await page.getByTestId("background-tasks-trigger").focus();
+    await page.keyboard.press("Enter");
+    const panel = page.getByRole("dialog", { name: "Background work" });
+    await expect(panel).toBeVisible();
+    if (way === "Escape") await page.keyboard.press("Escape");
+    else {
+      await panel.getByRole("button", { name: "Close" }).focus();
+      await page.keyboard.press("Enter");
+    }
+    await expect(panel).toHaveCount(0);
+    await expect(opener).toBeFocused();
+  });
+}

@@ -428,7 +428,9 @@ test("a streamed subtask keeps its steps while the reply goes on @phone", async 
     await expect(log.getByText("Writing the summary now.")).toBeVisible({
       timeout: 15_000,
     });
-    await expect(page.getByRole("button", { name: "Stop" })).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "Stop current work", exact: true }),
+    ).toBeVisible();
     const card = log.locator('[data-theme-part="card"]');
     await card.getByRole("button").first().click();
     await expect(card.getByText("read_file")).toBeVisible();

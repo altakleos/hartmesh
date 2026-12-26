@@ -123,7 +123,7 @@ test("shows the answer of a run that ends after rejoining it failed", async ({
   // No stream reports this end, so the chat must notice it on its own.
   await expect(page.getByText(answer.content)).toBeVisible({ timeout: 10_000 });
   await expect(
-    page.getByRole("button", { name: "Stop", exact: true }),
+    page.getByRole("button", { name: "Stop current work", exact: true }),
   ).toHaveCount(0);
   expect(joins).toBeGreaterThan(0);
 });
