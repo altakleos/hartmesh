@@ -204,7 +204,7 @@ def _asked(stub):
 @pytest.fixture
 def clock(monkeypatch):
     now = SimpleNamespace(value=1000.0)
-    monkeypatch.setattr(stateless_http.time, "monotonic", lambda: now.value)
+    monkeypatch.setattr("time.monotonic", lambda: now.value)
     return now
 
 

@@ -2,9 +2,8 @@
 
 HTTP field names are case-insensitive (RFC 9110 §5.1), but every dictionary on
 the path from config to the wire is case-*sensitive*: ``build_server_params``
-copies the operator's static ``headers`` spelling verbatim, and
-``langchain_mcp_adapters`` merges interceptor overrides with a plain
-``{**connection_headers, **override_headers}`` splat. So a static
+copies the operator's static ``headers`` spelling verbatim. With a plain
+``{**connection_headers, **override_headers}`` a static
 ``authorization`` and an interceptor-written ``Authorization`` do not collide —
 both survive, httpx puts both on the wire, and a server reading the field with a
 single-value accessor sees the *first* one, which is the static entry the
@@ -12,7 +11,7 @@ override was supposed to replace.
 
 The credential interceptors therefore write header names through
 :func:`apply_header_overrides`, which drops any key differing only in case and
-emits the spelling the connection already uses, so the adapter's merge replaces
+emits the spelling the connection already uses, which replaces
 the static entry instead of duplicating it.
 
 Every path that writes a value into an MCP request header checks it with
@@ -67,7 +66,7 @@ def header_spellings(names: Iterable[str] | None) -> dict[str, str]:
     """Index header names by their lowercased form.
 
     Used to pin the spelling an interceptor should emit: the connection's own
-    static ``headers`` keys, which the adapter merges the override into. A
+    static ``headers`` keys, which the override is merged into. A
     server that declares none passes ``None`` here rather than being special-
     cased at each call site.
     """

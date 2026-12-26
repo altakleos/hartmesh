@@ -27,10 +27,10 @@ import logging
 from typing import Any
 
 from langchain_core.tools import ToolException
-from mcp.shared.exceptions import McpError
 
 from deerflow.mcp.service_catalog import LocalizedText, ServiceOmitted
 from deerflow.mcp.service_questions import ServiceAsksFirst
+from deerflow.mcp.tool_call import McpError, injected_runtime
 
 logger = logging.getLogger(__name__)
 
@@ -111,13 +111,13 @@ class ServiceBlocked(ToolException):
 def blocked_text(rule, error: BaseException) -> str | None:
     """The service's own text when ``error`` is a block by ``rule``, else ``None``.
 
-    An error result becomes the adapter's ``ToolException`` of its text blocks
+    An error result becomes a ``ToolException`` of its text blocks
     joined by newlines; a pack prefix is one line, so it starts the joined text
     exactly when it starts the first block, leading whitespace aside. A
     JSON-RPC error matches by code.
     """
     if isinstance(error, McpError):
-        return str(error.error.message) if error.error.code in rule.match.codes else None
+        return str(error.message) if error.code in rule.match.codes else None
     if isinstance(error, ToolException) and not isinstance(error, ServiceBlocked):
         text = str(error).lstrip()
         return text if any(text.startswith(prefix) for prefix in rule.match.text_starts) else None
@@ -182,7 +182,7 @@ def answer_rules_tool(tool, definition):
     call = tool.coroutine
 
     # ``wraps`` keeps the call's annotations: a graph's tool node reads them to
-    # hand the call its ``runtime``, the run's own person.
+    # hand the call its runtime, the run's own person.
     @functools.wraps(call)
     async def coroutine(*args: Any, **kwargs: Any) -> Any:
         rules = await asyncio.to_thread(_rules, definition)
@@ -197,11 +197,11 @@ def answer_rules_tool(tool, definition):
             if rules is None or rules[2] is None or rules[2].blocked is None or (said := blocked_text(rules[2].blocked, exc)) is None:
                 raise
             store, entry, client, vendor = rules
-            from deerflow.mcp.remote_calls import client_identity
+            from deerflow.mcp.wire import client_identity
 
             product = (await asyncio.to_thread(client_identity)).name
             notice = {"kind": "blocked", "service_id": entry.id, "vendor": vendor, "lines": [], "admin": _fill(client.blocked.admin, vendor=vendor)}
-            administrator = await _reads_as_administrator(store, _requester(definition, kwargs.get("runtime")))
+            administrator = await _reads_as_administrator(store, _requester(definition, injected_runtime(kwargs)))
             last = notice["admin"]["en"] if administrator else ASK_ADMIN_IT
             guidance = " ".join(part for part in (_bounded(said), BLOCKED_SENTENCE.replace("{vendor}", vendor).replace("{product}", product), last) if part)
             raise ServiceBlocked(guidance, notice) from None
@@ -217,7 +217,7 @@ def answer_rules_tool(tool, definition):
         if not counts:
             return result
         notice = left_out_notice(entry.omitted, counts, service_id=entry.id, vendor=vendor)
-        administrator = await _reads_as_administrator(store, _requester(definition, kwargs.get("runtime")))
+        administrator = await _reads_as_administrator(store, _requester(definition, injected_runtime(kwargs)))
         content = [*content, {"type": "text", "text": _for_model(notice, administrator, ASK_ADMIN_THEM)}]
         return content, {**(artifact or {}), "service_notice": notice}
 

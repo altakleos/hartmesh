@@ -1,4 +1,4 @@
-"""MCP client using langchain-mcp-adapters."""
+"""How to reach each configured MCP server."""
 
 import logging
 from typing import Any
@@ -12,14 +12,14 @@ logger = logging.getLogger(__name__)
 
 
 def build_server_params(server_name: str, config: McpServerConfig) -> dict[str, Any]:
-    """Build server parameters for MultiServerMCPClient.
+    """Build one server's connection parameters.
 
     Args:
         server_name: Name of the MCP server.
         config: Configuration for the MCP server.
 
     Returns:
-        Dictionary of server parameters for langchain-mcp-adapters.
+        The server's connection parameters.
     """
     transport_type = config.type or "stdio"
     params: dict[str, Any] = {"transport": transport_type}
@@ -70,7 +70,7 @@ def build_server_params(server_name: str, config: McpServerConfig) -> dict[str, 
 
 
 def build_servers_config(extensions_config: ExtensionsConfig) -> dict[str, dict[str, Any]]:
-    """Build servers configuration for MultiServerMCPClient.
+    """Build the connection parameters of every enabled server.
 
     Args:
         extensions_config: Extensions configuration containing all MCP servers.
