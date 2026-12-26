@@ -257,7 +257,8 @@ async def surface(instances, tmp_path, monkeypatch):
         await agents.files.write(actor=agent.principal, space_id=home.id, expected_generation=home.generation, operation_id=operation(), path=path, content=b"note", create=True)
     chat = await authority.create(actor=ALICE, instance_id=agent.id, creation_id=operation())
     removed_chat = await authority.create(actor=ALICE, instance_id=removed.id, creation_id=operation())
-    work = await AgentWork(agents).delegate(actor=ALICE, instance_id=agent.id, request=DelegateWork(operation_id=operation(), objective="Review", success_criteria="Reviewed"))
+    given = DelegateWork(operation_id=operation(), objective="Review", success_criteria="Reviewed")
+    work = await AgentWork(agents).delegate(actor=ALICE, instance_id=agent.id, request=given, open_to_everyone=True)
     async with sf() as session, session.begin():
         (await session.get(AgentInstanceRow, removed.id)).status = "deleted"
         (await session.get(SpaceRow, removed.home_id)).status = "deleted"

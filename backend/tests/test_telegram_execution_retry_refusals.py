@@ -148,7 +148,6 @@ async def test_current_execution_retry_preserves_actual_native(capture_environme
 
         monkeypatch.setattr(e.normal, "do_request", recorded_sdk)
         service, actor = AgentWork(e.app.state.agent_instances), PrincipalRef("human", e.link.owner_user_id)
-        work = await service.delegate(actor=actor, instance_id=e.instance.id, request=DelegateWork(operation_id=uuid4().hex, objective="Review the guide", success_criteria="Report verified gaps"))
         native_scope, requester = None, actor
         if foreign:
             from app.gateway.auth.models import User
@@ -162,6 +161,8 @@ async def test_current_execution_retry_preserves_actual_native(capture_environme
             peer = await SQLiteUserRepository(e.e.sf).create_user(User(email="colleague@example.com", password_hash="offline-placeholder"))
             requester = PrincipalRef("human", str(peer.id))
             assert await change_person(e.app.state.agent_instances, actor=actor, instance_id=e.instance.id, user_id=requester.subject_id, share=True) == "done"
+        given = DelegateWork(operation_id=uuid4().hex, objective="Review the guide", success_criteria="Report verified gaps")
+        work = await service.delegate(actor=requester if kind == "stop" else actor, instance_id=e.instance.id, request=given, open_to_everyone=True)
         if kind == "stop":
             conversation = await e.app.state.agent_conversations.create(actor=requester, instance_id=e.instance.id, creation_id=uuid4().hex)
             execution = await e.app.state.agent_conversations.execution(actor=requester, thread_id=conversation["thread_id"])

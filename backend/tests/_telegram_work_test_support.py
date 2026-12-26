@@ -3,6 +3,7 @@
 from contextlib import asynccontextmanager
 
 from _storage_spaces_test_support import task_tables
+from sqlalchemy import select, update
 from test_telegram_instance import instance_environment
 
 from deerflow.agent_instances.contract import DefinitionSnapshot
@@ -18,12 +19,18 @@ from deerflow.persistence.base import Base
 from deerflow.spaces.contract import PrincipalRef
 
 
+async def in_hand_of(writer, instance_id, person_id):
+    """From now on this person has the synth's tasks in hand; they are open to everyone."""
+    await writer.execute(update(AgentWorkRow).where(AgentWorkRow.instance_id == instance_id).values(giver_id=person_id, open_to_everyone=True))
+
+
 @asynccontextmanager
 async def previous_owner(e, person):
     """Let ``person`` own the synth inside the block; the actor owns it again after, and ``person`` keeps access.
 
     What ``person`` does in the block is what an owner did before handing the
-    synth over, so a decision they ask for there is for the next owner.
+    synth over, so a decision they ask for there is for the next owner. The tasks
+    are open to everyone, and in the block it is ``person`` who has them in hand.
     """
     if person == e.actor:
         yield
@@ -36,12 +43,15 @@ async def previous_owner(e, person):
     async with e.db.sessions.begin() as writer:
         await e.db.hold(writer, e.link.agent_ref, e.actor.subject_id, "shared")
         await e.db.hold(writer, e.link.agent_ref, person.subject_id, "owner")
+        given = [row.id for row in await writer.scalars(select(AgentWorkRow).where(AgentWorkRow.instance_id == e.link.agent_ref, AgentWorkRow.creator_id == e.actor.subject_id, AgentWorkRow.giver_id.is_(None)))]
+        await writer.execute(update(AgentWorkRow).where(AgentWorkRow.id.in_(given)).values(giver_id=person.subject_id, open_to_everyone=True))
     e.human._eligible = next_owner
     try:
         yield
     finally:
         del e.human._eligible
         async with e.db.sessions.begin() as writer:
+            await writer.execute(update(AgentWorkRow).where(AgentWorkRow.id.in_(given)).values(giver_id=None))
             await e.db.hold(writer, e.link.agent_ref, e.actor.subject_id, "owner")
             await e.db.hold(writer, e.link.agent_ref, person.subject_id, "shared")
 

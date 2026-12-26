@@ -7,7 +7,7 @@ from uuid import uuid4
 import pytest
 from _telegram_bot_test_support import ManualClock
 from _telegram_repository_test_support import db as db
-from _telegram_work_test_support import look_again
+from _telegram_work_test_support import in_hand_of, look_again
 from sqlalchemy import select
 from test_telegram_bot_adapter import message
 from test_telegram_work_news_delivery import prepare
@@ -45,6 +45,9 @@ async def reminder(e, *, other_requester=False):
         _work, execution, scope, run = await activate(e)
     finally:
         e.actor = actor
+    if other_requester:
+        async with e.db.sessions.begin() as writer:
+            await in_hand_of(writer, e.instance.id, actor.subject_id)
     e.reminder_execution = execution
     current = (await scope.context(execution))["work"]
     blocked = await scope.report(

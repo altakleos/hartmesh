@@ -170,6 +170,8 @@ async def test_owner_filtered_snapshot_cannot_be_reused_as_another_owner(startab
         await writer.flush()
         writer.add(AgentInstanceGrantRow(instance_id=e.instance.id, user_id=other))
         writer.add(AgentInstanceGrantRow(instance_id=shared_instance, user_id=other))
+        (await writer.get(AgentInstanceRow, shared_instance)).sharing = "shared"
+        (await writer.get(AgentWorkRow, shared_work)).open_to_everyone = True
         (await writer.get(TelegramBotLinkRow, e.link.id)).owner_user_id = other
         (await writer.get(ChannelConnectionRow, e.link.connection_id)).owner_user_id = other
     current = await e.db.links.get(e.link.id)

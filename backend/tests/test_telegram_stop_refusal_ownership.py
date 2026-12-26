@@ -37,13 +37,14 @@ async def test_stop_reports_foreign_requester_after_manage_loss(capture_environm
     await asyncio.to_thread(render_compose_config, tmp_path, monkeypatch, keys={"OPENAI_API_KEY": "sk-synthetic"})
     async with installed_worker(capture_environment, monkeypatch, tmp_path) as e:
         human = HumanInput(AgentWork(e.app.state.agent_instances))
-        work = await human.work.delegate(actor=PrincipalRef("human", e.link.owner_user_id), instance_id=e.instance.id, request=DelegateWork(operation_id=uuid4().hex, objective="Review the guide", success_criteria="Report verified gaps"))
         account = await SQLiteUserRepository(e.e.sf).create_user(User(email="other-requester@example.com", password_hash="unusable-fixture", system_role="user"))
         other = PrincipalRef("human", str(account.id))
         async with e.e.sf.begin() as writer:
             await e.hold(writer, e.instance.id, other.subject_id, "shared")
         conversations = e.app.state.agent_conversations
         requester = PrincipalRef("human", e.link.owner_user_id) if change == "own-capability" else other
+        given = DelegateWork(operation_id=uuid4().hex, objective="Review the guide", success_criteria="Report verified gaps")
+        work = await human.work.delegate(actor=requester, instance_id=e.instance.id, request=given, open_to_everyone=True)
         conversation = await conversations.create(actor=requester, instance_id=e.instance.id, creation_id=uuid4().hex)
         execution = await conversations.execution(actor=requester, thread_id=conversation["thread_id"])
         operation = uuid4().hex

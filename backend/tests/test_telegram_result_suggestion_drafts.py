@@ -4,6 +4,7 @@ from uuid import uuid4
 
 import pytest
 from _telegram_repository_test_support import db as db
+from _telegram_work_test_support import in_hand_of
 from sqlalchemy import select
 from test_telegram_bot_adapter import message
 from test_telegram_result_notice_delivery import prepare
@@ -390,6 +391,7 @@ async def test_an_old_result_card_whose_result_was_accepted_gives_everyone_with_
             async with e.db.sessions.begin() as writer:
                 await e.db.hold(writer, e.link.agent_ref, e.link.owner_user_id, "shared")
                 await e.db.hold(writer, e.link.agent_ref, str(successor.id), "owner")
+                await in_hand_of(writer, e.link.agent_ref, str(successor.id))
             await accept_result(e, str(successor.id))
         else:
             async with e.db.sessions.begin() as writer:

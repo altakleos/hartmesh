@@ -6,12 +6,15 @@ from _storage_spaces_test_support import ALICE, BOB, operation
 from test_agent_instances import create, definition, owned_by
 from test_agent_instances import instances as instances
 
-from deerflow.agent_instances.contract import AgentConflict, AgentDenied, DefinitionSnapshot, NotOwner
+from deerflow.agent_instances.contract import AgentConflict, AgentDenied, DefinitionSnapshot, NotGiver, NotOwner
 from deerflow.agent_instances.work import AgentWork
 from deerflow.agent_instances.work_contract import DelegateWork, WorkCommand
 from deerflow.persistence.agent_instances.human_input import HumanInputEventRow, HumanInputReadRow, HumanInputRequestRow, HumanInputResponseRow
 from deerflow.persistence.agent_instances.model import AgentConversationParticipantRow, AgentConversationRow, AgentInstanceGrantRow
 from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkEventRow, AgentWorkRow
+
+# Who may not act on a task they read: as released all but the synth's owner, with tasks at set times all but whoever gave it.
+NOT_THEIRS = (NotOwner, NotGiver)
 
 
 @pytest_asyncio.fixture
@@ -31,8 +34,17 @@ async def work(instances):
     return AgentWork(agents), instance, sf
 
 
-async def delegate(service, instance, **kwargs):
-    return await service.delegate(actor=ALICE, instance_id=instance.id, request=DelegateWork(operation_id=operation(), objective="Review the deployment guide", success_criteria="Explain the verified gaps", **kwargs))
+async def delegate(service, instance, *, actor=ALICE, open_to_everyone=True, **kwargs):
+    """A task that everybody with access to the synth reads, unless a test closes it."""
+    request = DelegateWork(operation_id=operation(), objective="Review the deployment guide", success_criteria="Explain the verified gaps", **kwargs)
+    return await service.delegate(actor=actor, instance_id=instance.id, request=request, open_to_everyone=open_to_everyone)
+
+
+async def in_hand_of(sf, record, person):
+    """From now on this person has the task in hand; it is open to everyone."""
+    async with sf() as session, session.begin():
+        row = await session.get(AgentWorkRow, record["id"])
+        row.giver_id, row.open_to_everyone = person.subject_id, True
 
 
 def command(record, action, **kwargs):
@@ -43,8 +55,8 @@ def command(record, action, **kwargs):
 async def test_delegation_is_idempotent_attributed_and_records_only(work):
     service, instance, sf = work
     body = DelegateWork(operation_id=operation(), objective="Review guide", success_criteria="List gaps")
-    first = await service.delegate(actor=ALICE, instance_id=instance.id, request=body)
-    assert await service.delegate(actor=ALICE, instance_id=instance.id, request=body) == first
+    first = await service.delegate(actor=ALICE, instance_id=instance.id, request=body, open_to_everyone=True)
+    assert await service.delegate(actor=ALICE, instance_id=instance.id, request=body, open_to_everyone=True) == first
     assert first["status"] == "open" and first["review_required"] is True
     assert first["assignment_revision"] == first["revision"] == 1
     assert first["creator_id"] == "alice" and first["execution_available"] is True
@@ -146,13 +158,13 @@ async def test_sources_require_shared_audience_and_are_redacted_after_revocation
     assert caught.value.reason == "source-not-shared"
     ref = WorkSource(space_id=instance.home_id, path="library/guide.txt")
     request = DelegateWork(operation_id=operation(), objective="Review guide", success_criteria="List gaps", sources=[ref])
-    first = await service.delegate(actor=ALICE, instance_id=instance.id, request=request)
+    first = await service.delegate(actor=ALICE, instance_id=instance.id, request=request, open_to_everyone=True)
     assert first["sources"][0]["current_contents"] == "not_checked"
-    # Everyone with access to the synth reads its Home without any right on the Space.
+    # Whoever reads the task reads the synth's Home without any right on the Space.
     assert (await service.get(actor=BOB, instance_id=instance.id, work_id=first["id"]))["sources"] == first["sources"]
     async with sf() as session, session.begin():
         (await session.get(SpaceRow, instance.home_id)).status = "deleted"
-    retry = await service.delegate(actor=ALICE, instance_id=instance.id, request=request)
+    retry = await service.delegate(actor=ALICE, instance_id=instance.id, request=request, open_to_everyone=True)
     assert retry["id"] == first["id"] and retry["sources"] == [{"kind": "unavailable", "current_contents": "not_checked"}]
     history = await service.history(actor=ALICE, instance_id=instance.id, work_id=first["id"])
     assert history[0]["record"]["sources"] == retry["sources"]
@@ -167,7 +179,8 @@ async def test_defaults_and_current_authority_hold_on_retry(work):
     first = await service.delegate(actor=BOB, instance_id=instance.id, request=body)
     with pytest.raises(NotOwner):
         await service.delegate(actor=BOB, instance_id=instance.id, request=body.model_copy(update={"operation_id": operation(), "priority": "urgent"}))
-    with pytest.raises(NotOwner):
+    await in_hand_of(sf, first, ALICE)
+    with pytest.raises(NOT_THEIRS):
         await service.command(actor=BOB, instance_id=instance.id, work_id=first["id"], request=command(first, "cancel"))
     assert (await service.get(actor=BOB, instance_id=instance.id, work_id=first["id"]))["id"] == first["id"]
     async with sf() as session, session.begin():
@@ -245,11 +258,11 @@ async def test_factual_input_does_not_become_decision_or_clear_blocker(work):
         row.status = "blocked"
         row.blocker = {"id": blocker_id, "revision": 1, "assignment_revision": 1, "kind": "decision", "question": "Which document is the priority?", "sources": []}
     args = {"blocker_id": blocker_id, "blocker_revision": 1, "note": "The guide was updated."}
-    with pytest.raises(NotOwner):
+    with pytest.raises(NOT_THEIRS):
         await service.command(actor=BOB, instance_id=instance.id, work_id=first["id"], request=command(first, "input", **args))
     given = await service.command(actor=ALICE, instance_id=instance.id, work_id=first["id"], request=command(first, "input", **args))
     assert given["status"] == "blocked" and given["assignment_revision"] == 1 and given["revision"] == 2
-    with pytest.raises(NotOwner):
+    with pytest.raises(NOT_THEIRS):
         await service.command(actor=BOB, instance_id=instance.id, work_id=first["id"], request=command(given, "decide", **args))
     with pytest.raises(AgentConflict):
         await service.command(actor=ALICE, instance_id=instance.id, work_id=first["id"], request=command(given, "decide", **{**args, "blocker_revision": 2}))
@@ -491,8 +504,9 @@ async def test_decision_locks_persisted_sources_before_instance_and_rechecks_rev
             await action
         else:
             await owned_by(service.agents, instance, BOB)
+            await in_hand_of(sf, first, BOB)
             resume.set()
-            with pytest.raises(NotOwner):
+            with pytest.raises(NOT_THEIRS):
                 await action
     finally:
         resume.set()

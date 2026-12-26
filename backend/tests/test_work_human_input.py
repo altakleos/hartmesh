@@ -7,7 +7,7 @@ import pytest_asyncio
 from _storage_spaces_test_support import ALICE, BOB, operation
 from test_agent_instances import instances as instances
 from test_agent_instances import set_access
-from test_agent_work_records import command, delegate
+from test_agent_work_records import command, delegate, in_hand_of
 from test_agent_work_records import work as work
 
 from deerflow.agent_instances.contract import AgentConflict, AgentDenied, NotOwner, Ownerless
@@ -21,6 +21,7 @@ async def attention(work):
     record = await delegate(service, instance)
     await set_access(sf, instance.id, BOB, "owner")
     await set_access(sf, instance.id, ALICE, "shared")
+    await in_hand_of(sf, record, BOB)
     return HumanInput(service), instance, record, sf
 
 

@@ -5,6 +5,7 @@ from uuid import uuid4
 
 import pytest
 from _telegram_repository_test_support import db as db
+from _telegram_work_test_support import in_hand_of
 from sqlalchemy import func, select, update
 from test_telegram_bot_adapter import message
 from test_telegram_work_callback_dispatch import install_dispatch, press_work
@@ -66,6 +67,8 @@ async def test_the_attention_view_and_the_summary_show_it_to_the_owner_and_to_no
     other = await e.live.users.create_user(User(email="next-owner@example.com"))
     async with e.db.sessions.begin() as writer:
         await e.db.hold(writer, e.instance.id, e.actor.subject_id, held, next_owner=str(other.id))
+        if held == "shared":
+            await in_hand_of(writer, e.instance.id, str(other.id))
     now = datetime.now(UTC) + timedelta(seconds=1)
     attention = await AttentionReader(work=e.human.work, authority=e.live.authority, links=e.db.links).collect(e.link, as_of=now)
     owned = held == "owner"

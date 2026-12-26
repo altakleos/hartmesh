@@ -19,7 +19,7 @@ from sqlalchemy import select, update
 from support.run_config import run_model
 from test_agent_instances import instances as instances
 from test_agent_instances import set_access
-from test_agent_work_records import command
+from test_agent_work_records import command, in_hand_of
 from test_agent_work_records import work as work
 from test_gateway_services import _make_start_run_persistence_context
 from test_work_execution import activation
@@ -213,6 +213,7 @@ async def test_an_assignment_of_25_turns_ends_with_its_result_ready_for_review(e
 async def test_an_assignment_at_the_step_limit_is_open_says_so_and_resumes(execution, monkeypatch):
     _service, admitted, row, sf = execution
     await set_access(sf, admitted.instance.id, BOB, "shared")
+    await in_hand_of(sf, row, ALICE)
     folder = await script(execution, monkeypatch)
     async with gateway(execution, scheduler={"recursion_limit": 40}) as request:
         record = await start(execution, request, row)

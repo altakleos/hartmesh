@@ -4,7 +4,7 @@ from uuid import uuid4
 
 import pytest
 from _telegram_repository_test_support import db as db
-from sqlalchemy import select
+from sqlalchemy import select, update
 from test_telegram_work_callback_dispatch import install_dispatch, press_work
 from test_telegram_work_control_admission import admissions, stage
 from test_telegram_work_input_refresh import deliver_refreshed
@@ -15,6 +15,7 @@ from test_work_attention_pages import work_pages as work_pages
 
 from app.telegram_bots.work_outcome_delivery import WorkOutcomePlans
 from deerflow.agent_instances.human_input_contract import CreateRequest
+from deerflow.persistence.agent_instances.work import AgentWorkRow
 from deerflow.persistence.telegram_bots.model import TelegramActRow, TelegramCallbackRow, TelegramInboundMarkRow, TelegramOutboxRow
 
 
@@ -193,8 +194,10 @@ async def test_newly_eligible_replacement_prevents_final_closed_notice(work_deli
     e = work_delivery
     request, _inbox, origin = await draft(e, monkeypatch)
     await close_review(e, request, replacement=True)
+    in_hand_of = update(AgentWorkRow).where(AgentWorkRow.instance_id == e.instance.id)
     async with e.db.sessions.begin() as writer:
         await e.db.hold(writer, e.instance.id, e.link.owner_user_id, "shared")
+        await writer.execute(in_hand_of.values(giver_id="somebody-else", open_to_everyone=True))
     base = await guard_for(e)
     changed = []
 
@@ -212,6 +215,7 @@ async def test_newly_eligible_replacement_prevents_final_closed_notice(work_deli
             if mark.route_complete and not changed:
                 changed.append(True)
                 await e.db.hold(writer, e.instance.id, e.link.owner_user_id, "owner")
+                await writer.execute(in_hand_of.values(giver_id=None))
                 await writer.flush()
             return current
 

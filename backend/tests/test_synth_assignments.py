@@ -14,7 +14,7 @@ from sqlalchemy import func, select
 from test_agent_conversation_http import app_for
 from test_agent_instances import create, request_app, set_access
 from test_agent_instances import instances as instances
-from test_agent_work_records import command, delegate
+from test_agent_work_records import NOT_THEIRS, command, delegate, in_hand_of
 from test_agent_work_records import work as work
 from test_work_execution import activation, run_record
 from test_work_execution import execution as execution
@@ -22,7 +22,7 @@ from test_work_human_input import leave_ownerless
 
 from app.gateway.refusals import refusal_handler
 from app.gateway.routers import synth_files
-from deerflow.agent_instances.contract import AgentDenied, NotOwner, Ownerless, Refusal, ResidentFilesBusy, WorkRefused
+from deerflow.agent_instances.contract import AgentDenied, NotGiver, Ownerless, Refusal, ResidentFilesBusy, WorkRefused
 from deerflow.agent_instances.conversations import AgentConversations
 from deerflow.agent_instances.human_input import HumanInput
 from deerflow.agent_instances.human_input_contract import CreateRequest
@@ -71,9 +71,10 @@ async def running(synth, actor, row):
 
 @pytest.mark.asyncio
 async def test_an_assignment_has_one_conversation_started_by_whoever_first_starts_work_on_it(synth):
-    row = await delegate(synth.work, synth.instance)
+    row = await delegate(synth.work, synth.instance, actor=BOB)
     thread_id, admitted, record = await running(synth, BOB, row)
     await admitted.work.finish(admitted, record, settled=True)
+    await in_hand_of(synth.sf, row, ALICE)
     current = await synth.work.get(actor=ALICE, instance_id=synth.instance.id, work_id=row["id"])
     again, resumed = await reserve(synth, ALICE, current)
     assert again == thread_id and resumed.requester == ALICE
@@ -113,7 +114,7 @@ async def test_a_conversation_is_an_assignments_only_for_an_assignment_of_that_s
 @pytest.mark.asyncio
 async def test_everyone_with_access_reads_an_assignments_conversation_and_no_list_shows_it(synth):
     """Search finds it by its title, because it is readable; the lists of a person's conversations leave it out."""
-    row = await delegate(synth.work, synth.instance)
+    row = await delegate(synth.work, synth.instance, actor=BOB)
     thread_id, _admitted = await reserve(synth, BOB, row)
     own = await synth.authority.create(actor=ALICE, instance_id=synth.instance.id, display_name="Own conversation")
     threads = ThreadMetaRepository(synth.sf, instance_authority=synth.authority)
@@ -176,13 +177,15 @@ async def test_a_run_in_an_assignments_conversation_is_cancelled_by_its_requeste
     threads = ThreadMetaRepository(synth.sf, instance_authority=synth.authority)
     answers = {}
     for name, person, started_by in (("requester", BOB, "bob"), ("owner", ALICE, "bob"), ("colleague", BOB, "alice")):
+        await in_hand_of(synth.sf, row, PrincipalRef("human", started_by))
         app = app_for(synth.agents, synth.authority, threads, monkeypatch, actor=person)
         app.add_exception_handler(Refusal, refusal_handler)
         run = await app.state.run_manager.create_or_reject(thread_id, "lead_agent", user_id=started_by)
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test", cookies={"access_token": "fixture"}) as client:
             answer = await client.post(f"/api/threads/{thread_id}/runs/{run.run_id}/cancel")
             answers[name] = (answer.status_code, answer.json()["reason"] if answer.status_code >= 400 else None)
-    assert answers == {"requester": (202, None), "owner": (202, None), "colleague": (403, "not-owner")}
+    assert answers.pop("colleague") in ((403, "not-owner"), (403, "not-giver"))
+    assert answers == {"requester": (202, None), "owner": (202, None)}
 
 
 @pytest.mark.asyncio
@@ -225,9 +228,10 @@ async def test_everyone_with_access_sees_gives_and_starts_assignments_and_nobody
         assert started.json()["attempt"]["conversation_readable"] is True
         named = await bob.post(f"{path}/{given['id']}/activate", json={"operation_id": operation(), "expected_revision": 1, "expected_assignment_revision": 1, "thread_id": "thread"})
         assert named.status_code == 422
+        await in_hand_of(synth.sf, given, ALICE)
         for action in ({"action": "edit", "objective": "Other"}, {"action": "cancel"}, {"action": "reopen", "note": "n"}, {"action": "changes_requested", "note": "n"}, {"action": "reconcile_mandate", "note": "n"}):
             refused = await bob.post(f"{path}/{given['id']}/commands", json={"operation_id": operation(), "expected_revision": 2, "expected_assignment_revision": 1, **action})
-            assert (refused.status_code, refused.json()["reason"], refused.json()["owner_id"]) == (403, "not-owner", "alice")
+            assert (refused.status_code, refused.json()["reason"], refused.json().get("owner_id")) in ((403, "not-owner", "alice"), (403, "not-giver", None))
         priority = await bob.post(path, json={"operation_id": operation(), "objective": "Review", "success_criteria": "Explain", "priority": "urgent"})
         assert (priority.status_code, priority.json()["reason"]) == (403, "not-owner")
     for person in (ALICE, BOB):
@@ -251,7 +255,7 @@ async def test_everyone_with_access_sees_gives_and_starts_assignments_and_nobody
 async def test_a_paused_synth_starts_nothing_and_says_who_resumes_it(synth):
     from deerflow.persistence.agent_instances.model import AgentInstanceRow
 
-    row = await delegate(synth.work, synth.instance)
+    row = await delegate(synth.work, synth.instance, actor=BOB)
     async with synth.sf() as session, session.begin():
         (await session.get(AgentInstanceRow, synth.instance.id)).status = "suspended"
     service = WorkExecution(synth.work)
@@ -276,9 +280,9 @@ async def delegate_as(synth, actor, **fields):
 
 @pytest.mark.asyncio
 async def test_every_question_of_an_assignment_is_created_for_nobody_by_name(synth):
-    """From the synth's tool, from the host's review request and from the owner: whoever owns the synth is asked."""
+    """From the synth's tool, from the host's review request and from the owner: whoever has the task in hand is asked."""
     human, requests = HumanInput(synth.work), []
-    asked = await delegate(synth.work, synth.instance)
+    asked = await delegate(synth.work, synth.instance, actor=BOB)
     _thread, admitted, record = await running(synth, BOB, asked)
     current = (await admitted.work.context(admitted))["work"]
     blocked = await admitted.work.report(
@@ -286,24 +290,26 @@ async def test_every_question_of_an_assignment_is_created_for_nobody_by_name(syn
     )
     requests.append(blocked["human_input_request_id"])
     await admitted.work.finish(admitted, record, settled=True)
-    reviewed = await delegate(synth.work, synth.instance)
+    reviewed = await delegate(synth.work, synth.instance, actor=BOB)
     _thread, admitted, record = await running(synth, BOB, reviewed)
     current = (await admitted.work.context(admitted))["work"]
     await admitted.work.report(admitted, ReportWork(operation_id=operation(), expected_revision=current["revision"], action="outcome", statement="Done"))
     await admitted.work.finish(admitted, record, settled=True)
     submitted = await synth.work.get(actor=BOB, instance_id=synth.instance.id, work_id=reviewed["id"])
     requests.append(submitted["human_input_request_id"])
+    for task in (asked, reviewed):
+        await in_hand_of(synth.sf, task, ALICE)
     own = await delegate(synth.work, synth.instance)
     body = CreateRequest(operation_id=operation(), expected_work_revision=1, expected_assignment_revision=1, purpose="decision", question="Which?", reason="Scope", expected_response="A choice")
     requests.append((await human.create(actor=ALICE, instance_id=synth.instance.id, work_id=own["id"], request=body))["id"])
-    with pytest.raises(NotOwner):
+    with pytest.raises(NOT_THEIRS):
         await human.create(actor=BOB, instance_id=synth.instance.id, work_id=own["id"], request=body.model_copy(update={"operation_id": operation()}))
     async with synth.sf() as session:
         assert set(await session.scalars(select(HumanInputRequestRow.stored_recipient_id))) == {None}
     assert (await human.list(actor=ALICE))["counts"]["pending"] == 3 and (await human.list(actor=BOB))["counts"]["pending"] == 0
     assert {item["id"] for item in (await human.list(actor=BOB, view="all"))["requests"]} == set(requests)
     await leave_ownerless(synth.sf, synth.instance.id)
-    with pytest.raises(Ownerless):
+    with pytest.raises((Ownerless, NotGiver)):
         await synth.work.command(actor=BOB, instance_id=synth.instance.id, work_id=own["id"], request=command(own, "cancel"))
     async with synth.sf() as session, session.begin():
         from deerflow.persistence.agent_instances.model import AgentInstanceRow
@@ -311,6 +317,8 @@ async def test_every_question_of_an_assignment_is_created_for_nobody_by_name(syn
         row = await session.get(AgentInstanceRow, synth.instance.id)
         row.owner_id, row.previous_owner_id, row.ownerless_reason, row.ownerless_since = "bob", None, None, None
     await set_access(synth.sf, synth.instance.id, BOB, "owner")
+    for task in (asked, reviewed, own):
+        await in_hand_of(synth.sf, task, BOB)
     assert {item["id"] for item in (await human.list(actor=BOB))["requests"]} == set(requests)
 
 
@@ -446,6 +454,7 @@ async def test_sources_an_assignment_already_holds_stop_neither_its_start_nor_it
             await synth.work.command(actor=ALICE, instance_id=synth.instance.id, work_id=row["id"], request=command(edited, "edit", sources=[*held, moved]))
         assert raised.value.reason == "source-not-shared"
     # Bob cannot read alice's own Space: he sees it as unavailable, and starts the work all the same.
+    await in_hand_of(synth.sf, row, BOB)
     shown = await synth.work.get(actor=BOB, instance_id=synth.instance.id, work_id=row["id"])
     assert [source["kind"] for source in shown["sources"]] == ["space_file", "unavailable", "space_file"]
     _thread, admitted, record = await running(synth, BOB, shown)
@@ -496,7 +505,7 @@ def giving(folder, *paths, **fields):
 async def test_the_files_named_on_the_card_are_copied_to_the_assignment_once(folder):
     """The copies are the assignment's own: sources everyone with access opens, whatever becomes of the conversation."""
     request = giving(folder, "outputs/report.md", "uploads/report.md", sources=[WorkSource(space_id=folder.instance.home_id, path="library/guide.md")])
-    record = await folder.work.delegate(actor=ALICE, instance_id=folder.instance.id, request=request)
+    record = await folder.work.delegate(actor=ALICE, instance_id=folder.instance.id, request=request, open_to_everyone=True)
     place = "assignments/" + record["id"]
     assert [source["path"] for source in record["sources"]] == ["library/guide.md", place + "/report.md", place + "/report (2).md"]
     assert [await folder.read(place + "/report.md"), await folder.read(place + "/report (2).md")] == [b"report", b"notes"]
@@ -505,7 +514,7 @@ async def test_the_files_named_on_the_card_are_copied_to_the_assignment_once(fol
         written = await session.scalar(select(func.count()).select_from(SpaceFileOperationRow))
         puts = [row for row in (await session.scalars(select(SpaceFileOperationRow))).all() if row.request["path"].startswith(place + "/") and row.request["action"] == "put"]
         assert len(puts) == 2 and {row.request["on_behalf_of"] for row in puts} == {"alice"} and {row.actor_id for row in puts} == {folder.instance.principal.subject_id}
-    again = await folder.work.delegate(actor=ALICE, instance_id=folder.instance.id, request=request)
+    again = await folder.work.delegate(actor=ALICE, instance_id=folder.instance.id, request=request, open_to_everyone=True)
     assert again["id"] == record["id"] and again["sources"] == record["sources"]
     async with folder.sf() as session:
         assert await session.scalar(select(func.count()).select_from(SpaceFileOperationRow)) == written

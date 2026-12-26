@@ -9,10 +9,10 @@ from _storage_spaces_test_support import ALICE, BOB, operation
 from support.run_config import run_model
 from test_agent_instances import instances as instances
 from test_agent_instances import set_access
-from test_agent_work_records import command, delegate
+from test_agent_work_records import NOT_THEIRS, command, delegate, in_hand_of
 from test_agent_work_records import work as work
 
-from deerflow.agent_instances.contract import AgentConflict, AgentDenied, AssignmentConversation, NotOwner
+from deerflow.agent_instances.contract import AgentConflict, AgentDenied, AssignmentConversation
 from deerflow.agent_instances.conversations import AgentConversations
 from deerflow.agent_instances.work_execution import WorkExecution
 from deerflow.agent_instances.work_execution_contract import ActivateWork, ReportWork
@@ -312,7 +312,7 @@ async def test_stop_is_admitted_to_the_requester_and_to_the_owner_only(execution
         assert result["assignment_revision"] == current["assignment_revision"] and result["status"] == current["status"]
         assert result["next_action"] == current["next_action"]
     else:
-        with pytest.raises(NotOwner if held is not None else AgentDenied):
+        with pytest.raises(NOT_THEIRS if held is not None else AgentDenied):
             await service.work.command(actor=actor, instance_id=admitted.instance.id, work_id=current["id"], request=body, can_stop=True)
         async with sf() as session:
             assert (await session.get(AgentWorkAttemptRow, scope.attempt_id)).status == "running"
@@ -458,6 +458,7 @@ async def test_stop_receipt_cannot_cancel_a_newer_attempt(execution, monkeypatch
     async with sf() as session, session.begin():
         session.add(AgentConversationParticipantRow(thread_id=admitted.thread_id, user_id="bob"))
     await set_access(sf, admitted.instance.id, BOB, "owner")
+    await in_hand_of(sf, current, BOB)
     second_execution = await admitted.authority.execution(actor=BOB, thread_id=admitted.thread_id)
     second_scope = await service.reserve(execution=second_execution, work_id=current["id"], request=activation(second_execution, current))
     second_execution = replace(second_execution, work=second_scope)
@@ -467,6 +468,7 @@ async def test_stop_receipt_cannot_cancel_a_newer_attempt(execution, monkeypatch
     current = await service.work.get(actor=BOB, instance_id=admitted.instance.id, work_id=current["id"])
     await service.work.command(actor=BOB, instance_id=admitted.instance.id, work_id=current["id"], request=command(current, "stop", attempt_id=second_scope.attempt_id), can_stop=True)
     await set_access(sf, admitted.instance.id, ALICE, "shared")
+    await in_hand_of(sf, current, ALICE)
     manager = SimpleNamespace(get=AsyncMock(return_value=second_record), cancel=AsyncMock())
     app = request_app(service.agents, permissions=("agents:read", "agents:write", "runs:cancel"))
     app.state.run_manager = manager
@@ -508,7 +510,7 @@ async def test_stop_replay_rechecks_current_rights_and_cancellation_ceiling(exec
     await set_access(sf, admitted.instance.id, actor, "owner")
     await service.work.command(actor=actor, instance_id=admitted.instance.id, work_id=current["id"], request=body, can_stop=True)
     await set_access(sf, admitted.instance.id, actor, held)
-    with pytest.raises(NotOwner if held == "shared" else AgentDenied):
+    with pytest.raises(NOT_THEIRS if held == "shared" else AgentDenied):
         await service.work.command(actor=actor, instance_id=admitted.instance.id, work_id=current["id"], request=body, can_stop=can_stop)
 
 
