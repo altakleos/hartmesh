@@ -210,7 +210,9 @@ edit library text. If another change arrives first, save your draft as a separat
 copy or discard it. Attachments save to their conversation’s folder. **From a conversation** in
 the attach menu copies a file presented in another chat. In a personal chat,
 you can also browse the agent conversations you are in. The composer shows the source
-conversation beside the attachment. You can also paste a conversation link
+conversation beside the attachment. If you sign in to a service from a chat, your
+message and its files are still there when you come back within 15 minutes; after
+that the chat asks you to attach them again. You can also paste a conversation link
 into the composer and ask about that conversation on your next turn. In an
 ordinary personal chat, ask the assistant to bring over a file from a linked
 answer. A confirmation shows the copied filename, and the copy stays in the

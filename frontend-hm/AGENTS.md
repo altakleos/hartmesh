@@ -422,7 +422,7 @@ and empty-metadata identities track thread-create and run errors without wire
 tokens. Stop captures its attempt and blocks new sends. A failed cancellation
 remains uncertain. Propagate text/file admission errors to PromptInput. Clear
 drafts/references and release captured browser Files only on confirmed admission.
-With `synth_start`, a sign-in keeps the box's text and files
+A sign-in at a service keeps the box's text and files
 (`core/threads/kept-draft.ts`): taken once, by the same account, in time;
 dropped on send and account exit, swept in open pages. A lost session leaves
 through `core/auth/session-lost.ts`.

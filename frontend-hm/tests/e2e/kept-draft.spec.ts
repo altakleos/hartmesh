@@ -1,6 +1,10 @@
 import { expect, test, type BrowserContext, type Page } from "@playwright/test";
 
 import {
+  MOCK_THREAD_ID,
+  setupAgents,
+} from "../e2e-real-backend/utils/compose-agents";
+import {
   exampleService,
   sampleCategories,
 } from "../fixtures/connection-catalogue";
@@ -14,6 +18,7 @@ import {
 
 const threadId = "00000000-0000-0000-0000-000000000210";
 const path = "/workspace/chats/" + threadId;
+const GONE = "Your attached files are no longer here.";
 const VENDOR = "https://signin.example.test/authorize";
 
 const personal = {
@@ -25,44 +30,41 @@ const personal = {
   url: "/api/files/Estimate.pdf",
 };
 
-async function arrange(page: Page, { synthStart = true } = {}) {
-  mockLangGraphAPI(page, {
-    threads: [
+/** A chat in which the assistant offered to connect a service. */
+const OFFER = [
+  { type: "human", id: "question", content: "Who has not paid?" },
+  {
+    type: "ai",
+    id: "offer",
+    content: "",
+    tool_calls: [
       {
-        thread_id: threadId,
-        title: "Invoices",
-        messages: [
-          { type: "human", id: "question", content: "Who has not paid?" },
-          {
-            type: "ai",
-            id: "offer",
-            content: "",
-            tool_calls: [
-              {
-                id: "offer-sample-mail",
-                name: "suggest_connection",
-                args: { service_id: "sample-mail" },
-              },
-            ],
-          },
-          {
-            type: "tool",
-            id: "offer-result",
-            tool_call_id: "offer-sample-mail",
-            name: "suggest_connection",
-            content: "Offer Sample Mail.",
-            artifact: {
-              connection_card: {
-                kind: "connect",
-                service_id: "sample-mail",
-                service_name: "Sample Mail",
-              },
-            },
-          },
-          { type: "ai", id: "answer", content: "Connect it and ask again." },
-        ],
+        id: "offer-sample-mail",
+        name: "suggest_connection",
+        args: { service_id: "sample-mail" },
       },
     ],
+  },
+  {
+    type: "tool",
+    id: "offer-result",
+    tool_call_id: "offer-sample-mail",
+    name: "suggest_connection",
+    content: "Offer Sample Mail.",
+    artifact: {
+      connection_card: {
+        kind: "connect",
+        service_id: "sample-mail",
+        service_name: "Sample Mail",
+      },
+    },
+  },
+  { type: "ai", id: "answer", content: "Connect it and ask again." },
+];
+
+async function arrange(page: Page) {
+  mockLangGraphAPI(page, {
+    threads: [{ thread_id: threadId, title: "Invoices", messages: OFFER }],
   });
   await page.route("**/api/features", (route) =>
     route.fulfill({
@@ -73,7 +75,6 @@ async function arrange(page: Page, { synthStart = true } = {}) {
           reason: null,
           synths: { allowed: 8, in_use: 0, per_user: 3, mine: 0 },
         },
-        ...(synthStart ? { synth_start: true } : {}),
         storage_spaces: {
           enabled: false,
           state: "off",
@@ -131,10 +132,12 @@ const box = (page: Page) => page.locator("textarea[name='message']");
 const attached = (page: Page, name: string) =>
   page.getByTitle(name, { exact: true });
 
+// With the key: a file makes the message box taller, the conversation moves up,
+// and a pointer that is down during that move comes up beside the button.
 const connect = (page: Page) =>
   savedOffer(page, "Sample Mail")
     .getByRole("button", { name: "Connect", exact: true })
-    .click();
+    .press("Enter");
 const away = (page: Page) =>
   expect(page.getByText("Sign in there")).toBeVisible();
 
@@ -240,7 +243,7 @@ test("they are there when the tab was closed on the way @phone", async ({
   await expectAllThere(next);
 });
 
-test("they are dropped when the sign-in can no longer come back", async ({
+test("they are dropped when the sign-in can no longer come back, and that is said once @phone", async ({
   page,
 }) => {
   await arrange(page);
@@ -249,6 +252,53 @@ test("they are dropped when the sign-in can no longer come back", async ({
   await page.clock.fastForward("16:00");
   await page.goto(path);
   await expectNoFiles(page);
+  const told = page.getByRole("alert").filter({ hasText: GONE });
+  await expect(told).toContainText("Attach them again.");
+  await expect(told).toBeInViewport({ ratio: 1 });
+  await expect(box(page)).toHaveValue(
+    "Here is the list, please go through it.",
+  );
+  await told.getByRole("button", { name: "Dismiss" }).click();
+  await expect(told).toHaveCount(0);
+  await page.reload();
+  await expectNoFiles(page);
+  await expect(told).toHaveCount(0);
+});
+
+test("attaching a file again takes the notice away @phone", async ({
+  page,
+}) => {
+  await arrange(page);
+  await page.clock.install();
+  await leave(page);
+  await page.clock.fastForward("16:00");
+  await page.goto(path);
+  const told = page.getByRole("alert").filter({ hasText: GONE });
+  await expect(told).toBeVisible();
+  await page
+    .locator("input[type='file'][multiple]")
+    .first()
+    .setInputFiles({
+      name: "again.csv",
+      mimeType: "text/csv",
+      buffer: Buffer.from("1"),
+    });
+  await expect(attached(page, "again.csv")).toBeVisible();
+  await expect(told).toHaveCount(0);
+});
+
+test("text alone that ran out is not spoken of as a file", async ({ page }) => {
+  await arrange(page);
+  await page.clock.install();
+  await page.goto(path);
+  await box(page).fill("Only words.");
+  await connect(page);
+  await away(page);
+  await page.clock.fastForward("16:00");
+  await page.goto(path);
+  await expect(box(page)).toHaveValue("Only words.");
+  await page.waitForTimeout(500);
+  await expect(page.getByText(GONE)).toHaveCount(0);
 });
 
 test("another account at the same browser gets none of it", async ({
@@ -298,8 +348,8 @@ test("signing out drops what was kept", async ({ page }) => {
   await expectNoFiles(page);
 });
 
-test("while the gate is closed no page makes a database", async ({ page }) => {
-  await arrange(page, { synthStart: false });
+test("until something is kept no page makes a database", async ({ page }) => {
+  await arrange(page);
   for (const address of [path, "/login"]) {
     await page.goto(address);
     await page.waitForTimeout(500);
@@ -307,29 +357,44 @@ test("while the gate is closed no page makes a database", async ({ page }) => {
   }
 });
 
-test("while the gate is closed nothing is kept", async ({ page }) => {
-  await arrange(page, { synthStart: false });
+test("what has run out is gone at the next start of any page", async ({
+  page,
+}) => {
+  await arrange(page);
+  await page.clock.install();
   await leave(page);
+  await page.clock.fastForward("16:00");
+  // A page without a message box.
+  await page.goto("/workspace/files");
+  await expect.poll(() => records(page)).toBe(0);
+  // The box still knows that something was kept.
   await page.goto(path);
-  await expect(savedOffer(page, "Sample Mail")).toBeVisible();
-  await page.waitForTimeout(500);
-  await expect(attached(page, "open-invoices.csv")).toHaveCount(0);
+  await expect(page.getByRole("alert").getByText(GONE)).toBeVisible();
 });
 
-for (const synthStart of [true, false]) {
-  test(`what has run out is gone at the next start of any page, gate ${synthStart ? "open" : "closed again"}`, async ({
-    page,
-  }) => {
-    await arrange(page);
-    await page.clock.install();
-    await leave(page);
-    await page.clock.fastForward("16:00");
-    await arrange(page, { synthStart });
-    // A page without a message box.
-    await page.goto("/workspace/files");
-    await expect.poll(() => records(page)).toBe(0);
-  });
-}
+test("a synth's conversation holds its file over the sign-in @phone", async ({
+  page,
+}) => {
+  await arrange(page);
+  await setupAgents(page, { messages: OFFER });
+  await page.goto(`/workspace/chats/${MOCK_THREAD_ID}`);
+  await box(page).fill("Here is the list.");
+  await page
+    .locator("input[type='file']")
+    .first()
+    .setInputFiles({
+      name: "note.txt",
+      mimeType: "text/plain",
+      buffer: Buffer.from("Ask first."),
+    });
+  const chip = page.locator("form").getByText("note.txt").first();
+  await expect(chip).toBeVisible();
+  await connect(page);
+  await away(page);
+  await page.goto(`/workspace/chats/${MOCK_THREAD_ID}?connection_return=1`);
+  await expect(chip).toBeVisible();
+  await expect(box(page)).toHaveValue("Here is the list.");
+});
 
 test("what has not run out stays for a page that loads without a session", async ({
   page,
