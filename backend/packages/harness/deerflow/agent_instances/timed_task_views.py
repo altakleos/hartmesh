@@ -134,7 +134,7 @@ async def _came_last(session, task_ids) -> dict[str, tuple]:
     # Read by their ids: joined to the search, PostgreSQL without statistics goes through every time.
     found = [time_id for time_id in await session.scalars(select(last).select_from(task).where(task.id.in_(task_ids))) if time_id is not None]
     query = select(time, piece).join(piece, piece.occurrence_id == time.id).where(time.id.in_(found))
-    # The same time was read before as the newest, and may have ended since.
+    # The session may hold the same time from before it ended.
     return {row.task_id: (row, beside) for row, beside in await session.execute(query.execution_options(populate_existing=True))}
 
 
@@ -256,9 +256,11 @@ async def _rows(session, reader: str, *where) -> list[dict]:
     task_ids = [row.id for row, _details, _synth in found]
     if not task_ids:
         return []
+    # First what the page names as its key, then what it shows. A time can come and end between two queries:
+    # named without being shown, it would count as seen when the page is opened. The other way round the next page names it.
+    came = await _came_last(session, task_ids)
     newest = await _newest(session, task_ids)
     started = await _newest(session, task_ids, _started())
-    came = await _came_last(session, task_ids)
     pieces = await _pieces(session, [beside.work_id for _time_row, beside in [*newest.values(), *started.values(), *came.values()]])
     return [_row(row, given, of, newest.get(row.id), started.get(row.id), came.get(row.id), pieces, reader) for row, given, of in found]
 

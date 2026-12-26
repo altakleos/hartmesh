@@ -152,29 +152,50 @@ async def test_while_the_next_time_only_waits_the_piece_before_is_what_is_opened
     assert await waits() == []
 
 
-async def test_a_time_that_ends_during_a_read_is_not_named_as_still_waiting(company, read, monkeypatch):
-    """Named under a page that says it waits, its end would count as seen."""
-    await company.give()
-    _no_room(company, monkeypatch, *[ResidentBusy("Analyst")] * 4)
-    await company.poll()
-    came_last, ended = timed_task_views._came_last, []
-
-    async def ends_first(*args):
-        if not ended:
-            ended.append(True)
-            await company.write(ScheduledTaskPieceRow, outcome="could_not_start", ended_at=datetime.now(UTC))
-            await company.write(ScheduledTaskRunRow, status="failed")
-        return await came_last(*args)
-
-    assert (await read(f"{TASKS}/weekly"))["state"] == "waiting"
-    monkeypatch.setattr(timed_task_views, "_came_last", ends_first)
-    crossed, after = [await read(f"{TASKS}/weekly") for _ in range(2)]
-    assert ended and (after["state"], after["key"]) == ("could_not_start", after["last"]["id"])
-    assert [crossed[name] for name in ("state", "key", "last", "ended_at")] == [after[name] for name in ("state", "key", "last", "ended_at")]
-
-
 async def a_file_is_gone(company):
     await company.write(ScheduledTaskDetailsRow, sources=[source(company.instance.home_id, "library/gone.txt")])
+
+
+@pytest.mark.parametrize("point", range(4))
+@pytest.mark.parametrize("ends", ["the time shown as waiting", "a later one"])
+async def test_an_end_that_comes_during_a_read_still_waits_unless_the_page_shows_it(company, works, read, waits, opened, monkeypatch, ends, point):
+    """It comes before each of the four queries that make a page. Named under a page that shows something else, it would count as seen."""
+    await company.give()
+    if ends == "a later one":
+        await company.poll()
+        await reports(works[0])
+        await company.poll()
+        await a_file_is_gone(company)
+    else:
+        _no_room(company, monkeypatch, *[ResidentBusy("Analyst")] * 4)
+        await company.poll()
+    shown, asked = (await read(f"{TASKS}/weekly"))["state"], []
+
+    def before(query):
+        async def asks(*args):
+            asked.append(query)
+            if len(asked) == point + 1:
+                if ends == "a later one":
+                    await company.come_due()
+                    await company.poll()
+                else:
+                    await company.write(ScheduledTaskPieceRow, outcome="could_not_start", ended_at=datetime.now(UTC))
+                    await company.write(ScheduledTaskRunRow, status="failed")
+            return await query(*args)
+
+        return asks
+
+    for name in ("_came_last", "_newest", "_pieces"):
+        monkeypatch.setattr(timed_task_views, name, before(getattr(timed_task_views, name)))
+    crossed = await read(f"{TASKS}/weekly")
+    assert len(asked) == 4 and shown != "could_not_start"
+    if crossed["key"] is not None:
+        await opened(crossed["key"])
+    shows = crossed["state"] == "could_not_start"
+    assert shows or point > 0
+    assert await waits() == ([] if shows else [("unfinished", "could_not_start")])
+    after = await read(f"{TASKS}/weekly")
+    assert (after["state"], after["key"]) == ("could_not_start", after["last"]["id"])
 
 
 @pytest.mark.parametrize("before", ["nothing", "an opened result"])
