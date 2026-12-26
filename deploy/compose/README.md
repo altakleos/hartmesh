@@ -5579,8 +5579,10 @@ back.
 #### What a synth may do with a service
 
 A service entry may sort its tools with `actions`. Whoever switches the service
-on for a synth then chooses between two amounts, and an administrator chooses
-the most any synth may do with the company's connection.
+on for a synth then chooses between two amounts. An administrator chooses the
+same for the company's connection, and that holds for everything that uses it:
+chats, custom agents, chat apps, tasks and synths. A synth gets the smaller of
+the two. A person's own connection is limited only in a synth, not in their chats.
 
 ```json
 "actions": {
@@ -5594,8 +5596,9 @@ the most any synth may do with the company's connection.
   is not offered. `sorted` is the day somebody last compared the lists with the
   vendor's tools. A tool in neither list counts as critical.
 - A new switch starts with the smaller amount, which holds the critical tools
-  back. What was switched on before `actions` was added keeps everything until
-  its person chooses.
+  back. So does a new connection of the company. Whoever connects may pick the
+  other one while connecting. What was connected or switched on before `actions`
+  was added keeps everything until somebody chooses less.
 - `display.choices` may word the two amounts: `without` and `with`, each with a
   `name` (40 characters) and a `text` (160), and an optional `note` (300). Each
   is `{en, zh}` and may use `{service}` and `{product}`. Without them, or with
@@ -5603,8 +5606,12 @@ the most any synth may do with the company's connection.
 - A service without `actions` works as before and shows no choice.
 - An earlier release leaves a service with `actions` out of the catalogue: add
   the field only after the upgrade.
-- Taking `actions` away again stops the synths that have the smaller amount
-  from using the service until somebody chooses everything.
+- Do not take `actions` away again to undo a limit. Whatever has the smaller
+  amount then gets nothing of the service, and nobody can choose any more. Put
+  `actions` back and it works as before. The only other ways out give
+  **everything, critical tools included**: switching the service off and on for
+  the synth, and for the company's connection disconnecting and connecting it
+  again, after which each synth has to be switched on again.
 
 #### What a service leaves out and blocks
 
