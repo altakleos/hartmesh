@@ -234,6 +234,42 @@ test("only the setup row is active without an AI model", async ({ page }) => {
   ]);
 });
 
+for (const [state, words] of [
+  ["are still loading", "Loading models…"],
+  ["can't be loaded", "Models could not be loaded. Retry to send your draft."],
+] as const)
+  test(`invites to nothing while the AI models ${state}`, async ({ page }) => {
+    await open(page);
+    const answered = page.waitForResponse("**/api/first-page?**");
+    await page.route("**/api/models", (route) =>
+      state === "are still loading"
+        ? new Promise<void>(() => undefined)
+        : route.fulfill({ status: 503, json: {} }),
+    );
+    await page.reload();
+    await answered;
+    await expect(page.getByText(words)).toBeVisible();
+    // The greeting stands without them, and stays so.
+    await expect(link(page)).toBeVisible();
+    await expect(rows(page)).toHaveCount(0);
+  });
+
+test("has its rows once the AI models are there", async ({ page }) => {
+  await open(page);
+  let answer: () => void = () => undefined;
+  const asked = new Promise<void>((resolve) => (answer = resolve));
+  await page.route("**/api/models", async (route) => {
+    await asked;
+    await route.fallback();
+  });
+  const answered = page.waitForResponse("**/api/first-page?**");
+  await page.reload();
+  await answered;
+  await expect(rows(page)).toHaveCount(0);
+  answer();
+  await expect(rows(page).getByRole("button")).toHaveCount(3);
+});
+
 test("breaks no word on a small phone with large text @phone", async ({
   page,
 }) => {

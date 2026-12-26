@@ -2324,8 +2324,9 @@ export function InputBox({
     speak: voiceInputSupported || showRecording,
     // Words kept from before are in the box only once the draft is read.
     ready: hydratedDraftKey === draftKey,
-    // The greeting is part of what is shown at once with the rows.
-    waiting: newPerson === null,
+    // The greeting is part of what is shown at once with the rows, and no row
+    // invites before it is known that something can answer.
+    waiting: newPerson === null || !hasLoadedModels,
     occupied: () =>
       !!textInput.value || !!textareaRef.current?.value || !!selectedSlashSkill,
   });
