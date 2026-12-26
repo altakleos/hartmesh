@@ -285,6 +285,7 @@ def test_ci_unit_test_workflow_runs_duration_aware_shards() -> None:
     assert f'python tests/support/shard_workers.py --shard 2/{count} --workers 4 --output "test-results" --name backend-unit-shard-2 -- ' in command
     assert '-m "not live and not bundled_extension and not benchmark"' in command
     assert "--ignore=tests/blocking_io" in command
+    assert "-o faulthandler_timeout=300 -o faulthandler_exit_on_timeout=true" in command
     assert "--durations-path=.test_durations" in command
     # A shard collects only its own files; pytest-split would collect them all first.
     # Files are never handed out while the run is under way, so a process always holds the same ones.
@@ -348,7 +349,7 @@ def test_blocking_io_shards_cover_every_group_and_preserve_the_required_gate() -
         assert "--splitting-algorithm least_duration" in command
         assert "--durations-path=.test_durations" in command
         assert "--store-durations" not in command
-        assert "faulthandler_timeout=120" in command
+        assert "-o faulthandler_timeout=300 -o faulthandler_exit_on_timeout=true" in command
     gate = workflow["jobs"]["backend-blocking-io"]
     assert gate["needs"] == ["blocking-io-shard"]
     assert "always()" in gate["if"]
