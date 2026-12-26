@@ -2,8 +2,8 @@
 
 ``cut`` says when: ``"at once"``, before any answer, or ``"midway"``, once an
 answer has begun: part of a JSON body or an event stream, or on ``sse`` the
-receipt for the request. ``None`` answers as usual, a number answers with that
-HTTP status.
+receipt for the request. ``"silent"`` never answers, ``None`` answers as usual,
+and a number answers with that HTTP status.
 """
 
 from __future__ import annotations
@@ -16,8 +16,6 @@ from contextlib import suppress
 
 from support.mcp_endpoint_stubs import EndpointStub
 
-REQUEST = b'"tools/call"'
-
 
 def reset(connection: socket.socket) -> None:
     """End it with RST and not with an orderly close."""
@@ -29,6 +27,8 @@ def reset(connection: socket.socket) -> None:
 class Resetting:
     """For an ``EndpointStub`` or a class derived from one."""
 
+    loses = b'"tools/call"'
+    leaves = b"no request"  # Once it has this request, the service answers it and takes no new connection.
     cut: str | int | None = "at once"
     streams = False  # An answer over ``http`` begins as an event stream.
 
@@ -51,10 +51,14 @@ class Resetting:
 
             def _record(self):
                 body = super()._record()
-                if stub.cut is None or REQUEST not in body:
+                if stub.leaves in body:
+                    stub._server.socket.close()
+                if stub.cut is None or stub.loses not in body:
                     return body
                 if isinstance(stub.cut, int):
                     self._send(stub.cut)
+                elif stub.cut == "silent":
+                    stub._closing.wait(60)
                 elif stub.cut == "midway":
                     self._begin()
                     time.sleep(0.2)  # So that the other side has read it. Only this loopback request thread waits.

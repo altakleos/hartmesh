@@ -5,7 +5,7 @@ from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import ANY, AsyncMock, MagicMock, patch
 
 import anyio
 import pytest
@@ -15,7 +15,7 @@ from support.mcp_fake_client import remote_sessions
 
 from deerflow.config.extensions_config import ExtensionsConfig, McpUserScopedAuthConfig
 from deerflow.config.paths import Paths
-from deerflow.mcp.call_outcome import CallTimedOut
+from deerflow.mcp.call_outcome import CallOutcomeUnknown, CallTimedOut
 from deerflow.mcp.session_pool import MCPSessionPool
 from deerflow.mcp.task_tool_caller import McpTaskToolCaller
 from deerflow.mcp.tasks.ordinary import McpTaskConnectionUnavailableError
@@ -538,6 +538,7 @@ async def test_http_task_call_authenticates_session_initialization() -> None:
                 "X-Static": "configured",
                 "Authorization": "Bearer task-token",
             },
+            "httpx_client_factory": ANY,  # Notes what the call sends.
         }
     )
     session.initialize.assert_awaited_once_with()
@@ -584,6 +585,7 @@ async def test_remote_task_uses_persisted_user_for_user_scoped_auth(transport: s
                 "X-Static": "configured",
                 "Authorization": "Bearer user-token",
             },
+            "httpx_client_factory": ANY,  # Notes what the call sends.
         }
     )
     session.initialize.assert_awaited_once_with()
@@ -686,7 +688,7 @@ async def test_task_user_context_restored_after_remote_error(transport: str, pha
         with pytest.raises(RuntimeError) as error:
             await _remote_status_call(config)
 
-    assert error.value is original_error
+    assert error.value is original_error if phase == "initialize" else type(error.value) is CallOutcomeUnknown
     assert get_current_user() is previous_user
 
 

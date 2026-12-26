@@ -550,7 +550,7 @@ async def test_a_redirect_to_another_host_is_not_followed():
         stub.serves = "stateless"
         [tool] = await _tools(stub, headers={"Authorization": "Bearer synthetic"})
         stub.redirect_to = elsewhere.url("/mcp")
-        with pytest.raises(httpx.HTTPStatusError) as caught:
+        with pytest.raises(CallOutcomeUnknown) as caught:
             await tool.ainvoke({"text": "x"})
         assert elsewhere.requests == [] and elsewhere.host_port not in str(caught.value)
 
