@@ -116,6 +116,14 @@ async def test_the_page_holds_every_open_row_with_its_words(api):
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize("prefix", ["pack:", "synth:"])
+async def test_a_key_that_cannot_be_stored_is_refused_on_any_database(api, kept, prefix):
+    client, _identity = api
+    assert await seen(client, ["pack:garden", f"{prefix}a\x00"]) == 422
+    assert await kept.rows("ana") == {}
+
+
+@pytest.mark.anyio
 async def test_a_row_waits_after_its_days_but_not_during_the_last_one(api, kept):
     client, _identity = api
     yesterday = TODAY - timedelta(1)

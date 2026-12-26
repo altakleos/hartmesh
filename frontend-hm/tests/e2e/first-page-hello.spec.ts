@@ -123,6 +123,30 @@ test("does not greet who had an answer, or may have", async ({ page }) => {
   }
 });
 
+test("neither greets a new person nor asks for rows where a skill is made", async ({
+  page,
+}) => {
+  await open(page);
+  await expect(hello(page)).toBeVisible();
+  const asked: string[] = [];
+  page.on("request", (request) => {
+    const { pathname } = new URL(request.url());
+    if (pathname === "/api/first-page") asked.push(pathname);
+  });
+  await page.goto("/workspace/chats/new?mode=skill");
+  // The page is alive once it has put its own words into the box.
+  await expect(page.getByRole("textbox", { name: "Message" })).not.toHaveValue(
+    "",
+  );
+  await page.waitForTimeout(1_000);
+  await expect(
+    page.getByRole("heading", { name: "New chat", exact: true }),
+  ).toBeVisible();
+  await expect(hello(page)).toHaveCount(0);
+  await expect(rows(page)).toHaveCount(0);
+  expect(asked).toEqual([]);
+});
+
 test("opens a conversation with a synth from its row", async ({ page }) => {
   await open(page);
   const asked: string[] = [];
