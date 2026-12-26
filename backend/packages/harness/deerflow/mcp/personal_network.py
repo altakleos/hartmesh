@@ -20,6 +20,8 @@ import socket
 import ssl
 import threading
 from functools import lru_cache
+from types import ModuleType
+from typing import Any
 
 import httpx
 
@@ -28,7 +30,7 @@ from deerflow.community.url_safety import resolve_host_addresses, validate_publi
 from deerflow.mcp.discovery_errors import EndpointAddressRefused
 
 
-def _public_addresses(url: httpx.URL, refusal: str) -> list[str]:
+def _public_addresses(url: Any, refusal: str) -> list[str]:
     addresses = []
 
     def resolve(host):
@@ -42,16 +44,25 @@ def _public_addresses(url: httpx.URL, refusal: str) -> list[str]:
     return list(dict.fromkeys(addresses)) if addresses else [str(ipaddress.ip_address(url.host))]
 
 
-class _PersonalTransport(httpx.AsyncBaseTransport):
+class PublicEndpoints:
+    """The address rules of one connection, for the transport of either HTTP library.
+
+    ``http`` is the library: ``httpx``, which the product and its model clients
+    use, or its successor ``httpx2``, which newer MCP libraries use
+    (``remote_http``). They have the same names, so the rules are written once.
+    """
+
+    http: ModuleType
+
     def __init__(self, *, allow_listed_private_endpoints: bool = False):
         self._allow_listed_private_endpoints = allow_listed_private_endpoints
         # A personal connection keeps the text it always had, on every deployment.
         self._refusal = "MCP connections require a public HTTP(S) endpoint" if allow_listed_private_endpoints else "Personal MCP connections require a public HTTP(S) endpoint"
         self._ssl_context: ssl.SSLContext | None = None
         self._ssl_context_lock = asyncio.Lock()
-        self._transports: dict[tuple[bytes, bytes, int | None], httpx.AsyncHTTPTransport] = {}
+        self._transports: dict[tuple[bytes, bytes, int | None], Any] = {}
 
-    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+    async def handle_async_request(self, request: Any) -> Any:
         # A provider-listed private endpoint skips the public-address check and
         # the pinning that depends on it; every other request is vetted again.
         # The host is compared in the encoded form that goes on the wire.
@@ -59,6 +70,7 @@ class _PersonalTransport(httpx.AsyncBaseTransport):
         addresses = [] if listed else await asyncio.to_thread(_public_addresses, request.url, self._refusal)
         # The synchronous client factory can run on the event loop. Load TLS
         # trust lazily off-loop, sharing one context across concurrent requests.
+        # Both libraries trust the bundled certificates, not the system's.
         if self._ssl_context is None:
             async with self._ssl_context_lock:
                 if self._ssl_context is None:
@@ -67,14 +79,14 @@ class _PersonalTransport(httpx.AsyncBaseTransport):
         # Pin TCP to the vetted IP, but isolate pools by original origin so two
         # names sharing an IP cannot reuse a connection authenticated for one.
         if origin not in self._transports:
-            self._transports[origin] = httpx.AsyncHTTPTransport(verify=self._ssl_context, trust_env=False)
+            self._transports[origin] = self.http.AsyncHTTPTransport(verify=self._ssl_context, trust_env=False)
         transport = self._transports[origin]
         if listed:
             return await transport.handle_async_request(request)
         for index, address in enumerate(addresses):
             try:
                 return await transport.handle_async_request(_pinned(request, address))
-            except (httpx.ConnectError, httpx.ConnectTimeout):
+            except (self.http.ConnectError, self.http.ConnectTimeout):
                 if index == len(addresses) - 1:
                     raise
         raise AssertionError("Public address validation returned no addresses")
@@ -84,9 +96,15 @@ class _PersonalTransport(httpx.AsyncBaseTransport):
             await transport.aclose()
 
 
-def _pinned(request: httpx.Request, address: str) -> httpx.Request:
+class _PersonalTransport(PublicEndpoints, httpx.AsyncBaseTransport):
+    @property
+    def http(self):
+        return httpx  # Looked up when used: tests replace this module's library.
+
+
+def _pinned(request: Any, address: str) -> Any:
     """The same request addressed to one vetted IP, keeping the name for TLS and the Host header."""
-    return httpx.Request(
+    return type(request)(
         request.method,
         request.url.copy_with(host=address),
         headers=request.headers,

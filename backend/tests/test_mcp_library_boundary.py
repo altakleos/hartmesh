@@ -3,6 +3,8 @@
 import ast
 from pathlib import Path
 
+import yaml
+
 BACKEND = Path(__file__).resolve().parents[1]
 SOURCES = [*(BACKEND / "packages").rglob("*.py"), *(BACKEND / "app").rglob("*.py")]
 
@@ -27,3 +29,10 @@ def test_only_these_modules_start_servers_or_open_connections():
     openers = {"stdio_client", "sse_client", "streamablehttp_client", "streamable_http_client"}
     found = {path.name for path in SOURCES if any(isinstance(node, ast.ImportFrom) and openers & {alias.name for alias in node.names} for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))))}
     assert found == {"local_session.py", "wire.py"}
+
+
+def test_a_change_of_the_locked_libraries_alone_runs_the_server_matrix():
+    workflow = yaml.load((BACKEND.parent / ".github/workflows/mcp-server-matrix.yml").read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+    paths = workflow["on"]["pull_request"]["paths"]
+    assert {"backend/uv.lock", "backend/pyproject.toml", "backend/packages/harness/pyproject.toml"} <= set(paths)
+    assert all(list(BACKEND.parent.glob(path)) for path in paths), "a path of the workflow matches no file"

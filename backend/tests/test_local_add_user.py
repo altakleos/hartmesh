@@ -93,7 +93,7 @@ def _csrf(client: TestClient) -> dict[str, str]:
     from app.gateway.csrf_middleware import CSRF_COOKIE_NAME, CSRF_HEADER_NAME, generate_csrf_token
 
     token = generate_csrf_token()
-    client.cookies.set(CSRF_COOKIE_NAME, token)
+    client.cookies.set(CSRF_COOKIE_NAME, token, domain="testserver.local")  # In place of the server's, as in a browser.
     return {CSRF_HEADER_NAME: token}
 
 

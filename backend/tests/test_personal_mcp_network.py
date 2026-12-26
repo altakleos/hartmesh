@@ -1,16 +1,28 @@
-"""Exercise personal MCP policy through the real HTTP transport and TLS boundary."""
+"""Exercise personal MCP policy through the real transport and TLS boundary of both HTTP libraries."""
 
 import ipaddress
 import socket
+from types import SimpleNamespace
 
 import httpcore
+import httpcore2
 import pytest
 from httpcore._backends.anyio import AnyIOBackend
+from httpcore2._backends.anyio import AnyIOBackend as AnyIOBackend2
 
 from deerflow.mcp.personal_network import personal_httpx_client_factory
+from deerflow.mcp.remote_http import public_client
 
 
-class RecordingStream(httpcore.AsyncNetworkStream):
+@pytest.fixture(params=["httpx", "httpx2"])
+def library(request):
+    """One HTTP library: the client under the rules, and what opens its connections."""
+    if request.param == "httpx":
+        return SimpleNamespace(client=personal_httpx_client_factory, backend=AnyIOBackend, refused=httpcore.ConnectError)
+    return SimpleNamespace(client=public_client, backend=AnyIOBackend2, refused=httpcore2.ConnectError)
+
+
+class RecordingStream(httpcore.AsyncNetworkStream, httpcore2.AsyncNetworkStream):
     def __init__(self):
         self.writes = []
         self.tls_hosts = []
@@ -33,7 +45,7 @@ class RecordingStream(httpcore.AsyncNetworkStream):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("scheme", ["http", "https"])
-async def test_personal_transport_pins_dns_and_preserves_authority(monkeypatch, scheme):
+async def test_personal_transport_pins_dns_and_preserves_authority(library, monkeypatch, scheme):
     lookups = []
     connections = []
     streams = []
@@ -54,8 +66,8 @@ async def test_personal_transport_pins_dns_and_preserves_authority(monkeypatch, 
         return stream
 
     monkeypatch.setattr(socket, "getaddrinfo", resolve)
-    monkeypatch.setattr(AnyIOBackend, "connect_tcp", connect)
-    async with personal_httpx_client_factory(headers={"Authorization": "Bearer test"}) as client:
+    monkeypatch.setattr(library.backend, "connect_tcp", connect)
+    async with library.client(headers={"Authorization": "Bearer test"}) as client:
         response = await client.post(f"{scheme}://mcp.example:8443/mcp?session=1", content=b"payload")
         assert response.text == "ok"
         assert str(response.request.url) == f"{scheme}://mcp.example:8443/mcp?session=1"
@@ -74,7 +86,7 @@ async def test_personal_transport_pins_dns_and_preserves_authority(monkeypatch, 
 
 
 @pytest.mark.asyncio
-async def test_personal_transport_does_not_share_tls_across_hostnames(monkeypatch):
+async def test_personal_transport_does_not_share_tls_across_hostnames(library, monkeypatch):
     streams = []
     real_resolve = socket.getaddrinfo
     monkeypatch.setattr(socket, "getaddrinfo", lambda host, port, *args, **kwargs: real_resolve("8.8.8.8", port, *args, **kwargs))
@@ -84,8 +96,8 @@ async def test_personal_transport_does_not_share_tls_across_hostnames(monkeypatc
         streams.append(stream)
         return stream
 
-    monkeypatch.setattr(AnyIOBackend, "connect_tcp", connect)
-    async with personal_httpx_client_factory() as client:
+    monkeypatch.setattr(library.backend, "connect_tcp", connect)
+    async with library.client() as client:
         for host in ("first.example", "second.example"):
             assert (await client.get(f"https://{host}/mcp")).status_code == 200
     assert [stream.tls_hosts for stream in streams] == [["first.example"], ["second.example"]]
@@ -94,35 +106,35 @@ async def test_personal_transport_does_not_share_tls_across_hostnames(monkeypatc
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("address", ["127.0.0.1", "10.0.0.1", "169.254.169.254", "100.100.100.200", "::ffff:100.100.100.200", "::1"])
-async def test_personal_transport_blocks_private_addresses_before_connect(monkeypatch, address):
+async def test_personal_transport_blocks_private_addresses_before_connect(library, monkeypatch, address):
     real_resolve = socket.getaddrinfo
     monkeypatch.setattr(socket, "getaddrinfo", lambda host, port, *args, **kwargs: real_resolve(address, port, *args, **kwargs))
 
     async def connect(*args, **kwargs):
         pytest.fail("Private address reached TCP connect")
 
-    monkeypatch.setattr(AnyIOBackend, "connect_tcp", connect)
-    async with personal_httpx_client_factory() as client:
+    monkeypatch.setattr(library.backend, "connect_tcp", connect)
+    async with library.client() as client:
         with pytest.raises(ValueError, match="public HTTP"):
             await client.get("https://mcp.example/mcp")
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("addresses", [[], ["8.8.8.8", "127.0.0.1"], ["2606:4700:4700::1111", "::1"]])
-async def test_personal_transport_rejects_empty_or_mixed_dns_answers(monkeypatch, addresses):
+async def test_personal_transport_rejects_empty_or_mixed_dns_answers(library, monkeypatch, addresses):
     monkeypatch.setattr("deerflow.mcp.personal_network.resolve_host_addresses", lambda host: [ipaddress.ip_address(address) for address in addresses])
 
     async def connect(*args, **kwargs):
         pytest.fail("Rejected DNS answers reached TCP connect")
 
-    monkeypatch.setattr(AnyIOBackend, "connect_tcp", connect)
-    async with personal_httpx_client_factory() as client:
+    monkeypatch.setattr(library.backend, "connect_tcp", connect)
+    async with library.client() as client:
         with pytest.raises(ValueError, match="public HTTP"):
             await client.get("https://mcp.example/mcp")
 
 
 @pytest.mark.asyncio
-async def test_personal_transport_tries_only_vetted_addresses(monkeypatch):
+async def test_personal_transport_tries_only_vetted_addresses(library, monkeypatch):
     addresses = ["2606:4700:4700::1111", "8.8.8.8"]
     monkeypatch.setattr("deerflow.mcp.personal_network.resolve_host_addresses", lambda host: [ipaddress.ip_address(address) for address in addresses])
     attempts = []
@@ -130,25 +142,25 @@ async def test_personal_transport_tries_only_vetted_addresses(monkeypatch):
     async def connect(self, host, port, **kwargs):
         attempts.append(host)
         if host == addresses[0]:
-            raise httpcore.ConnectError("IPv6 unavailable")
+            raise library.refused("IPv6 unavailable")
         return RecordingStream()
 
-    monkeypatch.setattr(AnyIOBackend, "connect_tcp", connect)
-    async with personal_httpx_client_factory() as client:
+    monkeypatch.setattr(library.backend, "connect_tcp", connect)
+    async with library.client() as client:
         assert (await client.get("https://mcp.example/mcp")).status_code == 200
     assert attempts == addresses
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("address", ["8.8.8.8", "[2606:4700:4700::1111]"])
-async def test_personal_transport_accepts_public_literal_ips(monkeypatch, address):
+async def test_personal_transport_accepts_public_literal_ips(library, monkeypatch, address):
     attempts = []
 
     async def connect(self, host, port, **kwargs):
         attempts.append(host)
         return RecordingStream()
 
-    monkeypatch.setattr(AnyIOBackend, "connect_tcp", connect)
-    async with personal_httpx_client_factory() as client:
+    monkeypatch.setattr(library.backend, "connect_tcp", connect)
+    async with library.client() as client:
         assert (await client.get(f"http://{address}/mcp")).status_code == 200
     assert attempts == [address.strip("[]")]

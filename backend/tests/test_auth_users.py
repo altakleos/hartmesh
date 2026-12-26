@@ -117,7 +117,7 @@ def test_provider_name_follows_sign_in_and_is_removed_when_the_seat_is_released(
         assert lookup.status_code == 200
         assert bool(lookup.json()["users"]) is bool(expected and "Field" in expected)
         assert "display_name_search" not in lookup.text
-    server_messages = "\n".join(record.getMessage() for record in caplog.records if record.name != "httpx")
+    server_messages = "\n".join(record.getMessage() for record in caplog.records if record.name not in {"httpx", "httpx2"})
     assert not any(value in server_messages for value in ("morgan field", "morgan silva", "fiEL", "fiel%"))
 
     assert client.get("/api/v1/auth/me").json()["name"] is None
