@@ -210,3 +210,49 @@ def test_a_work_policy_label_is_cleaned_wherever_it_is_read(caplog):
 def test_the_old_role_list_read_as_jobs_keeps_its_entry(tmp_path):
     found = jobs(tmp_path, document=[role(name=f"Bu{TAG}yer")])
     assert [entry.title["en"] for entry in found.jobs] == ["Buyer"]
+
+
+def test_the_operator_check_prints_no_none_for_a_name_of_nothing_visible(tmp_path):
+    record, _ = identity(tmp_path, "Acme", "Host")
+    lines, attention = record.report("\ue000")
+    assert "the name changes: people see nothing readable today" in lines and attention
+    assert not any("None" in line for line in lines)
+
+
+@pytest.mark.parametrize("value", ["A" * 41, "Ac\u0007me", "Ac\u202eme", "\ue000", "Other"])
+def test_the_operator_check_still_reports_an_environment_name_that_is_not_used(value, tmp_path):
+    record, _ = identity(tmp_path, "Acme", "Host")
+    assert "HARTMESH_PRODUCT_NAME: will not be used" in record.report("Acme", environ={"HARTMESH_PRODUCT_NAME": value})[0]
+
+
+@pytest.mark.parametrize("value", ["", " Acme ", f"Ac{TAG}me"])
+def test_the_operator_check_is_quiet_about_the_same_environment_name(value, tmp_path):
+    record, _ = identity(tmp_path, "Acme", "Host")
+    assert "HARTMESH_PRODUCT_NAME: will not be used" not in record.report("Acme", environ={"HARTMESH_PRODUCT_NAME": value})[0]
+
+
+#: Khmer and Thai part words with the first, Mongolian a last vowel with the second. Neither is drawn.
+SEPARATORS = ["\u200b", "\u180e"]
+
+
+def label(text):
+    return WorkPolicy(responsibilities=[{"key": "k", "label": text}]).responsibilities[0].label
+
+
+@pytest.mark.parametrize("separator", SEPARATORS)
+def test_one_word_separator_between_letters_stays_where_it_was_accepted(separator):
+    for text in (f"ក្រុម{separator}ការងារ", f"ไทย{separator}ดี", f"ᠠ{separator}ᠠ"):
+        assert cleaned(text) == text
+        assert label(text) == text
+    for text in (f"ab{separator * 2}cd", f"{separator}abcd", f"abcd{separator}", f"ab {separator}cd", f"12{separator}34", f"ab{separator}\u200dcd"):
+        assert separator not in cleaned(text)
+        assert separator not in label(text)
+
+
+def test_what_refused_a_separator_before_still_does(tmp_path):
+    with pytest.raises(ValueError, match="control or reordering"):
+        UiConfig(product_name="ក\u200bក")
+    assert UiConfig(product_name="ᠠ\u180eᠠ").product_name == "ᠠ\u180eᠠ"
+    for separator in SEPARATORS:
+        found = jobs(tmp_path, job(name={"en": f"ab{separator}cd", "zh": "买"}))
+        assert "buying" not in [entry.id for entry in found.jobs] and found.problems

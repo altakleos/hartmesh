@@ -21,6 +21,8 @@ MAX_MARKS = 8
 #: Letters and symbols by their category, yet blank on screen.
 _BLANK = frozenset("\u115f\u1160\u3164\uffa0\u2800")
 _GROWING_RANGES = (("\U0001f000", "\U0001faff"), ("\U00020000", "\U0003fffd"))
+#: The word separator of Khmer and Thai and the vowel separator of Mongolian: neither is drawn.
+_SEPARATORS = "\u200b\u180e"
 _JOINERS = "\u200c\u200d"
 _ZWJ = "\u200d"
 _EMOJI_VARIATIONS = "\ufe0e\ufe0f"
@@ -82,6 +84,11 @@ def _alone(char: str, before: str) -> bool:
     return False
 
 
+def _parts_words(char: str, before: str, after: str) -> bool:
+    """One separator after a letter or its mark and before a letter. Only reached where it was accepted before."""
+    return char in _SEPARATORS and bool(before) and bool(after) and category(before)[0] in "LM" and category(after)[0] == "L"
+
+
 def _unseen(text: str, allow_newlines: bool) -> Iterator[int]:
     """Where the characters are that nobody sees."""
     in_flags = set()
@@ -102,7 +109,7 @@ def _unseen(text: str, allow_newlines: bool) -> Iterator[int]:
         if _hidden(char):
             # A selector or a joiner neither adds to a pile of marks nor ends it.
             before = text[position - 1 : position]
-            if not _does_something(char, before, text[position + 1 : position + 2]) and not _alone(char, before):
+            if not _does_something(char, before, text[position + 1 : position + 2]) and not _alone(char, before) and not _parts_words(char, before, text[position + 1 : position + 2]):
                 yield position
         elif kind[0] == "M":
             marks += 1

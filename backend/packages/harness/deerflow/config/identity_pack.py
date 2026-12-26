@@ -131,13 +131,15 @@ class Identity:
         elif not plain(today):
             lines.append("the name people see today was not given")
         elif (today := _shown(today, "the name seen today", 40)) != self.name:
-            lines.append(f'the name changes: people see "{today}" today')
+            seen = f'"{today}"' if today else "nothing readable"
+            lines.append(f"the name changes: people see {seen} today")
         if self.owns_provider and tenant and os.path.lexists(Path(tenant) / "provider.json"):
             lines.append("provider.json: will not be used")
         if environ is not None:
             if "HARTMESH_PRODUCT_PAYLOAD" in environ:
                 lines.append("HARTMESH_PRODUCT_PAYLOAD: will not be used")
-            if _shown(environ.get("HARTMESH_PRODUCT_NAME", "").strip(), "HARTMESH_PRODUCT_NAME", 40) not in (None, self.name):
+            old = environ.get("HARTMESH_PRODUCT_NAME", "").strip()
+            if old and _shown(old, "HARTMESH_PRODUCT_NAME", 40) != self.name:
                 lines.append("HARTMESH_PRODUCT_NAME: will not be used")
         return lines, not plain(today) or (today != self.name and not new_name)
 
