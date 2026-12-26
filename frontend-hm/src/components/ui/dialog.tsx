@@ -68,6 +68,17 @@ function DialogOverlay({
   );
 }
 
+/**
+ * A press that closes a dialog may be the first of two. The second then lands on the
+ * fading backdrop or on the page, and would take the focus from what the answer led to.
+ * The browser counts it as a repeat; the next press of its own ends the watch.
+ */
+function keepFocusFromRepeatedPress(event: MouseEvent) {
+  if (event.detail > 1) event.preventDefault();
+  else
+    document.removeEventListener("mousedown", keepFocusFromRepeatedPress, true);
+}
+
 function DialogContent({
   className,
   children,
@@ -97,6 +108,11 @@ function DialogContent({
           onOpenAutoFocus?.(event);
         }}
         onCloseAutoFocus={(event) => {
+          document.addEventListener(
+            "mousedown",
+            keepFocusFromRepeatedPress,
+            true,
+          );
           onCloseAutoFocus?.(event);
           if (event.defaultPrevented) return;
           // A registered Radix trigger has priority over the active element:

@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 
 import type {
   OwnWordsAnswer,
@@ -170,6 +170,21 @@ const row = (page: Page, title: string) =>
 const field = (page: Page, name: string) =>
   page.getByRole("textbox", { name, exact: true });
 const heading = (page: Page) => page.getByRole("heading", { level: 1 });
+/**
+ * Presses twice, the second time once what the first press began has the focus. A slow
+ * machine does this to any double click, and the second press lands where the first did.
+ */
+async function pressTwice(
+  page: Page,
+  control: Locator,
+  arrived: () => Promise<void>,
+) {
+  const at = (await control.boundingBox())!;
+  await page.mouse.click(at.x + at.width / 2, at.y + at.height / 2);
+  await arrived();
+  await page.mouse.down({ clickCount: 2 });
+  await page.mouse.up({ clickCount: 2 });
+}
 
 /** A phone shows the beginning first; the box is one press away. */
 async function openInstructions(page: Page, copy = words.en) {
@@ -492,7 +507,11 @@ test("other words replace changed instructions only after a yes, and Stop ends t
   await expect(question).toHaveCount(0);
   await expect(button(page, own.goOn)).toBeFocused();
   await button(page, own.goOn).press("Enter");
-  await question.getByRole("button", { name: words.en.replace }).dblclick();
+  await pressTwice(
+    page,
+    question.getByRole("button", { name: words.en.replace }),
+    () => expect(page.getByText(own.writing)).toBeFocused(),
+  );
 
   await expect(question).toHaveCount(0);
   await expect(page.getByText(own.writing)).toBeFocused();
@@ -508,7 +527,12 @@ test("other words replace changed instructions only after a yes, and Stop ends t
   // The yes from before does not outlive the answer to keep them.
   await button(page, "Change").click();
   await button(page, own.goOn).click();
-  await question.getByRole("button", { name: words.en.keepMine }).click();
+  await pressTwice(
+    page,
+    question.getByRole("button", { name: words.en.keepMine }),
+    () => expect(heading(page)).toBeFocused(),
+  );
+  await expect(heading(page)).toBeFocused();
   await expect(field(page, words.en.instructions)).toHaveValue("Own rules.");
 });
 
