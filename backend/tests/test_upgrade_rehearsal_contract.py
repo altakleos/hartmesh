@@ -28,14 +28,21 @@ from _compose_upgrade_rehearsal import (
     ASSIGNMENTS,
     BASE_ENV,
     CHECKS,
+    DEFAULT_MODEL,
     FIRST_PAGE_CHECKS,
     HOLDER_LABEL_FILTER,
     HOLDER_NAME_FILTERS,
+    KEPT_MODEL,
+    MARKED_MODEL,
+    MODEL_CHECKS,
     OPEN,
     PHASE_TESTS,
     RUNTIME_INSTANCE_FIELDS,
     SCENARIOS,
     SUPPORTED_PAIRS,
+    SYNTH_START_CHECKS,
+    TENANT_ROLES,
+    TENANT_ROLES_PATH,
     TENANT_STARTERS,
     TENANT_STARTERS_PATH,
     WAIT_REASONS,
@@ -102,10 +109,14 @@ from _compose_upgrade_rehearsal import (
     unpaired_refusals,
     waiting_for,
     waiting_line,
+    with_marked_models,
 )
 
 from app.gateway import first_page
+from deerflow.config.job_catalog import load_jobs
 from deerflow.config.starter_catalog import load_starters
+from deerflow.config.ui_config import RoleConfig
+from deerflow.mcp.service_catalog import ServiceCatalog
 
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOW = ROOT / ".github/workflows/upgrade-rehearsal.yml"
@@ -534,6 +545,9 @@ PINS = (
     ("assignments-go-on", "backend/app/gateway/answer_starts.py", '{"started": True}'),
     ("task-at-a-set-time", "backend/app/gateway/routers/synth_tasks.py", 'prefix="/api/synth-tasks"'),
     ("first-page-through-upgrade", "backend/app/gateway/routers/first_page.py", 'prefix="/api/first-page"'),
+    ("marked-models-and-chat-choices", "backend/app/gateway/routers/chat_model_choice.py", '"/api/model-choices/from-browser"'),
+    ("marked-models-and-chat-choices", "backend/app/gateway/routers/ai_models.py", '"/switch"'),
+    ("synths-and-jobs-through-upgrade", "backend/app/gateway/routers/agent_instances.py", '@router.get("/roles")'),
     ("first-page-through-upgrade", "backend/packages/harness/deerflow/persistence/migrations/versions/0098_first_page_marks.py", '"key": "before"'),
 )
 
@@ -1288,20 +1302,37 @@ def test_evidence_document_must_record_every_check_of_the_dispatch_as_passed(sce
     assert document_problems(document, way_back="snapshot", scenario=scenario)
 
 
-def test_the_first_page_checks_do_not_apply_to_a_release_that_has_the_page(tmp_path):
+@pytest.mark.parametrize("names", [FIRST_PAGE_CHECKS, MODEL_CHECKS, SYNTH_START_CHECKS])
+def test_checks_of_what_the_older_release_already_has_do_not_apply(names, tmp_path):
     evidence = Evidence(tmp_path / "evidence.json", way_back="snapshot")
     evidence.declare("synths-to-synths", "agents", "snapshot")
-    evidence.older_has_first_page()
-    assert [evidence.document["checks"][name]["outcome"] for name in FIRST_PAGE_CHECKS] == ["not-applicable"] * 2
+    evidence.already_in_older_release(names, "why")
+    assert [evidence.document["checks"][name]["outcome"] for name in names] == ["not-applicable"] * len(names)
     document = finished(pair="synths-to-synths")
-    document["older_release_has_first_page"] = True
-    assert len(document_problems(document, way_back="snapshot", scenario="agents")) == len(FIRST_PAGE_CHECKS)
-    for name in FIRST_PAGE_CHECKS:
+    document["already_in_older_release"] = list(names)
+    assert len(document_problems(document, way_back="snapshot", scenario="agents")) == len(names)
+    for name in names:
         document["checks"][name]["outcome"] = "not-applicable"
     assert document_problems(document, way_back="snapshot", scenario="agents") == []
     # Without that fact they have to pass.
-    del document["older_release_has_first_page"]
-    assert len(document_problems(document, way_back="snapshot", scenario="agents")) == len(FIRST_PAGE_CHECKS)
+    del document["already_in_older_release"]
+    assert len(document_problems(document, way_back="snapshot", scenario="agents")) == len(names)
+
+
+def test_the_old_list_of_roles_is_the_job_the_rehearsal_expects(tmp_path):
+    (tmp_path / TENANT_ROLES_PATH.name).write_text(json.dumps(TENANT_ROLES), encoding="utf-8")
+    found = load_jobs(None, tmp_path, (), ServiceCatalog([], (), verification=False))
+    assert [(job.id, job.instructions["en"]) for job in found.jobs] == [(role["id"], role["soul"]) for role in TENANT_ROLES]
+    assert found.problems == ()
+    # And the form the release before reads.
+    assert [RoleConfig.model_validate(role).id for role in TENANT_ROLES] == ["rehearsal-role"]
+
+
+def test_the_added_models_are_marked_and_the_default_stays_first():
+    listed = {"models": [{"name": DEFAULT_MODEL, "model": DEFAULT_MODEL}]}
+    found = with_marked_models(listed)["models"]
+    assert [(model["name"], model.get("starts_off", False)) for model in found] == [(DEFAULT_MODEL, False), (MARKED_MODEL, True), (KEPT_MODEL, True)]
+    assert len({model["model"] for model in found}) == 3 and len(listed["models"]) == 1
 
 
 def test_a_check_of_another_pair_must_stay_not_applicable():

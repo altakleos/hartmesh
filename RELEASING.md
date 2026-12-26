@@ -433,6 +433,19 @@ preferences, by which the page greets, is true exactly for those who had an
 answer. The restored release must have the same people. From a release that has
 the first page, both checks are `not-applicable`.
 
+Between releases with synths the jobs also compare rows. The candidate's start
+must change none of the synths, their people, switches, conversations or model
+choices, and the restored release must have them, the preferences and the
+new-chat rows as saved. From a release that only reports `starts_off`, the older
+release gets two marked models and an administrator switches one off and on.
+After the upgrade the other is off, a chat that had its own model goes on with
+it, and one that had the marked model is answered by the default with the choice
+kept. From a release without the new beginning of a synth, a `roles.json` in the
+old form lies in the tenant folder, instructions and people are as before and a
+synth is created from the job it gives. A check whose subject the older release
+already has is `not-applicable`. Switches of a person's own account for a synth
+are not seeded.
+
 Every job also compares who is an administrator. The upgrade must leave each
 account its role and its sessions and record one source per administrator. An
 administrator then gives the role on the page **People** and ends it, and
