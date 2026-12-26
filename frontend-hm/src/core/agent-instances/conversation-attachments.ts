@@ -160,6 +160,13 @@ export function useConversationAttachments({
   const pendingPartIds = attachments.files.flatMap((part) =>
     mapping.current.parts.get(part.id) == null ? [part.id] : [],
   );
+  const stored = new Set(
+    transfers.rows.flatMap((row) => (row.status === "saved" ? [row.id] : [])),
+  );
+  /** The browser files that are not in the conversation yet. */
+  const unsavedPartIds = attachments.files.flatMap((part) =>
+    stored.has(mapping.current.parts.get(part.id) ?? "") ? [] : [part.id],
+  );
   const uploading =
     transfers.rows.some((row) => row.status === "uploading") ||
     (!!instanceId &&
@@ -200,6 +207,7 @@ export function useConversationAttachments({
         : [],
     uploading,
     pendingPartIds,
+    unsavedPartIds,
     capture,
     restoreFiles,
     remove,
