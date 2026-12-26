@@ -61,6 +61,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Connections, switches, and saved setups for absent services are kept. Their connections read **Not available** until the service is restored in the pack and the Gateway is restarted.
 
 - Stored credentials are used only on their original service hosts. A changed host requires reconnecting or re-entering a client secret. The operator pack report lists the affected connections.
+- An MCP interceptor of your own (`mcpInterceptors`) now receives the product's request type instead of the client library's. Its fields (`name`, `args`, `server_name`, `headers`, `runtime`) and `override(...)` are the same; only a comparison with the library's class has to change.
+- A file, other than a picture, that an MCP service names by a link reaches the model as text with its name and, for a web address, the link. This now holds for every kind of connection. An error answer without text says what it consisted of.
 
 ### Web search
 
