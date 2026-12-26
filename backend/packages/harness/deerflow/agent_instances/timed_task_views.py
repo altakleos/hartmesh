@@ -18,6 +18,7 @@ from deerflow.agent_instances.work_states import _before, _sign
 from deerflow.persistence.agent_instances.human_input import HumanInputRequestRow
 from deerflow.persistence.agent_instances.model import AgentInstanceRow
 from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkEventRow, AgentWorkRow
+from deerflow.persistence.readers import one_moment
 from deerflow.persistence.scheduled_task_details.model import Held, ScheduledTaskDetailsRow, ScheduledTaskPieceRow
 from deerflow.persistence.scheduled_task_runs.model import ScheduledTaskRunRow
 from deerflow.persistence.scheduled_task_runs.projection import date_used_up
@@ -250,24 +251,25 @@ def _row(task, details, synth, newest, started, came, pieces, reader: str) -> di
 
 
 async def _rows(session, reader: str, *where) -> list[dict]:
+    """The session is one of ``one_moment``. A time can begin or end between two of these queries: the page would mix
+    before and after, and name an end it does not show, which counts as seen once the page is opened."""
     task, details, synth = ScheduledTaskRow, ScheduledTaskDetailsRow, AgentInstanceRow
     query = select(task, details, synth).join(details, details.task_id == task.id).join(synth, synth.id == details.instance_id)
     found = (await session.execute(query.where(task.context_mode == SYNTH_CONTEXT_MODE, synth.status != "deleted", *where).order_by(task.created_at.desc(), task.id.desc()))).all()
     task_ids = [row.id for row, _details, _synth in found]
     if not task_ids:
         return []
-    # First what the page names as its key, then what it shows. A time can come and end between two queries:
-    # named without being shown, it would count as seen when the page is opened. The other way round the next page names it.
-    came = await _came_last(session, task_ids)
     newest = await _newest(session, task_ids)
     started = await _newest(session, task_ids, _started())
+    came = await _came_last(session, task_ids)
     pieces = await _pieces(session, [beside.work_id for _time_row, beside in [*newest.values(), *started.values(), *came.values()]])
     return [_row(row, given, of, newest.get(row.id), started.get(row.id), came.get(row.id), pieces, reader) for row, given, of in found]
 
 
-async def of_person(session, user_id: str) -> list[dict]:
+async def of_person(sessions, user_id: str) -> list[dict]:
     """The tasks of the synths a person owns."""
-    return await _rows(session, user_id, ScheduledTaskRow.user_id == user_id, task_access.holds_task(user_id))
+    async with one_moment(sessions) as session:
+        return await _rows(session, user_id, ScheduledTaskRow.user_id == user_id, task_access.holds_task(user_id))
 
 
 class TimedTaskViews:
@@ -277,7 +279,7 @@ class TimedTaskViews:
         self.work, self._sf = work, work._sf
 
     async def of_synth(self, *, actor, instance_id: str) -> list[dict]:
-        async with self._sf() as session:
+        async with one_moment(self._sf) as session:
             await self.work._parent(session, actor, instance_id)
             return await _rows(session, actor.subject_id, ScheduledTaskDetailsRow.instance_id == instance_id, task_access.reads_task(actor.subject_id))
 
@@ -288,7 +290,7 @@ class TimedTaskViews:
         return await self.work._parent(session, actor, instance_id)
 
     async def get(self, *, actor, task_id: str) -> dict:
-        async with self._sf() as session:
+        async with one_moment(self._sf) as session:
             parent, _view = await self._visible(session, actor, task_id)
             (row,) = await _rows(session, actor.subject_id, ScheduledTaskRow.id == task_id)
             task, details = await session.get(ScheduledTaskRow, task_id), await session.get(ScheduledTaskDetailsRow, task_id)

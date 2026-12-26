@@ -18,3 +18,18 @@ async def reader_session(sessions: async_sessionmaker[AsyncSession]) -> AsyncIte
         # reader must instead retain its own rollback/connection return until
         # shutdown can safely let the engine owner dispose persistence.
         await await_drained(session.close())
+
+
+@asynccontextmanager
+async def one_moment(sessions: async_sessionmaker[AsyncSession]) -> AsyncIterator[AsyncSession]:
+    """A session whose queries all see the database as it was at the first of them. For reading only.
+
+    PostgreSQL otherwise shows each query what was committed until then, and
+    SQLite's driver begins no transaction for a query.
+    """
+    async with reader_session(sessions) as session:
+        if session.get_bind().dialect.name == "sqlite":
+            await (await session.connection()).exec_driver_sql("BEGIN")
+        else:
+            await session.connection(execution_options={"isolation_level": "REPEATABLE READ"})
+        yield session

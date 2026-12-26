@@ -117,9 +117,7 @@ async def list_scheduled_tasks_of_a_person(request: Request):
     """The person's own scheduled tasks, as they were released, and those of the synths they own, in one list."""
     actor, repo = await _actor(request), get_scheduled_task_repo(request)
     own = await _with_run_state(request, repo, await repo.list_by_user(actor.subject_id))
-    async with repo._sf() as session:
-        synths = await of_person(session, actor.subject_id)
-    synths = await with_rights(synths)
+    synths = await with_rights(await of_person(repo._sf, actor.subject_id))
     return {"tasks": [*({**task, "synth": None, "shared": False} for task in own), *synths]}
 
 
