@@ -76,8 +76,8 @@ def _seal(row, value):
     row.version += 1
 
 
-async def _start(db, version):
-    await company._lock(db)
+async def _start(db, actor, version):
+    await company.lock_for(db, actor)
     before = await _read(db)
     if version != before.version:
         raise company.Conflict("changed")
@@ -107,7 +107,7 @@ def _find(snapshot, key_id):
 
 async def add(sessions, actor, provider, address, value, *, version):
     async with sessions.begin() as db:
-        before = await _start(db, version)
+        before = await _start(db, actor, version)
         if any(row.provider == provider for row in before.keys):
             raise company.Conflict("duplicate")
         row = CompanySearchKey(id=str(uuid4()), provider=provider, address=address, added_by_id=actor.id, added_by=actor.label, added_at=datetime.now(UTC), models=[], first=False, version=0)
@@ -118,7 +118,7 @@ async def add(sessions, actor, provider, address, value, *, version):
 
 async def choose(sessions, actor, choice, *, version):
     async with sessions.begin() as db:
-        before = await _start(db, version)
+        before = await _start(db, actor, version)
         if choice.source == "company" and not any(row.provider == choice.provider for row in before.keys):
             raise company.Conflict("changed")
         _record(db, actor, "choose", choice)
@@ -126,7 +126,7 @@ async def choose(sessions, actor, choice, *, version):
 
 async def replace(sessions, actor, key_id, address, value, *, version):
     async with sessions.begin() as db:
-        before = await _start(db, version)
+        before = await _start(db, actor, version)
         row = _find(before, key_id)
         row.address = address
         _seal(row, value)
@@ -135,7 +135,7 @@ async def replace(sessions, actor, key_id, address, value, *, version):
 
 async def remove(sessions, actor, key_id, *, version):
     async with sessions.begin() as db:
-        before = await _start(db, version)
+        before = await _start(db, actor, version)
         row = _find(before, key_id)
         choice = before.choice
         if choice == Choice(row.provider, "company"):

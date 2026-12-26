@@ -356,7 +356,7 @@ async def switch(sessions, name: str, on: bool, actor: company.Actor, *, asked: 
     config = await asyncio.to_thread(get_app_config)
     providers = await asyncio.to_thread(company.catalogue, config)
     async with sessions.begin() as db:
-        await company._lock(db)
+        await company.lock_for(db, actor)
         merged, choices = await _merged(db, config, providers)
         infos = merged.row_infos()
         rows = [info.row() for info in infos]
@@ -415,7 +415,7 @@ async def choose_default(sessions, name: str, actor: company.Actor, *, seen: str
     config = await asyncio.to_thread(get_app_config)
     providers = await asyncio.to_thread(company.catalogue, config)
     async with sessions.begin() as db:
-        await company._lock(db)
+        await company.lock_for(db, actor)
         merged, choices = await _merged(db, config, providers)
         infos = {info.name: info for info in merged.row_infos()}
         if name not in infos:
