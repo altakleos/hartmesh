@@ -382,6 +382,47 @@ for (const zh of [false, true])
       }
     });
 
+for (const zh of [false, true])
+  test(`@phone no day of the week is wider than another, Chinese ${zh}`, async ({
+    page,
+    isMobile,
+  }) => {
+    const { form } = await open(page, { zh });
+    await form
+      .locator("select", { has: page.locator('option[value="weekly"]') })
+      .selectOption("weekly");
+    const days = form.getByRole("group", {
+      name: zh ? "星期" : "On",
+      exact: true,
+    });
+    const rows = async () => {
+      const boxes = await days
+        .getByRole("button")
+        .evaluateAll((all) => all.map((day) => day.getBoundingClientRect()));
+      expect(boxes).toHaveLength(7);
+      const wide = boxes.map(({ width }) => width);
+      expect(Math.max(...wide) - Math.min(...wide)).toBeLessThan(1);
+      return new Set(boxes.map(({ top }) => Math.round(top))).size;
+    };
+    for (const width of isMobile ? [320, 360] : [1120]) {
+      await page.setViewportSize({ width, height: 800 });
+      expect(await rows()).toBe(1);
+      await fits(page);
+    }
+    if (!isMobile) return;
+    await page.addStyleTag({ content: "html{font-size:200%!important}" });
+    // They may take several rows, but none is stretched over a row of its own.
+    expect(await rows()).toBeGreaterThan(1);
+    await fits(page);
+    expect(
+      await days
+        .getByRole("button")
+        .evaluateAll((all) =>
+          all.every((day) => day.scrollWidth <= day.clientWidth),
+        ),
+    ).toBe(true);
+  });
+
 test("@phone a change of a synth's task sends only what is different", async ({
   page,
 }) => {

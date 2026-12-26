@@ -151,8 +151,9 @@ export function AssignmentResponseForm({
   useEffect(() => {
     if (submission.stale) setOpen(false);
   }, [submission.stale]);
-  // What is being typed stays to be copied. An answer that is awaited or missing is told first.
-  const ended = review && withdrawn && !sending && !retry;
+  // What is being typed stays to be copied. What came of sent changes is told first.
+  const ended =
+    review && withdrawn && ![sending?.act, retry?.act].includes("changes");
   const typed = !!reason.trim();
   const endSaid = useRef<HTMLParagraphElement>(null);
   const hadEnded = useRef(ended);
@@ -451,7 +452,7 @@ export function AssignmentResponseForm({
       )}
       <Content
         {...(mobile ? { side: "bottom" as const } : {})}
-        aria-describedby={id + "help"}
+        aria-describedby={id + (ended ? "ended" : "help")}
         className="max-h-[95dvh] gap-3 overflow-y-auto p-4 wrap-anywhere"
         onOpenAutoFocus={(e) => {
           e.preventDefault();
@@ -474,8 +475,10 @@ export function AssignmentResponseForm({
             className={input}
             aria-invalid={!!invalid}
             aria-describedby={
-              (invalid ? id + "error" : id + "help") +
-              (resultOf === undefined ? "" : ` ${id}once`)
+              ended
+                ? id + "ended"
+                : (invalid ? id + "error" : id + "help") +
+                  (resultOf === undefined ? "" : ` ${id}once`)
             }
             disabled={locked}
             readOnly={ended}
@@ -490,6 +493,7 @@ export function AssignmentResponseForm({
         {ended && (
           <p
             ref={endSaid}
+            id={id + "ended"}
             tabIndex={-1}
             role="alert"
             className="text-destructive scroll-my-4"
@@ -498,15 +502,17 @@ export function AssignmentResponseForm({
           </p>
         )}
         {open && !ended && error}
-        <p className="text-muted-foreground -mt-2 text-sm" id={id + "help"}>
-          {review
-            ? copy.changeHelp(name)
-            : // Nobody else can open a task that is closed or of a private synth.
-              record.open_to_everyone === undefined || record.open_to_everyone
-              ? copy.whyHelp(name)
-              : copy.whyHelpAlone}
-        </p>
-        {resultOf !== undefined && (
+        {!ended && (
+          <p className="text-muted-foreground -mt-2 text-sm" id={id + "help"}>
+            {review
+              ? copy.changeHelp(name)
+              : // Nobody else can open a task that is closed or of a private synth.
+                record.open_to_everyone === undefined || record.open_to_everyone
+                ? copy.whyHelp(name)
+                : copy.whyHelpAlone}
+          </p>
+        )}
+        {!ended && resultOf !== undefined && (
           <p className="text-muted-foreground -mt-2 text-sm" id={id + "once"}>
             {copy.changeOnce(resultOf)}
           </p>
@@ -547,7 +553,23 @@ export function AssignmentResponseForm({
       </Content>
     </Modal>
   );
-  if (resultOf !== undefined && ended && !open) return null;
+  const unsent = ended && !open && typed && (
+    <div className="space-y-2">
+      <p role="status">
+        {t.synths.refusals["task-withdrawn"]}
+        {locale === "zh-CN" ? "" : " "}
+        {assignmentPagesTranslations(locale).copyTyped}
+      </p>
+      <textarea
+        data-theme-part="field"
+        aria-label={copy.change}
+        className={input}
+        readOnly
+        value={reason}
+      />
+    </div>
+  );
+  if (resultOf !== undefined && ended && !open) return unsent || null;
   if (resultOf !== undefined)
     return (
       <div className="space-y-3 border-t pt-3">
@@ -588,6 +610,7 @@ export function AssignmentResponseForm({
           )}
         </div>
         <p className="text-muted-foreground text-sm">{copy.meaning(name)}</p>
+        {unsent}
       </div>
     );
   const radio = (label: string, index: number) => (

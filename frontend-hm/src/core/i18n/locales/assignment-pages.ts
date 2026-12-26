@@ -80,6 +80,7 @@ const assignmentPagesEnglish = {
     completed:
       "This task is done, so changes can no longer be saved. You can still copy what you typed.",
   },
+  copyTyped: "You can still copy what you typed.",
   /** The same where what was typed is stored. */
   ended: {
     cancelled: "This task was withdrawn.",
@@ -305,6 +306,7 @@ const assignmentPagesChinese: typeof assignmentPagesEnglish = {
     cancelled: "此任务已撤回，无法再保存更改。你仍可以复制已输入的内容。",
     completed: "此任务已完成，无法再保存更改。你仍可以复制已输入的内容。",
   },
+  copyTyped: "你仍可以复制已输入的内容。",
   ended: {
     cancelled: "此任务已撤回。",
     completed: "此任务已完成。",

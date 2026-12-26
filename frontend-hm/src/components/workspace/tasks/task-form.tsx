@@ -649,9 +649,11 @@ export function TaskForm({
   // As it stands now, for what saving would end.
   const record =
     opened.editing?.kind === "work" ? opened.editing.record : undefined;
+  // A result that waits for review is asked about, too, but is no question.
   const asks =
-    !!record?.human_input_request_id ||
-    (!!record?.blocker && !record.blocker.resolution);
+    record?.status !== "submitted" &&
+    (!!record?.human_input_request_id ||
+      (!!record?.blocker && !record.blocker.resolution));
   const works =
     !!record?.attempt &&
     ["starting", "running"].includes(record.attempt.status);
