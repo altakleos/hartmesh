@@ -2077,7 +2077,7 @@ export interface Translations {
     appsAndMore: (first: string, second: string, total: number) => string;
   };
   composer: {
-    stopReply: string;
+    stopCurrent: string;
     message: string;
     placeholder: string;
     attach: string;

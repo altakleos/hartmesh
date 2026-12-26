@@ -470,10 +470,10 @@ class AgentWork:
                 continue
             if source.space_id == parent.home_id:
                 if not await self._can_be_given(session, actor, parent, source.path):
-                    raise self._not_shared(parent, source.path)
+                    raise self._not_shared(parent)
                 continue
             if not work_files.in_company_shared(await work_files.company_shared_space(session), source.space_id, source.path):
-                raise self._not_shared(parent, source.path)
+                raise self._not_shared(parent)
             payload = source.model_dump()
             if not await self._can_read_source(session, actor, payload):
                 raise AgentDenied("Source is unavailable", reason="source-unavailable")
@@ -485,7 +485,7 @@ class AgentWork:
                 except AgentDenied:
                     continue
                 if not await self._can_read_source(session, principal, payload):
-                    raise self._not_shared(parent, source.path)
+                    raise self._not_shared(parent)
 
     @staticmethod
     async def _can_be_given(session, actor, parent, path):
@@ -499,8 +499,8 @@ class AgentWork:
         return here and await task_access.may_read(session, rest[0], actor.subject_id)
 
     @staticmethod
-    def _not_shared(parent, path):
-        return WorkRefused(f"Only files from {parent.name}'s library, from its tasks or from Company shared can be given to a task. Save the file to the library first.", reason="source-not-shared", file=path.rsplit("/", 1)[-1])
+    def _not_shared(parent):
+        return WorkRefused(f"Only files from {parent.name}'s library, from its tasks or from Company shared can be given to a task. Save the file to the library first.", reason="source-not-shared")
 
     async def _blocks_decision(self, session, actor, parent, source):
         """Whether a decision waits for a source the person cannot read.

@@ -4036,7 +4036,7 @@ export function InputBox({
                 variant="outline"
                 className="min-h-11 gap-1 px-2 aria-disabled:opacity-50"
                 // Its visible word comes first, so speech input finds it.
-                aria-label={t.composer.stopReply}
+                aria-label={t.composer.stopCurrent}
                 // Not `disabled`: that drops a keyboard reader's focus.
                 aria-disabled={stopDisabled || polishingInput}
                 onClick={polishingInput ? undefined : handleStopStreaming}

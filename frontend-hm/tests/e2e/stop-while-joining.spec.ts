@@ -140,7 +140,7 @@ async function openRunningChat(
   return {
     joins,
     seen,
-    stop: page.getByRole("button", { name: "Stop reply", exact: true }),
+    stop: page.getByRole("button", { name: "Stop current work", exact: true }),
     send: page.getByRole("button", { name: "Send", exact: true }),
     box: page.getByRole("textbox", { name: "Message", exact: true }),
     notice: page

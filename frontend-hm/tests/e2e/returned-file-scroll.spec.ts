@@ -536,7 +536,7 @@ test(
       });
       await expect.poll(() => Boolean(stream)).toBe(true);
       await expect(
-        page.getByRole("button", { name: "Stop reply", exact: true }),
+        page.getByRole("button", { name: "Stop current work", exact: true }),
       ).toBeVisible();
       await expect(page.getByText(start, { exact: true })).toBeInViewport();
       await expect
@@ -569,7 +569,7 @@ test(
         .poll(async () => (await measure(card)).fromBottom)
         .toBeLessThanOrEqual(2);
       await expect(
-        page.getByRole("button", { name: "Stop reply", exact: true }),
+        page.getByRole("button", { name: "Stop current work", exact: true }),
       ).toBeVisible();
     } finally {
       stream?.end();

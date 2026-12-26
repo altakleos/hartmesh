@@ -434,7 +434,9 @@ test("@phone a stopped reply stays marked through more sends and can be asked ag
 
   await page.goto(chat);
   await expect(page.getByText(answer.content)).toBeVisible();
-  await page.getByRole("button", { name: "Stop reply", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Stop current work", exact: true })
+    .click();
   const stoppedNotice = page
     .getByRole("status")
     .filter({ hasText: "You stopped this reply." });
@@ -495,7 +497,7 @@ for (const recovers of [true, false]) {
     await page.goto(chat);
     await expect(page.getByText(answer.content, { exact: true })).toBeVisible();
     await expect(
-      page.getByRole("button", { name: "Stop reply", exact: true }),
+      page.getByRole("button", { name: "Stop current work", exact: true }),
     ).toBeVisible();
     disconnect();
     const waiting = page

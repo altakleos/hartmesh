@@ -1,3 +1,4 @@
+import type { VisibleWorkSource } from "@/core/agent-instances/api";
 import type { Translations } from "@/core/i18n/locales/types";
 import { sentenceSubject } from "@/core/i18n/sentence-subject";
 
@@ -14,6 +15,26 @@ export interface RefusalDetails {
   person?: string;
   file?: string;
   extra?: Record<string, unknown>;
+}
+
+/**
+ * The name of a file that may not be given, from what this reader is shown of the
+ * sources: only where one alone can be it, for the server names none. A file of
+ * the library is never refused.
+ */
+export function refusedFile(
+  sources: readonly VisibleWorkSource[] | undefined,
+  homeId: string | null | undefined,
+): string {
+  const [one, ...others] = (sources ?? []).filter(
+    (source) =>
+      source.kind !== "space_file" ||
+      source.space_id !== homeId ||
+      !source.path.startsWith("library/"),
+  );
+  return one?.kind === "space_file" && !others.length
+    ? (one.path.split("/").at(-1) ?? "")
+    : "";
 }
 
 function count(extra: Record<string, unknown> | undefined, key: string) {
@@ -132,10 +153,7 @@ export function synthRefusal(
     case "storage-busy":
       return t.agentInstances.filesBusy(name);
     case "source-not-shared":
-      return copy["source-not-shared"](
-        name,
-        file || (typeof extra?.file === "string" ? extra.file : ""),
-      );
+      return copy["source-not-shared"](name, file);
     default:
       return null;
   }

@@ -1271,7 +1271,7 @@ export function createEnUS(product: string): Translations {
             `${name}'s files are full, so nothing new can start. Delete files of a conversation you are in or a conversation only you are in.`,
         },
         "source-not-shared": (name, file) =>
-          `Only files in ${name}'s library, in its tasks or in Company shared can be given to a task. Save ${file || "the file"} to the library first, then choose it from there.`,
+          `Everyone ${name} is shared with must be able to open a file given to a task. Save ${file || "the file"} to ${name}'s library first, then choose it from there.`,
         "same-owner": (person, name) =>
           `${person} already owns ${name}, so nothing was changed.`,
         "not-yours":
@@ -2735,7 +2735,7 @@ export function createEnUS(product: string): Translations {
         `${first}, ${second} and ${total - 2} more`,
     },
     composer: {
-      stopReply: "Stop reply",
+      stopCurrent: "Stop current work",
       message: "Message",
       placeholder: "Type your message",
       attach: "Attach",

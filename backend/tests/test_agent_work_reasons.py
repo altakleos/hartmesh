@@ -264,9 +264,6 @@ async def test_delegation_codes_keep_existing_authority_and_sentences(work):
     await refused(ALICE, body.model_copy(update={"operation_id": operation(), "review_required": False}), AgentConflict, "review-required", "The adopted policy requires review")
     not_shared = "Only files from Analyst's library, from its tasks or from Company shared can be given to a task. Save the file to the library first."
     await refused(ALICE, body.model_copy(update={"operation_id": operation(), "sources": [WorkSource(space_id=operation(), path="guide.txt")]}), WorkRefused, "source-not-shared", not_shared)
-    with pytest.raises(WorkRefused) as refusal:
-        await service.delegate(actor=ALICE, instance_id=instance.id, request=body.model_copy(update={"operation_id": operation(), "sources": [WorkSource(space_id=operation(), path="drafts/guide.txt")]}))
-    assert refusal.value.extra == {"file": "guide.txt"}
     await refused(BOB, body.model_copy(update={"operation_id": operation(), "priority": "urgent"}), NotOwner, "not-owner", "Only alice, who owns Analyst, can do this.")
     async with sf() as session, session.begin():
         await session.delete(await session.get(AgentInstanceGrantRow, (instance.id, "bob")))

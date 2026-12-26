@@ -603,7 +603,10 @@ test("@phone while a reply is written, Stop and Send are in view in a low window
   await keepReplying(page);
   await page.goto(route);
   await ready(page);
-  const stop = page.getByRole("button", { name: "Stop reply", exact: true });
+  const stop = page.getByRole("button", {
+    name: "Stop current work",
+    exact: true,
+  });
   await expect(stop).toBeVisible();
   for (const [width, height] of [
     [640, 360],

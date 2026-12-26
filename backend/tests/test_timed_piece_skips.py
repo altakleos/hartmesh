@@ -698,5 +698,5 @@ async def test_a_refusal_keeps_its_code_beside_the_time(company):
     await company.give(details={"sources": [source(operation(), "library/gone.txt")]})
     await company.poll()
     ((time, piece),) = await company.history()
-    assert (time.error, piece.detail) == ("source-not-shared", {"code": "source-not-shared", "file": "gone.txt"})
+    assert (time.error, piece.detail) == ("source-not-shared", {"code": "source-not-shared"})
     assert await company.rows(RunRow) == [] and await company.rows(ScheduledTaskRunRow, ScheduledTaskRunRow.status == "queued") == []

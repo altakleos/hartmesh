@@ -39,6 +39,7 @@ import {
   type AgentBlock,
 } from "@/core/agent-instances/presentation";
 import {
+  refusedFile,
   synthRefusal,
   type RefusalReader,
 } from "@/core/agent-instances/refusals";
@@ -717,7 +718,10 @@ function WorkControls({
                     file:
                       typeof failure.extra.path === "string"
                         ? (failure.extra.path.split("/").at(-1) ?? "")
-                        : "",
+                        : refusedFile(
+                            intent.body.sources,
+                            instance.home_id,
+                          ),
                     extra: failure.extra,
                   }) ?? t.agentInstances.operationError)
                 : intent.kind === "command"
@@ -810,6 +814,7 @@ function WorkControls({
             refusal={refusedStart.refusal}
             action={refusedStart.action}
             capacity={capacity}
+            sources={detail.data.sources}
           />
         )}
       {pending && !form && (
@@ -2306,6 +2311,7 @@ function WorkDetail({
                     refusal={startFailure}
                     action={copy.resume}
                     capacity={capacity}
+                    sources={record.sources}
                   />
                 )}
               {cannot && manager && (

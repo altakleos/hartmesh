@@ -63,6 +63,8 @@ export function whyRefused(
   copy: TaskFormTexts,
   reader: RefusalReader | null,
   gone: boolean,
+  /** The one file a refusal can be about, where the page knows it. */
+  file = "",
 ): WhyRefused {
   if (reader && gone) return { at: "who", text: copy.gone(reader.name) };
   const { reason = "", extra, status } = error;
@@ -89,9 +91,7 @@ export function whyRefused(
     return { at: "files", text: copy.fileGone(extra.file) };
   if (CHANGED.has(reason)) return { at: "save", text: copy.changed };
   const text =
-    reason === "unavailable"
-      ? null
-      : synthRefusal(t, reason, reader, { extra });
+    reason === "unavailable" ? null : synthRefusal(t, reason, reader, { file });
   return {
     at: text && ABOUT_WHO.has(reason) ? "who" : "save",
     text: text ?? t.agentInstances.operationError,

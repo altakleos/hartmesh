@@ -37,6 +37,7 @@ export function SynthTaskBox({
   reader,
   held,
   focus,
+  file,
   children,
 }: {
   task: SynthTaskDetail;
@@ -45,6 +46,8 @@ export function SynthTaskBox({
   /** The sentence of whoever paused all synths. */
   held: string;
   focus: RefObject<HTMLDivElement | null>;
+  /** The one file a refusal can be about. */
+  file: string;
   /** What can be pressed in it. */
   children?: ReactNode;
 }) {
@@ -134,14 +137,14 @@ export function SynthTaskBox({
         if (box.why === "waited_too_long")
           return [copy.why.queue_timeout, again ?? undefined];
         const detail = task.last?.detail;
-        const why =
-          detail?.code === "source-missing" && detail.file
-            ? join(page.fileGone(detail.file, name), isOwner && page.otherFile)
-            : detail?.code === "ceiling"
-              ? notAllowed
-              : synthRefusal(t, detail?.code, reader, {
-                  extra: detail ?? undefined,
-                });
+        const why = detail?.file
+          ? join(page.fileGone(detail.file, name), isOwner && page.otherFile)
+          : detail?.code === "ceiling"
+            ? notAllowed
+            : synthRefusal(t, detail?.code, reader, {
+                file,
+                extra: detail ?? undefined,
+              });
         return [page.didNotStart(when(box.at)), join(why, again) || undefined];
       }
       case "first":

@@ -1,5 +1,6 @@
 "use client";
 
+import { refusedFile } from "@/core/agent-instances/refusals";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronLeftIcon } from "lucide-react";
 import Link from "next/link";
@@ -410,7 +411,14 @@ function Page({
 
   const why =
     acts.refused &&
-    whyRefused(acts.refused, t, taskFormTranslations(locale), reader, false);
+    whyRefused(
+      acts.refused,
+      t,
+      taskFormTranslations(locale),
+      reader,
+      false,
+      refusedFile(task.sources, synth.home_id),
+    );
   const problem = acts.lost ? (
     <div
       ref={notice}
@@ -514,6 +522,7 @@ function Page({
                         : pages.held
                     }
                     focus={status}
+                    file={refusedFile(task.sources, synth.home_id)}
                   >
                     {buttons && (
                       <div className="flex flex-wrap gap-2 max-[767px]:[&>*]:grow">

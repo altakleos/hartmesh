@@ -430,7 +430,10 @@ test(
   async ({ page, hasTouch }) => {
     test.setTimeout(240_000);
     const field = await fieldOn(page, chatPath, true);
-    const stop = page.getByRole("button", { name: "Stop reply", exact: true });
+    const stop = page.getByRole("button", {
+      name: "Stop current work",
+      exact: true,
+    });
     await expect(stop).toBeVisible();
     await checkBlankGrid(page, field, hasTouch);
     await expectPressableTarget(stop, hasTouch ? 44 : 36);
@@ -462,7 +465,10 @@ test(
     await field.fill("Also check Thursday's delivery.");
     await page.getByRole("button", { name: "Send", exact: true }).click();
     await expect(field).toBeDisabled();
-    const stop = page.getByRole("button", { name: "Stop reply", exact: true });
+    const stop = page.getByRole("button", {
+      name: "Stop current work",
+      exact: true,
+    });
     await stop.focus();
     await expect(stop).toBeFocused();
     await press(page, hasTouch, await pointBelow(field));

@@ -156,8 +156,7 @@ class SynthWorker:
                 # The words are read again when there is room.
                 await pieces.discard(claim.occurrence_id, claim=claim)
                 raise Wait(reason) from exc
-            file = getattr(exc, "extra", {}).get("file")
-            raise CannotStart(reason or str(exc), {"code": reason, **({"file": file} if file else {})} if reason else None) from exc
+            raise CannotStart(reason or str(exc), {"code": reason} if reason else None) from exc
 
     def _request(self, owner_id: str):
         request = internal_request(self._app, owner_id)

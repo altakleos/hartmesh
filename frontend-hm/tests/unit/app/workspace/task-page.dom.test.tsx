@@ -591,11 +591,18 @@ describe("the page of a synth's task", () => {
         last: taskTime({
           at: AT,
           state: "could_not_start",
-          detail: { code: "source-not-shared", file: "stock.csv" },
+          detail: { code: "source-not-shared" },
         }),
+        sources: [
+          {
+            kind: "space_file",
+            space_id: "d".repeat(32),
+            path: "shared/stock.csv",
+          },
+        ],
       },
       { owner: "casey", piece: null },
-      /^It did not start [^.]+\. ?Only files in Nova's library, .+ Save stock\.csv to the library first/,
+      /^It did not start [^.]+\. ?Everyone Nova is shared with .+ Save stock\.csv to Nova's library first/,
     ],
     [
       "its only time came while the synth was paused",
