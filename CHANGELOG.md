@@ -49,6 +49,7 @@ Whoever picked a model that goes, and every custom agent set to it, is answered 
 ### Repairs you may notice
 
 - **A new chat opens with less to load,** which counts on a phone with a slow connection. Since v2.2.0+hartmesh.139 every English new chat loaded the Chinese words too, and the parts of a synth's conversation came with every chat.
+- **A connected service's plain answer reaches the model once.** Since v2.2.0+hartmesh.131 it got many of them twice, and an answer of more than about 6,000 characters was cut to a preview, although 12,000 fit.
 - **Somebody who lost the administrator role can no longer finish a change** of models or keys that was still under way, and the page now says that only an administrator can.
 - A scheduled time that has passed no longer reads as coming.
 - "Ask everyone" keeps the keyboard focus when the server refuses.
