@@ -909,7 +909,9 @@ def test_static_breakpoint_resumes_with_null_input(isolated_app, checkpoint_mode
 
             def send_to_gateway(request):
                 assert "input" not in json.loads(request.content)
-                return client.request(request.method, f"/api{request.url.path}", content=request.content, headers=dict(request.headers))
+                answer = client.request(request.method, f"/api{request.url.path}", content=request.content, headers=dict(request.headers))
+                # The test client has an HTTP library of its own; the SDK needs an answer of its own.
+                return httpx.Response(answer.status_code, headers=answer.headers.multi_items(), content=answer.content)
 
             with httpx.Client(base_url="http://testserver", transport=httpx.MockTransport(send_to_gateway)) as transport:
                 sdk = SyncLangGraphClient(transport)

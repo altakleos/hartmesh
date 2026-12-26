@@ -1699,10 +1699,13 @@ def test_goal_mutations_reject_run_owned_by_another_worker() -> None:
     assert put_response.json()["detail"] == "Thread has a run in flight. Set the goal after the run finishes."
     assert delete_response.json()["detail"] == "Thread has a run in flight. Clear the goal after the run finishes."
     # The real Gateway errors must remain recognizable by the IM busy reply.
-    for response in (put_response, delete_response):
+    # Channels ask with ``httpx``, the test client with a library of its own.
+    for answer in (put_response, delete_response):
+        request = httpx.Request(answer.request.method, str(answer.request.url))
+        response = httpx.Response(answer.status_code, headers=answer.headers.multi_items(), content=answer.content, request=request)
         with pytest.raises(httpx.HTTPStatusError) as rejected:
             response.raise_for_status()
-        assert ChannelManager._is_goal_in_flight_error(rejected.value), response.request.method
+        assert ChannelManager._is_goal_in_flight_error(rejected.value), request.method
 
     assert goal_response.status_code == 200, goal_response.text
     assert goal_response.json()["goal"]["objective"] == "Original goal"
