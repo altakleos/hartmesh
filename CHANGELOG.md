@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Operator upgrade
 
+- MCP connections no longer use the package `langchain-mcp-adapters`, and it is not installed any more. **Before upgrading, change an MCP interceptor of your own (`mcpInterceptors`) that imports `langchain_mcp_adapters`: it would be skipped, with a warning in the log, and what it did for a call (a header, a check) would not happen.** An extension that needs the package cannot be installed beside this version.
+- `${NAME}` in the `env` of a personal stdio MCP connection, an administrator's own included, and in every connection where `DEER_FLOW_TENANT_WRITTEN_ENDPOINTS=on`, is now ordinary text. Before, the Gateway put the value of its own environment variable there. Connections that the operator configured still get the value; a name that is not set is logged.
+- A call of a local MCP server ends with "Connection closed" when its session is closed. Before, it could wait for good.
 - Upgrade the application and move the catalogue to `operator/product/connections/` together. Roll both back together. The previous version reports the new pack as unreadable. Either mismatch makes saved services unavailable.
 
 ### Service requests

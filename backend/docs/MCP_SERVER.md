@@ -327,6 +327,12 @@ the task poller indefinitely. Set it to `null` to disable:
 }
 ```
 
+In the `env` values of a stdio server that the operator configured, `${NAME}`
+is filled in from the Gateway's environment when the server starts, also in
+the middle of a value. A name that is not set stays as written, and a warning
+names it. In a personal connection, an administrator's own included, `${NAME}`
+is ordinary text.
+
 `tool_call_timeout` limits each individual stdio tool call in seconds. Ordinary
 durable-task submit/status/cancel calls also honor it for `http` and `sse`
 servers, independently of transport idle timeouts, so a live connection that
@@ -903,7 +909,8 @@ described in the rest of this document. With it:
   (HTTP 400, "Values that begin with `$` are not accepted for MCP connections
   on this deployment."). A personal connection's values, an administrator's
   included, were never substituted on any deployment, so a leading `$` there
-  is ordinary text and is accepted.
+  is ordinary text and is accepted. The same holds for `${NAME}` inside the
+  `env` values of a stdio server.
 - **Remote connections use public addresses.** Every HTTP/SSE connection the
   Gateway opens and every OAuth token request goes through the public-endpoint
   client: the address must be a public HTTP(S) one, it is checked at each
