@@ -100,9 +100,42 @@ def _unproved(house, *names):
 
 def test_where_no_single_author_is_proved_nobody_gets_it(house):
     chats = _unproved(house, *UNPROVED)
+    for what, request in {"renamed between replies": "write", "with a goal": "goal set"}.items():
+        chat = chats[what] = house.chat()
+        assert house.ask("toni", chat, request).status_code == 200
+        house.sql(NO_OWNER, chat=chat)
+    # Toni began it, and of her part only the words in Casey's are left.
+    for what, lost in {"the beginning is lost": " AND checkpoint_id <= :last", "all states are lost": ""}.items():
+        chat = chats[what] = house.chat()
+        [(last,)] = house.sql("SELECT max(checkpoint_id) FROM checkpoints WHERE thread_id = :chat", chat=chat)
+        house.sql("UPDATE threads_meta SET user_id = :casey WHERE thread_id = :chat", casey=house.ids["casey"], chat=chat)
+        assert house.ask("casey", chat, "run").status_code == 200
+        assert WORDS in house.ask("casey", chat, "state").text
+        house.sql(f"DELETE FROM checkpoints WHERE thread_id = :chat{lost}", chat=chat, last=last)
+        for table in ("runs", "run_events"):
+            house.sql(f"DELETE FROM {table} WHERE thread_id = :chat AND user_id = :toni", chat=chat, toni=house.ids["toni"])
+        assert lost == "" or WORDS in house.ask("casey", chat, "state").text
+        house.sql(NO_OWNER, chat=chat)
     listed, _changed = _listed(house)
     assert set(listed) == set(chats.values())
     assert all(entry["why"] and "author" not in entry for entry in listed.values())
+    assert {what for what, chat in chats.items() if "before_assign" not in listed[chat]} == {"nobody is named", "nothing is recorded"}
+
+    # One person is named in each of these, and where it is Casey it is the wrong one.
+    begun, older = "nothing in it is older than the first reply of the person named", "something in it is older than the first reply of the person named"
+    missing = "something of it is missing"
+    reasons = {
+        "renamed between replies": ("toni", begun),
+        "with a goal": ("toni", begun),
+        "Casey came later": ("casey", older),
+        "the beginning is lost": ("casey", missing),
+        "all states are lost": ("casey", missing),
+    }
+    for what, (person, why) in reasons.items():
+        entry = listed[chats[what]]
+        assert (entry["named"], entry["why"].startswith(why)) == ([house.ids[person]], True), (what, entry)
+    assert _assigned(house, chats["with a goal"], house.ids["toni"])["owner"] == house.ids["toni"]
+    assert [house.ask(person, chats["with a goal"], "messages").status_code for person in ("casey", "toni")] == [404, 200]
 
 
 def test_the_operator_lists_them_and_decides(house):

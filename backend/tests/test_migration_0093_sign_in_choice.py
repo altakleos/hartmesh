@@ -49,6 +49,10 @@ def test_a_sign_in_under_way_names_none_and_a_second_run_changes_nothing(before)
     command.stamp(before.config, PREVIOUS)
     before.upgrade(REVISION)
     assert (_columns(before), before.contents()) == (layout, contents)
+    # A new database has the shape of the newest release, so the upgrade goes that far, too, and keeps what was named.
+    before.upgrade("head")
+    assert before.rows(TABLE) == [{**earlier, "choice": "with", "switches_on": False, "switch_seen_at": None, "synth_id": None, "switched_on": None}]
+    layout = _columns(before)
 
     def renew(connection):
         connection.execute(sa.text(f"DROP TABLE {TABLE}"))
