@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "@rstest/core";
+import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 import { cleanup, render, screen, within } from "@testing-library/react";
 import { createRef } from "react";
 
@@ -17,6 +17,14 @@ import type {
 
 const last = "2026-10-16T13:00:00Z";
 const due = "2026-10-18T13:00:00Z";
+// Read when the next time is still to come, and no day is "today".
+beforeEach(() => {
+  rs.useFakeTimers({ toFake: ["Date"] });
+  rs.setSystemTime(new Date("2026-10-01T13:00:00Z"));
+});
+afterEach(() => {
+  rs.useRealTimers();
+});
 const task: ScheduledTask = {
   id: "inventory",
   title: "Check the warehouse register",

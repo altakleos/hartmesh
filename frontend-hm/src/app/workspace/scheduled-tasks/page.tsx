@@ -88,6 +88,7 @@ import type {
 import { isSynthTask, type AnyTask, type Given } from "@/core/synth-tasks/api";
 import { copyOf } from "@/core/synth-tasks/form";
 import { addressOf } from "@/core/synth-tasks/given";
+import { useComingTime } from "@/core/tasks/coming-time";
 import { taskURL } from "@/core/tasks/state";
 import { leaveFor } from "@/core/tasks/way-back";
 import { useThreadMetadata } from "@/core/threads/hooks";
@@ -338,6 +339,7 @@ export default function ScheduledTasksPage() {
     trigger.isPending ||
     remove.isPending;
   const off = scheduler.data && !scheduler.data.running;
+  const upcoming = useComingTime()(task?.next_run_at);
   const canRun = scheduler.data?.state !== "unavailable";
   const missingTask = (
     <div className="mx-auto max-w-3xl space-y-3 px-4 py-5">
@@ -1131,13 +1133,10 @@ export default function ScheduledTasksPage() {
                   stateOverride={
                     currentOutcome?.message === "saved" ? (
                       <p>{copy.saved}</p>
-                    ) : currentOutcome?.message === "scheduled" &&
-                      task.next_run_at ? (
+                    ) : currentOutcome?.message === "scheduled" && upcoming ? (
                       <p role="status">
                         {copy.scheduled(
-                          taskTimeFormat(task, locale, copy).when(
-                            task.next_run_at,
-                          ),
+                          taskTimeFormat(task, locale, copy).when(upcoming),
                         )}
                       </p>
                     ) : undefined

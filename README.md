@@ -4375,7 +4375,7 @@ requests.
 
 When the agent asks for clarification, the Web UI shows the structured response card but keeps the normal composer available. Users can complete the card or send a free-form chat message to bypass it; that message closes the latest pending clarification and becomes the agent's next input. Accompanying answer text stays outside the execution steps panel, and answering the request keeps previously completed text in the conversation while the agent continues.
 
-When you open a conversation, the Web UI retries an interrupted connection once while loading its details and history. If it still cannot load the conversation details, **Reload conversation** tries again.
+When you open a conversation, the Web UI tries again after an interrupted connection while loading its details and history, and reads its messages again after a 502, 503 or 504. If it still cannot load the conversation, **Reload conversation** tries again.
 
 Unsent Web UI composer drafts survive page reloads and switching between conversations within the same browser tab. Drafts are isolated by user, agent, and conversation, include the selected skill and explicit conversation references, and are cleared once a send is accepted. Project documents already attached to the thread also survive reloads; browser-local uploads and quoted message excerpts are not persisted.
 
@@ -5939,7 +5939,7 @@ a task keeps answering. Task-created conversations stay out of Recent chats
 unless you pin them. You can still find them in Chats or the task history.
 
 The Scheduled tasks list groups active, paused and finished tasks. Open a task
-to see its next time, what it does and the conversations from its history.
+to see its next time (left out once it has passed), what it does and the conversations from its history.
 The last result includes work you started with **Run now**. If the list or
 history fails to load, choose **Try again**.
 When a task runs, the conversation shows its name, the scheduled time and

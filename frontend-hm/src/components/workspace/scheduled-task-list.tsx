@@ -30,6 +30,7 @@ import {
   type AnyTask,
   type SynthTask,
 } from "@/core/synth-tasks/api";
+import { useComingTime } from "@/core/tasks/coming-time";
 import { groupScheduled } from "@/core/tasks/state";
 
 export { taskTimeFormat };
@@ -187,10 +188,14 @@ function OwnTaskRow({
         : group === "finished"
           ? CheckIcon
           : ClockIcon;
+  const coming = useComingTime();
+  const at = coming(task.next_run_at);
   const next = named
-    ? nextOf(task, locale, copy, schedulerRunning)
+    ? nextOf(task, locale, copy, coming, schedulerRunning)
     : schedulerRunning && task.next_run_at
-      ? copy.next(times.when(task.next_run_at))
+      ? at
+        ? copy.next(times.when(at))
+        : ""
       : copy.notRunning;
   const status = {
     next: review ? copy.repeatFailure : next,

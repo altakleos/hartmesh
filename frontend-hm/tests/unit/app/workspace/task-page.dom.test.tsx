@@ -292,6 +292,29 @@ describe("the page of a synth's task", () => {
     },
   );
 
+  test.each<[string, Partial<SynthTaskDetail>]>([
+    ["that comes next", {}],
+    ["while it waits", waiting("question")],
+    ["after a start that did not happen", refusedStart],
+  ])("its box names no passed time: %s", async (_name, task) => {
+    given({ ...task, next_run_at: "2026-01-05T15:00:00Z" });
+    await open();
+    expect(box() ?? "").not.toMatch(
+      /Runs next|It runs again|The next time|skipped|will not run Mon|Jan 5/,
+    );
+  });
+
+  test.each<[string, Partial<SynthTaskDetail>, RegExp]>([
+    ["its question", waiting("question"), /still waiting for your answer/],
+    ["that it may not start", { next_blocked: "ceiling" }, /./],
+    ["how it went last", {}, /^Last time: .+, done\.$/],
+  ])("with a passed time the box keeps %s", async (_name, task, kept) => {
+    given({ ...task, next_run_at: "2026-01-05T15:00:00Z" });
+    await open();
+    expect(box()).toMatch(kept);
+    expect(box()).not.toContain("Jan 5");
+  });
+
   test("closing it is sent for the task, and its page says so", async () => {
     given({ open_to_everyone: true, mine: "giver" });
     const heading = await open();

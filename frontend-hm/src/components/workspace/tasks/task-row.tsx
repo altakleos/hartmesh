@@ -27,6 +27,7 @@ import { parseCron } from "@/core/scheduled-tasks/cron";
 import { describeTaskSchedule } from "@/core/scheduled-tasks/task-overview";
 import type { ScheduledTask } from "@/core/scheduled-tasks/types";
 import type { SynthTask } from "@/core/synth-tasks/api";
+import { useComingTime } from "@/core/tasks/coming-time";
 import { taskStanding } from "@/core/tasks/state";
 import { cn } from "@/lib/utils";
 
@@ -90,15 +91,17 @@ export function TaskRow({
             {line}
           </span>
         )}
-        <span
-          data-line
-          className={cn(
-            "block text-sm",
-            tone === "bad" ? "text-bad" : "text-muted-foreground",
-          )}
-        >
-          {status}
-        </span>
+        {status && (
+          <span
+            data-line
+            className={cn(
+              "block text-sm",
+              tone === "bad" ? "text-bad" : "text-muted-foreground",
+            )}
+          >
+            {status}
+          </span>
+        )}
         {beneath && (
           <span data-line className="text-muted-foreground block text-sm">
             {beneath}
@@ -134,7 +137,10 @@ export function whoAndWhen(
   );
 }
 
-/** When it runs next: the day alone where the line above it says the clock. */
+/**
+ * When it runs next: the day alone where the line above it says the clock.
+ * Empty where the server's time has passed, which says nothing of the scheduler.
+ */
 export function nextOf(
   task: Pick<
     ScheduledTask,
@@ -142,9 +148,11 @@ export function nextOf(
   >,
   locale: string,
   copy: ScheduledTaskOverviewCopy,
+  coming: (at: string | null) => string | null,
   schedulerRunning = true,
 ) {
   if (!schedulerRunning || !task.next_run_at) return copy.notRunning;
+  if (!coming(task.next_run_at)) return "";
   const times = taskTimeFormat(task, locale, copy);
   const { cron } = task.schedule_spec;
   const clockIsSaid =
@@ -184,10 +192,12 @@ export function SynthTaskRow({
   const pages = assignmentPagesTranslations(locale);
   const texts = taskListsTranslations(locale);
   const times = taskTimeFormat(task, locale, copy);
+  const coming = useComingTime();
   const next = nextOf(
     task,
     locale,
     copy,
+    coming,
     schedulerRunning && task.next_blocked !== "ceiling",
   );
   const standing = taskStanding(task);
@@ -268,7 +278,8 @@ export function SynthTaskRow({
           "plain",
           standing.newResult ? (
             <>
-              <Strong>{texts.newResult}</Strong> · {next}
+              <Strong>{texts.newResult}</Strong>
+              {next && ` · ${next}`}
             </>
           ) : (
             next

@@ -13,6 +13,7 @@ const data = rs.hoisted(() => ({
   tasks: [] as ScheduledTask[],
   runs: [] as ScheduledTaskRun[],
   selected: "",
+  creating: false,
 }));
 rs.mock("@/core/auth/AuthProvider", () => ({
   useAuth: () => ({ user: { system_role: reader.role } }),
@@ -30,7 +31,13 @@ rs.mock("@/components/workspace/scheduled-task-notices", () => ({
 
 rs.mock("next/navigation", () => ({
   useSearchParams: () =>
-    new URLSearchParams(data.selected ? { task: data.selected } : {}),
+    new URLSearchParams(
+      data.creating
+        ? { new: "1" }
+        : data.selected
+          ? { task: data.selected }
+          : {},
+    ),
   usePathname: () => "/workspace/scheduled-tasks",
   useRouter: () => ({
     push: rs.fn(),
@@ -93,6 +100,22 @@ rs.mock("@/core/scheduled-tasks/hooks", () => {
   };
 });
 
+// The form for a new task: it saves what the list holds first.
+rs.mock("@/components/workspace/scheduled-task-form", () => ({
+  ScheduledTaskForm: (props: { onSaved: (task: ScheduledTask) => void }) => (
+    <button
+      type="button"
+      onClick={() => {
+        data.creating = false;
+        data.selected = data.tasks[0]!.id;
+        props.onSaved(data.tasks[0]!);
+      }}
+    >
+      Save the new task
+    </button>
+  ),
+}));
+
 import ScheduledTasksPage from "@/app/workspace/scheduled-tasks/page";
 import { GatewayApiError } from "@/core/api/errors";
 import { I18nContext } from "@/core/i18n/context";
@@ -121,6 +144,7 @@ afterEach(() => {
   data.tasks = [];
   data.runs = [];
   data.selected = "";
+  data.creating = false;
   refusal.error = null;
   refusal.reads.mockClear();
 });
@@ -386,4 +410,68 @@ describe("Scheduled task list states", () => {
       expect(refusal.reads).toHaveBeenCalledOnce();
     },
   );
+
+  it.each([
+    ["still names", 30_000, true],
+    ["no longer names", 120_000, false],
+  ])(
+    "the list and the details %s a time that passed %i ms ago",
+    (_name, ago, named) => {
+      selectActiveTask();
+      data.tasks = [
+        {
+          ...data.tasks[0]!,
+          next_run_at: new Date(Date.now() - ago).toISOString(),
+          last_error: null,
+          latest_scheduled_run: {
+            status: "success",
+            error: null,
+            finished_at: "2026-11-20T13:00:00Z",
+          },
+        },
+      ];
+      renderPage();
+      const row = screen.getByTestId("scheduled-task-item-review");
+      const item = row.textContent;
+      const detail = screen.getByTestId("scheduled-task-detail").textContent;
+      expect(item.includes("Next: ")).toBe(named);
+      expect(item).not.toContain("Not running now");
+      for (const line of row.querySelectorAll("[data-line]"))
+        expect(line.textContent).not.toBe("");
+      // Within a minute of it the details already say that it is due.
+      expect(detail.includes("Due now.")).toBe(named);
+      expect(detail).not.toContain("Runs next");
+    },
+  );
+
+  it.each([
+    ["names", 3_600_000, true],
+    ["does not name", -3_600_000, false],
+  ])(
+    "after saving a new task %s its first run, %i ms from now",
+    (_name, ahead, named) => {
+      selectActiveTask();
+      data.tasks = [
+        {
+          ...data.tasks[0]!,
+          next_run_at: new Date(Date.now() + ahead).toISOString(),
+        },
+      ];
+      data.creating = true;
+      renderPage();
+      fireEvent.click(
+        screen.getByRole("button", { name: "Save the new task" }),
+      );
+      const detail = screen.getByTestId("scheduled-task-detail").textContent;
+      expect(detail.includes("Scheduled. It runs first")).toBe(named);
+    },
+  );
+
+  it("does not say a task will try again at a passed time", () => {
+    selectActiveTask();
+    data.tasks = [{ ...data.tasks[0]!, next_run_at: "2026-11-20T13:00:00Z" }];
+    renderPage();
+    const detail = screen.getByTestId("scheduled-task-detail").textContent;
+    expect(detail).not.toMatch(/It will try again|Runs next/);
+  });
 });
