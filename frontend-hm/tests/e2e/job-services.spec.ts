@@ -700,7 +700,10 @@ for (const [language, copy] of Object.entries(words) as ["en" | "zh", Copy][]) {
     await expect(
       page.getByRole("radio", { name: said.repeats, exact: true }),
     ).toBeChecked();
-    await expect(page.getByText("Gardener").first()).toBeVisible();
+    // The synth is the one that does it.
+    await expect(
+      page.locator("select option:checked", { hasText: "Gardener" }),
+    ).toHaveCount(1);
     await picture(page, `time-form-${language}`);
     // Its task is there, and the person comes back.
     tasks.push({ id: "t1", schedule_type: "cron", withdrawn: null });
