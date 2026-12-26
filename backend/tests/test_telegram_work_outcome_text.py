@@ -34,9 +34,10 @@ def test_an_account_without_access_says_the_synth_is_not_available(kind):
 
 
 @pytest.mark.parametrize("kind,key", [("respond", "denied.respond"), ("decide", "denied.decide"), ("accept", "denied.accept"), ("changes_requested", "denied.changes")])
-@pytest.mark.parametrize("refusal", [AgentDenied("private words", reason="not-owner"), AgentDenied("private words", reason="ownerless"), NotGiver()])
+@pytest.mark.parametrize("refusal", [AgentDenied("private words", reason="not-owner"), AgentDenied("private words", reason="ownerless")])
 def test_what_is_not_this_persons_to_do_is_said_and_not_offered_again(kind, key, refusal):
     assert errors.text_key_for(kind, refusal) == key
+    assert errors.text_key_for(kind, NotGiver()) == "denied.not_giver"
 
 
 @pytest.mark.parametrize("kind", ["decide", "accept"])

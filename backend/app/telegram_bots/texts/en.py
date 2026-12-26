@@ -268,6 +268,7 @@ TEXTS: dict[str, str] = {
     "denied.accept": "Only the person whose task this is can accept this.",
     "denied.changes": "Only the person whose task this is can ask for changes.",
     "denied.other": "Only the person whose task this is can do that.",
+    "denied.not_giver": "Only whoever gave this task can do that.",
     "denied.permission": "Your account does not have the permission for this. Ask an administrator.",
     "stale.changed_resend": "This changed since the message was sent. The current version is below.",
     "stale.closed": "This question is closed.",

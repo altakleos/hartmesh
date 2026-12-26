@@ -10,10 +10,11 @@ from uuid import uuid4
 from sqlalchemy import select
 
 from app.telegram_bots.notifications import aware
+from app.telegram_bots.question_messages import MUTED, shows_nothing
 from app.telegram_bots.task_relations import is_told, may_start, relation_to, waits_for_reader
 from app.telegram_bots.work_actions import same_body
 from app.telegram_bots.work_event_facts import event_attempt, event_request, event_response
-from deerflow.agent_instances import agent_access
+from deerflow.agent_instances import agent_access, timed_tasks
 from deerflow.agent_instances.contract import AgentDenied
 from deerflow.agent_instances.timed_pieces import starts_again
 from deerflow.agent_instances.work import UNRESOLVED
@@ -25,8 +26,6 @@ from deerflow.spaces.contract import PrincipalRef
 _QUIET_KEYS = frozenset({"result.waiting_review", "attempt.stopped", "attempt.stopped_changed", "attempt.stopped_withdrawn", "request.answered", "result.accepted", "work.changed", "work.reopened"})
 # "request_route" is in the history of earlier releases only.
 _IGNORED = frozenset({"delegate", "outcome", "suggest", "stop", "derive", "input", "reconcile_mandate", "reconcile_attempt", "request_route"})
-# Why a question was not sent to somebody who wants no messages.
-MUTED = "not-wanted"
 
 
 def _acknowledged_control(control, parent):
@@ -232,6 +231,7 @@ class _Projection:
                 TelegramOutboxRow.request_id == self.request.id,
                 TelegramOutboxRow.class_ == "question",
                 ~TelegramOutboxRow.dedupe_key.startswith("edit:"),
+                *([~shows_nothing()] if timed_tasks.SYNTH_TASKS_READY else []),
             )
         )
         for intent, shown in candidates:

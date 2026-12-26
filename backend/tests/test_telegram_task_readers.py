@@ -141,6 +141,29 @@ async def test_who_reads_a_task_and_is_named_for_it_counts_as_something_that_mov
     assert await moved() is (change is not None)
 
 
+@pytest.mark.parametrize("switch", [True, False])
+async def test_that_a_question_could_not_be_shown_is_said_once(work_delivery, monkeypatch, switch):
+    e = work_delivery
+    monkeypatch.setattr(timed_tasks, "SYNTH_TASKS_READY", switch)
+    install(e)
+    refused = {"ok": False, "error_code": 400, "description": "Bad Request: message text is empty"}
+    for number in range(3):
+        if number:
+            e.identity = await e.plans.plan(e.link, request_id=e.request["id"], dedupe_key=f"ev:again-{number}")
+        async with e.db.sessions.begin() as writer:
+            for row in await writer.scalars(select(TelegramOutboxRow).where(TelegramOutboxRow.id != e.identity, TelegramOutboxRow.state == "pending")):
+                row.state = "sent"
+        e.clock.advance(10)
+        e.channel.bot.request.enqueue("sendMessage", status=400, body=refused)
+        await e.sender.tick()
+        await e.sender.drain()
+        async with e.db.sessions() as reader:
+            assert (await reader.get(TelegramOutboxRow, e.identity)).state == "failed", e.dispatch_errors
+    async with e.db.sessions() as reader:
+        notices = list(await reader.scalars(select(TelegramOutboxRow).where(TelegramOutboxRow.dedupe_key.startswith("delivery-failed:"))))
+    assert len(notices) == (1 if switch else 3)
+
+
 def summaries(e):
     from app.telegram_bots.summary_sources import SummaryReader
 

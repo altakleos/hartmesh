@@ -112,6 +112,42 @@ async def test_web_question_change_edits_original_acknowledged_message(work_deli
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("ended_id", ["0" * 32, "f" * 32])
+@pytest.mark.parametrize("shown", [True, False])
+async def test_the_change_reaches_the_card_that_was_sent_and_not_one_that_ended_before(work_delivery, monkeypatch, ended_id, shown):
+    """Both messages are as old as the question, so only their random ids are left to order them."""
+    from app.telegram_bots.work_question_edits import WorkQuestionEdits
+    from deerflow.agent_instances import timed_tasks
+
+    e = work_delivery
+    parent_id, identity = await changed_question(e, "answer")
+    monkeypatch.setattr(timed_tasks, "SYNTH_TASKS_READY", True)
+    async with e.db.sessions.begin() as writer:
+        parent = await writer.get(TelegramOutboxRow, parent_id)
+        ended = {column.key: getattr(parent, column.key) for column in TelegramOutboxRow.__mapper__.column_attrs}
+        parts = [{key: value for key, value in part.items() if key not in {"sent_at", "dispatched_at"}} | {"state": "pending", "message_ids": []} for part in parent.parts]
+        ended |= {"id": ended_id, "dedupe_key": parent.dedupe_key + ":ended", "state": "skipped", "skip_reason": "superseded", "sent_at": None, "message_id": None, "parts": parts}
+        writer.add(TelegramOutboxRow(**ended))
+        if not shown:
+            parent.state, parent.skip_reason, parent.sent_at, parent.message_id, parent.parts = "skipped", "no-access", None, None, parts
+    owner = WorkQuestionEdits(e.plans)
+    e.channel._services.work_question_edit_sources = owner
+    assert await owner.materialize(e.link, identity)
+    if shown:
+        message(e.channel.bot.request, "editMessageText", identity=3001)
+        assert await e.sender.tick() == 1
+        await e.sender.drain()
+    calls = [call.parameters for call in e.channel.bot.request.calls if call.endpoint == "editMessageText"]
+    assert [call["message_id"] for call in calls] == [3001] * shown, e.dispatch_errors
+    async with e.db.sessions() as reader:
+        assert (await reader.get(TelegramOutboxRow, identity)).state == ("sent" if shown else "skipped")
+        if shown:
+            group = (await reader.get(TelegramOutboxRow, parent_id)).parts[-1]["callback_group_id"]
+            controls = list(await reader.scalars(select(TelegramCallbackRow).where(TelegramCallbackRow.group_id == group)))
+            assert controls and all(row.consumed_at is not None for row in controls)
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("mode", ["missing", "wrong_ack"])
 async def test_question_update_never_replaces_a_missing_or_wrong_edit_anchor(work_delivery, mode):
     from app.telegram_bots.work_question_edits import WorkQuestionEdits

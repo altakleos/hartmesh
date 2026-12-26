@@ -14,13 +14,13 @@ that says so instead of one, and hears nothing of that question later either.
 import logging
 from datetime import timedelta
 
-from sqlalchemy import String, and_, case, cast, func, or_, select
+from sqlalchemy import and_, case, func, or_, select
 
 from app.telegram_bots.links import _snapshot
+from app.telegram_bots.question_messages import never_sent
 from app.telegram_bots.retention import OUTBOX_RETENTION_DAYS
 from app.telegram_bots.task_relations import waits_in_query
 from app.telegram_bots.work_event_facts import event_request
-from app.telegram_bots.work_event_intents import MUTED
 from deerflow.agent_instances import task_access, timed_tasks
 from deerflow.persistence.agent_instances.human_input import HumanInputRequestRow
 from deerflow.persistence.agent_instances.model import AgentInstanceRow
@@ -33,12 +33,6 @@ logger = logging.getLogger(__name__)
 TRIES_A_DAY = 3
 
 
-def _never_sent(message):
-    """Whether this message ended without telling its reader anything. One in a digest was told there."""
-    ended = message.state.in_(("skipped", "failed")) & message.sent_at.is_(None)
-    return ended & func.coalesce(message.skip_reason, "").not_in(("in-digest", MUTED)) & ~cast(message.parts, String).contains('"state": "sent"', autoescape=True)
-
-
 class QuestionReaders:
     def __init__(self, *, links, ask, clock):
         self.links, self.ask, self.clock = links, ask, clock
@@ -48,8 +42,8 @@ class QuestionReaders:
         link, request, message, settings = TelegramBotLinkRow, HumanInputRequestRow, TelegramOutboxRow, TelegramPersonSettingsRow
         now, revision = self.clock(), message.payload["work_event_intent"]["request_revision"].as_integer()
         about = and_(message.link_id == link.id, message.request_id == request.id, ~message.dedupe_key.startswith("edit:"), or_(revision.is_(None), revision == request.request_revision))
-        told = select(message.id).where(about, ~_never_sent(message)).correlate(link, request).exists()
-        tries = select(func.count(message.id)).where(about, _never_sent(message), message.closed_at > now - timedelta(days=1)).correlate(link, request).scalar_subquery()
+        told = select(message.id).where(about, ~never_sent(message)).correlate(link, request).exists()
+        tries = select(func.count(message.id)).where(about, never_sent(message), message.closed_at > now - timedelta(days=1)).correlate(link, request).scalar_subquery()
         last = and_(link.id == self._last[0], request.id > self._last[1])
         return (
             select(link.id, link.binding_generation, request.id)
@@ -106,7 +100,7 @@ class QuestionReaders:
             else:
                 return 0
             message = TelegramOutboxRow
-            for ended in await writer.scalars(select(message).where(message.link_id == identity, message.request_id == request_id, message.dedupe_key == f"event:{event.id}:question", _never_sent(message))):
+            for ended in await writer.scalars(select(message).where(message.link_id == identity, message.request_id == request_id, message.dedupe_key == f"event:{event.id}:question", never_sent(message))):
                 ended.dedupe_key += ":" + ended.id[:8]
             await writer.flush()
             return int(await self.ask(writer, _snapshot(binding), event))

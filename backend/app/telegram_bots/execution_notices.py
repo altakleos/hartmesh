@@ -33,7 +33,7 @@ _START_REASONS = {
     "superseded": "start.superseded",
 }
 # A Start is refused for the account's permissions ("ceiling"), because the task is somebody else's or because the person has no access to the synth.
-_ACCESS_REASONS = {"ceiling": "denied.start", "not-giver": "denied.other", "not-visible": "access.agent_off", "unavailable": "access.agent_off"}
+_ACCESS_REASONS = {"ceiling": "denied.start", "not-giver": "denied.not_giver", "not-visible": "access.agent_off", "unavailable": "access.agent_off"}
 
 
 def execution_notice(act, *, original=None, dispatch=None):

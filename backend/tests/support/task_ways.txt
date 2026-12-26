@@ -277,8 +277,6 @@ app/telegram_bots/result_suggestion_drafts.py: ResultSuggestionDrafts.open
 app/telegram_bots/result_suggestion_source.py: SuggestionOriginProjection.check_with_permissions SuggestionOriginProjection.extend
 app/telegram_bots/retention.py: status_cleanup_anchors
 app/telegram_bots/router.py: _instance_target _policy_owner _policy_reader read_policy
-# Compared before and after a read, never shown.
-app/telegram_bots/source_state.py: source_state
 app/telegram_bots/summary_sources.py: selection_query
 app/telegram_bots/task_changes.py: TaskChanges._admission TaskChanges._finish TaskChanges._question TaskChanges._standing _known
 app/telegram_bots/task_relations.py: <module> _relation has_in_hand holder_name owns_the_synth relation_to with_relations
@@ -364,6 +362,8 @@ app/telegram_bots/work_stop_retries.py: capture_stop_scope
 app/telegram_bots/work_suggestion_projection.py: WorkSuggestionProjection.extend
 app/telegram_bots/work_untied_delivery.py: _NoticeProjection.check
 app/telegram_bots/work_views.py: work_buttons
+# Compared before and after a read, never shown.
+app/telegram_bots/source_state.py: source_state
 
 [uses a step]
 # These use a step, or what reads a conversation, after the person was asked about, for the host, or to refuse. They hand out nothing of a task that the reader may not read.

@@ -59,7 +59,7 @@ WORK_REQUEST_KEYS = frozenset(
         "decide.done_line concealed.place_free "
         "ask.saved decide.saved review.changes_recorded ask.saved_echo ask.saved_file ask.saved_next ask.saved_running ask.saved_waiting ask.cant_saved ask.cant_saved_manager decide.saved_next decide.wait decide.comment_saved "
         "ask.saved_for ask.saved_for_nobody "
-        "review.done_line review.changes_saved denied.respond denied.decide denied.accept denied.changes denied.other denied.permission stale.changed_resend stale.closed stale.replaced stale.withdrawn act.unconfirmed"
+        "review.done_line review.changes_saved denied.respond denied.decide denied.accept denied.changes denied.other denied.not_giver denied.permission stale.changed_resend stale.closed stale.replaced stale.withdrawn act.unconfirmed"
     ).split()
 )
 

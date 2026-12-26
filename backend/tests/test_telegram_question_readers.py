@@ -1,6 +1,7 @@
 """Whoever becomes a reader of a task later is asked the question that still waits, and nobody is asked twice."""
 
 from datetime import UTC, datetime, timedelta
+from uuid import uuid4
 
 import pytest
 import pytest_asyncio
@@ -14,6 +15,7 @@ from app.telegram_bots.work_event_intents import WorkEventIntents
 from app.telegram_bots.work_question_readers import QuestionReaders
 from app.telegram_bots.work_requests import WorkRequestReader, present_request
 from deerflow.agent_instances import timed_tasks
+from deerflow.agent_instances.human_input_contract import Respond
 from deerflow.persistence.agent_instances.human_input import HumanInputRequestRow
 from deerflow.persistence.agent_instances.work import AgentWorkRow
 from deerflow.persistence.telegram_bots.model import TelegramOutboxRow, TelegramPersonSettingsRow
@@ -133,6 +135,22 @@ async def test_only_what_was_sent_or_is_on_its_way_counts_as_told(closed, stands
             await writer.execute(delete(TelegramOutboxRow).where(TelegramOutboxRow.request_id == closed.asked["id"], TelegramOutboxRow.id != first.id))
 
 
+@pytest.mark.parametrize("stands,changes", [("muted", 0), ("superseded", 0), ("sent", 1), ("waiting", 1)])
+async def test_an_answer_changes_only_a_message_that_is_there_or_on_its_way(closed, stands, changes):
+    e, end = closed.e, ENDS[stands][0]
+    if stands == "muted":
+        await closed.wants("none")
+    await closed.opens()
+    await closed.tick()
+    if stands in {"superseded", "sent"}:
+        await closed.ends(closed_at=closed.now, sent_at=closed.now if stands == "sent" else None, **{key: value for key, value in end.items() if key != "sent"})
+    await e.human.respond(actor=closed.peer, request_id=closed.asked["id"], request=Respond(operation_id=uuid4().hex, expected_request_revision=1, expected_assignment_revision=1, text="The maintained one."))
+    await closed.worker.tick()
+    async with e.db.sessions() as reader:
+        edits = list(await reader.scalars(select(TelegramOutboxRow).where(TelegramOutboxRow.request_id == closed.asked["id"], TelegramOutboxRow.class_ == "question", TelegramOutboxRow.dedupe_key.startswith("edit:"))))
+    assert len(edits) == changes
+
+
 async def test_a_message_that_can_never_be_sent_is_not_tried_without_end(closed):
     await closed.opens()
     asked = 0
@@ -183,7 +201,6 @@ async def test_an_account_that_is_on_again_is_asked_what_waits_since(closed):
 
 
 async def test_a_result_to_review_goes_to_the_synths_owner_only_once_the_giver_has_left(actions, monkeypatch):
-    from uuid import uuid4
 
     from deerflow.agent_instances.work_execution_contract import ReportWork
 
