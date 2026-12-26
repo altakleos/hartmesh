@@ -6,6 +6,7 @@ const featureState = rs.hoisted(() => ({
   companyName: "Example Customer",
 }));
 rs.mock("@tanstack/react-query", () => ({
+  useQueryClient: () => ({ getQueryCache: () => ({ find: () => undefined }) }),
   useQuery: ({
     select,
   }: {

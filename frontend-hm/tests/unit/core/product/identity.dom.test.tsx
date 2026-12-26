@@ -45,7 +45,7 @@ rs.mock("@tanstack/react-query", () => ({
       : undefined,
     isError: aboutState.error,
   }),
-  useQueryClient: () => ({}),
+  useQueryClient: () => ({ getQueryCache: () => ({ find: () => undefined }) }),
 }));
 rs.mock("@/components/ui/sidebar", () => ({
   useSidebar: () => ({ state: "expanded" }),

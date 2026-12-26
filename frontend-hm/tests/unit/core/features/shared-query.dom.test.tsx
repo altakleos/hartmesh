@@ -308,31 +308,61 @@ it("closes management controls after a successful discovery is followed by a ref
   );
 });
 
-it("shows what stands for a failed read, although showing it asks again", async () => {
-  mockedFetch.mockImplementation(async () => {
-    throw new Error("No answer");
-  });
-  let mounted = 0;
-  function Notice() {
+it("a failure that brings new readers is not asked again by them, but later", async () => {
+  mockedFetch.mockRejectedValue(new Error("Offline"));
+  let shown = 0;
+  function Failure() {
     useBranding();
     useEffect(() => {
-      mounted += 1;
+      shown += 1;
     }, []);
     return <p>Not available</p>;
   }
-  function Page() {
-    return useStorage().isRead ? <Notice /> : <p>Reading</p>;
+  // As a page does that shows one thing while it reads and another afterwards.
+  function Page({ late = false }) {
+    const { isLoading } = useStorage();
+    return (
+      <>
+        {isLoading ? <p>Reading</p> : <Failure />}
+        {late && <Failure />}
+      </>
+    );
+  }
+  const client = newClient();
+  const page = (late: boolean) => (
+    <QueryClientProvider client={client}>
+      <Page late={late} />
+    </QueryClientProvider>
+  );
+  const app = render(page(false));
+  await screen.findByText("Not available");
+  await act(() => new Promise((resolve) => setTimeout(resolve, 100)));
+  expect(shown).toBe(1);
+  expect(mockedFetch).toHaveBeenCalledTimes(3);
+
+  const now = Date.now();
+  const clock = rs.spyOn(Date, "now").mockReturnValue(now + 31_000);
+  mockedFetch.mockImplementation(async () => Response.json(response));
+  app.rerender(page(true));
+  await waitFor(() => expect(mockedFetch).toHaveBeenCalledTimes(4));
+  clock.mockRestore();
+});
+
+it("what was given up on stays read while it is asked again", async () => {
+  mockedFetch.mockRejectedValue(new Error("Offline"));
+  const read: boolean[] = [];
+  function Reader() {
+    const { isRead, refetch } = useStorage();
+    if (read.at(-1) !== isRead) read.push(isRead);
+    return <button onClick={() => void refetch()}>Again</button>;
   }
   render(
     <QueryClientProvider client={newClient()}>
-      <Page />
+      <Reader />
     </QueryClientProvider>,
   );
-  screen.getByText("Reading");
-  // Three times for the page, three times for the notice, and that is all.
+  await waitFor(() => expect(read).toEqual([false, true]));
+  act(() => screen.getByRole("button").click());
   await waitFor(() => expect(mockedFetch).toHaveBeenCalledTimes(6));
-  await act(() => new Promise((resolve) => setTimeout(resolve, 100)));
-  screen.getByText("Not available");
-  expect(mounted).toBe(1);
-  expect(mockedFetch).toHaveBeenCalledTimes(6);
+  expect(read).toEqual([false, true]);
 });
