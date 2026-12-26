@@ -246,7 +246,8 @@ async def whose(session, work_ids, user_id) -> dict[str, dict]:
     nobody = _given_by.startswith("agent:")
     giver = case((_the_owners(), AgentInstanceRow.owner_id), (nobody, None), else_=_given_by)
     held = and_(agent_access.has_access(user_id), _in_hand(user_id))
-    why = case((~held, None), (or_(_the_owners(), nobody), GIVER), (_deleted(_given_by), ACCOUNT_DELETED), (has_left(_given_by), ACCOUNT_OFF), else_=GIVER)
+    # Asked for with ``held`` itself: without an owner it is unknown, and so is ``~held``.
+    why = case((held, case((or_(_the_owners(), nobody), GIVER), (_deleted(_given_by), ACCOUNT_DELETED), (has_left(_given_by), ACCOUNT_OFF), else_=GIVER)), else_=None)
     query = select(AgentWorkRow.id, giver, why).join(AgentInstanceRow, AgentInstanceRow.id == AgentWorkRow.instance_id).where(AgentWorkRow.id.in_(work_ids))
     return {work_id: {"giver_id": giver_id, "mine": mine} for work_id, giver_id, mine in await session.execute(query)}
 
