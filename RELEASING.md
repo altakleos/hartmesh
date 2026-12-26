@@ -395,12 +395,14 @@ definition. The job with synths grants the enabled connection to a shared synth.
 The older and candidate Gateways call its authenticated local MCP tool. If the
 older image includes the sign-in schema, the rehearsal seeds switches, a client,
 company and personal accounts and a pending sign-in with the installation's
-wrapping key. The candidate must open the existing ciphertext and preserve the
+wrapping key, and switches the personal account on for the shared synth. After
+the upgrade its owner must still see it on, limited as a shared synth is and
+with no amount to choose. The candidate must open the existing ciphertext and preserve the
 earlier fields of each row. When startup binds those credentials to their issued
 hosts, the rehearsal also checks the exact new host lists. Newly added connection
 or grant tables must start empty. Use
 `way_back=snapshot` when either schema is introduced. The candidate then writes
-new credential data and, where applicable, a personal synth grant. The restored
+new credential data. The restored
 older image must recover exactly the saved rows, definitions and grants. The
 evidence includes counts and digests. The rehearsal installs the example pack
 from the selected candidate commit and compares its digest with the installed
@@ -443,8 +445,7 @@ it, and one that had the marked model is answered by the default with the choice
 kept. From a release without the new beginning of a synth, a `roles.json` in the
 old form lies in the tenant folder, instructions and people are as before and a
 synth is created from the job it gives. A check whose subject the older release
-already has is `not-applicable`. Switches of a person's own account for a synth
-are not seeded.
+already has is `not-applicable`.
 
 Every job also compares who is an administrator. The upgrade must leave each
 account its role and its sessions and record one source per administrator. An

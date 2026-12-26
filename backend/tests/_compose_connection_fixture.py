@@ -99,6 +99,15 @@ def seed_accounts(engine, cipher, owner):
         )
 
 
+def switch_on_personal(engine, instance, owner):
+    """The personal account, switched on for one synth, as a release before the choice of amounts left it."""
+    with engine.begin() as db:
+        grants = sa.Table(GRANTS, sa.MetaData(), autoload_with=db)
+        chosen = {"choice": "with"} if "choice" in grants.c else {}
+        if not db.scalar(sa.select(sa.func.count()).select_from(grants).where(grants.c.agent_instance_id == instance, grants.c.connection_id == PERSONAL_ID)):
+            db.execute(grants.insert().values(agent_instance_id=instance, connection_id=PERSONAL_ID, user_id=owner, granted_at=datetime.now(UTC), **chosen))
+
+
 def verify_ciphertext(name, row, cipher):
     if name == "connection_clients":
         assert cipher.unwrap("connection-client:sample-suite:secret", row["client_secret_enc"]).key == "fixture-client-secret"
@@ -217,6 +226,12 @@ def candidate_change(engine, cipher, owner, instance):
     if not populated:
         seed_accounts(engine, cipher, owner)
     now = datetime.now(UTC)
+    # Before the transaction below, which SQLite would otherwise hold against this one.
+    if GRANTS in tables and instance:
+        with engine.connect() as db:
+            seeded = bool(db.scalar(sa.text("SELECT count(*) FROM service_connections WHERE id=:id"), {"id": PERSONAL_ID}))
+        if seeded:
+            switch_on_personal(engine, instance, owner)
     with engine.begin() as db:
         if populated:
             accounts = sa.Table("service_connections", sa.MetaData(), autoload_with=db)
@@ -232,10 +247,6 @@ def candidate_change(engine, cipher, owner, instance):
             assert updated.rowcount == 1
         switches = sa.Table("connection_services", sa.MetaData(), autoload_with=db)
         db.execute(switches.insert().values(service_id="rehearsal-after-snapshot", enabled=False, enabled_by=owner, enabled_at=now))
-        if GRANTS in tables and instance and db.scalar(sa.text("SELECT count(*) FROM service_connections WHERE id=:id"), {"id": PERSONAL_ID}):
-            grants = sa.Table(GRANTS, sa.MetaData(), autoload_with=db)
-            chosen = {"choice": "with"} if "choice" in grants.c else {}
-            db.execute(grants.insert().values(agent_instance_id=instance, connection_id=PERSONAL_ID, user_id=owner, granted_at=now, **chosen))
     return True
 
 
@@ -259,6 +270,8 @@ def main(action, owner, instance, actor):
         assert action in {"seed", "inspect", "inspect-upgrade"}
         if action == "seed" and tables:
             seed_accounts(engine, cipher, owner)
+            if GRANTS in tables and instance:
+                switch_on_personal(engine, instance, owner)
         files = address_files(owner, instance, actor, "http://host.docker.internal:18080/rehearsal-mcp", seed=action == "seed")
         snapshot = {"files": files, "tables": stored_snapshot(engine, cipher)}
         if action == "inspect-upgrade" and (versions / "0064_connection_issued_hosts.py").is_file():

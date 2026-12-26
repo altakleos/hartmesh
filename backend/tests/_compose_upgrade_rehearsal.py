@@ -1294,7 +1294,18 @@ def with_marked_models(document: Mapping) -> dict:
 
 # Rows the older release wrote that neither a start of the candidate nor the way back may change. Two more tables
 # are written by the upgrade and by reading a page, so only the restored release is compared with them.
-UNTOUCHED_TABLES = ("agent_definition_revisions", "agent_instance_grants", "synth_connection_grants", "agent_instance_jobs", "agent_conversations", "thread_model_choices", "model_row_switches", "model_default_choice")
+UNTOUCHED_TABLES = (
+    "agent_instances",
+    "agent_definition_revisions",
+    "agent_instance_grants",
+    "synth_connection_grants",
+    "agent_instance_jobs",
+    "agent_conversations",
+    "agent_conversation_participants",
+    "thread_model_choices",
+    "model_row_switches",
+    "model_default_choice",
+)
 RESTORED_TABLES = (*UNTOUCHED_TABLES, "user_preferences", "first_page_rows")
 
 

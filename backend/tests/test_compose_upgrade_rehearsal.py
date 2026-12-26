@@ -50,7 +50,7 @@ if os.environ.get("GITHUB_ACTIONS") != "true" or os.environ.get("HARTMESH_VERIFY
 
 from _compose_administrators_fixture import compare_return as compare_administrators_return
 from _compose_administrators_fixture import compare_upgrade as compare_administrators_upgrade
-from _compose_connection_fixture import compare_candidate_write, compare_restore, compare_upgrade
+from _compose_connection_fixture import GRANTS, compare_candidate_write, compare_restore, compare_upgrade
 from _compose_gateway_restart import start_gateway, stop_gateway
 from _compose_search_key_fixture import compare_return as compare_search_key_return
 from _compose_search_key_fixture import compare_upgrade as compare_search_key_upgrade
@@ -488,6 +488,20 @@ def check_without_pack(r, candidate):
     return {"state": report["state"], "retained": report["orphans"], "by_address": "saved", "restored_digest": saved["digest"]}
 
 
+def check_personal_switch(r):
+    """The member's own account stays switched on for the shared synth, to a service whose actions are not sorted.
+
+    The older release has no pack, so what the synth is offered is read here first.
+    """
+    member = r.person("member")
+    (row,) = [row for row in member.request("GET", f"/api/agent-instances/{r.instances['shared']['id']}/my-connections").json()["connections"] if row["service_id"] == "sample-mail"]
+    (account,) = [service["personal"] for service in member.request("GET", "/api/connections").json()["services"] if service["service_id"] == "sample-mail"]
+    assert row["granted"] is True and row["state"] == account["state"] and row["state"] not in ("switched-off", "no-longer-offered"), (row, account)
+    # A shared synth gets the narrower tools, and there is no amount to choose.
+    assert row["limited"] is True and row["limit_note"] and "choice" not in row and "choices" not in row, row
+    return row
+
+
 def check_connection_upgrade(r):
     saved = r.saved["connections"]
     action = "inspect-upgrade" if saved["tables"] else "inspect"
@@ -498,6 +512,8 @@ def check_connection_upgrade(r):
     if before_binding is not None:
         detail["issued_hosts"] = "verified"
     r.saved["new_connection_tables"] = detail["new_empty_tables"]
+    if GRANTS in saved["tables"] and "shared" in r.instances:
+        detail["personal_switch"] = check_personal_switch(r)
     revision = os.environ.get("REHEARSAL_CANDIDATE_COMMIT") or required("GITHUB_SHA")
     with TemporaryDirectory() as folder:
         catalogue = release_pack(revision, Path(__file__).resolve().parents[2], Path(folder))
