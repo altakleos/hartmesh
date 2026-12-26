@@ -4,6 +4,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 from _storage_spaces_test_support import ALICE, BOB, operation
+from fastapi import HTTPException
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from test_agent_instances import instances as instances
@@ -20,8 +21,9 @@ from test_timed_task_acts import ask as ask
 from test_work_execution import execution as execution
 
 from app.gateway import answer_starts
+from app.telegram_bots.authority import AccessOff
 from deerflow.agent_instances import task_access, timed_tasks
-from deerflow.agent_instances.contract import AgentConflict, ExecutionUnavailable
+from deerflow.agent_instances.contract import AgentConflict, AgentDenied, ExecutionUnavailable
 from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow, AgentInstanceRow
 from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkEventRow, AgentWorkRow
 from deerflow.spaces.runtime_owner import StorageRuntimeUnavailable
@@ -306,6 +308,32 @@ async def test_the_work_that_asked_ends_between_the_look_and_the_start(room, mon
     monkeypatch.setattr(answer_starts, "pause", at_once)
     assert told(await room.answer(CASEY)) == ({"started": False, "waits_for": "bob"} if person_too else {"started": True})
     assert settled and len(room.launched) == (0 if person_too else 1)
+
+
+@pytest.mark.parametrize(
+    ("ended_by", "level"),
+    [
+        (RuntimeError("broken"), "ERROR"),
+        (HTTPException(500, "broken"), "ERROR"),
+        (AgentConflict("Reopen it", reason="work-closed"), "INFO"),
+        (AgentDenied("Unavailable"), "INFO"),
+        (AccessOff(), "INFO"),
+        (HTTPException(409, "No"), "INFO"),
+    ],
+    ids=lambda value: f"{type(value).__name__}-{getattr(value, 'status_code', '')}" if isinstance(value, Exception) else value,
+)
+async def test_a_fault_is_logged_as_one_and_a_refusal_is_not(room, monkeypatch, caplog, ended_by, level):
+    async def ends(*args, **kwargs):
+        raise ended_by
+
+    monkeypatch.setattr(answer_starts, "activate_work", ends)
+    await room.task.asks()
+    with caplog.at_level("INFO", logger=answer_starts.__name__):
+        assert told(await room.answer(CASEY)) == {"started": False, "waits_for": "bob"}
+    (line,) = [record for record in caplog.records if record.name == answer_starts.__name__]
+    assert (line.levelname, line.exc_info and line.exc_info[1]) == (level, ended_by if level == "ERROR" else None)
+    assert room.task.id in line.getMessage()
+    assert not [private for private in ("The second", "bob", "casey") if private in line.getMessage()]
 
 
 async def test_what_was_changed_since_is_not_started_by_the_answer_coming_again(room):

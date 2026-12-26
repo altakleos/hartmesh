@@ -21,18 +21,19 @@ from contextvars import Context
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
+from fastapi import HTTPException
 from sqlalchemy import and_, or_, select
 
 from app.gateway.work_execution import activate_work
-from app.telegram_bots.authority import internal_request, require
+from app.telegram_bots.authority import AccessOff, CeilingRefused, internal_request, require
 from deerflow.agent_instances import task_access, timed_tasks
-from deerflow.agent_instances.contract import NotGiver
+from deerflow.agent_instances.contract import AgentConflict, AgentDenied, NotGiver, Refusal
 from deerflow.agent_instances.work import ANSWERS, HELD_BY, UNRESOLVED, AgentWork
 from deerflow.agent_instances.work_execution_contract import ActivateWork
 from deerflow.agent_instances.work_files import derived
 from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkEventRow, AgentWorkRow
 from deerflow.runtime.user_context import bind_authenticated_user, set_current_user
-from deerflow.spaces.contract import PrincipalRef
+from deerflow.spaces.contract import InvalidPrincipal, PrincipalRef, SpaceConflict, SpaceDenied
 from deerflow.spaces.runtime_owner import StorageRuntimeUnavailable
 from deerflow.utils.file_io import await_drained
 
@@ -46,6 +47,8 @@ _ENDING = frozenset({"attempt-running", "attempt-unsettled", "work-changed"})
 # At a start of the Gateway the work of the one before is still being ended, and the synths' rooms are not ready yet.
 PATIENCE_AT_START = (5,) * 120
 _NOT_READY = frozenset({"restarting", "starting-elsewhere", "storage-busy", "execution-unavailable", "lifecycle-pending"})
+# What says no to a start as it should. Anything else that ends one is a fault.
+_REFUSALS = (Refusal, AgentDenied, AgentConflict, AccessOff, CeilingRefused, InvalidPrincipal, SpaceDenied, SpaceConflict, StorageRuntimeUnavailable)
 MISSED_FOR = timedelta(hours=1)
 # What the synth did since the answer that leaves nothing to start for it: it took the answer in, or asks something newer.
 _TAKEN_UP = ("assess_input", "request_input", "revise_input")
@@ -101,7 +104,10 @@ async def go_on(app, work, *, actor, instance_id, operation_id, at_start=False) 
         except Exception as exc:
             reason = "execution-unavailable" if isinstance(exc, StorageRuntimeUnavailable) else getattr(exc, "reason", None)
             if reason not in passes or seconds is None:
-                logger.info("Task %s does not go on with the answer it was given: %s", given.work_id, reason or type(exc).__name__)
+                if isinstance(exc, _REFUSALS) or (isinstance(exc, HTTPException) and exc.status_code < 500):
+                    logger.info("Task %s does not go on with the answer it was given: %s", given.work_id, reason or type(exc).__name__)
+                else:
+                    logger.error("Task %s could not go on with the answer it was given", given.work_id, exc_info=exc)
                 break
             await pause(seconds)
     if await _went_on(work, given):
