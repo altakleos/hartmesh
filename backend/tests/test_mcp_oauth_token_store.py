@@ -466,21 +466,70 @@ async def test_a_revoked_stored_chain_asks_to_reauthorize_without_blaming_the_ke
     assert endpoint.refresh_requests == ["refresh-0", "refresh-1"]
 
 
+# Bounds a wait for another thread. It passes only when the test fails.
+_PATIENCE = 30
+
+
+class _LeaseSteps:
+    """Two replicas on a database clock that only the test moves, so a busy machine cannot outrun a lease.
+
+    ``step`` moves it by two thirds of a lease. It then waits until the holder has
+    renewed its lease and its peer has been refused the refresh, both at the new time.
+    """
+
+    def __init__(self, monkeypatch, holder: McpOAuthTokenStore, peer: McpOAuthTokenStore) -> None:
+        # The lease is counted on this clock. In real time these are only how often the holder and its peer look.
+        monkeypatch.setattr(oauth_store, "REFRESH_LEASE_SECONDS", 0.06)
+        monkeypatch.setattr(oauth_store, "REFRESH_POLL_SECONDS", 0.02)
+        monkeypatch.setattr("deerflow.persistence.mcp_oauth_tokens.sql.db_now", lambda _dialect: sa.literal(self._now, sa.Double()))
+        self._now = 1000.0
+        self._changed = threading.Condition()
+        self._renewed_at = self._refused_at = 0.0
+        renew, claim = holder.renew, peer.claim
+
+        def observed_renew(*args, **kwargs):
+            now = self._now
+            held = renew(*args, **kwargs)
+            if held:
+                with self._changed:
+                    self._renewed_at = now
+                    self._changed.notify_all()
+            return held
+
+        def observed_claim(*args, **kwargs):
+            now = self._now
+            lease = claim(*args, **kwargs)
+            if lease is None:
+                with self._changed:
+                    self._refused_at = now
+                    self._changed.notify_all()
+            return lease
+
+        monkeypatch.setattr(holder, "renew", observed_renew)
+        monkeypatch.setattr(peer, "claim", observed_claim)
+
+    def step(self) -> None:
+        with self._changed:
+            self._now += oauth_store.REFRESH_LEASE_SECONDS * 2 / 3
+            assert self._changed.wait_for(lambda: self._renewed_at == self._now, _PATIENCE), "the holder did not renew its lease"
+            assert self._changed.wait_for(lambda: self._refused_at == self._now, _PATIENCE), "the peer was not kept waiting"
+
+
 class _SlowStreamingTokenServer:
-    """A real loopback token endpoint that streams its JSON body in slow chunks.
+    """A real loopback token endpoint that sends each piece of its JSON body when the test asks for it.
 
     HTTPX timeouts bound each read, not the whole response, so a body that
     keeps trickling in can outlive any fixed lease.
     """
 
-    def __init__(self, *, chunks: int, chunk_delay: float) -> None:
+    def __init__(self, *, chunks: int) -> None:
         import http.server
         import json as json_module
         import socketserver
-        import time as time_module
 
         self.requests: list[str] = []
         self.started = threading.Event()
+        self.next_piece = threading.Semaphore(0)
         endpoint = self
         current = {"refresh_token": "refresh-0", "generation": 0}
 
@@ -515,7 +564,7 @@ class _SlowStreamingTokenServer:
                     piece = payload[offset : offset + size]
                     self.wfile.write(f"{len(piece):x}\r\n".encode() + piece + b"\r\n")
                     self.wfile.flush()
-                    time_module.sleep(chunk_delay)
+                    endpoint.next_piece.acquire(timeout=_PATIENCE)
                 self.wfile.write(b"0\r\n\r\n")
 
         self._server = socketserver.ThreadingTCPServer(("127.0.0.1", 0), Handler)
@@ -537,20 +586,26 @@ def test_a_slow_token_response_keeps_its_lease_until_the_token_lands(session_fac
     for variable in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"):
         monkeypatch.delenv(variable, raising=False)
     monkeypatch.setenv("NO_PROXY", "127.0.0.1,localhost")
-    monkeypatch.setattr(oauth_store, "REFRESH_LEASE_SECONDS", 0.6)
-    monkeypatch.setattr(oauth_store, "REFRESH_POLL_SECONDS", 0.05)
 
-    # About 1.8 s of streaming: three times the lease.
-    with _SlowStreamingTokenServer(chunks=6, chunk_delay=0.3) as server:
+    pieces = 6
+    with _SlowStreamingTokenServer(chunks=pieces) as server:
         config = _config(token_url=server.url)
         a = _replica(session_factory, cipher, config)
         b = _replica(session_factory, cipher, config)
+        lease = _LeaseSteps(monkeypatch, a._token_store, b._token_store)
         with ThreadPoolExecutor(max_workers=2) as executor:
             first = executor.submit(lambda: asyncio.run(a.get_authorization_header(SERVER)))
-            assert server.started.wait(10), "replica A never reached the token endpoint"
-            second = executor.submit(lambda: asyncio.run(b.get_authorization_header(SERVER)))
-            assert first.result(timeout=20) == "Bearer access-1"
-            assert second.result(timeout=20) == "Bearer access-1"
+            try:
+                assert server.started.wait(_PATIENCE), "replica A never reached the token endpoint"
+                second = executor.submit(lambda: asyncio.run(b.get_authorization_header(SERVER)))
+                # The body takes four times the lease.
+                for _ in range(pieces):
+                    lease.step()
+                    server.next_piece.release()
+            finally:
+                server.next_piece.release(pieces)
+            assert first.result(timeout=_PATIENCE) == "Bearer access-1"
+            assert second.result(timeout=_PATIENCE) == "Bearer access-1"
     assert server.requests == ["refresh-0"]
     (row,) = _rows(session_factory)
     assert (row.version, row.refresh_lease_owner) == (1, None)
@@ -678,34 +733,25 @@ def test_request_fingerprint_follows_token_request_parameters_not_the_chain():
 def test_lease_renews_while_the_http_client_loads_tls_trust(session_factory, cipher, endpoint, monkeypatch):
     """Both replicas wait for one exchange even with a blocked client constructor."""
     entered = threading.Event()
-    renewed = threading.Event()
     release = threading.Event()
     constructor = httpx.AsyncClient
-    renew = McpOAuthTokenStore.renew
-    monkeypatch.setattr(oauth_store, "REFRESH_LEASE_SECONDS", 1.5)
-    monkeypatch.setattr(oauth_store, "REFRESH_POLL_SECONDS", 0.05)
 
     def slow_client(*args, **kwargs):
         entered.set()
-        assert release.wait(8)
+        assert release.wait(_PATIENCE)
         return constructor(*args, **kwargs)
 
-    def observe_renew(self, key, lease_owner):
-        held = renew(self, key, lease_owner)
-        if held:
-            renewed.set()
-        return held
-
     monkeypatch.setattr(httpx, "AsyncClient", slow_client)
-    monkeypatch.setattr(McpOAuthTokenStore, "renew", observe_renew)
     a, b = (_replica(session_factory, cipher) for _ in range(2))
+    lease = _LeaseSteps(monkeypatch, a._token_store, b._token_store)
     with ThreadPoolExecutor(max_workers=2) as workers:
         first = workers.submit(lambda: asyncio.run(a.get_authorization_header(SERVER)))
         try:
-            assert entered.wait(4)
+            assert entered.wait(_PATIENCE)
             second = workers.submit(lambda: asyncio.run(b.get_authorization_header(SERVER)))
-            assert renewed.wait(3), "HTTP client setup blocked renewal of the live database lease"
+            for _ in range(3):
+                lease.step()
         finally:
             release.set()
-        assert first.result(5) == second.result(5) == "Bearer access-1"
+        assert first.result(_PATIENCE) == second.result(_PATIENCE) == "Bearer access-1"
     assert endpoint.refresh_requests == ["refresh-0"]
