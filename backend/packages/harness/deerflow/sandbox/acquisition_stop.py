@@ -3,12 +3,14 @@
 Cancelling an acquisition must not abandon it: a container being made would go on
 running with nobody holding it, under a lock already given back. Its callers
 therefore wait until it has ended before they let the cancellation through. That
-hides the Stop from the one part that has made nothing yet, the wait for a free
-place. This signal is what that part listens to. Everything after a place is taken
-ignores it and is finished or undone as before.
+hides the Stop from the two moments at which nothing exists: the wait for a free
+place, and the moment after a slow start was withdrawn and before it is made once
+more. This signal is what they listen to. A start that is under way ignores it and
+is finished or undone as before.
 
-Only a cancellation of the caller sets it, and only admission may read it, before
-it takes the place. A new layer that waits an acquisition out has to pass it on. It
+Only a cancellation of the caller sets it. Only admission may read it: before it
+takes the place, and before a creator that holds one makes its second attempt. A new
+layer that waits an acquisition out has to pass it on. It
 does not shorten every wait: the E2B provider still waits for its own capacity, 30
 seconds by default, and a second run of a synth still waits for the lock that the
 first one holds on their workspace.

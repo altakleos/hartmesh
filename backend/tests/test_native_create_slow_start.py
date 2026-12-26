@@ -23,7 +23,10 @@ from deerflow.community.aio_sandbox import aio_sandbox_provider as provider_modu
 from deerflow.community.aio_sandbox.local_backend import _START_TOKEN_LABEL
 from deerflow.community.aio_sandbox.native_creation import NativeCreateUnconfirmed
 from deerflow.config.paths import Paths, paths_scope
+from deerflow.runtime import RunManager, RunStatus
 from deerflow.runtime.turn_phases import turn_phases
+from deerflow.sandbox.acquisition_stop import stoppable_acquisition
+from deerflow.sandbox.lease import SandboxClientUnavailableError, SandboxLeaseManager
 from deerflow.spaces.docker import StorageHostUnqualified
 from deerflow.spaces.native_create_evidence import ATTEMPT_LABEL
 
@@ -195,25 +198,108 @@ def test_a_stop_during_a_slow_start_leaves_no_second_attempt_in_a_thread(start):
     assert not docker.containers and not chat.provider._starting
 
 
-def test_a_stop_during_a_slow_start_leaves_no_second_attempt_on_the_loop(start):
+def test_the_shared_stop_signal_reaches_a_creator_in_a_thread(start):
     docker = SlowDocker("start")
     chat = start(docker)
 
-    async def stopped():
-        loop, task = asyncio.get_running_loop(), asyncio.current_task()
-        delivered = threading.Event()
+    async def scenario():
+        loop = asyncio.get_running_loop()
+        with stoppable_acquisition() as stop:
 
-        def stop():
-            loop.call_soon_threadsafe(lambda: (task.cancel(), delivered.set()))
-            assert delivered.wait(5)
+            async def tell():
+                stop()
 
-        docker.on_slow = stop
-        await chat.provider._create_sandbox_async("chat", "a", user_id="alice")
+            docker.on_slow = lambda: asyncio.run_coroutine_threadsafe(tell(), loop).result(5)
+            await asyncio.to_thread(chat.run, False)
 
-    with pytest.raises(asyncio.CancelledError):
-        asyncio.run(stopped())
+    with pytest.raises(provider_module._AcquisitionCancelledError):
+        asyncio.run(scenario())
     assert chat.local.create.call_count == 1 and docker.primaries == []
-    assert not docker.containers and not chat.provider._starting
+
+
+@pytest.fixture
+def tool_call(start, tmp_path, monkeypatch):
+    """Acquire as a chat's tool call does, through the lease manager and every lock.
+
+    Those layers wait a cancelled acquisition out instead of cancelling it, so a
+    creator called directly would not show whether a Stop reaches it.
+    """
+
+    def build(docker):
+        chat = start(docker)
+        provider = chat.provider
+        monkeypatch.setattr(type(provider), "requires_managed_chat_storage_validation", False)
+        monkeypatch.setattr(provider, "_ensure_skills_projection", lambda *_args: None)
+        monkeypatch.setattr(provider, "_reuse_in_process_sandbox", lambda *_args, **_kwargs: None)
+        monkeypatch.setattr(provider, "_sandbox_id_for_thread", lambda *_args: "a")
+        monkeypatch.setattr(provider, "_reclaim_warm_pool_sandbox", lambda *_args, **_kwargs: None)
+        monkeypatch.setattr(provider, "_thread_lock_path", lambda *_args, **_kwargs: tmp_path / "chat.lock")
+        monkeypatch.setattr(provider, "_recheck_cached_sandbox", lambda *_args, **_kwargs: None)
+        monkeypatch.setattr(provider, "_discover_thread_sandbox", lambda *_args, **_kwargs: None)
+        monkeypatch.setattr(provider, "_register_created_sandbox", lambda _thread, sandbox_id, _info, **_kwargs: sandbox_id)
+
+        async def acquire():
+            with paths_scope(Paths(tmp_path / "legacy")):
+                return await SandboxLeaseManager(provider).acquire_async("run", "chat", user_id="alice")
+
+        return chat, acquire
+
+    return build
+
+
+async def _until_the_run_is_told(run):
+    """Let the loop carry the cancellation down through the layers above the creator."""
+    while not run.cancelling():
+        await asyncio.sleep(0)
+    for _ in range(20):
+        await asyncio.sleep(0)
+
+
+# A person's Stop and an account that is turned off both cancel the run; a closing Gateway shuts its manager down.
+@pytest.mark.parametrize("end", ["cancelled", "gateway-closes"])
+def test_a_run_that_ends_during_a_slow_start_gets_no_second_attempt(tool_call, end):
+    docker = SlowDocker("start")
+    chat, acquire = tool_call(docker)
+
+    async def scenario():
+        loop, runs, ending = asyncio.get_running_loop(), RunManager(), []
+        record = await runs.create("chat", user_id="alice")
+        await runs.set_status(record.run_id, RunStatus.running)
+
+        async def end_run():
+            ending.append(asyncio.create_task(runs.cancel(record.run_id, action="interrupt") if end == "cancelled" else runs.shutdown(timeout=5)))
+            await _until_the_run_is_told(record.task)
+
+        docker.on_slow = lambda: asyncio.run_coroutine_threadsafe(end_run(), loop).result(5)
+        record.task = asyncio.create_task(acquire())
+        with pytest.raises(asyncio.CancelledError):
+            await record.task
+        await asyncio.gather(*ending)
+
+    asyncio.run(scenario())
+    assert chat.local.create.call_count == 1 and docker.primaries == []
+    assert not docker.containers and not docker.networks and not chat.provider._starting
+    assert chat.bridge.evidence.pending() == ()
+
+
+def test_a_tool_call_that_nobody_ended_gets_its_second_attempt(tool_call):
+    """The control: the same entry, so the two tests above cannot pass for another reason."""
+    docker = SlowDocker("start")
+    chat, acquire = tool_call(docker)
+    with pytest.raises(SandboxClientUnavailableError):
+        # Registration is not part of this fixture, so no client is there to bind.
+        asyncio.run(acquire())
+    assert chat.local.create.call_count == 2 and len(docker.primaries) == 1
+
+
+@both
+def test_a_provider_that_closed_during_a_slow_start_makes_no_second_attempt(start, asynchronous):
+    docker = SlowDocker("start")
+    chat = start(docker)
+    docker.on_slow = lambda: setattr(chat.provider, "_shutdown_called", True)
+    with pytest.raises(RuntimeError, match="shut down"):
+        chat.run(asynchronous)
+    assert chat.local.create.call_count == 1 and docker.primaries == []
 
 
 def test_the_warning_names_the_step_that_ran_out_of_time(start, caplog, monkeypatch):

@@ -5223,8 +5223,12 @@ class AioSandboxProvider(WarmPoolLifecycleMixin[SandboxInfo], SandboxProvider):
                     record_failed_attempt()
                     if not self._may_repeat_slow_start(sandbox_id, exc, repeat_until):
                         raise
-                    if _acquisition_cancelled():
+                    if _acquisition_cancelled() or acquisition_stopped():
                         raise _AcquisitionCancelledError(sandbox_id) from exc
+                    with self._lock:
+                        if self._shutdown_called:
+                            raise RuntimeError("Sandbox provider is shut down") from exc
+                        self._require_runtime_admission()
                     repeat_until = None
             self._record_create_provenance(info)
             self._own_before_readiness(sandbox_id, info)
@@ -5412,10 +5416,15 @@ class AioSandboxProvider(WarmPoolLifecycleMixin[SandboxInfo], SandboxProvider):
                     await run_sync_lifecycle_operation(self._cleanup_failed_creation, sandbox_id, exc.info)
                     raise
                 except Exception as exc:
-                    # A Stop during the attempt arrives as its cancellation, not here.
                     record_failed_attempt()
                     if not self._may_repeat_slow_start(sandbox_id, exc, repeat_until):
                         raise
+                    # The callers of a chat's acquisition wait it out, so the end of
+                    # its run does not cancel this task. It arrives as the signal of
+                    # ``acquisition_stop``, which admission reads for the first
+                    # attempt and this same check reads for the second.
+                    with self._lock:
+                        self._check_async_capacity_admission_locked()
                     repeat_until = None
             self._record_create_provenance(info)
             # Ownership is blocking store IO, offloaded like every other step here.
