@@ -545,6 +545,18 @@ def work_reply(body, turn, *, notice_revoked, notice_report, wrap_up):
                 )
             else:
                 return {"content": "Work acceptance complete."}
+        elif "acceptance:work:ask" in objective and (answers := json.loads(results[0]["content"]).get("responses")):
+            # Its question was answered and the work goes on: take the answer in, then report.
+            if len(results) == 1:
+                asked = json.loads(results[0]["content"])["request"]
+                basis = {key: asked[key] for key in ("id", "revision", "request_revision")} | {"response_ids": [answer["id"] for answer in answers]}
+                step, report = "answer", {"expected_revision": revision, "action": "assess_input", "statement": "The answer names the input.", "request_basis": basis}
+            elif len(results) == 2:
+                step, report = "outcome", {"expected_revision": json.loads(results[1]["content"])["revision"], "action": "outcome", "statement": "Acceptance outcome: the answer was used."}
+            else:
+                return {"content": "Work acceptance complete."}
+            operation = hashlib.sha256(f"{work_id}:{attempt_id}:{step}".encode()).hexdigest()[:32]
+            name, arguments = "report_work", {"report": {"operation_id": operation, **report}}
         elif "acceptance:work:ask" in objective:
             if len(results) == 1:
                 name, arguments = (

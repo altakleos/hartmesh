@@ -36,7 +36,8 @@ import json
 import os
 import time
 import uuid
-from datetime import UTC, datetime
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -55,6 +56,8 @@ from _compose_search_key_fixture import compare_upgrade as compare_search_key_up
 from _compose_upgrade_rehearsal import (
     ACCESS,
     AGENTS,
+    ASSIGNMENT_TABLES,
+    ASSIGNMENTS,
     HOLDER_LABEL_FILTER,
     HOLDER_NAME_FILTERS,
     HOME_FILES,
@@ -72,6 +75,7 @@ from _compose_upgrade_rehearsal import (
     Pair,
     access_problems,
     agent_identities,
+    assignments_given,
     bundle_images,
     default_catalogue_evidence,
     expected_listing,
@@ -98,7 +102,9 @@ from _compose_upgrade_rehearsal import (
     pending_space_operation_sql,
     protected_mark_sql,
     quiesce_problems,
+    reading_problems,
     receipts,
+    refused_readings,
     relabel_line,
     release_pack,
     release_product,
@@ -106,13 +112,15 @@ from _compose_upgrade_rehearsal import (
     scenario_env,
     schedule_problems,
     stored_agents,
+    stored_assignment_problems,
     surplus_line,
     telegram_thread_sql,
     top_entries,
     tree_problems,
+    waiting_for,
     waiting_line,
 )
-from test_compose_instance_acceptance import ARTIFACT, MARKER, Bundle, Person, await_execution_ready, eventually, required, synth_path
+from test_compose_instance_acceptance import ARTIFACT, MARKER, Bundle, Person, activate, await_attempt, await_execution_ready, eventually, required, synth_path, work_path
 
 pytestmark = pytest.mark.live
 
@@ -163,6 +171,7 @@ class Rehearsal:
         self.checks = Checks(self.evidence)
         self.env = scenario_env(self.scenario)
         self.people, self.user_ids, self.instances, self.threads, self.readers, self.homes, self.space_operations = {}, {}, {}, {}, {}, {}, {}
+        self.assignments = {}
         self.saved, self.start_logs = {}, {}
 
     def ran_agents(self):
@@ -734,7 +743,8 @@ def seed_synths(r, phase):
     settings = {"model": "acceptance-model", "skills": [], "allowed_subagents": []}
     admin, member = r.person("admin"), r.person("member")
     for name, sharing in (("private", "private"), ("shared", "shared")):
-        r.instances[name] = admin.request("POST", "/api/agent-instances", json={"creation_id": uuid.uuid4().hex, "name": f"Rehearsal {name}", "sharing": sharing, "brief": BRIEF, "settings": settings}, expected=201).json()
+        wanted = settings | ({"work_policy": {"review_required": False}} if sharing == "private" else {})
+        r.instances[name] = admin.request("POST", "/api/agent-instances", json={"creation_id": uuid.uuid4().hex, "name": f"Rehearsal {name}", "sharing": sharing, "brief": BRIEF, "settings": wanted}, expected=201).json()
     shared = r.instances["shared"]["id"]
     assert admin.request("PUT", f"/api/agent-instances/{shared}/sharing/{r.user_ids['member']}").json()["outcome"] in ("done", "unchanged")
     runs = {}
@@ -744,9 +754,92 @@ def seed_synths(r, phase):
         files = give_file(person, r.instances[name], thread, GIVEN)
         runs[label] = run_and_present(person, thread, files=files, presented=synth_path(thread, "outputs", "acceptance.txt"))
     phase["runs"] = runs
+    seed_assignments(r, phase)
     r.set_homes(r.older, r.instances)
     close_workspaces(r, r.older)
     r.saved["phase_1"] = observe(r)
+
+
+def held_by(r, label):
+    """The synth of an assignment, as the acceptance module's work helpers take it."""
+    return {"instance": r.instances[ASSIGNMENTS[label].synth]}
+
+
+def accept(r, person, label, *, expected=200):
+    """Accept the result that waits, as the page does: the exact outcome, and the request it waits by."""
+    url = work_path(held_by(r, label), r.assignments[label])
+    work = person.request("GET", url).json()
+    request = person.request("GET", f"/api/human-input/{work['human_input_request_id']}").json()
+    body = {
+        "operation_id": uuid.uuid4().hex,
+        "expected_revision": work["revision"],
+        "expected_assignment_revision": work["assignment_revision"],
+        "action": "accept",
+        "outcome_id": work["outcome"]["id"],
+        "evidence_revision": work["outcome"]["evidence_revision"],
+        "basis": "outcome_statement",
+        "acknowledge_unchecked_sources": True,
+        "request_basis": {key: request[key] for key in ("id", "revision", "request_revision")},
+    }
+    return person.request("POST", url + "/commands", json=body, expected=expected).json()
+
+
+def seed_assignments(r, phase):
+    """Every assignment this older release can leave, given, worked on and accepted through its own routes.
+
+    Where tasks start closed, whoever gave one opens it and accepts its result; before that the synth's owner accepted.
+    """
+    start_closed = r.person("admin").request("GET", "/api/features").json().get("synth_tasks") is True
+    for label, given in assignments_given(start_closed).items():
+        person, synth = r.person(given.giver), held_by(r, label)
+        body = {"operation_id": uuid.uuid4().hex, "objective": given.objective, "success_criteria": f"Rehearsal {label}"}
+        work = person.request("POST", work_path(synth), json=body, expected=201).json()
+        r.assignments[label] = work["id"]
+        if start_closed and given.synth == "shared" and not given.closed:
+            person.request("PUT", work_path(synth, work["id"]) + "/open-to-everyone", json={"open": True})
+        # The work before can still be leaving the only place there is.
+        eventually(lambda: "activation_receipt" in activate(person, synth, work, expected=(200, 409)), timeout=60, interval=2)
+        settled = await_attempt(person, synth, work["id"], {"succeeded", "failed"})
+        if given.accepted:
+            settled = accept(r, person if start_closed else r.person("admin"), label)
+        assert (settled["status"], settled["attempt"]["status"]) == (given.status, "succeeded"), (label, settled)
+    phase["assignments"] = r.assignments
+
+
+def read_assignment(person, synth, work_id):
+    """All that one person reads of an assignment, or the status they are refused with."""
+    url = work_path(synth, work_id)
+    answer = person.request("GET", url, expected=(200, 404))
+    if answer.status_code != 200:
+        return answer.status_code
+    work = answer.json()
+    read = {"work": work, "history": person.request("GET", url + "/history").json()["events"]}
+    if work["human_input_request_id"]:
+        read["request"] = person.request("GET", f"/api/human-input/{work['human_input_request_id']}").json()
+    if work["outcome"]:
+        read["file"] = person.request("GET", url + "/files/content", params={"path": "outputs/proof.txt"}).text
+    return read
+
+
+def read_assignments(r):
+    return {f"{label} read by {reader}": read_assignment(r.person(reader), held_by(r, label), work_id) for label, work_id in r.assignments.items() for reader in ("admin", "member")}
+
+
+def assignment_rows(bundle):
+    return {table: json.loads(bundle.psql(f"SELECT COALESCE(json_agg(t ORDER BY t.id), '[]') FROM {table} t")) for table in ASSIGNMENT_TABLES}
+
+
+def assignments_left(r):
+    return {label: ASSIGNMENTS[label] for label in r.assignments}
+
+
+def saved_assignments(r):
+    """The rows of the assignments and what each person reads of them, once nothing more is added on the older release."""
+    read = read_assignments(r)
+    refused = sorted(name for name, value in read.items() if value == 404)
+    assert refused == refused_readings(assignments_left(r)), refused
+    assert all(value["file"] == "WORK-ACCEPTANCE-PROOF\n" for value in read.values() if value != 404 and value["work"]["outcome"])
+    return {"read": read, "rows": assignment_rows(r.older)}
 
 
 def seed_no_agents(r, phase):
@@ -1176,6 +1269,112 @@ def check_stuck_schedule(r):
     return {"run_id": runs[0]["run_id"], "next_run_at": task["next_run_at"]}
 
 
+def attention(r, person):
+    """What waits for a person: the purpose of each question or review, otherwise the kind, and which assignment it is."""
+    page = person.request("GET", "/api/attention", params={"limit": 100}).json()
+    assert page["next_cursor"] is None, page
+    labels = {work_id: label for label, work_id in r.assignments.items()}
+    found = [(entry["request"]["purpose"], entry["request"]["work_id"]) if entry["kind"] == "request" else (entry["kind"], entry["work_id"]) for entry in page["entries"]]
+    return sorted((kind, labels.get(work_id, work_id)) for kind, work_id in found)
+
+
+def check_assignments(r):
+    """Everybody reads what they read and is refused what they were; nothing that ended before is told as new."""
+    current = read_assignments(r)
+    r.write("assignments-after-upgrade.json", current)
+    problems = reading_problems(r.saved["assignments"]["read"], current)
+    problems += stored_assignment_problems(assignment_rows(r.candidate)["agent_work"], r.assignments)
+    # What was open to the synth's people stays open to them, so either of them may answer.
+    for reader in ("admin", "member"):
+        if (found := attention(r, r.person(reader))) != (expected := waiting_for(reader, assignments_left(r))):
+            problems.append(f"{reader}'s Attention has {found}, not {expected}")
+    assert not problems, problems
+
+
+def check_assignments_go_on(r):
+    """The result is its giver's to accept, and the owner's answer lets the giver's work go on."""
+    agents_ready(r)
+    admin, member = r.person("admin"), r.person("member")
+    # Their account is on again by now, and nobody ever shared the synth with them.
+    stranger = sign_in(r.candidate, PERSON_EMAILS["leaver"], PERSON_PASSWORD)
+    try:
+        opened = [label for label, work_id in r.assignments.items() if read_assignment(stranger, held_by(r, label), work_id) != 404]
+        assert not opened, opened
+        assert attention(r, stranger) == []
+    finally:
+        stranger.client.close()
+
+    refused = accept(r, admin, "member-to-accept", expected=403)
+    assert refused["reason"] == "not-giver", refused
+    accepted = accept(r, member, "member-to-accept")
+    assert accepted["status"] == "completed" and accepted["review"]["actor_id"] == r.user_ids["member"], accepted
+
+    synth, work_id = held_by(r, "member-asks"), r.assignments["member-asks"]
+    before = member.request("GET", work_path(synth, work_id)).json()
+    question = admin.request("GET", f"/api/human-input/{before['human_input_request_id']}").json()
+    body = {"operation_id": uuid.uuid4().hex, "expected_request_revision": question["request_revision"], "expected_assignment_revision": question["assignment_revision"], "text": "The second one."}
+    answered = admin.request("POST", f"/api/human-input/{question['id']}/responses", json=body).json()
+    assert answered["started"] is True, answered
+
+    def ended():
+        work = member.request("GET", work_path(synth, work_id)).json()
+        return work if work["attempt"]["id"] != before["attempt"]["id"] and work["attempt"]["status"] in ("succeeded", "failed") else None
+
+    work = eventually(ended, timeout=180, interval=2)
+    # As its giver's work, though somebody else answered.
+    assert (work["status"], work["attempt"]["requester_id"]) == ("submitted", r.user_ids["member"]), work
+    assert work["outcome"]["statement"] == "Acceptance outcome: the answer was used.", work
+    now = assignments_left(r)
+    now["member-to-accept"] = replace(now["member-to-accept"], status="completed", accepted=True)
+    now["member-asks"] = replace(now["member-asks"], status="submitted")
+    waiting = attention(r, admin), attention(r, member)
+    assert waiting == (waiting_for("admin", now), waiting_for("member", now)), waiting
+    return {"answered": question["id"], "attempt": work["attempt"]["id"]}
+
+
+def check_task_at_a_set_time(r):
+    """The owner's private synth does it once, and only then it waits for them."""
+    agents_ready(r)
+    admin, member = r.person("admin"), r.person("member")
+    # The least distance is a minute, by the Gateway's clock.
+    due = datetime.now(UTC) + timedelta(seconds=90)
+    body = {
+        "operation_id": uuid.uuid4().hex,
+        "instance_id": r.instances["private"]["id"],
+        "objective": "acceptance:work:outcome",
+        "name": "Rehearsal at a set time",
+        "schedule_type": "once",
+        "schedule_spec": {"run_at": due.isoformat()},
+        "timezone": "UTC",
+    }
+    task = admin.request("POST", "/api/synth-tasks", json=body, expected=201).json()["id"]
+
+    def results():
+        entries = admin.request("GET", "/api/attention", params={"limit": 100}).json()["entries"]
+        return [entry for entry in entries if entry["kind"] != "request" and entry["task"]["id"] == task]
+
+    first = eventually(results, timeout=360, interval=5)
+    # The scheduler looks for due tasks every few seconds; a second time would have begun by then.
+    time.sleep(30)
+    assert results() == first and len(first) == 1, results()
+    assert (first[0]["kind"], first[0]["result"]) == ("result", "Acceptance outcome: outputs/proof.txt written."), first
+    assert datetime.fromisoformat(first[0]["at"]) >= due, first
+    times = r.candidate.psql(f"SELECT count(*) || ':' || count(DISTINCT work_id) FROM scheduled_task_pieces WHERE task_id = {literal(task)}")
+    assert times == "1:1", times
+    member.request("GET", f"/api/synth-tasks/{task}", expected=404)
+    assert task not in json.dumps(member.request("GET", "/api/attention", params={"limit": 100}).json())
+    return {"task": task, "due": due.isoformat(), "ended": first[0]["at"]}
+
+
+def check_restored_assignments(r):
+    saved = r.saved["assignments"]
+    problems = reading_problems(saved["read"], read_assignments(r))
+    current = assignment_rows(r.older)
+    problems += [f"the rows of {table} are not the saved ones" for table, rows in saved["rows"].items() if current[table] != rows]
+    assert not problems, problems
+    return {table: len(rows) for table, rows in current.items()}
+
+
 def finish_waiting_moves(r):
     """Settle each pending operation, grow each full Home offline, and see every move finish."""
     outcome, problems = {}, []
@@ -1344,6 +1543,8 @@ def way_back_by_snapshot(r, phase):
     r.checks.run("restored-older-release", restored)
     if r.pair.kind == "synths-to-synths":
         r.checks.run("connection-data-after-restore", lambda: check_restored_connections(r))
+    if r.data == "synths":
+        r.checks.run("assignments-after-restore", lambda: check_restored_assignments(r))
     return r.older
 
 
@@ -1377,6 +1578,8 @@ def test_phase_1_install_the_older_release_and_create_its_data(rehearsal):
         r.saved["connections"] = phase["connections"] = connection_fixture(r, r.older, "seed")
         if r.data == "synths":
             seed_accounts(r, phase)
+            r.saved["assignments"] = saved_assignments(r)
+            r.write("assignments-before.json", r.saved["assignments"])
     r.saved["search_key"] = phase["search_key"] = search_key_fixture(r, r.older, "seed")
     r.saved["administrators"] = phase["administrators"] = administrators_fixture(r.older, "inspect")
 
@@ -1470,6 +1673,8 @@ def test_phase_3_existing_data_works_on_the_candidate(rehearsal):
         r.checks.run("ai-status-counts", lambda: check_status_counts(r, status))
     else:
         r.checks.run("agents-keep-their-identity", lambda: _same_identities(r, listing))
+        if r.data == "synths":
+            r.checks.run("assignments-through-upgrade", lambda: check_assignments(r))
         r.checks.run("connection-data-through-upgrade", lambda: check_connection_upgrade(r))
     if r.upgrades_agents and r.data == "no-agents":
         r.checks.run("synth-slots-prepared", lambda: check_synth_slots_prepared(r, logs))
@@ -1496,6 +1701,8 @@ def test_phase_3_existing_data_works_on_the_candidate(rehearsal):
     r.checks.run("new-runs-work", runs_work)
     if r.data == "synths":
         r.checks.run("accounts-through-upgrade", lambda: check_accounts(r))
+        r.checks.run("assignments-go-on", lambda: check_assignments_go_on(r))
+        r.checks.run("task-at-a-set-time", lambda: check_task_at_a_set_time(r))
     r.checks.run("administrators-made-here", lambda: check_administrators_made_here(r))
     if r.data == "synths":
         # Last, so that a second run had the time of the checks before it to begin.

@@ -465,6 +465,83 @@ def schedule_problems(task: Mapping, runs: Sequence[Mapping], now: datetime) -> 
     return problems
 
 
+@dataclass(frozen=True)
+class Assignment:
+    """One assignment the older release leaves: whose it is, what the scripted model does with it and how it then stands."""
+
+    synth: str
+    giver: str
+    objective: str
+    status: str
+    accepted: bool = False
+    # Read by its giver alone. An earlier release has no such assignment.
+    closed: bool = False
+
+
+# The shared synth's results wait to be accepted, as every brief has it unless it says otherwise. The private one's
+# are done as they are reported: only such an end could be told as new after the upgrade.
+ASSIGNMENTS = {
+    "owner-finished": Assignment("shared", "admin", "acceptance:work:outcome", "completed", accepted=True),
+    "member-finished": Assignment("shared", "member", "acceptance:work:outcome", "completed", accepted=True),
+    "member-to-accept": Assignment("shared", "member", "acceptance:work:outcome", "submitted"),
+    "member-asks": Assignment("shared", "member", "acceptance:work:ask", "blocked"),
+    "private-finished": Assignment("private", "admin", "acceptance:work:outcome", "completed"),
+    "member-keeps-closed": Assignment("shared", "member", "acceptance:work:outcome", "submitted", closed=True),
+}
+ASSIGNMENT_TABLES = ("agent_work", "agent_work_attempts", "agent_work_events", "human_input_requests", "human_input_responses", "human_input_events")
+# Whether the Gateway can start work just now, and what this person may do: not what they read.
+NOT_READ = frozenset({"execution_available", "availability", "execution_reason", "can_answer", "can_decide", "can_recover_response", "can_recover_management"})
+
+
+def assignments_given(start_closed: bool) -> dict[str, Assignment]:
+    """What an older release can leave: a closed one only where every assignment starts closed."""
+    return {label: given for label, given in ASSIGNMENTS.items() if start_closed or not given.closed}
+
+
+def refused_readings(assignments: Mapping[str, Assignment], readers: Sequence[str] = ("admin", "member")) -> list[str]:
+    """Who does not read which one, though both of them use the shared synth."""
+    return sorted(f"{label} read by {reader}" for label, given in assignments.items() for reader in readers if reader != given.giver and (given.closed or given.synth == "private"))
+
+
+def waiting_for(person: str, assignments: Mapping[str, Assignment]) -> list[tuple[str, str]]:
+    """What a person's Attention holds of these after the upgrade, by kind and label.
+
+    An end that nobody had to accept waits for its giver only when the older release told of it already.
+    """
+    told_before, waiting = any(given.closed for given in assignments.values()), []
+    for label, given in assignments.items():
+        mine = given.giver == person
+        if given.status == "blocked" and (mine or (given.synth == "shared" and not given.closed)):
+            waiting.append(("information", label))
+        elif given.status == "submitted" and mine:
+            waiting.append(("review", label))
+        elif given.status == "completed" and not given.accepted and mine and told_before:
+            waiting.append(("result", label))
+    return sorted(waiting)
+
+
+def reading_problems(before, after, where: str = "") -> list[str]:
+    """What a person read before must be there again, unchanged; a later release may say more beside it."""
+    if isinstance(before, Mapping) and isinstance(after, Mapping):
+        missing = [f"{where}/{key} is gone" for key in before if key not in NOT_READ and key not in after]
+        return missing + [problem for key, value in before.items() if key not in NOT_READ and key in after for problem in reading_problems(value, after[key], f"{where}/{key}")]
+    if isinstance(before, list) and isinstance(after, list) and len(before) == len(after):
+        return [problem for index, (old, new) in enumerate(zip(before, after, strict=True)) for problem in reading_problems(old, new, f"{where}/{index}")]
+    return [] if before == after else [f"{where} was {str(before)[:300]!r} and is {str(after)[:300]!r}"]
+
+
+def stored_assignment_problems(rows: Sequence[Mapping], ids: Mapping[str, str], assignments: Mapping[str, Assignment] = ASSIGNMENTS) -> list[str]:
+    """What only the upgraded rows show: without ``news_from`` nothing of an assignment is ever told as new, and a private synth's has no switch."""
+    stored, problems = {row["id"]: row for row in rows}, []
+    for label, work_id in ids.items():
+        row, opened = stored.get(work_id), not assignments[label].closed if assignments[label].synth == "shared" else None
+        if row is None:
+            problems.append(f"{label} is not stored any more")
+        elif not row["news_from"] or row["open_to_everyone"] is not opened:
+            problems.append(f"{label} has news_from {row['news_from']!r} and open_to_everyone {row['open_to_everyone']!r}, expected a moment and {opened!r}")
+    return problems
+
+
 def owners_over(agents: Mapping[str, Agent], per_user: int) -> dict[str, int]:
     """The people who own more synths than one person may, and how many they own."""
     owned = {}
@@ -1161,6 +1238,10 @@ CHECKS = {
     "connection-data-through-upgrade": CheckSpec(SAME, EVERY_SCENARIO, "old connections work, encrypted rows survive, new tables start empty and the default Gateway only offers dated services"),
     "accounts-through-upgrade": CheckSpec(SAME, AGENTS_ONLY, "an account the older release turned off is off and comes back with its schedule, one it released is deleted for good, an access token works, the last administrator stays"),
     "stuck-schedule-runs-again": CheckSpec(SAME, AGENTS_ONLY, "a schedule left running without a lease in the upgraded database runs once, to its end, and gets its next date"),
+    "assignments-through-upgrade": CheckSpec(SAME, AGENTS_ONLY, "everybody reads each assignment, its history, question and file as before or is refused as before, and Attention has only what still waits"),
+    "assignments-go-on": CheckSpec(SAME, AGENTS_ONLY, "somebody without the synth finds none, only the person who gave an assignment accepts its result, and an answered question lets the work go on to its end"),
+    "task-at-a-set-time": CheckSpec(SAME, AGENTS_ONLY, "a task given for a minute from now runs once, and its result waits in its giver's Attention alone"),
+    "assignments-after-restore": CheckSpec(SAME, AGENTS_ONLY, "the restored older release has every row of the assignments and shows them as it did", frozenset({"snapshot"})),
     "connection-data-after-restore": CheckSpec(SAME, EVERY_SCENARIO, "the restored older image has its exact saved connection data and no candidate-only changes", frozenset({"snapshot"})),
     "existing-data-unchanged": CheckSpec(ALL_PAIRS, EVERY_SCENARIO, "conversations and the files their runs presented open unchanged before any new run; Homes the upgrade does not move are unchanged"),
     "administrators-through-upgrade": CheckSpec(ALL_PAIRS, EVERY_SCENARIO, "every account has the role and the sessions it had, and each administrator one source without a person or a date"),
