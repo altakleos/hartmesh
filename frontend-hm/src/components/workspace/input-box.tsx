@@ -1365,7 +1365,12 @@ export function InputBox({
     },
   });
   const keptCopy = useSynthStartCopy().notKept;
-  const { dismissOver } = kept;
+  const { over, dismissOver } = kept;
+  const attachedAgain =
+    attachmentParts.length > 0 || localImports.chips.length > 0;
+  useEffect(() => {
+    if (over && attachedAgain) dismissOver();
+  }, [over, attachedAgain, dismissOver]);
 
   useEffect(() => {
     const goalRequestState = goalRequestStateRef.current;
@@ -3412,7 +3417,7 @@ export function InputBox({
           </DialogFooter>
         </DialogContent>
       </Dialog>
-      {kept.over && (
+      {over && (
         <StatusBlock
           kind="incomplete"
           className="mb-2 p-3"
@@ -3424,7 +3429,7 @@ export function InputBox({
               type="button"
               variant="outline"
               onClick={() => {
-                kept.dismissOver();
+                dismissOver();
                 textareaRef.current?.focus();
               }}
             >

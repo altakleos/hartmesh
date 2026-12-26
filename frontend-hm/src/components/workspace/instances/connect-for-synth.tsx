@@ -123,6 +123,8 @@ export function ConnectForSynth({
               reader={reader}
               row={file}
               conversation
+              // On its way out, a new upload would hold the window shut.
+              disabled={busy}
               retry={() => uploads.retry(file.id)}
               remove={() => uploads.remove(file.id)}
             />
