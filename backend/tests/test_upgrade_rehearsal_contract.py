@@ -86,6 +86,7 @@ from _compose_upgrade_rehearsal import (
     schedule_problems,
     storage_init_keys,
     stored_agents,
+    stored_assignment_problems,
     surplus_line,
     telegram_thread_sql,
     top_entries,
@@ -879,6 +880,16 @@ def test_what_was_read_before_must_be_read_again_and_may_have_more_beside_it():
     ):
         assert reading_problems(before, wrong), wrong
     assert reading_problems(404, 404) == [] and reading_problems(404, after)
+
+
+def test_an_upgraded_assignment_says_since_when_it_is_news_and_only_a_shared_one_is_open():
+    ids = {"shared-one": "a", "private-one": "b"}
+    given = {"shared-one": ASSIGNMENTS["member-asks"], "private-one": ASSIGNMENTS["private-finished"]}
+    shared, private = {"id": "a", "news_from": "2026-12-26T09:00:00+00:00", "open_to_everyone": True}, {"id": "b", "news_from": "2026-12-26T09:00:00+00:00", "open_to_everyone": None}
+    assert stored_assignment_problems([private, shared], ids, given) == []
+    for wrong in ([shared | {"news_from": None}, private], [shared, private | {"news_from": None}], [shared, private | {"open_to_everyone": True}], [shared | {"open_to_everyone": None}, private], [shared]):
+        assert len(stored_assignment_problems(wrong, ids, given)) == 1, wrong
+    assert "stored_assignment_problems(assignment_rows(r.candidate)['agent_work'], r.assignments)" in source_of("check_assignments")
 
 
 def test_assignments_are_read_before_anything_runs_and_used_once_their_stranger_is_back():

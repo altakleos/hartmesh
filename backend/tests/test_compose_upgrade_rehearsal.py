@@ -109,6 +109,7 @@ from _compose_upgrade_rehearsal import (
     scenario_env,
     schedule_problems,
     stored_agents,
+    stored_assignment_problems,
     surplus_line,
     telegram_thread_sql,
     top_entries,
@@ -1268,6 +1269,7 @@ def check_assignments(r):
     current = read_assignments(r)
     r.write("assignments-after-upgrade.json", current)
     problems = reading_problems(r.saved["assignments"]["read"], current)
+    problems += stored_assignment_problems(assignment_rows(r.candidate)["agent_work"], r.assignments)
     asks = ("information", "member-asks")
     # What was open to the synth's people stays open to them, so either of them may answer.
     for reader, expected in (("admin", [asks]), ("member", [asks, ("review", "member-to-accept")])):
