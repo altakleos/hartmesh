@@ -28,6 +28,7 @@ pytestmark = pytest.mark.live
         ("foreign-initial", False, False),
         ("malformed-reload", True, False),
         ("wrong-thread", False, False),
+        ("page-lost", True, True),
     ],
 )
 def test_browser_opens_only_the_requested_conversation(opening, should_reload, should_fill):
@@ -36,6 +37,7 @@ def test_browser_opens_only_the_requested_conversation(opening, should_reload, s
 
     chat_path = "/workspace/chats/notice"
     thread_path = "/api/langgraph/threads/notice"
+    page_path = "/api/threads/notice/messages/page"
     visits = []
     document = b"""<textarea disabled aria-label="Message" placeholder="Type your message"></textarea>
 <button hidden onclick="location.reload()">Reload conversation</button><script>
@@ -43,7 +45,12 @@ const path = '/api/langgraph/threads/notice';
 async function read(url, init) { const response = await fetch(url, init); await response.text(); return response.ok; }
 const metadata = read(path), historyRead = read(path + '/history', {method: 'POST'});
 Promise.allSettled([metadata, historyRead]);
+// As the page does: a lost read of the messages shows the button at once, whatever else is still out.
+if (window.pageRead) read('/api/threads/notice/messages/page').then(
+  ok => { if (!ok) throw new Error(); },
+).catch(() => { document.querySelector('textarea').disabled = true; document.querySelector('button').hidden = false; window.lost = true; });
 Promise.allSettled(window.independentHistory ? [metadata] : [metadata, historyRead]).then(reads => {
+  if (window.lost) return;
   if (window.fixtureEditable || reads.every(read => read.status === 'fulfilled' && read.value))
     document.querySelector('textarea').disabled = false;
   else document.querySelector('button').hidden = false;
@@ -63,8 +70,20 @@ Promise.allSettled(window.independentHistory ? [metadata] : [metadata, historyRe
                     self.wfile.write(b"<script>window.fixtureEditable = true</script>")
                 if opening == "delayed-history":
                     self.wfile.write(b"<script>window.independentHistory = true</script>")
+                if opening == "page-lost":
+                    self.wfile.write(b"<script>window.pageRead = true</script>")
                 self.wfile.write(document)
+            elif self.path == page_path:
+                if len(visits) == 1:
+                    self.connection.shutdown(socket.SHUT_RDWR)
+                    return
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(b'{"data":[],"has_more":false}')
             elif self.path in {thread_path, thread_path + "/history"}:
+                if opening == "page-lost" and self.path == thread_path:
+                    sleep(0.4)
                 if opening == "delayed-history" and self.path.endswith("/history"):
                     sleep(0.4)
                 initial_failure = opening in {"interrupted", "unconfirmed-reload", "delayed-history", "foreign-metadata", "malformed-reload"} or (
@@ -125,7 +144,7 @@ Promise.allSettled(window.independentHistory ? [metadata] : [metadata, historyRe
                         continue
                     if opening in {"history-malformed", "history-invalid-entry"} and key == "history":
                         assert initial[-1]["valid_body"] is False
-                    elif opening == "healthy" or (opening == "history-ok" and key == "history"):
+                    elif opening == "healthy" or opening == "page-lost" or (opening == "history-ok" and key == "history"):
                         assert initial[-1]["http_status"] == 200
                     elif opening == "denied" or (opening == "history-denied" and key == "history"):
                         assert initial[-1]["http_status"] == 403
