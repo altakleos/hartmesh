@@ -202,6 +202,13 @@ async def test_a_task_already_left_running_without_a_lease_starts_again(stores, 
 
     launcher = Launcher()
     service = _service(stores, launcher, multi_instance=multi_instance)
+
+    # Startup recovery is real; the polls are only the ones below. The loop polls
+    # on today's clock, where the Monday after these polls is already due.
+    async def parked_run_loop():
+        await service._stop.wait()
+
+    service._run_loop = parked_run_loop
     try:
         await service.start()
         for minutes in (0, 5, 10):

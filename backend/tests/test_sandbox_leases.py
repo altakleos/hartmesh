@@ -572,7 +572,11 @@ async def test_async_lazy_acquires_share_one_release_boundary() -> None:
 
 
 class _BlockingReuseCheckProvider(_LeaseProvider):
-    """Holds one persisted-client check open, then reports that client gone."""
+    """Holds the check of the task named "older" open, then reports that client gone.
+
+    Waiters on one thread's lock are not served in arrival order, so another
+    caller may be first to check; it must not get the answer meant for "older".
+    """
 
     requires_chat_storage_validation = True
 
@@ -586,7 +590,7 @@ class _BlockingReuseCheckProvider(_LeaseProvider):
         self.released.append(sandbox_id)
 
     async def validate_storage_candidate_async(self, sandbox_id, *, thread_id, user_id, allow_unscoped_borrow=False):
-        if not self.finish_reuse.is_set():
+        if asyncio.current_task().get_name() == "older" and not self.finish_reuse.is_set():
             self.reuse_started.set()
             await self.finish_reuse.wait()
             raise SandboxClientUnavailableError(sandbox_id)
@@ -757,7 +761,7 @@ async def test_async_capacity_failure_only_applies_to_already_waiting_acquires(r
     tasks = [first]
     try:
         await acquire_started.wait()
-        older = asyncio.create_task(older_acquire())
+        older = asyncio.create_task(older_acquire(), name="older")
         tasks.append(older)
         await older_entered.wait()
         peer = asyncio.create_task(acquire_owner("peer", peer_entered))
@@ -871,7 +875,7 @@ async def test_snapshot_replay_failure_does_not_detach_later_group() -> None:
     tasks = [first]
     try:
         await first_started.wait()
-        older = asyncio.create_task(reuse())
+        older = asyncio.create_task(reuse(), name="older")
         tasks.append(older)
         await older_entered.wait()
         fail_first.set()
