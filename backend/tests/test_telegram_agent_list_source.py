@@ -115,20 +115,18 @@ async def test_loss_of_use_during_discovery_cannot_return_private_list(lists, mo
         await read_list(e.services, e.list_link, before_read=e.list_current)
 
 
-async def test_waiting_counts_the_owners_questions_whoever_they_name_and_needs_the_write_ceiling(lists, monkeypatch):
+async def a_question(e):
+    """The synth is this person's, and a question of one of its tasks waits."""
     from uuid import uuid4
 
-    from app.telegram_bots import agent_list_source
     from deerflow.agent_instances.contract import DefinitionSnapshot
     from deerflow.agent_instances.human_input import HumanInput
     from deerflow.agent_instances.human_input_contract import CreateRequest
     from deerflow.agent_instances.work import AgentWork
     from deerflow.agent_instances.work_contract import DelegateWork
     from deerflow.persistence.agent_instances.model import AgentDefinitionRevisionRow, AgentInstanceRow
-    from deerflow.persistence.agent_instances.work import AgentWorkRow
     from deerflow.spaces.contract import PrincipalRef
 
-    e = lists
     snapshot = DefinitionSnapshot.capture(owner_id=e.link.owner_user_id, config={"name": "analyst-1234abcd", "work_policy": {"enabled": True}}, soul="Work on reports")
     async with e.db.sessions.begin() as writer:
         writer.add(AgentDefinitionRevisionRow(revision=snapshot.revision, owner_id=snapshot.owner_id, config=snapshot.config, soul=snapshot.soul))
@@ -154,6 +152,14 @@ async def test_waiting_counts_the_owners_questions_whoever_they_name_and_needs_t
     )
     async with e.db.sessions.begin() as writer:
         await writer.execute(update(HumanInputRequestRow).where(HumanInputRequestRow.id == question["id"]).values(recipient_id=None))
+    return record, question
+
+
+async def test_waiting_counts_the_owners_questions_whoever_they_name_and_needs_the_write_ceiling(lists, monkeypatch):
+    from app.telegram_bots import agent_list_source
+
+    e = lists
+    record, _question = await a_question(e)
     result = await agent_list_source.read_list(e.services, e.link, before_read=e.list_current)
     assert result.details[e.instance_id].waiting == 1
 
@@ -170,6 +176,33 @@ async def test_waiting_counts_the_owners_questions_whoever_they_name_and_needs_t
         (await writer.get(AgentWorkRow, record["id"])).giver_id = "somebody-else"
     result = await agent_list_source.read_list(e.services, e.link, before_read=e.list_current)
     assert result.details[e.instance_id].waiting == 0
+
+
+async def test_the_number_of_questions_adds_no_query_to_the_list_of_synths(lists):
+    from uuid import uuid4
+
+    from test_work_list_reads import like, queries
+
+    from app.telegram_bots.agent_list_source import read_list
+
+    e, taken = lists, {}
+    record, question = await a_question(e)
+
+    async def waiting():
+        with queries(e, taken, "synths"):
+            result = await read_list(e.services, e.link, before_read=e.list_current)
+        return result.details[e.instance_id].waiting
+
+    assert await waiting() == 1
+    async with e.db.sessions.begin() as writer:
+        work, asked = await writer.get(AgentWorkRow, record["id"]), await writer.get(HumanInputRequestRow, question["id"])
+        for _index in range(49):
+            work_id, basis = uuid4().hex, uuid4().hex
+            writer.add(like(work, id=work_id, blocker={**work.blocker, "id": basis}))
+            await writer.flush()
+            writer.add(like(asked, id=uuid4().hex, work_id=work_id, basis_id=basis))
+    assert await waiting() == 50
+    assert taken["synths"][0] == taken["synths"][1] <= 80, str(taken)
 
 
 async def test_cancellation_at_final_owner_read_retains_complete_list_unit(lists, monkeypatch):

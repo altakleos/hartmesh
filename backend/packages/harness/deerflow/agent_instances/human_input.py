@@ -69,12 +69,16 @@ class HumanInput:
 
     async def _project_all(self, session, actor, found, *, can_write) -> list[dict]:
         """``_project`` of each of these rows, in the same few queries for all."""
+        values = await self._with_sources(session, actor, found, can_write=can_write)
+        return await self.work._redact_all(session, actor, [(parent, value) for (_row, parent, _work), value in zip(found, values, strict=True)])
+
+    async def _with_sources(self, session, actor, found, *, can_write) -> list[dict]:
+        """``_project_all`` before it hides the files that the person may not read: never to be answered like this."""
         if not found:
             return []
         whose = await self._whose(session, actor, found)
         held = await task_access.held_by(session, {work.id for _row, _parent, work in found}, actor.subject_id) if timed_tasks.SYNTH_TASKS_READY else self._of_the_owner(actor, found)
-        values = await self._unredacted(session, actor, found, can_write=can_write, whose=whose, held=held)
-        return await self.work._redact_all(session, actor, [(parent, value) for (_row, parent, _work), value in zip(found, values, strict=True)])
+        return await self._unredacted(session, actor, found, can_write=can_write, whose=whose, held=held)
 
     def _values(self, actor, parent, work, row, *, can_write, holds, first, read_revision, gone):
         """All of a question, for somebody who reads the task; its sources are still to be redacted.
@@ -192,16 +196,16 @@ class HumanInput:
             page, matched = [], 0
             # Stream SQL-visible candidates; apply who may answer BEFORE counting/paging.
             stream = await session.stream(query.execution_options(yield_per=100))
-            async for row, parent, work in stream:
-                value = await self._project(session, actor, parent, work, row, can_write=can_write)
-                bucket = self._bucket(value, row)
-                if bucket:
-                    counts[bucket] += 1
-                if view == "all" or bucket == view:
-                    if offset <= matched < offset + limit:
-                        page.append(value)
-                    matched += 1
-            return {"requests": page, "counts": counts, "has_more": matched > offset + limit, "execution_available": False}
+            async for found in stream.partitions():
+                for (row, parent, _work), value in zip(found, await self._with_sources(session, actor, found, can_write=can_write), strict=True):
+                    bucket = self._bucket(value, row)
+                    if bucket:
+                        counts[bucket] += 1
+                    if view == "all" or bucket == view:
+                        if offset <= matched < offset + limit:
+                            page.append((parent, value))
+                        matched += 1
+            return {"requests": await self.work._redact_all(session, actor, page), "counts": counts, "has_more": matched > offset + limit, "execution_available": False}
 
     async def list_page(self, *, actor, view, instance_id, limit=100, cursor=None, as_of=None, can_write=True, work_ids=None):
         """Fill an authorized page across bounded SQL batches of stable keys. ``work_ids`` reads only the questions of those assignments."""

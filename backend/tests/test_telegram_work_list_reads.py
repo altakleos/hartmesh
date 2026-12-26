@@ -148,13 +148,14 @@ async def leads_the_list(e, work_id):
         await writer.execute(update(AgentWorkRow).where(AgentWorkRow.id == work_id).values(created_at=NOW))
 
 
-def steady(taken, most):
-    """Not one query more for each of 49 further items, and no more than ``most``: a higher number is a wait for a person.
+def steady(taken, most, *, a_pass=None):
+    """Not one query more for each item that is shown, and no more than ``most``: a higher number is a wait for a person.
 
-    A pass of the sender that falls into an action adds some to it, whatever there is.
+    A list of fifty shows ten, nine more than a list of one. ``a_pass`` names
+    the action into which a pass of the sender may fall, and its queries.
     """
     for name, (_warm, one, fifty) in taken.items():
-        assert fifty - one < 49, f"{name} asks more often for more items: {one} queries for one, {fifty} for fifty"
+        assert fifty - one - (a_pass or {}).get(name, 0) < 9, f"{name} asks more often for more items: {one} queries for one, {fifty} for fifty"
         assert one <= most[name], f"{name} takes {one} queries"
 
 
@@ -176,7 +177,7 @@ async def test_opening_and_answering_ask_as_often_for_fifty_items_as_for_one(wor
             confirm = await selected(e, "accept_confirm")
             await chat.press("answer the review", confirm, answer=False)
             await chat.done(confirm)
-        steady(chat.taken, {"list": 400, "open": 330, "open the review": 740, "answer the review": 360})
+        steady(chat.taken, {"list": 400, "open": 330, "open the review": 740, "answer the review": 360}, a_pass={"open the review": 24})
     finally:
         await owner.stop()
 

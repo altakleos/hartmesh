@@ -10,7 +10,7 @@ from sqlalchemy import event
 from test_agent_work_records import submit_fixture
 from test_work_attention_pages import work_pages as work_pages
 
-from deerflow.agent_instances.contract import AgentDenied
+from deerflow.agent_instances.contract import AgentDenied, HumanIdentityUnavailable
 from deerflow.agent_instances.human_input_contract import CreateRequest
 from deerflow.agent_instances.work_contract import DelegateWork
 from deerflow.persistence.agent_instances.human_input import HumanInputRequestRow
@@ -64,7 +64,8 @@ async def scene(e):
         async with e.db.sessions.begin() as writer:
             row = await writer.get(AgentWorkRow, work["id"])
             row.open_to_everyone, row.sources, row.created_at = opened, list(files), NOW + timedelta(minutes=len(names))
-            (await writer.get(HumanInputRequestRow, asked["id"])).created_at = row.created_at
+            request = await writer.get(HumanInputRequestRow, asked["id"])
+            request.created_at, request.sources = row.created_at, list(files)
         return work["id"]
 
     for giver in ("owner", "ana", "off", "deleted", "left"):
@@ -192,10 +193,83 @@ async def test_a_list_says_of_every_relation_what_reading_one_task_says(work_pag
             assert (work["off, open"]["mine"], work["deleted, open"]["mine"]) == (("account-off", "account-deleted") if person == "owner" else (None, None))
         seen = [one["kind"] for one in work["ana, open with files"]["sources"]]
         # Only whoever reads the closed task reads its files, and nobody here those of the other Space.
-        assert seen == ["space_file", "space_file" if person == "ana" else "unavailable", "unavailable"]
+        assert seen == ["space_file", "space_file" if person == "ana" else "unavailable", "unavailable"] == [one["kind"] for one in asked["ana, open with files"]["sources"]]
         attempt = work["bo, open and its steps ran out"]["attempt"]
         assert attempt["stop_reason"] == "recursion_capped" and attempt["thread_id"] is None and "thread_id" not in attempt["activation_request"]
         assert [one["kind"] for one in attempt["candidate"]["files"]] == seen
+
+
+@pytest.mark.parametrize("ready,owned", [(True, True), (False, True), (True, False)])
+async def test_every_view_of_the_questions_says_what_reading_one_says(work_pages, monkeypatch, ready, owned):
+    from deerflow.agent_instances import timed_tasks
+
+    e = work_pages
+    people, names = await scene(e)
+    monkeypatch.setattr(timed_tasks, "SYNTH_TASKS_READY", ready)
+    async with e.db.sessions.begin() as writer:
+        # Some were answered, and some are over.
+        for index, (key, name) in enumerate(sorted(names.items(), key=lambda one: one[1])):
+            if name.startswith("question of ") and index % 3:
+                row = await writer.get(HumanInputRequestRow, key)
+                if index % 3 == 2:
+                    row.state, row.closed_reason = "closed", "resolved"
+                elif row.purpose == "information":
+                    row.state = "answered"
+        if not owned:
+            await e.db.hold(writer, e.instance.id, e.actor.subject_id, None)
+    waited = set()
+    for name, actor in people.items():
+        for can_write in (True, False):
+            of = {"actor": actor, "can_write": can_write}
+            if name in ("off", "deleted"):
+                with pytest.raises(HumanIdentityUnavailable):
+                    await e.human.list(**of)
+                continue
+            everything = await e.human.list(**of, view="all", limit=100)
+            assert everything["requests"] == [await e.human.get(**of, request_id=one["id"]) for one in everything["requests"]], name
+            assert everything["requests"] == sorted(everything["requests"], key=lambda one: (one["updated_at"], one["id"]), reverse=True)
+            assert bool(everything["requests"]) is (name in HELD and (owned or name != "owner")), name
+            waits = {view: [one for one in everything["requests"] if one["waits"] and one["state"] == view] for view in ("pending", "answered")}
+            for view, expected in ("all", everything["requests"]), *waits.items():
+                shown = []
+                for offset in range(0, 100, 4):
+                    page = await e.human.list(**of, view=view, limit=4, offset=offset)
+                    shown += page["requests"]
+                    if view != "all":
+                        assert page["counts"] == {key: len(found) for key, found in waits.items()}, (name, view)
+                    assert page["has_more"] is (len(expected) > offset + 4)
+                    if not page["has_more"]:
+                        break
+                assert shown == expected, (name, view)
+                waited |= {(view, name)} if expected else set()
+            for one in everything["requests"]:
+                assert (await e.human.list(**of, view="all", work_id=one["work_id"]))["requests"] == [one]
+    whoever = "ana" if ready else "owner"
+    assert {("pending", whoever), ("answered", whoever), ("all", "bo")} <= waited
+
+
+@pytest.mark.parametrize("change", ["closed", "account off", "access gone"])
+async def test_the_next_read_of_the_questions_sees_what_changed(work_pages, change):
+    e = work_pages
+    people, names = await scene(e)
+    task = next(key for key, name in names.items() if name == "ana, open")
+
+    async def read(actor):
+        return {one["work_id"] for one in (await e.human.list(actor=actor, view="all", limit=100))["requests"]}
+
+    assert task in await read(e.actor)
+    async with e.db.sessions.begin() as writer:
+        if change == "closed":
+            (await writer.get(AgentWorkRow, task)).open_to_everyone = False
+        elif change == "account off":
+            writer.add(DisabledIdentityRow(issuer=LOCAL_ACCOUNT_ISSUER, subject=people["ana"].subject_id, disabled_at=NOW))
+        else:
+            await e.db.hold(writer, e.instance.id, e.actor.subject_id, None, next_owner=people["bo"].subject_id)
+    if change == "account off":
+        # Then the owner stands in for ana, and what she closed comes to them too.
+        assert next(key for key, name in names.items() if name == "ana, closed") in await read(e.actor)
+    else:
+        assert task not in await read(e.actor)
 
 
 @contextmanager
@@ -264,6 +338,8 @@ async def test_the_number_of_items_adds_no_query_to_a_list(work_pages):
         "all": lambda: e.human.work.list(**of),
         "a page of all": lambda: e.human.work.list_page(**of),
         "questions": lambda: e.human.list_page(**of, view="all"),
+        "every question": lambda: e.human.list(**of, view="all", limit=100),
+        "questions that wait": lambda: e.human.list(**of, limit=1),
     }
     taken, found = {}, {}
     await full_items(e, 0, 2)
@@ -273,11 +349,11 @@ async def test_the_number_of_items_adds_no_query_to_a_list(work_pages):
                 found[name] = await read()
         if turn == 0:
             await full_items(e, 2, 100)
-    assert [len(found[name]["work"]) for name in ("unfinished", "finished")] == [50, 50] and len(found["questions"]["items"]) == 51
+    assert [len(found[name]["work"]) for name in ("unfinished", "finished")] == [50, 50] and len(found["questions"]["items"]) == len(found["every question"]["requests"]) == found["questions that wait"]["counts"]["pending"] == 51
     news = [one for one in found["finished"]["work"] if one["news_key"] == one["outcome_id"]]
     assert len(news) == 50, "each result is new to whoever has the task"
     ran_out = [one for one in found["unfinished"]["work"] if one["attempt"] and one["attempt"].get("stop_reason") == "recursion_capped" and one["suggestion"]]
     assert len(ran_out) >= 49 and all([file["kind"] for file in one["sources"]] == ["space_file", "space_file", "unavailable"] for one in [*news, *ran_out])
     assert all(few == many for few, many in taken.values()), str(taken)
-    most = {"unfinished": 25, "finished": 25, "all": 25, "a page of all": 25, "questions": 15}
+    most = {"unfinished": 25, "finished": 25, "all": 25, "a page of all": 25, "questions": 15, "every question": 15, "questions that wait": 15}
     assert all(few <= most[name] for name, (few, _many) in taken.items()), str(taken)
