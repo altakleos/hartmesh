@@ -53,6 +53,7 @@ import { copyOf, type TaskDraft } from "@/core/synth-tasks/form";
 import { useOpened } from "@/core/synth-tasks/hooks";
 import { isRefused, whyRefused } from "@/core/synth-tasks/refusals";
 import { taskBox } from "@/core/tasks/box";
+import { useComingTime } from "@/core/tasks/coming-time";
 import { taskURL } from "@/core/tasks/state";
 
 import { SynthTaskBox } from "./task-box";
@@ -253,6 +254,7 @@ function Page({
   const opens = openness(task, locale, !!stale);
   const mine = task.synth.owner_id === user?.id;
   const { when, place } = taskTimeFormat(task, locale, copy);
+  const coming = useComingTime();
   // While an earlier time is read, the page waits behind it with what was typed on it.
   const [met, setMet] = useState(!time);
   if (!time && !met) setMet(true);
@@ -323,9 +325,11 @@ function Page({
 
   const repeats = task.schedule_type !== "once";
   const goesOn = task.status === "enabled" && !task.off && !task.withdrawn;
+  // What stands above the task names no time that has passed.
+  const timed = { ...task, next_run_at: coming(task.next_run_at) };
   const next =
-    goesOn && !task.next_blocked && task.next_run_at
-      ? page.runsAgain(when(task.next_run_at))
+    goesOn && !task.next_blocked && timed.next_run_at
+      ? page.runsAgain(when(timed.next_run_at))
       : undefined;
   const { state, last } = task;
   const itself = last?.state === state ? last : null;
@@ -346,6 +350,10 @@ function Page({
       : null;
 
   const said = taskBox(task);
+  // These would hold nothing but the time, once that has passed.
+  const onlyTime =
+    !timed.next_run_at &&
+    (said?.kind === "first" || (said?.kind === "next" && !said.last));
   const operatorHold = synth.execution?.reason === "operator-hold";
   const box =
     operatorHold && goesOn && said?.kind !== "synthPaused"
@@ -354,7 +362,9 @@ function Page({
         schedulerNotice &&
           ["next", "first", "holding", "notAllowed"].includes(said?.kind ?? "")
         ? null
-        : said;
+        : onlyTime
+          ? null
+          : said;
   const can = (act: TaskAct) => task.acts.includes(act);
   const runNow = can("run") && canRun && (
     <Button
@@ -505,7 +515,7 @@ function Page({
                 {problem}
                 {box && (
                   <SynthTaskBox
-                    task={task}
+                    task={timed}
                     box={box}
                     reader={reader}
                     held={

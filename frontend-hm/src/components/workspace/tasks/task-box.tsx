@@ -87,7 +87,8 @@ export function SynthTaskBox({
     }[because]();
   }
 
-  function said(): [string, string?] {
+  // The server's next time is left out once it has passed; `next` is null then.
+  function said(): [string?, string?] {
     switch (box.kind) {
       case "withdrawn":
         return page.withdrawn(
@@ -127,7 +128,7 @@ export function SynthTaskBox({
         return [why!, join(isOwner && below, next && page.skipsIfOpen(next))];
       }
       case "notAllowed":
-        return [page.doesNotRun(when(box.at)), notAllowed];
+        return [next ? page.doesNotRun(when(box.at)) : undefined, notAllowed];
       case "didNotStart": {
         if (box.why === "synth_paused")
           return [page.didNotRun(when(box.at), name), again ?? undefined];
@@ -149,9 +150,11 @@ export function SynthTaskBox({
           : [page.first(when(box.at)), isOwner ? page.tryIt : undefined];
       case "next":
         return [
-          (task.schedule_type === "once" ? copy.runsOnce : copy.runsNext)(
-            when(box.at),
-          ),
+          next
+            ? (task.schedule_type === "once" ? copy.runsOnce : copy.runsNext)(
+                when(box.at),
+              )
+            : undefined,
           box.last
             ? (box.last.kind === "done" ? copy.lastDone : page.lastStopped)(
                 when(box.last.at),
@@ -192,7 +195,7 @@ export function SynthTaskBox({
         tabIndex={-1}
         className="space-y-1 outline-none"
       >
-        <p>{first}</p>
+        {first && <p>{first}</p>}
         {more && <p>{more}</p>}
       </div>
       {children}

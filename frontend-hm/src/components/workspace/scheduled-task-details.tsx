@@ -39,6 +39,7 @@ import type {
   ScheduledTask,
   ScheduledTaskRun,
 } from "@/core/scheduled-tasks/types";
+import { useComingTime } from "@/core/tasks/coming-time";
 import { interruptedResultText } from "@/core/tasks/presentation";
 import { pathOfThread } from "@/core/threads/utils";
 import { cn } from "@/lib/utils";
@@ -233,6 +234,7 @@ export function ScheduledTaskDetails({
   const { t, locale } = useI18n();
   const copy = scheduledTaskOverviewTranslations(locale);
   const { day, clock, when, place } = taskTimeFormat(task, locale, copy);
+  const at = useComingTime()(task.next_run_at);
   const [showPrompt, setShowPrompt] = useState(false);
   const [promptOverflow, setPromptOverflow] = useState(false);
   const promptRef = useRef<HTMLParagraphElement>(null);
@@ -255,7 +257,7 @@ export function ScheduledTaskDetails({
   const answer = arranged ? newestAnswer(history) : null;
   const lastTime = task.last_run_at ? when(task.last_run_at) : "";
   const resultTime = latest ? when(latest.time) : "";
-  const nextTime = task.next_run_at ? when(task.next_run_at) : "";
+  const nextTime = at ? when(at) : "";
   const message = explainFailure(error, copy, t, provider, locale);
   const hasRun =
     task.last_run_at != null ||

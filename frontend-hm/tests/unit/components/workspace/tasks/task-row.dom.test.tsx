@@ -209,6 +209,60 @@ describe("the state of a synth's task", () => {
       /^Next: Monday, Dec 28 at 8:00.AM$/,
     );
   });
+
+  // It is 16:00:00 UTC.
+  it("still names a time the server is about to act on", async () => {
+    const next_run_at = "2026-12-22T15:59:01Z";
+    expect((await row({ next_run_at }))[2]).toMatch(/^Next: /);
+  });
+
+  // The task may well have run since the page last read it.
+  it("says nothing of a passed time, and leaves no empty line", async () => {
+    const next_run_at = "2026-12-22T15:59:00Z";
+    const schedule = "Every Monday at 8:00 AM";
+    for (const locale of ["en-US", "zh-CN"] as const)
+      expect(await row({ next_run_at }, { locale })).toHaveLength(2);
+    expect(await row({ next_run_at })).toEqual(["Count the shelves", schedule]);
+    expect((await row({ next_run_at, new_result: true })).slice(2)).toEqual([
+      "New result",
+    ]);
+    expect((await row({ next_run_at, state: "error" })).slice(2)).toEqual([
+      "Did not finish last time",
+    ]);
+  });
+
+  it("still says that nothing runs, also of a passed time", async () => {
+    const next_run_at = "2026-12-22T15:59:00Z";
+    expect((await row({ next_run_at }, { schedulerRunning: false }))[2]).toBe(
+      "Not running now",
+    );
+    expect((await row({ next_run_at, next_blocked: "ceiling" }))[2]).toBe(
+      "Not running now",
+    );
+  });
+
+  it("stops naming it while the page stays open", async () => {
+    rs.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
+    rs.setSystemTime(new Date("2026-12-22T16:00:00Z"));
+    await act(
+      async () =>
+        void renderSynth(
+          <SynthTaskRow
+            task={synthTask({ next_run_at: "2026-12-22T16:00:00Z" })}
+            mine
+            owner="Casey Hall"
+            open={rs.fn()}
+          />,
+          "en-US",
+        ),
+    );
+    const button = await screen.findByRole("button");
+    expect(button.textContent).toContain("Next: ");
+    await act(() => rs.advanceTimersByTimeAsync(65_000));
+    expect(button.textContent).not.toContain("Next: ");
+    expect(button.textContent).not.toContain("Not running now");
+    expect(button.querySelectorAll("[data-line]")).toHaveLength(2);
+  });
 });
 
 it("names the synth before the schedule, and that the task is open to everyone", async () => {

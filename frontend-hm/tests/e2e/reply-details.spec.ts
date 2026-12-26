@@ -563,6 +563,23 @@ for (const mode of [
   });
 }
 
+test("@phone one lost read of the messages is made again without a notice", async ({
+  page,
+}) => {
+  seed(page);
+  let reads = 0;
+  await page.route(messagesPath, (route) =>
+    ++reads === 1 ? route.abort("connectionfailed") : route.fallback(),
+  );
+  await page.goto(chat);
+  // The saved state may show the answer before the second read is made.
+  await expect.poll(() => reads).toBeGreaterThan(1);
+  await expect(page.getByText(answer.content)).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Reload conversation" }),
+  ).toHaveCount(0);
+});
+
 test("@phone an absent or private conversation stays on the unknown-address page", async ({
   page,
 }) => {
