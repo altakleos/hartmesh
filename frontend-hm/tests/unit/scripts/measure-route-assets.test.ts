@@ -4,6 +4,7 @@ import {
   containsChineseDictionary,
   createBuildEnvironment,
   evaluateBudgets,
+  evaluateDictionary,
   extractAssetPaths,
   formatMeasurementSummary,
   ROUTES,
@@ -65,6 +66,28 @@ describe("route asset measurement", () => {
     expect(result).toEqual([
       "/ css: 101 bytes exceeds 100 bytes by 1 byte",
       "/en/docs js: 301 bytes exceeds 300 bytes by 1 byte",
+    ]);
+  });
+
+  it("names every English New chat script with the Chinese dictionary", () => {
+    expect(
+      evaluateDictionary({
+        "/workspace/chats/new": { chinese: ["chunks/a.js", "chunks/b.js"] },
+        "/workspace/chats": { chinese: [] },
+      }),
+    ).toEqual([
+      "/workspace/chats/new: English document links the Chinese dictionary in chunks/a.js",
+      "/workspace/chats/new: English document links the Chinese dictionary in chunks/b.js",
+    ]);
+  });
+
+  it("fails when no built script holds the dictionary's mark", () => {
+    expect(
+      evaluateDictionary({
+        "/workspace/chats/new": { chinese: [], markBuilt: false },
+      }),
+    ).toEqual([
+      "/workspace/chats/new: no built script holds the Chinese dictionary's mark, so this check can't see it",
     ]);
   });
 

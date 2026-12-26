@@ -1,10 +1,8 @@
 import type { Message } from "@langchain/langgraph-sdk";
 import { describe, expect, test } from "@rstest/core";
 
-import {
-  interruptedReplyEn,
-  interruptedReplyZh,
-} from "@/core/i18n/locales/interrupted-reply";
+import { interruptedReplyEn } from "@/core/i18n/locales/interrupted-reply";
+import { interruptedReplyZh } from "@/core/i18n/locales/interrupted-reply-zh";
 import {
   areStreamMetadataSnapshotsEqual,
   extractContentFromMessage,
