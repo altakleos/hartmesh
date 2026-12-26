@@ -58,6 +58,8 @@ KEYS = {
 }
 BEGIN = "# hartmesh-storage begin"
 END = "# hartmesh-storage end"
+# The root of PID 1's mount namespace, for a durable write that names one file.
+HOST_ROOT = Path("/proc/1/root")
 SLOT = re.compile(r"[0-9a-f]{32}\Z")
 CONTAINER = re.compile(r"(?<![0-9a-f])[0-9a-f]{64}(?![0-9a-f])")
 
@@ -66,6 +68,13 @@ class Refused(ValueError):
     def __init__(self, text: str, **fields):
         super().__init__(text)
         self.fields = fields
+
+
+class Unfinished(Refused):
+    """A host command was ended at its time limit, so it says nothing about the host and may have done part of its work."""
+
+    def __init__(self, text: str):
+        super().__init__(text, note="failed; run the verb again")
 
 
 def refusal(command: str | None, error: str, **fields) -> dict:
@@ -157,6 +166,10 @@ class Host:
             result = subprocess.run(["nsenter", "-m", "-t", "1", "--", *map(str, args)], input=input, capture_output=True, text=True, timeout=timeout, check=False, pass_fds=inherited)
         except OSError as exc:
             raise Refused(f"cannot enter the host mount namespace (nsenter -m -t 1: {exc}); the service needs privileged: true and pid: host") from exc
+        except subprocess.TimeoutExpired:
+            # nsenter becomes the command, so the command itself was ended. What
+            # a shell had started may go on, and holds the pool's lock until then.
+            raise Unfinished(f"{args[0]} did not finish on the host within {timeout} s") from None
         if result.returncode not in accepted:
             raise Refused((result.stderr or result.stdout or f"{args[0]} exited {result.returncode}").strip())
         return result.stdout
@@ -223,6 +236,8 @@ class StorageInitializer:
         for tool in HOST_TOOLS:
             try:
                 self.host.run("sh", "-c", 'command -v "$1" >/dev/null', "storage-init", tool)
+            except Unfinished:
+                raise
             except Refused:
                 package = "e2fsprogs" if tool in ("mkfs.ext4", "e2fsck", "resize2fs") else "util-linux"
                 raise Refused(f"{tool} is not installed on the host (package {package})") from None
@@ -231,6 +246,8 @@ class StorageInitializer:
             raise Refused(f"{self.data_dir} is not ext4 (found {fs}); Spaces need an ext4 data disk")
         try:
             self.host.run("test", "-e", "/dev/loop-control")
+        except Unfinished:
+            raise
         except Refused:
             raise Refused("loop devices are unavailable on this host (/dev/loop-control is missing)") from None
 
@@ -340,7 +357,7 @@ class StorageInitializer:
                     mounted.append(spec.slot_id)
                 with self._qualified_parent(spec) as (root, _image):
                     self._set_mode(root, 0, 1000, 0o770)
-            except (Refused, OSError, BackingUnavailable, subprocess.TimeoutExpired) as exc:
+            except (Refused, OSError, BackingUnavailable) as exc:
                 failed.append(dict(slot_id=spec.slot_id, error=str(exc)))
         return self.document("mount-all", f"{len(inventory.volumes)} spaces: {len(mounted)} mounted now, {already} already mounted, {len(failed)} failed", 2 if failed else 0, mounted=mounted, already=already, failed=failed)
 
@@ -473,25 +490,42 @@ class StorageInitializer:
             updated, added, removed = fstab_text(current, entries)
             changed = current != updated
             if changed:
-                # Constant shell program; pathname and complete content are separate
-                # arguments/stdin. Resolve symlinks rather than replacing the link.
-                script = """set -eu
-p=$(readlink -f -- "$1")
-t=$(mktemp "${p}.hartmesh.XXXXXX")
-trap 'rm -f -- "$t"' EXIT
-cat > "$t"
-chmod --reference="$p" "$t"
-chown --reference="$p" "$t"
-sync -f "$t"
-mv -f -- "$t" "$p"
-sync -f "$(dirname -- "$p")"
-"""
-                self.host.run("sh", "-c", script, "storage-init", str(self.fstab_path), input=updated)
+                self.replace_host_file(self.fstab_path, updated)
             return self.document("fstab-sync", f"/etc/fstab block {'rewritten' if changed else 'in sync'}: {len(entries)} entries, {added} added, {removed} removed", entries=len(entries), added=added, removed=removed, changed=changed)
-        except Refused as exc:
+        except (Refused, OSError) as exc:
             if "marker" in str(exc) or "block; nothing" in str(exc):
                 raise
-            raise Refused(f"/etc/fstab cannot be written: {exc}; until it is, the Gateway mounts the Spaces at its own start and nothing mounts them at boot") from exc
+            raise Refused(f"/etc/fstab cannot be written: {exc}; until it is, the Gateway mounts the Spaces at its own start and nothing mounts them at boot", **getattr(exc, "fields", {})) from exc
+
+    def replace_host_file(self, path: Path, content: str):
+        """Replace a file of the host: its content is durable before the rename, and the rename before this returns.
+
+        Only this file and its directory are flushed. The host's ``sync`` command
+        cannot be trusted with that: ``sync -f`` flushes the whole filesystem, and
+        the Rust coreutils of newer Ubuntu releases flush every filesystem for a
+        plain ``sync FILE``. Right after an image pull that is gigabytes.
+        """
+        # Resolve symlinks, as the host sees them, rather than replacing the link.
+        target = Path(self.host.run("readlink", "-f", "--", str(path)).removesuffix("\n"))
+        directory = os.open(HOST_ROOT / target.parent.relative_to("/"), os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+        try:
+            meta = os.stat(target.name, dir_fd=directory, follow_symlinks=False)
+            name = f"{target.name}.hartmesh.{uuid.uuid4().hex}"
+            fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600, dir_fd=directory)
+            try:
+                with os.fdopen(fd, "w", encoding="utf-8", newline="") as stream:
+                    stream.write(content)
+                    stream.flush()
+                    os.fchown(stream.fileno(), meta.st_uid, meta.st_gid)
+                    os.fchmod(stream.fileno(), stat.S_IMODE(meta.st_mode))
+                    os.fsync(stream.fileno())
+                os.replace(name, target.name, src_dir_fd=directory, dst_dir_fd=directory)
+                os.fsync(directory)
+            finally:
+                with contextlib.suppress(FileNotFoundError):
+                    os.unlink(name, dir_fd=directory)
+        finally:
+            os.close(directory)
 
     def pool_plan(self, inventory):
         fit = storage_fit(self.pool, self.plan, inventory, capacities=self.capacities)
@@ -734,7 +768,7 @@ sync -f "$(dirname -- "$p")"
                         now[kind] += 1
                         new_slots.add(spec.slot_id)
                         print(f"storage-init: prepared {kind} space {index + 1} of {fit.missing[kind]} in {time.monotonic() - slot_started:.1f} s", file=sys.stderr, flush=True)
-                    except (OSError, Refused, subprocess.TimeoutExpired) as exc:
+                    except (OSError, Refused) as exc:
                         problems.append(f"{kind} slot could not be prepared: {exc}")
                         verdict = "incomplete"
                         break
@@ -1041,7 +1075,7 @@ sync -f "$(dirname -- "$p")"
                 self.publish(inventory)
                 self.mount(larger)
                 grown.append(dict(slot_id=spec.slot_id, from_bytes=spec.max_bytes, max_inodes=larger.max_inodes))
-            except (OSError, Refused, subprocess.TimeoutExpired) as exc:
+            except (OSError, Refused) as exc:
                 problems.append(f"the image of slot {spec.slot_id} was grown and resize2fs failed: {exc}; the space is unverified until resize is run again")
                 break
             finally:
@@ -1100,6 +1134,8 @@ sync -f "$(dirname -- "$p")"
                     return row
                 try:
                     self.mount(spec)
+                except Unfinished:
+                    raise  # Whether it was mounted is unknown: no fsck.
                 except Refused:
                     # Never fsck while any process still has the loop filesystem.
                     if self.loop(spec.image_path):
@@ -1152,7 +1188,7 @@ sync -f "$(dirname -- "$p")"
                 row.update(state="wrong-mount", detail=str(exc))
                 return row
             row["state"] = "repaired" if repaired else "ok"
-        except (OSError, BackingUnavailable, Refused, subprocess.TimeoutExpired) as exc:
+        except (OSError, BackingUnavailable, Refused) as exc:
             row.update(state="needs-fsck", detail=str(exc))
         return row
 
