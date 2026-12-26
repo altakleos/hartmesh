@@ -227,7 +227,7 @@ async function open(
       await expect(form.locator(`option[value="${NOVA}"]`)).toHaveText(
         zh ? "Nova · 共享" : "Nova · Shared",
       );
-    if (!address.includes("/chats/"))
+    if (!/chats|assignment=new/.test(address))
       await expect(form.getByTestId("schedule-preview")).toBeVisible();
   }
   return { form, sent };
@@ -354,6 +354,34 @@ for (const zh of [false, true])
       // Beside it large words would be broken.
       expect(button.y >= text.y + text.height).toBe(large);
     });
+
+test("@phone at a synth it starts at the edge and its buttons stand at the foot", async ({
+  page,
+  isMobile,
+}) => {
+  const { form } = await open(page, {
+    address: `/workspace/instances?instance=${NOVA}&tab=work&assignment=new`,
+  });
+  for (const [width, height] of isMobile
+    ? [[360, 640]]
+    : [
+        [768, 1024],
+        [1280, 1100],
+      ]) {
+    await page.setViewportSize({ width: width!, height: height! });
+    const words = (await form.getByRole("textbox").first().boundingBox())!;
+    if (isMobile) expect(words).toMatchObject({ x: 16, width: 328 });
+    else {
+      expect(words.width).toBeLessThanOrEqual(640);
+      const cancel = form.getByRole("button", { name: "Cancel" });
+      expect((await cancel.boundingBox())!.width).toBeLessThan(200);
+    }
+    const start = form.getByRole("button", { name: "Start", exact: true });
+    const { y, height: tall } = (await start.boundingBox())!;
+    expect(Math.abs(height! - y - tall - 12)).toBeLessThanOrEqual(1);
+    await fits(page);
+  }
+});
 
 const EDIT = "/workspace/scheduled-tasks?task=shelves&edit=1";
 const CHAT = `/workspace/chats/${MOCK_THREAD_ID}`;

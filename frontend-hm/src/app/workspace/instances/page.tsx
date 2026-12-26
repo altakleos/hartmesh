@@ -116,10 +116,13 @@ function SynthPageFrame({
   children,
   settingsHref,
   assignmentBack,
+  fills,
 }: {
   children: React.ReactNode;
   settingsHref?: string;
   assignmentBack?: { href: string; label: string; mobileOnly: boolean };
+  /** What is in it reaches to the foot of the page. */
+  fills?: boolean;
 }) {
   const { t } = useI18n();
   const oneColumn = useOneColumn();
@@ -214,7 +217,12 @@ function SynthPageFrame({
       <WorkspaceBody>
         <div
           data-synth-detail-scroll
-          className="h-full w-full overflow-y-auto px-4 pt-4 pb-[calc(2rem+var(--synth-refusal-room,0px))] sm:px-6 sm:pt-6"
+          className={cn(
+            "h-full w-full overflow-y-auto px-4 sm:px-6",
+            fills
+              ? "flex flex-col pb-[var(--synth-refusal-room,0px)]"
+              : "pt-4 pb-[calc(2rem+var(--synth-refusal-room,0px))] sm:pt-6",
+          )}
         >
           {children}
         </div>
@@ -346,6 +354,8 @@ function InstanceContent({
   const work = tab === "work" ? search.get("work") : null;
   const assignmentView = tab === "work" ? readAssignmentView(search) : null;
   const assignmentForm = assignmentView === "new" || assignmentView === "edit";
+  const taskForm =
+    useFeatures(selectSynthTasks).data === true && assignmentForm;
   const assignmentPages = assignmentPagesTranslations(locale);
   const assignmentBack =
     work || assignmentView
@@ -419,6 +429,7 @@ function InstanceContent({
   return (
     <SynthPageFrame
       assignmentBack={assignmentBack}
+      fills={taskForm}
       settingsHref={
         settingsSection ? synthURL(current.id, { tab: "settings" }) : undefined
       }
@@ -473,7 +484,11 @@ function InstanceContent({
           }
           className={cn(
             "mx-auto w-full",
-            settingsSection || assignmentScreen ? "lg:pt-4" : "pt-4",
+            taskForm
+              ? "flex grow flex-col"
+              : settingsSection || assignmentScreen
+                ? "lg:pt-4"
+                : "pt-4",
             tab === "conversations" ? "max-w-[672px]" : "max-w-5xl",
           )}
         >

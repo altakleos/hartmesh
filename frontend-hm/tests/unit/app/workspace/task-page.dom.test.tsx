@@ -229,6 +229,12 @@ describe("the page of a synth's task", () => {
     expect(follows(heading, first)).toBeTruthy();
     expect(follows(first, result)).toBeTruthy();
     expect(follows(result, task)).toBeTruthy();
+    // The files and the history of that work wait below, so the earlier times follow its result.
+    for (const besides of [
+      await screen.findByRole("region", { name: "Files" }),
+      screen.getByRole("button", { name: "History" }),
+    ])
+      expect(follows(task, besides)).toBeTruthy();
     expect(heading.parentElement!.textContent).toContain(
       "Nova · Given by you, Dec 1",
     );
@@ -662,7 +668,7 @@ describe("the page of a synth's task", () => {
     [
       "too long",
       failure("time_limit", { limit_seconds: 900 }),
-      { piece: unfinished({}) },
+      { piece: unfinished({ contained: { reason: "lifecycle", at: AT } }) },
       /It did not finish .+\. It took too long\. ?Nova was still working after 15 minutes, the longest a scheduled task may take\. Give it less to do, or split it into two tasks\. It runs again/,
     ],
     [
@@ -717,6 +723,11 @@ describe("the page of a synth's task", () => {
         ).toMatch(says),
       );
       expect(box()).toBeUndefined();
+      // As grave as any other failure, also where the synth's room was closed for it.
+      if (_name === "too long")
+        expect(
+          document.querySelector("[data-assignment-status] section")!.className,
+        ).toContain("bg-destructive/10");
       expect(!!screen.queryByRole("button", { name: /^Resume/ })).toBe(
         !_name.startsWith("for a colleague"),
       );
@@ -966,7 +977,8 @@ describe("while it is open", () => {
 });
 
 describe("a result once its task is withdrawn", () => {
-  const SAID = "The task was withdrawn, so it does not run any more.";
+  const LEFT =
+    "The task was withdrawn, so it does not run any more. You can still copy what you typed.";
   const withdrawn = () => {
     server.timed = {
       ...server.timed!,
@@ -1015,8 +1027,13 @@ describe("a result once its task is withdrawn", () => {
   });
 
   test.each([
-    [undefined, "Request changes", "Cancel", SAID],
-    ["zh-CN", "要求修改", "取消", "任务已撤回，因此不会再执行。"],
+    [undefined, "Request changes", "Cancel", LEFT],
+    [
+      "zh-CN",
+      "要求修改",
+      "取消",
+      "任务已撤回，因此不会再执行。你仍可以复制已输入的内容。",
+    ],
   ] as const)(
     "leaves what is being typed there to copy, and says why it cannot be sent, %s",
     async (locale, name, leave, said) => {
@@ -1061,7 +1078,7 @@ describe("a result once its task is withdrawn", () => {
       within(dialog)
         .getAllByRole("alert")
         .map(({ textContent }) => textContent),
-    ).toEqual([SAID]);
+    ).toEqual([LEFT]);
     expect(field.value).toBe("Count them by hand");
     expect(dialog.contains(document.activeElement)).toBe(true);
   });
@@ -1077,9 +1094,7 @@ describe("a result once its task is withdrawn", () => {
       name: "What should change?",
     });
     expect([field.value, field.readOnly]).toEqual(["Count them by hand", true]);
-    expect(
-      screen.getByText(`${SAID} You can still copy what you typed.`),
-    ).toBeTruthy();
+    expect(screen.getByText(LEFT)).toBeTruthy();
     expect(asking()).toBeNull();
   });
 

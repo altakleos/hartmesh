@@ -276,6 +276,8 @@ function Page({
 
   // Newer work takes the place of what is read here, but not of what is being typed.
   const [shown, setShown] = useState(task.work_id);
+  // What belongs to it besides stands below the task, so that the earlier times follow its result.
+  const [besides, setBesides] = useState<HTMLElement | null>(null);
   const newer = shown !== task.work_id;
   const show = useCallback(() => setShown(task.work_id), [task.work_id]);
   useLayoutEffect(() => {
@@ -447,7 +449,7 @@ function Page({
   return (
     <div
       data-testid="synth-task-page"
-      className="mx-auto flex h-full min-h-0 w-full max-w-3xl flex-col"
+      className="mx-auto flex h-full min-h-0 w-full max-w-2xl flex-col"
     >
       <div
         ref={scroll}
@@ -514,7 +516,7 @@ function Page({
                     focus={status}
                   >
                     {buttons && (
-                      <div className="flex flex-wrap gap-2 max-[1023px]:[&>*]:grow">
+                      <div className="flex flex-wrap gap-2 max-[767px]:[&>*]:grow">
                         {buttons}
                       </div>
                     )}
@@ -540,6 +542,7 @@ function Page({
                     task: {
                       ended,
                       repeats,
+                      besides,
                       withdrawn: !!task.withdrawn,
                       edit,
                       suggest: (words) =>
@@ -621,6 +624,9 @@ function Page({
                   stale={!!stale}
                 />
               </section>
+            )}
+            {!view && (
+              <div ref={setBesides} className="space-y-4 empty:hidden" />
             )}
           </div>
         )}
