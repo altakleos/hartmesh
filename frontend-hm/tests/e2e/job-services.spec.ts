@@ -605,6 +605,34 @@ for (const [language, copy] of Object.entries(words) as ["en" | "zh", Copy][])
     expect(noted).toEqual([]);
   });
 
+test("while the sign-in begins, a refused file is not sent again @phone", async ({
+  page,
+  baseURL,
+}) => {
+  const { state, open } = await arrange(page, baseURL!, shop(), {
+    needs: [FORM, NEED],
+  });
+  const { done } = await giveFile(page, { state, start: open });
+  state.uploadRefusal = "file-write-failed";
+  await page.getByRole("button", { name: words.en.connect }).click();
+  const window = page.getByRole("dialog", { name: words.en.question });
+  done();
+  const again = window.getByRole("button", { name: "Try again", exact: true });
+  await expect(again).toBeEnabled();
+  let begin: () => void = () => undefined;
+  const begun = new Promise<void>((resolve) => (begin = resolve));
+  await page.route("**/api/connections/sample-shop/sign-in", async (route) => {
+    await begun;
+    await route.fallback();
+  });
+  await window
+    .getByRole("button", { name: words.en.next, exact: true })
+    .click();
+  await expect(again).toBeDisabled();
+  begin();
+  await expect(page.getByText("Allow it?")).toBeVisible();
+});
+
 for (const arrives of [true, false])
   test(`signing in again waits for the file, which ${arrives ? "arrives" : "is refused"} @phone`, async ({
     page,
@@ -747,6 +775,36 @@ test("a file kept for too short over the form is spoken of @phone", async ({
   await told.getByRole("button", { name: "Dismiss" }).click();
   await expect(told).toHaveCount(0);
   await expect(box).toBeFocused();
+});
+
+test("attaching a file again takes the notice away @phone", async ({
+  page,
+  baseURL,
+}) => {
+  const { open } = await arrange(page, baseURL!, shop(), {
+    needs: [LIST, { time: "every evening" }],
+    tasks: [],
+  });
+  await page.clock.install();
+  await open();
+  const input = page.locator("input[type='file'][multiple]").first();
+  const note = {
+    name: "note.txt",
+    mimeType: "text/plain",
+    buffer: Buffer.from("Beans"),
+  };
+  const chip = page.locator("form").getByText("note.txt").first();
+  await input.setInputFiles(note);
+  await expect(chip).toBeVisible();
+  await page.getByRole("link", { name: "Set a time: every evening" }).click();
+  await expect(page).toHaveURL(/assignment=new&when=repeats/);
+  await page.clock.fastForward("16:00");
+  await page.goBack();
+  const told = page.getByRole("alert").filter({ hasText: "no longer here" });
+  await expect(told).toBeVisible();
+  await input.setInputFiles(note);
+  await expect(chip).toBeVisible();
+  await expect(told).toHaveCount(0);
 });
 
 test("setting a time waits for a file on its way @phone", async ({

@@ -198,7 +198,11 @@ export async function setupAgents(
     workFiles: [] as LibraryFile[],
     recovery: [] as PendingFileOperation[],
     saved: [] as { path: string }[],
-    uploadRefusal: null as null | "files-full" | "file-too-large",
+    uploadRefusal: null as
+      | null
+      | "files-full"
+      | "file-too-large"
+      | "file-write-failed",
     uploadGate: null as Promise<void> | null,
     pending: false,
     idleConflict: false,
@@ -425,7 +429,11 @@ export async function setupAgents(
       if (state.uploadGate) await state.uploadGate;
       if (state.uploadRefusal)
         return route.fulfill({
-          status: state.uploadRefusal === "files-full" ? 507 : 413,
+          status: {
+            "files-full": 507,
+            "file-too-large": 413,
+            "file-write-failed": 503,
+          }[state.uploadRefusal],
           json: { reason: state.uploadRefusal, detail: "PRIVATE DIAGNOSTIC" },
         });
       const inConversation = path.includes("/conversations/");
