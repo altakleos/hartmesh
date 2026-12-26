@@ -5,7 +5,6 @@ import { useEffect, useId, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { usePersonName } from "@/components/workspace/person-name";
 import { synthURL } from "@/core/agent-instances/addresses";
-import type { VisibleWorkSource } from "@/core/agent-instances/api";
 import type { WorkCapacity, WorkRecord } from "@/core/agent-instances/api";
 import type { Refusal } from "@/core/agent-instances/errors";
 import {
@@ -13,7 +12,6 @@ import {
   type AgentBlock,
 } from "@/core/agent-instances/presentation";
 import {
-  refusedFile,
   filesFull,
   synthRefusal,
   type RefusalReader,
@@ -76,7 +74,6 @@ export function WorkActivationRefusal({
   onlyKnown,
   action,
   capacity,
-  sources,
 }: {
   instance: SynthDetail;
   reader: RefusalReader;
@@ -84,8 +81,6 @@ export function WorkActivationRefusal({
   onlyKnown?: boolean;
   action: string;
   capacity?: WorkCapacity;
-  /** The task's files, as this reader is shown them. */
-  sources?: VisibleWorkSource[];
 }) {
   const { t } = useI18n();
   const branding = useBranding();
@@ -93,10 +88,8 @@ export function WorkActivationRefusal({
   const copy = t.agentWork;
   const name = instance.name;
   let sentence: React.ReactNode =
-    synthRefusal(t, refusal.reason, reader, {
-      file: refusedFile(sources, instance.home_id),
-      extra: refusal.extra,
-    }) ?? (onlyKnown ? null : t.agentInstances.operationError);
+    synthRefusal(t, refusal.reason, reader, { extra: refusal.extra }) ??
+    (onlyKnown ? null : t.agentInstances.operationError);
   switch (refusal.reason) {
     case "busy":
       sentence = copy.attempt.busy(name, action);

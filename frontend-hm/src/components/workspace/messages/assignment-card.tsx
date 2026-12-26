@@ -16,7 +16,7 @@ import { synthURL } from "@/core/agent-instances/addresses";
 import * as api from "@/core/agent-instances/api";
 import { conversationFile } from "@/core/agent-instances/attached-paths";
 import { hasCeiling } from "@/core/agent-instances/presentation";
-import { refusedFile, synthRefusal } from "@/core/agent-instances/refusals";
+import { synthRefusal } from "@/core/agent-instances/refusals";
 import { isOwner, type SynthDetail } from "@/core/agent-instances/synths";
 import { useAuth } from "@/core/auth/AuthProvider";
 import { useSynthTasks } from "@/core/features/hooks";
@@ -301,9 +301,7 @@ function GiveAssignment({
       setUnanswered(definite ? undefined : body);
       setError(
         definite
-          ? (synthRefusal(t, failure.reason, reader, {
-              file: refusedFile(body.sources, synth.home_id),
-            }) ??
+          ? (synthRefusal(t, failure.reason, reader) ??
               (failure.reason === "storage-busy"
                 ? t.agentInstances.filesBusy(synth.name)
                 : t.agentInstances.operationError))

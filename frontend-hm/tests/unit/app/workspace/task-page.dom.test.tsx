@@ -585,7 +585,8 @@ describe("the page of a synth's task", () => {
       /^It did not start [^.]+\. ?"stock\.csv" is no longer in Nova's files\. It runs again [^.]+\.$/,
     ],
     [
-      "a file is not shared",
+      // The task's files have changed since: none of them is the refused one.
+      "a file was not shared, and another stands in its place",
       {
         state: "could_not_start",
         last: taskTime({
@@ -597,12 +598,12 @@ describe("the page of a synth's task", () => {
           {
             kind: "space_file",
             space_id: "d".repeat(32),
-            path: "shared/stock.csv",
+            path: "shared/report.txt",
           },
         ],
       },
       { owner: "casey", piece: null },
-      /^It did not start [^.]+\. ?Everyone Nova is shared with .+ Save stock\.csv to Nova's library first/,
+      /^It did not start (?!.*report\.txt).+Save the file to Nova's library first/,
     ],
     [
       "its only time came while the synth was paused",

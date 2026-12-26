@@ -1190,8 +1190,8 @@ export function createZhCN(product: string): Translations {
           participantOwnerless: (name) =>
             `${name} 的文件空间已满，无法开始新的工作。请删除你参与的对话中的文件或只有你参与的对话。`,
         },
-        "source-not-shared": (name, file) =>
-          `提供给任务的文件，必须是与 ${name} 共享的每个人都能打开的。请先将${file ? ` ${file} ` : "该文件"}保存到 ${name} 的资料库，再从资料库中选择。`,
+        "source-not-shared": (name) =>
+          `提供给任务的文件，必须位于 ${name} 的资料库中、位于提供者可以打开的某项 ${name} 任务中，或位于公司共享中且与 ${name} 共享的每个人都能打开。请先将该文件保存到 ${name} 的资料库，再从资料库中选择。`,
         "same-owner": (person, name) =>
           `${person} 已是 ${name} 的所有者，因此未作任何更改。`,
         "not-yours": "你只能删除自己保存到资料库的文件。",

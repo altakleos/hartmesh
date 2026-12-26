@@ -1270,8 +1270,8 @@ export function createEnUS(product: string): Translations {
           participantOwnerless: (name) =>
             `${name}'s files are full, so nothing new can start. Delete files of a conversation you are in or a conversation only you are in.`,
         },
-        "source-not-shared": (name, file) =>
-          `Everyone ${name} is shared with must be able to open a file given to a task. Save ${file || "the file"} to ${name}'s library first, then choose it from there.`,
+        "source-not-shared": (name) =>
+          `A file for a task must be in ${name}'s library, in a task of ${name} that whoever gives the file can open, or in Company shared where everyone ${name} is shared with can open it. Save the file to ${name}'s library first, then choose it from there.`,
         "same-owner": (person, name) =>
           `${person} already owns ${name}, so nothing was changed.`,
         "not-yours":

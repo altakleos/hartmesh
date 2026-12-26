@@ -31,7 +31,6 @@ import {
 } from "@/core/agent-instances/api";
 import { dayText } from "@/core/agent-instances/dates";
 import { agentBlock, hasCeiling } from "@/core/agent-instances/presentation";
-import { refusedFile } from "@/core/agent-instances/refusals";
 import { getSynth, type SynthDetail } from "@/core/agent-instances/synths";
 import { readAccessible } from "@/core/attention/read";
 import { useAuth } from "@/core/auth/AuthProvider";
@@ -411,14 +410,7 @@ function Page({
 
   const why =
     acts.refused &&
-    whyRefused(
-      acts.refused,
-      t,
-      taskFormTranslations(locale),
-      reader,
-      false,
-      refusedFile(task.sources, synth.home_id),
-    );
+    whyRefused(acts.refused, t, taskFormTranslations(locale), reader, false);
   const problem = acts.lost ? (
     <div
       ref={notice}
@@ -522,7 +514,6 @@ function Page({
                         : pages.held
                     }
                     focus={status}
-                    file={refusedFile(task.sources, synth.home_id)}
                   >
                     {buttons && (
                       <div className="flex flex-wrap gap-2 max-[767px]:[&>*]:grow">

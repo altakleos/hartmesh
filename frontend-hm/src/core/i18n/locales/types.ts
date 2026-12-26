@@ -987,7 +987,7 @@ export interface Translations {
         participant: (name: string, owner: string) => string;
         participantOwnerless: (name: string) => string;
       };
-      "source-not-shared": (name: string, file: string) => string;
+      "source-not-shared": (name: string) => string;
       "same-owner": (person: string, name: string) => string;
       "not-yours": string;
       "not-between-agents": string;

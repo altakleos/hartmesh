@@ -37,7 +37,6 @@ export function SynthTaskBox({
   reader,
   held,
   focus,
-  file,
   children,
 }: {
   task: SynthTaskDetail;
@@ -46,8 +45,6 @@ export function SynthTaskBox({
   /** The sentence of whoever paused all synths. */
   held: string;
   focus: RefObject<HTMLDivElement | null>;
-  /** The one file a refusal can be about. */
-  file: string;
   /** What can be pressed in it. */
   children?: ReactNode;
 }) {
@@ -142,7 +139,6 @@ export function SynthTaskBox({
           : detail?.code === "ceiling"
             ? notAllowed
             : synthRefusal(t, detail?.code, reader, {
-                file,
                 extra: detail ?? undefined,
               });
         return [page.didNotStart(when(box.at)), join(why, again) || undefined];

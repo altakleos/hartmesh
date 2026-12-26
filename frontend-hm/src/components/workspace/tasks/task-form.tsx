@@ -44,7 +44,7 @@ import {
   type InstanceApiError,
 } from "@/core/agent-instances/api";
 import { hasCeiling } from "@/core/agent-instances/presentation";
-import { refusedFile, pausedRefusal } from "@/core/agent-instances/refusals";
+import { pausedRefusal } from "@/core/agent-instances/refusals";
 import {
   getSynthDefinition,
   type SynthView,
@@ -323,15 +323,7 @@ export function TaskForm({
   const found = problems(draft, gone || unknown ? undefined : doer, basis);
   const answer = told
     ? { at: "save" as const, text: told }
-    : refused &&
-      whyRefused(
-        refused,
-        t,
-        copy,
-        reader,
-        gone,
-        doer ? refusedFile(draft.beside[doer.id]?.files, doer.home_id) : "",
-      );
+    : refused && whyRefused(refused, t, copy, reader, gone);
   const why: ReturnType<typeof whyRefused> | undefined =
     (missing && answer?.schedule?.code !== "task_not_found") ||
     // Its synth is there, so it is the task that was not found.

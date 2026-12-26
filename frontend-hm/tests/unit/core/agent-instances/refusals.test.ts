@@ -3,7 +3,6 @@ import { describe, expect, it } from "@rstest/core";
 import {
   creationRefusal,
   pausedNotice,
-  refusedFile,
   synthRefusal,
 } from "@/core/agent-instances/refusals";
 import { enUS, zhCN } from "@/core/i18n/locales";
@@ -189,35 +188,12 @@ describe("counts", () => {
 });
 
 describe("a source that is not shared", () => {
-  const file = (space_id: string, path: string) =>
-    ({ kind: "space_file", space_id, path }) as const;
-  const hidden = { kind: "unavailable" } as const;
-  const kept = file("home", "library/terms.txt");
-
-  it("is named only where one file alone can be it", () => {
-    const given = file("shared", "shared/prices.csv");
-    expect(refusedFile([kept, given], "home")).toBe("prices.csv");
-    for (const sources of [
-      [given, file("home", "outputs/report.md")],
-      [given, hidden],
-      [hidden],
-      [kept],
-      undefined,
-    ])
-      expect(refusedFile(sources, "home")).toBe("");
-  });
-
-  it("says what is true of a file in Company shared as well", () => {
-    expect(
-      synthRefusal(enUS, "source-not-shared", owner, { file: "prices.csv" }),
-    ).toBe(
-      "Everyone Nova is shared with must be able to open a file given to a task. Save prices.csv to Nova's library first, then choose it from there.",
-    );
-    expect(synthRefusal(enUS, "source-not-shared", owner)).toContain(
-      "Save the file to Nova's library first",
+  it("says every place a task takes files from, and names no file", () => {
+    expect(synthRefusal(enUS, "source-not-shared", owner)).toBe(
+      "A file for a task must be in Nova's library, in a task of Nova that whoever gives the file can open, or in Company shared where everyone Nova is shared with can open it. Save the file to Nova's library first, then choose it from there.",
     );
     expect(synthRefusal(zhCN, "source-not-shared", owner)).toContain(
-      "请先将该文件保存到 Nova 的资料库",
+      "提供者可以打开的某项 Nova 任务",
     );
   });
 });
