@@ -415,6 +415,22 @@ describe("the details", () => {
 });
 
 describe("a switch", () => {
+  it.each([true, false])(
+    "that asks before it goes off names each button differently (Chinese: %s)",
+    async (chinese) => {
+      show(chinese);
+      await flip("Plain");
+      const names = within(await dialog())
+        .getAllByRole("button")
+        .map((button) => button.textContent);
+      expect(new Set(names).size).toBe(names.length);
+      await press(chinese ? "关闭模型" : "Switch off");
+      await waitFor(() =>
+        expect(sent).toMatchObject([{ body: { name: "Plain", on: false } }]),
+      );
+    },
+  );
+
   it("asks before a new company gets everybody's chats", async () => {
     show();
     await flip("Bold");
