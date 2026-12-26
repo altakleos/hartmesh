@@ -16,6 +16,7 @@ import {
 } from "@/core/agent-instances/synths";
 import {
   clearCreation,
+  earlierCreationID,
   rememberCreation,
 } from "@/core/agent-instances/unfinished";
 import { awaitAbortable } from "@/core/api/abort";
@@ -29,9 +30,11 @@ import { useSynthCreationPause } from "./synth-creation-pause";
 export function useSynthCreation({
   request,
   submitButton,
+  onCreated,
 }: {
   request: () => Omit<CreateSynth, "creation_id"> | null;
   submitButton: RefObject<HTMLButtonElement | null>;
+  onCreated?: () => void;
 }) {
   const { user } = useAuth();
   const { markNoRoom } = useSynthCreationPause();
@@ -65,7 +68,9 @@ export function useSynthCreation({
     if (!pending.current) {
       const body = request();
       if (!body) return;
-      pending.current = { creation_id: api.operationID(), ...body };
+      // A reload forgets the press, not the request that was remembered.
+      const creation_id = earlierCreationID(user.id, body) ?? api.operationID();
+      pending.current = { creation_id, ...body };
       setSentName(body.name);
       rememberCreation(user.id, pending.current);
     }
@@ -82,6 +87,7 @@ export function useSynthCreation({
       );
       signal.throwIfAborted();
       clearCreation(user.id);
+      onCreated?.();
       pending.current = null;
       refresh();
       conversationID.current ??= api.operationID();

@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { withSentence } from "@/core/agent-instances/added-sentence";
 import { synthURL } from "@/core/agent-instances/addresses";
 import { mayCopy, suggestedName } from "@/core/agent-instances/copies";
+import { keptSynthKey } from "@/core/agent-instances/kept-synth";
 import { hasCeiling } from "@/core/agent-instances/presentation";
 import {
   getSynth,
@@ -30,6 +31,7 @@ import {
 } from "./creation-form";
 import { CreationBackLink, useLeaveCreation } from "./leave-creation";
 import { SynthInstructions } from "./synth-instructions";
+import { useKeptSynth } from "./use-kept-synth";
 import { useSynthCreation } from "./use-synth-creation";
 import { useSynthStartCopy } from "./use-synth-start-copy";
 import { WhatItCannotSee } from "./what-it-cannot-see";
@@ -146,8 +148,24 @@ function CopySynthForm({
     name: suggestedName(synth.name, copy.named),
     brief: withSentence(original, locale),
   }));
-  const [name, setName] = useState(suggested.name);
-  const [brief, setBrief] = useState(suggested.brief);
+  const { user } = useAuth();
+  const { kept, keep, drop } = useKeptSynth<{
+    name: string;
+    brief: string;
+    source: string;
+  }>(keptSynthKey(user?.id ?? "", `copy:${synth.id}`));
+  // Changed instructions come back with the source they were made from.
+  // Unchanged ones give way to what the source says now.
+  const [changed] = useState(() =>
+    kept?.brief !== undefined &&
+    kept.source !== undefined &&
+    kept.brief !== withSentence(kept.source, locale)
+      ? { brief: kept.brief, source: kept.source }
+      : undefined,
+  );
+  const madeFrom = changed?.source ?? original;
+  const [name, setName] = useState(kept?.name ?? suggested.name);
+  const [brief, setBrief] = useState(changed?.brief ?? suggested.brief);
   const [submitted, setSubmitted] = useState(false);
   const heading = useRef<HTMLHeadingElement>(null);
   const nameField = useRef<HTMLInputElement>(null);
@@ -174,11 +192,20 @@ function CopySynthForm({
       copy_of: synth.id,
     };
   }
-  const creation = useSynthCreation({ request, submitButton });
+  const creation = useSynthCreation({
+    request,
+    submitButton,
+    onCreated: drop,
+  });
+  const dirty = name !== suggested.name || brief !== suggested.brief;
   const { intercept, question } = useLeaveCreation(
-    name !== suggested.name || brief !== suggested.brief,
+    dirty,
     creation.busyRef,
+    drop,
   );
+  useEffect(() => {
+    keep(dirty ? { name, brief, source: madeFrom } : undefined);
+  }, [brief, dirty, keep, madeFrom, name]);
   const disabled = creation.busy || creation.failure?.type === "unconfirmed";
 
   useLayoutEffect(() => {

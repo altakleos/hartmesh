@@ -3,6 +3,7 @@ import { afterEach, expect, test } from "@rstest/core";
 import type { CreateSynth } from "@/core/agent-instances/synths";
 import {
   clearCreation,
+  earlierCreationID,
   matchesCreation,
   readCreation,
   rememberCreation,
@@ -81,4 +82,17 @@ test.each([
 ])("ignores invalid or unrelated browser records", (raw) => {
   localStorage.setItem(KEY, raw);
   expect(readCreation("alice")).toBeNull();
+});
+test("gives the id of an unanswered press to the same request alone", () => {
+  const { creation_id: id, ...body } = request;
+  expect(earlierCreationID("alice", body)).toBeUndefined();
+  rememberCreation("alice", request);
+  expect(earlierCreationID("alice", body)).toBe(id);
+  expect(earlierCreationID("bob", body)).toBeUndefined();
+  expect(
+    earlierCreationID("alice", { ...body, brief: "Other." }),
+  ).toBeUndefined();
+  expect(
+    earlierCreationID("alice", { ...body, settings: undefined }),
+  ).toBeUndefined();
 });

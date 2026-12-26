@@ -59,6 +59,23 @@ export function readCreation(userId: string): CreateSynth | null {
   }
 }
 
+/** The id of a press whose outcome is not known, where this is the same request. */
+export function earlierCreationID(
+  userId: string,
+  body: Omit<CreateSynth, "creation_id">,
+): string | undefined {
+  const earlier = readCreation(userId);
+  if (!earlier) return;
+  // Through the same schema, so that both name their fields in one order.
+  const now = creation.safeParse({
+    ...body,
+    creation_id: earlier.creation_id,
+  });
+  return now.success && JSON.stringify(now.data) === JSON.stringify(earlier)
+    ? earlier.creation_id
+    : undefined;
+}
+
 export function matchesCreation(
   request: CreateSynth,
   entry: { name: string },
