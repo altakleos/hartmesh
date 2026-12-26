@@ -28,8 +28,8 @@ from deerflow.agent_instances.sharing import change_many, change_person, people_
 from deerflow.agents.memory.manager import MemoryConflictError, MemoryCorruptionError, _get_host_memory_manager
 from deerflow.config import synth_start
 from deerflow.config.agents_api_config import get_agents_api_config
-from deerflow.config.job_catalog import MAX_NEEDS
-from deerflow.config.pack_list import Fault, read_text
+from deerflow.config.job_catalog import MAX_NEEDS, read_job_text
+from deerflow.config.pack_list import Fault
 from deerflow.spaces.contract import PrincipalRef, SpaceConflict, SpaceDenied
 from deerflow.spaces.filesystem import FilesystemUnavailable
 from deerflow.utils.file_io import await_drained, run_file_io
@@ -107,7 +107,8 @@ Settings = Annotated[dict, AfterValidator(_checked_settings)]
 
 def _own_words(text: str) -> str:
     try:
-        return read_text(text, "text", 60)
+        # Braces are the person's own here, not a placeholder.
+        return read_job_text(text, "text", 60, wished=text)
     except Fault as fault:
         raise ValueError(str(fault)) from None
 

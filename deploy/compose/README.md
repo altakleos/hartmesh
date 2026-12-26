@@ -4345,7 +4345,7 @@ Two things in the tenant bundle (§ "Tenant bundle") shape what a person sees wh
 | `first` | Optional: what the person sends first, at most 2,000 characters. It waits in the message box |
 | `skills`, `work_policy` | Optional, as below |
 
-A need for a service that is not offered here is not shown. An entry with a fault is left out and named in the journal and by `cn pack`, never with the value; the others are kept.
+No text may hold an invisible character, such as a zero-width space, a soft hyphen or a Unicode tag: nobody sees it, and the model reads it. Emoji and the joiners that Arabic and Indic scripts need are fine. A need for a service that is not offered here is not shown. An entry with a fault is left out and named in the journal and by `cn pack`, never with the value; the others are kept.
 
 The tenant's `roles.json` takes the same form, and still takes the one below, in one language:
 
