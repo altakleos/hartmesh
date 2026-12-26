@@ -81,7 +81,7 @@ export const modelSummaryZh: typeof modelSummaryEn = {
   silent: "现在无法回答",
   off: {
     title: "要关闭 {model} 吗？",
-    confirm: "关闭",
+    confirm: "关闭模型",
     both: "过去 30 天有 {n} 人使用过它，并有 {m} 个自定义智能体设置为使用它。在它重新开启前，他们会改用 {default}。",
     bothOnePerson:
       "过去 30 天有 1 人使用过它，并有 {m} 个自定义智能体设置为使用它。在它重新开启前，他们会改用 {default}。",

@@ -228,8 +228,8 @@ class _Page:
         known = [company for company in self.getting if company["kind"] in ("company", "provider", "address")]
         if known:
             blocks.append({"kind": "companies", "companies": [self.facts(company) for company in known]})
-        if days := sorted(company["read"] for company in known if company["read"]):
-            blocks.append({"kind": "note", "text": self.say("read", date=self.day(days[0]))})
+        if (note := self._read(known)) is not None:
+            blocks.append({"kind": "note", "text": note})
         if not self.administrator:
             return [*blocks, self.text("colleague")]
         blocks.append(self.text("administrator"))
@@ -238,6 +238,15 @@ class _Page:
         if first is not None and self.here.own_keys and first["kind"] != "address":
             blocks.append(self.text("through_one", company=self.name(first)))
         return [*blocks, *button]
+
+    def _read(self, companies: Iterable[Mapping[str, Any]]) -> str | None:
+        """When somebody read the facts: the oldest day, and for whom there is none. Without a file nothing was read."""
+        described = [company for company in companies if company["kind"] == "company"]
+        days = sorted(company["read"] for company in described if company["read"])
+        undated = [self.name(company) for company in described if not company["read"]]
+        if not days:
+            return self.texts["read_unknown"] if undated else None
+        return self.together(self.say("read", date=self.day(days[0])), self.say("read_some", companies=self.list(undated)) if undated else None)
 
     def who(self) -> list[dict[str, Any]]:
         """Which companies get it, and what isn't known of that."""

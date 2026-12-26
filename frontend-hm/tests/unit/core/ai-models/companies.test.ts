@@ -282,10 +282,23 @@ describe("the facts of a company", () => {
     ]);
   });
   it("were read on the oldest day, wherever the reader sits", () => {
-    expect(readLine([RELAY, STEADY, NEWCOMER], en)).toBe(
+    expect(readLine([RELAY, STEADY], en)).toBe(
       "From what the companies themselves publish, read on January 2, 2026.",
     );
-    expect(readLine([NEWCOMER], en)).toBeNull();
+  });
+  it("without a day for one of them say so, and lend it no other's", () => {
+    expect(readLine([RELAY, STEADY, NEWCOMER], en)).toBe(
+      "From what the companies themselves publish, read on January 2, 2026. For Newcomer, it isn't known when that was read.",
+    );
+    expect(readLine([RELAY, NEWCOMER], zh)).toBe(
+      "依据各公司自行公布的信息，查阅日期：2026年2月3日。Newcomer 的信息何时查阅，尚不清楚。",
+    );
+    expect(readLine([NEWCOMER], en)).toBe(
+      "From what the companies themselves publish. It isn't known when that was read.",
+    );
+    // Nothing was read of a company without a file.
+    expect(readLine([ONWARD], en)).toBeNull();
+    expect(readLine([company("bare", { kind: "provider" })], en)).toBeNull();
   });
 });
 

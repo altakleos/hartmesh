@@ -99,6 +99,8 @@ EN = {
     "trains_no": "{company} says no",
     "trains_may": "It may",
     "read": "From what the companies themselves publish, read on {date}.",
+    "read_some": "For {companies}, it isn't known when that was read.",
+    "read_unknown": "From what the companies themselves publish. It isn't known when that was read.",
 }
 
 ZH = {
@@ -193,6 +195,8 @@ ZH = {
     "trains_no": "{company} 表示不会",
     "trains_may": "有可能",
     "read": "依据各公司自行公布的信息，查阅日期：{date}。",
+    "read_some": "{companies} 的信息何时查阅，尚不清楚。",
+    "read_unknown": "依据各公司自行公布的信息，何时查阅尚不清楚。",
 }
 
 TEXTS = {"en": EN, "zh": ZH}

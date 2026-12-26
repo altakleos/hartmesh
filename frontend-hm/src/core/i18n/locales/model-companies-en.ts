@@ -91,6 +91,9 @@ export const modelCompaniesEn = {
     trainsNo: "{company} says no",
     trainsMay: "It may",
     read: "From what the companies themselves publish, read on {date}.",
+    readSome: "For {companies}, it isn't known when that was read.",
+    readUnknown:
+      "From what the companies themselves publish. It isn't known when that was read.",
   },
   cost: {
     much_less: "A usual question costs much less than with {default}.",

@@ -29,6 +29,11 @@ def ready(monkeypatch):
     monkeypatch.setattr("deerflow.config.where_text_goes.WHERE_TEXT_GOES_READY", True)
 
 
+@pytest.fixture
+def closed(monkeypatch):
+    monkeypatch.setattr("deerflow.config.where_text_goes.WHERE_TEXT_GOES_READY", False)
+
+
 def told(pack, use=NOBODY, **options):  # noqa: F811
     return model_recipients.report(pack.config(), pack.catalog, use, **options)
 
@@ -153,7 +158,7 @@ def test_cn_models_says_where_text_goes_and_whom_a_mark_switched_off(ready, inst
     assert cn()[1]["marks"] == []
 
 
-def test_while_the_pages_are_closed_a_mark_is_counted_and_switches_nothing_off(installed, cn, capsys, monkeypatch, tmp_path):  # noqa: F811
+def test_while_the_pages_are_closed_a_mark_is_counted_and_switches_nothing_off(closed, installed, cn, capsys, monkeypatch, tmp_path):  # noqa: F811
     waits = [f"the mark on passed does not act yet; once the pages about it are open, it switches the model off. {COUNTED}"]
     found = candidate(write_pack(tmp_path / "next", marked=("passed",)), capsys, monkeypatch)
     assert found["marks"] == waits
@@ -169,14 +174,14 @@ def test_while_the_pages_are_closed_a_mark_is_counted_and_switches_nothing_off(i
     assert cn()[1]["marks"] == []
 
 
-def test_while_the_pages_are_closed_a_former_default_is_said_to_stay(installed, cn, capsys, monkeypatch, tmp_path):  # noqa: F811
+def test_while_the_pages_are_closed_a_former_default_is_said_to_stay(closed, installed, cn, capsys, monkeypatch, tmp_path):  # noqa: F811
     choose("passed")
     choose("own")
     found = candidate(write_pack(tmp_path / "next", marked=("passed",)), capsys, monkeypatch)
     assert found["marks"] == ["passed: the mark has no effect, an administrator had it as the default before"]
 
 
-def test_only_a_mark_that_would_act_after_the_opening_is_counted(pack):  # noqa: F811
+def test_only_a_mark_that_would_act_after_the_opening_is_counted(closed, pack):  # noqa: F811
     for model in pack.models[1:4]:
         model["starts_off"] = True
     pack.key("several")
@@ -248,7 +253,7 @@ def test_a_candidate_with_a_faulty_list_or_company_asks_for_attention(ready, ins
     assert found["verdict"] == "attention" and "starts_off" in found["models_refused"] and "perhaps" not in found["models_refused"]
 
 
-def test_while_the_pages_are_closed_a_pack_that_says_nothing_new_is_reported_as_before(installed, cn, capsys, monkeypatch, tmp_path):  # noqa: F811
+def test_while_the_pages_are_closed_a_pack_that_says_nothing_new_is_reported_as_before(closed, installed, cn, capsys, monkeypatch, tmp_path):  # noqa: F811
     root = tmp_path / "plain"
     provider(root, "relay", models=[{"id": "Passed", "name": "Passed"}])
     put(root, "models/models.yaml", yaml.safe_dump({"format": 2, "models": [row("own"), row("passed")], "default": "own"}))

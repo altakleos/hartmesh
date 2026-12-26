@@ -88,6 +88,21 @@ def test_a_company_that_two_others_follow(pack):  # noqa: F811
     assert known["Oakrun"]["Handles it in"] == "Not known. It could be any country" and known["Oakrun"]["Trains AI with it"] == "Not known"
 
 
+def test_one_company_s_day_stands_for_no_other(pack):  # noqa: F811
+    def note(*names, language="en"):
+        return [block["text"] for block in page(only(pack, *names), language=language)["models"] if block["kind"] == "note"]
+
+    dated = "From what the companies themselves publish, read on December 1, 2026."
+    assert note("own") == [dated]
+    assert note("own", "several") == [f"{dated} For Fallowmere and Oakrun, it isn't known when that was read."]
+    assert note("own", "several", language="zh") == ["依据各公司自行公布的信息，查阅日期：2026年12月1日。Fallowmere 和 Oakrun 的信息何时查阅，尚不清楚。"]
+    # Nothing was read of a company without a file.
+    assert note("own", "alone") == [dated] and note("alone") == []
+    company(pack.root, "rillgate-works", model_providers=["relay"], runs=["relay:own"], facts=HERE)
+    assert note("own") == ["From what the companies themselves publish. It isn't known when that was read."]
+    assert note("own", language="zh") == ["依据各公司自行公布的信息，何时查阅尚不清楚。"]
+
+
 def test_nothing_steps_in_where_one_model_is_on(pack):  # noqa: F811
     assert not any("when one model can't answer" in text for text in said(page(only(pack, "passed"))["models"]))
 
@@ -384,6 +399,7 @@ def test_the_page_reads_these_very_answers(pack):  # noqa: F811
 
 def test_the_route_is_there_once_open_and_tells_each_reader_their_own(app, admin, monkeypatch):  # noqa: F811
     person = _person(app)
+    monkeypatch.setattr(where_text_goes, "WHERE_TEXT_GOES_READY", False)
     assert person.get(PATH).status_code == 404
     monkeypatch.setattr(where_text_goes, "WHERE_TEXT_GOES_READY", True)
     first, second = person.get(PATH), admin.get(PATH + "?language=zh-CN")
@@ -398,6 +414,7 @@ def test_the_description_of_the_features_names_them_once_open(monkeypatch):
     from app.gateway.routers.features import FeaturesResponse
 
     named = {"where_text_goes", "chat_model_choice"}
+    monkeypatch.setattr(where_text_goes, "WHERE_TEXT_GOES_READY", False)
     assert not named & set(FeaturesResponse.model_json_schema()["properties"])
     monkeypatch.setattr(where_text_goes, "WHERE_TEXT_GOES_READY", True)
     assert named <= set(FeaturesResponse.model_json_schema()["properties"])

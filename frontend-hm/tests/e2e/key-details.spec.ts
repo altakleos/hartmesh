@@ -56,10 +56,10 @@ for (const chinese of [false, true])
     await page.route("**/api/provider-keys/catalog", (route) =>
       route.fulfill({ json: { providers: [] } }),
     );
-    await page.route("**/api/company-model-keys/k1/choices", (route) =>
+    await page.route("**/api/company-model-keys/k1/choices*", (route) =>
       route.fulfill({ json: { models } }),
     );
-    await page.route("**/api/company-model-keys/k1/discover", (route) =>
+    await page.route("**/api/company-model-keys/k1/discover*", (route) =>
       route.fulfill({
         json: { models, new: ["green"], since: item.added_at, reached: 3 },
       }),
@@ -69,7 +69,7 @@ for (const chinese of [false, true])
       item.version++;
       return route.fulfill({ json: { id: "k1", first: true } });
     });
-    await page.route("**/api/company-model-keys/k1", (route) => {
+    await page.route("**/api/company-model-keys/k1*", (route) => {
       const results = [
         { id: "blue", ok: true },
         { id: "amber", ok: false, code: "model" },
@@ -192,8 +192,8 @@ for (const chinese of [false, true])
     gateway.read = read([row("blue", { default: true })]);
     await page.route(
       chinese
-        ? "**/api/company-model-keys/k1/models"
-        : "**/api/company-model-keys/k1",
+        ? "**/api/company-model-keys/k1/models*"
+        : "**/api/company-model-keys/k1*",
       (route) =>
         route.fulfill({ status: 404, json: { detail: { code: "missing" } } }),
     );

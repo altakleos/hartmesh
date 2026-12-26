@@ -27,6 +27,11 @@ export async function serve(
     /** `silent`: the server never answers. */
     reads = (): boolean | "silent" => true,
     companies = ["Birch Example", "Cedar Example"],
+    voiceInput = undefined as Record<string, unknown> | undefined,
+    /** What follows the question in the conversation. */
+    answered = [] as Record<string, unknown>[],
+    /** Answers a message that was sent. */
+    run = (route: Route): Promise<void> => handleRunStream(route),
   } = {},
 ) {
   const nothing: Choice = { model_name: null, mode: null };
@@ -37,12 +42,20 @@ export async function serve(
   };
   mockLangGraphAPI(page, {
     models,
-    features: { chatModelChoice: true, firstPage: true, whereTextGoes: true },
+    features: {
+      chatModelChoice: true,
+      firstPage: true,
+      whereTextGoes: true,
+      voiceInput,
+    },
     threads: [
       {
         thread_id: MOCK_THREAD_ID,
         title: "Shelves",
-        messages: [{ type: "human", id: "start", content: "Count them." }],
+        messages: [
+          { type: "human", id: "start", content: "Count them." },
+          ...answered,
+        ],
       },
     ],
     runStreamHandler: (route) => {
@@ -59,7 +72,7 @@ export async function serve(
           model_name: told.model_name ?? null,
           mode: told.mode ?? null,
         };
-      return handleRunStream(route);
+      return run(route);
     },
   });
   const answer = async (
