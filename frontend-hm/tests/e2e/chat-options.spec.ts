@@ -158,9 +158,9 @@ for (const [width, scale] of SIZES)
         await send.click();
         await expect.poll(() => server.sent.length).toBe(1);
         await box.fill(words);
-        // "Stop" stands in the place of the options meanwhile.
+        // Stop stands in the place of the options meanwhile.
         const stop = page.getByRole("button", {
-          name: locale === "en-US" ? "Stop" : "停止",
+          name: locale === "en-US" ? "Stop current work" : "停止当前工作",
           exact: true,
         });
         await expect(stop).toBeVisible();
