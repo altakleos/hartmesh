@@ -5,6 +5,7 @@ from sqlalchemy.orm import aliased
 
 from app.telegram_bots.producer import ProductSourceRetired
 from app.telegram_bots.result_notice_sources import fields
+from app.telegram_bots.task_relations import is_told
 from app.telegram_bots.work_actions import same_body
 from app.telegram_bots.work_event_source import event_signature
 from app.telegram_bots.work_result_identity import digest
@@ -34,7 +35,8 @@ class ProposalNews:
             or not same_body(event.request, {"source_work_id": source.id, "attempt_id": attempt.id})
             or (event.actor_kind, event.actor_id, work.creator_id) != ("nonhuman", instance.principal_id, instance.principal_id)
             or (activation.action, activation.work_id, activation.instance_id, activation.operation_id) != ("activate", source.id, work.instance_id, attempt.activation_id)
-            or (attempt.work_id, attempt.requester_id) != (source.id, self.link.owner_user_id)
+            or attempt.work_id != source.id
+            or not is_told(rows[0][2], self.link.owner_user_id, {attempt.requester_id})
             or event.revision != 1
             or event.assignment_revision != 1
             or started

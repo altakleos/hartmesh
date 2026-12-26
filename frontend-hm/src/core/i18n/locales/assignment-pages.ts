@@ -73,6 +73,13 @@ const assignmentPagesEnglish = {
   confirmQuestion: (name: string) =>
     `Confirming closes the open question, and ${name} will not read the answers to it. If they still matter, put them in the assignment first.`,
   stale: "This assignment changed while you were reading it.",
+  /** Of one that ended while it was edited. */
+  editEnded: {
+    cancelled:
+      "This assignment was withdrawn, so changes can no longer be saved. You can still copy what you typed.",
+    completed:
+      "This assignment is done, so changes can no longer be saved. You can still copy what you typed.",
+  },
   newAssignment: "New assignment",
   waitingForYou: "Waiting for you",
   waitingFor: (owner: string) => `Waiting for ${owner}`,
@@ -148,6 +155,8 @@ const assignmentPagesEnglish = {
   working: (name: string) => `${name} is working on this.`,
   startedAt: (time: string, person: string) =>
     `Started at ${time} by ${person}.`,
+  startedBySchedule: (time: string) =>
+    `Started at ${time} by itself, as scheduled.`,
   uncertain: (name: string) =>
     `${name}'s last step did not report back. Its workspace is being closed safely; this usually takes under a minute.`,
   stopTitle: "Stop this work?",
@@ -287,6 +296,10 @@ const assignmentPagesChinese: typeof assignmentPagesEnglish = {
   confirmQuestion: (name) =>
     `确认后会关闭当前问题，${name} 将不会读取这个问题的回答。如果回答仍然重要，请先把它们写进任务。`,
   stale: "你阅读此任务时，任务已发生变化。",
+  editEnded: {
+    cancelled: "此任务已撤回，无法再保存更改。你仍可以复制已输入的内容。",
+    completed: "此任务已完成，无法再保存更改。你仍可以复制已输入的内容。",
+  },
   assignment: "任务",
   newAssignment: "新建任务",
   waitingForYou: "等待你处理",
@@ -353,6 +366,7 @@ const assignmentPagesChinese: typeof assignmentPagesEnglish = {
   notRunning: (name) => `当前未运行。有人点击“恢复执行”后，${name}会继续。`,
   working: (name) => `${name}正在处理此任务。`,
   startedAt: (time, person) => `由${person}于${time}启动。`,
+  startedBySchedule: (time) => `已于${time}按计划自动启动。`,
   uncertain: (name) =>
     `${name}的最后一步没有返回结果。正在安全关闭其工作环境，通常不到一分钟。`,
   stopTitle: "停止这项工作？",

@@ -68,6 +68,18 @@ function DialogOverlay({
   );
 }
 
+/**
+ * An answer pressed in a dialog may be the first of two presses. The second then lands
+ * on the fading backdrop or on the page, and would take the focus from what the answer
+ * led to. The browser counts it as a repeat; the next press of its own ends the watch.
+ * A dialog closed otherwise is not watched: a press beside it may be meant for a field.
+ */
+function keepFocusFromRepeatedPress(event: MouseEvent) {
+  if (event.detail > 1) event.preventDefault();
+  else
+    document.removeEventListener("mousedown", keepFocusFromRepeatedPress, true);
+}
+
 function DialogContent({
   className,
   children,
@@ -75,6 +87,10 @@ function DialogContent({
   onInteractOutside,
   onOpenAutoFocus,
   onCloseAutoFocus,
+  onMouseDownCapture,
+  onKeyDownCapture,
+  onPointerDownOutside,
+  onEscapeKeyDown,
   returnFocus,
   ...props
 }: React.ComponentProps<typeof DialogPrimitive.Content> & {
@@ -83,6 +99,7 @@ function DialogContent({
 }) {
   const closeLabel = React.useContext(I18nContext)?.t.common.close ?? "Close";
   const previousFocus = React.useRef<HTMLElement>(null);
+  const pressedInside = React.useRef(false);
   return (
     <DialogPortal data-slot="dialog-portal">
       <DialogOverlay />
@@ -96,7 +113,30 @@ function DialogContent({
               : null;
           onOpenAutoFocus?.(event);
         }}
+        onMouseDownCapture={(event) => {
+          pressedInside.current = true;
+          onMouseDownCapture?.(event);
+        }}
+        onKeyDownCapture={(event) => {
+          pressedInside.current = false;
+          onKeyDownCapture?.(event);
+        }}
+        onPointerDownOutside={(event) => {
+          pressedInside.current = false;
+          onPointerDownOutside?.(event);
+        }}
+        onEscapeKeyDown={(event) => {
+          pressedInside.current = false;
+          onEscapeKeyDown?.(event);
+        }}
         onCloseAutoFocus={(event) => {
+          if (pressedInside.current)
+            document.addEventListener(
+              "mousedown",
+              keepFocusFromRepeatedPress,
+              true,
+            );
+          pressedInside.current = false;
           onCloseAutoFocus?.(event);
           if (event.defaultPrevented) return;
           // A registered Radix trigger has priority over the active element:

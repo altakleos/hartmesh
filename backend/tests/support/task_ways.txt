@@ -39,15 +39,16 @@ app/gateway/synth_branch.py: admit_branch
 app/gateway/transcript.py: read_conversation
 app/scheduler/service.py: ScheduledTaskService._handle_ordinary_run_completion
 h/agent_instances/areas.py: Area.admit
-h/agent_instances/attention.py: Attention._everything Attention._times Attention.opened Attention.page _owned _waiting_times
+h/agent_instances/attention.py: Attention._everything Attention._times Attention._to_resume Attention.opened Attention.opened_work Attention.page _owned _waiting_times
 h/agent_instances/conversations.py: AgentConversations._may_go_on AgentConversations._read_rule AgentConversations._readable AgentConversations._reads AgentConversations._validate_authority AgentConversations.allowed AgentConversations.clause AgentConversations.context_admission_in_session AgentConversations.create AgentConversations.inspection AgentConversations.locked_permission AgentConversations.open_threads AgentConversations.open_to AgentConversations.readable AgentConversations.readable_threads
 h/agent_instances/file_recovery.py: _readable _view
 h/agent_instances/human_input.py: HumanInput._lookup HumanInput._receipt HumanInput.command HumanInput.create HumanInput.history HumanInput.list HumanInput.list_page HumanInput.respond HumanInput.responses HumanInput.visible
-h/agent_instances/others_tasks.py: OthersTasks.stop _found
+h/agent_instances/others_tasks.py: OthersTasks.list OthersTasks.stop OthersTasks.under_way _found
 h/agent_instances/task_switch.py: TaskSwitch.of_task
 h/agent_instances/timed_task_views.py: TimedTaskViews._visible TimedTaskViews.earlier TimedTaskViews.get TimedTaskViews.of_synth of_person
 h/agent_instances/work.py: AgentWork._can_read_source AgentWork._command AgentWork._count_active AgentWork._can_be_given AgentWork._receipt AgentWork.attempt_for_stop AgentWork.command AgentWork.delegate AgentWork.get AgentWork.history AgentWork.list AgentWork.list_page AgentWork.list_state AgentWork.parent_of_task
 h/agent_instances/work_execution.py: WorkExecution.activation_receipt WorkExecution.reserve
+h/agent_instances/work_news.py: _ended all_of waiting
 h/agent_instances/work_states.py: read_state
 h/extensions/completed_run_evidence.py: HostCompletedRunEvidenceReader._owned HostCompletedRunEvidenceReader._resolve_snapshot HostCompletedRunEvidenceReader._run HostCompletedRunEvidenceReader.get_snapshot HostCompletedRunEvidenceReader.list_changed_runs HostCompletedRunEvidenceReader.read_events
 h/extensions/run_evidence.py: StoreRunEvidenceReader.get_run_status StoreRunEvidenceReader.list_changed_runs StoreRunEvidenceReader.list_run_events
@@ -105,27 +106,28 @@ h/workspace_changes/api.py: get_workspace_changes_response
 h/persistence/thread_model_choices.py: ThreadModelChoices.get ThreadModelChoices.hand_over ThreadModelChoices.holding ThreadModelChoices.keep ThreadModelChoices.settle
 
 [due]
-# Telegram asks these, and with them whoever may use the synth. They ask the rule once Telegram does.
+# These ask only who may use the synth. Beside the first Telegram asks the rule itself; only tests call the second.
 h/agent_instances/earlier_files.py: for_everyone
 h/agent_instances/human_input.py: HumanInput._eligible
 
 [step]
 # Part of something that has asked, or that only the host does. Everything that uses one is in this list, too.
-app/gateway/answer_starts.py: _next _went_on go_on
+app/gateway/answer_starts.py: _next _start_as _still_theirs _went_on go_on go_on_after_a_restart
 app/gateway/routers/console.py: ConsoleRunItem
 app/gateway/work_execution.py: contain_orphaned_work
 app/scheduler/service.py: ScheduledTaskService._enqueue_notice ScheduledTaskService._record_chat_events _origin_thread_share_lock
-h/agent_instances/attention.py: Attention._questions
+h/agent_instances/attention.py: Attention._questions _of_work
 h/agent_instances/conversations.py: AgentConversations._bound AgentConversations.admit_file_export AgentConversations.binding AgentConversations.bindings AgentConversations.described AgentConversations.execution AgentConversations.update_run_metadata
-h/agent_instances/earlier_files.py: _began_before
+h/agent_instances/earlier_files.py: _began_before task_of
 h/agent_instances/human_input.py: HumanInput._answered_first HumanInput._event HumanInput._mutable_work HumanInput._require_first HumanInput._response_ids HumanInput.decision_sources HumanInput.require_may_answer HumanInput.work_transition
 h/agent_instances/timed_acts.py: TimedTasks._new_files TimedTasks._started TimedTasks._synth_of TimedTasks._tell_the_piece TimedTasks.runs_to_stop
 h/agent_instances/timed_pieces.py: TimedPieces._allowed TimedPieces._locked TimedPieces._outcome TimedPieces._run_is_over TimedPieces.goes_on TimedPieces.next_start TimedPieces.paused_first TimedPieces.run_of TimedPieces.start_admission _attempt_of starts_again
 h/agent_instances/timed_task_views.py: _Piece _Piece.state _at _came_last _came_to_something _newest _pieces _rows _started
-h/agent_instances/timed_tasks.py: _in_an_act _naming _not_begun _of_synths _stands end_what_waits forget_person goes_without_review gone_on holds_back last_made listed made_by made_for_a_time note_end owner_away owner_back pass_on require_newest use_up_date
+h/agent_instances/timed_tasks.py: _in_an_act _naming _not_begun _of_synths _stands end_what_waits forget_person goes_without_review gone_on holds_back last_made listed made_by made_for_a_time note_end owner_away owner_back pass_on require_newest started_by_schedule use_up_date
 h/agent_instances/work.py: AgentWork._apply AgentWork._event AgentWork._is_its_own AgentWork._parent AgentWork._project AgentWork._require_may_stop AgentWork._row AgentWork._validate_snapshot AgentWork._with_attempt
 h/agent_instances/work_execution.py: WorkExecution._assess WorkExecution._current WorkExecution._event WorkExecution._followup WorkExecution._locked WorkExecution._request WorkExecution._sources WorkExecution.activation_exists WorkExecution.observe_run WorkExecution.settle_contained
 h/agent_instances/work_files.py: copy_conversation_files
+h/agent_instances/work_news.py: News _ended_by _read pass_on
 h/agent_instances/work_states.py: _add_facts _before
 h/persistence/scheduled_task_details/sql.py: ScheduledTaskDetailsRepository.get_time ScheduledTaskDetailsRepository.list_waiting ScheduledTaskDetailsRepository.words_beside first_answer keep_act
 h/persistence/scheduled_task_runs/notices.py: time_ended
@@ -263,7 +265,7 @@ app/telegram_bots/instance_file_exports.py: _FileExport._admit prepare_file_expo
 app/telegram_bots/links.py: BotLinkRepository.removed_for_owner
 app/telegram_bots/network.py: check_network_manager
 app/telegram_bots/notification_authority.py: authorize_notification
-app/telegram_bots/notification_disposition.py: retire_obsolete_question
+app/telegram_bots/notification_disposition.py: retire_anothers_task retire_obsolete_question retire_obsolete_status
 app/telegram_bots/pages.py: page_address
 app/telegram_bots/policy.py: InstancePolicy.counts
 app/telegram_bots/presentation.py: owner_values
@@ -278,6 +280,7 @@ app/telegram_bots/retention.py: status_cleanup_anchors
 app/telegram_bots/router.py: _instance_target _policy_owner _policy_reader read_policy
 app/telegram_bots/summary_sources.py: selection_query
 app/telegram_bots/task_changes.py: TaskChanges._admission TaskChanges._finish TaskChanges._question TaskChanges._standing _known
+app/telegram_bots/task_relations.py: <module> _relation has_in_hand holder_name owns_the_synth relation_to with_relations
 app/telegram_bots/task_resumes.py: unfinished words
 app/telegram_bots/task_time_notices.py: _Time _enqueue _read may_speak still_told tells_of_pause
 app/telegram_bots/work_actions.py: WorkActionMethods._attempt_work WorkActionMethods._inactive_receipt_link
@@ -324,6 +327,7 @@ app/telegram_bots/work_outcome_reads.py: _OutcomeProjection.extend
 app/telegram_bots/work_outcome_retention.py: outcome_primary_acts
 app/telegram_bots/work_outcomes.py: outcome_text
 app/telegram_bots/work_proposal_news.py: ProposalNews.extend
+app/telegram_bots/work_question_readers.py: QuestionReaders._tell QuestionReaders._untold
 app/telegram_bots/work_question_updates.py: QuestionUpdateProjection.extend
 app/telegram_bots/work_request_continuation_retention.py: closed_request request_dependencies
 app/telegram_bots/work_request_continuation_sources.py: RequestParentProof.extend RequestPrimaryProof.extend
@@ -359,6 +363,8 @@ app/telegram_bots/work_stop_retries.py: capture_stop_scope
 app/telegram_bots/work_suggestion_projection.py: WorkSuggestionProjection.extend
 app/telegram_bots/work_untied_delivery.py: _NoticeProjection.check
 app/telegram_bots/work_views.py: work_buttons
+# Compared before and after a read, never shown.
+app/telegram_bots/source_state.py: source_state
 
 [uses a step]
 # These use a step, or what reads a conversation, after the person was asked about, for the host, or to refuse. They hand out nothing of a task that the reader may not read.

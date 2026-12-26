@@ -291,6 +291,8 @@ export interface WorkRecord extends Omit<WorkAssignment, "sources"> {
   giver_id?: string | null;
   /** Why it is in the reader's hands; null where it is not. */
   mine?: "giver" | "account-off" | "account-deleted" | null;
+  /** Names how it ended, as long as that waits for the reader; without a set time only. */
+  news_key?: string | null;
   /** In whose hands it is: its giver's, or the synth's owner's once the giver has left; null for nobody. */
   holder_id?: string | null;
   /** Only in the reply to a decision by somebody it is not in the hands of; see `Handed`. */
@@ -345,6 +347,8 @@ export interface WorkRecord extends Omit<WorkAssignment, "sources"> {
     activation_request?: WorkActivation;
     requester_id?: string;
     started_at?: string;
+    /** Sent where its time came and nobody pressed anything. */
+    by_schedule?: boolean;
     did_not_start?: boolean;
     /** Sent for one end only, to everybody who reads the assignment. */
     stop_reason?: "recursion_capped";
@@ -419,8 +423,9 @@ export interface WorkCapacity {
   running: {
     instance_id: string;
     instance_name: string;
+    /** Null for one that only starts, and with tasks for one the reader cannot open. */
     work_id: string | null;
-    objective: string;
+    objective: string | null;
     started_at: string | null;
     requester_id: string | null;
   }[];

@@ -2,6 +2,7 @@
 
 import pytest
 from _telegram_repository_test_support import db as db
+from _telegram_work_test_support import look_again
 from test_telegram_bot_adapter import message
 from test_telegram_digest_views import concealed
 from test_telegram_work_source_delivery import work_delivery as work_delivery
@@ -180,12 +181,13 @@ async def test_digest_repair_reconciles_retired_unacknowledged_show(work_deliver
         e.delivery_clock.advance(2)
         assert await e.sender.tick() == 1
         await e.sender.drain()
+        await look_again(e)
     async with e.db.sessions() as reader:
         row = await reader.get(TelegramOutboxRow, result)
         assert row.state == "skipped" and row.parts[-1]["state"] == "sending" and row.claim_id is None
     assert await views.repair(e.link, result, guard=guard) == result
     e.channel.bot.request.enqueue("editMessageText", result={"message_id": 5801, "date": 1893456000, "chat": {"id": e.link.chat_id, "type": "private"}, "text": "Full digest"})
-    e.delivery_clock.advance(2)
+    e.delivery_clock.advance(10)
     assert await e.sender.tick() == 1
     await e.sender.drain()
     async with e.db.sessions() as reader:

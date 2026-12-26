@@ -104,6 +104,40 @@ async def test_capacity_foreign_facts_are_rechecked_after_actual_provider_wait(s
 
 
 @pytest.mark.asyncio
+async def test_closed_meanwhile_it_is_not_named_and_only_the_synth_is_afterwards(startable, monkeypatch):
+    from deerflow.agent_instances import timed_tasks
+
+    monkeypatch.setattr(timed_tasks, "SYNTH_TASKS_READY", True)
+    e = startable
+    reader, instance_id, work_id = await foreign_capacity(e)
+    async with e.db.sessions.begin() as writer:
+        (await writer.get(AgentInstanceRow, instance_id)).sharing = "shared"
+        row = await writer.get(AgentWorkRow, work_id)
+        row.creator_id, row.open_to_everyone = "colleague", True
+    source = await reader.read(e.link)
+    assert source.capacity.running[0].work_id == work_id
+    prepared = await reader.prepare(e.link, source)
+    async with e.db.sessions.begin() as writer:
+        (await writer.get(AgentWorkRow, work_id)).open_to_everyone = False
+        await writer.flush()
+        with pytest.raises(AuthorityUnavailable):
+            await prepared(session=writer)
+
+    shown = (await reader.read(e.link)).capacity.running[0]
+    assert (shown.instance_id, shown.instance_name) == (instance_id, "Other reviewer")
+    assert (shown.work_id, shown.objective, shown.started_at, shown.requester_id) == (None,) * 4
+    prepared = await reader.prepare(e.link, await reader.read(e.link))
+    async with e.db.sessions.begin() as writer:
+        await prepared(session=writer)
+        (await writer.get(AgentInstanceRow, instance_id)).owner_id = "somebody"
+        await writer.flush()
+        await e.db.hold(writer, instance_id, e.link.owner_user_id, None)
+        await writer.flush()
+        with pytest.raises(AuthorityUnavailable):
+            await prepared(session=writer)
+
+
+@pytest.mark.asyncio
 async def test_prepared_capacity_rejects_changed_current_person_in_borrowed_writer(startable):
     e = startable
     reader, _, _ = await foreign_capacity(e)

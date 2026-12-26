@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, rs, test } from "@rstest/core";
 import { act, fireEvent, screen, waitFor } from "@testing-library/react";
+import { useState } from "react";
 
 const nav = rs.hoisted(() => ({
   fetch: rs.fn(),
@@ -155,6 +156,31 @@ test("a change that failed is told, and the switch stands as the task does", asy
     "That did not work. Refresh the page, then try again.",
   );
   expect(isOn()).toBe("true");
+});
+
+test("a change that failed is no longer told once the task stands so anyway", async () => {
+  server.answers = [json({ detail: "x" }, 500)];
+  let set = (_open: boolean) => undefined as void;
+  function Screen() {
+    const [open, setOpen] = useState(true);
+    set = setOpen;
+    return (
+      <TaskSwitch
+        target={TIMED}
+        synth={nova}
+        task={{ open_to_everyone: open, mine: "giver" }}
+        stale={false}
+      />
+    );
+  }
+  await act(async () => void renderSynth(<Screen />));
+  fireEvent.click(control());
+  await screen.findByRole("alert");
+  // Closed in another window.
+  act(() => set(false));
+  expect(screen.queryByRole("alert")).toBeNull();
+  act(() => set(true));
+  expect(screen.queryByRole("alert")).toBeNull();
 });
 
 test("the question speaks Chinese", async () => {

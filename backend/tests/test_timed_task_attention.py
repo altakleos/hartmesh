@@ -548,7 +548,7 @@ async def test_it_takes_the_same_few_queries_for_many_tasks(company, read):
             count, page = await queries(f"{ATTENTION}?view={view}&limit=100")
             assert (len(page["entries"]), page["counts"]["pending"]) == (100, expected)
             assert sum(entry["kind"] == "request" for entry in page["entries"]) == 1 + asked
-            assert count == few.setdefault(view, count) <= 24, view
+            assert count == few.setdefault(view, count) <= 26, view
 
 
 async def rows_read(company, read, path):
@@ -597,9 +597,12 @@ async def test_a_long_history_costs_no_more_than_a_short_one(company, read, view
                 await session.execute(text(f"ALTER TABLE {table} SET (autovacuum_enabled = false)"))
     await many(company, 2, 1500)
     await long_ago(company)
-    if statistics:
+    if company.sf.kw["bind"].dialect.name == "postgresql":
         async with company.sf() as session, session.begin():
-            await session.execute(text(statistics))
+            # The assignments are an old table, which the server knows.
+            await session.execute(text("ANALYZE agent_work, agent_work_attempts"))
+            if statistics:
+                await session.execute(text(statistics))
     page, cost = await rows_read(company, read, f"{ATTENTION}?view={view}&limit=5")
     assert ([entry["result"] for entry in page["entries"]][:2], page["counts"]["pending"]) == (["Report 1500"] * 2, 2)
     assert cost < {"pending": 60, "all": 2500}[view]

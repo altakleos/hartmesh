@@ -21,6 +21,13 @@ async def on_owner_loop(execution, operation):
     return await asyncio.wrap_future(asyncio.run_coroutine_threadsafe(operation, loop))
 
 
+def work_tools() -> list:
+    """Tools of an attempt, as the model reads them."""
+    from deerflow.agent_instances.chat_tools import as_tasks_are_read
+
+    return [read_work_context, as_tasks_are_read(report_work, "the person who owns you", "whoever gave you the assignment")]
+
+
 def _execution(runtime):
     execution = (runtime.context or {}).get(AGENT_EXECUTION_CONTEXT_KEY)
     if not isinstance(execution, AgentExecution) or not isinstance(execution.work, WorkAttempt):

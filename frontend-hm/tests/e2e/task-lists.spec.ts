@@ -291,6 +291,18 @@ async function dialogFits(page: Page) {
   }
   expect(boxes[0]!.top).toBeGreaterThanOrEqual(0);
   expect(boxes[0]!.bottom).toBeLessThanOrEqual(screen.height);
+  // What scrolls goes beneath the title, and does not come out above it.
+  expect(
+    await page.getByRole("dialog").evaluate((root) => {
+      root.scrollTop = root.scrollHeight;
+      const { left, width, top } = root.getBoundingClientRect();
+      return [2, 10, 20].map((down) =>
+        document
+          .elementFromPoint(left + width / 2, top + down)
+          ?.getAttribute("data-slot"),
+      );
+    }),
+  ).toEqual(["dialog-title", "dialog-title", "dialog-title"]);
   const [, ...buttons] = boxes;
   for (const [index, one] of buttons.entries())
     for (const two of buttons.slice(index + 1))

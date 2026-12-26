@@ -574,7 +574,7 @@ async def test_the_table_has_every_route_that_cleans_text(installation):
     # A choice is one of two words, and the card's names are refused, see below.
     chosen = [path for path, _methods in missing if path.removeprefix("/api/agent-instances/{instance_id}/") in (*CHOICES, *CARD)]
     assert len(chosen) == len(CHOICES) + len(CARD)
-    without_text = ["leave", "memory", "open-to-everyone", "open-to-everyone", "opened", "pause", "read", "resume", "run", "stop", "withdraw"]
+    without_text = ["leave", "memory", "open-to-everyone", "open-to-everyone", "opened", "opened", "pause", "read", "resume", "run", "stop", "withdraw"]
     assert sorted(path.rsplit("/", 1)[-1] for path, _methods in missing if path not in chosen) == without_text
 
 

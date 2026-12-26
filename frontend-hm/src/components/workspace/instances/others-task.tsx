@@ -1,8 +1,8 @@
 "use client";
 
-import { useQueryClient } from "@tanstack/react-query";
+import { useQueryClient, type InfiniteData } from "@tanstack/react-query";
 import { ClockIcon, Square, UsersIcon } from "lucide-react";
-import { useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { usePersonName } from "@/components/workspace/person-name";
@@ -17,6 +17,7 @@ import { sentenceSubject } from "@/core/i18n/sentence-subject";
 import { useSpaceActionSignal } from "@/core/spaces/lifetime";
 import {
   stopOthersTask,
+  type OthersPage,
   type OthersStop,
   type OthersTask,
 } from "@/core/synth-tasks/api";
@@ -24,6 +25,7 @@ import { cn } from "@/lib/utils";
 
 import { NARROW_BUTTON } from "./narrow-button";
 import { StopDialog } from "./stop-dialog";
+import { useStopTold } from "./stop-told";
 
 function useGiver(id: string | null) {
   const { t } = useI18n();
@@ -92,6 +94,20 @@ export function OthersTaskRow({
   );
 }
 
+/** A stop takes a moment. After this time it may be stuck. */
+const STUCK = 15_000;
+
+/** Whether the stop of this work has been under way for long, as far as this page knows. */
+function useLate(attempt: string | null) {
+  const [late, setLate] = useState<string | null>(null);
+  useEffect(() => {
+    if (!attempt) return;
+    const timer = setTimeout(() => setLate(attempt), STUCK);
+    return () => clearTimeout(timer);
+  }, [attempt]);
+  return attempt !== null && late === attempt;
+}
+
 /** Somebody else's closed task beneath its title: that it is there, how it stands, and Stop. */
 export function OthersTaskDetail({
   instance,
@@ -119,14 +135,29 @@ export function OthersTaskDetail({
   const capture = useSpaceActionSignal();
   const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [notice, setNotice] = useState<string | null>(null);
+  const told = useStopTold(
+    instance.name,
+    {
+      of: task.id,
+      attempt: task.attempt,
+      over: !listed || !task.attempt,
+    },
+    { busy, tellEnd: true },
+  );
   // Names the work that was shown when Stop was pressed. Kept until the server
   // answered, so that asking again about the same work is the same request.
   const request = useRef<OthersStop>(undefined);
   const button = useRef<HTMLButtonElement>(null);
   const box = useRef<HTMLDivElement>(null);
 
-  const stoppable = listed && canStop && !!task.attempt;
+  const stopping = task.state === "stopping";
+  const late = useLate(stopping ? task.attempt : null);
+  // A stop can be written down and never reach the work. Then it is sent again.
+  const stoppable =
+    listed &&
+    canStop &&
+    !!task.attempt &&
+    (!stopping || late || !!told.said?.failed);
   const offered = useRef(stoppable);
   useLayoutEffect(() => {
     // Stop had the focus and went with it.
@@ -146,11 +177,12 @@ export function OthersTaskDetail({
   }
   async function stop() {
     if (!request.current) return;
+    const { attempt } = request.current;
     const signal = capture();
     setBusy(true);
-    setNotice(null);
+    told.clear();
     try {
-      const stopping = await stopOthersTask(
+      const stopped = await stopOthersTask(
         instance.id,
         task.id,
         request.current,
@@ -158,23 +190,32 @@ export function OthersTaskDetail({
       );
       request.current = undefined;
       await client.cancelQueries({ queryKey });
-      client.setQueryData<OthersTask[]>(queryKey, (tasks) =>
-        tasks?.map((one) => (one.id === task.id ? stopping : one)),
+      client.setQueryData<InfiniteData<OthersPage>>(
+        queryKey,
+        (data) =>
+          data && {
+            ...data,
+            pages: data.pages.map((page) => ({
+              ...page,
+              tasks: page.tasks.map((one) =>
+                one.id === task.id ? stopped : one,
+              ),
+            })),
+          },
       );
     } catch (error) {
       if (signal.aborted) return;
       if (!(error instanceof InstanceApiError) || error.status >= 500) {
-        setNotice(copy.stopFailed);
+        told.failed(attempt);
         return;
       }
       request.current = undefined;
-      if (error.reason === "newer-work")
-        setNotice(texts.newerWork(instance.name));
+      if (error.reason === "newer-work") told.newer();
       else if (error.status === 404 || error.reason === "already-ended")
-        setNotice(copy.stopNothing(instance.name));
+        told.nothing(attempt);
       // Opened by its giver meanwhile, its own page comes here.
       else if (error.reason !== "task-open")
-        setNotice(t.agentInstances.operationError);
+        told.failed(attempt, { text: t.agentInstances.operationError });
     } finally {
       if (!signal.aborted) {
         setBusy(false);
@@ -227,7 +268,7 @@ export function OthersTaskDetail({
             {copy.stop}
           </Button>
         )}
-        {notice && <p role="status">{notice}</p>}
+        {told.said && <p role="status">{told.said.text}</p>}
       </div>
       <StopDialog
         open={asking}

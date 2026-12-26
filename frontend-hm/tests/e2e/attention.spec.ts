@@ -366,6 +366,9 @@ test("large text beside the menu leaves room for one of list and question", asyn
   const heading = page.getByRole("heading", { name: "Check shipment 1" });
   await expect(heading).toBeVisible();
   await expect(row).toBeVisible();
+  // As high as every other button.
+  const cannot = page.getByRole("button", { name: "I can’t answer" });
+  expect((await cannot.boundingBox())!.height).toBe(36);
   await page.addStyleTag({ content: "html{font-size:200%!important}" });
   await expect(row).toBeHidden();
   const { width } = (await heading.boundingBox())!;

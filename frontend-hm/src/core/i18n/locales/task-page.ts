@@ -30,6 +30,13 @@ const taskPageEnglish = {
     fasterUnknown: "Somebody else has already answered this.",
     nobodyResumes: "Nobody can resume it at the moment.",
   },
+  /** Why it waits for the synth's owner. */
+  left: {
+    accountOff: (giver: string) =>
+      `Waiting for you. ${giver} gave this task. Their account is turned off, so it has come to you.`,
+    deleted:
+      "Waiting for you. The person who gave this task has left, so it has come to you.",
+  },
   theTask: "The task",
   made: (day: string) => `Made ${day}`,
   withdrawn: (person: string, day: string): Told => [
@@ -82,6 +89,14 @@ const taskPageEnglish = {
   /** What the two buttons called Resume are to a screen reader. */
   resumeTimes: "Resume the scheduled times",
   resumeWork: "Resume the unfinished work",
+  /** Before a time was skipped for it. */
+  skipsIfOpen: (next: string) =>
+    `If this is still open ${next}, that time is skipped.`,
+  doesNotRun: (next: string) => `It will not run ${next}.`,
+  notAllowed:
+    "Your account does not have the permission for this. Ask an administrator.",
+  notAllowedOf: (owner: string) =>
+    `${owner}'s account does not have the permission for this. Only an administrator can change that.`,
   nextTime: (next: string) => `The next time is ${next}.`,
   runsAgain: (next: string) => `It runs again ${next}.`,
   first: (next: string) => `Scheduled. It runs first ${next}.`,
@@ -166,6 +181,11 @@ const taskPageChinese: TaskPageTexts = {
     fasterUnknown: "已经有人回答了。",
     nobodyResumes: "目前没有人可以恢复它。",
   },
+  left: {
+    accountOff: (giver) =>
+      `等待你处理。此任务由 ${giver} 交办。对方的账号已停用，因此转给了你。`,
+    deleted: "等待你处理。交办此任务的人已离开，因此转给了你。",
+  },
   theTask: "任务",
   made: (day) => `${day}创建`,
   withdrawn: (person, day) => [
@@ -210,6 +230,11 @@ const taskPageChinese: TaskPageTexts = {
   resumeBelow: "在下方按“恢复执行”后，它会继续。",
   resumeTimes: "恢复定时执行",
   resumeWork: "恢复执行未完成的工作",
+  skipsIfOpen: (next) => `如果到 ${next} 时仍未完成，那一次会被跳过。`,
+  doesNotRun: (next) => `${next} 不会执行。`,
+  notAllowed: "你的账号没有执行此操作的权限。请联系管理员。",
+  notAllowedOf: (owner) =>
+    `${owner} 的账号没有执行此操作的权限。只有管理员可以更改。`,
   nextTime: (next) => `下次执行时间为 ${next}。`,
   runsAgain: (next) => `将在 ${next} 再次执行。`,
   first: (next) => `已安排。首次执行时间为 ${next}。`,

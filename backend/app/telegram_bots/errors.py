@@ -11,7 +11,6 @@ from app.channels.execution_client import ValidatedRun
 from app.channels.outcomes import CreationRefusal, validate_creation_refusal
 from app.channels.run_errors import MODEL_FAILURE
 from app.gateway.channel_execution import ChannelExecutionReceipt, receipt_from_run_kwargs
-from deerflow.agent_instances import agent_access
 from deerflow.runtime.runs.terminal import MODEL_REFUSED_STOP_REASON
 
 logger = logging.getLogger(__name__)
@@ -33,7 +32,7 @@ INSTANCE_RUN_STOP_REASONS: Mapping[str, str] = MappingProxyType(
 )
 # Why a saved action was refused for who the person is. "grant-required" and
 # "not-visible" are the reasons actions saved by earlier releases carry.
-ACCESS_REASONS = frozenset({"denied", "ceiling", "unavailable", "not-owner", "ownerless", "grant-required", "not-visible", "agent-not-active"})
+ACCESS_REASONS = frozenset({"denied", "ceiling", "unavailable", "not-owner", "ownerless", "grant-required", "not-visible", "agent-not-active", "not-giver"})
 CAPACITY_KEYS = frozenset({"busy.queued", "busy.thread", "busy.starting_elsewhere", "busy.two_conversations"})
 STORAGE_REFERENCE_WORDS: Mapping[str, str] = MappingProxyType(
     {
@@ -186,8 +185,12 @@ READER_FORMS: Mapping[str, tuple[str, str]] = MappingProxyType(
 
 
 def key_for_reader(key, permissions):
+    from app.telegram_bots.task_relations import has_in_hand, owns_the_synth
+
     forms = READER_FORMS.get(key)
-    return forms[0 if agent_access.manages(permissions) else 1] if forms else key
+    # An answer to a question of a task is whoever's the task is; full files are the synth's.
+    theirs = has_in_hand if key == "ask.cant_saved" else owns_the_synth
+    return forms[0 if theirs(permissions) else 1] if forms else key
 
 
 def text_key_for(kind, exc):
@@ -210,6 +213,10 @@ def text_key_for(kind, exc):
             return "link.limited"
         if reason == "attempt-unresolved":
             return "decide.wait" if kind in {"decide", "accept"} else "tap.failed"
+        if reason == "already-answered":
+            return "stale.changed_resend"
+        if reason == "not-giver":
+            return "denied.not_giver"
         if reason in {"not-owner", "ownerless"}:
             return WORK_DENIALS.get(kind, "denied.other")
     if isinstance(exc, AgentDenied):

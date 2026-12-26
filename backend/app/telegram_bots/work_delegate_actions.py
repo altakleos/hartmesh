@@ -8,7 +8,7 @@ from sqlalchemy import and_, select
 from sqlalchemy.orm import aliased
 
 from app.telegram_bots.authority import AccessOff, AuthorityUnavailable, CeilingRefused, require
-from deerflow.agent_instances import agent_access
+from app.telegram_bots.task_relations import owns_the_synth
 from deerflow.agent_instances.contract import AgentConflict, AgentDenied, Refusal
 from deerflow.agent_instances.work_contract import DelegateWork
 from deerflow.persistence.agent_instances.work import AgentWorkEventRow
@@ -616,7 +616,7 @@ class DelegateProjection:
         if self.consent is not None:
             root = rows[0][self.draft.column + 2]
             self.consent.check(rows, root, _snapshot(parent) if parent is not None else _snapshot(saved), _snapshot(saved) if parent is not None else None)
-        if "due_at" in saved.body and not agent_access.manages(rows[0][2]):
+        if "due_at" in saved.body and not owns_the_synth(rows[0][2]):
             raise AgentDenied("Only the owner sets a due date", reason="not-owner")
         if not self.attempt_current():
             raise AuthorityUnavailable()

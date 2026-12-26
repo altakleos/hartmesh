@@ -9,6 +9,7 @@ key that says nothing by itself, and Stop has to bring it: a late or repeated
 one never reaches work that began afterwards.
 """
 
+from cryptography.fernet import Fernet, InvalidToken
 from sqlalchemy import func, not_, select
 
 from deerflow.agent_instances import agent_access, task_access
@@ -17,16 +18,28 @@ from deerflow.agent_instances.timed_task_views import _ORDERS, _pieces
 from deerflow.agent_instances.work import UNRESOLVED, AgentWork, _date
 from deerflow.agent_instances.work_contract import WorkCommand
 from deerflow.agent_instances.work_files import derived
+from deerflow.agent_instances.work_states import InvalidPosition, _before, _sign
 from deerflow.persistence.agent_instances.human_input import HumanInputRequestRow
 from deerflow.persistence.agent_instances.model import AgentInstanceRow
 from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkEventRow, AgentWorkRow
+from deerflow.spaces.contract import PrincipalRef
 from deerflow.utils.file_io import await_drained
 
-_CAN_END = frozenset({"starting", "running"})
+# What a stop reaches. One that got stuck is sent again with the same key, also by whoever owns the synth by then.
+_CAN_END = frozenset({"starting", "running", "stopping"})
 _NOT_RESUMED = frozenset({"answered", "changes", "changed"})
+# A page can end with a task that the list leaves out, so its position is not readable. Like every other it ends with the process.
+_POSITIONS = Fernet(Fernet.generate_key())
 
 
-def _key(attempt_id: str) -> str:
+def _opened(cursor: str) -> str:
+    try:
+        return _POSITIONS.decrypt(cursor.encode()).decode()
+    except InvalidToken:
+        raise InvalidPosition from None
+
+
+def work_key(attempt_id: str) -> str:
     return derived("work-of-others", attempt_id)
 
 
@@ -53,10 +66,12 @@ def _stands(piece, answered_at, asked_at):
     return "did-not-finish", attempt.settled_at if attempt is not None else None
 
 
-async def _found(session, instance_id, owner_id, *where) -> list[dict]:
+async def _found(session, instance_id, owner_id, *where, limit: int) -> tuple[list[dict], AgentWorkRow | None]:
+    """The newest of them, in the same few queries for each number, and the last one looked at if there are more."""
     work, event, question = AgentWorkRow, AgentWorkEventRow, HumanInputRequestRow
     query = select(work.id).join(AgentInstanceRow, AgentInstanceRow.id == work.instance_id).where(work.instance_id == instance_id, work.status.not_in(("completed", "cancelled")), *where)
-    ids = list(await session.scalars(query.where(not_(task_access.reads(owner_id))).order_by(work.created_at.desc(), work.id.desc())))
+    ids = list(await session.scalars(query.where(not_(task_access.reads(owner_id))).order_by(work.created_at.desc(), work.id.desc()).limit(limit + 1)))
+    more, ids = len(ids) > limit, ids[:limit]
     pieces = await _pieces(session, ids)
     answers = select(event.work_id, func.max(event.created_at)).where(event.work_id.in_(ids), event.action.in_(("human_response", *_ORDERS))).group_by(event.work_id)
     answered = dict((await session.execute(answers)).tuples().all())
@@ -67,9 +82,9 @@ async def _found(session, instance_id, owner_id, *where) -> list[dict]:
         stands = _stands(pieces[work_id], answered.get(work_id), asked.get(work_id))
         if stands is not None:
             state, at = stands
-            key = _key(attempt.id) if attempt is not None and attempt.status in _CAN_END else None
+            key = work_key(attempt.id) if attempt is not None and attempt.status in _CAN_END else None
             told.append({"id": row.id, "giver_id": row.giver_id or row.creator_id, "given_at": _date(row.created_at), "state": state, "at": _date(at) if at is not None else None, "attempt": key})
-    return told
+    return told, pieces[ids[-1]].work if more else None
 
 
 class OthersTasks:
@@ -82,13 +97,37 @@ class OthersTasks:
         if not agent_access.manages(view.access):
             raise AgentDenied("Task is unavailable")
 
-    async def list(self, *, actor, instance_id) -> dict:
+    async def list(self, *, actor, instance_id, limit: int = 50, cursor: str | None = None) -> dict:
+        """A page of them. It can be shorter than ``limit`` although more follow: what is over is left out after reading."""
+        scope = (actor.subject_id, instance_id, "others-tasks")
+        behind = (_before(scope, _opened(cursor), AgentWorkRow.created_at),) if cursor is not None else ()
         async with self._sf() as session:
             await self._owned(session, actor, instance_id)
-            return {"tasks": await _found(session, instance_id, actor.subject_id)}
+            told, last = await _found(session, instance_id, actor.subject_id, *behind, limit=limit)
+        position = f"{_date(last.created_at)}/{last.id}" if last is not None else None
+        return {"tasks": told, "next_cursor": _POSITIONS.encrypt(f"{position}.{_sign(scope, position)}".encode()).decode() if position else None}
 
-    async def stop(self, *, actor, instance_id, work_id, operation_id, key, can_stop) -> tuple[dict, str]:
-        """Ask the work with this key to end. Returns the task as it now stands, and the attempt whose run is to be cancelled."""
+    async def owner(self, instance_id) -> PrincipalRef | None:
+        async with self._sf() as session:
+            owner_id = await session.scalar(select(AgentInstanceRow.owner_id).where(AgentInstanceRow.id == instance_id))
+        return PrincipalRef("human", owner_id) if owner_id else None
+
+    async def under_way(self, *, actor, instance_id) -> dict:
+        """The synth's name, whether it works on something its owner cannot read, and all the owner could end: only ids and keys, never shown to anybody."""
+        async with self._sf() as session:
+            await self._owned(session, actor, instance_id)
+            work, attempt = AgentWorkRow, AgentWorkAttemptRow
+            query = select(work.id, attempt.id, task_access.reads(actor.subject_id)).join(attempt, attempt.work_id == work.id).join(AgentInstanceRow, AgentInstanceRow.id == work.instance_id)
+            query = query.where(work.instance_id == instance_id, attempt.status.in_(_CAN_END)).order_by(work.created_at, work.id)
+            name = await session.scalar(select(AgentInstanceRow.name).where(AgentInstanceRow.id == instance_id))
+            found = (await session.execute(query)).all()
+            return {"name": name, "unread": any(not readable for _work, _attempt, readable in found), "work": [{"work_id": work_id, "key": work_key(attempt_id)} for work_id, attempt_id, _readable in found]}
+
+    async def stop(self, *, actor, instance_id, work_id, operation_id, key, can_stop, opened=False) -> tuple[dict | None, str]:
+        """Ask the work with this key to end. Returns the task as it now stands, and the attempt whose run is to be cancelled.
+
+        ``opened``: also one the owner can read by now. Their right to end it is the synth's, and nothing of the task is returned.
+        """
 
         async def perform():
             async with self._sf() as session, session.begin():
@@ -96,19 +135,19 @@ class OthersTasks:
                 await self._owned(session, actor, instance_id, lock=True)
                 row = await session.scalar(select(AgentWorkRow).where(AgentWorkRow.id == work_id, AgentWorkRow.instance_id == instance_id))
                 attempts = list(await session.scalars(select(AgentWorkAttemptRow).where(AgentWorkAttemptRow.work_id == work_id))) if row is not None else []
-                attempt = next((one for one in attempts if _key(one.id) == key), None)
+                attempt = next((one for one in attempts if work_key(one.id) == key), None)
                 if attempt is None:
                     raise AgentDenied("Task is unavailable")
-                if await task_access.may_read(session, work_id, actor.subject_id):
+                if not opened and await task_access.may_read(session, work_id, actor.subject_id):
                     raise Refusal("You can open this task now, and stop it there.", reason="task-open")
                 if not can_stop:
                     raise Refusal("You are not allowed to stop work.", status=403, reason="stop-not-allowed")
-                found = await _found(session, instance_id, actor.subject_id, AgentWorkRow.id == work_id)
-                if attempt.status not in {*_CAN_END, "stopping"}:
+                found = [] if opened else (await _found(session, instance_id, actor.subject_id, AgentWorkRow.id == work_id, limit=1))[0]
+                if attempt.status not in _CAN_END:
                     if any(one.status in UNRESOLVED for one in attempts if one is not attempt):
                         raise Refusal("That work has ended, and newer work is running.", reason="newer-work")
                     raise Refusal("That work has already ended.", reason="already-ended")
-                if not found:
+                if not found and not opened:
                     raise AgentDenied("Task is unavailable")
                 event = AgentWorkEventRow
                 before = await session.scalar(select(event).where(event.instance_id == instance_id, event.operation_id == operation_id))
@@ -117,6 +156,6 @@ class OthersTasks:
                 if attempt.status != "stopping":
                     request = WorkCommand(action="stop", operation_id=operation_id, attempt_id=attempt.id, expected_revision=row.revision, expected_assignment_revision=row.assignment_revision)
                     await self.work._command(session, actor, instance_id, work_id, request, can_stop=True, unread=True)
-                return {**found[0], "state": "stopping", "at": None, "attempt": None}, attempt.id
+                return {**found[0], "state": "stopping", "at": None} if found else None, attempt.id
 
         return await await_drained(perform())

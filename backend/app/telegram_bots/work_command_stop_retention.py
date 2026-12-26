@@ -10,6 +10,7 @@ from app.telegram_bots.notifications import aware
 from app.telegram_bots.producer import ProductSourceRetired
 from app.telegram_bots.work_actions import same_body
 from app.telegram_bots.work_command_stop_origins import command_basis, operation_id, selected_targets, source_marker
+from app.telegram_bots.work_command_stop_others import ends_as_owner, others_receipt
 from app.telegram_bots.work_execution_retention import closed_stop
 from app.telegram_bots.work_management_edit_records import read_incoming, read_origin
 from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkEventRow
@@ -223,6 +224,14 @@ async def command_stop_dependencies(session, now=None, *, max_age_days=180):
                 answer_closed = answer.state in {"sent", "skipped"}
         except (ProductSourceRetired, ValueError, TypeError, KeyError, AttributeError):
             pass
+        others = None
+        try:
+            others = await others_receipt(session, mark, basis)
+            if others is not None:
+                anchors.add(others.id)
+        except ProductSourceRetired:
+            pass
+        others_closed = ends_as_owner(basis) and others is not None
         damaged = _damaged_anchors(mark, basis, members, deliveries) - anchors
         closed = False
         live_controls = any(
@@ -240,7 +249,8 @@ async def command_stop_dependencies(session, now=None, *, max_age_days=180):
 
             no_effect = not members and unselected_closed(mark, basis, now, max_age_days)
             closed = (
-                (bool(requested) or no_effect or answer_closed)
+                (bool(requested) or no_effect or answer_closed or others_closed)
+                and others_closed == ends_as_owner(basis)
                 and requested == members
                 and referenced_members == members
                 and (no_effect or _identities(mark.delivery_ids) <= anchors)
@@ -256,6 +266,8 @@ async def command_stop_dependencies(session, now=None, *, max_age_days=180):
         if not closed:
             result.inputs.add(key)
             _pin_family(result, mark, basis, members, journals, deliveries, controls)
+            if others is not None:
+                result.deliveries.add(others.id)
             from app.telegram_bots.work_command_stop_answer_retention import pin
 
             await pin(session, result, mark, basis)

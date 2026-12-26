@@ -635,8 +635,8 @@ export interface Translations {
       takeOff: (person: string) => string;
       givesOne: (name: string) => string;
       /** Both also say what the synth may repeat. They take the place of `givesOne` and `gives`. */
-      peopleGetOne: (remembers: boolean) => string;
-      peopleGet: (remember: boolean) => string;
+      peopleGetOne: (remembers: boolean, onlyOpenTasks?: boolean) => string;
+      peopleGet: (remember: boolean, onlyOpenTasks?: boolean) => string;
       failedOne: (name: string) => string;
       failedMany: string;
       sharedTitle: string;

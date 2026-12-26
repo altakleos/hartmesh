@@ -12,12 +12,12 @@ from app.telegram_bots.callbacks import CallbackRefused, _validate_rows
 from app.telegram_bots.links import prepare_publication_guard
 from app.telegram_bots.notifications import aware
 from app.telegram_bots.producer import ProductSourceRetired
+from app.telegram_bots.task_relations import has_in_hand
 from app.telegram_bots.work_actions import _ACT_SCOPE, same_body
 from app.telegram_bots.work_management_actions import same_binding
 from app.telegram_bots.work_management_consent import ManagementConsent, ManagementModeWitness
 from app.telegram_bots.work_management_origins import origin_for
 from app.telegram_bots.work_view_origins import acknowledged_view
-from deerflow.agent_instances import agent_access
 from deerflow.agent_instances.contract import AgentDenied
 from deerflow.persistence.telegram_bots.model import TelegramActRow, TelegramCallbackRow, TelegramOutboxRow
 from deerflow.utils.file_io import await_drained
@@ -96,7 +96,7 @@ class RecoveryAuthority:
         saved = rows[0][self.column]
         if not same_binding(rows[0][0], self.act) or any(getattr(saved, key) != getattr(self.act, key) for key in _ACT_SCOPE) or not same_body(saved.body, self.act.body) or not same_body(saved.continuation, self.act.continuation):
             raise ProductSourceRetired()
-        if self.retry and saved.state != "done" and (not agent_access.manages(rows[0][2]) or "agents:write" not in held):
+        if self.retry and saved.state != "done" and (not has_in_hand(rows[0][2]) or "agents:write" not in held):
             raise AgentDenied("Current management permission is required", reason="denied")
         if self.retry and saved.state != "done" and rows[0][0].acts_paused_since is not None:
             raise AgentDenied("Actions are temporarily paused", reason="actions-paused")

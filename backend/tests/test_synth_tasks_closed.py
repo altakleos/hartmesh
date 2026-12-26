@@ -32,7 +32,7 @@ NOW = datetime(2026, 1, 2, tzinfo=UTC)
 # Every route, schema and field the work adds to the Gateway's description.
 # Each part of the work adds its own here.
 ACTS = {"/api/synth-tasks", "/api/synth-tasks/{task_id}", *(f"/api/synth-tasks/{{task_id}}/{act}" for act in ("pause", "resume", "run", "withdraw"))}
-ATTENTION = {"/api/attention", "/api/synth-tasks/{task_id}/opened", "OpenedTask"}
+ATTENTION = {"/api/attention", "/api/synth-tasks/{task_id}/opened", "/api/agent-instances/{instance_id}/work/{work_id}/opened", "OpenedTask"}
 READS = {"/api/synth-tasks/{task_id}/earlier", "/api/tasks/scheduled", "/api/agent-instances/{instance_id}/tasks"}
 STARTS = {"/api/agent-instances/{instance_id}/work/start", "MakeAndStart"}
 SWITCH = {"/api/agent-instances/{instance_id}/work/{work_id}/open-to-everyone", "/api/synth-tasks/{task_id}/open-to-everyone", "TurnSwitch", "open_to_everyone"}

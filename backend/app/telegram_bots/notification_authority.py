@@ -48,7 +48,7 @@ async def authorize_notification(host, captured, *, silent, now):
         )
         agents = None
         if captured.link.agent_kind == "instance":
-            from deerflow.agent_instances import agent_access
+            from deerflow.agent_instances import agent_access, task_access, timed_tasks
             from deerflow.persistence.agent_instances.model import AgentInstanceRow
             from deerflow.persistence.telegram_bots.model import TelegramInstancePolicyRow
 
@@ -62,6 +62,9 @@ async def authorize_notification(host, captured, *, silent, now):
                 .join(person, and_(person.c.instance_id == AgentInstanceRow.id, person.c.user_id == bot.owner_user_id))
                 .outerjoin(TelegramInstancePolicyRow, TelegramInstancePolicyRow.instance_id == AgentInstanceRow.id)
             )
+            if timed_tasks.SYNTH_TASKS_READY and captured.item.work_id is not None:
+                # The task may have been closed to this person since the message was prepared.
+                query = query.where(task_access.may_read_now(captured.item.work_id, captured.link.owner_user_id))
         if rejected is not None:
             query = rejected.extend(query)
         task_id = captured.item.payload.get("scheduled_task")

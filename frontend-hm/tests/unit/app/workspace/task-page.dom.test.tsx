@@ -113,6 +113,22 @@ const unfinished = (attempt: Partial<NonNullable<WorkRecord["attempt"]>>) =>
     attempt: { ...reported().attempt!, status: "failed", ...attempt },
   });
 
+/** It waits for a person, and no time was skipped for it yet. */
+const waiting = (state: "question" | "answered" | "changes") => ({
+  state,
+  next_blocked: state,
+  last: taskTime({ at: AT, state }),
+});
+const refusedStart = {
+  state: "could_not_start",
+  next_blocked: "ceiling",
+  last: taskTime({
+    at: AT,
+    state: "could_not_start",
+    detail: { code: "ceiling" },
+  }),
+} as const;
+
 /** The synth and its task on the server; `owner` is null while nobody has it. */
 function given(
   overrides: Partial<SynthTaskDetail> = {},
@@ -486,6 +502,56 @@ describe("the page of a synth's task", () => {
       /has the changes asked for, but nobody pressed Resume\. ?The next time/,
     ],
     [
+      "asks, before a time was skipped",
+      { ...waiting("question") },
+      {},
+      /^Nova is still waiting for your answer from .+\. ?Answer below, and it goes on with that\. If this is still open [^.]+, that time is skipped\.$/,
+    ],
+    [
+      "the same, for a colleague",
+      { ...waiting("question") },
+      { owner: "casey" },
+      /^Nova is still waiting for Casey Hall's answer from .+\. ?If this is still open [^.]+, that time is skipped\.$/,
+    ],
+    [
+      "answered, before a time was skipped",
+      { ...waiting("answered") },
+      {},
+      /^Nova has the answer to its question, but nobody pressed Resume\. ?Press Resume below, and it goes on with that\. If this is still open [^.]+, that time is skipped\.$/,
+    ],
+    [
+      "changes, before a time was skipped",
+      { ...waiting("changes") },
+      { owner: "casey" },
+      /^Nova has the changes asked for, but nobody pressed Resume\. ?If this is still open [^.]+, that time is skipped\.$/,
+    ],
+    [
+      "its owner may not start work, before it was tried",
+      { next_blocked: "ceiling" },
+      {},
+      /^It will not run [^.]+\. ?Your account does not have the permission for this\. Ask an administrator\.$/,
+    ],
+    [
+      "its owner may not start work",
+      refusedStart,
+      { piece: null },
+      /^It did not start [^.]+\. ?Your account does not have the permission for this\. Ask an administrator\.Run now$/,
+      ["Run now"],
+    ],
+    [
+      "its owner may not start work, for a colleague",
+      refusedStart,
+      { owner: "casey", piece: null },
+      /^It did not start [^.]+\. ?Casey Hall's account does not have the permission for this\. Only an administrator can change that\.$/,
+    ],
+    [
+      "its owner may start work again",
+      { ...refusedStart, next_blocked: null },
+      { piece: null },
+      /^It did not start [^.]+\. ?Your account does not have the permission for this\. Ask an administrator\. It runs again [^.]+\.Run now$/,
+      ["Run now"],
+    ],
+    [
       "a file is gone",
       {
         state: "could_not_start",
@@ -546,6 +612,31 @@ describe("the page of a synth's task", () => {
         ? `/workspace/instances?instance=${NOVA}&tab=settings`
         : undefined,
     );
+  });
+
+  test("says in Chinese what keeps the next time off", async () => {
+    given(waiting("question"));
+    await open(undefined, "zh-CN");
+    expect(box()).toMatch(
+      /^Nova 仍在等待你回答.+的问题。在下方回答后，它会继续。如果到 .+ 时仍未完成，那一次会被跳过。$/,
+    );
+    cleanSynth();
+    given(refusedStart, { piece: null });
+    await open(undefined, "zh-CN");
+    expect(box()).toMatch(
+      /^.+ 未能开始。你的账号没有执行此操作的权限。请联系管理员。(?!将在)/,
+    );
+  });
+
+  test("does not promise a failed one to run again when it cannot", async () => {
+    const error = {
+      state: "error",
+      last: taskTime({ at: AT, state: "error" }),
+    };
+    given({ ...error, next_blocked: "ceiling" }, { piece: unfinished({}) });
+    await open();
+    expect(await screen.findByText(/It did not finish .+/)).toBeTruthy();
+    expect(screen.queryByText(/It runs again/)).toBeNull();
   });
 
   test("speaks Chinese", async () => {
@@ -648,6 +739,19 @@ describe("what its owner does with it", () => {
     const [one, other] = acted();
     expect(one!.path).toBe("/api/synth-tasks/count/run");
     expect(other).toEqual(one);
+  });
+
+  test("a lost answer is not asked for again once the page shows it was done", async () => {
+    given();
+    server.answers = [json({}), new TypeError("offline")];
+    await open();
+    await waitFor(() => expect(server.sent).toHaveLength(1));
+    await more(/^Run now/);
+    await screen.findByRole("button", { name: "Try again" });
+    server.timed = { ...server.timed!, acts: ["change", "withdraw", "pause"] };
+    await news();
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
   });
 
   test("a refusal says why, and nothing is asked again", async () => {

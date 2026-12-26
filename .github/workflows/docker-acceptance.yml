@@ -23,7 +23,8 @@ jobs:
     name: Managed storage hard limits (Linux Docker)
     if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     runs-on: ubuntu-26.04
-    timeout-minutes: 15
+    # A run takes about 4 minutes. The rest is room for every image pull below to stall on every try.
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-python@v6
@@ -58,14 +59,17 @@ jobs:
         run: |
           # python:3.12-slim, copied from Docker Hub; see .github/ci-image-copies.txt.
           writer_ref=ghcr.io/altakleos/hartmesh-ci-images@sha256:d348349087e79cfc52b4a3eda389c62ff9cee8f71f01cafb9e0f4e3e7eb70c14
-          bash scripts/pull_pinned_images.sh "$writer_ref"
+          # A small image, pulled in seconds.
+          PULL_PINNED_TIMEOUT=60 bash scripts/pull_pinned_images.sh "$writer_ref"
           echo "HARTMESH_STORAGE_WRITER_IMAGE=$writer_ref" >> "$GITHUB_ENV"
       - name: Prepare pinned Compose AIO and relay images
         run: |
           instance_image=$(backend/.venv/bin/python -c 'import yaml; print(yaml.safe_load(open("deploy/compose/config.yaml", encoding="utf-8"))["sandbox"]["image"])')
           relay_image=$(backend/.venv/bin/python -c 'import yaml; print(yaml.safe_load(open("deploy/compose/config.yaml", encoding="utf-8"))["sandbox"]["network"]["proxy_image"])')
-          docker pull "$instance_image"
-          docker pull "$relay_image"
+          # Shorter limits than the script's ten minutes, so that every try fits this job.
+          # The sandbox image normally takes one to two minutes and the relay seconds.
+          PULL_PINNED_TIMEOUT=300 bash scripts/pull_pinned_images.sh "$instance_image"
+          PULL_PINNED_TIMEOUT=30 bash scripts/pull_pinned_images.sh "$relay_image"
           echo "HARTMESH_INSTANCE_AIO_IMAGE=$instance_image" >> "$GITHUB_ENV"
       - name: Qualify actual disk, inode, staging and native view limits
         working-directory: backend

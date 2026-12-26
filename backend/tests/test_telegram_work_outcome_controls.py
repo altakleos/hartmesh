@@ -72,8 +72,17 @@ async def test_saved_answer_outcome_has_acknowledged_native_control(work_deliver
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("access", [True, False], ids=["the giver can", "nobody can now"])
-async def test_the_answer_to_a_colleagues_task_offers_no_resume_and_says_who_can(work_delivery, monkeypatch, access):
+@pytest.mark.parametrize(
+    ("name", "said"),
+    [
+        ("Casey Morgan", "Only Casey Morgan can resume it."),
+        # Nobody learns an address here, neither from a missing name nor from one that is an address.
+        (None, "Only a colleague can resume it."),
+        ("casey@example.com", "Only a colleague can resume it."),
+        ("without access", "Nobody can resume it at the moment."),
+    ],
+)
+async def test_the_answer_to_a_colleagues_task_offers_no_resume_and_says_who_can(work_delivery, monkeypatch, name, said):
     from _telegram_repository_test_support import hold
     from test_telegram_work_actions import given_by_casey
 
@@ -87,8 +96,10 @@ async def test_the_answer_to_a_colleagues_task_offers_no_resume_and_says_who_can
         async with e.db.sessions.begin() as writer:
             if await writer.get(UserRow, "casey") is None:
                 writer.add(UserRow(id="casey", email="casey@example.com", system_role="user"))
+                await writer.flush()
+            (await writer.get(UserRow, "casey")).display_name = name
         await given_by_casey(e)
-        if not access:
+        if name == "without access":
             async with e.db.sessions.begin() as writer:
                 await hold(writer, e.link.agent_ref, "casey", None)
         monkeypatch.setattr(timed_tasks, "SYNTH_TASKS_READY", True)
@@ -100,8 +111,7 @@ async def test_the_answer_to_a_colleagues_task_offers_no_resume_and_says_who_can
         assert row.state == "sent", e.dispatch_errors
         assert not [part for part in row.parts if part.get("callback_group_id")]
         text = "\n".join(part["visible_text"] for part in row.parts)
-    assert "has not picked this up yet" in text
-    assert ("Only casey@example.com can resume it." in text) == access and ("resume" in text) == access
+    assert "has not picked this up yet.\n" + said in text and "@" not in text
 
 
 @pytest.mark.asyncio

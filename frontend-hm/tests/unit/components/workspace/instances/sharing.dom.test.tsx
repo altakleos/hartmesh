@@ -25,7 +25,11 @@ rs.mock("@/components/workspace/person-name", () => ({
   usePersonNames: (ids: string[]) =>
     new Map(ids.map((id) => [id, names.get(id) ?? null])),
 }));
-const gate = rs.hoisted(() => ({ start: true }));
+const gate = rs.hoisted(() => ({ open: false, start: true }));
+rs.mock("@/core/features/hooks", () => ({
+  useSynthTasks: () => gate.open,
+  useFeatures: () => ({ data: undefined }),
+}));
 rs.mock("@/core/features/synth-start", () => ({
   useSynthStart: () => gate.start,
 }));
@@ -124,6 +128,47 @@ function openShare(
 const apply = () =>
   fireEvent.click(screen.getByRole("button", { name: copy.share.apply }));
 
+test("the share dialog promises only the tasks that are open to everyone", async () => {
+  gate.open = true;
+  gate.start = false;
+  for (const count of [1, 2]) {
+    const view = openShare(
+      [
+        { id: SYNTH_ID, name: "Nova", memory_enabled: true },
+        { id: "b".repeat(32), name: "Vega", memory_enabled: true },
+      ].slice(0, count),
+    );
+    expect(
+      await screen.findByText(
+        /open (its|their) library and see the tasks that are open to everyone\. They cannot read your conversations/,
+      ),
+    ).toBeDefined();
+    expect(document.body.textContent).not.toMatch(
+      /see (its|their) assignments/,
+    );
+    view.unmount();
+  }
+  gate.open = false;
+});
+test("with the new beginning, too, it promises only the tasks that are open to everyone", () => {
+  gate.open = true;
+  const nova = { id: SYNTH_ID, name: "Nova", memory_enabled: false };
+  const view = openShare([nova]);
+  expect(
+    screen.getByText(
+      "The people you add can use it, open its library, see the tasks that are open to everyone and read its instructions. They can't open your conversations.",
+    ),
+  ).toBeDefined();
+  view.unmount();
+  // For several nothing is said of tasks.
+  openShare([nova, { ...nova, id: OTHER, name: "Orion" }]);
+  expect(
+    screen.getByText(
+      "The people you add can use them, open their libraries and read their instructions. They can't open your conversations.",
+    ),
+  ).toBeDefined();
+  gate.open = false;
+});
 test("the share dialog says what people get, and leaves out what a synth without memory cannot tell", () => {
   const list = (...memory: boolean[]) =>
     memory.map((memory_enabled, index) => ({
