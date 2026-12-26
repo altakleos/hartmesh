@@ -152,6 +152,10 @@ jobs:
           cd frontend-hm
           BETTER_AUTH_SECRET=local-dev-secret pnpm build
 
+      - name: Check that English New chat links no Chinese dictionary
+        working-directory: frontend-hm
+        run: node scripts/measure-route-assets.mjs --built
+
       - name: Check workspace hydration across time zones
         if: github.event_name != 'push'
         working-directory: frontend-hm

@@ -97,6 +97,9 @@ is used as in earlier releases. See `chat-choice.ts` and `use-chat-choice.ts` in
   client can't know if something newer exists.
 - During loading only the icon is displayed and the picker is locked. Sending waits up
   to five seconds, then proceeds without a statement, and the picker offers a retry.
+  "Send" stays offered meanwhile, as a disabled button would drop Enter silently: the
+  press itself waits (`core/models/use-press-waits.ts`), counts once, sends what was
+  written when it was made, and ends without sending if the chat is left.
   Regenerating and answering a question card carry no statement anyway and don't wait.
   The side chat has to wait in any case, since the server doesn't know its parent.
 - Agents with a fixed model bypass the initial values entirely.

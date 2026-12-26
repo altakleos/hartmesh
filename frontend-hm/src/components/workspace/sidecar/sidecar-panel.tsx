@@ -80,6 +80,7 @@ import {
 } from "@/core/models/pick";
 import { isNoModelRefusal } from "@/core/models/refusal";
 import { useTokenCounts } from "@/core/models/token-counts";
+import { usePressWaits } from "@/core/models/use-press-waits";
 import { useThreadSettings } from "@/core/settings";
 import {
   buildParentConversationContext,
@@ -281,6 +282,14 @@ export function SidecarPanel({ className }: { className?: string }) {
           : modelsError
             ? t.inputBox.modelsLoadFailed
             : t.inputBox.modelsLoading;
+  // As in the chat's own box: "Send" stays, and a press waits.
+  const choiceWaits =
+    chatChoice?.isLoading === true && models.length > 0 && !refused;
+  const { isPressed: pressWaits, known: choiceKnown } = usePressWaits(
+    choiceWaits,
+    // Not its own thread: that may be found meanwhile, and is checked below.
+    JSON.stringify([sidecar.parentThreadId, sidecar.open]),
+  );
 
   const referenceCountLabel = useMemo(() => {
     const count = sidecar.activeReferences.length;
@@ -546,11 +555,11 @@ export function SidecarPanel({ className }: { className?: string }) {
       !sidecar.open ||
       !canSend(queuedSubmit.parentId, queuedSubmit.artifactEdit) ||
       sidecar.sidecarThreadId !== queuedSubmit.targetId ||
-      modelSubmitError
+      (modelSubmitError && !choiceWaits)
     ) {
       queuedSubmit.ready(null);
     } else {
-      if (thread.isLoading) return;
+      if (thread.isLoading || choiceWaits) return;
       queuedSubmit.ready(submitToSidecarThread);
     }
     setQueuedSubmit(null);
@@ -558,12 +567,16 @@ export function SidecarPanel({ className }: { className?: string }) {
     queuedSubmit,
     canSend,
     modelSubmitError,
+    choiceWaits,
     sidecar.open,
     sidecar.sidecarThreadId,
     submitToSidecarThread,
     thread.isLoading,
   ]);
 
+  // What a press that waited is sent with.
+  const sending = useRef({ modelSubmitError, submitToSidecarThread });
+  sending.current = { modelSubmitError, submitToSidecarThread };
   const handleSubmit = useCallback(
     async (message: PromptInputMessage, event: FormEvent<HTMLFormElement>) => {
       const text = message.text.trim();
@@ -571,19 +584,21 @@ export function SidecarPanel({ className }: { className?: string }) {
       if (submitting.current || disabled)
         throw new ThreadSendNotAdmittedError();
       if (!text && message.files.length === 0) return;
-      if (modelSubmitError) {
-        toast.error(modelSubmitError);
+      const pendingReferences = [...sidecar.activeReferences];
+      const edit = sidecar.artifactEdit;
+      const submitter = (event.nativeEvent as SubmitEvent).submitter;
+      await choiceKnown();
+      if (sending.current.modelSubmitError) {
+        toast.error(sending.current.modelSubmitError);
         return Promise.reject(new Error("No available model"));
       }
+      const { submitToSidecarThread } = sending.current;
       const uploadValidation = validateUploadLimits([], files, uploadLimits);
       if (uploadValidation.violations.length > 0) {
         reportUploadLimitViolations(uploadValidation.violations);
         return Promise.reject(new Error("Attachment limits exceeded."));
       }
 
-      const pendingReferences = [...sidecar.activeReferences];
-      const edit = sidecar.artifactEdit;
-      const submitter = (event.nativeEvent as SubmitEvent).submitter;
       const artifactEdit =
         submitter?.getAttribute("value") === "rewrite" ? edit : null;
       const onSent = () => {
@@ -630,11 +645,10 @@ export function SidecarPanel({ className }: { className?: string }) {
     [
       disabled,
       canSend,
-      modelSubmitError,
+      choiceKnown,
       ensureSidecarThread,
       reportUploadLimitViolations,
       sidecar,
-      submitToSidecarThread,
       t.sidecar.sendFailed,
       uploadLimits,
     ],
@@ -851,9 +865,14 @@ export function SidecarPanel({ className }: { className?: string }) {
                   <PromptInputSubmit
                     aria-label={t.sidecar.send}
                     className="rounded-full"
-                    disabled={disabled || Boolean(modelSubmitError)}
+                    disabled={
+                      disabled || (!choiceWaits && Boolean(modelSubmitError))
+                    }
                     status={
-                      thread.isLoading || creatingThread || queuedSubmit
+                      thread.isLoading ||
+                      creatingThread ||
+                      queuedSubmit ||
+                      pressWaits
                         ? "submitted"
                         : "ready"
                     }

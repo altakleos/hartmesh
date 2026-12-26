@@ -4,6 +4,8 @@ import { join } from "node:path";
 import { describe, expect, it } from "@rstest/core";
 
 import { enUS, zhCN } from "@/core/i18n/locales";
+import { chineseWords } from "@/core/i18n/locales/chinese-words";
+import { synthSettingsTranslations } from "@/core/i18n/locales/synth-settings";
 import { workspaceFilesTranslations } from "@/core/i18n/locales/workspace-files";
 import { loadTranslations } from "@/core/i18n/translations";
 
@@ -32,6 +34,30 @@ describe("core copy loading", () => {
     expect(zhCN.files.smallSize).toBe(
       workspaceFilesTranslations("zh-CN").smallSize,
     );
+  });
+
+  it("has every Chinese word outside the dictionary once that is loaded", async () => {
+    await loadTranslations("zh-CN", "Acme Assist");
+    expect(Object.keys(chineseWords).sort()).toEqual([
+      "companySetup",
+      "jobServices",
+      "synthSettings",
+      "synthStart",
+      "workspaceFiles",
+    ]);
+  });
+
+  it("fails a test that reads Chinese words before they are loaded", () => {
+    const loaded = chineseWords.synthSettings;
+    delete chineseWords.synthSettings;
+    try {
+      expect(() => synthSettingsTranslations("zh-CN")).toThrow(
+        'Import "@/core/i18n/locales/zh-CN"',
+      );
+      expect(synthSettingsTranslations("en-US").briefMemory).toBeTruthy();
+    } finally {
+      chineseWords.synthSettings = loaded;
+    }
   });
 
   it("names the product HartMesh when the deployment names nothing", () => {

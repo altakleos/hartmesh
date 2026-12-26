@@ -139,12 +139,13 @@ export function SidecarProvider({
   }, [context, parentThreadId, updateSidecarThreadId]);
 
   // The thinking time starts as the chat's, once that is known.
-  const waited = useRef(false);
+  // In the same render: a press that waited for it is sent right after.
   const waits = chatChoice?.isLoading === true || chatChoice?.isUnread === true;
-  useEffect(() => {
-    if (waited.current && !waits) setSidecarContext(context);
-    waited.current = waits;
-  }, [context, waits]);
+  const [waited, setWaited] = useState(waits);
+  if (waited !== waits) {
+    setWaited(waits);
+    if (!waits) setSidecarContext(context);
+  }
 
   useEffect(() => {
     if (!enabled) {

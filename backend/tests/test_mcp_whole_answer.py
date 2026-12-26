@@ -2,8 +2,8 @@
 
 The structure is not repeated where a text block already decodes to an equal
 JSON value (key order and spacing do not matter; ``1``, ``1.0`` and ``true``
-differ). Answers carrying text alone, or
-structure alone, read as before. stdio and HTTP follow the same rule,
+differ), nor where it is a lone ``result`` whose value the text says in full.
+Answers carrying text alone, or structure alone, read as before. stdio and HTTP follow the same rule,
 ``structured_content`` stays in the artifact, and the combined content is cut
 to the tool output budget.
 """
@@ -43,6 +43,131 @@ def test_stdio_conversion_gives_the_whole_answer_once(content, structured, expec
     converted, artifact = _convert_call_tool_result(CallToolResult(content=content, structuredContent=structured))
     assert _texts(converted) == expected
     assert artifact == ({"structured_content": structured} if structured is not None else None)
+
+
+def _wrapped(value, *texts):
+    return {"content": [{"type": "text", "text": text} for text in texts], "structuredContent": {"result": value}}
+
+
+WRAPPED_ONCE = {
+    "text": _wrapped("Two rows found.", "Two rows found."),
+    "number": _wrapped(5, "5"),
+    "yes-or-no": _wrapped(True, "true"),
+    "digits": _wrapped("5", "5"),
+    "encoded-text": _wrapped('{"a": 1}', '{"a": 1}'),
+    "other-letters-and-line-ends": _wrapped("杭州 ☕\r\nzweite Zeile\n", "杭州 ☕\r\nzweite Zeile\n"),
+    "object": _wrapped({"b": 1, "a": None}, '{\n  "a": null,\n  "b": 1\n}'),
+    "rows": _wrapped(STRUCTURE["rows"], *(json.dumps(row, indent=2) for row in STRUCTURE["rows"])),
+    "rows-in-one-text": _wrapped(STRUCTURE["rows"], json.dumps(STRUCTURE["rows"])),
+    "beside-another-text": _wrapped("Two rows found.", "Note:", "Two rows found."),
+}
+WRAPPED_AND_MORE = {
+    "other-text": _wrapped("Two rows found.", "Done."),
+    "part-of-it": _wrapped("Two rows found.", "Two rows"),
+    "spaces-differ": _wrapped("Two rows found.\n", "Two rows found."),
+    "number-is-another-type": _wrapped(1, "true"),
+    "texts-of-a-list": _wrapped(["10", "5"], "10", "5"),
+    "flattened-lists": _wrapped([[1, 2], [3]], "1", "2", "3"),
+    "row-missing": _wrapped(STRUCTURE["rows"], json.dumps(STRUCTURE["rows"][0])),
+    "rows-in-another-order": _wrapped(STRUCTURE["rows"], *(json.dumps(row) for row in reversed(STRUCTURE["rows"]))),
+    "nothing": _wrapped(None),
+    "no-rows": _wrapped([]),
+    "empty": _wrapped("", ""),
+    "blank": _wrapped(" ", " "),
+    "another-key": {"content": [{"type": "text", "text": "Found."}], "structuredContent": {"result": "Found.", "total": 2}},
+    "another-name": {"content": [{"type": "text", "text": "open"}], "structuredContent": {"state": "open"}},
+}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("remote", [False, True], ids=["stdio", "http"])
+@pytest.mark.parametrize(
+    ("answer", "repeated"),
+    [(answer, False) for answer in WRAPPED_ONCE.values()] + [(answer, True) for answer in WRAPPED_AND_MORE.values()],
+    ids=[*WRAPPED_ONCE, *WRAPPED_AND_MORE],
+)
+async def test_a_plain_value_the_server_wrapped_is_read_once(answer, repeated, remote):
+    """Python servers send a tool's plain value as text and again under a lone ``result``."""
+    if remote:
+        with EndpointStub() as stub:
+            stub.tool_answers["echo"] = {"result": answer}
+            message = await _http_message(stub)
+        texts, artifact = _texts(message.content), message.artifact
+    else:
+        converted, artifact = _convert_call_tool_result(CallToolResult.model_validate(answer))
+        texts = _texts(converted)
+    said = [block["text"] for block in answer["content"]]
+    extra = [json.dumps(answer["structuredContent"], ensure_ascii=False)] if repeated else []
+    assert sorted(texts) == sorted(said + extra)
+    assert artifact == {"structured_content": answer["structuredContent"]}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("declared", "value", "repeated"),
+    [
+        (str, "Two rows found.", False),
+        (float, 1.0, False),
+        (bool, False, False),
+        (str | None, "Found.", False),
+        (dict[str, int] | None, {"a": 1}, False),
+        (dict[str, int], {"a": 1}, False),
+        (list[dict[str, str]], STRUCTURE["rows"], False),
+        (list[str], ["First.", "Second."], True),
+        (str | None, None, True),
+        (list[str], [], True),
+    ],
+    ids=str,
+)
+async def test_answers_the_python_library_really_sends(declared, value, repeated):
+    from mcp.server.fastmcp import FastMCP
+
+    def read():
+        return value
+
+    read.__annotations__["return"] = declared
+    server = FastMCP("rows")
+    server.add_tool(read)
+    content, structured = await server.call_tool("read", {})
+    converted, _ = _convert_call_tool_result(CallToolResult(content=content, structuredContent=structured))
+    assert _texts(converted) == [block.text for block in content] + ([json.dumps(structured)] if repeated else [])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("remote", [False, True], ids=["stdio", "http"])
+@pytest.mark.parametrize(("structured", "expected"), [({"result": "No such row."}, "No such row."), ({"result": "LIMIT"}, 'No such row.\n{"result": "LIMIT"}')], ids=["same", "more"])
+async def test_an_error_is_said_once_and_keeps_its_details(structured, expected, remote):
+    from langchain_core.tools import ToolException
+
+    answer = {"isError": True, "content": [{"type": "text", "text": "No such row."}], "structuredContent": structured}
+    with pytest.raises(ToolException) as raised:
+        if remote:
+            with EndpointStub() as stub:
+                stub.tool_answers["echo"] = {"result": answer}
+                await _http_message(stub)
+        else:
+            _convert_call_tool_result(CallToolResult.model_validate(answer))
+    assert str(raised.value) == expected
+
+
+def test_a_picture_stays_beside_a_text_said_once():
+    picture = {"type": "image", "data": "eA==", "mimeType": "image/png"}
+    answer = {**_wrapped("A chart.", "A chart."), "content": [picture, {"type": "text", "text": "A chart."}]}
+    converted, _ = _convert_call_tool_result(CallToolResult.model_validate(answer))
+    assert [block["type"] for block in converted] == ["image", "text"] and _texts(converted) == ["A chart."]
+
+
+@pytest.mark.asyncio
+async def test_a_text_within_the_size_limit_reaches_the_model_whole():
+    from deerflow.agents.middlewares.tool_output_budget_middleware import _tool_message_over_budget
+    from deerflow.config.tool_output_config import ToolOutputConfig
+
+    config = ToolOutputConfig()
+    text = "x" * (config.externalize_min_chars * 2 // 3)
+    with EndpointStub() as stub:
+        stub.tool_answers["echo"] = {"result": _wrapped(text, text)}
+        message = await _http_message(stub)
+    assert not _tool_message_over_budget(message, config, externalize_only=True)
 
 
 async def _http_message(stub, args=None):

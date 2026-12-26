@@ -27,6 +27,7 @@ async function open(
     telegram = null as Record<string, unknown> | null,
     support = "https://support.example.test" as string | null,
     away = false,
+    until = "load" as "load" | "commit",
   } = {},
 ) {
   const state = { away };
@@ -56,7 +57,7 @@ async function open(
     }
     await route.fulfill({ status: 204 });
   });
-  await page.goto(ADDRESS);
+  await page.goto(ADDRESS, { waitUntil: until });
   return state;
 }
 
@@ -308,3 +309,64 @@ test("opens the privacy page and returns", async ({ page }) => {
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect(who).toBeFocused();
 });
+
+// The Chinese words of this page travel with the dictionary alone.
+for (const locale of ["en-US", "zh-CN"] as const)
+  test(`company setup is shown once, in ${locale}, and takes its first press @phone`, async ({
+    page,
+    baseURL,
+  }) => {
+    const chinese = locale === "zh-CN";
+    const title = chinese ? "为公司设置 HartMesh" : TITLE;
+    let release!: () => void;
+    const released = new Promise<void>((go) => (release = go));
+    const dictionary: string[] = [];
+    await page.route("**/_next/static/chunks/*.js", async (route) => {
+      const response = await route.fetch();
+      if ((await response.text()).includes("为公司设置")) {
+        dictionary.push(route.request().url());
+        await released;
+      }
+      await route.fulfill({ response });
+    });
+    await page
+      .context()
+      .addCookies([{ name: "locale", value: locale, url: baseURL! }]);
+    // A held script holds the load event too.
+    await open(page, { services: [tool("sample-mail")], until: "commit" });
+    // English never asks for the Chinese words.
+    if (chinese) await expect.poll(() => dictionary.length).toBeGreaterThan(0);
+    // Every heading the page shows from here on, frame by frame.
+    await page.evaluate(() => {
+      const seen: string[] = [];
+      Object.assign(window, { seen });
+      const look = () => {
+        const heading = document.querySelector("main h1");
+        if (heading) {
+          const at = heading.getBoundingClientRect();
+          const now = `${heading.textContent} ${Math.round(at.x)} ${Math.round(at.y)}`;
+          if (seen.at(-1) !== now) seen.push(now);
+        }
+        requestAnimationFrame(look);
+      };
+      look();
+    });
+    release();
+    const tools = page.getByRole("main").getByRole("button", {
+      name: chinese ? /连接公司的工具/ : /Connect your company's tools/,
+    });
+    await expect(tools).toBeVisible();
+    const place = await tools.boundingBox();
+    await page.waitForTimeout(500);
+    expect(await tools.boundingBox()).toEqual(place);
+    const seen = await page.evaluate(
+      () => (window as unknown as { seen: string[] }).seen,
+    );
+    expect(seen).toHaveLength(1);
+    expect(seen[0]).toContain(title);
+    if (!chinese) expect(dictionary).toEqual([]);
+    await tools.click();
+    await expect(page).toHaveURL(/connections_page=company/);
+    // A script asked for ahead of need may still be on its way.
+    await page.unrouteAll({ behavior: "ignoreErrors" });
+  });
