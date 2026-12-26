@@ -24,6 +24,7 @@ dependencies = [
     "dotenv>=0.9.9",
     "exa-py>=2.12.1",
     "httpx>=0.28.0",
+    "httpx2>=2.18,<3",
     "idna>=3.0",
     "jsonschema>=4.26.0",
     "kubernetes>=30.0.0",

@@ -1,0 +1,1562 @@
+{
+ "stateless": {
+  "first listing": [
+   {
+    "request": "POST /mcp",
+    "headers": {
+     "accept": "application/json, text/event-stream",
+     "authorization": "Bearer sample",
+     "content-type": "application/json",
+     "mcp-method": "server/discover",
+     "mcp-protocol-version": "2026-07-28"
+    },
+    "body": {
+     "id": "id",
+     "method": "server/discover",
+     "params": {
+      "_meta": {
+       "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+       "io.modelcontextprotocol/clientCapabilities": {
+        "elicitation": {
+         "form": {}
+        }
+       },
+       "io.modelcontextprotocol/clientInfo": {
+        "name": "product",
+        "version": "release"
+       }
+      }
+     }
+    }
+   },
+   {
+    "request": "POST /mcp",
+    "headers": {
+     "accept": "application/json, text/event-stream",
+     "authorization": "Bearer sample",
+     "content-type": "application/json",
+     "mcp-method": "tools/list",
+     "mcp-protocol-version": "2026-07-28"
+    },
+    "body": {
+     "id": "id",
+     "method": "tools/list",
+     "params": {
+      "_meta": {
+       "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+       "io.modelcontextprotocol/clientCapabilities": {
+        "elicitation": {
+         "form": {}
+        }
+       },
+       "io.modelcontextprotocol/clientInfo": {
+        "name": "product",
+        "version": "release"
+       }
+      }
+     }
+    }
+   }
+  ],
+  "next listing": [
+   {
+    "request": "POST /mcp",
+    "headers": {
+     "accept": "application/json, text/event-stream",
+     "authorization": "Bearer sample",
+     "content-type": "application/json",
+     "mcp-method": "tools/list",
+     "mcp-protocol-version": "2026-07-28"
+    },
+    "body": {
+     "id": "id",
+     "method": "tools/list",
+     "params": {
+      "_meta": {
+       "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+       "io.modelcontextprotocol/clientCapabilities": {
+        "elicitation": {
+         "form": {}
+        }
+       },
+       "io.modelcontextprotocol/clientInfo": {
+        "name": "product",
+        "version": "release"
+       }
+      }
+     }
+    }
+   }
+  ],
+  "call": [
+   {
+    "request": "POST /mcp",
+    "headers": {
+     "accept": "application/json, text/event-stream",
+     "authorization": "Bearer sample",
+     "content-type": "application/json",
+     "mcp-method": "tools/call",
+     "mcp-name": "echo",
+     "mcp-param-text": "one",
+     "mcp-protocol-version": "2026-07-28"
+    },
+    "body": {
+     "id": "id",
+     "method": "tools/call",
+     "params": {
+      "_meta": {
+       "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+       "io.modelcontextprotocol/clientCapabilities": {
+        "elicitation": {
+         "form": {}
+        }
+       },
+       "io.modelcontextprotocol/clientInfo": {
+        "name": "product",
+        "version": "release"
+       }
+      },
+      "name": "echo",
+      "arguments": {
+       "text": "one"
+      }
+     }
+    }
+   }
+  ],
+  "call with a person's header": [
+   {
+    "request": "POST /mcp",
+    "headers": {
+     "accept": "application/json, text/event-stream",
+     "authorization": "Bearer person",
+     "content-type": "application/json",
+     "mcp-method": "tools/call",
+     "mcp-name": "echo",
+     "mcp-param-text": "one",
+     "mcp-protocol-version": "2026-07-28"
+    },
+    "body": {
+     "id": "id",
+     "method": "tools/call",
+     "params": {
+      "_meta": {
+       "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+       "io.modelcontextprotocol/clientCapabilities": {
+        "elicitation": {
+         "form": {}
+        }
+       },
+       "io.modelcontextprotocol/clientInfo": {
+        "name": "product",
+        "version": "release"
+       }
+      },
+      "name": "echo",
+      "arguments": {
+       "text": "one"
+      }
+     }
+    }
+   }
+  ],
+  "call, tool error": [
+   {
+    "request": "POST /mcp",
+    "headers": {
+     "accept": "application/json, text/event-stream",
+     "authorization": "Bearer sample",
+     "content-type": "application/json",
+     "mcp-method": "tools/call",
+     "mcp-name": "echo",
+     "mcp-param-text": "one",
+     "mcp-protocol-version": "2026-07-28"
+    },
+    "body": {
+     "id": "id",
+     "method": "tools/call",
+     "params": {
+      "_meta": {
+       "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+       "io.modelcontextprotocol/clientCapabilities": {
+        "elicitation": {
+         "form": {}
+        }
+       },
+       "io.modelcontextprotocol/clientInfo": {
+        "name": "product",
+        "version": "release"
+       }
+      },
+      "name": "echo",
+      "arguments": {
+       "text": "one"
+      }
+     }
+    }
+   }
+  ],
+  "call, protocol error": [
+   {
+    "request": "POST /mcp",
+    "headers": {
+     "accept": "application/json, text/event-stream",
+     "authorization": "Bearer sample",
+     "content-type": "application/json",
+     "mcp-method": "tools/call",
+     "mcp-name": "echo",
+     "mcp-param-text": "one",
+     "mcp-protocol-version": "2026-07-28"
+    },
+    "body": {
+     "id": "id",
+     "method": "tools/call",
+     "params": {
+      "_meta": {
+       "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+       "io.modelcontextprotocol/clientCapabilities": {
+        "elicitation": {
+         "form": {}
+        }
+       },
+       "io.modelcontextprotocol/clientInfo": {
+        "name": "product",
+        "version": "release"
+       }
+      },
+      "name": "echo",
+      "arguments": {
+       "text": "one"
+      }
+     }
+    }
+   }
+  ],
+  "call, server error": [
+   {
+    "request": "POST /mcp",
+    "headers": {
+     "accept": "application/json, text/event-stream",
+     "authorization": "Bearer sample",
+     "content-type": "application/json",
+     "mcp-method": "tools/call",
+     "mcp-name": "echo",
+     "mcp-param-text": "one",
+     "mcp-protocol-version": "2026-07-28"
+    },
+    "body": {
+     "id": "id",
+     "method": "tools/call",
+     "params": {
+      "_meta": {
+       "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+       "io.modelcontextprotocol/clientCapabilities": {
+        "elicitation": {
+         "form": {}
+        }
+       },
+       "io.modelcontextprotocol/clientInfo": {
+        "name": "product",
+        "version": "release"
+       }
+      },
+      "name": "echo",
+      "arguments": {
+       "text": "one"
+      }
+     }
+    }
+   }
+  ],
+  "task, first call after a start": [
+   {
+    "request": "POST /mcp",
+    "headers": {
+     "accept": "application/json, text/event-stream",
+     "authorization": "Bearer sample",
+     "content-type": "application/json",
+     "mcp-method": "tools/list",
+     "mcp-protocol-version": "2026-07-28"
+    },
+    "body": {
+     "id": "id",
+     "method": "tools/list",
+     "params": {
+      "_meta": {
+       "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+       "io.modelcontextprotocol/clientCapabilities": {},
+       "io.modelcontextprotocol/clientInfo": {
+        "name": "product",
+        "version": "release"
+       }
+      }
+     }
+    }
+   },
+   {
+    "request": "POST /mcp",
+    "headers": {
+     "accept": "application/json, text/event-stream",
+     "authorization": "Bearer sample",
+     "content-type": "application/json",
+     "mcp-method": "tools/call",
+     "mcp-name": "echo",
+     "mcp-param-text": "one",
+     "mcp-protocol-version": "2026-07-28"
+    },
+    "body": {
+     "id": "id",
+     "method": "tools/call",
+     "params": {
+      "_meta": {
+       "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+       "io.modelcontextprotocol/clientCapabilities": {},
+       "io.modelcontextprotocol/clientInfo": {
+        "name": "product",
+        "version": "release"
+       }
+      },
+      "name": "echo",
+      "arguments": {
+       "text": "one"
+      }
+     }
+    }
+   }
+  ],
+  "task, next call": [
+   {
+    "request": "POST /mcp",
+    "headers": {
+     "accept": "application/json, text/event-stream",
+     "authorization": "Bearer sample",
+     "content-type": "application/json",
+     "mcp-method": "tools/call",
+     "mcp-name": "echo",
+     "mcp-param-text": "one",
+     "mcp-protocol-version": "2026-07-28"
+    },
+    "body": {
+     "id": "id",
+     "method": "tools/call",
+     "params": {
+      "_meta": {
+       "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+       "io.modelcontextprotocol/clientCapabilities": {},
+       "io.modelcontextprotocol/clientInfo": {
+        "name": "product",
+        "version": "release"
+       }
+      },
+      "name": "echo",
+      "arguments": {
+       "text": "one"
+      }
+     }
+    }
+   }
+  ]
+ },
+ "handshake": {
+  "first listing": [
+   {
+    "request": "POST /mcp",
+    "headers": {
+     "accept": "application/json, text/event-stream",
+     "authorization": "Bearer sample",
+     "content-type": "application/json",
+     "mcp-method": "server/discover",
+     "mcp-protocol-version": "2026-07-28"
+    },
+    "body": {
+     "id": "id",
+     "method": "server/discover",
+     "params": {
+      "_meta": {
+       "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+       "io.modelcontextprotocol/clientCapabilities": {
+        "elicitation": {
+         "form": {}
+        }
+       },
+       "io.modelcontextprotocol/clientInfo": {
+        "name": "product",
+        "version": "release"
+       }
+      }
+     }
+    }
+   },
+   {
+    "request": "POST /mcp",
+    "headers": {
+     "accept": "application/json, text/event-stream",
+     "authorization": "Bearer sample",
+     "content-type": "application/json"
+    },
+    "body": {
+     "method": "initialize",
+     "params": {
+      "protocolVersion": "2025-11-25",
+      "capabilities": {},
+      "clientInfo": {
+       "name": "product",
+       "version": "release"
+      }
+     },
+     "id": "id"
+    }
+   },
+   {
+    "request": "POST /mcp",
+    "headers": {
+     "accept": "application/json, text/event-stream",
+     "authorization": "Bearer sample",
+     "content-type": "application/json",
+     "mcp-protocol-version": "2025-11-25"
+    },
+    "body": {
+     "method": "notifications/initialized"
+    }
+   },
+   {
+    "request": "POST /mcp",
+    "headers": {
+     "accept": "application/json, text/event-stream",
+     "authorization": "Bearer sample",
+     "content-type": "application/json",
+     "mcp-protocol-version": "2025-11-25"
+    },
+    "body": {
+     "method": "tools/list",
+     "params": {
+      "_meta": {
+       "io.modelcontextprotocol/clientInfo": {
+        "name": "product",
+        "version": "release"
+       },
+       "io.modelcontextprotocol/clientCapabilities": {
+        "elicitation": {
+         "form": {}
+        }
+       }
+      }
+     },
+     "id": "id"
+    }
+   }
+  ],
+  "next listing": [
+   {
+    "request": "POST /mcp",
+    "headers": {
+     "accept": "application/json, text/event-stream",
+     "authorization": "Bearer sample",
+     "content-type": "application/json"
+    },
+    "body": {
+     "method": "initialize",
+     "params": {
+      "protocolVersion": "2025-11-25",
+      "capabilities": {},
+      "clientInfo": {
+       "name": "product",
+       "version": "release"
+      }
+     },
+     "id": "id"
+    }
+   },
+   {
+    "request": "POST /mcp",
+    "headers": {
+     "accept": "application/json, text/event-stream",
+     "authorization": "Bearer sample",
+     "content-type": "application/json",
+     "mcp-protocol-version": "2025-11-25"
+    },
+    "body": {
+     "method": "notifications/initialized"
+    }
+   },
+   {
+    "request": "POST /mcp",
+    "headers": {
+     "accept": "application/json, text/event-stream",
+     "authorization": "Bearer sample",
+     "content-type": "application/json",
+     "mcp-protocol-version": "2025-11-25"
+    },
+    "body": {
+     "method": "tools/list",
+     "params": {
+      "_meta": {
+       "io.modelcontextprotocol/clientInfo": {
+        "name": "product",
+        "version": "release"
+       },
+       "io.modelcontextprotocol/clientCapabilities": {
+        "elicitation": {
+         "form": {}
+        }
+       }
+      }
+     },
+     "id": "id"
+    }
+   }
+  ],
+  "call": [
+   {
+    "request": "POST /mcp",
+    "headers": {
+     "accept": "application/json, text/event-stream",
+     "authorization": "Bearer sample",
+     "content-type": "application/json"
+    },
+    "body": {
+     "method": "initialize",
+     "params": {
+      "protocolVersion": "2025-11-25",
+      "capabilities": {},
+      "clientInfo": {
+       "name": "product",
+       "version": "release"
+      }
+     },
+     "id": "id"
+    }
+   },
+   {
+    "request": "POST /mcp",
+    "headers": {
+     "accept": "application/json, text/event-stream",
+     "authorization": "Bearer sample",
+     "content-type": "application/json",
+     "mcp-protocol-version": "2025-11-25"
+    },
+    "body": {
+     "method": "notifications/initialized"
+    }
+   },
+   {
+    "request": "POST /mcp",
+    "headers": {
+     "accept": "application/json, text/event-stream",
+     "authorization": "Bearer sample",
+     "content-type": "application/json",
+     "mcp-protocol-version": "2025-11-25"
+    },
+    "body": {
+     "method": "tools/call",
+     "params": {
+      "_meta": {
+       "io.modelcontextprotocol/clientInfo": {
+        "name": "product",
+        "version": "release"
+       },
+       "io.modelcontextprotocol/clientCapabilities": {
+        "elicitation": {
+         "form": {}
+        }
+       }
+      },
+      "name": "echo",
+      "arguments": {
+       "text": "one"
+      }
+     },
+     "id": "id"
+    }
+   }
+  ],
+  "call with a person's header": [
+   {
+    "request": "POST /mcp",
+    "headers": {
+     "accept": "application/json, text/event-stream",
+     "authorization": "Bearer person",
+     "content-type": "application/json"
+    },
+    "body": {
+     "method": "initialize",
+     "params": {
+      "protocolVersion": "2025-11-25",
+      "capabilities": {},
+      "clientInfo": {
+       "name": "product",
+       "version": "release"
+      }
+     },
+     "id": "id"
+    }
+   },
+   {
+    "request": "POST /mcp",
+    "headers": {
+     "accept": "application/json, text/event-stream",
+     "authorization": "Bearer person",
+     "content-type": "application/json",
+     "mcp-protocol-version": "2025-11-25"
+    },
+    "body": {
+     "method": "notifications/initialized"
+    }
+   },
+   {
+    "request": "POST /mcp",
+    "headers": {
+     "accept": "application/json, text/event-stream",
+     "authorization": "Bearer person",
+     "content-type": "application/json",
+     "mcp-protocol-version": "2025-11-25"
+    },
+    "body": {
+     "method": "tools/call",
+     "params": {
+      "_meta": {
+       "io.modelcontextprotocol/clientInfo": {
+        "name": "product",
+        "version": "release"
+       },
+       "io.modelcontextprotocol/clientCapabilities": {
+        "elicitation": {
+         "form": {}
+        }
+       }
+      },
+      "name": "echo",
+      "arguments": {
+       "text": "one"
+      }
+     },
+     "id": "id"
+    }
+   }
+  ],
+  "call, tool error": [
+   {
+    "request": "POST /mcp",
+    "headers": {
+     "accept": "application/json, text/event-stream",
+     "authorization": "Bearer sample",
+     "content-type": "application/json"
+    },
+    "body": {
+     "method": "initialize",
+     "params": {
+      "protocolVersion": "2025-11-25",
+      "capabilities": {},
+      "clientInfo": {
+       "name": "product",
+       "version": "release"
+      }
+     },
+     "id": "id"
+    }
+   },
+   {
+    "request": "POST /mcp",
+    "headers": {
+     "accept": "application/json, text/event-stream",
+     "authorization": "Bearer sample",
+     "content-type": "application/json",
+     "mcp-protocol-version": "2025-11-25"
+    },
+    "body": {
+     "method": "notifications/initialized"
+    }
+   },
+   {
+    "request": "POST /mcp",
+    "headers": {
+     "accept": "application/json, text/event-stream",
+     "authorization": "Bearer sample",
+     "content-type": "application/json",
+     "mcp-protocol-version": "2025-11-25"
+    },
+    "body": {
+     "method": "tools/call",
+     "params": {
+      "_meta": {
+       "io.modelcontextprotocol/clientInfo": {
+        "name": "product",
+        "version": "release"
+       },
+       "io.modelcontextprotocol/clientCapabilities": {
+        "elicitation": {
+         "form": {}
+        }
+       }
+      },
+      "name": "echo",
+      "arguments": {
+       "text": "one"
+      }
+     },
+     "id": "id"
+    }
+   }
+  ],
+  "call, protocol error": [
+   {
+    "request": "POST /mcp",
+    "headers": {
+     "accept": "application/json, text/event-stream",
+     "authorization": "Bearer sample",
+     "content-type": "application/json"
+    },
+    "body": {
+     "method": "initialize",
+     "params": {
+      "protocolVersion": "2025-11-25",
+      "capabilities": {},
+      "clientInfo": {
+       "name": "product",
+       "version": "release"
+      }
+     },
+     "id": "id"
+    }
+   },
+   {
+    "request": "POST /mcp",
+    "headers": {
+     "accept": "application/json, text/event-stream",
+     "authorization": "Bearer sample",
+     "content-type": "application/json",
+     "mcp-protocol-version": "2025-11-25"
+    },
+    "body": {
+     "method": "notifications/initialized"
+    }
+   },
+   {
+    "request": "POST /mcp",
+    "headers": {
+     "accept": "application/json, text/event-stream",
+     "authorization": "Bearer sample",
+     "content-type": "application/json",
+     "mcp-protocol-version": "2025-11-25"
+    },
+    "body": {
+     "method": "tools/call",
+     "params": {
+      "_meta": {
+       "io.modelcontextprotocol/clientInfo": {
+        "name": "product",
+        "version": "release"
+       },
+       "io.modelcontextprotocol/clientCapabilities": {
+        "elicitation": {
+         "form": {}
+        }
+       }
+      },
+      "name": "echo",
+      "arguments": {
+       "text": "one"
+      }
+     },
+     "id": "id"
+    }
+   }
+  ],
+  "call, server error": [
+   {
+    "request": "POST /mcp",
+    "headers": {
+     "accept": "application/json, text/event-stream",
+     "authorization": "Bearer sample",
+     "content-type": "application/json"
+    },
+    "body": {
+     "method": "initialize",
+     "params": {
+      "protocolVersion": "2025-11-25",
+      "capabilities": {},
+      "clientInfo": {
+       "name": "product",
+       "version": "release"
+      }
+     },
+     "id": "id"
+    }
+   },
+   {
+    "request": "POST /mcp",
+    "headers": {
+     "accept": "application/json, text/event-stream",
+     "authorization": "Bearer sample",
+     "content-type": "application/json",
+     "mcp-protocol-version": "2025-11-25"
+    },
+    "body": {
+     "method": "notifications/initialized"
+    }
+   },
+   {
+    "request": "POST /mcp",
+    "headers": {
+     "accept": "application/json, text/event-stream",
+     "authorization": "Bearer sample",
+     "content-type": "application/json",
+     "mcp-protocol-version": "2025-11-25"
+    },
+    "body": {
+     "method": "tools/call",
+     "params": {
+      "_meta": {
+       "io.modelcontextprotocol/clientInfo": {
+        "name": "product",
+        "version": "release"
+       },
+       "io.modelcontextprotocol/clientCapabilities": {
+        "elicitation": {
+         "form": {}
+        }
+       }
+      },
+      "name": "echo",
+      "arguments": {
+       "text": "one"
+      }
+     },
+     "id": "id"
+    }
+   }
+  ],
+  "task, first call after a start": [
+   {
+    "request": "POST /mcp",
+    "headers": {
+     "accept": "application/json, text/event-stream",
+     "authorization": "Bearer sample",
+     "content-type": "application/json"
+    },
+    "body": {
+     "method": "initialize",
+     "params": {
+      "protocolVersion": "2025-11-25",
+      "capabilities": {},
+      "clientInfo": {
+       "name": "product",
+       "version": "release"
+      }
+     },
+     "id": "id"
+    }
+   },
+   {
+    "request": "POST /mcp",
+    "headers": {
+     "accept": "application/json, text/event-stream",
+     "authorization": "Bearer sample",
+     "content-type": "application/json",
+     "mcp-protocol-version": "2025-11-25"
+    },
+    "body": {
+     "method": "notifications/initialized"
+    }
+   },
+   {
+    "request": "POST /mcp",
+    "headers": {
+     "accept": "application/json, text/event-stream",
+     "authorization": "Bearer sample",
+     "content-type": "application/json",
+     "mcp-protocol-version": "2025-11-25"
+    },
+    "body": {
+     "method": "tools/call",
+     "params": {
+      "_meta": {
+       "io.modelcontextprotocol/clientInfo": {
+        "name": "product",
+        "version": "release"
+       }
+      },
+      "name": "echo",
+      "arguments": {
+       "text": "one"
+      }
+     },
+     "id": "id"
+    }
+   }
+  ],
+  "task, next call": [
+   {
+    "request": "POST /mcp",
+    "headers": {
+     "accept": "application/json, text/event-stream",
+     "authorization": "Bearer sample",
+     "content-type": "application/json"
+    },
+    "body": {
+     "method": "initialize",
+     "params": {
+      "protocolVersion": "2025-11-25",
+      "capabilities": {},
+      "clientInfo": {
+       "name": "product",
+       "version": "release"
+      }
+     },
+     "id": "id"
+    }
+   },
+   {
+    "request": "POST /mcp",
+    "headers": {
+     "accept": "application/json, text/event-stream",
+     "authorization": "Bearer sample",
+     "content-type": "application/json",
+     "mcp-protocol-version": "2025-11-25"
+    },
+    "body": {
+     "method": "notifications/initialized"
+    }
+   },
+   {
+    "request": "POST /mcp",
+    "headers": {
+     "accept": "application/json, text/event-stream",
+     "authorization": "Bearer sample",
+     "content-type": "application/json",
+     "mcp-protocol-version": "2025-11-25"
+    },
+    "body": {
+     "method": "tools/call",
+     "params": {
+      "_meta": {
+       "io.modelcontextprotocol/clientInfo": {
+        "name": "product",
+        "version": "release"
+       }
+      },
+      "name": "echo",
+      "arguments": {
+       "text": "one"
+      }
+     },
+     "id": "id"
+    }
+   }
+  ]
+ },
+ "sse": {
+  "first listing": [
+   {
+    "request": "GET /sse",
+    "headers": {
+     "accept": "text/event-stream",
+     "authorization": "Bearer sample",
+     "cache-control": "no-store"
+    }
+   },
+   {
+    "request": "POST /messages",
+    "headers": {
+     "accept": "*/*",
+     "authorization": "Bearer sample",
+     "content-type": "application/json"
+    },
+    "body": {
+     "method": "initialize",
+     "params": {
+      "protocolVersion": "2025-11-25",
+      "capabilities": {},
+      "clientInfo": {
+       "name": "product",
+       "version": "release"
+      }
+     },
+     "id": "id"
+    }
+   },
+   {
+    "request": "POST /messages",
+    "headers": {
+     "accept": "*/*",
+     "authorization": "Bearer sample",
+     "content-type": "application/json"
+    },
+    "body": {
+     "method": "notifications/initialized"
+    }
+   },
+   {
+    "request": "POST /messages",
+    "headers": {
+     "accept": "*/*",
+     "authorization": "Bearer sample",
+     "content-type": "application/json"
+    },
+    "body": {
+     "method": "tools/list",
+     "params": {
+      "_meta": {
+       "io.modelcontextprotocol/clientInfo": {
+        "name": "product",
+        "version": "release"
+       },
+       "io.modelcontextprotocol/clientCapabilities": {
+        "elicitation": {
+         "form": {}
+        }
+       }
+      }
+     },
+     "id": "id"
+    }
+   }
+  ],
+  "next listing": [
+   {
+    "request": "GET /sse",
+    "headers": {
+     "accept": "text/event-stream",
+     "authorization": "Bearer sample",
+     "cache-control": "no-store"
+    }
+   },
+   {
+    "request": "POST /messages",
+    "headers": {
+     "accept": "*/*",
+     "authorization": "Bearer sample",
+     "content-type": "application/json"
+    },
+    "body": {
+     "method": "initialize",
+     "params": {
+      "protocolVersion": "2025-11-25",
+      "capabilities": {},
+      "clientInfo": {
+       "name": "product",
+       "version": "release"
+      }
+     },
+     "id": "id"
+    }
+   },
+   {
+    "request": "POST /messages",
+    "headers": {
+     "accept": "*/*",
+     "authorization": "Bearer sample",
+     "content-type": "application/json"
+    },
+    "body": {
+     "method": "notifications/initialized"
+    }
+   },
+   {
+    "request": "POST /messages",
+    "headers": {
+     "accept": "*/*",
+     "authorization": "Bearer sample",
+     "content-type": "application/json"
+    },
+    "body": {
+     "method": "tools/list",
+     "params": {
+      "_meta": {
+       "io.modelcontextprotocol/clientInfo": {
+        "name": "product",
+        "version": "release"
+       },
+       "io.modelcontextprotocol/clientCapabilities": {
+        "elicitation": {
+         "form": {}
+        }
+       }
+      }
+     },
+     "id": "id"
+    }
+   }
+  ],
+  "call": [
+   {
+    "request": "GET /sse",
+    "headers": {
+     "accept": "text/event-stream",
+     "authorization": "Bearer sample",
+     "cache-control": "no-store"
+    }
+   },
+   {
+    "request": "POST /messages",
+    "headers": {
+     "accept": "*/*",
+     "authorization": "Bearer sample",
+     "content-type": "application/json"
+    },
+    "body": {
+     "method": "initialize",
+     "params": {
+      "protocolVersion": "2025-11-25",
+      "capabilities": {},
+      "clientInfo": {
+       "name": "product",
+       "version": "release"
+      }
+     },
+     "id": "id"
+    }
+   },
+   {
+    "request": "POST /messages",
+    "headers": {
+     "accept": "*/*",
+     "authorization": "Bearer sample",
+     "content-type": "application/json"
+    },
+    "body": {
+     "method": "notifications/initialized"
+    }
+   },
+   {
+    "request": "POST /messages",
+    "headers": {
+     "accept": "*/*",
+     "authorization": "Bearer sample",
+     "content-type": "application/json"
+    },
+    "body": {
+     "method": "tools/call",
+     "params": {
+      "_meta": {
+       "io.modelcontextprotocol/clientInfo": {
+        "name": "product",
+        "version": "release"
+       },
+       "io.modelcontextprotocol/clientCapabilities": {
+        "elicitation": {
+         "form": {}
+        }
+       }
+      },
+      "name": "echo",
+      "arguments": {
+       "text": "one"
+      }
+     },
+     "id": "id"
+    }
+   }
+  ],
+  "call with a person's header": [
+   {
+    "request": "GET /sse",
+    "headers": {
+     "accept": "text/event-stream",
+     "authorization": "Bearer person",
+     "cache-control": "no-store"
+    }
+   },
+   {
+    "request": "POST /messages",
+    "headers": {
+     "accept": "*/*",
+     "authorization": "Bearer person",
+     "content-type": "application/json"
+    },
+    "body": {
+     "method": "initialize",
+     "params": {
+      "protocolVersion": "2025-11-25",
+      "capabilities": {},
+      "clientInfo": {
+       "name": "product",
+       "version": "release"
+      }
+     },
+     "id": "id"
+    }
+   },
+   {
+    "request": "POST /messages",
+    "headers": {
+     "accept": "*/*",
+     "authorization": "Bearer person",
+     "content-type": "application/json"
+    },
+    "body": {
+     "method": "notifications/initialized"
+    }
+   },
+   {
+    "request": "POST /messages",
+    "headers": {
+     "accept": "*/*",
+     "authorization": "Bearer person",
+     "content-type": "application/json"
+    },
+    "body": {
+     "method": "tools/call",
+     "params": {
+      "_meta": {
+       "io.modelcontextprotocol/clientInfo": {
+        "name": "product",
+        "version": "release"
+       },
+       "io.modelcontextprotocol/clientCapabilities": {
+        "elicitation": {
+         "form": {}
+        }
+       }
+      },
+      "name": "echo",
+      "arguments": {
+       "text": "one"
+      }
+     },
+     "id": "id"
+    }
+   }
+  ],
+  "call, tool error": [
+   {
+    "request": "GET /sse",
+    "headers": {
+     "accept": "text/event-stream",
+     "authorization": "Bearer sample",
+     "cache-control": "no-store"
+    }
+   },
+   {
+    "request": "POST /messages",
+    "headers": {
+     "accept": "*/*",
+     "authorization": "Bearer sample",
+     "content-type": "application/json"
+    },
+    "body": {
+     "method": "initialize",
+     "params": {
+      "protocolVersion": "2025-11-25",
+      "capabilities": {},
+      "clientInfo": {
+       "name": "product",
+       "version": "release"
+      }
+     },
+     "id": "id"
+    }
+   },
+   {
+    "request": "POST /messages",
+    "headers": {
+     "accept": "*/*",
+     "authorization": "Bearer sample",
+     "content-type": "application/json"
+    },
+    "body": {
+     "method": "notifications/initialized"
+    }
+   },
+   {
+    "request": "POST /messages",
+    "headers": {
+     "accept": "*/*",
+     "authorization": "Bearer sample",
+     "content-type": "application/json"
+    },
+    "body": {
+     "method": "tools/call",
+     "params": {
+      "_meta": {
+       "io.modelcontextprotocol/clientInfo": {
+        "name": "product",
+        "version": "release"
+       },
+       "io.modelcontextprotocol/clientCapabilities": {
+        "elicitation": {
+         "form": {}
+        }
+       }
+      },
+      "name": "echo",
+      "arguments": {
+       "text": "one"
+      }
+     },
+     "id": "id"
+    }
+   }
+  ],
+  "call, protocol error": [
+   {
+    "request": "GET /sse",
+    "headers": {
+     "accept": "text/event-stream",
+     "authorization": "Bearer sample",
+     "cache-control": "no-store"
+    }
+   },
+   {
+    "request": "POST /messages",
+    "headers": {
+     "accept": "*/*",
+     "authorization": "Bearer sample",
+     "content-type": "application/json"
+    },
+    "body": {
+     "method": "initialize",
+     "params": {
+      "protocolVersion": "2025-11-25",
+      "capabilities": {},
+      "clientInfo": {
+       "name": "product",
+       "version": "release"
+      }
+     },
+     "id": "id"
+    }
+   },
+   {
+    "request": "POST /messages",
+    "headers": {
+     "accept": "*/*",
+     "authorization": "Bearer sample",
+     "content-type": "application/json"
+    },
+    "body": {
+     "method": "notifications/initialized"
+    }
+   },
+   {
+    "request": "POST /messages",
+    "headers": {
+     "accept": "*/*",
+     "authorization": "Bearer sample",
+     "content-type": "application/json"
+    },
+    "body": {
+     "method": "tools/call",
+     "params": {
+      "_meta": {
+       "io.modelcontextprotocol/clientInfo": {
+        "name": "product",
+        "version": "release"
+       },
+       "io.modelcontextprotocol/clientCapabilities": {
+        "elicitation": {
+         "form": {}
+        }
+       }
+      },
+      "name": "echo",
+      "arguments": {
+       "text": "one"
+      }
+     },
+     "id": "id"
+    }
+   }
+  ],
+  "call, server error": [
+   {
+    "request": "GET /sse",
+    "headers": {
+     "accept": "text/event-stream",
+     "authorization": "Bearer sample",
+     "cache-control": "no-store"
+    }
+   },
+   {
+    "request": "POST /messages",
+    "headers": {
+     "accept": "*/*",
+     "authorization": "Bearer sample",
+     "content-type": "application/json"
+    },
+    "body": {
+     "method": "initialize",
+     "params": {
+      "protocolVersion": "2025-11-25",
+      "capabilities": {},
+      "clientInfo": {
+       "name": "product",
+       "version": "release"
+      }
+     },
+     "id": "id"
+    }
+   },
+   {
+    "request": "POST /messages",
+    "headers": {
+     "accept": "*/*",
+     "authorization": "Bearer sample",
+     "content-type": "application/json"
+    },
+    "body": {
+     "method": "notifications/initialized"
+    }
+   },
+   {
+    "request": "POST /messages",
+    "headers": {
+     "accept": "*/*",
+     "authorization": "Bearer sample",
+     "content-type": "application/json"
+    },
+    "body": {
+     "method": "tools/call",
+     "params": {
+      "_meta": {
+       "io.modelcontextprotocol/clientInfo": {
+        "name": "product",
+        "version": "release"
+       },
+       "io.modelcontextprotocol/clientCapabilities": {
+        "elicitation": {
+         "form": {}
+        }
+       }
+      },
+      "name": "echo",
+      "arguments": {
+       "text": "one"
+      }
+     },
+     "id": "id"
+    }
+   }
+  ],
+  "task, first call after a start": [
+   {
+    "request": "GET /sse",
+    "headers": {
+     "accept": "text/event-stream",
+     "authorization": "Bearer sample",
+     "cache-control": "no-store"
+    }
+   },
+   {
+    "request": "POST /messages",
+    "headers": {
+     "accept": "*/*",
+     "authorization": "Bearer sample",
+     "content-type": "application/json"
+    },
+    "body": {
+     "method": "initialize",
+     "params": {
+      "protocolVersion": "2025-11-25",
+      "capabilities": {},
+      "clientInfo": {
+       "name": "product",
+       "version": "release"
+      }
+     },
+     "id": "id"
+    }
+   },
+   {
+    "request": "POST /messages",
+    "headers": {
+     "accept": "*/*",
+     "authorization": "Bearer sample",
+     "content-type": "application/json"
+    },
+    "body": {
+     "method": "notifications/initialized"
+    }
+   },
+   {
+    "request": "POST /messages",
+    "headers": {
+     "accept": "*/*",
+     "authorization": "Bearer sample",
+     "content-type": "application/json"
+    },
+    "body": {
+     "method": "tools/call",
+     "params": {
+      "_meta": {
+       "io.modelcontextprotocol/clientInfo": {
+        "name": "product",
+        "version": "release"
+       }
+      },
+      "name": "echo",
+      "arguments": {
+       "text": "one"
+      }
+     },
+     "id": "id"
+    }
+   }
+  ],
+  "task, next call": [
+   {
+    "request": "GET /sse",
+    "headers": {
+     "accept": "text/event-stream",
+     "authorization": "Bearer sample",
+     "cache-control": "no-store"
+    }
+   },
+   {
+    "request": "POST /messages",
+    "headers": {
+     "accept": "*/*",
+     "authorization": "Bearer sample",
+     "content-type": "application/json"
+    },
+    "body": {
+     "method": "initialize",
+     "params": {
+      "protocolVersion": "2025-11-25",
+      "capabilities": {},
+      "clientInfo": {
+       "name": "product",
+       "version": "release"
+      }
+     },
+     "id": "id"
+    }
+   },
+   {
+    "request": "POST /messages",
+    "headers": {
+     "accept": "*/*",
+     "authorization": "Bearer sample",
+     "content-type": "application/json"
+    },
+    "body": {
+     "method": "notifications/initialized"
+    }
+   },
+   {
+    "request": "POST /messages",
+    "headers": {
+     "accept": "*/*",
+     "authorization": "Bearer sample",
+     "content-type": "application/json"
+    },
+    "body": {
+     "method": "tools/call",
+     "params": {
+      "_meta": {
+       "io.modelcontextprotocol/clientInfo": {
+        "name": "product",
+        "version": "release"
+       }
+      },
+      "name": "echo",
+      "arguments": {
+       "text": "one"
+      }
+     },
+     "id": "id"
+    }
+   }
+  ]
+ }
+}
