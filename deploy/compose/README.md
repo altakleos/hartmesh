@@ -1989,6 +1989,17 @@ middleware's lease manager shields the acquire from client disconnects and
 drains it, so this is the direct-provider path) tears its container down under
 the same fences before the cancellation propagates.
 
+**A slow start before the sandbox exists.** The networks and the relay sidecar
+come first, and most of their Docker commands may take 10 to 15 seconds each. On
+a busy or fresh host one of them can run out of time before the sandbox container
+is requested. If the Gateway can prove that attempt gone, it makes the start once
+more, as long as fewer than `ready_timeout` seconds have passed since the first
+attempt began. The new container then gets the whole readiness budget. A second
+slow start fails the acquisition, and so does a container that was requested but
+not confirmed: that request is never sent again. The Gateway log says
+`was slow to start and its attempt was withdrawn; trying once more`, and the
+warning before it names the step.
+
 **Ownership during startup.** The provider used to publish ownership only
 after readiness, so a starting container ran unowned for the whole budget.
 On this profile ownership is in Redis (inferred from the stream bridge), and

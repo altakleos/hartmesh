@@ -180,6 +180,15 @@ keeps the name exclusive while the attempt's own sidecars and networks go, under
 set reads as a mismatch on that thread's next start.
 Withdrawal releases, so it takes teardown authority and works while the runtime closes.
 `LocalContainerBackend._withdraw_unsubmitted` owns this; nothing else clears pending.
+A withdrawn attempt whose cause was a time limit (`NativeCreateUnconfirmed.only_slow`)
+is made once more by either provider creator, under the same slot, lock and reservation
+and as a new journal record, while `ready_timeout` counted from the first attempt has
+not passed. The second attempt first passes admission's check again: no caller's Stop
+(`acquisition_stop.py`, because the layers above wait a cancelled acquisition out), no
+closed provider. An attempt under way is finished and withdrawn, not interrupted. A
+refusal, a submitted request or unproved absence is never repeated. Managed agents'
+residents are not covered. Test Stop through the lease manager, never on a creator:
+`tests/test_native_create_slow_start.py`.
 SDK-less quarantine retains actual identity, never a guessed client.
 Unconfirmed create warnings expose bounded cause types, source locations, errno,
 return code and retained attempt/submission facts. Never log exception messages,
