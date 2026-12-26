@@ -1,12 +1,4 @@
-"""Who a question of an assignment waits for: the synth's owner, whoever that is when it is read.
-
-A question names nobody. Without an owner it waits for the next one.
-"""
-
-
-def waits_for(owner_id, person) -> bool:
-    """Whether the questions of a synth with this owner wait for this person."""
-    return owner_id is not None and owner_id == person
+"""Whether the reader of a question may answer it. Whom one waits for is ``task_relations.waits_for_reader``."""
 
 
 def answerable(request) -> bool:
@@ -14,3 +6,8 @@ def answerable(request) -> bool:
     now, before = ("can_answer", "can_respond") if request["purpose"] == "information" else ("can_decide", "can_manage")
     # A message sent before the upgrade holds the view as it was read then.
     return request[now] if now in request else request[before]
+
+
+def may_decline(request) -> bool:
+    """Whether the reader may say that they can't answer: only whoever has the task in hand. Others who read it leave the question to those who can."""
+    return request.get("can_recover_response", True)

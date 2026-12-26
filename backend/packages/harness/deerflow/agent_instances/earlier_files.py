@@ -61,6 +61,12 @@ def for_everyone(path) -> bool:
     return where is not None and where.kind in (LIBRARY, ASSIGNMENT)
 
 
+def task_of(path) -> str | None:
+    """The assignment in whose folder a stored source lies, if it lies in one: only who reads that one may open it."""
+    where = place(path)
+    return where.key if where is not None and where.kind == ASSIGNMENT else None
+
+
 def _walk(value, change):
     if isinstance(value, list):
         return [_walk(item, change) for item in value]

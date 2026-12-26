@@ -4,6 +4,7 @@ from datetime import UTC, datetime
 
 import pytest
 from _telegram_repository_test_support import db as db
+from _telegram_work_test_support import look_again
 from sqlalchemy import select
 from test_telegram_bot_adapter import message
 from test_telegram_work_actions import management_request
@@ -316,6 +317,7 @@ async def test_locale_drift_retires_unsubmitted_reply_without_retry_loop(work_de
     e.clock.advance(10)
     await e.sender.tick()
     await e.sender.drain()
+    await look_again(e)
     async with e.db.sessions() as reader:
         row = await reader.get(TelegramOutboxRow, identity)
         assert row.state == "skipped" and row.skip_reason == "superseded", (row.state, e.dispatch_errors)
@@ -364,6 +366,7 @@ async def test_expired_multipart_confirmation_retires_before_first_content(work_
     e.clock.advance(10)
     await e.sender.tick()
     await e.sender.drain()
+    await look_again(e)
     async with e.db.sessions() as reader:
         row = await reader.get(TelegramOutboxRow, identity)
         assert row.state == "skipped" and row.skip_reason == "superseded", (row.state, e.dispatch_errors)

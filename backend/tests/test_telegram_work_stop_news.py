@@ -2,6 +2,7 @@
 
 import pytest
 from _telegram_repository_test_support import db as db
+from _telegram_work_test_support import look_again
 from sqlalchemy import select
 from test_telegram_work_source_delivery import work_delivery as work_delivery
 from test_work_attention_pages import work_pages as work_pages
@@ -148,6 +149,7 @@ async def test_stopped_notice_final_clock_and_cause_are_current(work_delivery, m
     monkeypatch.setattr(sources.settings, "get", drift)
     assert await e.sender.tick() == 1
     await e.sender.drain()
+    await look_again(e)
     assert len(reads) >= 2 and not [call for call in e.channel.bot.request.calls if call.endpoint == "sendMessage"]
     if change != "cause":
         message(e.channel.bot.request, identity=3301)

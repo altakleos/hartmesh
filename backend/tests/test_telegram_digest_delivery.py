@@ -5,6 +5,7 @@ from copy import deepcopy
 
 import pytest
 from _telegram_repository_test_support import db as db
+from _telegram_work_test_support import look_again
 from sqlalchemy import select
 from test_telegram_bot_adapter import message
 from test_telegram_work_source_delivery import work_delivery as work_delivery
@@ -181,6 +182,7 @@ async def test_digest_locale_retirement_releases_original_members_without_replac
         (await writer.get(TelegramPersonSettingsRow, e.link.owner_user_id)).locale = "zh-CN"
     assert await e.sender.tick() == 1
     await e.sender.drain()
+    await look_again(e)
     assert not [call for call in e.channel.bot.request.calls if call.endpoint == "sendMessage"]
     async with e.db.sessions() as reader:
         parent = await reader.get(TelegramOutboxRow, identity)
@@ -276,6 +278,7 @@ async def test_digest_reminder_keeps_quiet_summary_suppression(work_delivery):
     message(e.channel.bot.request, identity=5251)
     assert await e.sender.tick() == 1
     await e.sender.drain()
+    await look_again(e)
     assert not [call for call in e.channel.bot.request.calls if call.endpoint == "sendMessage"]
     async with e.db.sessions() as reader:
         row = await reader.get(TelegramOutboxRow, identity)

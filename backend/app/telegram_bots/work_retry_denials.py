@@ -12,13 +12,13 @@ from app.telegram_bots.callbacks import CallbackRefused, _validate_rows
 from app.telegram_bots.notifications import aware, preference_skip
 from app.telegram_bots.producer import DeliveryClaimRetired, DeliveryRetry, Outbox, ProductSourceRetired, _item
 from app.telegram_bots.settings import _snapshot as settings_snapshot
+from app.telegram_bots.task_relations import has_in_hand, may_stop
 from app.telegram_bots.work_actions import _ACT_SCOPE, same_body
 from app.telegram_bots.work_callback_denials import WorkCallbackDenials, callback_facts, recipe
 from app.telegram_bots.work_execution_sources import act_facts
 from app.telegram_bots.work_news_sources import WorkNewsRead
 from app.telegram_bots.work_result_identity import digest
 from app.telegram_bots.work_view_origins import acknowledged_view, anchor_signature
-from deerflow.agent_instances import agent_access
 from deerflow.agent_instances.contract import AgentDenied
 from deerflow.agent_instances.work import UNRESOLVED
 from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkEventRow
@@ -103,10 +103,13 @@ def action_requirements(source, act, owner_id, requester_id=None):
     return sorted(required), manage
 
 
-def denial_reason(permissions, held, required, manage):
+def denial_reason(permissions, held, required, manage, act):
     if not set(required) <= held:
         return "capability"
-    return "manage" if manage and not agent_access.manages(permissions) else None
+    # What is left of a finished edit or withdrawal is to end the work.
+    stops = act.kind == "stop" or act.kind in {"edit", "cancel"} and act.state == "done"
+    allowed = may_stop(permissions, started=not manage) if stops else not manage or has_in_hand(permissions)
+    return None if allowed else "manage"
 
 
 def remaining_scope(act, native):
@@ -305,7 +308,7 @@ class RetryDenialProjection:
         required, manage = action_requirements(self.source, _snapshot(original), self.link.owner_user_id, remaining.requester_id if remaining is not None else None)
         if required != self.required or manage != self.manage:
             raise ProductSourceRetired()
-        reason = denial_reason(permissions, held, required, manage)
+        reason = denial_reason(permissions, held, required, manage, original)
         if reason != self.intent["reason"] or self.required != self.intent["required"]:
             raise ProductSourceRetired()
         policy = "allowed" if rows[0][3] is None else rows[0][3]
@@ -372,7 +375,7 @@ class WorkRetryDenials(WorkCallbackDenials):
                 original = _snapshot(original)
                 required, manage = action_requirements(source, original, link.owner_user_id, await requester_for(reader, original))
             try:
-                current = await prepare_attention(self.chat.views.reader, link, require_inspect=False)
+                current = await prepare_attention(self.chat.views.reader, link, require_inspect=False, work_id=original.work_id)
                 held, basis = await current()
             except (AgentDenied, CeilingRefused, AccessOff):
                 key, _identity = await host.authority.instance_lifecycle(link)
@@ -392,7 +395,7 @@ class WorkRetryDenials(WorkCallbackDenials):
                     await host.acts.reconcile_receipt(original.id, allow_inactive=True)
                 await notice(link)
                 return True
-            reason = denial_reason(basis[0], held, required, manage)
+            reason = denial_reason(basis[0], held, required, manage, original)
             if reason is None:
                 return False
             await qualify_retry(self, link, row, original, guard=guard)

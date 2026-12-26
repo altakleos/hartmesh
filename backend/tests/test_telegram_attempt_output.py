@@ -4,6 +4,7 @@ import json
 
 import pytest
 from _telegram_repository_test_support import db as db
+from _telegram_work_test_support import look_again
 from sqlalchemy import select
 from test_telegram_attempt_notices import ended
 from test_telegram_bot_adapter import message
@@ -262,6 +263,7 @@ async def test_frozen_notice_retires_instead_of_adopting_replaced_output_receipt
         run.kwargs_json = kwargs
     assert await e.sender.tick() == 1
     await e.sender.drain()
+    await look_again(e)
     assert not [call for call in e.channel.bot.request.calls if call.endpoint == "sendMessage"]
     async with e.db.sessions() as reader:
         row = await reader.get(TelegramOutboxRow, item.id)

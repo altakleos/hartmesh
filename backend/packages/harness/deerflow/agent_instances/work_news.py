@@ -99,7 +99,7 @@ async def _read(session, user_id: str, query) -> list[tuple[tuple[datetime, str]
 async def pass_on(session, instance_id: str, *, now) -> None:
     """The synth gets another owner: what the owner before had in hand counts as new only from here on, as with ``timed_tasks.pass_on``."""
     work = AgentWorkRow
-    await session.execute(update(work).where(work.instance_id == instance_id, work.news_from.is_not(None), task_access._left(task_access._given_by)).values(news_from=now).execution_options(synchronize_session=False))
+    await session.execute(update(work).where(work.instance_id == instance_id, work.news_from.is_not(None), task_access.has_left(task_access._given_by)).values(news_from=now).execution_options(synchronize_session=False))
 
 
 async def waiting(session, user_id: str, *where) -> list[News]:

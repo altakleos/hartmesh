@@ -7,7 +7,9 @@ from datetime import timedelta
 from sqlalchemy import select
 
 from app.telegram_bots.links import BotLink
-from app.telegram_bots.producer import ProductSourceRetired, _item
+from app.telegram_bots.notification_disposition import retire_anothers_task, retire_held, retire_obsolete_question, retire_obsolete_status
+from app.telegram_bots.producer import HELD_FOR, ProductSourceRetired, SourceEnded, _item, _source_errors
+from app.telegram_bots.work_question_readers import QuestionReaders
 from deerflow.persistence.telegram_bots.model import TelegramBotLinkRow, TelegramOutboxRow
 from deerflow.utils.file_io import await_drained
 
@@ -27,6 +29,7 @@ class NotificationRuntime:
         self._batch_after = ""
         self._pin_after = ""
         self._after = ""
+        self._held = {}
         self.events = self.summaries = self.worker = self.observer = None
         self.chat = None
         self._capacity_after = None
@@ -167,6 +170,7 @@ class NotificationRuntime:
         self.observer = WorkOutcomeRecovery(self.outcomes)
         intents = WorkEventIntents(links=host.links, human=HumanInput(work))
         self.events = WorkEventReader(links=host.links, project=intents.project)
+        self.question_readers = QuestionReaders(links=host.links, ask=intents.ask, clock=host.outbox.clock)
         self.materializers = {}
         for owner in (WorkEventDelivery(self.requests), WorkReviewEventDelivery(self.reviews)):
             self.materializers.update({key: owner for key in owner.keys})
@@ -228,7 +232,8 @@ class NotificationRuntime:
                 owner = self.digests if item.class_ == "digest" else self.materializers.get(key)
                 try:
                     chat_owner = self.chat.materializer(item) if self.chat is not None else None
-                except ProductSourceRetired:
+                except ProductSourceRetired as error:
+                    await self._hold(link, item, error)
                     continue
                 if chat_owner is not None:
                     owner = chat_owner
@@ -251,16 +256,37 @@ class NotificationRuntime:
                         count += bool(await owner.materialize(link, item.id, guard=guard))
                     else:
                         count += bool(await owner.materialize(link, item.id))
-                except ProductSourceRetired:
-                    from app.telegram_bots.notification_disposition import retire_obsolete_question
-
-                    if not await retire_obsolete_question(self.host.outbox, link, item, available=self.available):
-                        logger.info("Telegram notification source held: delivery=%s", item.id)
+                    self._held.pop(item.id, None)
+                except _source_errors() as error:
+                    for retire in (retire_anothers_task, retire_obsolete_question, retire_obsolete_status):
+                        if await retire(self.host.outbox, link, item, available=self.available):
+                            break
+                    else:
+                        await self._hold(link, item, error)
                 except Exception:
-                    logger.warning("Telegram notification preparation deferred: delivery=%s", item.id)
+                    if not await retire_anothers_task(self.host.outbox, link, item, available=self.available):
+                        logger.warning("Telegram notification preparation deferred: delivery=%s", item.id)
             if len(rows) < self.host.config.producer.batch:
                 self._after = ""
             return count
+
+    async def _hold(self, link, item, error):
+        """Work may still settle what a delivery needs, so it waits, but not for ever and not while its person may not be written to."""
+        now = self.host.outbox.clock()
+        try:
+            # Without a part the answer is always to wait. A bare one asks about the account, the synth and the policy alone.
+            allowed = (await self.host.authority.delivery(link, item, {"source_ref": {"key": "", "values": {}}})).decision == "allow"
+        except Exception:
+            allowed = False
+        if not allowed:
+            self._held.pop(item.id, None)
+            return
+        since = self._held.setdefault(item.id, now)
+        if not isinstance(error, SourceEnded) and now - since < HELD_FOR:
+            return
+        if await retire_held(self.host.outbox, link, item, available=self.available):
+            self._held.pop(item.id, None)
+            logger.warning("Telegram notification ended without its source: delivery=%s link=%s held_seconds=%d", item.id, link.id, (now - since).total_seconds())
 
     async def before_send(self):
         """Freeze current event sources and reserve batches before sender selection."""
@@ -373,11 +399,15 @@ class NotificationRuntime:
             finally:
                 self._operations.discard(task)
 
+    async def _read_events(self):
+        completed = await self.events.tick()
+        return completed + await self.question_readers.tick()
+
     async def tick_events(self):
         # Event metadata still advances under ordinary send refusals, as before.
         if self._stopping or self.events is None:
             return 0
-        task = asyncio.create_task(self.events.tick())
+        task = asyncio.create_task(self._read_events())
         self._operations.add(task)
         try:
             completed = await await_drained(task)

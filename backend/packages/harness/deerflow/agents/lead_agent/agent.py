@@ -1828,9 +1828,9 @@ def _assemble_lead_agent_body(config: RunnableConfig, *, app_config: AppConfig, 
 
         raw_tools = instance_tools(raw_tools, batch_mode=instance_execution.batch_mode if not cfg.get("is_subagent") else None)
         if instance_execution.work is not None:
-            from deerflow.agent_instances.work_tools import read_work_context, report_work
+            from deerflow.agent_instances.work_tools import work_tools
 
-            raw_tools.extend([read_work_context, report_work])
+            raw_tools.extend(work_tools())
             if not cfg.get("is_subagent"):
                 from deerflow.agent_instances.chat_tools import save_to_library
 

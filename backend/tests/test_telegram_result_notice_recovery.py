@@ -285,3 +285,44 @@ async def test_changed_event_or_historical_media_cannot_authorize_refreshed_card
         await e.sender.drain()
     assert not [call for call in sdk.calls if call.endpoint == "sendMessage"]
     assert e.native_reads == ["library/result.txt"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("work_exports", ["done_event"], indirect=True)
+@pytest.mark.parametrize("change", ["synth", "event"])
+async def test_a_result_whose_source_moves_during_its_renewal_is_read_again(work_exports, monkeypatch, change):
+    """What changes between the read and the write of a renewal must not cost the person the result. An event that is another one ends it."""
+    from deerflow.persistence.agent_instances.model import AgentInstanceRow
+    from deerflow.persistence.agent_instances.work import AgentWorkEventRow
+
+    e = work_exports
+    plans, identity = await prepare(e)
+    async with e.db.sessions.begin() as writer:
+        (await writer.get(TelegramPersonSettingsRow, e.actor.subject_id)).locale = "zh-CN"
+        event_id = (await writer.get(TelegramOutboxRow, identity)).event_id
+    original, reads = plans.settings.get, []
+
+    async def moves(*args, **kwargs):
+        settings = await original(*args, **kwargs)
+        reads.append(True)
+        if len(reads) == 2:
+            async with e.db.sessions.begin() as writer:
+                if change == "synth":
+                    (await writer.get(AgentInstanceRow, e.link.agent_ref)).name = "Renamed meanwhile"
+                else:
+                    (await writer.get(AgentWorkEventRow, event_id)).actor_id = "different-synth"
+        return settings
+
+    monkeypatch.setattr(plans.settings, "get", moves)
+    sdk = e.channel.bot.request
+    message(sdk, "sendDocument", identity=1201)
+    message(sdk, identity=1202)
+    for _ in range(5):
+        await e.sender.tick()
+        await e.sender.drain()
+        e.delivery_clock.advance(2)
+    assert len(reads) >= 2
+    sent = [call.endpoint for call in sdk.calls if call.endpoint in {"sendDocument", "sendMessage"}]
+    async with e.db.sessions() as reader:
+        row = await reader.get(TelegramOutboxRow, identity)
+        assert (row.state, sent) == (("sent", ["sendDocument", "sendMessage"]) if change == "synth" else ("skipped", [])), e.dispatch_errors
