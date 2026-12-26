@@ -18,6 +18,7 @@
  * something once is still looked through where nothing is kept any more.
  */
 
+import { forgetKeptSynths } from "@/core/agent-instances/kept-synth";
 import type { FileInMessage } from "@/core/messages/utils";
 import type { SavedAttachment } from "@/core/threads/conversation-file-import";
 
@@ -298,6 +299,7 @@ export async function forgetKeptDraft(box: string) {
  * that it can be awaited before the page is left.
  */
 export function forgetKeptDrafts() {
+  forgetKeptSynths();
   return within(
     dropWhere(() => true),
     undefined,

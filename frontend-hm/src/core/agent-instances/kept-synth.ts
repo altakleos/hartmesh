@@ -3,8 +3,10 @@
  * browser's Back and Forward and a reload leave the page without asking, so the
  * text stays until the synth is created or the person says to leave it.
  */
+const PREFIX = "synth-typed:";
+
 export function keptSynthKey(userID: string, form: string) {
-  return `synth-typed:${userID}:${form}`;
+  return `${PREFIX}${userID}:${form}`;
 }
 
 export function readKeptSynth<T>(key: string): Partial<T> | undefined {
@@ -16,12 +18,26 @@ export function readKeptSynth<T>(key: string): Partial<T> | undefined {
   }
 }
 
-/** Without a value, what was kept is dropped. */
+/** Without a value, what was kept is dropped, as it is where the new one does not fit. */
 export function keepSynth(key: string, value?: object) {
   try {
     if (value) sessionStorage.setItem(key, JSON.stringify(value));
     else sessionStorage.removeItem(key);
   } catch {
-    // Browser storage can be unavailable.
+    try {
+      sessionStorage.removeItem(key);
+    } catch {
+      /* Private storage may be unavailable. */
+    }
+  }
+}
+
+/** Signing out leaves nobody's words in the tab. */
+export function forgetKeptSynths() {
+  try {
+    for (const key of Object.keys(sessionStorage))
+      if (key.startsWith(PREFIX)) sessionStorage.removeItem(key);
+  } catch {
+    /* Private storage may be unavailable. */
   }
 }

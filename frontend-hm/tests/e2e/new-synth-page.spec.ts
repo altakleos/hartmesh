@@ -364,6 +364,48 @@ test("what was left on purpose, or created, is not brought back @phone", async (
   await expect(field(page, "Name")).toHaveValue("Seed keeper");
 });
 
+test("a creation whose answer was lost is not made twice after a reload @phone", async ({
+  page,
+}) => {
+  const state = await arrange(page);
+  const lost: unknown[] = [];
+  await page.route("**/api/agent-instances", async (route) => {
+    if (route.request().method() !== "POST" || lost.length)
+      return route.fallback();
+    lost.push(route.request().postDataJSON());
+    await route.abort();
+  });
+  await page.goto(NEW);
+  await row(page, "Sort seed lists").press("Enter");
+  await field(page, "Name").fill("Nova");
+  await button(page, "Create synth").click();
+  await expect(page.getByText(EN.lost("Nova"))).toBeVisible();
+
+  await page.reload();
+  await expect(field(page, "Name")).toHaveValue("Nova");
+  await button(page, "Create synth").click();
+  await expect(page).toHaveURL(new RegExp(`/chats/${MOCK_THREAD_ID}`));
+  expect(state.creations).toEqual(lost);
+});
+
+test("signing out leaves no typed text in the tab", async ({ page }) => {
+  await arrange(page);
+  await page.goto(NEW);
+  await row(page, "Sort seed lists").press("Enter");
+  await field(page, "Name").fill("Nova");
+  const kept = () =>
+    page.evaluate(() =>
+      Object.keys(sessionStorage).filter((key) =>
+        key.startsWith("synth-typed:"),
+      ),
+    );
+  await expect.poll(kept).toHaveLength(1);
+  await page.getByRole("button", { name: /Settings and more/ }).click();
+  await page.getByRole("button", { name: "Sign out", exact: true }).click();
+  await expect(page).toHaveURL(/\/login/);
+  expect(await kept()).toEqual([]);
+});
+
 test("one's own instructions, and what is missing @phone", async ({ page }) => {
   const state = await arrange(page);
   await page.goto(NEW);
@@ -384,7 +426,7 @@ test("one's own instructions, and what is missing @phone", async ({ page }) => {
   await expect(page).toHaveURL(/\/workspace\/synths$/);
 });
 
-test("without jobs the page begins with the instructions, and a reload with the first step", async ({
+test("without jobs the page begins with the instructions, and a reload keeps the chosen job", async ({
   page,
 }) => {
   await arrange(page, []);
@@ -397,8 +439,8 @@ test("without jobs the page begins with the instructions, and a reload with the 
   await row(page, "Read old maps").click();
   await expect(field(page, "Name")).toHaveValue("Map reader");
   await page.reload();
-  await expect(row(page, "Read old maps")).toBeVisible();
-  await expect(page).toHaveURL(/\/new$/);
+  await expect(field(page, "Name")).toHaveValue("Map reader");
+  await expect(page).toHaveURL(/\/new\?step=instructions$/);
 });
 
 for (const [language, copy] of Object.entries(words))

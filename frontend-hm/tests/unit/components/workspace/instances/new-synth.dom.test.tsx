@@ -408,6 +408,24 @@ test("a request without an answer is sent again as it was, and Back does not hid
   expect(sent()[1]).toEqual(sent()[0]);
 });
 
+test("Create keeps the text, and after a reload sends the same creation again", async () => {
+  await show();
+  await press("Sort seed lists");
+  type(name(), "Nova");
+  rs.mocked(synths.createSynth).mockRejectedValueOnce(new Error("offline"));
+  fireEvent.click(submit());
+  await screen.findByText(create.lost("Nova"));
+  // A reload: the page and what it knew in memory are gone.
+  cleanSynth();
+  await show();
+  await screen.findByRole("textbox", { name: start.instructions });
+  expect(name().value).toBe("Nova");
+  fireEvent.click(submit());
+  await waitFor(() => expect(sent()).toHaveLength(2));
+  expect(sent()[1]).toEqual(sent()[0]);
+  await waitFor(() => expect(sessionStorage.length).toBe(0));
+});
+
 test("without jobs the page begins with the instructions", async () => {
   rs.mocked(synths.listSynthJobs).mockResolvedValue({ jobs: [] });
   await show();

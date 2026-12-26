@@ -244,7 +244,9 @@ Mark notices as seen with the `loaded_at` of the list the page first showed, onc
 Only Settings' Memory section reads memory, and only for the owner.
 Synth Settings addresses restore the opening row and scroll on Back.
 What is typed for a new synth or a shared copy stays in this tab (`kept-synth.ts`), since the
-browser's Back and Forward ask nothing. Creating it, or "Leave" in the question, drops it.
+browser's Back and Forward ask nothing. A confirmed creation, "Leave" in the question, or
+signing out drops it. A press whose answer was lost is sent again under its remembered id
+(`unfinished.ts`).
 
 The conversation routes answer who may read: a 404 from `GET …/participants` withdraws the
 conversation. Senders come from the Gateway's stamp (`senderOf`), so nobody edits or repeats

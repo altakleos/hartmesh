@@ -16,6 +16,7 @@ import {
 } from "@/core/agent-instances/synths";
 import {
   clearCreation,
+  earlierCreationID,
   rememberCreation,
 } from "@/core/agent-instances/unfinished";
 import { awaitAbortable } from "@/core/api/abort";
@@ -67,7 +68,10 @@ export function useSynthCreation({
     if (!pending.current) {
       const body = request();
       if (!body) return;
-      pending.current = { creation_id: api.operationID(), ...body };
+      // A reload forgets the press, not the request that was remembered.
+      const creation_id =
+        earlierCreationID(user.id, body) ?? api.operationID();
+      pending.current = { creation_id, ...body };
       setSentName(body.name);
       rememberCreation(user.id, pending.current);
     }

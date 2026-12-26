@@ -159,6 +159,35 @@ test("sends what the person changed, without the sentence they took out", async 
   });
 });
 
+test("Create keeps the changes, and after a reload sends the same creation again", async () => {
+  await show();
+  fireEvent.change(name(), { target: { value: "Seeds" } });
+  rs.mocked(synths.createSynth).mockReturnValueOnce(new Promise(() => null));
+  fireEvent.click(submit());
+  await waitFor(() => expect(sent()).toHaveLength(1));
+  cleanSynth();
+  await show();
+  expect(name().value).toBe("Seeds");
+  fireEvent.click(submit());
+  await waitFor(() => expect(sent()).toHaveLength(2));
+  expect(sent()[1]![0]).toEqual(sent()[0]![0]);
+  await waitFor(() => expect(sessionStorage.length).toBe(0));
+});
+
+test("instructions that changed at the source replace the ones kept", async () => {
+  await show();
+  fireEvent.change(name(), { target: { value: "Seeds" } });
+  fireEvent.change(brief(), { target: { value: "Sort them by year." } });
+  cleanSynth();
+  await show();
+  expect(brief().value).toBe("Sort them by year.");
+  cleanSynth();
+  source({}, "Sort the bulb lists.");
+  await show();
+  expect(name().value).toBe("Seeds");
+  expect(brief().value).toBe(`${SENTENCE}\n\nSort the bulb lists.`);
+});
+
 test("adds no second sentence to instructions that begin with one", async () => {
   source({}, `${ADDED_SENTENCE["zh-CN"]}\n\n${BRIEF}`);
   await show();

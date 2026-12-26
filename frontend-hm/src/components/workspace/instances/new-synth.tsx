@@ -149,8 +149,8 @@ export function NewSynth() {
     drop,
   );
   useEffect(() => {
-    keep(dirty && !creation.busy ? { synth, words } : undefined);
-  }, [creation.busy, dirty, keep, synth, words]);
+    keep(dirty ? { synth, words } : undefined);
+  }, [dirty, keep, synth, words]);
 
   const listed = jobs.data?.jobs ?? [];
   const ownWords = jobs.data?.own_words ?? { state: "off" as const };
