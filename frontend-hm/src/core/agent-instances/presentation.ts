@@ -19,6 +19,13 @@ export function hasCeiling(
   );
 }
 
+/** Giving a synth a task takes all of these, also at the server. */
+export function mayGiveTask(permissions: readonly string[] | null | undefined) {
+  return ["agents:read", "agents:write", "runs:create"].every((right) =>
+    hasCeiling(permissions, right),
+  );
+}
+
 export function canOfferFirstSynth(
   feature: AgentInstancesFeature,
   permissions: readonly string[] | null | undefined,

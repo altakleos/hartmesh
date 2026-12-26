@@ -1,5 +1,7 @@
 Decide new tables and columns in `app/gateway/account_data/register.py`.
 
+`0099_sign_in_synth`: two empty columns for a sign-in under way; no gap to fill at 0098.
+
 `0097_results_count_from_now`: writes `agent_work.news_from` again, for the release that opens tasks.
 
 `0096_work_that_makes_news`: a partial index on `agent_work`, no data.

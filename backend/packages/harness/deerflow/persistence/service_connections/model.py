@@ -123,6 +123,9 @@ class ServiceSignInRow(Base):
     # Whether it is to enable the service, and the switch's time as the attempt began.
     switches_on: Mapped[bool] = mapped_column(Boolean, server_default=false())
     switch_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # The synth a person's own account is for, and whether it was switched on there once connected.
+    synth_id: Mapped[str | None] = mapped_column(String(32))
+    switched_on: Mapped[bool | None] = mapped_column(Boolean)
 
 
 # What may be done with an account: everything the service offers here, or only the tools the provider sorted as

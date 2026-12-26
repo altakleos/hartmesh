@@ -17,6 +17,7 @@ import { useDefinition } from "@/components/workspace/instances/brief-settings";
 import { ConversationsTab } from "@/components/workspace/instances/conversations-tab";
 import { DeletedAgentNavigation } from "@/components/workspace/instances/delete-agent-dialog";
 import { FilesTab } from "@/components/workspace/instances/files-tab";
+import { useCardUploads } from "@/components/workspace/instances/job-files";
 import {
   LifecycleActionsProvider,
   LifecycleState,
@@ -426,6 +427,7 @@ function InstanceContent({
     ? undefined
     : (definition.data?.settings.work_policy as WorkPolicy | undefined);
   const block = agentBlock(current, feature);
+  const cardUploads = useCardUploads(current, refresh);
   return (
     <SynthPageFrame
       assignmentBack={assignmentBack}
@@ -512,12 +514,14 @@ function InstanceContent({
               canStop={hasCeiling(user?.permissions, "runs:cancel")}
               initialWork={work}
               view={assignmentView}
+              newRepeats={search.get("when") === "repeats"}
               lifecyclePending={changing}
               lifecycleOperations={operations}
             />
           )}
           {tab === "settings" && (
             <SettingsTab
+              cardUploads={cardUploads}
               brief={brief}
               briefFailed={definition.isError}
               refreshBrief={() => void definition.refetch()}

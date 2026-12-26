@@ -98,7 +98,8 @@ import {
 import { env } from "@/env";
 import { cn } from "@/lib/utils";
 
-import { JobCard, useCardUploads } from "../instances/job-card";
+import { JobCard } from "../instances/job-card";
+import { useCardUploads } from "../instances/job-files";
 
 import { AgentWelcome, PrefilledMessageNotice } from "./agent-welcome";
 import { branchRefusal } from "./branch-refusal";
@@ -1061,6 +1062,7 @@ export default function ChatPage() {
                                   ? {
                                       name: binding.name,
                                       id: binding.id,
+                                      known: !!instance,
                                       private: instance?.sharing === "private",
                                       people: participantIds,
                                       homeScope: JSON.stringify([

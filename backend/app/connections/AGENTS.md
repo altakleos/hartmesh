@@ -16,6 +16,17 @@ company may ask (`switch_on`) for an off service to be enabled by it. Such an
 attempt is let past "switched off" only while the switch is unmoved (`Switching`), and the switch is written in
 the transaction that stores the connection (`switch_on_with_connection`).
 
+A person's own sign-in may carry a `synth` (behind `synth_start.SYNTH_START_READY`).
+A new connection, not a renewed one, is then switched on for it after being
+stored, by `change_personal_grant`, which asks again whether the person may use
+the synth and may switch (`may_switch`, what the switch's route asks; switching off asks nothing more); a chosen
+`without` is not given once the lists are gone. A refusal keeps the connection and
+the return line says so. An
+administrator's such attempt switches the service on too, only with `switch_on`
+(the question said so) and while both gates are open. A role ended on the way
+stops it only while the service is still off. Until the switch is recorded
+(`_SWITCH_WAIT`) no read takes the line.
+
 The provider's app (`shared`, `sign_in_service.py`) is offered once the pack has
 its test day and the service's address, and the settings its ID and secret.
 `tests/test_provider_app_as_before.py` compares whole recorded answers: while one
@@ -158,6 +169,9 @@ limit out from the locked row before every call and after a renewed sign-in; nev
 trust the definition's list there. Switching on names no choice: `without` where the
 tools are sorted, else `with`, so closed it is always `with`. Only the person reads
 their choice (`test_synth_service_choice.py`).
+`needed_services.py` answers with one code per asked service, for the reader and one
+synth. Its codes and reasons are a contract with the page; which account works is
+always `_state`'s word (`test_needed_services.py`).
 
 The company's connection keeps its own `choice` in its row, for everybody and
 everything that uses it, and the synth's switch for it another one in the extensions

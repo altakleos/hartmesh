@@ -5,6 +5,7 @@ const state = rs.hoisted(() => ({
   held: false,
   role: "user",
   connections: true,
+  start: false,
   models: [] as Model[],
   push: rs.fn(),
   refresh: rs.fn(),
@@ -28,6 +29,7 @@ const features = rs.hoisted(() => ({
     known: true,
     enabled: true,
     connections: state.connections,
+    start: state.start,
     execution: state.held ? "unavailable" : "ready",
     reason: state.held ? "operator-hold" : null,
     synths: { perUser: 5, allowed: 10, inUse: 1, mine: 1 },
@@ -59,6 +61,7 @@ rs.mock("@/core/agent-instances/api", () => ({
 rs.mock("@/core/agent-instances/synths", { spy: true });
 
 import { DeletedAgentNavigation } from "@/components/workspace/instances/delete-agent-dialog";
+import { useCardUploads } from "@/components/workspace/instances/job-files";
 import {
   LifecycleActionsProvider,
   LifecycleState,
@@ -80,6 +83,16 @@ const UNCONFIRMED =
   "It is not confirmed that the change was saved. Press Try again; nothing is done twice.";
 const REMOVED =
   /Retire|Can chat|Can see all work|Can manage|supervisor|proposal|custom agent|AI employee|AI assistant|accepts assignments/i;
+/** The tab with the card's uploads, which its page holds. */
+function Tab(props: { section?: SettingsSection; brief?: string }) {
+  const { instance } = useLifecycleActions();
+  return (
+    <SettingsTab
+      cardUploads={useCardUploads(instance, () => undefined)}
+      {...props}
+    />
+  );
+}
 function show(
   overrides: Partial<SynthDetail> = {},
   section?: SettingsSection,
@@ -98,7 +111,7 @@ function show(
     >
       <LifecycleState />
       <DeletedAgentNavigation />
-      <SettingsTab section={section} brief={brief} />
+      <Tab section={section} brief={brief} />
     </LifecycleActionsProvider>,
   );
 }
@@ -113,6 +126,7 @@ beforeEach(() => {
   state.held = false;
   state.role = "user";
   state.connections = true;
+  state.start = false;
   state.models = [];
   state.push.mockReset();
   state.refresh.mockReset();
@@ -136,6 +150,27 @@ beforeEach(() => {
   rs.mocked(api.request).mockReset().mockResolvedValue({ connections: [] });
 });
 afterEach(cleanSynth);
+
+test("what the job needs comes first, once synths begin with a job", async () => {
+  const job: SynthDetail["job"] = {
+    needs: [{ file: { en: "The form", zh: "表格" }, for: "library" }],
+    first: null,
+    conversation: null,
+    given: {},
+    hidden: true,
+  };
+  show({ job });
+  const name = "Give it what this job needs";
+  expect(screen.queryByRole("region", { name })).toBeNull();
+  cleanSynth();
+  state.start = true;
+  show({ job });
+  const card = screen.getByRole("region", { name });
+  expect(
+    card.compareDocumentPosition(settingsAction("Name")) &
+      Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+});
 
 test("rename validates the name and remains usable during a deployment hold", async () => {
   state.held = true;

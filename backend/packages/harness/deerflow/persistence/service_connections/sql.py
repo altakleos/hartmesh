@@ -25,6 +25,8 @@ REMOVED_CLIENT_SECONDS = 3600
 _CLOCKS_DIFFER = timedelta(minutes=1)
 # How long the outcome of a sign-in is told to the person who comes back.
 _OUTCOME_LIFETIME = timedelta(minutes=10)
+# How long a new connection's line waits to hear whether its synth was switched on.
+_SWITCH_WAIT = timedelta(minutes=1)
 # Before the name of a chat app that is being added. No service has a colon in its ID.
 CHAT_SIGN_IN = "chat:"
 # Outcome of such a sign-in whose exchange ended without a token, although the app may have been added.
@@ -328,6 +330,10 @@ class ServiceConnectionRepository:
         record = update(row).where(row.c.state_hash == state_hash, row.c.user_id == user_id, row.c.outcome.is_(None)).values(outcome=outcome, outcome_detail=detail, outcome_at=now, outcome_account=account)
         return self.session.execute(record).rowcount == 1
 
+    def record_switched_on(self, state_hash: str, user_id: str, on: bool) -> None:
+        row = ServiceSignInRow.__table__
+        self.session.execute(update(row).where(row.c.state_hash == state_hash, row.c.user_id == user_id).values(switched_on=on))
+
     def forget_accounts(self, now: datetime) -> int:
         """Empty the accounts' names that nobody read while they could be."""
         row = ServiceSignInRow.__table__
@@ -343,9 +349,11 @@ class ServiceConnectionRepository:
         """
         row = ServiceSignInRow.__table__
         of_chat = row.c.service_id.startswith(CHAT_SIGN_IN)
+        # Left for a later read: it would say "not switched on" of a switch that is still being made.
+        undecided = and_(row.c.outcome == "connected", row.c.synth_id.is_not(None), row.c.switched_on.is_(None), row.c.outcome_at > now - _SWITCH_WAIT)
         take = (
             update(row)
-            .where(of_chat if chat else ~of_chat, row.c.user_id == user_id, row.c.outcome.is_not(None), row.c.outcome_seen_at.is_(None))
+            .where(of_chat if chat else ~of_chat, row.c.user_id == user_id, row.c.outcome.is_not(None), row.c.outcome_seen_at.is_(None), ~undecided)
             .values(outcome_seen_at=now)
             .returning(
                 row.c.outcome_at,
@@ -355,6 +363,8 @@ class ServiceConnectionRepository:
                 row.c.outcome,
                 row.c.outcome_detail,
                 row.c.outcome_account,
+                row.c.synth_id,
+                row.c.switched_on,
             )
         )
         taken = self.session.execute(take).all()
@@ -370,4 +380,8 @@ class ServiceConnectionRepository:
         if observed < now - _OUTCOME_LIFETIME:
             return None
         account = {} if latest.outcome_account is None else {"account": latest.outcome_account}
-        return {"service_id": latest.service_id, "scope": latest.scope, "outcome": latest.outcome, "detail": latest.outcome_detail, **account}
+        synth = {} if latest.synth_id is None else {"synth_id": latest.synth_id}
+        # Nothing is claimed of a switch nobody recorded.
+        if synth and latest.outcome == "connected" and latest.switched_on is not None:
+            synth["switched_on"] = bool(latest.switched_on)
+        return {"service_id": latest.service_id, "scope": latest.scope, "outcome": latest.outcome, "detail": latest.outcome_detail, **account, **synth}

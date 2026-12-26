@@ -10,16 +10,40 @@ from sqlalchemy.exc import IntegrityError
 
 from app.connections.service import _iso
 from app.connections.store import ConnectionRefusal
+from app.gateway.authz import Permissions, resolve_route_permissions
 from deerflow.agent_instances import agent_access
 from deerflow.agent_instances.contract import AgentConflict, AgentDenied
 from deerflow.agent_instances.ownership import hold_people
 from deerflow.config import app_config, synth_start
+from deerflow.config.agents_api_config import get_agents_api_config
 from deerflow.mcp.service_connections import choice_problem, first_choice
 from deerflow.persistence.agent_instances.model import AgentInstanceRow
 from deerflow.persistence.readers import reader_session
 from deerflow.persistence.service_connections.model import WITH, WITHOUT, ConnectionServiceRow, ServiceConnectionRow, SynthConnectionGrantRow
 from deerflow.persistence.service_questions.sql import end_held_back
+from deerflow.persistence.user.model import UserRow
 from deerflow.utils.file_io import await_drained, run_file_io
+
+
+async def may_switch(permissions):
+    """Whether somebody holding these may switch an account on for a synth: what the switch's route asks by its own checks, for a sign-in's return."""
+    needed = {Permissions.AGENTS_READ, Permissions.AGENTS_WRITE}
+    return (await run_file_io(get_agents_api_config)).enabled and needed <= set(permissions)
+
+
+def by_current_role(user_id):
+    """``may_switch`` for somebody who is not asking through that route, by the role they hold at the moment of asking."""
+
+    async def allowed(session):
+        user = await session.get(UserRow, user_id, populate_existing=True)
+        return user is not None and await may_switch(await resolve_route_permissions(user, is_internal=False))
+
+    return allowed
+
+
+async def _require(allowed, session):
+    if allowed is not None and not await allowed(session):
+        raise ConnectionRefusal("not-allowed", "You may not switch this on for a synth.", status=403)
 
 
 @asynccontextmanager
@@ -35,7 +59,8 @@ async def _accessible(agents, session, actor, instance_id, *, locked=False):
     await agents._human(actor, session=session)
     if not await agents.directory.account_on(actor.subject_id, session):
         raise AgentDenied()
-    if not await agent_access.access(session, instance_id, actor.subject_id, lock=locked):
+    # PostgreSQL takes no NUL in a value, and no synth has one in its id.
+    if "\x00" in instance_id or not await agent_access.access(session, instance_id, actor.subject_id, lock=locked):
         raise AgentDenied()
     return await session.get(AgentInstanceRow, instance_id)
 
@@ -106,7 +131,7 @@ def _owned(actor, service_id):
     )
 
 
-async def _change(agents, service, actor, instance_id, service_id, give, choice):
+async def _change(agents, service, actor, instance_id, service_id, give, choice, allowed):
     owned = _owned(actor, service_id)
     # If the original account was disconnected while this request was waiting,
     # it cannot confer access to a new connection with the same service name.
@@ -115,6 +140,9 @@ async def _change(agents, service, actor, instance_id, service_id, give, choice)
         original = await reader.scalar(owned) if give else None
         if give and original is None:
             raise _not_connected()
+        # The rule is for switching on. Ending one's own access is always possible.
+        if give:
+            await _require(allowed, reader)
     async with agents._sf() as session, session.begin():
         await agents._reserve_writer(session)
         await hold_people(session, [actor.subject_id])
@@ -131,6 +159,7 @@ async def _change(agents, service, actor, instance_id, service_id, give, choice)
         row_id = await session.scalar(owned.with_for_update())
         if row_id is None or row_id != original:
             raise _not_connected()
+        await _require(allowed, session)
         entry = service.catalog.entry(service_id) if service else None
         if entry is None:
             raise ConnectionRefusal("no-longer-offered", "This service is not available right now.")
@@ -139,6 +168,9 @@ async def _change(agents, service, actor, instance_id, service_id, give, choice)
             raise ConnectionRefusal("service-off", f"{entry.name} is switched off for this company. Ask an administrator to switch it on.")
         if not await run_file_io(app_config.agent_connections_enabled):
             raise AgentConflict("Connections for synths are switched off for this installation.", reason="not-available")
+        # Somebody asked for less than everything: without the lists there is no less, so nothing is given.
+        if choice == WITHOUT and not entry.actions:
+            raise ConnectionRefusal("no-choice", f"There is nothing to choose for {entry.name} right now.")
         insert = sqlite_insert if session.get_bind().dialect.name == "sqlite" else pg_insert
         first = choice or first_choice(entry)
         statement = insert(SynthConnectionGrantRow).values(agent_instance_id=instance_id, connection_id=row_id, user_id=actor.subject_id, granted_at=datetime.now(UTC), choice=first)
@@ -156,9 +188,9 @@ async def _change(agents, service, actor, instance_id, service_id, give, choice)
             await end_held_back(session, synth, actor.subject_id, entry, saved)
 
 
-async def change_personal_grant(agents, service, actor, instance_id, service_id, *, give, choice=None):
+async def change_personal_grant(agents, service, actor, instance_id, service_id, *, give, choice=None, allowed=None):
     """Switch it on or off. A ``choice`` that is named replaces the saved one; without one, a switch that is on stays as it is."""
-    await await_drained(_change(agents, service, actor, instance_id, service_id, give, choice))
+    await await_drained(_change(agents, service, actor, instance_id, service_id, give, choice, allowed))
 
 
 async def _choose(agents, service, actor, instance_id, service_id, choice):

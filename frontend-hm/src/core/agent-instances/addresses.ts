@@ -99,6 +99,8 @@ export function synthURL(
     folder?: string;
     work?: string;
     assignment?: AssignmentView;
+    /** What the form for a new task starts with. */
+    when?: "repeats";
   } = {},
 ): string {
   const query = new URLSearchParams({ instance: id });

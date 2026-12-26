@@ -54,7 +54,7 @@ def personal(db, service, owner, service_id="sample-mail"):
 async def test_unknown_and_unshared_synths_answer_unavailable_before_connection_checks(world, monkeypatch):
     agent = await world.synth("private")
     async with browser(world, monkeypatch, world.peer) as http:
-        for ident in (agent.id, "0" * 32):
+        for ident in (agent.id, "0" * 32, "no%00such"):
             path = f"/api/agent-instances/{ident}/my-connections"
             for method in ("GET", "PUT", "DELETE"):
                 response = await http.request(method, path + ("/sample-mail" if method != "GET" else ""))

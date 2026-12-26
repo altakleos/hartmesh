@@ -604,7 +604,7 @@ TABLES: tuple[Table, ...] = (
         "A sign-in this person began. One that may have added the chat app without leaving a token is the company's to know of, and stays until the operator was told, a month at most.",
         found={"user_id": PERSON},
         people="user_id outcome_detail outcome_account",
-        plain="state_hash service_id scope client_id code_verifier_enc return_to outcome client_origin created_at expires_at consumed_at outcome_at outcome_seen_at choice switches_on switch_seen_at",
+        plain="state_hash service_id scope client_id code_verifier_enc return_to outcome client_origin created_at expires_at consumed_at outcome_at outcome_seen_at choice switches_on switch_seen_at synth_id switched_on",
     ),
     Table(
         "mcp_oauth_tokens",

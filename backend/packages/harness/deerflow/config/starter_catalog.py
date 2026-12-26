@@ -128,13 +128,21 @@ def _named(row: StarterRow, product: str) -> StarterRow:
     )
 
 
+def _ids(found) -> tuple[str, ...]:
+    return tuple(identifier for identifier in found.left_out if _ID.fullmatch(identifier))[: 4 * MAX_STARTERS]
+
+
+def read_file(root: str | Path | None, source: Literal["customer", "pack"]) -> StarterList | None:
+    """One place's list as it is written there, or None where it has no file."""
+    found = _LIST.read_file(root, source)
+    return None if found is None else StarterList(source, found.entries, found.problems, found.unreadable, _ids(found))
+
+
 def load_starters(pack: str | Path | None, customer: str | Path | None, *, product: str = DEFAULT_PRODUCT_NAME) -> StarterList:
     """The list that holds, with ``{product}`` filled in and every problem met on the way to it."""
     source, found = _LIST.that_holds(pack, customer)
     rows = found.entries if source else _PRODUCT_ROWS
-    # A few lists' worth of ids at most.
-    left_out = tuple(identifier for identifier in found.left_out if _ID.fullmatch(identifier))[: 4 * MAX_STARTERS]
-    return StarterList(source or "product", tuple(_named(row, product) for row in rows), found.problems, found.unreadable, left_out)
+    return StarterList(source or "product", tuple(_named(row, product) for row in rows), found.problems, found.unreadable, _ids(found))
 
 
 def report_lines(pack: str | Path | None, customer: str | Path | None = None) -> list[str]:

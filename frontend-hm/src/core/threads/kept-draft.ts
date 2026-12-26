@@ -59,11 +59,13 @@ type KeptRecord = Omit<Draft, "files"> & {
   }[];
 };
 
-function used() {
+/** Without the note, the browser is asked what it has; asking makes nothing. */
+async function used() {
   try {
-    return window.localStorage.getItem(USED) !== null;
+    if (window.localStorage.getItem(USED) !== null) return true;
+    const made = await window.indexedDB.databases();
+    return made.some(({ name }) => name === DATABASE);
   } catch {
-    // Then nothing could be noted, and so nothing was kept.
     return false;
   }
 }
@@ -97,7 +99,7 @@ async function change<T>(work: (store: IDBObjectStore) => () => T) {
 
 /** Drops the records ``goes`` names; where nothing can be read, nothing is kept. */
 async function dropWhere(goes: (record: KeptRecord) => boolean) {
-  if (!used()) return;
+  if (!(await used())) return;
   try {
     await change((store) => {
       const request = store.getAll();
@@ -127,7 +129,12 @@ async function within<T>(work: Promise<T>, late: T, wait = WAIT_MS) {
   }
 }
 
-type Marks = { left?: string; copied: string[] };
+type Marks = {
+  left?: string;
+  /** Where the record left has files: whose, and until when. */
+  files?: { owner: string; until: number };
+  copied: string[];
+};
 
 function marks(box: string): Marks {
   try {
@@ -136,6 +143,11 @@ function marks(box: string): Marks {
     ) as Partial<Marks>;
     return {
       left: typeof kept.left === "string" ? kept.left : undefined,
+      files:
+        typeof kept.files?.owner === "string" &&
+        typeof kept.files.until === "number"
+          ? kept.files
+          : undefined,
       copied: Array.isArray(kept.copied) ? kept.copied : [],
     };
   } catch {
@@ -183,7 +195,15 @@ async function put(owner: string, box: string, draft: Draft) {
     store.put(record);
     return () => undefined;
   });
-  mark(box, { ...before, left: id });
+  mark(box, {
+    copied: before.copied,
+    left: id,
+    ...((chosen.length > 0 ||
+      draft.chips.length > 0 ||
+      draft.saved.length > 0) && {
+      files: { owner, until: record.until },
+    }),
+  });
   return files.length === chosen.length;
 }
 
@@ -205,14 +225,20 @@ export async function keepDraft(owner: string, box: string, draft: Draft) {
   return within(put(owner, box, draft), false).catch(() => false);
 }
 
-/** The draft of this box for this tab, once. Left alone while not ``usable``. */
+/**
+ * The draft of this box for this tab, once. Left alone while not ``usable``.
+ * "over" where this tab left files that were kept for too short, until
+ * ``dismissKeptOver``: a box built anew, as when a phone is turned, says it too.
+ */
 export async function takeKeptDraft(
   owner: string,
   box: string,
   usable: (agent: string | null) => boolean,
-): Promise<Draft | null> {
-  if (!used()) return null;
-  const { left, copied } = marks(box);
+): Promise<Draft | "over" | null> {
+  if (!(await used())) return null;
+  const { left, files, copied } = marks(box);
+  const without = () =>
+    files?.owner === owner && files.until <= Date.now() ? "over" : null;
   try {
     const found = await change((store) => {
       let taken: KeptRecord | undefined;
@@ -235,7 +261,7 @@ export async function takeKeptDraft(
       };
       return () => taken;
     });
-    if (!found) return null;
+    if (!found) return without();
     mark(box, left ? { copied } : { copied: [...copied, found.id] });
     return {
       text: found.text,
@@ -249,8 +275,14 @@ export async function takeKeptDraft(
       ),
     };
   } catch {
-    return null;
+    return without();
   }
+}
+
+/** The person knows that what this tab left for this box is gone. */
+export function dismissKeptOver(box: string) {
+  const { files, copied } = marks(box);
+  if (files && files.until <= Date.now()) mark(box, { copied });
 }
 
 /** What this tab left or was copied for this box has been sent. */
@@ -282,6 +314,7 @@ export function sweepKeptDrafts(owner?: string) {
 }
 
 const keepers = new Set<() => Promise<boolean>>();
+const waits = new Set<() => Promise<boolean>>();
 
 /** ``keep`` runs before the page is left for a sign-in. Returns its removal. */
 export function beforeLeaving(keep: () => Promise<boolean>) {
@@ -289,8 +322,19 @@ export function beforeLeaving(keep: () => Promise<boolean>) {
   return () => void keepers.delete(keep);
 }
 
-/** False where the person, told that something can't be kept, stays. */
+/**
+ * ``wait`` ends when what is under way has ended, false where it went wrong.
+ * It comes before anything is kept: until then a message can still change.
+ */
+export function waitBeforeLeaving(wait: () => Promise<boolean>) {
+  waits.add(wait);
+  return () => void waits.delete(wait);
+}
+
+/** False where the person stays: told that something can't be kept, or was refused. */
 export async function leaving() {
+  const ended = await Promise.all([...waits].map((wait) => wait()));
+  if (!ended.every(Boolean)) return false;
   const answers = await Promise.all([...keepers].map((keep) => keep()));
   return answers.every(Boolean);
 }

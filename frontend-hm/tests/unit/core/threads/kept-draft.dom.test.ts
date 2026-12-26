@@ -12,6 +12,7 @@ const draft: store.Draft = {
 };
 /** A database that never answers. */
 const open = rs.fn(() => ({}) as IDBOpenDBRequest);
+let made: IDBDatabaseInfo[] = [];
 
 beforeEach(() => {
   rs.useFakeTimers();
@@ -19,13 +20,21 @@ beforeEach(() => {
   sessionStorage.clear();
   Object.defineProperty(window, "indexedDB", {
     configurable: true,
-    value: { open },
+    value: { open, databases: () => Promise.resolve(made) },
   });
 });
 afterEach(() => {
   rs.useRealTimers();
   rs.restoreAllMocks();
   open.mockClear();
+  made = [];
+});
+
+test("a database whose note is lost is still looked through", async () => {
+  made = [{ name: "deerflow:kept-draft", version: 1 }];
+  void store.sweepKeptDrafts();
+  await rs.advanceTimersByTimeAsync(0);
+  expect(open).toHaveBeenCalledTimes(1);
 });
 
 test("where nothing was ever kept, the database is left alone and nothing waits", async () => {
@@ -45,6 +54,7 @@ test("once something was kept, what has run out is looked for", async () => {
   await rs.advanceTimersByTimeAsync(0);
   open.mockClear();
   void store.sweepKeptDrafts();
+  await rs.advanceTimersByTimeAsync(0);
   expect(open).toHaveBeenCalledTimes(1);
 });
 

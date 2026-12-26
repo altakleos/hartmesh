@@ -361,7 +361,7 @@ SILENT = {
     /runs/{run_id}/feedback/stats /runs/{run_id}/join /runs/{run_id}/output /runs/{run_id}/stream /runs/{run_id}/workspace-changes""".split()
 } | {
     # The person's own things, the synth itself, its library and its chats.
-    *(SYNTH + rest for rest in ["", *"/connections /conversations /definition /files/recovery /lifecycle /memory /memory/export /my-connections /others-tasks /sharing".split()]),
+    *(SYNTH + rest for rest in ["", *"/connections /conversations /definition /files/recovery /lifecycle /memory /memory/export /my-connections /needed-services /others-tasks /sharing".split()]),
     *(SYNTH + rest for rest in "/before-upgrade/files /before-upgrade/files/content /home/operations/{operation_id}".split()),
     *(TALK + rest for rest in "/files /files/content /files/operations/{operation_id} /participants".split()),
     *(BROWSER + rest for rest in "/content /folder /selection /text".split()),

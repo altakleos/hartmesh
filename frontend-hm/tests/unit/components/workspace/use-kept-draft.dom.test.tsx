@@ -7,9 +7,6 @@ import {
   waitFor,
 } from "@testing-library/react";
 
-rs.mock("@/core/features/hooks", () => ({
-  useAgentInstances: () => ({ start: true }),
-}));
 rs.mock("@/core/threads/kept-draft", { spy: true });
 
 import { useKeptDraft } from "@/components/workspace/use-kept-draft";

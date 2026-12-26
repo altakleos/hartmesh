@@ -1,8 +1,8 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
-import { useAgentInstances } from "@/core/features/hooks";
 import {
   beforeLeaving,
+  dismissKeptOver,
   forgetKeptDraft,
   keepDraft,
   takeKeptDraft,
@@ -32,16 +32,19 @@ export function useKeptDraft({
   current: () => Draft;
   restore: (draft: Draft) => void;
 }) {
-  const enabled = useAgentInstances().start === true;
   const latest = useRef({ draftKey, current, restore });
   latest.current = { draftKey, current, restore };
   const [ask, setAsk] = useState<{ answer: (go: boolean) => void }>();
+  const [over, setOver] = useState<string>();
+  const dismissOver = useCallback(() => {
+    dismissKeptOver(draftKey);
+    setOver(undefined);
+  }, [draftKey]);
   // What was last focused or pressed: where the question was asked from.
   const focused = useRef<HTMLElement | null>(null);
   const opener = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
-    if (!enabled) return;
     const note = ({ target }: FocusEvent) => {
       if (target instanceof HTMLElement) focused.current = target;
     };
@@ -57,18 +60,19 @@ export function useKeptDraft({
       document.removeEventListener("focusin", note);
       document.removeEventListener("click", pressed, true);
     };
-  }, [enabled]);
+  }, []);
 
   useEffect(() => {
-    if (!enabled || !ready || !owner) return;
+    if (!ready || !owner) return;
     void takeKeptDraft(
       owner,
       draftKey,
       // What a synth's conversation holds waits until that synth is known.
       (kept) => kept === null || kept === agent,
     ).then((draft) => {
+      if (draft === "over") setOver(draftKey);
       // Not by cancelling: the tab's own draft is gone from the database now.
-      if (draft && latest.current.draftKey === draftKey)
+      else if (draft && latest.current.draftKey === draftKey)
         latest.current.restore(draft);
     });
     const remove = beforeLeaving(async () => {
@@ -92,9 +96,12 @@ export function useKeptDraft({
       remove();
       window.removeEventListener("pageshow", shown);
     };
-  }, [enabled, ready, owner, draftKey, agent]);
+  }, [ready, owner, draftKey, agent]);
 
   return {
+    /** Files were left here, and the time they are kept for ran out. */
+    over: over === draftKey,
+    dismissOver,
     ask: !!ask,
     answer: (go: boolean) => {
       ask?.answer(go);

@@ -133,6 +133,8 @@ interface Props {
   canStop?: boolean;
   initialWork?: string | null;
   view?: AssignmentView | null;
+  /** A new task is to come again. */
+  newRepeats?: boolean;
   lifecycleOperations?: api.LifecycleOperation[];
 }
 /** What came of the newest act on the assignments: a sentence, a refused start, or the same request once more. */
@@ -220,6 +222,7 @@ function WorkControls({
   canStop = false,
   initialWork,
   view,
+  newRepeats = false,
   lifecycleOperations = [],
   unavailable,
 }: Props) {
@@ -916,7 +919,7 @@ function WorkControls({
                       ? copyOf({ kind: "work", record: suggested.copy })
                       : {
                           who: instance.id,
-                          when: "now",
+                          when: newRepeats ? "repeats" : "now",
                           words: suggested?.statement ?? "",
                         },
                   })}
