@@ -145,6 +145,7 @@ const refuse = (reason: string, extra: Record<string, unknown> = {}) =>
 
 beforeEach(() => {
   localStorage.clear();
+  sessionStorage.clear();
   state.visited.splice(0, Infinity, FIRST);
   state.role = "user";
   Object.values(state.router).forEach((spy) => spy.mockClear());

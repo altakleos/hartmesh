@@ -115,6 +115,23 @@ test("a private synth's page leads to its shared copy @phone @workspace-smoke", 
   ]);
 });
 
+test("a changed copy survives Back and Forward, and Leave drops it @phone", async ({
+  page,
+}) => {
+  await arrange(page);
+  await page.goto(SYNTH);
+  await button(page, "Make a shared copy").click();
+  await field(page, "Name").fill("Seed keeper");
+  await page.goBack();
+  await expect(page).toHaveURL(new RegExp(`${SYNTH.replace("?", "\\?")}$`));
+  await page.goForward();
+  await expect(field(page, "Name")).toHaveValue("Seed keeper");
+  await button(page, words.en.cancel).click();
+  await button(page, "Leave").click();
+  await button(page, "Make a shared copy").click();
+  await expect(field(page, "Name")).toHaveValue("Researcher (shared)");
+});
+
 test("the menu of a conversation leads there too, by the keyboard alone @phone", async ({
   page,
 }) => {

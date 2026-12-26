@@ -16,6 +16,7 @@ import {
 } from "@/components/ui/dialog";
 import { takeWorkspaceDialogDepth } from "@/components/ui/dialog-history";
 import { SERVICE_GLYPHS } from "@/components/workspace/connections/parts";
+import { keptSynthKey } from "@/core/agent-instances/kept-synth";
 import {
   begin,
   beginWithWords,
@@ -50,6 +51,7 @@ import {
 import { CreationBackLink, useLeaveCreation } from "./leave-creation";
 import { newOwnWordsMemory, NoOwnWords, OwnWordsBox } from "./own-words-box";
 import { SynthInstructions } from "./synth-instructions";
+import { useKeptSynth } from "./use-kept-synth";
 import { useSynthCreation } from "./use-synth-creation";
 import { useSynthStartCopy } from "./use-synth-start-copy";
 import { WhatItCannotSee } from "./what-it-cannot-see";
@@ -76,8 +78,14 @@ export function NewSynth() {
   const id = useId();
   const router = useRouter();
   const atSecond = useSearchParams().get("step") === "instructions";
-  const [synth, setSynth] = useState(NEW_SYNTH);
-  const [words, setWords] = useState("");
+  const { kept, keep, drop } = useKeptSynth<{ synth: Synth; words: string }>(
+    keptSynthKey(user?.id ?? "", "new"),
+  );
+  const [synth, setSynth] = useState<Synth>(() => ({
+    ...NEW_SYNTH,
+    ...kept?.synth,
+  }));
+  const [words, setWords] = useState(kept?.words ?? "");
   const [memory] = useState(newOwnWordsMemory);
   const [writing, setWriting] = useState(false);
   const [replacement, setReplacement] = useState<Replacement | null>(null);
@@ -128,12 +136,21 @@ export function NewSynth() {
           : {}),
     };
   }
-  const creation = useSynthCreation({ request, submitButton });
+  const creation = useSynthCreation({
+    request,
+    submitButton,
+    onCreated: drop,
+  });
   const { failure, forget } = creation;
+  const dirty = isDirty(synth) || words.trim() !== "";
   const { intercept, question } = useLeaveCreation(
-    isDirty(synth) || words.trim() !== "",
+    dirty,
     creation.busyRef,
+    drop,
   );
+  useEffect(() => {
+    keep(dirty && !creation.busy ? { synth, words } : undefined);
+  }, [creation.busy, dirty, keep, synth, words]);
 
   const listed = jobs.data?.jobs ?? [];
   const ownWords = jobs.data?.own_words ?? { state: "off" as const };

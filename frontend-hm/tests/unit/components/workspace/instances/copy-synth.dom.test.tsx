@@ -95,6 +95,7 @@ const sent = () => rs.mocked(synths.createSynth).mock.calls;
 
 beforeEach(() => {
   localStorage.clear();
+  sessionStorage.clear();
   state.push.mockReset();
   state.replace.mockReset();
   state.instance = SYNTH_ID;

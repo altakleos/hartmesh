@@ -27,7 +27,12 @@ import { useI18n } from "@/core/i18n/hooks";
 type Intercept = (destination: string, opener: HTMLElement) => boolean;
 
 /** Asks before a page that makes a synth is left with something typed. */
-export function useLeaveCreation(dirty: boolean, busy: RefObject<boolean>) {
+export function useLeaveCreation(
+  dirty: boolean,
+  busy: RefObject<boolean>,
+  /** The person leaves knowing that what they typed goes. */
+  dropped?: () => void,
+) {
   const { t } = useI18n();
   const copy = t.synths.create;
   const router = useRouter();
@@ -84,6 +89,7 @@ export function useLeaveCreation(dirty: boolean, busy: RefObject<boolean>) {
             variant="destructive"
             onClick={() => {
               if (!leaving) return;
+              dropped?.();
               const replace = takeWorkspaceDialogDepth() > 0;
               setLeaving(null);
               if (replace) router.replace(leaving);

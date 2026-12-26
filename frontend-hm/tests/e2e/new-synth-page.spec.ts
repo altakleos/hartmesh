@@ -291,6 +291,79 @@ test("the browser's own Back keeps what was typed, and another job asks first @p
   await expect(page).toHaveURL(/\/workspace\/synths$/);
 });
 
+/** The ways out that ask nothing: what was typed is there when the page is opened again. */
+test("the browser's Forward keeps what was typed @phone", async ({ page }) => {
+  await arrange(page, jobs, READY);
+  await page.goto(LIST);
+  await button(page, "New synth").click();
+  await page.getByRole("link", { name: "Synths", exact: true }).last().click();
+  await expect(page).toHaveURL(/\/workspace\/synths$/);
+  await page.goBack();
+  await expect(page).toHaveURL(/\/new$/);
+  const box = page.locator("#workspace-content textarea");
+  await box.fill("Count the seeds.");
+  await page.goForward();
+  await expect(page).toHaveURL(/\/workspace\/synths$/);
+  await expect(button(page, "New synth")).toBeVisible();
+  await page.goBack();
+  await expect(page).toHaveURL(/\/new$/);
+  await expect(box).toHaveValue("Count the seeds.");
+});
+
+test("two presses of Back with no gap keep what was typed @phone", async ({
+  page,
+}) => {
+  await arrange(page);
+  await page.goto(LIST);
+  await button(page, "New synth").click();
+  await row(page, "Sort seed lists").press("Enter");
+  await field(page, "Name").fill("Nova");
+  await page.evaluate(() => {
+    history.back();
+    history.back();
+  });
+  // However many of the two the browser takes, the page and its address agree.
+  await expect(async () => {
+    const list = page.url().endsWith("/synths");
+    await expect(button(page, "New synth")).toBeVisible({
+      visible: list,
+      timeout: 500,
+    });
+    await expect(row(page, "Sort seed lists")).toBeVisible({
+      visible: !list,
+      timeout: 500,
+    });
+  }).toPass();
+  if (page.url().endsWith("/synths")) await button(page, "New synth").click();
+  await row(page, "Sort seed lists").press("Enter");
+  await expect(field(page, "Name")).toHaveValue("Nova");
+
+  await page.reload();
+  await expect(field(page, "Name")).toHaveValue("Nova");
+});
+
+test("what was left on purpose, or created, is not brought back @phone", async ({
+  page,
+}) => {
+  await arrange(page);
+  await page.goto(NEW);
+  await row(page, "Sort seed lists").press("Enter");
+  await field(page, "Name").fill("Nova");
+  await button(page, "Cancel").click();
+  await page.getByRole("button", { name: words.en.leave }).click();
+  await expect(page).toHaveURL(/\/workspace\/synths$/);
+  await button(page, "New synth").click();
+  await row(page, "Sort seed lists").press("Enter");
+  await expect(field(page, "Name")).toHaveValue("Seed keeper");
+
+  await field(page, "Name").fill("Nova");
+  await button(page, "Create synth").click();
+  await expect(page).toHaveURL(new RegExp(`/chats/${MOCK_THREAD_ID}`));
+  await page.goto(NEW);
+  await row(page, "Sort seed lists").press("Enter");
+  await expect(field(page, "Name")).toHaveValue("Seed keeper");
+});
+
 test("one's own instructions, and what is missing @phone", async ({ page }) => {
   const state = await arrange(page);
   await page.goto(NEW);

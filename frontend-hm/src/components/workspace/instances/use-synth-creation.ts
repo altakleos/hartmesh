@@ -29,9 +29,11 @@ import { useSynthCreationPause } from "./synth-creation-pause";
 export function useSynthCreation({
   request,
   submitButton,
+  onCreated,
 }: {
   request: () => Omit<CreateSynth, "creation_id"> | null;
   submitButton: RefObject<HTMLButtonElement | null>;
+  onCreated?: () => void;
 }) {
   const { user } = useAuth();
   const { markNoRoom } = useSynthCreationPause();
@@ -82,6 +84,7 @@ export function useSynthCreation({
       );
       signal.throwIfAborted();
       clearCreation(user.id);
+      onCreated?.();
       pending.current = null;
       refresh();
       conversationID.current ??= api.operationID();
