@@ -18,6 +18,7 @@ scheduled tasks yet is not asked here: a closed task stays closed.
 """
 
 from dataclasses import dataclass
+from functools import cache
 
 from sqlalchemy import and_, case, func, or_, select
 from sqlalchemy.orm import aliased
@@ -35,6 +36,12 @@ GIVER, ACCOUNT_OFF, ACCOUNT_DELETED = "giver", "account-off", "account-deleted"
 IN_HAND, READS = "in-hand", "reads"
 
 
+# The parts of the rule that name no person are the same in every query. Each is
+# written once: they are SQL and hold no answer, and writing them is slow beside
+# the query itself. Telegram asks them many times for one press.
+
+
+@cache
 def _of_task(column):
     """A column of the scheduled task this assignment was made for, if it was."""
     piece, details = aliased(ScheduledTaskPieceRow), aliased(ScheduledTaskDetailsRow)
@@ -42,11 +49,13 @@ def _of_task(column):
     return value.correlate_except(piece, details)
 
 
+@cache
 def _made_for_a_time():
     piece = aliased(ScheduledTaskPieceRow)
     return select(piece.occurrence_id).where(piece.work_id == AgentWorkRow.id).correlate_except(piece).exists()
 
 
+@cache
 def _the_owners():
     return or_(AgentInstanceRow.sharing == "private", _made_for_a_time())
 
@@ -74,16 +83,25 @@ def has_left(person):
     return or_(person.startswith("agent:"), _deleted(person), _turned_off(person))
 
 
+@cache
+def _giver_left():
+    return has_left(_given_by)
+
+
+@cache
+def _opened():
+    return or_(AgentWorkRow.open_to_everyone.is_(True), _of_task("open_to_everyone").scalar_subquery().is_(True))
+
+
 def reads(user_id):
     """Who reads an assignment and everything of it, for a query on ``AgentWorkRow`` and ``AgentInstanceRow``."""
-    opened = or_(AgentWorkRow.open_to_everyone.is_(True), _of_task("open_to_everyone").scalar_subquery().is_(True))
-    return and_(agent_access.has_access(user_id), or_(opened, _in_hand(user_id)))
+    return and_(agent_access.has_access(user_id), or_(_opened(), _in_hand(user_id)))
 
 
 def _in_hand(user_id):
     """``Standing.holder_id`` of one who has access to the synth, in SQL."""
     owner = AgentInstanceRow.owner_id == user_id
-    return or_(and_(~_the_owners(), _given_by == user_id), and_(owner, or_(_the_owners(), has_left(_given_by))))
+    return or_(and_(~_the_owners(), _given_by == user_id), and_(owner, or_(_the_owners(), _giver_left())))
 
 
 def who_else(user_id, column=UserRow.id):
@@ -92,7 +110,7 @@ def who_else(user_id, column=UserRow.id):
     None for one this person has in hand. For a query on ``AgentWorkRow`` and ``AgentInstanceRow``.
     """
     account = aliased(UserRow)
-    holder = case((or_(_the_owners(), has_left(_given_by)), AgentInstanceRow.owner_id), else_=_given_by)
+    holder = case((or_(_the_owners(), _giver_left()), AgentInstanceRow.owner_id), else_=_given_by)
     found = select(getattr(account, column.key)).where(account.id == holder, agent_access.has_access(account.id)).correlate_except(account)
     return case((_in_hand(user_id), None), else_=func.coalesce(found.scalar_subquery(), ""))
 
