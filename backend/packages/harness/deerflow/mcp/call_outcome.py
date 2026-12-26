@@ -75,7 +75,13 @@ class Requests:
 
 
 # One call by the model, or by a durable task. An operator's interceptor may send it more than once.
+# Its earlier attempts: ``False`` for one that ended with an error in the protocol, which can follow a half-done action.
 _may_have_acted: ContextVar[list[bool] | None] = ContextVar("deerflow_mcp_may_have_acted", default=None)
+
+
+def _open(earlier: list[bool], failure: BaseException) -> bool:
+    """Whether an earlier attempt leaves the outcome open. After an error in the protocol, a clear refusal still says what it says."""
+    return any(earlier) or (bool(earlier) and not all(_refused(part) for part in _parts(failure)))
 
 
 @asynccontextmanager
@@ -87,7 +93,7 @@ async def one_tool_call():
         yield
     except Exception as exc:
         # Also a connection of an interceptor's own, to another place.
-        if earlier and not isinstance(exc, CallOutcomeUnknown) and all(isinstance(part, httpx.HTTPError | OSError) for part in _parts(exc)):
+        if _open(earlier, exc) and not isinstance(exc, CallOutcomeUnknown) and all(isinstance(part, httpx.HTTPError | OSError) for part in _parts(exc)):
             raise CallOutcomeUnknown from None
         raise
     finally:
@@ -108,9 +114,11 @@ def one_attempt[**P, T](send: Callable[P, Awaitable[T]]) -> Callable[P, Awaitabl
         except CallOutcomeUnknown:
             earlier.append(True)
             raise
-        except Exception:
-            if earlier:
+        except Exception as exc:
+            if _open(earlier, exc):
                 raise CallOutcomeUnknown from None
+            if any(isinstance(part, McpError) for part in _parts(exc)):
+                earlier.append(False)
             raise
         except BaseException:
             earlier.append(True)

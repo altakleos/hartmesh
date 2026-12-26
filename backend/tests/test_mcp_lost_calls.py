@@ -7,10 +7,12 @@ connection came about counts as not sent.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import socket
 import threading
 import traceback
+from contextlib import suppress
 from dataclasses import replace
 from datetime import UTC, datetime
 from types import SimpleNamespace
@@ -25,7 +27,7 @@ from mcp.types import ErrorData
 from support.mcp_resetting_service import Resetting, ResettingService, reset
 from support.service_endpoint_stub import ServiceEndpointStub
 from test_agent_execution_runtime import execution
-from test_mcp_task_wire import SCOPE, _closed, _config, _service, _stored_task  # noqa: F401 - a fixture among them
+from test_mcp_task_wire import QUESTION, SCOPE, _closed, _config, _service, _stored_task  # noqa: F401 - a fixture among them
 from test_service_connection_runtime import installation as installation
 
 from deerflow.agent_instances import connection_tools, connections
@@ -36,6 +38,7 @@ from deerflow.config.extensions_config import ExtensionsConfig
 from deerflow.mcp import stateless_http, wire
 from deerflow.mcp.call_outcome import CallOutcomeUnknown, CallTimedOut, unknown_outcome
 from deerflow.mcp.discovery_errors import EndpointAddressRefused
+from deerflow.mcp.service_questions import ServiceAsksFirst
 from deerflow.mcp.task_tool_caller import McpTaskToolCaller
 from deerflow.mcp.tools import get_mcp_tools_by_server
 from deerflow.runtime.journal import RunJournal
@@ -353,6 +356,22 @@ def trying_again():
     return intercept
 
 
+def giving_up_and_trying_again():
+    async def intercept(request, handler):
+        first = asyncio.create_task(handler(request))
+        while not ARRIVED():
+            await asyncio.sleep(0.01)
+        first.cancel()
+        with suppress(asyncio.CancelledError):
+            await first
+        return await handler(request)
+
+    return intercept
+
+
+ARRIVED = None  # Set by the test: whether the service has the first try.
+
+
 def asking_elsewhere():
     async def intercept(request, handler):
         await handler(request)
@@ -403,8 +422,49 @@ async def test_a_refused_second_try_says_nothing_about_a_lost_first(then):
         assert len(stub.requests_of("tools/call")) == 2, "the interceptor sent it twice"
 
 
+async def _tool_with(interceptor, stub):
+    config = {"mcpServers": {"records": {"type": "http", "url": stub.url("/mcp")}}, "mcpInterceptors": [f"{__name__}:{interceptor}"]}
+    grouped = await get_mcp_tools_by_server(ExtensionsConfig.model_validate(config), server_names={"records"}, raise_on_error=True)
+    return grouped["records"].tools[0]
+
+
 @pytest.mark.asyncio
-@pytest.mark.parametrize("first", [401, 429])
+async def test_a_first_try_that_was_given_up_may_have_acted(monkeypatch, gone_after_the_first):
+    with ResettingService() as stub:
+        stub.serves, stub.cut = "stateless", "silent"
+        tool = await _tool_with("giving_up_and_trying_again", stub)
+        monkeypatch.setitem(globals(), "ARRIVED", lambda: stub.requests_of("tools/call"))
+        gone_after_the_first(stub)
+        with pytest.raises(CallOutcomeUnknown):
+            await tool.ainvoke({"text": "x"})
+
+
+@pytest.mark.asyncio
+async def test_a_question_after_a_lost_first_try_is_still_asked():
+    with ResettingService() as stub:
+        stub.serves, stub.then = "stateless", None
+        stub.tool_answers["echo"] = {"result": QUESTION}
+        tool = await _tool_with("trying_again", stub)
+        with pytest.raises(ServiceAsksFirst):
+            await tool.ainvoke({"text": "x"})
+        assert len(stub.requests_of("tools/call")) == 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("gone", [True, False], ids=["then no connection", "then the same again"])
+async def test_an_error_in_the_protocol_can_follow_a_half_done_action(gone, gone_after_the_first):
+    with ResettingService() as stub:
+        stub.serves, stub.cut = "stateless", None
+        stub.tool_answers["echo"] = {"error": {"code": -32603, "message": "Internal error"}}
+        tool = await _tool_with("trying_again", stub)
+        if gone:
+            gone_after_the_first(stub)
+        with pytest.raises(CallOutcomeUnknown if gone else McpError):
+            await tool.ainvoke({"text": "x"})
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("first", [401, 403, 429])
 async def test_a_refused_first_try_did_nothing(first, monkeypatch, gone_after_the_first):
     """Then a second one that finds no connection leaves nothing open."""
     with ResettingService() as stub:
