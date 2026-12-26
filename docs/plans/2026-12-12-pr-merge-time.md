@@ -77,8 +77,8 @@ evidence, retries, forced or direct pushes, different trees, forks and API
 errors retain fresh checks. So does a merge that changes what judges the
 reuse: the main workflow, the reuse check or the scope script. Other workflow
 and script changes reuse the queue's result, which ran them on the same tree.
-A fault that only a push to `main` would show in them waits for the daily or
-next fresh run. The backend suite
+A step that runs only on a push, such as the guidance check of the pushed
+range, waits for a merge that runs fresh checks. The backend suite
 runs independently every day and on manual dispatch. The single-stack
 Compose rehearsal, push-specific skill review, sandbox image freshness,
 label sync and release workflows keep their independent triggers. Development
