@@ -132,7 +132,7 @@ export function synthRefusal(
     case "storage-busy":
       return t.agentInstances.filesBusy(name);
     case "source-not-shared":
-      return copy["source-not-shared"](name, file);
+      return copy["source-not-shared"](name);
     default:
       return null;
   }

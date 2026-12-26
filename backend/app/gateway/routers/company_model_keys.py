@@ -55,6 +55,7 @@ ERRORS = {
     "last_model": "After this every model would be off, so it needs your confirmation.",
     "new_companies": new_companies.REFUSED,
     "address_changed": "The address of this model provider has changed. Enter the key again.",
+    "not_administrator": "Only administrators can manage model keys.",
 }
 
 
@@ -92,7 +93,7 @@ async def _admin(request: Request):
     try:
         yield company.Actor.of(user)
     except company.Conflict as exc:
-        refuse(str(exc), 429 if str(exc) == "busy" else 409, exc.facts)
+        refuse(str(exc), exc.status, exc.facts)
     except ProbeError as exc:
         refuse(exc.code)
     except SQLAlchemyError:

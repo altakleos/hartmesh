@@ -443,6 +443,8 @@ export function createEnUS(product: string): Translations {
             `${name}'s files are waiting for a change to be settled. If this does not clear, ask ${owner}.`,
           readerOwnerless: (name) =>
             `${name}'s files are waiting for a change to be settled. If this does not clear, ask an administrator to assign an owner to ${name}.`,
+          readerOwner: (name) =>
+            `${name}'s files are waiting for a change to be settled.`,
           otherConversation:
             "A file change in a conversation you are not in did not finish. You can accept the files as they are.",
           otherTask:
@@ -1268,8 +1270,8 @@ export function createEnUS(product: string): Translations {
           participantOwnerless: (name) =>
             `${name}'s files are full, so nothing new can start. Delete files of a conversation you are in or a conversation only you are in.`,
         },
-        "source-not-shared": (name, file) =>
-          `Only files in ${name}'s library, in its tasks or in Company shared can be given to a task. Save ${file} to the library first, then choose it from there.`,
+        "source-not-shared": (name) =>
+          `A file for a task must be in ${name}'s library, in a task of ${name} that whoever gives the file can open, or in Company shared where everyone ${name} is shared with can open it. Save the file to ${name}'s library first, then choose it from there.`,
         "same-owner": (person, name) =>
           `${person} already owns ${name}, so nothing was changed.`,
         "not-yours":
@@ -2727,6 +2729,7 @@ export function createEnUS(product: string): Translations {
         `${first}, ${second} and ${total - 2} more`,
     },
     composer: {
+      stopCurrent: "Stop current work",
       message: "Message",
       placeholder: "Type your message",
       attach: "Attach",

@@ -277,7 +277,10 @@ test("a model returning to service shows the ordinary wait until a reply arrives
     await page.goto(`/workspace/chats/${MOCK_THREAD_ID}`);
     const retry = page.getByRole("button", options);
     await retry.click();
-    const stop = page.getByRole("button", { name: "Stop", exact: true });
+    const stop = page.getByRole("button", {
+      name: "Stop current work",
+      exact: true,
+    });
     await expect(stop).toBeVisible();
     await expect(retry).toHaveCount(0);
     await expect(page.getByTestId("model-failure")).toBeFocused();

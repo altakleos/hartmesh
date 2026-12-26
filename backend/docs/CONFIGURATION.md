@@ -650,7 +650,8 @@ says `refused` (the key was not accepted), `limit` (the key is at its limit),
 429), `not_now` (HTTP 429 with no known quota error), `no_answer` or
 `timeout`. Provider rules take precedence. The Gateway commits the
 successful models in a single transaction even if the
-administrator has left; a Gateway that stops first saves nothing. A refusal
+administrator has closed the page; a Gateway that stops first saves nothing,
+and neither does one that finds the person no administrator any more. A refusal
 before the tests begin keeps its HTTP status; a save that fails at the end is
 told in the last line's `code` and `message`. A key saved at an address its
 provider description no longer gives is marked `address_changed: true` in

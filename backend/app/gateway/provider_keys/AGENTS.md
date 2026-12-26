@@ -96,7 +96,9 @@ Rows switched off and the chosen default live in `model_row_switches`,
 `0072_model_choices`; its downgrade refuses while a row is off or a record not
 written by the Gateway itself exists). `switch` and `choose_default` take
 `company._lock`, so they serialise with every key change, write the row and its
-event, then hold and warm. An act that would change nothing writes nothing: the
+event, then hold and warm. Every administrator's act, on search keys too, takes
+it through `company.lock_for`, which reads the role again: `not_administrator`
+(403). `Actor.of` marks an account; a start or a command has no role to read. An act that would change nothing writes nothing: the
 same administrator gets the facts back, anyone else `changed` with them.
 Refusals are `Conflict` codes: `absent`, `off`, `default` (switching off the
 default), `only_model`, `changed`. Routes: `routers/ai_models.py`

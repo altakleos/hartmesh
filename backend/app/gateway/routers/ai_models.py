@@ -38,6 +38,7 @@ ERRORS = {
     "busy": "Too many checks. Try again in a minute.",
     "missing": "This notice is no longer active.",
     "unchecked": "There are no active models to check.",
+    "not_administrator": "Only administrators can manage AI models.",
 }
 
 
@@ -50,7 +51,7 @@ async def _admin(request: Request):
     try:
         yield company.Actor.of(user)
     except company.Conflict as exc:
-        refuse(str(exc), 429 if str(exc) == "busy" else 409, exc.facts)
+        refuse(str(exc), exc.status, exc.facts)
     except SQLAlchemyError:
         refuse("unavailable", 503)
 

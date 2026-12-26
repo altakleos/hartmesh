@@ -483,3 +483,12 @@ describe("follow-up suggestions need a visible successful reply", () => {
     },
   );
 });
+
+describe("the button for the running reply", () => {
+  it("says what it stops, and shows the short word", () => {
+    serve();
+    compose();
+    const stop = screen.getByRole("button", { name: "Stop current work" });
+    expect(stop.textContent?.trim()).toBe("Stop");
+  });
+});
