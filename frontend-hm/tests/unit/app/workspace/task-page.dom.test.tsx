@@ -231,7 +231,7 @@ describe("the page of a synth's task", () => {
     expect(follows(result, task)).toBeTruthy();
     // The files and the history of that work wait below, so the earlier times follow its result.
     for (const besides of [
-      await screen.findByRole("region", { name: "Files" }),
+      await screen.findByRole("heading", { level: 3, name: "Files" }),
       screen.getByRole("button", { name: "History" }),
     ])
       expect(follows(task, besides)).toBeTruthy();
