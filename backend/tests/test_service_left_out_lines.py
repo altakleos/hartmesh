@@ -175,7 +175,7 @@ async def test_a_catalogue_tool_declares_runtime_for_injection(service_installat
     definition = runtime.stored_definitions()["sample-mail"]
     found = await runtime.discover_service_connection("sample-mail", expected_definition=definition)
     for tool in found.tools:
-        assert _get_all_injected_args(tool).runtime == "runtime", tool.name
+        assert _get_all_injected_args(tool).runtime, tool.name
 
 
 RULE = ServiceOmitted(field="skipped.reasonCounts", reason="reason", count="count", reasons={}, other=CountedText(other=LocalizedText(en="{n}", zh="{n}")))

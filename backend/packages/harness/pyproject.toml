@@ -29,14 +29,17 @@ dependencies = [
     "kubernetes>=30.0.0",
     # Lower bound reflects what the lockfile resolves and tests run against
     # (langgraph 1.2.9 pulls langchain >=1.3 transitively).
-    "langchain>=1.3",
+    # Upper bounds here, of langchain-core and of langgraph: with newer releases
+    # messages get an id when they are made, and a cleared goal comes back.
+    "langchain>=1.3,<1.5",
     "langchain-anthropic>=1.4.1",
+    "langchain-core<1.9",
     "langchain-deepseek>=1.0.1",
-    "langchain-mcp-adapters>=0.2.2",
+    "langchain-mcp-adapters>=0.2.2,<0.3",
     "langchain-openviking==0.1.0",
     "langchain-openai>=1.2.1",
     "langfuse>=3.4.1",
-    "langgraph>=1.2.9,<1.3",
+    "langgraph>=1.2.9,<1.2.15",
     "langgraph-api>=0.8.1",
     "langgraph-cli>=0.4.24",
     # Standalone Studio's pre-runtime persistence repair is validated against
@@ -45,6 +48,8 @@ dependencies = [
     "markdown-it-py>=4.2.0,<5",
     "markdownify>=1.2.2",
     "markitdown[all,xlsx]>=0.0.1a2",
+    # Version 2 renames what ``deerflow.mcp`` reads and speaks the protocol differently.
+    "mcp>=1.30,<2",
     "packaging>=24.2",
     "pillow>=12.3",
     "pydantic>=2.12.5",

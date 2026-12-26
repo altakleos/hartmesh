@@ -77,9 +77,8 @@ def _request_secrets(request: Any) -> dict[str, str]:
     """Return the run request's ``config.context.secrets``, or ``{}``.
 
     Prefer the runtime attached to the request: LangGraph's tool node injects it
-    into any tool parameter named ``runtime``, which covers both the pooled
-    stdio wrapper and ``langchain_mcp_adapters``' own HTTP/SSE tool. Fall back to
-    the ambient runtime for call paths outside a tool node.
+    into the parameter that every MCP tool has for it. Fall back to the ambient
+    runtime for call paths outside a tool node.
 
     Deliberately not read from ``langgraph.config.get_config()``: the run context
     is carried on the runtime, not on the ``RunnableConfig`` propagated to child
@@ -100,8 +99,7 @@ def build_context_headers_interceptor(extensions_config: ExtensionsConfig) -> An
     """
     mapping_by_server: dict[str, McpContextHeadersConfig] = {}
     # The server's static header spellings, so a mapped name that differs from
-    # the configured one only in case still *replaces* it at the adapter's
-    # case-sensitive connection merge instead of riding alongside it.
+    # the configured one only in case still *replaces* it instead of riding alongside it.
     spellings_by_server: dict[str, dict[str, str]] = {}
     for server_name, server_config in extensions_config.get_enabled_mcp_servers().items():
         context_headers = server_config.headers_from_context

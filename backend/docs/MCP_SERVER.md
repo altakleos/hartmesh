@@ -805,7 +805,7 @@ Declare interceptors in `extensions_config.json` using the `mcpInterceptors` fie
 }
 ```
 
-Each entry is a Python import path in `module:variable` format (resolved via `resolve_variable`). The variable must be a **no-arg builder function** that returns an async interceptor compatible with `MultiServerMCPClient`’s `tool_interceptors` interface, or `None` to skip.
+Each entry is a Python import path in `module:variable` format (resolved via `resolve_variable`). The variable must be a **no-arg builder function** that returns an async interceptor, or `None` to skip. An interceptor is called as `await interceptor(request, handler)`. `request` has `name`, `args`, `server_name`, `headers` and `runtime`; `request.override(name=…, args=…, headers=…)` returns a changed copy. It returns what `await handler(request)` gave it (`content`, `structuredContent`, `isError`), an answer of its own, or a LangChain `ToolMessage`.
 
 **Lifecycle.** Builders run once per enabled MCP server, not once per discovery.
 Tool discovery is server-scoped, so every server gets its own interceptor instance built
@@ -843,9 +843,7 @@ Read the run context from `request.runtime`, not from
 `langgraph.config.get_config()`. The context is carried on the LangGraph
 runtime, not on the `RunnableConfig` propagated to child runnables, so
 `get_config().get("context")` is `None` inside a tool call. LangGraph's tool
-node injects the runtime into any tool parameter named `runtime`, which is how
-both the pooled stdio wrapper and `langchain-mcp-adapters`' HTTP/SSE tool
-receive it. When the call originates outside a tool node, fall back to
+node injects the runtime into the tool's own parameter for it, on every transport. When the call originates outside a tool node, fall back to
 `langgraph.runtime.get_runtime()` (see
 `deerflow/mcp/context_headers.py::_current_runtime`).
 

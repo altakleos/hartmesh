@@ -14,6 +14,7 @@ from typing import Any, Literal
 from deerflow.config.extensions_config import ExtensionsConfig
 from deerflow.config.paths import get_paths
 from deerflow.constants import MCP_TMP_SUBDIR
+from deerflow.mcp import wire
 from deerflow.mcp.agent_auth import McpAgentAuthorizationError, bind_task_agent_authority, validate_task_agent_reference
 from deerflow.mcp.client import build_server_params
 from deerflow.mcp.context_headers import build_context_headers_interceptor
@@ -30,6 +31,7 @@ from deerflow.mcp.session_pool import (
 )
 from deerflow.mcp.tasks.ordinary import McpTaskConnectionUnavailableError
 from deerflow.mcp.tasks.runtime import get_mcp_task_oauth_token_manager
+from deerflow.mcp.tool_call import ToolCall
 from deerflow.mcp.user_config import PersonalMcpConfigSnapshot, load_user_mcp_config_if_changed
 from deerflow.mcp_scope import mcp_session_scope_key
 from deerflow.runtime.user_context import reset_current_user, set_current_user
@@ -302,10 +304,7 @@ class McpTaskToolCaller:
         interceptors: list[Any],
         connection_scope: MCPPoolDomain,
     ) -> Any:
-        from langchain_mcp_adapters.interceptors import MCPToolCallRequest
-        from langchain_mcp_adapters.sessions import create_session
-
-        async def execute(request: MCPToolCallRequest) -> Any:
+        async def execute(request: ToolCall) -> Any:
             call_kwargs: dict[str, Any] = {}
             if timeout_seconds:
                 call_kwargs["read_timeout_seconds"] = timedelta(seconds=timeout_seconds)
@@ -341,11 +340,11 @@ class McpTaskToolCaller:
             captured: BaseException | None = None
             call_result: Any | None = None
             # Bound transport entry and initialization together, keeping the
-            # adapter's AnyIO context managers in the same task for cleanup.
+            # library's AnyIO context managers in the same task for cleanup.
             try:
                 async with (
                     asyncio.timeout(session_init_timeout_seconds) as init_timeout,
-                    create_session(effective_connection) as remote_session,
+                    wire.open_remote_session(effective_connection) as remote_session,
                 ):
                     await remote_session.initialize()
                     # Tool calls have their own independent timeout below.
@@ -363,7 +362,7 @@ class McpTaskToolCaller:
                             )
                         else:
                             call_result = await call
-                    except BaseException as exc:  # preserve adapter disconnect semantics
+                    except BaseException as exc:  # raised after a clean disconnect
                         captured = exc
             except TimeoutError:
                 if not init_timeout.expired():
@@ -392,7 +391,7 @@ class McpTaskToolCaller:
         user_context_token = set_current_user(_TaskOwner(id=background_user_id)) if background_user_id is not None else None
         try:
             return await handler(
-                MCPToolCallRequest(
+                ToolCall(
                     name=tool_name,
                     args=arguments,
                     server_name=server_name,

@@ -15,7 +15,6 @@ from types import SimpleNamespace
 import pytest
 from langchain_core.tools import ToolException
 from langgraph.prebuilt.tool_node import ToolCallRequest
-from mcp.shared.exceptions import McpError
 from support.service_examples import example_catalogue
 from support.service_installation import service_installation  # noqa: F401 - fixture
 
@@ -24,6 +23,7 @@ from deerflow.config.ui_config import UiConfig
 from deerflow.mcp import service_connections as runtime
 from deerflow.mcp.service_answers import ASK_ADMIN_IT, ServiceBlocked
 from deerflow.mcp.service_catalog import ServiceClientDisplay
+from deerflow.mcp.tool_call import McpError
 
 VENDOR = "Sample Suite"
 REFUSAL = "Request refused: apps are turned off for this account. Contact the account's owner."

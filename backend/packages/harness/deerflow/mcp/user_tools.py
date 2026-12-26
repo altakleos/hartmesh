@@ -4,35 +4,20 @@ from __future__ import annotations
 
 import asyncio
 import functools
-import inspect
 import threading
 
 from langchain_core.tools import ToolException
 
 from deerflow.mcp.personal_access import require_personal_mcp_access
+from deerflow.mcp.tool_call import injected_runtime
 from deerflow.mcp.user_config import PersonalMcpConfigSnapshot, load_user_mcp_config, load_user_mcp_config_if_changed
 from deerflow.runtime.user_context import resolve_runtime_user_id
 from deerflow.tools.mcp_metadata import get_mcp_source
 from deerflow.tools.sync import make_sync_tool_wrapper
 
 
-def _runtime_parameter(coroutine) -> str:
-    """Name of the parameter LangGraph injects the ``ToolRuntime`` into.
-
-    Pooled stdio wrappers expose ``deerflow_runtime`` so a business argument
-    named ``runtime`` survives; HTTP/SSE tools keep ``langchain-mcp-adapters``'
-    own ``runtime`` parameter.
-    """
-    try:
-        parameters = inspect.signature(coroutine).parameters
-    except (TypeError, ValueError):
-        return "runtime"
-    return "deerflow_runtime" if "deerflow_runtime" in parameters else "runtime"
-
-
 def _guard(tool, owner: str, server_name: str):
     original = tool.coroutine
-    runtime_parameter = _runtime_parameter(original)
     snapshot: PersonalMcpConfigSnapshot | None = None
     snapshot_lock = threading.Lock()
 
@@ -45,7 +30,7 @@ def _guard(tool, owner: str, server_name: str):
 
     @functools.wraps(original)
     async def invoke(*args, **kwargs):
-        if resolve_runtime_user_id(kwargs.get(runtime_parameter)) != owner:
+        if resolve_runtime_user_id(injected_runtime(kwargs)) != owner:
             raise ToolException("This MCP connection belongs to another user")
         server = await asyncio.to_thread(current_connection)
         if server is None:

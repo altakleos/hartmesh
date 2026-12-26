@@ -23,7 +23,7 @@ from deerflow.config.extensions_config import ExtensionsConfig, McpServerConfig
 from deerflow.mcp.headers import apply_header_overrides, illegal_header_value_reason
 from deerflow.mcp.service_catalog import GENERAL_CHOICES, TOOL_NAME, LocalizedText, ServiceCatalog
 from deerflow.mcp.service_host_binding import connection_hosts, hosts_changed
-from deerflow.mcp.stateless_http import forms
+from deerflow.mcp.wire import forms
 from deerflow.persistence.service_connections.model import WITH, WITHOUT, ConnectionClientRow, ConnectionServiceRow, ServiceConnectionRow
 from deerflow.persistence.user.access import DisabledIdentityRow, holds_admin_role, issuer_key, local_account
 from deerflow.persistence.user.model import UserRow
@@ -644,8 +644,8 @@ def service_connection_interceptor(definition):
 
 
 async def _list_tools(definition, headers):
-    from deerflow.mcp.remote_calls import listing_ceiling
     from deerflow.mcp.tools import get_mcp_tools_by_server
+    from deerflow.mcp.wire import listing_ceiling
 
     name = _name(definition)
     admission = _Discovery(definition, headers)

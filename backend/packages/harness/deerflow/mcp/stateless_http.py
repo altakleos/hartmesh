@@ -5,7 +5,7 @@ Since ``2026-07-28`` every request stands alone: ``params._meta`` names version,
 client and capabilities, and headers repeat version, method and tool name.
 Servers that take either form answer 400 to a request with parts of each.
 
-``ask`` sends ``server/discover`` and ``forms`` remembers the outcome per
+``ask`` sends ``server/discover`` and ``wire.forms`` remembers the outcome per
 address, in this process. Real work is no test, because an older server may act
 on a request that it only half understands. The rules:
 
@@ -22,16 +22,11 @@ from __future__ import annotations
 
 import asyncio
 import base64
-import hashlib
 import logging
 import re
-import time
-from collections import OrderedDict
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
-from threading import Lock
 from typing import Any
-from urllib.parse import urlsplit
 from uuid import uuid4
 
 import httpx
@@ -40,12 +35,13 @@ from mcp.shared._httpx_utils import create_mcp_http_client, stream_within_origin
 from mcp.shared.exceptions import McpError
 from pydantic_core import from_json
 
+from deerflow.mcp.wire import CLEAR_SECONDS, STATELESS_VERSION, UNCLEAR_SECONDS, FormMemory, forms
+
+__all__ = ["CLEAR_SECONDS", "STATELESS_VERSION", "UNCLEAR_SECONDS", "FormMemory", "forms"]
+
 logger = logging.getLogger(__name__)
 
-STATELESS_VERSION = "2026-07-28"
 ASK_SECONDS = 3.0
-CLEAR_SECONDS = 3600.0
-UNCLEAR_SECONDS = 600.0
 
 _UNSUPPORTED_VERSION, _HEADER_MISMATCH, _UNKNOWN_METHOD = -32022, -32020, -32601
 _INVALID_PARAMS, _MISSING_CAPABILITY = -32602, -32021
@@ -55,48 +51,6 @@ _ACCOUNT_OR_MOMENT = frozenset({401, 403, 429})
 
 class NotAnAnswer(ValueError):
     """The server replied, but not with an MCP message that answers the request."""
-
-
-class FormMemory:
-    """Which form each address took last. Bounded, in memory, and never the only way to the truth."""
-
-    def __init__(self, limit: int = 256) -> None:
-        self._limit = limit
-        self._entries: OrderedDict[str, tuple[float, bool]] = OrderedDict()
-        self._lock = Lock()  # Listings run on more than one event loop.
-
-    @staticmethod
-    def _key(connection: dict[str, Any]) -> str:
-        # The query can tell two services apart, and can hold a credential.
-        url = urlsplit(connection["url"])
-        return hashlib.sha256(repr((url.scheme, url.hostname, url.port, url.path, url.query)).encode()).hexdigest()
-
-    def known(self, connection: dict[str, Any]) -> bool | None:
-        with self._lock:
-            entry = self._entries.get(self._key(connection))
-        return entry[1] if entry is not None and time.monotonic() < entry[0] else None
-
-    def remember(self, connection: dict[str, Any], stateless: bool, seconds: float) -> None:
-        key = self._key(connection)
-        with self._lock:
-            self._entries[key] = (time.monotonic() + seconds, stateless)
-            self._entries.move_to_end(key)
-            if len(self._entries) > self._limit:
-                self._entries.popitem(last=False)
-
-    def forget(self, connection: dict[str, Any]) -> None:
-        with self._lock:
-            self._entries.pop(self._key(connection), None)
-
-    def clear(self) -> None:
-        with self._lock:
-            self._entries.clear()
-
-    def __len__(self) -> int:
-        return len(self._entries)
-
-
-forms = FormMemory()
 
 
 @dataclass(frozen=True)

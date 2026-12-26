@@ -184,7 +184,9 @@ class IssuedConnectionInventory(list):
 
 
 def _original_name(tool, item):
-    return tool.name.removeprefix(item.name + "_") if item.server.tool_name_prefix else tool.name
+    from deerflow.mcp.tool_call import original_tool_name
+
+    return original_tool_name(tool, item.name, prefixed=item.server.tool_name_prefix)
 
 
 # Some transports finish handshakes during cancellation. Retain their tasks
@@ -468,9 +470,9 @@ class InstanceConnectionTool(BaseTool):
         except Exception as exc:
             from deerflow.mcp.discovery_errors import discovery_failure
             from deerflow.mcp.oauth import McpOAuthReauthorizationRequired
-            from deerflow.mcp.remote_calls import replaying
             from deerflow.mcp.service_answers import ServiceBlocked
             from deerflow.mcp.service_questions import ConnectionChangedError, ServiceAsksFirst, ServiceQuestionExpired
+            from deerflow.mcp.wire import replaying
 
             if isinstance(exc, ServiceAsksFirst):
                 if self.service_id and await self._kept_meanwhile(resolve):

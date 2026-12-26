@@ -46,9 +46,9 @@ from langgraph.types import Command
 from deerflow.agents.interaction_policy import resolve_run_interaction_policy
 from deerflow.agents.middlewares.tool_result_meta import append_notice_for_model
 from deerflow.mcp import service_questions as words
-from deerflow.mcp.remote_calls import Replay, client_identity, replaying
 from deerflow.mcp.service_answers import ServiceBlocked
 from deerflow.mcp.service_questions import MAX_ROUNDS, ServiceAsksFirst, ServiceForm, ServiceQuestionExpired, input_responses
+from deerflow.mcp.wire import Replay, client_identity, replaying
 from deerflow.runtime.user_context import resolve_runtime_user_id
 
 logger = logging.getLogger(__name__)

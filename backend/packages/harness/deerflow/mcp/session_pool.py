@@ -60,6 +60,7 @@ from mcp import ClientSession
 from mcp.shared.exceptions import McpError
 from mcp.types import CONNECTION_CLOSED
 
+from deerflow.mcp.local_session import open_local_session
 from deerflow.mcp_scope import mcp_scope_belongs_to_thread, mcp_scope_owner, mcp_scope_thread
 
 logger = logging.getLogger(__name__)
@@ -484,9 +485,7 @@ class MCPSessionPool:
         expected_binding: ServerBinding,
     ) -> None:
         """Own one MCP session and fence promotion against binding replacement."""
-        from langchain_mcp_adapters.sessions import create_session
-
-        cm = create_session(connection)
+        cm = open_local_session(connection)
         try:
             session = await cm.__aenter__()
         except BaseException as error:
