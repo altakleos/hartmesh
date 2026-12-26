@@ -595,7 +595,9 @@ History and freshly prepared mountless chats stay available. Unqualified runtime
 cannot adopt, replace or remove native or unknown containers; mountless creations
 use provider-specific names and never reuse cached native routing.
 
-Host commands run through `nsenter -m -t 1`. Every verb holds the pool's exclusive
+Host commands run through `nsenter -m -t 1`; one that reaches its time limit is
+reported by name. The host's `/etc/fstab` is replaced through `/proc/1/root`, and
+only that file and its directory are flushed. Every verb holds the pool's exclusive
 lock, inherited by host tools so it remains held if the CLI process dies during
 offline repair or growth. `prepare --at-start` bounds its entire child process group at 600 seconds;
 the process exits zero so startup can continue, while its JSON document retains

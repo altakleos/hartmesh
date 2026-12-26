@@ -315,11 +315,13 @@ def operator(tmp_path, monkeypatch):
         if args[0] == "cat":
             p = Path(args[1])
             return p.read_text(encoding="utf-8") if p.exists() else ""
-        if args[0] == "sh":
-            Path(args[-1]).write_text(kwargs["input"], encoding="utf-8")
+        if args[0] == "readlink":
+            return os.path.realpath(args[-1]) + "\n"
         return ""
 
     monkeypatch.setattr(si.Host, "run", host_run)
+    monkeypatch.setattr(si, "HOST_ROOT", Path("/"))
+    (tmp_path / "fstab").touch()
     original_statvfs = si.os.statvfs
     monkeypatch.setattr(si.os, "statvfs", lambda p: SimpleNamespace(f_blocks=50 << 30, f_frsize=1, f_bavail=48 << 30, f_favail=1_000_000) if Path(p) == tmp_path / "spaces" else original_statvfs(p))
     tool = si.StorageInitializer(tmp_path, si.parse_plan({"HARTMESH_USERS": "2", "HARTMESH_SYNTHS": "3"}), capacities=dict.fromkeys(si.KINDS, 32 << 20), fstab_path=tmp_path / "fstab")
@@ -360,10 +362,10 @@ def test_inventory_is_republished_after_each_slot_by_replace_and_fsync(operator,
     tool = operator[0]
     original, counts = si.os.replace, []
 
-    def replace(source, destination):
+    def replace(source, destination, **kwargs):
         if Path(destination) == tool.manifest:
             counts.append(len(json.loads(Path(source).read_text(encoding="utf-8"))["volumes"]))
-        return original(source, destination)
+        return original(source, destination, **kwargs)
 
     monkeypatch.setattr(si.os, "replace", replace)
     tool.prepare()
@@ -724,7 +726,7 @@ def test_a_relabel_that_cannot_be_published_is_a_problem_the_run_goes_on_past_an
     if failure == "no-room":
         monkeypatch.setattr(si.tempfile, "mkstemp", refuse)
     elif failure == "replace":
-        monkeypatch.setattr(si.os, "replace", refuse)
+        monkeypatch.setattr(si.os, "replace", lambda source, target, **kwargs: refuse() if target == tool.manifest else real_replace(source, target, **kwargs))
     else:
         monkeypatch.setattr(si.StorageInitializer, "sync_directory", refuse)
     doc = tool.prepare()
@@ -1189,17 +1191,113 @@ def test_fstab_sync_reports_unwritable_fstab_and_preserves_inventory(operator, m
     tool.prepare()
     before = tool.manifest.read_bytes()
     tool.fstab_path.write_text("# operator text\n", encoding="utf-8")
-    original = si.Host.run
 
-    def readonly(self, *args, **kwargs):
-        if args[0] == "sh":
-            raise si.Refused("Read-only file system")
-        return original(self, *args, **kwargs)
+    def readonly(*args, **kwargs):
+        raise OSError(errno.EROFS, "Read-only file system")
 
-    monkeypatch.setattr(si.Host, "run", readonly)
-    with pytest.raises(si.Refused, match="/etc/fstab cannot be written: Read-only file system"):
+    monkeypatch.setattr(si.os, "replace", readonly)
+    with pytest.raises(si.Refused, match="/etc/fstab cannot be written: .*Read-only file system"):
         tool.fstab_sync()
     assert tool.manifest.read_bytes() == before and tool.fstab_path.read_text(encoding="utf-8") == "# operator text\n"
+    assert not list(tool.fstab_path.parent.glob("fstab.*")), "the unused copy stayed behind"
+
+
+def test_fstab_sync_flushes_only_the_new_file_and_its_directory(operator, monkeypatch, tmp_path):
+    """``sync`` in any form may flush the whole filesystem, gigabytes after an image pull."""
+    tool, _, commands = operator
+    tool.prepare()
+    real = tmp_path / "real" / "fstab"
+    real.parent.mkdir()
+    real.write_text("# operator text\n", encoding="utf-8")
+    real.chmod(0o604)
+    tool.fstab_path.unlink()
+    tool.fstab_path.symlink_to(real)
+    steps, fsync, replace = [], os.fsync, os.replace
+
+    def observed_fsync(fd):
+        path = Path(os.readlink(f"/proc/self/fd/{fd}"))
+        steps.append(("fsync", path.name.partition(".hartmesh.")[0], path.read_text(encoding="utf-8") if path.is_file() else None))
+        fsync(fd)
+
+    def observed_replace(*args, **kwargs):
+        steps.append(("replace",))
+        replace(*args, **kwargs)
+
+    monkeypatch.setattr(si.os, "fsync", observed_fsync)
+    monkeypatch.setattr(si.os, "replace", observed_replace)
+    commands.clear()
+    assert tool.fstab_sync()["changed"] is True
+
+    assert {command[0] for command in commands} == {"cat", "readlink"}
+    text = real.read_text(encoding="utf-8")
+    assert text.startswith("# operator text\n") and si.BEGIN in text
+    # Durable content before the rename, and a durable rename after it.
+    assert steps == [("fsync", "fstab", text), ("replace",), ("fsync", "real", None)]
+    assert tool.fstab_path.is_symlink() and stat.S_IMODE(real.stat().st_mode) == 0o604
+    assert [path.name for path in real.parent.iterdir()] == ["fstab"]
+
+
+def test_a_host_command_at_its_limit_is_refused_by_name_without_its_input(tmp_path, monkeypatch, capsys):
+    shim = tmp_path / "nsenter"
+    shim.write_text('#!/bin/sh\nshift 4\nexec "$@"\n', encoding="utf-8")
+    shim.chmod(0o700)
+    monkeypatch.setenv("PATH", str(tmp_path) + os.pathsep + os.environ["PATH"])
+    with pytest.raises(si.Refused) as refused:
+        si.Host().run("sleep", "30", input="SECRET-INPUT", timeout=1)
+    assert str(refused.value) == "sleep did not finish on the host within 1 s"
+
+    # The verb may have done part of its work, so its document does not claim that nothing was changed.
+    monkeypatch.setenv("HARTMESH_DATA_DIR", str(tmp_path / "pool"))
+    monkeypatch.setattr(si.StorageInitializer, "setup", lambda self, **kwargs: self.pool.mkdir(parents=True, exist_ok=True))
+    monkeypatch.setattr(si.os, "fchown", lambda *args: None)
+
+    def slow(self):
+        raise refused.value
+
+    monkeypatch.setattr(si.StorageInitializer, "preflight", slow)
+    assert si.main(["status"]) == 1
+    doc = json.loads(capsys.readouterr().out)
+    assert doc["error"] == "sleep did not finish on the host within 1 s" and doc["note"] == "failed; run the verb again"
+
+
+def _at_its_limit(monkeypatch, name):
+    """Let every host command of that name run into its limit, and keep the rest as they are."""
+    fake = si.Host.run
+
+    def run(self, *args, **kwargs):
+        if args[0] == name:
+            raise si.Unfinished(f"{name} did not finish on the host within 30 s")
+        return fake(self, *args, **kwargs)
+
+    monkeypatch.setattr(si.Host, "run", run)
+
+
+def test_prepare_reports_an_fstab_step_at_its_limit_and_keeps_its_result(operator, monkeypatch):
+    tool = operator[0]
+    _at_its_limit(monkeypatch, "readlink")
+    doc = tool.prepare()
+    assert doc["verdict"] == "incomplete" and len(doc["spaces"]) == 6
+    assert [problem for problem in doc["problems"] if "/etc/fstab cannot be written: readlink did not finish on the host within 30 s" in problem]
+
+
+def test_a_mount_at_its_limit_is_never_followed_by_a_filesystem_check(operator, monkeypatch):
+    tool, mounted, commands = operator
+    tool.prepare()
+    spec = next(iter(tool.load().volumes.values()))
+    monkeypatch.setattr(si, "read_ext4_identity", lambda path: spec.filesystem_uuid)
+    mounted.discard(spec.mount_path)
+    commands.clear()
+    _at_its_limit(monkeypatch, "mount")
+    row = tool.slot_state(spec, repair=True)
+    assert row["state"] == "needs-fsck" and row["detail"] == "mount did not finish on the host within 30 s"
+    assert "e2fsck" not in {command[0] for command in commands}
+
+
+@pytest.mark.parametrize("name", ["sh", "test"])
+def test_a_check_of_the_host_at_its_limit_is_not_read_as_something_missing(operator, monkeypatch, name):
+    _at_its_limit(monkeypatch, name)
+    with pytest.raises(si.Unfinished, match=f"{name} did not finish on the host"):
+        PREFLIGHT(operator[0])
 
 
 def test_prepare_at_start_exits_zero_and_reports_real_returncode(monkeypatch, capsys):
