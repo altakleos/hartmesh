@@ -9,11 +9,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Operator upgrade
 
-- MCP connections no longer use the package `langchain-mcp-adapters`, and it is not installed any more. **Before upgrading, change an MCP interceptor of your own (`mcpInterceptors`) that imports `langchain_mcp_adapters`: take `ToolCall` (for `MCPToolCallRequest`) and `ToolAnswer` from `deerflow.mcp.tool_call`. Until it loads, the MCP servers in `extensions_config.json` give no tools.** An extension that needs the package cannot be installed beside this version.
-- An entry of `mcpInterceptors` that does not load for any reason now does the same. Before, it was skipped with a warning, and calls went out without its check or header. The log, `make doctor` and the connection check in Settings say so. Personal connections and connections from the catalogue never used interceptors and are not affected. **Before upgrading, if `mcpInterceptors` is set, restart the Gateway, use an MCP tool in a chat, and search the log for these three warnings: `Failed to load MCP interceptor`, `returned non-callable` and `mcpInterceptors must be a list of strings`. Repair or remove what they name.** Only the line `my_package.mcp.auth:build_auth_interceptor` from the example file is still skipped.
-- Background tasks load interceptors only when the Gateway starts. If one does not load then, stored tasks wait and are not given up; after the repair, restart the Gateway.
-- `${NAME}` in the `env` of a personal stdio MCP connection, an administrator's own included, and in every connection where `DEER_FLOW_TENANT_WRITTEN_ENDPOINTS=on`, is now ordinary text. Before, the Gateway put the value of its own environment variable there. Connections that the operator configured still get the value; a name that is not set is logged.
-- A call of a local MCP server ends with "Connection closed" when its session is closed. Before, it could wait for good.
 - Upgrade the application and move the catalogue to `operator/product/connections/` together. Roll both back together. The previous version reports the new pack as unreadable. Either mismatch makes saved services unavailable.
 
 ### Service requests
@@ -66,8 +61,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Connections, switches, and saved setups for absent services are kept. Their connections read **Not available** until the service is restored in the pack and the Gateway is restarted.
 
 - Stored credentials are used only on their original service hosts. A changed host requires reconnecting or re-entering a client secret. The operator pack report lists the affected connections.
-- An MCP interceptor of your own (`mcpInterceptors`) now receives the product's request type instead of the client library's. Its fields (`name`, `args`, `server_name`, `headers`, `runtime`) and `override(...)` are the same; only a comparison with the library's class has to change.
-- A file, other than a picture, that an MCP service names by a link reaches the model as text with its name and, for a web address, the link. This now holds for every kind of connection. An error answer without text says what it consisted of.
 
 ### Web search
 
