@@ -1046,3 +1046,36 @@ test.describe("where the task is at home", () => {
       }
     });
 });
+
+// The dialog gives the focus back while the answer is still out, so a button
+// that cannot have the focus then loses it, however late the answer is.
+test("@phone the button keeps the focus while everyone is being asked, and asks once", async ({
+  page,
+}) => {
+  const server = await serve(page, "question");
+  await open(page);
+  let answer: () => void = () => undefined;
+  const held = new Promise<void>((resolve) => (answer = resolve));
+  await page.route("**/api/synth-tasks/**/open-to-everyone", async (route) => {
+    await held;
+    await route.fallback();
+  });
+  server.answers = [{ status: 409, json: { detail: "x" } }];
+  const ask = page.getByRole("button", { name: "Ask everyone", exact: true });
+  const asks = page.getByRole("dialog", { name: "Ask everyone?" });
+  await ask.press("Enter");
+  await expect(asks.getByRole("button", { name: "Cancel" })).toBeFocused();
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Enter");
+  await expect(asks).toHaveCount(0);
+  await expect(ask).toHaveAttribute("aria-busy", "true");
+  await expect(ask).toBeFocused();
+  // It cannot be pressed twice.
+  await expect(ask).toBeDisabled();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  answer();
+  await expect(page.getByText(/^That did not work/)).toBeVisible();
+  await expect(ask).toBeFocused();
+  expect(server.sent).toHaveLength(1);
+});
