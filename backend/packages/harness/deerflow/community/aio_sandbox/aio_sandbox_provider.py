@@ -92,7 +92,7 @@ from deerflow.utils.file_io import await_drained
 from .aio_sandbox import AioSandbox
 from .backend import SANDBOX_LOCAL_PROVIDER_READY_TIMEOUT, DestroyOutcome, SandboxBackend, SandboxCreationError, normalize_ready_timeout, wait_for_sandbox_ready, wait_for_sandbox_ready_async
 from .local_backend import ChatMountMismatch, LocalContainerBackend, NativeSlotContainer
-from .native_creation import NATIVE_CREATE_RESERVATION, NativeCreateBridge, NativeCreateHandoffs
+from .native_creation import NATIVE_CREATE_RESERVATION, NativeCreateBridge, NativeCreateHandoffs, NativeCreateUnconfirmed
 from .native_retirement import NativeRetirementScope
 from .native_teardown import begin_native_lease, end_native_lease, native_cleanup
 from .native_teardown_execution import destructive_scope, eligible_teardowns, recover_teardowns, retirement_scope
@@ -131,6 +131,10 @@ IDLE_CHECK_INTERVAL = _SHARED_IDLE_CHECK_INTERVAL
 # when DeerFlow's configured execution capacity cannot fit.
 _AIO_DEFAULT_MAX_SHELL_SESSIONS = 10
 _SHELL_SESSION_HEADROOM = 3
+
+# The clock that decides whether a slow start may be made once more. Bound to a
+# name so tests can drive it.
+_monotonic = time.monotonic
 
 # How long an acquisition waits for a replica slot before the budget refuses
 # it. Short on purpose: the saturation this catches is the overlap at the edges
@@ -5117,6 +5121,19 @@ class AioSandboxProvider(WarmPoolLifecycleMixin[SandboxInfo], SandboxProvider):
         if self._managed_pool_required() and info.provenance == PROVENANCE_CREATED and outcome is not DestroyOutcome.ABSENT:
             self._quarantine_after_failed_destroy(sandbox_id, info, DestroyOutcome.UNKNOWN, identity=info.owner)
 
+    @staticmethod
+    def _may_repeat_slow_start(sandbox_id: str, error: Exception, repeat_until: float | None) -> bool:
+        """Whether this failed create may be made once more under the same slot and lock.
+
+        Only for an attempt that ran out of time before its container was requested
+        and is proved withdrawn, and only while the readiness budget, counted from the
+        first attempt, has not passed. ``None`` says the one repeat is used.
+        """
+        if repeat_until is None or not isinstance(error, NativeCreateUnconfirmed) or not error.only_slow or _monotonic() >= repeat_until:
+            return False
+        logger.warning("Sandbox %s was slow to start and its attempt was withdrawn; trying once more", sandbox_id)
+        return True
+
     def _create_sandbox(self, thread_id: str | None, sandbox_id: str, *, user_id: str | None = None, allow_eviction: bool = True) -> str:
         effective_user_id = self._effective_acquire_user_id(user_id)
         with self._owner_admission_scope(effective_user_id):
@@ -5183,25 +5200,32 @@ class AioSandboxProvider(WarmPoolLifecycleMixin[SandboxInfo], SandboxProvider):
                 # between): send no create, rather than build a set only to
                 # stop it. The ``finally`` below releases the slot.
                 raise _AcquisitionCancelledError(sandbox_id)
-            record_create_attempt()
-            try:
-                with phase_span(TurnPhase.SANDBOX_CREATE):
-                    info = self._backend.create(
-                        thread_id,
-                        sandbox_id,
-                        extra_mounts=extra_mounts or None,
-                        user_id=effective_user_id,
-                        provision_lark_cli_runtime=provision_lark_cli_runtime,
-                        provision_lark_cli_broker=provision_lark_cli_broker,
-                        **create_kwargs,
-                    )
-            except SandboxCreationError as exc:
-                record_failed_attempt()
-                self._cleanup_failed_creation(sandbox_id, exc.info)
-                raise
-            except Exception:
-                record_failed_attempt()
-                raise
+            repeat_until = _monotonic() + budget
+            while True:
+                record_create_attempt()
+                try:
+                    with phase_span(TurnPhase.SANDBOX_CREATE):
+                        info = self._backend.create(
+                            thread_id,
+                            sandbox_id,
+                            extra_mounts=extra_mounts or None,
+                            user_id=effective_user_id,
+                            provision_lark_cli_runtime=provision_lark_cli_runtime,
+                            provision_lark_cli_broker=provision_lark_cli_broker,
+                            **create_kwargs,
+                        )
+                    break
+                except SandboxCreationError as exc:
+                    record_failed_attempt()
+                    self._cleanup_failed_creation(sandbox_id, exc.info)
+                    raise
+                except Exception as exc:
+                    record_failed_attempt()
+                    if not self._may_repeat_slow_start(sandbox_id, exc, repeat_until):
+                        raise
+                    if _acquisition_cancelled():
+                        raise _AcquisitionCancelledError(sandbox_id) from exc
+                    repeat_until = None
             self._record_create_provenance(info)
             self._own_before_readiness(sandbox_id, info)
 
@@ -5367,26 +5391,32 @@ class AioSandboxProvider(WarmPoolLifecycleMixin[SandboxInfo], SandboxProvider):
             if isinstance(self._backend, RemoteSandboxBackend):
                 create_kwargs["skills_container_path"] = self._configured_skills_container_path()
             budget = self.sandbox_ready_timeout()
-            record_create_attempt()
-            try:
-                with phase_span(TurnPhase.SANDBOX_CREATE):
-                    info = await run_sync_lifecycle_operation(
-                        self._backend.create,
-                        thread_id,
-                        sandbox_id,
-                        extra_mounts=extra_mounts or None,
-                        user_id=effective_user_id,
-                        provision_lark_cli_runtime=provision_lark_cli_runtime,
-                        provision_lark_cli_broker=provision_lark_cli_broker,
-                        **create_kwargs,
-                    )
-            except SandboxCreationError as exc:
-                record_failed_attempt()
-                await run_sync_lifecycle_operation(self._cleanup_failed_creation, sandbox_id, exc.info)
-                raise
-            except Exception:
-                record_failed_attempt()
-                raise
+            repeat_until = _monotonic() + budget
+            while True:
+                record_create_attempt()
+                try:
+                    with phase_span(TurnPhase.SANDBOX_CREATE):
+                        info = await run_sync_lifecycle_operation(
+                            self._backend.create,
+                            thread_id,
+                            sandbox_id,
+                            extra_mounts=extra_mounts or None,
+                            user_id=effective_user_id,
+                            provision_lark_cli_runtime=provision_lark_cli_runtime,
+                            provision_lark_cli_broker=provision_lark_cli_broker,
+                            **create_kwargs,
+                        )
+                    break
+                except SandboxCreationError as exc:
+                    record_failed_attempt()
+                    await run_sync_lifecycle_operation(self._cleanup_failed_creation, sandbox_id, exc.info)
+                    raise
+                except Exception as exc:
+                    # A Stop during the attempt arrives as its cancellation, not here.
+                    record_failed_attempt()
+                    if not self._may_repeat_slow_start(sandbox_id, exc, repeat_until):
+                        raise
+                    repeat_until = None
             self._record_create_provenance(info)
             # Ownership is blocking store IO, offloaded like every other step here.
             await run_sync_lifecycle_operation(self._own_before_readiness, sandbox_id, info)

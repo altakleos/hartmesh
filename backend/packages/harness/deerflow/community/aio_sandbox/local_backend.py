@@ -69,8 +69,10 @@ def _native_creation_diagnostic(error: NativeCreateUnconfirmed, *, withdrawn: bo
         frames, traceback = [], current.__traceback__
         while traceback is not None:
             code = traceback.tb_frame.f_code
-            frames.append({"file": bounded_name(Path(code.co_filename).name), "function": bounded_name(code.co_name), "line": traceback.tb_lineno})
-            frames = frames[-2:]
+            # The frames of a child's wait would push out the step that waited.
+            if code.co_filename != subprocess.__file__:
+                frames.append({"file": bounded_name(Path(code.co_filename).name), "function": bounded_name(code.co_name), "line": traceback.tb_lineno})
+                frames = frames[-3:]
             traceback = traceback.tb_next
         cause = {"type": bounded_name(type(current).__name__), "origin": frames}
         for field in ("errno", "returncode"):
@@ -1540,7 +1542,7 @@ class LocalContainerBackend(SandboxBackend):
                         self._forget_unknown_cleanup_port(sandbox_id, port)
                 break
             except NativeCreateUnconfirmed as exc:
-                withdrawn = self._withdraw_unsubmitted(native_bridge, exc.handoff, sandbox_id)
+                withdrawn = exc.withdrawn = self._withdraw_unsubmitted(native_bridge, exc.handoff, sandbox_id)
                 if proxy_state is not None:
                     self._release_failed_restricted_port(sandbox_id, port, proxy_state)
                 elif withdrawn:

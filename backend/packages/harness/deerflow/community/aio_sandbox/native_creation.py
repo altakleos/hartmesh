@@ -7,6 +7,7 @@ including when the awaiting caller is cancelled after its worker completes.
 
 import json
 import re
+import subprocess
 from contextlib import nullcontext
 from contextvars import ContextVar
 from dataclasses import dataclass, field
@@ -240,6 +241,23 @@ class NativeCreateUnconfirmed(StorageHostUnqualified):
     def __init__(self, handoff=None):
         super().__init__("Native creation is unconfirmed; retain its evidence and capacity")
         self.handoff = handoff
+        # Set only by the backend that withdrew the attempt: its journal record is gone
+        # and its own sidecars and networks were read as absent.
+        self.withdrawn = False
+
+    @property
+    def only_slow(self):
+        """The attempt ran out of time before its primary was sent, and is proved gone.
+
+        This alone permits another request. A refusal is no slowness, and a request
+        that was sent may still produce a container.
+        """
+        cause, seen = self.__cause__, 0
+        while cause is not None and seen < 8:
+            if isinstance(cause, subprocess.TimeoutExpired):
+                return self.withdrawn
+            cause, seen = cause.__cause__, seen + 1
+        return False
 
 
 class NativeCreateBridge:
