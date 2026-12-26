@@ -265,17 +265,15 @@ def test_cost_follows_each_recorded_choice_without_relabeling_old_usage(client, 
     monkeypatch.setattr(console, "get_app_config", lambda: SimpleNamespace(models=models))
     usage = client.get("/api/console/usage").json()
     assert usage["total_tokens"] == 1620
-    assert usage["total_cost"] == pytest.approx(0.0019)
-    assert client.get("/api/console/stats").json()["total_cost"] == pytest.approx(0.0019)
     runs = {r["run_id"]: r for r in client.get("/api/console/runs").json()["runs"]}
-    assert runs["r1"]["cost"] == pytest.approx(0.0019)
     if client.role == "admin":
+        assert usage["total_cost"] == pytest.approx(0.0019)
+        assert client.get("/api/console/stats").json()["total_cost"] == pytest.approx(0.0019)
+        assert runs["r1"]["cost"] == pytest.approx(0.0019)
         assert set(usage["by_model"]) == {"minimax-m2", "gpt-x", "qwen"}
         assert runs["r1"]["model_name"] == "minimax-m2"
     else:
         assert set(usage["by_model"]) == {"wide", "fast"}
-        assert usage["by_model"]["wide"]["cost"] == pytest.approx(0.0009)
-        assert usage["by_model"]["fast"]["cost"] == pytest.approx(0.001)
         assert runs["r1"]["model_name"] == "wide"
         assert runs["r2"]["model_name"] is None
 
@@ -289,12 +287,32 @@ def test_batch_cost_and_totals_include_items_with_unknown_attribution(client, mo
     monkeypatch.setattr(console, "_visible_batch_usage", AsyncMock(return_value=items))
     usage = client.get("/api/console/usage").json()
     assert usage["total_tokens"] == 1620 + 48 and usage["total_batch_items"] == 4
-    assert usage["total_cost"] == pytest.approx(0.00003)
     if client.role == "admin":
+        assert usage["total_cost"] == pytest.approx(0.00003)
         assert set(usage["by_model"]) == {"minimax-m2", "gpt-x", "qwen", "entry", "spare", "ambiguous", "absent"}
     else:
         assert set(usage["by_model"]) == {"chosen"}
         assert usage["by_model"]["chosen"]["tokens"] == 24
+
+
+@pytest.mark.parametrize("client", ["user", "admin"], indirect=True)
+def test_only_an_administrator_is_told_what_runs_cost(client, session_factory, monkeypatch):
+    _insert_batch_items(session_factory)
+    config = _priced_config()
+    config.row_of = lambda name: name
+    monkeypatch.setattr(console, "get_app_config", lambda: config)
+    stats = client.get("/api/console/stats").json()
+    runs = client.get("/api/console/runs", params={"limit": 50}).json()["runs"]
+    usage = client.get("/api/console/usage").json()
+
+    told = [stats["total_cost"], usage["total_cost"], *(run["cost"] for run in runs), *(day["cost"] for day in usage["days"]), *(model["cost"] for model in usage["by_model"].values())]
+    currencies = [stats["currency"], usage["currency"]]
+    # What was used is everybody's to read.
+    assert stats["total_tokens"] > 0 and usage["total_tokens"] > 0 and any(run["total_tokens"] for run in runs)
+    if client.role == "admin":
+        assert stats["total_cost"] > 0 and usage["total_cost"] > 0 and currencies == ["CNY", "CNY"]
+    else:
+        assert set(told) == {None} and currencies == [None, None]
 
 
 # Existing checks for provider buckets exercise the administrator's view.
@@ -490,6 +508,7 @@ class TestPricing:
         assert usage["by_model"]["unpriced-evaluator"]["cost"] is None
         assert usage["by_model"]["minimax-m2"]["cost"] == pytest.approx(_R1_COST_CACHED + _R2_COST)
 
+    @_legacy_breakdown
     def test_missing_usage_outside_window_does_not_taint_window_cost(self, client, session_factory, monkeypatch):
         monkeypatch.setattr(console, "get_app_config", lambda: _priced_config())
         _mark_missing_usage(session_factory, "r4")
@@ -497,6 +516,7 @@ class TestPricing:
         usage = client.get("/api/console/usage").json()
         assert usage["total_cost"] == pytest.approx(_R1_COST_CACHED + _R2_COST)
 
+    @_legacy_breakdown
     def test_other_users_missing_usage_does_not_taint_scoped_cost(self, client, session_factory, monkeypatch):
         monkeypatch.setattr(console, "get_app_config", lambda: _priced_config())
         monkeypatch.setattr(console, "get_current_user", AsyncMock(return_value="user-a"))
@@ -535,6 +555,7 @@ class TestPricing:
         assert usage["by_model"]["minimax-m2"]["cost"] is None
         assert usage["by_model"]["profile-alias"]["cost"] is None
 
+    @_legacy_breakdown
     def test_mixed_currencies_disable_cost_reporting(self, client, monkeypatch, caplog):
         monkeypatch.setattr(
             console,
@@ -626,6 +647,7 @@ class TestPricing:
         assert by_id["r1"]["cost"] == pytest.approx(_R1_COST_CACHED)
         assert by_id["r3"]["cost"] is None  # unpriced model
 
+    @_legacy_breakdown
     def test_cache_hits_billed_at_miss_price_without_hit_price(self, client, monkeypatch):
         """No input_cache_hit_per_million configured → conservative upper bound."""
         monkeypatch.setattr(console, "get_app_config", lambda: _priced_config(cache_hit_price=None))
@@ -661,9 +683,9 @@ class TestPricing:
         gpt_cost = 1000 * 2.5e-6 + 500 * 10e-6
         runs = client.get("/api/console/runs", params={"limit": 50}).json()
         row = next(r for r in runs["runs"] if r["run_id"] == "r-snapshot")
-        assert row["cost"] == pytest.approx(gpt_cost + _R1_COST_UNCACHED)
         usage = client.get("/api/console/usage").json()
         if client.role == "admin":
+            assert row["cost"] == pytest.approx(gpt_cost + _R1_COST_UNCACHED)
             assert usage["by_model"]["gpt-4o-2024-08-06"]["cost"] == pytest.approx(gpt_cost)
         else:
             # A provider snapshot must never become a member-facing choice.
@@ -741,6 +763,7 @@ class TestMalformedUsageTolerance:
         # The bucket still exists (the run happened) but contributes no tokens.
         assert resp.json()["by_model"]["minimax-m2"]["tokens"] == 1200 + 300
 
+    @_legacy_breakdown
     def test_run_cost_ignores_malformed_counters_but_keeps_legacy_fallback(self, session_factory, monkeypatch, client):
         _insert_usage_row(session_factory, "r-junk", {"minimax-m2": {"input_tokens": "n/a", "output_tokens": "n/a"}})
         monkeypatch.setattr(console, "get_app_config", lambda: _priced_config())
@@ -750,6 +773,7 @@ class TestMalformedUsageTolerance:
         row = next(r for r in runs["runs"] if r["run_id"] == "r-junk")
         assert row["cost"] == pytest.approx(_R1_COST_UNCACHED)
 
+    @_legacy_breakdown
     def test_run_cost_survives_counters_beyond_float_range(self, session_factory, monkeypatch, client):
         # A JSON integer is not bounded by the float range: 10**400 parses as
         # an exact int, and dividing it by a million raised OverflowError out

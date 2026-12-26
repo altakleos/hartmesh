@@ -27,7 +27,9 @@ browser's current UTC offset and attribute a run to its creation date.
 items then follow that zone's calendar days across daylight saving changes. It
 overrides `tz_offset_minutes`, and an unknown zone returns 422.
 The page reuses the existing `/api/console` APIs; their optional cost and currency
-fields and server-side pricing configuration remain supported.
+fields and server-side pricing configuration remain supported. Cost and currency
+are answered to an administrator only; for anybody else, and for a personal
+access token, they are `null`.
 See [dashboard behavior and design](../../frontend/docs/token-usage-dashboard.md).
 
 ## Workspace

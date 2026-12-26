@@ -13,7 +13,7 @@ from _config_singleton_guard import restore_config_singletons  # noqa: F401 -- a
 from langchain_core.messages import AIMessage
 from sqlalchemy import text
 from starlette.datastructures import URL
-from test_ai_models_routes import admin, app, gateway  # noqa: F401 - fixtures
+from test_ai_models_routes import _person, admin, app, gateway, rows  # noqa: F401 - fixtures
 from test_company_model_keys import catalogue as catalogue
 from test_company_model_keys import remote as remote
 from test_lead_agent_model_resolution import lead_agent_module
@@ -130,6 +130,30 @@ def bound(app, admin, opened, monkeypatch):  # noqa: F811
         return who_can_see_here.bind_for_the_ai(request_of(app, role), config, user_id, thread_id=chat, origin=origin, alone=alone, locale=locale)
 
     return bind
+
+
+def test_a_switch_is_in_the_next_answer(app, admin, bound, monkeypatch):  # noqa: F811
+    """On a page somebody has open, at its next load; in a chat already running, at the next question."""
+    person = _person(app)
+    read = bound()
+    # Read anew as in the product: the fixture holds one configuration still.
+    monkeypatch.setattr(who_can_see_here, "get_app_config", get_app_config)
+    last = rows(admin)[-1]
+    shown = next(model for model in admin.get("/api/models").json()["models"] if model["name"] == last)
+    name = shown.get("display_name") or last
+
+    def page() -> str:
+        parts = person.get("/api/who-can-see").json()["parts"]
+        return str([dict(company["facts"]).get("Runs") for part in parts for block in part["blocks"] for company in block.get("companies", ())])
+
+    def answer() -> str:
+        return asyncio.run(read("Slim", None))
+
+    assert name in page() and name in answer()
+    for on in (False, True):
+        assert admin.put("/api/ai-models/switch", json={"name": last, "on": on}).status_code == 200
+        assert (name in page()) is on
+        assert (name in answer()) is on
 
 
 @pytest.mark.asyncio

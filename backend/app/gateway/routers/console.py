@@ -62,7 +62,7 @@ class ConsoleStatsResponse(BaseModel):
     total_threads: int = Field(..., description="Conversation threads owned by the current user")
     total_agents: int = Field(..., description="Custom agents owned by the current user")
     total_tokens: int = Field(..., description="Tokens consumed across all recorded runs")
-    total_cost: float | None = Field(default=None, description="Estimated spend across priced runs; null when pricing is unavailable or any call explicitly lacks usage")
+    total_cost: float | None = Field(default=None, description="Estimated spend across priced runs, for an administrator; null otherwise, when pricing is unavailable or any call explicitly lacks usage")
     currency: str | None = Field(default=None, description="Display currency taken from the first configured pricing entry")
 
 
@@ -80,7 +80,7 @@ class ConsoleRunItem(BaseModel):
     duration_seconds: float | None = Field(default=None, description="Wall-clock duration; live elapsed time for active runs")
     total_tokens: int = 0
     message_count: int = 0
-    cost: float | None = Field(default=None, description="Estimated spend for this run; null when unpriced or any call explicitly lacks usage")
+    cost: float | None = Field(default=None, description="Estimated spend for this run, for an administrator; null otherwise, when unpriced or any call explicitly lacks usage")
     error: str | None = Field(default=None, description="Error excerpt for failed runs")
 
 
@@ -100,7 +100,7 @@ class ConsoleUsageDay(BaseModel):
     output_tokens: int = 0
     runs: int = 0
     batch_items: int = Field(default=0, description="Subagent batch items with an attempt whose usage was written this day; those tokens are included above")
-    cost: float | None = Field(default=0.0, description="Estimated spend for the day across priced runs; null when any call explicitly lacks usage")
+    cost: float | None = Field(default=0.0, description="Estimated spend for the day across priced runs, for an administrator; null otherwise and when any call explicitly lacks usage")
 
 
 class ConsoleUsageModelBreakdown(BaseModel):
@@ -108,7 +108,7 @@ class ConsoleUsageModelBreakdown(BaseModel):
 
     tokens: int = 0
     runs: int = Field(default=0, description="Runs that used this model (non-exclusive)")
-    cost: float | None = Field(default=None, description="Estimated spend for this model; null when unpriced or any call explicitly lacks usage")
+    cost: float | None = Field(default=None, description="Estimated spend for this model, for an administrator; null otherwise, when unpriced or any call explicitly lacks usage")
     input_tokens: int = Field(default=0, description="Input tokens attributed to this model")
     cache_read_tokens: int = Field(default=0, description="Prompt-cache-hit input tokens attributed to this model")
 
@@ -121,7 +121,7 @@ class ConsoleUsageResponse(BaseModel):
     total_tokens: int
     total_runs: int
     total_batch_items: int = Field(default=0, description="Subagent batch items in the window; they are not runs, but their tokens are included in the totals and by_model")
-    total_cost: float | None = Field(default=None, description="Estimated spend for the window; null when pricing is unavailable or any call explicitly lacks usage")
+    total_cost: float | None = Field(default=None, description="Estimated spend for the window, for an administrator; null otherwise, when pricing is unavailable or any call explicitly lacks usage")
     currency: str | None = Field(default=None, description="Display currency taken from the first configured pricing entry")
 
 
@@ -386,6 +386,16 @@ def _run_cost(
     return _token_cost(input_tokens, output_tokens, price)
 
 
+async def _prices_shown(request: Request) -> dict[str, _ModelPricing]:
+    """The prices this reader's figures are worked out with: none but for an administrator.
+
+    Without a price no amount and no currency is answered; what was used still is.
+    """
+    if not administrator_session(request):
+        return {}
+    return await asyncio.to_thread(_build_pricing_map)
+
+
 # ---------------------------------------------------------------------------
 # Endpoints
 # ---------------------------------------------------------------------------
@@ -405,7 +415,7 @@ async def console_stats(request: Request) -> ConsoleStatsResponse:
     run_where = (RunRow.operation_kind == "run", *await _own_runs(request, user_id))
     thread_where = await _own_threads(request, user_id)
 
-    pricing = await asyncio.to_thread(_build_pricing_map)
+    pricing = await _prices_shown(request)
 
     async with sf() as session:
         total_runs = await session.scalar(select(func.count()).select_from(RunRow).where(*run_where)) or 0
@@ -505,7 +515,7 @@ async def console_runs(
     async with sf() as session:
         rows = (await session.execute(stmt)).all()
 
-    pricing = await asyncio.to_thread(_build_pricing_map)
+    pricing = await _prices_shown(request)
     has_more = len(rows) > limit
     now = datetime.now(UTC)
     items: list[ConsoleRunItem] = []
@@ -579,19 +589,19 @@ async def console_usage(
     async with sf() as session:
         rows = (await session.execute(stmt)).scalars().all()
 
+    pricing = await _prices_shown(request)
+    by_row = not administrator_session(request)
     day_buckets: dict[str, ConsoleUsageDay] = {}
     for i in range(days):
         d = (start_local + timedelta(days=i)).isoformat()
-        day_buckets[d] = ConsoleUsageDay(date=d)
+        day_buckets[d] = ConsoleUsageDay(date=d, cost=None if by_row else 0.0)
 
-    pricing = await asyncio.to_thread(_build_pricing_map)
     by_model: dict[str, ConsoleUsageModelBreakdown] = {}
     total_tokens = 0
     total_runs = 0
     total_cost = 0.0 if pricing else None
     missing_models: set[str] = set()
     missing_model_prices: set[int] = set()
-    by_row = not administrator_session(request)
     for row in rows:
         created = _as_utc(row.created_at)
         if created is None:
