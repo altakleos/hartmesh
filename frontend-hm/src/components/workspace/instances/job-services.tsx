@@ -130,7 +130,8 @@ export function useServiceNeeds(synth: Synth, needs: readonly ServiceNeed[]) {
   // A page that is laid out anew builds the card again, which then tells it.
   const person = user?.id;
   const telling = useRef<CardReturn | null>(null);
-  telling.current = holds ? line.from : null;
+  // The new card may be gone, too, before it has read the services.
+  telling.current = holds ? line.from : arrived?.again ? arrived : null;
   useEffect(
     () => () => {
       if (person && telling.current)
@@ -138,9 +139,9 @@ export function useServiceNeeds(synth: Synth, needs: readonly ServiceNeed[]) {
           client,
           person,
           synth.id,
-          telling.current,
+          { ...telling.current, again: true },
           () => undefined,
-          1000,
+          3000,
         );
     },
     [client, person, synth.id],

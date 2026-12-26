@@ -18,8 +18,10 @@ import {
   TaskRow,
   type RowTone,
 } from "@/components/workspace/tasks/task-row";
+import type { WorkRecord } from "@/core/agent-instances/api";
 import type { RefusalReader } from "@/core/agent-instances/refusals";
 import {
+  holderOf,
   openRowRank,
   type AssignmentRow,
   type AssignmentRowState,
@@ -28,7 +30,7 @@ import { useI18n } from "@/core/i18n/hooks";
 import { assignmentPagesTranslations } from "@/core/i18n/locales/assignment-pages";
 import { taskListsTranslations } from "@/core/i18n/locales/task-lists";
 import type { SynthTask } from "@/core/synth-tasks/api";
-import { groupTimed, taskEnd } from "@/core/tasks/state";
+import { groupTimed, taskEnd, taskStanding } from "@/core/tasks/state";
 
 /** A row of a synth's list: a task at set times, or work without a time. */
 export type ListRow = AssignmentRow | { id: string; task: SynthTask };
@@ -93,9 +95,35 @@ const LOOK: Partial<Record<AssignmentRowState, [LucideIcon, RowTone]>> = {
   changes: [CircleHelpIcon, "quiet"],
 };
 
+/**
+ * The id of whom a waiting row waits for, null for nobody. Undefined where the
+ * server does not say whose the tasks are: then it is the synth's owner.
+ */
+export function waitsFor(
+  row: ListRow,
+  record: WorkRecord | undefined,
+  user: string | undefined,
+  reader: RefusalReader,
+): string | null | undefined {
+  const task = "task" in row ? row.task : record;
+  if (task?.mine === undefined) return undefined;
+  // An older question, one without a request, is only for its giver and the synth's owner.
+  const asksReader =
+    !!task.open_to_everyone &&
+    ("task" in row
+      ? taskStanding(row.task).kind === "question"
+      : row.state !== "review" &&
+        (!!record?.human_input_request_id || reader.isOwner));
+  if (user && (task.mine || asksReader)) return user;
+  return "task" in row
+    ? row.task.synth.owner_id
+    : holderOf(record!, reader.owner !== null);
+}
+
 export function TaskListRow({
   row,
   reader,
+  waits: { forYou, name },
   giver,
   current,
   select,
@@ -103,6 +131,8 @@ export function TaskListRow({
 }: {
   row: ListRow;
   reader: RefusalReader;
+  /** Whom it waits for, if it waits: the reader, or somebody by name, or nobody. */
+  waits: { forYou: boolean; name: string | null };
   /** Who gave it, where it was not the reader. */
   giver: string | null;
   current: boolean;
@@ -118,6 +148,7 @@ export function TaskListRow({
         task={row.task}
         mine={reader.isOwner}
         owner={reader.owner}
+        asked={forYou}
         selected={current}
         // Its work can be another one by the time somebody comes back to it.
         data-assignment-row={row.task.id}
@@ -157,16 +188,16 @@ export function TaskListRow({
     );
   else {
     const words =
-      waits && !reader.isOwner
-        ? reader.owner === null
+      waits && !forYou
+        ? name === null
           ? copy.waitingForOwner
           : asks
-            ? copy.waitingFor(reader.owner)
-            : texts.waitsReview(reader.owner)
+            ? copy.waitingFor(name)
+            : texts.waitsReview(name)
         : copy.row[row.state === "due" ? "notStarted" : row.state];
     status = (
       <>
-        {(waits && reader.isOwner) || row.state === "working" ? (
+        {(waits && forYou) || row.state === "working" ? (
           <Strong>{words}</Strong>
         ) : (
           words
@@ -180,7 +211,7 @@ export function TaskListRow({
       title={row.title}
       line={giver && texts.givenBy(giver)}
       icon={icon}
-      tone={asks && !reader.isOwner ? "quiet" : tone}
+      tone={asks && !forYou ? "quiet" : tone}
       status={status}
       selected={current}
       data-assignment-row={row.id}

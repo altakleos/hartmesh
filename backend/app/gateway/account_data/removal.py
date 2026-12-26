@@ -38,6 +38,7 @@ from deerflow.persistence.service_connections.model import ServiceConnectionRow
 from deerflow.persistence.spaces.files import SpaceBackingRow
 from deerflow.persistence.spaces.model import SpaceRow
 from deerflow.persistence.telegram_bots.model import TelegramBotLinkRow
+from deerflow.persistence.thread_meta import ThreadMetaRepository
 from deerflow.persistence.thread_meta.model import ThreadMetaRow
 from deerflow.persistence.user.access import AccountWorkRow
 from deerflow.persistence.user.model import UserRow
@@ -216,7 +217,10 @@ class Removal:
         return {"chats": waiting, **{f"chats{BECAUSE}{reason}": which for reason, which in because.items()}}
 
     async def _nobodys(self, account_id: str) -> set[str]:
-        """Conversations whose own row gives no owner, from before accounts, with something of this person's in them. Whose they are has to be decided by somebody."""
+        """Conversations whose own row gives no owner, from before accounts, with something of this person's in them. Whose they are has to be decided by somebody.
+
+        One that is proved to be theirs gets them as its owner, and goes with their others.
+        """
         named = {thread_id for _path, ids in await run_file_io(_chat_folders, account_id) for thread_id in ids}
         async with self._sf() as session:
             there = await _tables(session)
@@ -226,7 +230,14 @@ class Removal:
             listed, exist = sorted(named), set()
             for start in range(0, len(listed), AT_ONCE):
                 exist |= set(await session.scalars(sa.select(ThreadMetaRow.thread_id).where(ThreadMetaRow.thread_id.in_(listed[start : start + AT_ONCE]), ThreadMetaRow.user_id.is_(None))))
-        return {thread_id for thread_id in exist if await whose(self._app, self._sf, account_id, thread_id) is Proof.DOUBT}
+        waiting = set()
+        for thread_id in exist:
+            proof = await whose(self._app, self._sf, account_id, thread_id, going=True)
+            if proof is Proof.DOUBT:
+                waiting.add(thread_id)
+            elif proof is Proof.THEIRS:
+                await ThreadMetaRepository(self._sf).claim_unowned(thread_id, account_id)
+        return waiting
 
     async def _memory(self, mine: Claim) -> dict[str, int]:
         account_id = mine.account_id

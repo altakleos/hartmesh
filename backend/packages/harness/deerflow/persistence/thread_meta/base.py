@@ -157,7 +157,7 @@ class ThreadMetaStore(abc.ABC):
 
     @abc.abstractmethod
     async def check_access(self, thread_id: str, user_id: str, *, require_existing: bool = False) -> bool:
-        """Check if ``user_id`` has access to ``thread_id``."""
+        """Check if ``user_id`` has access to ``thread_id``: a row's owner alone has it, a missing row gives ``not require_existing``."""
         pass
 
     @abc.abstractmethod

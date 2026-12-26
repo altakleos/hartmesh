@@ -1165,6 +1165,12 @@ async def _create_thread_locked(body: ThreadCreateRequest, request: Request, thr
     authority = getattr(thread_store, "instance_authority", None)
     if isinstance(authority, AgentConversations) and await authority.binding(thread_id) is not None:
         raise HTTPException(404, "Thread not found")
+    if body.thread_id is not None:
+        from app.gateway.unowned_chats import may_use, persons_of
+
+        persons = [exact_owner] if exact_owner is not None else persons_of(request, request.state.auth.user)
+        if not await may_use(request, thread_store, thread_id, persons, require_existing=False):
+            raise HTTPException(404, "Thread not found")
     record = await _get_or_create_thread_record(body, request, thread_store, thread_id, thread_owner_kwargs, exact_owner=exact_owner)
     config = {"configurable": {"thread_id": thread_id, "checkpoint_ns": ""}}
     try:

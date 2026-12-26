@@ -229,7 +229,8 @@ def test_external_memory_is_listed(pack):  # noqa: F811
 # ── an administrator ──────────────────────────────────────────────────────────
 
 
-def test_an_administrator_reads_each_model_and_what_a_switch_changes(pack):  # noqa: F811
+def test_an_administrator_reads_each_model_and_what_a_switch_changes(pack, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(where_text_goes, "WHERE_TEXT_GOES_READY", True)
     pack.off = {"several", "nobody", "alone"}
     pack.key("passed", address="https://box.test:8443/v1")
     pack.models[0]["starts_off"] = True
@@ -280,22 +281,28 @@ def costs(pack) -> dict:  # noqa: F811
 def test_an_administrator_reads_what_each_model_costs_beside_the_default(pack):  # noqa: F811
     for model, more in zip(pack.models, (cost(1), cost(2.5), cost(0.1, listed="2026-01-02"), cost(1, currency="BBB"), {}), strict=True):
         model.update(more)
-    told = {"step": "times", "times": "2.5", "prices_of": "2026-12-01", "included_runs_out_sooner": True}
+    told = {"step": "times", "times": "2.5", "costly": True, "prices_of": "2026-12-01"}
     assert costs(pack) == {
-        "own": None,
+        # The unit of the comparison.
+        "own": {"step": "same", "times": "1", "costly": False, "prices_of": "2026-12-01"},
         "passed": told,
-        "several": {"step": "much_less", "times": None, "prices_of": "2026-01-02", "included_runs_out_sooner": False},
+        "several": {"step": "much_less", "times": "0.1", "costly": False, "prices_of": "2026-01-02"},
         "nobody": None,
         "alone": None,
     }
     # Beside another default all of it is another.
     pack.shared["default"] = "passed"
-    assert (costs(pack)["own"]["step"], costs(pack)["passed"]) == ("half", None)
+    assert (costs(pack)["own"]["times"], costs(pack)["passed"]["times"]) == ("0.4", "1")
     # Also of a model that is off.
     pack.off = {"own"}
     assert costs(pack)["own"]["step"] == "half"
     text = json.dumps(person(pack))
-    assert not any(word in text for word in ("cost", "2.5", "much_less", "billed"))
+    assert not any(word in text for word in ("cost", "times", "0.4", "much_less", "billed", "prices", "budget"))
+    # With nothing to compare it with, the default has no number either.
+    for model in pack.models[1:]:
+        model.pop("pricing", None)
+    pack.shared["default"] = "own"
+    assert set(costs(pack).values()) == {None}
 
 
 def test_billed_by_replaces_the_comparison_for_a_company_key(pack):  # noqa: F811
@@ -335,11 +342,24 @@ def test_the_pages_read_these_very_answers(pack):  # noqa: F811
     pages_read("each_person", person(pack))
 
 
-def test_a_customer_charged_for_each_use_has_nothing_that_runs_out(pack):  # noqa: F811
-    pack.models[0].update(cost(1))
-    pack.models[1].update(cost(3))
+def test_a_budget_is_spoken_of_only_with_the_providers_line_and_its_key_first(pack):  # noqa: F811
+    assert administrator(pack)["budget"] is False
+    pack.shared = {"included": {"en": "Enough for all", "zh": "够用"}}
+    assert administrator(pack)["budget"] is True
     pack.customer = {"format": 2, "company_keys": {"first": True}}
-    assert costs(pack)["passed"] == {"step": "times", "times": "3", "prices_of": "2026-12-01", "included_runs_out_sooner": False}
+    assert administrator(pack)["budget"] is False
+
+
+def test_the_maker_is_told_where_it_is_one_of_those_that_get_the_text(tmp_path):
+    put(tmp_path, "makers/orchard.json", {"format": 1, "id": "orchard", "name": "Orchard", "models": ["relay:own", "relay:passed"]})
+    provider(tmp_path, "relay", "own", "passed", "else", passes_on=True)
+    company(tmp_path, "fallowmere", runs=["relay:own", "relay:passed", "relay:else"])
+    company(tmp_path, "orchard-works", makers=["orchard"], runs=["relay:own"])
+    pack = Pack(tmp_path)  # noqa: F811
+    pack.models = [row(name) for name in ("own", "passed", "else")]
+    answer = administrator(pack)
+    ids = {entry["ref"]: entry["name"] for entry in answer["companies"]}
+    assert {model["name"]: ids.get(model["maker"]) for model in answer["models"]} == {"own": "Orchard Works", "passed": None, "else": None}
 
 
 def test_the_maker_is_told_to_get_nothing_only_where_that_is_known(tmp_path):

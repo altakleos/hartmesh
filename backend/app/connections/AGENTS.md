@@ -19,7 +19,7 @@ the transaction that stores the connection (`switch_on_with_connection`).
 A person's own sign-in may carry a `synth` (behind `synth_start.SYNTH_START_READY`).
 A new connection, not a renewed one, is then switched on for it after being
 stored, by `change_personal_grant`, which asks again whether the person may use
-the synth and may switch (`may_switch`, the rule of the switch's route); a chosen
+the synth and may switch (`may_switch`, what the switch's route asks; switching off asks nothing more); a chosen
 `without` is not given once the lists are gone. A refusal keeps the connection and
 the return line says so. An
 administrator's such attempt switches the service on too, only with `switch_on`

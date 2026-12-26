@@ -2,6 +2,8 @@ Decide new tables and columns in `app/gateway/account_data/register.py`.
 
 `0095_thread_model_choices`: a chosen model or thinking time blocks downgrade.
 
+`0094_first_page`: any row blocks downgrade.
+
 `0093_sign_in_choice`: a sign-in under way that named `without` blocks downgrade.
 
 `0091_connection_choice`, `0092_company_choice`: switches and company connections in
@@ -19,8 +21,6 @@ A new query on another free-text JSON column needs the same repair.
 `0086_password_links` (not resets), `0083_held_while_off`: a row blocks downgrade.
 
 `0085_account_work`: a row or an unchanged act blocks downgrade.
-
-`0094_first_page`: any row blocks downgrade.
 
 `0084_batch_item_stop`: stop record.
 

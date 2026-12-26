@@ -349,11 +349,10 @@ def test_browser_session_messages_keep_per_user_filter(mixed_owner_store: Memory
 
 
 def test_missing_thread_meta_keeps_owner_isolation_for_internal_callers() -> None:
-    """owner_check also authorizes missing-meta (legacy shared) threads.
+    """Without a metadata row, a thread with somebody else's run is not the acting owner's.
 
-    There, unfiltered reads would expose other users' persisted runs to the
-    acting owner's internal caller, so the raw trusted owner stays the filter
-    — the exact value ``start_run`` stamps on run rows (#5448 review P1).
+    One whose runs all carry their raw id, the exact value ``start_run``
+    stamps on run rows, is.
     """
     thread_store = MemoryThreadMetaStore(InMemoryStore())  # no metadata row at all
     run_store = _RecordingRunStore()
@@ -380,11 +379,7 @@ def test_missing_thread_meta_keeps_owner_isolation_for_internal_callers() -> Non
             headers={INTERNAL_OWNER_USER_ID_HEADER_NAME: OWNER_RAW},
         )
 
-    assert listed.status_code == 200
-    assert listed.json() == []
-    assert page.status_code == 200
-    assert page.json()["data"] == []
-    assert single.status_code == 404
+    assert [listed.status_code, page.status_code, single.status_code] == [404, 404, 404]
     # The acting owner's own raw-stamped runs remain visible: seed one and
     # confirm it comes back through the same endpoints.
     owned_store = _RecordingRunStore()
@@ -405,13 +400,13 @@ def test_missing_thread_meta_keeps_owner_isolation_for_internal_callers() -> Non
 
 
 def test_null_owner_thread_meta_keeps_owner_isolation_for_internal_callers() -> None:
-    """NULL-owner meta rows (shared/pre-auth data) isolate by raw owner too."""
+    """A NULL-owner meta row (pre-auth data) with somebody else's run is not the acting owner's either."""
     thread_store = MemoryThreadMetaStore(InMemoryStore())
     asyncio.run(
         thread_store.create(
             THREAD_ID,
             assistant_id=None,
-            user_id=None,  # shared / pre-auth: meta row exists with NULL owner
+            user_id=None,  # pre-auth: meta row exists with NULL owner
         )
     )
     run_store = _RecordingRunStore()
@@ -434,9 +429,7 @@ def test_null_owner_thread_meta_keeps_owner_isolation_for_internal_callers() -> 
             headers={INTERNAL_OWNER_USER_ID_HEADER_NAME: OWNER_RAW},
         )
 
-    assert listed.status_code == 200
-    assert listed.json() == []
-    assert single.status_code == 404
+    assert [listed.status_code, single.status_code] == [404, 404]
 
 
 def test_established_ownership_still_reads_thread_runs_unfiltered(mixed_owner_store: MemoryRunStore) -> None:
@@ -472,12 +465,8 @@ def test_established_ownership_still_reads_thread_runs_unfiltered(mixed_owner_st
     assert recovery.status_code == 200 and recovery.text.startswith("event: gap\n")
 
 
-def test_ownerless_internal_caller_default_filter_on_missing_meta() -> None:
-    """Without an owner header the synthetic "default" identity is the filter.
-
-    Pins the owner-less fallback branch of ``_run_scope_user_id``: a run
-    stamped with another owner's raw id stays hidden on missing-meta threads.
-    """
+def test_ownerless_internal_caller_gets_no_missing_meta_thread_of_an_owner() -> None:
+    """Without an owner header the caller is the synthetic "default" identity, and the thread is another's."""
     thread_store = MemoryThreadMetaStore(InMemoryStore())  # no meta row
     run_store = _RecordingRunStore()
     _seed_run(run_store, "run-owner-777", user_id=OWNER_RAW, status="success")
@@ -492,8 +481,7 @@ def test_ownerless_internal_caller_default_filter_on_missing_meta() -> None:
     with client:
         response = client.get(f"/api/threads/{THREAD_ID}/runs")
 
-    assert response.status_code == 200
-    assert response.json() == []
+    assert response.status_code == 404
 
 
 def test_subresource_reads_stay_owner_isolated_without_meta() -> None:
@@ -712,7 +700,7 @@ def test_helper_fallback_paths_keep_per_user_filter_for_browser_sessions() -> No
 
 
 def test_token_usage_isolated_without_meta_for_internal_callers() -> None:
-    """Token-usage aggregate honors the acting owner's raw stamp (#5484 r4)."""
+    """The aggregate of a thread that two people wrote in is nobody's without a row."""
     thread_store = MemoryThreadMetaStore(InMemoryStore())  # no meta row
     run_store = _RecordingRunStore()
     _seed_run(run_store, "run-owner-777", user_id=OWNER_RAW, status="success")
@@ -735,15 +723,13 @@ def test_token_usage_isolated_without_meta_for_internal_callers() -> None:
             headers={INTERNAL_OWNER_USER_ID_HEADER_NAME: OWNER_RAW},
         )
 
-    assert response.status_code == 200
-    body = response.json()
-    assert body["total_tokens"] == 111
-    assert body["total_runs"] == 1
+    assert response.status_code == 404
 
 
-def test_token_usage_narrowed_for_browser_sessions_without_meta() -> None:
-    """Browser sessions on shared threads see only their own spend too."""
-    thread_store = MemoryThreadMetaStore(InMemoryStore())  # no meta row
+def test_token_usage_narrowed_for_browser_sessions() -> None:
+    """Browser sessions see only their own spend on a thread of theirs that somebody else wrote in."""
+    thread_store = MemoryThreadMetaStore(InMemoryStore())
+    asyncio.run(thread_store.create(THREAD_ID, assistant_id=None, user_id=str(BROWSER_USER_ID)))
     run_store = _RecordingRunStore()
     _seed_run(run_store, "run-owner-777", user_id=OWNER_RAW, status="success")
     _seed_run(run_store, "run-browser", user_id=str(BROWSER_USER_ID), status="success")

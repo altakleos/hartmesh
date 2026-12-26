@@ -83,8 +83,11 @@ def _count(count: int | None) -> str:
 def _mark_line(info: RowInfo, use: Use, would: bool) -> str:
     people = None if use.people is None else use.people.get(info.name, 0)
     custom = None if use.agents is None else use.agents.get(info.name, 0)
-    switches = "would switch off" if would else "switches off"
-    return f"the mark {switches} {info.name}. Users within 30 days: {_count(people)}. Custom agents: {_count(custom)}"
+    if info.will_start_off:
+        said = f"the mark on {info.name} does not act yet; once the pages about it are open, it switches the model off"
+    else:
+        said = f"the mark {'would switch off' if would else 'switches off'} {info.name}"
+    return f"{said}. Users within 30 days: {_count(people)}. Custom agents: {_count(custom)}"
 
 
 def _default_lines(infos: Iterable[RowInfo], now: str | None, was: str | None) -> list[str]:
@@ -139,7 +142,7 @@ def report(config, catalog: ProviderCatalog, use: Use, *, would: bool = False, k
         "marks": [
             *_default_lines(infos, config.default_row(), was),
             *(f"{name}: the mark has no effect, an administrator had it as the default before" for name in sorted(kept)),
-            *(_mark_line(info, use, would) for info in infos if info.starts_off),
+            *(_mark_line(info, use, would) for info in infos if info.starts_off or info.will_start_off),
         ],
         "companies": gaps(catalog, everyone, models),
     }

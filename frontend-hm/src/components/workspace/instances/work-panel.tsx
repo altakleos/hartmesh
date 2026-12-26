@@ -14,7 +14,12 @@ import {
   usePersonNames,
 } from "@/components/workspace/person-name";
 import { TaskForm } from "@/components/workspace/tasks/task-form";
-import { openness, TaskSwitch } from "@/components/workspace/tasks/task-open";
+import {
+  AskEveryone,
+  openness,
+  TaskSwitch,
+  useTurning,
+} from "@/components/workspace/tasks/task-open";
 import { useKept } from "@/components/workspace/tasks/use-kept";
 import {
   synthURL,
@@ -27,13 +32,19 @@ import {
   takeRefusal,
   type Refusal,
 } from "@/core/agent-instances/errors";
-import type { AgentBlock } from "@/core/agent-instances/presentation";
+import {
+  hasCeiling,
+  type AgentBlock,
+} from "@/core/agent-instances/presentation";
 import {
   synthRefusal,
   type RefusalReader,
 } from "@/core/agent-instances/refusals";
 import { isOwner, type SynthDetail } from "@/core/agent-instances/synths";
-import { assignmentTitle } from "@/core/agent-instances/work-presentation";
+import {
+  assignmentTitle,
+  holderOf,
+} from "@/core/agent-instances/work-presentation";
 import type { WorkPolicy } from "@/core/agents/types";
 import { markRead, type InputRequest } from "@/core/attention/api";
 import { readAccessible } from "@/core/attention/read";
@@ -51,11 +62,11 @@ import { useSpaceActionSignal } from "@/core/spaces/lifetime";
 import type { Given } from "@/core/synth-tasks/api";
 import { copyOf } from "@/core/synth-tasks/form";
 import { addressOf } from "@/core/synth-tasks/given";
-import { useTaskOf } from "@/core/synth-tasks/hooks";
+import { useOthersTasks, useTaskOf } from "@/core/synth-tasks/hooks";
 import { taskURL } from "@/core/tasks/state";
 import { takeRow } from "@/core/tasks/way-back";
 import { pathOfThread } from "@/core/threads/utils";
-import { useIsMobile } from "@/hooks/use-mobile";
+import { useOneColumn } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
 
 import { AreaFiles } from "./area-files";
@@ -74,6 +85,7 @@ import {
 } from "./assignment-questions";
 import { AssignmentResponseForm, writeDraft } from "./assignment-response-form";
 import { useSubmission } from "./assignment-submission";
+import { OthersTaskDetail, useOthersTitle } from "./others-task";
 import { useRefusalReader } from "./refusal-reader";
 import { SourceField } from "./source-field";
 import { useAssignmentList } from "./use-assignment-list";
@@ -180,10 +192,9 @@ function WorkControls({
   const account = useFileActionLifetime();
   const captureSignal = useSpaceActionSignal();
   const inspect = canRead;
-  const manage = inspect && canWrite && isOwner(instance);
   const collaborate = inspect && canWrite;
 
-  const narrow = useIsMobile(1024);
+  const narrow = useOneColumn();
   const task = attention?.task;
   const taskForm = useSynthTasks();
   const formBack = useRef<((action?: () => void) => void) | null>(null);
@@ -206,13 +217,6 @@ function WorkControls({
   const canOpenNew = !pending || pending.kind === "delegate";
   const creating = view === "new" && canOpenNew;
   const [newFormParent, setNewFormParent] = useState<string | null>(null);
-  const editing =
-    view === "edit" &&
-    manage &&
-    (!pending ||
-      (pending.kind === "command" &&
-        pending.body.action === "edit" &&
-        pending.work === initialWork));
   const selected =
     initialWork && /^[0-9a-f]{32}$/.test(initialWork) ? initialWork : null;
 
@@ -317,6 +321,14 @@ function WorkControls({
     instance.access,
   ];
   const records = useAssignmentList(key, instance.id, inspect, taskForm);
+  const othersKey = [...key, "others"];
+  const others = useOthersTasks(
+    othersKey,
+    instance.id,
+    inspect && taskForm && !attention && isOwner(instance),
+  );
+  const listPending = records.isPending || others.isLoading;
+  const listedOther = others.data?.find(({ id }) => id === selected);
   const detail = useQuery({
     queryKey: [...key, "record", selected],
     queryFn: ({ signal }) =>
@@ -325,8 +337,41 @@ function WorkControls({
     retry: false,
     staleTime: 0,
     gcTime: 0,
-    refetchInterval: 3000,
+    // While it is in the list of other people's, the answer stays the same.
+    refetchInterval: ({ state: { data } }) =>
+      data === null && listedOther ? false : 3000,
   });
+  // A task that went away meanwhile was in the same hands before.
+  const known = useKept(selected, detail.data);
+  // It leaves the list when it ends. What was open stays there, and says less.
+  const knownOther = useKept(selected, listedOther);
+  const other = detail.data === null ? (listedOther ?? knownOther) : undefined;
+  const othersTitle = useOthersTitle(other);
+  const searching = !other && detail.data === null && others.isLoading;
+  const whose = detail.data ?? known;
+  const held = whose && holderOf(whose, reader.owner !== null);
+  const heldBy = usePersonName(held ?? "", true);
+  const heldBySubject = usePersonName(held ?? "", "sentence");
+  const mine = whose?.mine;
+  // Without the switch a task is in the hands of the synth's owner.
+  const manage =
+    collaborate && (mine === undefined ? isOwner(instance) : !!mine);
+  const holder =
+    mine === undefined
+      ? reader
+      : {
+          name: instance.name,
+          isOwner: !!mine,
+          owner: held === null ? null : (heldBy ?? "…"),
+          ownerSubject: heldBySubject ?? undefined,
+        };
+  const editing =
+    view === "edit" &&
+    manage &&
+    (!pending ||
+      (pending.kind === "command" &&
+        pending.body.action === "edit" &&
+        pending.work === initialWork));
   // What a task made at a set time is read on the task's page, or at that time.
   const source = taskForm && !attention ? detail.data?.task : undefined;
   const sourceHref =
@@ -367,7 +412,7 @@ function WorkControls({
     manage &&
     !!selected &&
     detail.data?.attempt?.status === "uncertain";
-  const showingHistory = view === "history" && selected !== null;
+  const showingHistory = view === "history" && selected !== null && !other;
   const form = creating || !!editingRecord;
   const detailHref =
     attention?.href ??
@@ -383,7 +428,8 @@ function WorkControls({
         : editingRecord
           ? `edit:${selected}`
           : (selected ?? (initialWork ? "missing" : null));
-  const detailUnavailable = pageKey === "missing" || detail.data === null;
+  const detailUnavailable =
+    pageKey === "missing" || (detail.data === null && !other && !searching);
   const DetailHeading = narrow ? "h1" : "h2";
   const detailTitle = closing
     ? pages.closeManually
@@ -395,14 +441,14 @@ function WorkControls({
           ? copy.history
           : detail.data
             ? assignmentTitle(detail.data.objective)
-            : pages.assignment;
+            : (othersTitle ?? pages.assignment);
   useLayoutEffect(() => {
     const scroll = container.current?.closest<HTMLElement>(
       "[data-synth-detail-scroll]",
     );
     if (!pageKey) {
       focusedView.current = null;
-      if (!listPosition.current || records.isPending) return;
+      if (!listPosition.current || listPending) return;
       const { top, id } = listPosition.current;
       if (scroll) scroll.scrollTop = top;
       const row = id
@@ -439,10 +485,21 @@ function WorkControls({
     detail.isError,
     narrow,
     pageKey,
-    records.isPending,
+    listPending,
     showingHistory,
     closing,
   ]);
+  // Its giver opened or closed the task that is shown, and what had the focus went.
+  const isOther = !!other;
+  const wasOther = useRef(isOther);
+  useLayoutEffect(() => {
+    if (wasOther.current === isOther) return;
+    wasOther.current = isOther;
+    if (pageKey && document.activeElement === document.body)
+      detailPane.current
+        ?.querySelector<HTMLElement>("[data-assignment-heading]")
+        ?.focus({ preventScroll: true });
+  }, [isOther, pageKey]);
   useEffect(() => {
     if (
       activationFailure &&
@@ -644,10 +701,15 @@ function WorkControls({
     >
       {detail.isRefetchError && !detailUnavailable ? (
         <AssignmentRefresh retry={() => void detail.refetch()} />
-      ) : records.isError &&
+      ) : (records.isError || others.isError) &&
         !detailUnavailable &&
         (selected || records.data) ? (
-        <AssignmentRefresh retry={() => void records.refetch()} />
+        <AssignmentRefresh
+          retry={() => {
+            void records.refetch();
+            if (others.isError) void others.refetch();
+          }}
+        />
       ) : null}
       {error && !form && (
         <p data-assignment-refusal ref={refusal} tabIndex={-1} role="alert">
@@ -680,17 +742,26 @@ function WorkControls({
       <div
         className={cn(
           "grid min-w-0 gap-6",
-          !attention && !form && "lg:grid-cols-[minmax(0,340px)_minmax(0,1fr)]",
+          !attention &&
+            !form &&
+            !narrow &&
+            "lg:grid-cols-[minmax(0,340px)_minmax(0,1fr)]",
         )}
       >
         {!attention && (
-          <div className={cn(form && "hidden", pageKey && "max-lg:hidden")}>
+          <div
+            className={cn(
+              (form || (pageKey && narrow)) && "hidden",
+              pageKey && "max-lg:hidden",
+            )}
+          >
             <AssignmentList
               reader={reader}
               tasks={taskForm ? (records.data?.tasks ?? []) : undefined}
+              others={others.data}
               openTask={(task) => router.push(taskURL(task.id, instance.id))}
               records={records.rows}
-              loading={records.isPending}
+              loading={listPending}
               failed={!records.data}
               retry={() => void records.refetch()}
               canCreate={collaborate && canOpenNew}
@@ -827,6 +898,20 @@ function WorkControls({
                 }}
               />
             </div>
+          ) : other ? (
+            <OthersTaskDetail
+              key={other.id}
+              instance={instance}
+              task={other}
+              listed={!!listedOther}
+              canStop={
+                collaborate &&
+                canStop &&
+                hasCeiling(user?.permissions, "runs:cancel")
+              }
+              queryKey={othersKey}
+              changed={() => void client.invalidateQueries({ queryKey: key })}
+            />
           ) : detailUnavailable ? (
             <>
               <p>{pages.missingHelp}</p>
@@ -839,7 +924,7 @@ function WorkControls({
             </>
           ) : (
             selected &&
-            (detail.isPending ? (
+            (detail.isPending || searching ? (
               <p role="status">{t.common.loading}</p>
             ) : detail.isLoadingError ? (
               <Button variant="outline" onClick={() => void detail.refetch()}>
@@ -903,7 +988,7 @@ function WorkControls({
                         record={detail.data}
                         name={instance.name}
                         manager={manage}
-                        owner={reader.owner}
+                        owner={holder.owner}
                         href={detailHref}
                       />
                     }
@@ -954,6 +1039,7 @@ function WorkControls({
                       );
                     }}
                     reader={reader}
+                    holder={holder}
                     manager={manage}
                     collaborate={collaborate}
                     disabled={disabled}
@@ -993,7 +1079,12 @@ function WorkControls({
             ))
           )}
           {!pageKey && (
-            <p className="text-muted-foreground max-lg:hidden">
+            <p
+              className={cn(
+                "text-muted-foreground max-lg:hidden",
+                narrow && "hidden",
+              )}
+            >
               {(taskForm ? lists : pages).choose}
             </p>
           )}
@@ -1429,6 +1520,7 @@ function WorkDetail({
   edit,
   history,
   reader,
+  holder,
   manager,
   collaborate,
   disabled,
@@ -1459,6 +1551,8 @@ function WorkDetail({
   edit: () => void;
   history: () => void;
   reader: RefusalReader;
+  /** Whoever has the task in hand, as `reader` names the synth's owner. */
+  holder: RefusalReader;
   manager: boolean;
   collaborate: boolean;
   disabled: boolean;
@@ -1493,6 +1587,8 @@ function WorkDetail({
     queryKey: [...queryKey, "recent-events", record.id, record.revision],
     queryFn: ({ signal }) => api.workHistory(instance.id, record.id, 0, signal),
     retry: false,
+    // Nothing of a task is kept for somebody who left its page or may not read it any more.
+    gcTime: 0,
     refetchInterval: (query) => (query.state.status === "error" ? 3000 : false),
   });
   const events = recent.data?.events ?? [];
@@ -1544,8 +1640,22 @@ function WorkDetail({
     placeholderData: (previous) =>
       question.isPlaceholderData ? previous : undefined,
     retry: false,
+    gcTime: 0,
   });
   const answer = responses.data?.at(-1);
+  const legacy =
+    !record.human_input_request_id && record.status === "blocked"
+      ? record.blocker
+      : null;
+  // Whoever has it in hand, and with an open task everyone who can use the synth.
+  // Only the synth's owner can also answer an older question, one without a request.
+  const answers =
+    manager ||
+    (collaborate &&
+      record.mine !== undefined &&
+      ((!!legacy && isOwner(instance)) ||
+        (request?.purpose === "information" && request.can_answer) ||
+        (request?.purpose === "decision" && request.can_decide)));
   const submission = useSubmission(
     record,
     request,
@@ -1553,21 +1663,40 @@ function WorkDetail({
     reader,
     (current) => activate(current, false, true),
     (locked) => hold(locked ? { record, request } : undefined),
+    record.mine === undefined ? reader.isOwner : answers,
   );
+  const turning = useTurning(
+    record.task
+      ? { task: record.task.id }
+      : { instance: instance.id, work: record.id },
+    !!liveRecord.open_to_everyone,
+  );
+  const askedEveryone = useRef(false);
+  const asked = useRef<HTMLParagraphElement>(null);
+  const isOpen = !!liveRecord.open_to_everyone;
+  useLayoutEffect(() => {
+    // The button that asked everyone is gone, so what came of it has the focus.
+    if (!isOpen || !askedEveryone.current) return;
+    askedEveryone.current = false;
+    asked.current?.focus();
+  }, [isOpen]);
+  const askButton = useRef<HTMLButtonElement>(null);
+  const notAsked = useRef<HTMLParagraphElement>(null);
+  useLayoutEffect(() => {
+    // Until it was read again it stood there as asked, and that had the focus.
+    if (turning.failed && document.activeElement === document.body)
+      (askButton.current ?? notAsked.current)?.focus();
+  }, [turning.failed, isOpen]);
   const draftKey = JSON.stringify([
     "assignment-answer",
     user?.id,
     instance.id,
     record.id,
   ]);
-  const legacy =
-    !record.human_input_request_id && record.status === "blocked"
-      ? record.blocker
-      : null;
   const answeredLegacy = !!legacy && submission.legacyAnswered === legacy.id;
   useEffect(() => {
     if (
-      reader.isOwner &&
+      (reader.isOwner || record.mine !== undefined) &&
       (!record.human_input_request_id
         ? !legacy || answeredLegacy
         : request &&
@@ -1576,6 +1705,7 @@ function WorkDetail({
       writeDraft(draftKey);
   }, [
     reader.isOwner,
+    record.mine,
     record.human_input_request_id,
     request,
     legacy,
@@ -1585,10 +1715,13 @@ function WorkDetail({
   const collaborators = usePersonNames(
     [
       record.creator_id,
+      record.giver_id ?? "",
       record.review?.actor_id ?? "",
       cancelled?.actor_id ?? "",
       record.blocker?.resolution?.actor_id ?? "",
       last?.actor_id ?? "",
+      submission.faster?.by ?? "",
+      submission.waitsFor ?? "",
       ...(responses.data ?? []).map((r) => r.actor_id),
     ],
     true,
@@ -1653,7 +1786,7 @@ function WorkDetail({
       if (last?.note) return labels.requested(last.note, instance.name);
     }
     if (answeredLegacy) return pages.answered(instance.name);
-    if (cannot && reader.isOwner) return pages.cantAnswer(instance.name);
+    if (cannot && holder.isOwner) return pages.cantAnswer(instance.name);
     if (request?.state === "answered") {
       if (answer && answer.disposition !== "cannot_provide")
         return answer.actor_id === user?.id
@@ -1693,7 +1826,7 @@ function WorkDetail({
       const text = decision.statement.split("\n\n")[0]!;
       if (decision.actor_id === user?.id)
         return pages.decided(text, instance.name);
-      return reader.isOwner
+      return reader.isOwner || record.mine !== undefined
         ? pages.decidedBy(person(decision.actor_id), text, instance.name)
         : pages.notRunning(instance.name);
     }
@@ -1730,10 +1863,19 @@ function WorkDetail({
       !!settlement.record.outcome ||
       (!!settlement.record.blocker && !settlement.record.blocker.resolution));
   const line = statusLine();
+  const taskCopy = taskPageTranslations(locale);
+  const { waitsFor } = submission;
+  const resumedBy =
+    waitsFor === undefined
+      ? null
+      : waitsFor === null
+        ? taskCopy.open.nobodyResumes
+        : taskCopy.onlyOwner(person(waitsFor));
   // On a task's page its set times can be resumed, too.
-  const resumeName = task && taskPageTranslations(locale).resumeWork;
+  const resumeName = task && taskCopy.resumeWork;
+  const resumes = canActivate && (record.mine === undefined || manager);
   const canContinue =
-    canActivate &&
+    resumes &&
     reader.owner !== null &&
     (!record.human_input_request_id || request?.state === "answered");
   const ready = !record.human_input_request_id || request?.state === "pending";
@@ -1741,7 +1883,17 @@ function WorkDetail({
     ? () => void responses.refetch()
     : undefined;
   const reported = record.review_state === "reported" && !active;
-  const showForm = manager && ready && !answeredLegacy;
+  const showForm = answers && ready && !answeredLegacy;
+  // One answer is enough, so somebody else may have been faster.
+  const faster = submission.faster
+    ? submission.faster.by
+    : record.mine === undefined
+      ? undefined
+      : request?.state === "answered"
+        ? answer?.actor_id
+        : last?.action === "decide"
+          ? last.actor_id
+          : undefined;
   const controls = (
     <>
       {retryRead && !showForm && (
@@ -1783,6 +1935,26 @@ function WorkDetail({
             (!!request && !responses.data)
           }
           draftKey={draftKey}
+          holds={manager}
+          askEveryone={
+            manager &&
+            liveRecord.open_to_everyone === false &&
+            request &&
+            request.purpose !== "review" && (
+              <AskEveryone
+                button={askButton}
+                synth={instance}
+                sending={turning.sent !== undefined}
+                disabled={disabled || !!submission.sending}
+                ask={() => {
+                  askedEveryone.current = true;
+                  void turning.turn(true).then((done) => {
+                    if (!done) askedEveryone.current = false;
+                  });
+                }}
+              />
+            )
+          }
           resultOf={
             reported
               ? dayText(
@@ -1835,7 +2007,11 @@ function WorkDetail({
       )}
       {submission.stale && (
         <p role="alert" tabIndex={-1} data-stale-assignment>
-          {submission.stale}
+          {faster === null
+            ? taskCopy.open.fasterUnknown
+            : faster && faster !== user?.id
+              ? taskCopy.open.faster(person(faster))
+              : submission.stale}
         </p>
       )}
       <div
@@ -1889,13 +2065,13 @@ function WorkDetail({
             />
             <div className="min-w-0 flex-1 space-y-3">
               <p>
-                {reader.isOwner
+                {holder.isOwner
                   ? pages.confirmBlock(instance.name)
-                  : reader.owner === null
+                  : holder.owner === null
                     ? copy.reconcileNeededOwnerless(instance.name)
                     : copy.reconcileNeeded(
                         instance.name,
-                        reader.ownerSubject ?? reader.owner,
+                        holder.ownerSubject ?? holder.owner,
                       )}
               </p>
               {manager && actionButton("reconcile_mandate")}
@@ -1927,6 +2103,7 @@ function WorkDetail({
               )}
               <p className={startFailure ? "font-semibold" : undefined}>
                 {line}
+                {resumedBy && (locale === "zh-CN" ? "" : " ") + resumedBy}
               </p>
               {startFailure?.reason &&
                 !activationBlock({
@@ -1982,6 +2159,7 @@ function WorkDetail({
               readAnswer={request?.state === "answered"}
               instance={instance}
               reader={reader}
+              holder={holder}
               record={
                 record.attempt &&
                 row?.attempt?.id === record.attempt.id &&
@@ -1995,7 +2173,7 @@ function WorkDetail({
               manager={manager}
               collaborate={collaborate}
               canStop={canStop}
-              canResume={canActivate && editable && !active}
+              canResume={resumes && editable && !active}
               disabled={disabled}
               queryKey={queryKey}
               changed={changed}
@@ -2027,14 +2205,56 @@ function WorkDetail({
               query={question}
               request={request}
               legacy={legacy}
+              answers={
+                record.mine === undefined ? reader.isOwner : answers && ready
+              }
+              only={
+                record.mine === undefined && !reader.isOwner
+                  ? reader.owner
+                  : null
+              }
             >
+              {isOpen &&
+                !(turning.failed && stale) &&
+                request?.state === "pending" && (
+                  <p
+                    ref={asked}
+                    tabIndex={-1}
+                    className="text-muted-foreground"
+                  >
+                    {holder.isOwner
+                      ? taskPageTranslations(locale).open.asked(instance.name)
+                      : taskPageTranslations(locale).open.askedFor(
+                          instance.name,
+                          person(record.giver_id ?? record.creator_id),
+                        )}
+                  </p>
+                )}
+              {legacy && record.mine !== undefined && !answers && (
+                <p className="text-muted-foreground">
+                  {holder.owner === null
+                    ? pages.waitingForOwner
+                    : pages.waitingFor(holder.owner)}
+                </p>
+              )}
               {controls}
+              {turning.failed && (!isOpen || stale) && (
+                <p
+                  ref={notAsked}
+                  role="alert"
+                  tabIndex={-1}
+                  className="text-destructive text-sm"
+                >
+                  {t.agentInstances.operationError}
+                </p>
+              )}
             </AssignmentQuestion>
-            {instance.sharing === "shared" && (
-              <p className="text-muted-foreground text-sm">
-                {labels.share(instance.name)}
-              </p>
-            )}
+            {liveRecord.open_to_everyone === undefined &&
+              instance.sharing === "shared" && (
+                <p className="text-muted-foreground text-sm">
+                  {labels.share(instance.name)}
+                </p>
+              )}
           </>
         )}
       {reports && record.outcome && (
@@ -2056,11 +2276,11 @@ function WorkDetail({
             instance={instance}
             reader={reader}
           />
-          {record.review_state === "pending" && !reader.isOwner && (
+          {record.review_state === "pending" && !holder.isOwner && (
             <p className="text-muted-foreground">
-              {reader.owner === null
+              {holder.owner === null
                 ? pages.ownerless(instance.name)
-                : pages.waitsReview(reader.owner)}
+                : pages.waitsReview(holder.owner)}
             </p>
           )}
           {(record.review_state === "pending" ||
@@ -2107,13 +2327,13 @@ function WorkDetail({
             <p>{copy[record.priority ?? "normal"]}</p>
           </div>
           {record.review_required &&
-            (reader.isOwner || reader.owner !== null) && (
+            (holder.isOwner || holder.owner !== null) && (
               <div>
                 <h3 className="font-medium">{pages.reviewLabel}</h3>
                 <p>
-                  {reader.isOwner
+                  {holder.isOwner
                     ? pages.review
-                    : pages.ownerReviews(reader.owner!)}
+                    : pages.ownerReviews(holder.owner!)}
                 </p>
               </div>
             )}

@@ -821,7 +821,7 @@ async def test_only_the_owner_resumes_a_piece_of_a_task(company, works, ask):
     now = await works[0].now()
     body = {"operation_id": operation(), "expected_revision": now["revision"], "expected_assignment_revision": now["assignment_revision"]}
     path = f"/api/agent-instances/{company.instance.id}/work/{works[0].scope.work_id}/activate"
-    assert said(await ask("POST", path, by=BOB, **body)) == (403, "not-owner")
+    assert said(await ask("POST", path, by=BOB, **body)) == (403, "not-giver")
     assert len(works) == 1
     company.runs = MemoryRunStore()
     company.start_gateway()

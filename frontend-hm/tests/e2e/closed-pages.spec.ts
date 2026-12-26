@@ -4,7 +4,9 @@
  *
  * `fixtures/closed-pages` was recorded on the release line without this work. If
  * another change alters these screens on purpose, record again with
- * `RECORD_AS_BEFORE=1` and check that the difference is that change alone.
+ * `RECORD_AS_BEFORE=1`, on a state without this work, and check that the
+ * difference is that change alone. A visit can end before its last requests:
+ * keep those that only some recordings lack.
  */
 import { expect, test, type Locator, type Page } from "@playwright/test";
 
@@ -191,6 +193,19 @@ async function acts(page: Page, words: Words, told: Told) {
       ]),
     }),
   );
+  await page.goto(NEW);
+  const [options] = words.composer.answering("|").split("|");
+  await page.getByRole("button", { name: options }).click();
+  await page.getByRole("combobox").selectOption("orbit-5");
+  await page.keyboard.press("Escape");
+  await page.getByRole("textbox").first().fill("Hello");
+  // The run names the model that was chosen.
+  await send(
+    "POST",
+    /runs\/stream/,
+    page.getByRole("button", { name: "Send", exact: true }).click(),
+  );
+  await page.waitForURL(/chats\/(?!new)/);
   const company = `${NEW}?settings=connections&connections_page=company`;
   const connect = async (name: string) => {
     await page.goto(company);

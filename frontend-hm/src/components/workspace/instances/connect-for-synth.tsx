@@ -91,6 +91,9 @@ export function ConnectForSynth({
           .filter(Boolean)
           .join(language === "zh" ? "" : " ")}
       </p>
+      {/* It is for the whole company, so nobody gets to press without seeing it:
+          the button stands below a text that scrolls on a small screen. */}
+      {row.state === "switched-off" && <p>{fmt(copy.switchesOn)}</p>}
       <p>{fmt(copy.then, named)}</p>
       {synth.sharing === "shared" && <p>{fmt(words.colleagues, named)}</p>}
       <ServiceLimitNote synth={synth} row={row} />
@@ -112,9 +115,6 @@ export function ConnectForSynth({
               .join(language === "zh" ? "" : " ")}
           </p>
         </div>
-      )}
-      {row.state === "switched-off" && (
-        <p className="text-muted-foreground">{fmt(copy.switchesOn)}</p>
       )}
       {error && (
         <p ref={outcome} role="alert">

@@ -54,6 +54,10 @@ class _PermissiveThreadMetaStore(MemoryThreadMetaStore):
     on every request, so the production filtering would reject every
     pre-seeded record. Bypass that filter so the test can focus on the
     timestamp wire format.
+
+    The one person of these tests may use every thread, so also one whose state
+    a test wrote without a row. Whom that is refused is in
+    ``test_chats_without_an_owner.py``.
     """
 
     async def _get_owned_record(self, thread_id, user_id, method_name):  # type: ignore[override]
@@ -61,9 +65,6 @@ class _PermissiveThreadMetaStore(MemoryThreadMetaStore):
         return dict(item.value) if item is not None else None
 
     async def check_access(self, thread_id, user_id, *, require_existing=False):  # type: ignore[override]
-        item = await self._store.aget(THREADS_NS, thread_id)
-        if item is None:
-            return not require_existing
         return True
 
     async def create(self, thread_id, *, assistant_id=None, user_id=None, display_name=None, metadata=None, project_id=None):  # type: ignore[override]
@@ -1542,6 +1543,7 @@ def test_insert_race_concurrent_trusted_claims_have_one_winner(monkeypatch) -> N
 def test_create_thread_maps_memory_owner_conflict_to_404() -> None:
     app, _store, _checkpointer = _build_thread_app()
     app.state.thread_store = SimpleNamespace(
+        check_access=AsyncMock(return_value=True),
         get=AsyncMock(return_value=None),
         create=AsyncMock(side_effect=ThreadOwnershipConflictError("foreign-thread")),
     )
@@ -6180,7 +6182,8 @@ def test_search_unread_is_null_without_sql_read_state() -> None:
 
 
 def test_mark_read_on_another_users_thread_is_404(tmp_path) -> None:
-    app, _store, _runs, user_id, engine = _unread_app(tmp_path, owner_check_passes=False)
+    app, _store, _runs, user_id, engine = _unread_app(tmp_path)
+    app.state.thread_store.check_access = AsyncMock(return_value=False)
     try:
         with TestClient(app) as client:
             response = client.post("/api/threads/someone-elses/read")

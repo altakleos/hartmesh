@@ -10,7 +10,7 @@ DeerFlow 内置了认证模块。本文档面向从无认证版本升级的用�
 
 - 首次启动时不会自动创建账号；首次访问 `/setup` 时由操作者创建第一个 admin 账号
 - 认证从一开始就是强制的，无竞争窗口
-- 已有 admin 后，服务启动时会把历史对话（升级前创建且缺少 `user_id` 的 thread）迁移到 admin 名下
+- 升级前创建、没有所有者的历史对话不会自动归属 admin：能证明只由一个人写成的对话，在本人下次访问时归其所有；其余由运维人员用命令分配（见步骤 3）
 - 新数据按用户隔离：thread、workspace/uploads/outputs、memory、自定义 agent 都归属当前用户
 
 ## 升级步骤
@@ -43,7 +43,15 @@ make dev
 
 访问 `http://localhost:2026/setup`，填写邮箱和密码创建第一个 admin 账号。创建成功后会自动登录并进入 workspace。
 
-如果这是从无认证版本升级，创建 admin 后重启一次服务，让启动迁移把缺少 `user_id` 的历史 thread 归属到 admin。
+如果这是从无认证版本升级，或曾经关闭过登录，旧对话不会显示给任何人，重启服务也不会把它们归属到 admin（启动迁移只改 LangGraph store 中的旧记录，不改数据库中对话的所有者）。请列出这些对话并逐个分配：
+
+```bash
+cd backend
+PYTHONPATH=. python -m app.gateway.ownerless_chats list
+PYTHONPATH=. python -m app.gateway.ownerless_chats assign <chat> <账号 id 或邮箱>
+```
+
+命令只输出 id、日期和数量，不输出对话内容。分配只改所有者，不移动文件。
 
 ### 4. 登录
 

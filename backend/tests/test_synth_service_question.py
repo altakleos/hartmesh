@@ -3,7 +3,7 @@
 from dataclasses import replace
 from datetime import timedelta
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from fastapi import HTTPException
@@ -19,7 +19,7 @@ from test_synth_personal_connection_runtime import installation as installation
 from app.gateway.routers import service_questions
 from deerflow.agent_instances import connection_tools, connections
 from deerflow.agent_instances.contract import AgentDenied
-from deerflow.agent_instances.conversations import AGENT_EXECUTION_CONTEXT_KEY, ConnectionOrigin
+from deerflow.agent_instances.conversations import AGENT_EXECUTION_CONTEXT_KEY, AgentConversations, ConnectionOrigin
 from deerflow.mcp import service_questions as words
 from deerflow.persistence.run.model import RunRow
 from deerflow.persistence.service_connections.model import ServiceConnectionRow, SynthConnectionGrantRow
@@ -50,10 +50,11 @@ async def test_answer_requires_the_sending_person_in_this_conversation(conversat
 
 async def test_a_former_participant_cannot_read_the_status(store, monkeypatch):
     question = await _question(store)
-    authority = SimpleNamespace(binding=AsyncMock(return_value=object()), allowed=AsyncMock(return_value=False))
+    authority = MagicMock(spec=AgentConversations, binding=AsyncMock(return_value=object()), allowed=AsyncMock(return_value=False))
     threads = ThreadMetaRepository(store.sessions, instance_authority=authority)
     monkeypatch.setattr("app.gateway.deps.get_thread_store", lambda request: threads)
     peer = _request("ben")
+    peer.app = SimpleNamespace(state=SimpleNamespace())
     peer.state.auth = SimpleNamespace(user=peer.state.user, is_authenticated=True, has_permission=lambda resource, action: (resource, action) == ("threads", "read"))
     with pytest.raises(HTTPException) as denied:
         await service_questions.read_service_question("chat", question, peer)

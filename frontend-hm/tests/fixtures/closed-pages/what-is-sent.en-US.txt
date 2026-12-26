@@ -145,6 +145,8 @@ GET /api/connections
 GET /api/connections/services/sample-mail/picture
 GET /api/features
 GET /api/human-input ?limit&offset&view
+GET /api/langgraph/threads/{id}
+GET /api/langgraph/threads/{id}/runs ?limit&offset
 GET /api/memory
 GET /api/models
 GET /api/plugins
@@ -152,6 +154,9 @@ GET /api/provider-keys/catalog
 GET /api/scheduled-tasks/notices
 GET /api/skills
 GET /api/suggestions/config
+GET /api/threads/{id}/messages/page
+GET /api/threads/{id}/shared-files
+GET /api/threads/{id}/token-usage
 GET /api/threads/{id}/uploads/limits
 GET /api/v1/auth/me
 GET /api/v1/auth/preferences
@@ -159,8 +164,11 @@ GET /api/v1/themes
 POST /api/company-model-keys {key, models[], provider}
 POST /api/company-model-keys/check {key, provider}
 POST /api/connections/sample-mail/sign-in {return_to, scope}
+POST /api/langgraph/threads {metadata{}, thread_id}
 POST /api/langgraph/threads/search {limit, metadata.deerflow_sidecar, metadata.parent_thread_id, offset, sort_by, sort_order}
 POST /api/langgraph/threads/search {limit, offset, select[], sort_by, sort_order}
+POST /api/langgraph/threads/{id}/history {limit}
+POST /api/langgraph/threads/{id}/runs/stream {assistant_id, config.recursion_limit, context.is_plan_mode, context.mode, context.mode_default_fields[], context.model_name, context.reasoning_effort, context.reply_in_interface, context.subagent_enabled, context.thinking_enabled, context.thread_id, input.messages[].additional_kwargs{}, input.messages[].content[].text, input.messages[].content[].type, input.messages[].type, metadata{}, on_disconnect, stream_mode[]}
 POST /api/threads/{id}/workspace/prewarm
 PUT /api/ai-models/default {from, name}
 PUT /api/connections/sample-pay/key {api_key}

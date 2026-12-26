@@ -14,6 +14,7 @@ import { choiceWords } from "../fixtures/service-choice";
 
 import { atEverySize, settled, sideways } from "./utils/low-rows";
 import { expectPressableTarget } from "./utils/pressable-target";
+import { expectSkillListBelowHeader } from "./utils/skill-list";
 import { expectUncoveredFocus } from "./utils/uncovered-focus";
 
 /** The services a synth's job needs, on the card of its first conversation. */
@@ -376,6 +377,16 @@ test("with a long message in the box, all of the card can be seen and pressed @p
   }
 });
 
+test("above the card, too, the header hides nothing of the skills to choose from @phone", async ({
+  page,
+  baseURL,
+}) => {
+  const { open } = await arrange(page, baseURL!, shop());
+  await open();
+  await expect(card(page)).toBeVisible();
+  await expectSkillListBelowHeader(page);
+});
+
 test("a phone that is turned keeps the text and the file of the message @phone", async ({
   page,
   baseURL,
@@ -405,6 +416,36 @@ test("a phone that is turned keeps the text and the file of the message @phone",
     await page.waitForTimeout(500);
     await expect(box, `${width}`).toHaveValue("Look at these shelves");
     await expect(file, `${width}`).toBeVisible();
+  }
+});
+
+test("an administrator sees what is switched on for all where they can go on @phone", async ({
+  page,
+  baseURL,
+}) => {
+  const { open } = await arrange(
+    page,
+    baseURL!,
+    shop({ state: "switched-off" }),
+    { sharing: "shared" },
+  );
+  for (const [width, height] of [
+    [390, 844],
+    [360, 640],
+    [1280, 720],
+  ] as const) {
+    await page.setViewportSize({ width, height });
+    await open();
+    await page.getByRole("button", { name: words.en.connect }).click();
+    const window = page.getByRole("dialog", { name: words.en.question });
+    await settled(window);
+    await expect(
+      window.getByRole("button", { name: words.en.next, exact: true }),
+    ).toBeInViewport({ ratio: 1 });
+    await expect(
+      window.getByText(/^As the administrator you also switch/),
+      `${width} by ${height}`,
+    ).toBeInViewport({ ratio: 1 });
   }
 });
 

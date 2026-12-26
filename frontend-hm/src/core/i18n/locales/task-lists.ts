@@ -8,7 +8,29 @@ const taskListsEnglish = {
     `You have ${count} active scheduled tasks, the most each person can have here. To add one, pause or remove a task, or wait for one to finish.`,
   overLimit: (count: number, limit: number) =>
     `You have ${count} active scheduled tasks and the most each person can have here is ${limit}. They keep running. To add or resume one, pause or remove tasks until fewer than ${limit} are active.`,
-  shared: "shared",
+  openToEveryone: "open to everyone",
+  /** What a colleague reads below the list. */
+  yours: "You see your own tasks, and those that are open to everyone.",
+  /** Other people's closed tasks, as the synth's owner sees them. */
+  others: {
+    title: "Other people's tasks",
+    task: (giver: string) => `${giver}'s task`,
+    given: (day: string) => `Given ${day}`,
+    workingSince: (time: string) => `Working since ${time}`,
+    waitingToStart: "Waiting to start",
+    waitingFor: (giver: string, day: string) =>
+      `Waiting for ${giver} since ${day}`,
+    didNotFinish: (day: string | null) =>
+      day ? `Did not finish ${day}` : "Did not finish",
+    notResumed: (day: string) => `Not resumed since ${day}`,
+    onlyGiver: (giver: string) => `Only ${giver} can open this task.`,
+    inAttention: (giver: string) =>
+      `Only ${giver} can open this task, and finds this in Attention.`,
+    stopDescription: (name: string, giver: string) =>
+      `Stop ${name} working on this? What it has done so far stays in its files, and ${giver} can resume it later.`,
+    newerWork: (name: string) =>
+      `The work you wanted to stop has already ended. ${name} is working on this again.`,
+  },
   tasks: "Tasks",
   loading: "Loading the tasks",
   loadFailed: "The tasks could not be loaded.",
@@ -55,7 +77,24 @@ const taskListsChinese: TaskListTexts = {
     `你有 ${count} 个启用中的定时任务，已达到每人上限。要新建任务，请暂停或移除一个任务，或等待一个任务结束。`,
   overLimit: (count, limit) =>
     `你有 ${count} 个启用中的定时任务，每人最多 ${limit} 个。现有任务仍会执行。要添加或恢复任务，请先暂停或移除任务，直到启用中的任务少于 ${limit} 个。`,
-  shared: "已共享",
+  openToEveryone: "对所有人开放",
+  yours: "这里显示你自己的任务，以及对所有人开放的任务。",
+  others: {
+    title: "其他人的任务",
+    task: (giver) => `${giver} 的任务`,
+    given: (day) => `${day}安排`,
+    workingSince: (time) => `从 ${time} 开始工作`,
+    waitingToStart: "等待开始",
+    waitingFor: (giver, day) => `自${day}起等待 ${giver}`,
+    didNotFinish: (day) => (day ? `${day}未完成` : "未完成"),
+    notResumed: (day) => `自${day}起未恢复执行`,
+    onlyGiver: (giver) => `只有 ${giver} 能打开此任务。`,
+    inAttention: (giver) =>
+      `只有 ${giver} 能打开此任务，并会在“关注事项”中看到。`,
+    stopDescription: (name, giver) =>
+      `要停止${name}处理此任务吗？已完成的内容会保留在其文件中，${giver} 之后可以恢复执行。`,
+    newerWork: (name) => `你想停止的工作已经结束。${name} 正在重新处理此任务。`,
+  },
   tasks: "任务",
   loading: "正在加载任务",
   loadFailed: "无法加载任务。",

@@ -21,10 +21,15 @@ pytestmark = pytest.mark.skipif(os.name != "posix", reason="Artifact snapshots r
 async def test_plain_admission_cannot_impersonate_plugin_with_the_same_key(runtime):
     from app.gateway.routers.thread_runs import create_run
     from app.gateway.run_models import RunCreateRequest
+    from deerflow.runtime.user_context import reset_current_user, set_current_user
 
     runs, state, request, entered, _ = runtime
     thread = await runs.create_thread(thread_id="plain-artifact-source")
-    response = await create_run(thread, RunCreateRequest(input={"messages": [{"role": "user", "content": "wait"}]}), request, idempotency_key="extension:artifact-fixture:task")
+    token = set_current_user(request.state.user)
+    try:
+        response = await create_run(thread, RunCreateRequest(input={"messages": [{"role": "user", "content": "wait"}]}), request, idempotency_key="extension:artifact-fixture:task")
+    finally:
+        reset_current_user(token)
     await asyncio.wait_for(entered.wait(), 5)
     with pytest.raises(AgentRunError, match="executing"):
         await runs.for_plugin("artifact-fixture").validate_artifact_source(thread_id=thread, run_id=response.run_id, idempotency_key="task")

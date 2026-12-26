@@ -1,6 +1,6 @@
 """Keep the synth a sign-in was begun for, and whether it was switched on there.
 
-`0096_sign_in_synth` adds `synth_id` and `switched_on` to `service_sign_ins`,
+`0099_sign_in_synth` adds `synth_id` and `switched_on` to `service_sign_ins`,
 both empty for every sign-in under way. Nothing else changes and no table is
 rebuilt. Downgrade drops them: a sign-in that still comes back then connects
 the account and switches nothing on.
@@ -11,7 +11,7 @@ from alembic import op
 
 from deerflow.persistence.migrations._helpers import safe_add_column
 
-revision = "0096_sign_in_synth"
+revision = "0099_sign_in_synth"
 down_revision = "0095_thread_model_choices"
 branch_labels = None
 depends_on = None

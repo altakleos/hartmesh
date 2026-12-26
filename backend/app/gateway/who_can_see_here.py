@@ -17,7 +17,7 @@ from sqlalchemy.exc import ArgumentError
 
 from app.gateway import who_can_see
 from app.gateway.chat_readers import nobody_else_reads
-from app.gateway.where_text_goes import Search, catalog_of, for_a_person, for_an_administrator, provider_name
+from app.gateway.where_text_goes import Search, builders, catalog_of, for_a_person, for_an_administrator, provider_name
 from deerflow.config import where_text_goes
 from deerflow.config.app_config import AppConfig, get_app_config
 from deerflow.config.place_names import Language
@@ -208,14 +208,16 @@ async def read(app: Any, config: AppConfig, *, user_id: str | None = None, liste
     )
 
 
-async def _told(app: Any, administrator: bool, language: Language, **reader: Any) -> tuple[who_can_see.Here, dict[str, Any], list[dict[str, Any]]]:
+async def _told(app: Any, administrator: bool, language: Language, **reader: Any) -> tuple[who_can_see.Here, dict[str, Any], list[dict[str, Any]], dict[str, dict[str, Any] | None]]:
     config = await run_file_io(get_app_config)
     here = await read(app, config, **reader)
 
-    def build() -> tuple[who_can_see.Here, dict[str, Any], list[dict[str, Any]]]:
+    def build() -> tuple[who_can_see.Here, dict[str, Any], list[dict[str, Any]], dict[str, dict[str, Any] | None]]:
         answer = for_an_administrator if administrator else for_a_person
-        told = answer(config, catalog_of(app, config), searches_here(app, config), language=language, provider=provider_name(config))
-        return here, told, who_can_see.tell(told, here, administrator=administrator, language=language)
+        catalog, provider = catalog_of(app, config), provider_name(config)
+        told = answer(config, catalog, searches_here(app, config), language=language, provider=provider)
+        page = who_can_see.tell(told, here, administrator=administrator, language=language)
+        return here, told, page, builders(config, catalog, administrator=administrator, language=language, provider=provider)
 
     return await run_file_io(build)
 
@@ -249,11 +251,12 @@ def for_the_ai(
     async def tell(chosen: Language, model: str, answered: str | None) -> str:
         alone = await private()
         provider_named = alone and administrator
-        here, told, page = await _told(app, provider_named, chosen, user_id=user_id if alone else None, listens=listens)
+        here, told, page, built_by = await _told(app, provider_named, chosen, user_id=user_id if alone else None, listens=listens)
         return "\n\n".join(
             (
                 who_can_see.in_words(page, speaking=speaking),
                 who_can_see.model_in_words(model, answered),
+                *([who_can_see.builders_in_words(built_by, chosen)] if built_by else []),
                 *([f"# What is included\n{told['included']}"] if provider_named and told.get("included") else []),
                 *([] if speaking else [who_can_see.where_the_page_is(here.product, chosen)]),
                 # Said to everybody alike, so that it doesn't tell whether there are any.

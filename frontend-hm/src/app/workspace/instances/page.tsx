@@ -60,7 +60,7 @@ import {
 import { selectSynthTasks } from "@/core/features/api";
 import { useI18n } from "@/core/i18n/hooks";
 import { assignmentPagesTranslations } from "@/core/i18n/locales/assignment-pages";
-import { useIsMobile } from "@/hooks/use-mobile";
+import { useIsMobile, useOneColumn } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
 
 export default function InstancesPage() {
@@ -122,6 +122,7 @@ function SynthPageFrame({
   assignmentBack?: { href: string; label: string; mobileOnly: boolean };
 }) {
   const { t } = useI18n();
+  const oneColumn = useOneColumn();
   const navigationGuard = useWorkspaceNavigationGuard();
   return (
     <WorkspaceContainer className="h-auto min-h-0 flex-1">
@@ -135,7 +136,9 @@ function SynthPageFrame({
                 BACK,
                 (!!settingsHref || assignmentBack?.mobileOnly) &&
                   "max-lg:hidden",
-                assignmentBack && !assignmentBack.mobileOnly && "hidden",
+                assignmentBack &&
+                  (!assignmentBack.mobileOnly || oneColumn) &&
+                  "hidden",
               )}
             >
               <Link href="/workspace/synths">
@@ -170,7 +173,10 @@ function SynthPageFrame({
               <Button
                 asChild
                 variant="ghost"
-                className={cn(BACK, assignmentBack.mobileOnly && "lg:hidden")}
+                className={cn(
+                  BACK,
+                  assignmentBack.mobileOnly && !oneColumn && "lg:hidden",
+                )}
               >
                 <Link
                   href={assignmentBack.href}
@@ -332,6 +338,7 @@ function InstanceContent({
   const search = useSearchParams();
   const feature = useAgentInstances();
   const narrow = useIsMobile(1024);
+  const oneColumn = useOneColumn();
   const actions = useLifecycleActions();
   const changing = actions.pending;
   const address = readSynthAddress(search);
@@ -357,7 +364,7 @@ function InstanceContent({
           mobileOnly: !assignmentView,
         }
       : undefined;
-  const assignmentScreen = assignmentForm || (!!assignmentBack && narrow);
+  const assignmentScreen = assignmentForm || (!!assignmentBack && oneColumn);
   useLayoutEffect(() => {
     if (
       !focusAfterHandOver.current ||
@@ -424,6 +431,7 @@ function InstanceContent({
           settingsSection && "max-lg:hidden",
           assignmentForm && "hidden",
           assignmentBack && "max-lg:hidden",
+          assignmentBack && oneColumn && "hidden",
         )}
       >
         <AgentHeader

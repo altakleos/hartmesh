@@ -15,18 +15,22 @@ from typing import Any, Literal
 # Tokens of the sample request. Prices are per million.
 _IN, _OUT = 20_000, 1_000
 
-Step = Literal["much_less", "quarter", "half", "same", "half_more", "times"]
+Step = Literal["much_less", "quarter", "half", "same", "times"]
 # Up to and with each number of times.
-_STEPS: tuple[tuple[Decimal, Step], ...] = ((Decimal("0.15"), "much_less"), (Decimal("0.35"), "quarter"), (Decimal("0.8"), "half"), (Decimal("1.25"), "same"))
-# From here on the number itself is told, and such a default asks first.
-COSTLY = Decimal("1.75")
+_STEPS: tuple[tuple[Decimal, Step], ...] = ((Decimal("0.15"), "much_less"), (Decimal("0.35"), "quarter"), (Decimal("0.8"), "half"))
+# From here on a sentence has the number itself.
+_TOLD = Decimal("1.25")
+# From here on making the model the default asks first.
+_COSTLY = Decimal("1.75")
+_TENTH = Decimal("0.1")
 
 
 @dataclass(frozen=True)
 class Compared:
     step: Step
-    # Only for the step ``times``: how many, to the nearest half, as "2" or "2.5".
-    times: str | None
+    # How many times as much, to one decimal and never less than "0.1": "2" or "2.5".
+    times: str
+    costly: bool
     # The day of the prices, the older of the two; None where one has none.
     prices_of: str | None
 
@@ -61,10 +65,6 @@ def compared(pricing: Any, default: Any) -> Compared | None:
     ratio = one[1] / other[1]
     days = [pricing.get("listed"), default.get("listed")]
     prices_of = min(days) if all(isinstance(day, str) for day in days) else None
-    for end, step in _STEPS:
-        if ratio <= end:
-            return Compared(step, None, prices_of)
-    if ratio < COSTLY:
-        return Compared("half_more", None, prices_of)
-    halves = (ratio * 2).quantize(Decimal(1), ROUND_HALF_UP)
-    return Compared("times", f"{halves / 2:f}", prices_of)
+    step = next((step for end, step in _STEPS if ratio <= end), "same" if ratio < _TOLD else "times")
+    times = max(ratio.quantize(_TENTH, ROUND_HALF_UP), _TENTH)
+    return Compared(step, f"{times:f}".removesuffix(".0"), ratio >= _COSTLY, prices_of)

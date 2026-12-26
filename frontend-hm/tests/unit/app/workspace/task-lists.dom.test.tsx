@@ -30,7 +30,12 @@ rs.mock("@/core/auth/AuthProvider", () => ({
   useAuth: () => ({
     user: {
       id: "toni",
-      permissions: ["agents:read", "agents:write", "runs:create"],
+      permissions: [
+        "agents:read",
+        "agents:write",
+        "runs:create",
+        "runs:cancel",
+      ],
     },
   }),
 }));
@@ -65,13 +70,13 @@ import ScheduledTasksPage from "@/app/workspace/scheduled-tasks/page";
 import { WorkPanel } from "@/components/workspace/instances/work-panel";
 import type { WorkRecord } from "@/core/agent-instances/api";
 import type { SynthDetail } from "@/core/agent-instances/synths";
-import type { SynthTask } from "@/core/synth-tasks/api";
+import type { OthersTask, SynthTask } from "@/core/synth-tasks/api";
 
 import { workRecord } from "../../../fixtures/agent-work";
 import { synthDetail } from "../../../fixtures/synth";
 import { ownTask, synthTask, taskTime } from "../../../fixtures/synth-tasks";
 import { cleanSynth, renderSynth } from "../../helpers/render-synth";
-import { NOVA, serve, server } from "../../helpers/task-server";
+import { json, NOVA, serve, server } from "../../helpers/task-server";
 
 const of = (synth: Partial<SynthTask["synth"]>) => ({
   ...synthTask().synth,
@@ -93,15 +98,20 @@ async function page(query = "", locale?: "zh-CN") {
   window.history.replaceState(null, "", `/workspace/scheduled-tasks${query}`);
   await act(async () => void renderSynth(<ScheduledTasksPage />, locale));
 }
-async function tab(synth: Partial<SynthDetail> = {}, locale?: "zh-CN") {
+async function tab(
+  synth: Partial<SynthDetail> = {},
+  locale?: "zh-CN",
+  chosen?: string,
+) {
   window.history.replaceState(
     null,
     "",
     `/workspace/instances?instance=${NOVA}&tab=work`,
   );
+  let view: ReturnType<typeof renderSynth>;
   await act(
     async () =>
-      void renderSynth(
+      void (view = renderSynth(
         <WorkPanel
           instance={synthDetail({
             id: NOVA,
@@ -116,10 +126,12 @@ async function tab(synth: Partial<SynthDetail> = {}, locale?: "zh-CN") {
           canWrite
           lifecycleOperations={[]}
           lifecyclePending={false}
+          initialWork={chosen}
         />,
         locale,
-      ),
+      )),
   );
+  return view!;
 }
 const colleague = { owner_id: "casey", access: "shared" } as const;
 const nobody = { owner_id: null, access: "shared" } as const;
@@ -292,6 +304,116 @@ describe("the tasks of a synth", () => {
     expect(row(/^To review/)).toMatch(/Waiting for Casey Hall to review/);
   });
 
+  test("name whoever each waits for, once it is known whose they are", async () => {
+    const asks = (id: string, objective: string, more: Partial<WorkRecord>) =>
+      work({
+        id,
+        objective,
+        status: "blocked",
+        human_input_request_id: id,
+        blocker: { id, revision: 1, kind: "information", question: "Which?" },
+        ...more,
+      });
+    const older = { human_input_request_id: null };
+    const mine = {
+      creator_id: "toni",
+      giver_id: "toni",
+      mine: "giver",
+    } as const;
+    const theirs = {
+      creator_id: "bo",
+      giver_id: "bo",
+      mine: null,
+      open_to_everyone: true,
+    } as const;
+    server.tasks = [
+      task({
+        id: "0",
+        name: "Timed",
+        state: "question",
+        mine: null,
+        open_to_everyone: true,
+        synth: of(colleague),
+      }),
+    ];
+    server.works = [
+      asks("1", "Mine", { ...mine, open_to_everyone: false }),
+      asks("2", "Theirs", theirs),
+      asks("3", "Theirs, older", { ...theirs, ...older }),
+      work({
+        id: "4",
+        objective: "Their result",
+        status: "submitted",
+        ...theirs,
+      }),
+    ];
+    await tab(colleague);
+    await screen.findByText("Their result");
+    expect(groups()).toEqual({
+      "Waiting for you 3": ["Timed", "Mine", "Theirs"],
+      "Waiting for Bo Lind 2": ["Theirs, older", "Their result"],
+    });
+    const row = (name: RegExp) =>
+      screen.getByRole("button", { name }).textContent;
+    expect(row(/^Timed/)).toMatch(/Asks a question$/);
+    expect(row(/^Mine/)).toMatch(/Asks a question/);
+    expect(row(/^Theirs, older/)).toMatch(/Waiting for Bo Lind/);
+    expect(row(/^Their result/)).toMatch(/Waiting for Bo Lind to review/);
+  });
+
+  test("give the synth's owner the older questions, and name whoever took the giver's place", async () => {
+    const theirs = {
+      creator_id: "bo",
+      giver_id: "bo",
+      mine: null,
+      open_to_everyone: true,
+    } as const;
+    const older = work({
+      id: "1",
+      objective: "Older",
+      status: "blocked",
+      human_input_request_id: null,
+      blocker: {
+        id: "1",
+        revision: 1,
+        kind: "information",
+        question: "Which?",
+      },
+      ...theirs,
+      holder_id: "bo",
+    });
+    const result = (id: string, holder_id: string | null) =>
+      work({
+        id,
+        objective: `Result ${id}`,
+        status: "submitted",
+        ...theirs,
+        holder_id,
+      });
+    server.works = [older, result("2", "bo")];
+    await tab();
+    await screen.findByText("Result 2");
+    expect(groups()).toEqual({
+      "Waiting for you 1": ["Older"],
+      "Waiting for Bo Lind 1": ["Result 2"],
+    });
+    cleanSynth();
+
+    // Bo's account is off, or only the access to the synth is gone.
+    server.works = [result("3", "casey"), result("4", null)];
+    await tab(colleague);
+    await screen.findByText("Result 4");
+    expect(groups()).toEqual({
+      "Waiting for Casey Hall 1": ["Result 3"],
+      "Waiting for Bo Lind 1": ["Result 4"],
+    });
+    cleanSynth();
+
+    await tab(nobody);
+    await screen.findByText("Result 4");
+    expect(groups()["Waiting for an owner 1"]).toEqual(["Result 4"]);
+  });
+
   test.each([
     [{}, "now or at times you set."],
     [colleague, "now or at times Casey Hall sets."],
@@ -349,5 +471,452 @@ describe("the tasks of a synth", () => {
       expect(groups()["Done 11"]).toEqual([...names(10), "Day 15"]),
     );
     expect(document.activeElement?.textContent).toMatch(/^Day 15/);
+  });
+
+  test.each([
+    ["its owner", {}],
+    ["a colleague", colleague],
+  ])(
+    "go from the list of %s when they are closed, however far back they are",
+    async (_reader, synth) => {
+      const ended = (value: number) =>
+        work({
+          id: `w${value}`,
+          objective: `Day ${value}`,
+          status: "completed",
+          review_state: "accepted",
+          open_to_everyone: true,
+          mine: null,
+          updated_at: new Date(Date.UTC(2026, 10, 30 - value)).toISOString(),
+        });
+      const all = Array.from({ length: 14 }, (_, index) => ended(index + 1));
+      const shown = () =>
+        Object.entries(groups())
+          .filter(([group]) => group.startsWith("Done"))
+          .flatMap(([, rows]) => rows);
+      const days = (...values: number[]) =>
+        values.map((value) => `Day ${value}`);
+      server.works = all;
+      const { client } = await tab(synth);
+      const again = () => act(async () => void (await client.refetchQueries()));
+      await waitFor(() => expect(shown()).toEqual(days(1, 2, 3, 4, 5)));
+      fireEvent.click(
+        screen.getByRole("button", { name: "Show older (9 more)" }),
+      );
+      await waitFor(() => expect(shown()).toHaveLength(10));
+
+      // The giver closes one on the first page and one that was loaded later.
+      server.works = all.filter(({ id }) => !["w2", "w8"].includes(id));
+      await again();
+      await waitFor(() =>
+        expect(shown()).toEqual(days(1, 3, 4, 5, 6, 7, 9, 10, 11, 12)),
+      );
+
+      // A new one comes in and pushes none out, and what is left can be loaded.
+      server.works = [ended(0), ...server.works];
+      await again();
+      await waitFor(() =>
+        expect(shown()).toEqual(days(0, 1, 3, 4, 5, 6, 7, 9, 10, 11, 12)),
+      );
+      fireEvent.click(
+        screen.getByRole("button", { name: "Show older (2 more)" }),
+      );
+      await waitFor(() =>
+        expect(shown()).toEqual(
+          days(0, 1, 3, 4, 5, 6, 7, 9, 10, 11, 12, 13, 14),
+        ),
+      );
+
+      server.works = [];
+      await again();
+      await waitFor(() => expect(shown()).toEqual([]));
+    },
+  );
+
+  test("keep what was loaded while the list was read again", async () => {
+    server.works = Array.from({ length: 8 }, (_, index) =>
+      work({
+        id: `w${index}`,
+        objective: `Day ${index}`,
+        status: "cancelled",
+        withdrawn_at: new Date(Date.UTC(2026, 10, 30 - index)).toISOString(),
+      }),
+    );
+    const { client } = await tab();
+    const older = await screen.findByRole("button", {
+      name: "Show older (3 more)",
+    });
+    const answer = nav.fetch.getMockImplementation()!;
+    let release = () => undefined as void;
+    const held = new Promise<void>((done) => (release = done));
+    nav.fetch.mockImplementation(async (url: string, init?: RequestInit) => {
+      const response = (await answer(url, init)) as Response;
+      if (url.includes("state=finished") && !url.includes("cursor")) await held;
+      return response;
+    });
+    act(() => void client.refetchQueries());
+    fireEvent.click(older);
+    await waitFor(() => expect(Object.values(groups()).flat()).toHaveLength(8));
+    await act(async () => release());
+    await act(async () => new Promise((done) => setTimeout(done, 50)));
+    expect(Object.values(groups()).flat()).toHaveLength(8);
+  });
+});
+
+describe("other people's closed tasks", () => {
+  const id = "e".repeat(32);
+  const day = (ago: number) =>
+    new Date(Date.now() - ago * 86_400_000).toISOString();
+  const other = (overrides: Partial<OthersTask> = {}): OthersTask => ({
+    id,
+    giver_id: "bo",
+    given_at: day(1),
+    state: "waiting",
+    at: day(1),
+    attempt: ["working", "starting"].includes(overrides.state ?? "")
+      ? "first"
+      : null,
+    ...overrides,
+  });
+  const clock = (value: string, locale: string) =>
+    new Date(value).toLocaleTimeString(locale, { timeStyle: "short" });
+  const box = () => screen.getByTestId("others-task").textContent;
+
+  test("stand before what is done, and say no more than whose they are and how they stand", async () => {
+    server.tasks = [task({ id: "1", name: "Every Monday" })];
+    server.works = [
+      work({
+        id: "2",
+        objective: "Older",
+        status: "cancelled",
+        withdrawn_at: "2026-12-10T08:00:00Z",
+      }),
+    ];
+    server.others = [other()];
+    await tab();
+    await screen.findByText("Bo Lind's task");
+    expect(Object.entries(groups())).toEqual([
+      ["Scheduled 1", ["Every Monday"]],
+      ["Other people's tasks 1", ["Bo Lind's task"]],
+      ["Done 1", ["Older"]],
+    ]);
+  });
+
+  test("are not called no tasks where there are only those", async () => {
+    server.others = [other()];
+    await tab();
+    await screen.findByText("Bo Lind's task");
+    expect(Object.keys(groups())).toEqual(["Other people's tasks 1"]);
+    expect(screen.queryByText("No tasks yet.")).toBeNull();
+  });
+
+  test("are not even asked for by somebody else, who reads what is missing", async () => {
+    server.others = [other()];
+    server.works = [work({ id: "4", objective: "Not started" })];
+    await tab(colleague);
+    await screen.findByText("Not started");
+    const line = screen.getByText(
+      "You see your own tasks, and those that are open to everyone.",
+    );
+    expect(screen.getByText("Not started").compareDocumentPosition(line)).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING,
+    );
+    expect(asked().some((url) => url.includes("others"))).toBe(false);
+    cleanSynth();
+
+    server.works = [];
+    await tab(colleague, "zh-CN");
+    expect(
+      await screen.findByText("这里显示你自己的任务，以及对所有人开放的任务。"),
+    ).toBeTruthy();
+    cleanSynth();
+
+    server.others = [];
+    await tab();
+    await screen.findByText("No tasks yet.");
+    expect(screen.queryByText(/^You see your own tasks/)).toBeNull();
+  });
+
+  const since = day(0);
+  test.each<[Partial<OthersTask>, string, string]>([
+    [
+      { state: "working", at: since },
+      `Working since ${clock(since, "en-US")}`,
+      `从 ${clock(since, "zh-CN")} 开始工作`,
+    ],
+    [{ state: "starting", at: null }, "Waiting to start", "等待开始"],
+    [{ state: "not-started", at: null }, "Waiting to start", "等待开始"],
+    [
+      { state: "waiting" },
+      "Waiting for Bo Lind since yesterday",
+      "自昨天起等待 Bo Lind",
+    ],
+    [{ state: "did-not-finish" }, "Did not finish yesterday", "昨天未完成"],
+    [{ state: "did-not-finish", at: null }, "Did not finish", "未完成"],
+    [
+      { state: "not-resumed" },
+      "Not resumed since yesterday",
+      "自昨天起未恢复执行",
+    ],
+    [{ state: "stopping", at: null }, "Stopping", "正在停止"],
+  ])("%o in a row and on its page", async (overrides, english, chinese) => {
+    server.others = [other(overrides)];
+    const inAttention = ["waiting", "did-not-finish"].includes(
+      overrides.state!,
+    );
+    const stopping = overrides.state === "stopping";
+    await tab({}, undefined, id);
+    const row = await screen.findByRole("button", { name: /^Bo Lind's task/ });
+    expect(row.textContent).toBe(`Bo Lind's task${english}`);
+    expect(
+      screen.getByRole("heading", { name: "Bo Lind's task" }),
+    ).toBeTruthy();
+    expect(screen.getByText("Nova · Given yesterday")).toBeTruthy();
+    expect(box()).toBe(
+      (stopping
+        ? "Stopping Nova. This can take up to a minute."
+        : `${english}.`) +
+        (inAttention
+          ? "Only Bo Lind can open this task, and finds this in Attention."
+          : "Only Bo Lind can open this task."),
+    );
+    expect(!!screen.queryByRole("button", { name: "Stop" })).toBe(
+      ["working", "starting"].includes(overrides.state!),
+    );
+    cleanSynth();
+
+    await tab({}, "zh-CN", id);
+    const line = await screen.findByRole("button", { name: /^Bo Lind 的任务/ });
+    expect(line.textContent).toBe(`Bo Lind 的任务${chinese}`);
+    expect(screen.getByText("Nova · 昨天安排")).toBeTruthy();
+    expect(box()).toContain(
+      inAttention
+        ? "只有 Bo Lind 能打开此任务，并会在“关注事项”中看到。"
+        : "只有 Bo Lind 能打开此任务。",
+    );
+    expect(screen.queryByText(/\{|undefined|Invalid/)).toBeNull();
+  });
+
+  test("take the place of the words when the giver closes one that is being read", async () => {
+    const said = work({ id, objective: "Read the lease", mine: null });
+    server.works = [said];
+    server.events = [
+      {
+        id: "1",
+        revision: 1,
+        action: "progress",
+        actor_id: "bo",
+        created_at: day(1),
+        record: { ...said, progress: "Half of the lease is read" },
+      },
+    ];
+    const { client } = await tab({}, undefined, id);
+    await screen.findByRole("heading", { name: "Read the lease" });
+    server.works = [];
+    server.others = [other()];
+    await act(async () => void (await client.refetchQueries()));
+    expect(
+      await screen.findByRole("heading", { name: "Bo Lind's task" }),
+    ).toBeTruthy();
+    expect(screen.queryByText("Read the lease")).toBeNull();
+    const kept = () =>
+      JSON.stringify(
+        client
+          .getQueryCache()
+          .getAll()
+          .map((query) => query.state.data),
+      );
+    await waitFor(() => expect(kept()).not.toContain("the lease"));
+    // The server said already that it is not for them.
+    const reads = () =>
+      asked().filter((url) => url.endsWith(`/work/${id}`)).length;
+    const before = reads();
+    await act(async () => new Promise((done) => setTimeout(done, 3300)));
+    expect(reads()).toBe(before);
+  });
+
+  test("can be stopped by the owner, who learns who can go on", async () => {
+    server.others = [other({ state: "working", at: since })];
+    server.answers = [
+      new Error("offline"),
+      json(other({ state: "stopping", at: null })),
+    ];
+    await tab({}, undefined, id);
+    const press = async (name: string) =>
+      act(
+        async () => void fireEvent.click(screen.getByRole("button", { name })),
+      );
+    await screen.findByRole("button", { name: "Stop" });
+    await press("Stop");
+    expect(screen.getByRole("dialog").textContent).toContain(
+      "Stop Nova working on this? What it has done so far stays in its files, and Bo Lind can resume it later.",
+    );
+    await press("Stop now");
+    expect(
+      await screen.findByText("The work could not be stopped. Try again."),
+    ).toBeTruthy();
+    await press("Stop");
+    server.others = [other({ state: "stopping", at: null })];
+    await press("Stop now");
+    await waitFor(() => expect(box()).toMatch(/^Stopping Nova\./));
+    expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
+    // The same request, because the first could have arrived.
+    expect(server.sent).toHaveLength(2);
+    expect(server.sent[0]).toEqual({
+      path: `/api/agent-instances/${NOVA}/others-tasks/${id}/stop`,
+      body: { operation_id: expect.any(String), attempt: "first" },
+    });
+    expect(server.sent[1]).toEqual(server.sent[0]);
+  });
+
+  test("are stopped in the work that was shown, never in a newer one", async () => {
+    const press = async (name: string) =>
+      act(
+        async () => void fireEvent.click(screen.getByRole("button", { name })),
+      );
+    server.others = [other({ state: "working", at: since })];
+    server.answers = [
+      new Error("offline"),
+      json({ detail: "x", reason: "newer-work" }, 409),
+    ];
+    const { client } = await tab({}, undefined, id);
+    await screen.findByRole("button", { name: "Stop" });
+    await press("Stop");
+    // It ends, and is resumed, while the question stands there.
+    server.others = [other({ state: "working", at: since, attempt: "second" })];
+    await act(async () => void (await client.refetchQueries()));
+    await press("Stop now");
+    await screen.findByText("The work could not be stopped. Try again.");
+    // Asked about the newer one, it is another request.
+    await press("Stop");
+    server.others = [other({ state: "working", at: since, attempt: "third" })];
+    await press("Stop now");
+    expect(
+      await screen.findByText(
+        "The work you wanted to stop has already ended. Nova is working on this again.",
+      ),
+    ).toBeTruthy();
+    expect(server.sent.map(({ body }) => body.attempt)).toEqual([
+      "first",
+      "second",
+    ]);
+    expect(server.sent[0]!.body.operation_id).not.toBe(
+      server.sent[1]!.body.operation_id,
+    );
+    expect(screen.getByRole("button", { name: "Stop" })).toBeTruthy();
+  });
+
+  test("offer no Stop while it is not known whether the work still goes on", async () => {
+    server.others = [other({ state: "working", at: since, attempt: null })];
+    await tab({}, undefined, id);
+    await waitFor(() => expect(box()).toMatch(/^Working since/));
+    expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
+  });
+
+  test("that the giver opened meanwhile show their words instead of a refusal", async () => {
+    server.others = [other({ state: "working", at: since })];
+    server.answers = [json({ detail: "x", reason: "task-open" }, 409)];
+    await tab({}, undefined, id);
+    fireEvent.click(await screen.findByRole("button", { name: "Stop" }));
+    server.others = [];
+    server.works = [
+      work({
+        id,
+        objective: "Read the lease",
+        open_to_everyone: true,
+        mine: null,
+      }),
+    ];
+    await act(
+      async () =>
+        void fireEvent.click(screen.getByRole("button", { name: "Stop now" })),
+    );
+    expect(
+      await screen.findByRole("heading", { name: "Read the lease" }),
+    ).toBeTruthy();
+    await waitFor(() =>
+      expect(document.activeElement?.textContent).toBe("Read the lease"),
+    );
+    expect(document.body.textContent).not.toContain("nothing to stop");
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  test("say that it did not work where the person may not stop anything", async () => {
+    server.others = [other({ state: "working", at: since })];
+    server.answers = [json({ detail: "x", reason: "stop-not-allowed" }, 403)];
+    await tab({}, undefined, id);
+    fireEvent.click(await screen.findByRole("button", { name: "Stop" }));
+    await act(
+      async () =>
+        void fireEvent.click(screen.getByRole("button", { name: "Stop now" })),
+    );
+    expect(await screen.findByText(/^That did not work/)).toBeTruthy();
+  });
+
+  test.each([
+    [404, undefined],
+    [409, "already-ended"],
+  ])(
+    "that ended meanwhile have nothing to stop, and say only who can open them (%s)",
+    async (status, reason) => {
+      server.others = [other({ state: "working", at: since })];
+      server.answers = [json({ detail: "x", reason }, status)];
+      await tab({}, undefined, id);
+      fireEvent.click(await screen.findByRole("button", { name: "Stop" }));
+      server.others = [];
+      await act(
+        async () =>
+          void fireEvent.click(
+            screen.getByRole("button", { name: "Stop now" }),
+          ),
+      );
+      await waitFor(() =>
+        expect(box()).toBe("Only Bo Lind can open this task."),
+      );
+      // The button went, and what is said instead has the focus.
+      await waitFor(() =>
+        expect(document.activeElement).toBe(screen.getByTestId("others-task")),
+      );
+      expect(
+        screen.getByRole("heading", { name: "Bo Lind's task" }),
+      ).toBeTruthy();
+      expect(
+        screen.getByText(
+          "There is nothing to stop: Nova has already stopped working on this.",
+        ),
+      ).toBeTruthy();
+    },
+  );
+
+  test("keep the focus when the work ends by itself and Stop goes", async () => {
+    server.others = [other({ state: "working", at: since })];
+    const { client } = await tab({}, undefined, id);
+    const stop = await screen.findByRole("button", { name: "Stop" });
+    act(() => stop.focus());
+    server.others = [other()];
+    await act(async () => void (await client.refetchQueries()));
+    await waitFor(() => expect(box()).toMatch(/^Waiting for Bo Lind/));
+    expect(document.activeElement).toBe(screen.getByTestId("others-task"));
+    // Somebody who is elsewhere stays there.
+    server.others = [other({ state: "working", at: since })];
+    await act(async () => void (await client.refetchQueries()));
+    await screen.findByRole("button", { name: "Stop" });
+    const row = screen.getByRole("button", { name: /^Bo Lind's task/ });
+    act(() => row.focus());
+    server.others = [other()];
+    await act(async () => void (await client.refetchQueries()));
+    await waitFor(() => expect(box()).toMatch(/^Waiting for Bo Lind/));
+    expect(document.activeElement).toBe(row);
+  });
+
+  test("of somebody unknown still make a sentence", async () => {
+    server.others = [other({ giver_id: null })];
+    await tab({}, undefined, id);
+    expect(
+      await screen.findByRole("heading", { name: "A colleague's task" }),
+    ).toBeTruthy();
+    expect(box()).toMatch(
+      /^Waiting for a colleague since yesterday\.Only a colleague can/,
+    );
   });
 });

@@ -108,6 +108,7 @@
   - button "关闭"
   - region "账号":
     - text: default@test.local
+    - button "添加姓名"
     - paragraph: 你使用此邮箱地址和密码登录。
     - paragraph: 你是公司的管理员。
     - button "更改密码"

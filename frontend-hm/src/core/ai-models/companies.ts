@@ -63,43 +63,29 @@ function seated(
   );
 }
 
-/** Subtitle of a row naming the recipients after the first; null without any. */
-function onwardLine({ first, onward }: Way, { copy }: Words): string | null {
-  if (first.kind === "unknown") return copy.nobodyKnows;
-  if (!onward.length) return null;
-  if (onward.some(isOnward)) return copy.onward;
-  if (onward.length === 1) return seated(copy.at, onward[0]!, copy);
-  const [one] = onward;
-  const together =
-    one!.based_in &&
-    onward.every(
-      ({ based_in, owner_in }) =>
-        based_in?.code === one!.based_in!.code && !owner_in,
-    );
-  return fill(together ? copy.oneOf.based : copy.oneOf.plain, {
-    n: onward.length,
-    country: one!.based_in?.in_text ?? "",
-  });
-}
-
+/** Under a model's name: whom its chats go to, by every key. The details name them all. */
 export function rowLine(
-  model: Pick<ModelWhere, "ways">,
-  words: Words,
-): string | null {
-  const lines = model.ways.flatMap((way) => onwardLine(way, words) ?? []);
-  return lines.length ? [...new Set(lines)].join(" · ") : null;
-}
-
-/** Above the list, so that a row without a second company doesn't look like a safe one. */
-export function throughLine(where: Where, { copy }: Words): string | null {
-  const ways = [...where.models.values()].flatMap((model) => model.ways);
-  const first = ways[0]?.first;
-  return first &&
-    first.kind !== "unknown" &&
-    ways.every((way) => way.first.id === first.id) &&
-    ways.some((way) => way.onward.length > 0)
-    ? seated(copy.through, first, copy)
-    : null;
+  { ways, maker }: Pick<ModelWhere, "ways" | "maker">,
+  { copy }: Words,
+): string {
+  const all = ways.flatMap(({ first, onward }) => [first, ...onward]);
+  const [company, other, ...more] = new Set(
+    all.flatMap(({ name }) => name ?? []),
+  );
+  if (company === undefined) return copy.nobodyKnows;
+  const alternatives = ways.some(({ onward }) => onward.length > 1);
+  if (
+    ways.length === 1 &&
+    alternatives &&
+    maker?.name &&
+    ways[0]!.onward.some(({ id }) => id === maker.id)
+  )
+    return fill(copy.row.maker, { company, maker: maker.name });
+  if (alternatives || more.length || all.some(({ name }) => name === null))
+    return fill(copy.row.more, { company });
+  return other === undefined
+    ? fill(copy.row.one, { company })
+    : fill(copy.row.two, { company, other });
 }
 
 /** The first sentence of a model's details. */
@@ -133,6 +119,8 @@ export interface Known {
   company: Company;
   /** From whom it gets the text, where people's text doesn't go to it first. */
   from: string | null;
+  /** One of several there: it can be another one that gets the text. */
+  maybe?: boolean;
   passesOn: boolean;
 }
 
@@ -148,12 +136,18 @@ export function known(
     if (only && !only.some(({ id }) => id === one.company.id)) return;
     const same = found.find(({ company }) => company === one.company);
     if (!same) found.push(one);
-    else if (one.from === null) Object.assign(same, one);
+    else if (one.from === null || (same.maybe && !one.maybe))
+      Object.assign(same, one);
   };
   for (const { first, onward, passesOn } of ways) {
     add({ company: first, from: null, passesOn });
     for (const company of onward)
-      add({ company, from: nameOf(first, copy), passesOn: false });
+      add({
+        company,
+        from: nameOf(first, copy),
+        maybe: onward.length > 1,
+        passesOn: false,
+      });
   }
   // What the server told since: a company the page didn't know of yet.
   for (const company of only ?? [])
@@ -164,7 +158,7 @@ export function known(
 
 /** The facts of one company, as label and text. */
 export function factsOf(
-  { company, passesOn }: Omit<Known, "from">,
+  { company, passesOn }: Pick<Known, "company" | "passesOn">,
   { copy, locale }: Words,
 ): [string, string][] {
   const { facts } = copy;
@@ -219,6 +213,7 @@ export function costText(
   cost: Cost | null,
   defaultName: string,
   { copy, locale }: Words,
+  budget: boolean,
 ): { text: string; prices: string | null } | null {
   if (!cost) return null;
   if ("billed_by" in cost)
@@ -228,13 +223,14 @@ export function costText(
     };
   const text = fill(copy.cost[cost.step], {
     default: defaultName,
-    n: new Intl.NumberFormat(locale).format(Number(cost.times)),
+    n: timesText(cost.times, locale),
   });
   const between = locale === "zh-CN" ? "" : " ";
   return {
-    text: cost.included_runs_out_sooner
-      ? text + between + copy.cost.sooner
-      : text,
+    text:
+      budget && cost.step === "times"
+        ? text + between + copy.cost.budget
+        : text,
     prices:
       cost.prices_of &&
       fill(copy.cost.prices, { date: dayText(cost.prices_of, locale) }),
@@ -242,7 +238,35 @@ export function costText(
 }
 
 export const isCostly = (cost: Cost | null) =>
-  cost !== null && "step" in cost && cost.step === "times";
+  cost !== null && "step" in cost && cost.costly;
+
+const timesText = (times: string, locale: string) =>
+  new Intl.NumberFormat(locale).format(Number(times));
+
+/** Beside a model's switch: the number, and what it means for who only hears it. */
+export function besideText(
+  cost: Cost | null,
+  isDefault: boolean,
+  { copy, locale }: Words,
+): { shown: string; spoken: string } | null {
+  if (!cost || !("step" in cost)) return null;
+  const n = timesText(cost.times, locale);
+  return {
+    shown: fill(copy.beside.times, { n }),
+    spoken: isDefault ? copy.beside.baseline : fill(copy.beside.spoken, { n }),
+  };
+}
+
+/** Above the list, once a number stands in it: what the numbers mean, and of which day they are. */
+export function besideHelp(
+  { budget, pricesOf }: Pick<Where, "budget" | "pricesOf">,
+  { copy, locale }: Words,
+): string {
+  const help = budget ? copy.beside.helpBudget : copy.beside.help;
+  if (!pricesOf) return help;
+  const day = fill(copy.cost.prices, { date: dayText(pricesOf, locale) });
+  return help + (locale === "zh-CN" ? "" : " ") + day;
+}
 
 /** The first words of the question at a switch: who gets everybody's chats from then on. */
 export function bringsText(ways: Way[], added: Company[], words: Words) {

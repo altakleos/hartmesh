@@ -137,6 +137,8 @@ class RowInfo:
     marked: bool = False
     # Out of ``models`` for that reason alone: no person did it, on no day.
     starts_off: bool = False
+    # Still in ``models``, but it leaves for that reason once the pages about it are open.
+    will_start_off: bool = False
     good_for: Heading | None = None
 
     @property

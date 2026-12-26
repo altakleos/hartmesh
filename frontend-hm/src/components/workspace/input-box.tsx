@@ -800,10 +800,20 @@ export function InputBox({
     rewrittenText: string;
   } | null>(null);
   const [textareaFocused, setTextareaFocused] = useState(false);
-  const [skillSuggestionIndex, setSkillSuggestionIndex] = useState(0);
+  useEffect(() => {
+    // Somebody can be in it before the page's scripts run, which hear of no focus.
+    if (document.activeElement === textareaRef.current)
+      setTextareaFocused(true);
+  }, []);
+  const [highlighted, setHighlighted] = useState<
+    (SlashSuggestion & { query: string | null }) | null
+  >(null);
   const [selectedSlashSkill, setSelectedSlashSkill] =
     useState<SlashSuggestion | null>(null);
-  const [hydratedDraftKey, setHydratedDraftKey] = useState<string | null>(null);
+  // Null once the box is emptied for its conversation, whose draft is still due.
+  const [hydratedDraftKey, setHydratedDraftKey] = useState<
+    string | null | undefined
+  >();
   const [dismissedSkillSuggestionValue, setDismissedSkillSuggestionValue] =
     useState<string | null>(null);
   const lastFollowupOwner = useRef<string | null>(null);
@@ -1205,7 +1215,7 @@ export function InputBox({
   }, [flushLatestDraft]);
 
   useEffect(() => {
-    if (earlyComposer || skillsLoading || hydratedDraftKey === draftKey) {
+    if (earlyComposer || skillsLoading || hydratedDraftKey !== null) {
       return;
     }
 
@@ -1213,8 +1223,10 @@ export function InputBox({
       preserveNativeText && draftThreadId === "new"
         ? textareaRef.current?.value
         : undefined;
-    if (nativeText && nativeText !== textInput.value) {
-      setTextInput(nativeText);
+    // What is in the box by now is newer than any saved draft.
+    const written = [nativeText, textInput.value].find(Boolean);
+    if (written) {
+      setTextInput(written);
       setHydratedDraftKey(draftKey);
       return;
     }
@@ -1224,7 +1236,7 @@ export function InputBox({
       draftKey,
     );
     if (!savedDraft) {
-      if (!textInput.value && initialValue) {
+      if (initialValue) {
         setTextInput(initialValue);
       }
       setHydratedDraftKey(draftKey);
@@ -2128,6 +2140,92 @@ export function InputBox({
     slashSkillQuery !== null &&
     skillSuggestions.length > 0 &&
     dismissedSkillSuggestionValue !== textInput.value;
+  // The highlight belongs to an entry, wherever others join the open list.
+  const highlightedPlace = skillSuggestions.findIndex(
+    ({ kind, name }) =>
+      highlighted?.query === slashSkillQuery &&
+      highlighted.kind === kind &&
+      highlighted.name === name,
+  );
+  const skillSuggestionIndex = Math.max(highlightedPlace, 0);
+  const highlight = useCallback(
+    (index: number) => {
+      const entry = skillSuggestions[index];
+      setHighlighted(entry ? { ...entry, query: slashSkillQuery } : null);
+    },
+    [skillSuggestions, slashSkillQuery],
+  );
+  useLayoutEffect(() => {
+    if (!showSkillSuggestions) setHighlighted(null);
+    else if (highlightedPlace < 0) highlight(0);
+  }, [highlight, highlightedPlace, showSkillSuggestions]);
+  // Its lower edge is fixed. Skills that arrive late come in above, so what is
+  // seen stays in its place as long as the same part of the list is below it.
+  const suggestionList = useRef<HTMLDivElement>(null);
+  const belowView = useRef<{ query: string | null; height: number }>(null);
+  const rememberBelowView = useCallback(() => {
+    const list = suggestionList.current;
+    belowView.current = list && {
+      query: slashSkillQuery,
+      height: list.scrollHeight - list.clientHeight - list.scrollTop,
+    };
+  }, [slashSkillQuery]);
+  useLayoutEffect(() => {
+    const list = suggestionList.current;
+    if (list)
+      list.scrollTop =
+        belowView.current?.query === slashSkillQuery
+          ? list.scrollHeight - list.clientHeight - belowView.current.height
+          : 0;
+    rememberBelowView();
+  }, [
+    rememberBelowView,
+    showSkillSuggestions,
+    skillSuggestions,
+    slashSkillQuery,
+  ]);
+  // The list is no higher than the room between the page's header and the box.
+  // Where not even one entry has room, that entry lies over the box's upper edge.
+  const [listRoom, setListRoom] = useState({ height: 0, over: 0 });
+  useLayoutEffect(() => {
+    const list = suggestionList.current;
+    const box = list?.closest("form");
+    if (!showSkillSuggestions || !list || !box) return;
+    const measure = () => {
+      const header = document.querySelector(
+        '[data-testid="conversation-header"]',
+      );
+      const top = header?.getBoundingClientRect().bottom ?? 0;
+      // The same gap is left above the list as below it.
+      const gap = parseFloat(
+        getComputedStyle(list.parentElement!).marginBottom,
+      );
+      const room = box.getBoundingClientRect().top - top - 2 * gap;
+      const edges = list.offsetHeight - list.clientHeight;
+      const { paddingTop, paddingBottom } = getComputedStyle(list);
+      const entry =
+        (list.firstElementChild?.clientHeight ?? 0) +
+        parseFloat(paddingTop) +
+        parseFloat(paddingBottom) +
+        edges;
+      const height = Math.max(room, entry);
+      const over = height - room;
+      setListRoom((last) =>
+        last.height === height && last.over === over ? last : { height, over },
+      );
+    };
+    measure();
+    // The box also moves when what is around it grows or is scrolled.
+    const observer = new ResizeObserver(measure);
+    for (let part: Element | null = box; part; part = part.parentElement)
+      observer.observe(part);
+    window.addEventListener("scroll", measure, true);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("scroll", measure, true);
+    };
+  }, [showSkillSuggestions]);
+  useLayoutEffect(rememberBelowView, [listRoom, rememberBelowView]);
   const isComposerDisabled = disabled === true;
   const isMockThread = isMock === true;
   const composerLocked =
@@ -2428,10 +2526,6 @@ export function InputBox({
     return () => abortVoiceInput();
   }, [abortVoiceInput, threadId]);
 
-  useEffect(() => {
-    setSkillSuggestionIndex(0);
-  }, [slashSkillQuery, skillSuggestions.length]);
-
   const applySkillSuggestion = useCallback(
     (suggestion: SlashSuggestion) => {
       if (suggestion.kind === "skill") {
@@ -2446,6 +2540,9 @@ export function InputBox({
 
       const nextValue = `/${suggestion.name} `;
       textInput.setInput(nextValue);
+      // While the skills load, the box is read again, so it must hold the choice.
+      if (preserveNativeText && textareaRef.current)
+        textareaRef.current.value = nextValue;
       setDismissedSkillSuggestionValue(nextValue);
       requestAnimationFrame(() => {
         const textarea = textareaRef.current;
@@ -2456,7 +2553,7 @@ export function InputBox({
         textarea.setSelectionRange(nextValue.length, nextValue.length);
       });
     },
-    [textInput],
+    [preserveNativeText, textInput],
   );
 
   const handleSkillSuggestionKeyDown = useCallback(
@@ -2465,20 +2562,15 @@ export function InputBox({
         return;
       }
 
-      if (event.key === "ArrowDown") {
+      if (event.key === "ArrowDown" || event.key === "ArrowUp") {
         event.preventDefault();
-        setSkillSuggestionIndex(
-          (index) => (index + 1) % skillSuggestions.length,
-        );
-        return;
-      }
-
-      if (event.key === "ArrowUp") {
-        event.preventDefault();
-        setSkillSuggestionIndex(
-          (index) =>
-            (index - 1 + skillSuggestions.length) % skillSuggestions.length,
-        );
+        const count = skillSuggestions.length;
+        const step = event.key === "ArrowDown" ? 1 : count - 1;
+        const next = (skillSuggestionIndex + step) % count;
+        highlight(next);
+        suggestionList.current?.children[next]?.scrollIntoView({
+          block: "nearest",
+        });
         return;
       }
 
@@ -2501,6 +2593,7 @@ export function InputBox({
     },
     [
       applySkillSuggestion,
+      highlight,
       showSkillSuggestions,
       skillSuggestionIndex,
       skillSuggestions,
@@ -3144,52 +3237,6 @@ export function InputBox({
           </div>
         </div>
       )}
-      {showSkillSuggestions && (
-        <div className="absolute right-0 bottom-full left-0 z-40 mb-2 px-1">
-          <div
-            aria-label="Skill suggestions"
-            className="bg-popover/95 text-popover-foreground border-border max-h-[min(18rem,40dvh)] overflow-y-auto rounded-xl border p-1 shadow-lg backdrop-blur-sm"
-            role="listbox"
-          >
-            {skillSuggestions.map((suggestion, index) => {
-              const selected = index === skillSuggestionIndex;
-              return (
-                <button
-                  aria-selected={selected}
-                  className={cn(
-                    "flex min-h-12 w-full min-w-0 cursor-pointer items-center gap-3 rounded-lg px-3 py-2 text-left transition-colors",
-                    selected
-                      ? "bg-accent text-accent-foreground"
-                      : "text-popover-foreground hover:bg-accent/70 hover:text-accent-foreground",
-                  )}
-                  key={`${suggestion.kind}:${suggestion.name}`}
-                  onClick={() => applySkillSuggestion(suggestion)}
-                  onMouseDown={(event) => event.preventDefault()}
-                  onMouseEnter={() => setSkillSuggestionIndex(index)}
-                  role="option"
-                  type="button"
-                >
-                  {suggestion.kind === "builtin" ? (
-                    <TargetIcon className="text-muted-foreground size-4 shrink-0" />
-                  ) : (
-                    <SparklesIcon className="text-muted-foreground size-4 shrink-0" />
-                  )}
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate text-sm font-medium">
-                      /{suggestion.name}
-                    </span>
-                    {suggestion.description && (
-                      <span className="text-muted-foreground block truncate text-xs">
-                        {suggestion.description}
-                      </span>
-                    )}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-        </div>
-      )}
       {newChatHeading ? (
         <div className="flex min-h-0 grow flex-col gap-[inherit] overflow-y-auto">
           <div
@@ -3560,6 +3607,59 @@ export function InputBox({
           props.onInputCapture?.(event);
         }}
       >
+        {/* Above the box itself: in a new chat the part around it fills the page. */}
+        {showSkillSuggestions && (
+          <div
+            className="absolute right-0 bottom-full left-0 z-40 mb-2 px-1"
+            style={{ transform: `translateY(${listRoom.over}px)` }}
+          >
+            <div
+              aria-label="Skill suggestions"
+              className="bg-popover/95 text-popover-foreground border-border overflow-y-auto rounded-xl border p-1 shadow-lg backdrop-blur-sm [overflow-anchor:none]"
+              style={{ maxHeight: `min(18rem,40dvh,${listRoom.height}px)` }}
+              onScroll={rememberBelowView}
+              ref={suggestionList}
+              role="listbox"
+            >
+              {skillSuggestions.map((suggestion, index) => {
+                const selected = index === skillSuggestionIndex;
+                return (
+                  <button
+                    aria-selected={selected}
+                    className={cn(
+                      "flex min-h-12 w-full min-w-0 cursor-pointer items-center gap-3 rounded-lg px-3 py-2 text-left transition-colors",
+                      selected
+                        ? "bg-accent text-accent-foreground"
+                        : "text-popover-foreground hover:bg-accent/70 hover:text-accent-foreground",
+                    )}
+                    key={`${suggestion.kind}:${suggestion.name}`}
+                    onClick={() => applySkillSuggestion(suggestion)}
+                    onMouseDown={(event) => event.preventDefault()}
+                    onMouseEnter={() => highlight(index)}
+                    role="option"
+                    type="button"
+                  >
+                    {suggestion.kind === "builtin" ? (
+                      <TargetIcon className="text-muted-foreground size-4 shrink-0" />
+                    ) : (
+                      <SparklesIcon className="text-muted-foreground size-4 shrink-0" />
+                    )}
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-sm font-medium">
+                        /{suggestion.name}
+                      </span>
+                      {suggestion.description && (
+                        <span className="text-muted-foreground block truncate text-xs">
+                          {suggestion.description}
+                        </span>
+                      )}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
         {polishingInput && (
           <div
             aria-hidden="true"

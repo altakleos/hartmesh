@@ -132,7 +132,11 @@ export function sourceLine(
  * Collapse repeated labels of available models. Map insertion order
  * makes the earliest label win when the counts are equal.
  */
-export function saidOnce(rows: ModelRow[], context: SourceContext) {
+export function saidOnce(
+  rows: ModelRow[],
+  context: SourceContext,
+  sentences: Sources = context.copy.above,
+) {
   const counts = new Map<string, { names: string[]; form: Form }>();
   if (context.keys.length) {
     for (const row of rows) {
@@ -154,7 +158,7 @@ export function saidOnce(rows: ModelRow[], context: SourceContext) {
       best = entry;
   }
   return {
-    above: best && render(best.form, context.copy.above),
+    above: best && render(best.form, sentences),
     quiet: new Set(best?.names ?? []),
   };
 }

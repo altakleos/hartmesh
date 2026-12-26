@@ -177,6 +177,52 @@ export async function listTasksOf(instance: string, signal?: AbortSignal) {
   return (await request<{ tasks: SynthTask[] }>(url, { signal })).tasks;
 }
 
+/** All that a synth's owner is told of a closed task somebody else gave it. */
+export interface OthersTask {
+  id: string;
+  /** Null for nobody known. */
+  giver_id: string | null;
+  given_at: string;
+  state:
+    | "working"
+    | "stopping"
+    | "starting"
+    | "not-started"
+    | "waiting"
+    | "did-not-finish"
+    | "not-resumed";
+  /** Since when, or when it did not finish; null where nothing began. */
+  at: string | null;
+  /** Which work goes on, for stopping that and no other; null where nothing can be stopped. */
+  attempt: string | null;
+}
+export interface OthersStop {
+  operation_id: string;
+  attempt: string;
+}
+const othersOf = (instance: string) =>
+  `${getBackendBaseURL()}/api/agent-instances/${encodeURIComponent(instance)}/others-tasks`;
+
+/** Newest first. Only the synth's owner may ask. */
+export async function listOthersTasks(instance: string, signal?: AbortSignal) {
+  return (
+    await request<{ tasks: OthersTask[] }>(othersOf(instance), { signal })
+  ).tasks;
+}
+export function stopOthersTask(
+  instance: string,
+  task: string,
+  stop: OthersStop,
+  signal?: AbortSignal,
+) {
+  return write<OthersTask>(
+    `${othersOf(instance)}/${encodeURIComponent(task)}/stop`,
+    "POST",
+    stop,
+    signal,
+  );
+}
+
 /** A page of a synth's work without a time; the first one also has its tasks at set times. */
 export function listAllOf(
   instance: string,

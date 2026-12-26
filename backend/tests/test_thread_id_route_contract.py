@@ -92,6 +92,7 @@ def _collect_thread_id_routes():
         agent_instances,
         artifacts,
         browser,
+        chat_model_choice,
         continued_conversations,
         conversation_files,
         feedback,
@@ -120,6 +121,7 @@ def _collect_thread_id_routes():
         agent_instances,
         artifacts,
         browser,
+        chat_model_choice,
         continued_conversations,
         conversation_files,
         feedback,
@@ -207,15 +209,19 @@ def test_sweep_covers_every_router_module_with_thread_id_routes():
     _THREAD_ID_ROUTES,
     ids=[f"{name}:{method}:{path}" for name, method, path in _THREAD_ID_ROUTES],
 )
-def test_noncanonical_thread_id_gets_422(router_name, method, path):
+def test_noncanonical_thread_id_gets_422(router_name, method, path, monkeypatch):
     """Runtime guard: a non-canonical thread_id yields 422 naming thread_id."""
     import importlib
     from unittest.mock import MagicMock
 
     from app.gateway.deps import get_config
+    from deerflow.config import where_text_goes
 
+    # Closed, some of the routes would answer 404 before looking at the ID.
+    monkeypatch.setattr(where_text_goes, "WHERE_TEXT_GOES_READY", True)
     module = importlib.import_module(f"app.gateway.routers.{router_name}")
-    app = make_authed_test_app()
+    # Signed in, as a dependency that refuses anybody else comes before the ID.
+    app = make_authed_test_app(signed_in=True)
     app.include_router(module.router)
     # get_config 503s when no config.yaml exists (CI), and dependency solving
     # precedes path-param validation — override it so the 422 contract is

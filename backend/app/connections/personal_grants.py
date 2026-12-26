@@ -26,7 +26,7 @@ from deerflow.utils.file_io import await_drained, run_file_io
 
 
 async def may_switch(permissions):
-    """Whether somebody holding these may switch an account on for a synth: the one rule of the switch's route and of a sign-in's return."""
+    """Whether somebody holding these may switch an account on for a synth: what the switch's route asks by its own checks, for a sign-in's return."""
     needed = {Permissions.AGENTS_READ, Permissions.AGENTS_WRITE}
     return (await run_file_io(get_agents_api_config)).enabled and needed <= set(permissions)
 
@@ -137,15 +137,16 @@ async def _change(agents, service, actor, instance_id, service_id, give, choice,
     # it cannot confer access to a new connection with the same service name.
     async with _reader(agents) as reader:
         await _accessible(agents, reader, actor, instance_id)
-        await _require(allowed, reader)
         original = await reader.scalar(owned) if give else None
         if give and original is None:
             raise _not_connected()
+        # The rule is for switching on. Ending one's own access is always possible.
+        if give:
+            await _require(allowed, reader)
     async with agents._sf() as session, session.begin():
         await agents._reserve_writer(session)
         await hold_people(session, [actor.subject_id])
         synth = await _accessible(agents, session, actor, instance_id, locked=True)
-        await _require(allowed, session)
         if not give:
             await session.execute(
                 delete(SynthConnectionGrantRow).where(
@@ -158,6 +159,7 @@ async def _change(agents, service, actor, instance_id, service_id, give, choice,
         row_id = await session.scalar(owned.with_for_update())
         if row_id is None or row_id != original:
             raise _not_connected()
+        await _require(allowed, session)
         entry = service.catalog.entry(service_id) if service else None
         if entry is None:
             raise ConnectionRefusal("no-longer-offered", "This service is not available right now.")

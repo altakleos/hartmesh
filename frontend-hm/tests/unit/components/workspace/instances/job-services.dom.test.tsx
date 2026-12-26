@@ -710,8 +710,19 @@ test("the line comes into view, and is told again by a card that takes the place
   const synth = synthView({ sharing: "private" });
   view.show(<Card key="again" synth={synth} needs={[need]} />);
   await waitFor(() => expect(status()).toBe("Sample Mail was not connected."));
+  // Turned back before that card has read the services, which takes its time.
+  const wait = (time: number) =>
+    new Promise<void>((resolve) => setTimeout(resolve, time));
+  reading = wait(1300);
+  view.show(<Card key="turned" synth={synth} needs={[need]} />);
+  await wait(500);
+  expect(status()).toBe("");
+  view.show(<Card key="back" synth={synth} needs={[need]} />);
+  await waitFor(() => expect(status()).toBe("Sample Mail was not connected."), {
+    timeout: 2000,
+  });
   view.show(null);
-  await new Promise((resolve) => setTimeout(resolve, 1200));
+  await new Promise((resolve) => setTimeout(resolve, 3200));
   view.show(<Card key="later" synth={synth} needs={[need]} />);
   await row();
   await new Promise((resolve) => setTimeout(resolve, 200));
@@ -730,7 +741,7 @@ test("a card without a row for the service leaves the line to others", async () 
     expect(status()).toBe("");
     cleanSynth();
   }
-});
+}, 15_000);
 
 test("the line is not told from a list that could not be read again", async () => {
   const elsewhere = rs.fn();

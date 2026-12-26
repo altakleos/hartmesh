@@ -18,6 +18,17 @@ const taskPageEnglish = {
     people: (count: number) =>
       `Today that is ${count} ${count === 1 ? "person" : "people"}.`,
     nobody: "Today nobody else can use it.",
+    ask: "Ask everyone",
+    askTitle: "Ask everyone?",
+    askMeaning: (name: string) =>
+      `Everyone who can use ${name}, now or later, can then open this whole task, with its results and files, and is asked this question.`,
+    asked: (name: string) =>
+      `Everyone who can use ${name} is asked. The first answer is enough.`,
+    askedFor: (name: string, giver: string) =>
+      `${name} is working on this for ${giver}, and asks everyone who can use it. The first answer is enough.`,
+    faster: (person: string) => `${person} has already answered this.`,
+    fasterUnknown: "Somebody else has already answered this.",
+    nobodyResumes: "Nobody can resume it at the moment.",
   },
   theTask: "The task",
   made: (day: string) => `Made ${day}`,
@@ -144,6 +155,16 @@ const taskPageChinese: TaskPageTexts = {
     names: (names) => `目前是 ${names}。`,
     people: (count) => `目前有 ${count} 人。`,
     nobody: "目前没有其他人能使用它。",
+    ask: "询问所有人",
+    askTitle: "询问所有人？",
+    askMeaning: (name) =>
+      `此后，所有能使用 ${name} 的人，无论现在还是以后，都能打开整个任务，包括结果和文件，并会收到这个问题。`,
+    asked: (name) => `已询问所有能使用 ${name} 的人。有一人回答即可。`,
+    askedFor: (name, giver) =>
+      `${name} 正在为 ${giver} 处理此任务，并询问所有能使用它的人。有一人回答即可。`,
+    faster: (person) => `${person} 已经回答了。`,
+    fasterUnknown: "已经有人回答了。",
+    nobodyResumes: "目前没有人可以恢复它。",
   },
   theTask: "任务",
   made: (day) => `${day}创建`,

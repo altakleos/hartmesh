@@ -1374,6 +1374,33 @@ hm run --rm --no-deps -T --entrypoint sh gateway /opt/hartmesh/gateway/as-user.s
   /app/backend/.venv/bin/python -m app.gateway.technical_screens status
 ```
 
+### Chats without an owner
+
+A chat from before there were accounts, or one whose entry in the database was
+lost, can have contents and no owner. Nobody can open it by its address. If the
+records prove that everything in it came with the replies to one person alone,
+that person becomes the owner with their next visit. A title or a goal set
+between two replies has no record of who set it, so such a chat is left to you.
+So is every chat that was written while sign-in was off, or in the terminal
+program: it belongs to no account, and nobody gets it by visiting it. For all of
+these you decide:
+
+```bash
+chats() { hm exec -T --user 1000:1000 --workdir /app/backend -e PYTHONPATH=. gateway /app/backend/.venv/bin/python -m app.gateway.ownerless_chats "$@"; }
+```
+
+| Command | Effect |
+| --- | --- |
+| `chats list` | Changes nothing. `without_owner` has each such chat with its dates, the number of replies, the accounts the records name, and `author` (proved) or `why` (nobody is). `changed_hands` has the chats whose owner is not the person they were begun by, as far as the records tell. Such a chat may have been taken over by its address, or given away on purpose; look at each. |
+| `chats assign <chat> <account>` | Makes the account, named by its id or email address, the owner of a chat without one. Refused for a chat that has an owner, for a synth's conversation, for one that is still being answered, and for one that names only a person whose account was deleted. |
+
+Before you assign a chat, know what its new owner can read: the whole
+conversation. What stays hidden from them is counted in the answer:
+`files_elsewhere`, files in another person's folder or in nobody's, and
+`replies_of_others`, replies the message history keeps for somebody else.
+Nothing is moved. Both commands print ids, dates and numbers, never words or
+titles.
+
 ### Public skills
 
 The Gateway image carries the repository's public skill library at
@@ -6086,7 +6113,10 @@ undescribed.
 Run `cn pack --candidate` on a pack before installing it. Under `marks` you find
 the models it would disable on this installation, each with its number of recent
 users and of custom agents. All of those would fall back to the default, unless
-an administrator enables the model under AI models beforehand.
+an administrator enables the model under AI models beforehand. Releases without the
+new AI models page print the same numbers, but keep the models on until that page
+is there. To exempt one in such a release, an administrator disables it and enables
+it again.
 
 ## Models and tools
 
@@ -6686,7 +6716,8 @@ appear in requests:
   enable it with its switch, as the default, or for a company key. Existing
   installations are affected as well, except for models already enabled in one
   of these ways. The default is exempt, and combining both on one row of a file
-  is an error.
+  is an error. In releases without the new AI models page the flag has no effect;
+  `cn models` says so.
 - `good_for` (row, or model in a provider description, where the row has
   precedence) assigns a group, `most_work` or `harder_work`. The groups are shown
   in this sequence, followed by ungrouped models, and fallbacks are chosen

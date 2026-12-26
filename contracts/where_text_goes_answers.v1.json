@@ -216,12 +216,13 @@
           "2",
           "3"
         ],
+        "maker": null,
         "maker_left_out": false,
         "cost": {
           "step": "times",
           "times": "2.5",
-          "prices_of": "2026-12-01",
-          "included_runs_out_sooner": true
+          "costly": true,
+          "prices_of": "2026-12-01"
         }
       },
       {
@@ -241,8 +242,14 @@
         ],
         "adds": [],
         "drops": [],
+        "maker": null,
         "maker_left_out": false,
-        "cost": null
+        "cost": {
+          "step": "same",
+          "times": "1",
+          "costly": false,
+          "prices_of": "2026-12-01"
+        }
       },
       {
         "name": "several",
@@ -264,12 +271,13 @@
           "6"
         ],
         "drops": [],
+        "maker": null,
         "maker_left_out": false,
         "cost": {
           "step": "much_less",
-          "times": null,
-          "prices_of": "2026-01-02",
-          "included_runs_out_sooner": false
+          "times": "0.1",
+          "costly": false,
+          "prices_of": "2026-01-02"
         }
       },
       {
@@ -291,12 +299,13 @@
         "drops": [
           "4"
         ],
+        "maker": null,
         "maker_left_out": false,
         "cost": {
           "step": "times",
           "times": "4",
-          "prices_of": "2026-12-01",
-          "included_runs_out_sooner": true
+          "costly": true,
+          "prices_of": "2026-12-01"
         }
       },
       {
@@ -326,6 +335,7 @@
         "drops": [
           "5"
         ],
+        "maker": null,
         "maker_left_out": false,
         "cost": {
           "billed_by": "Direct"
@@ -376,7 +386,8 @@
       }
     },
     "web_search": [],
-    "included": "Enough for all"
+    "included": "Enough for all",
+    "budget": true
   },
   "each_person": {
     "handling": {
@@ -571,7 +582,8 @@
         "runs": [
           "company:steady"
         ],
-        "adds": []
+        "adds": [],
+        "maker": null
       },
       {
         "id": "model-2",
@@ -596,7 +608,8 @@
         ],
         "adds": [
           "company:newcomer"
-        ]
+        ],
+        "maker": null
       },
       {
         "id": "skip",
@@ -615,7 +628,8 @@
         ],
         "adds": [
           "unknown:onward"
-        ]
+        ],
+        "maker": null
       },
       {
         "id": "narrow",
@@ -634,7 +648,8 @@
         ],
         "adds": [
           "unknown:onward"
-        ]
+        ],
+        "maker": null
       },
       {
         "id": "$SAMPLE_MODEL",
@@ -653,7 +668,8 @@
         ],
         "adds": [
           "unknown:onward"
-        ]
+        ],
+        "maker": null
       }
     ],
     "companies": [
