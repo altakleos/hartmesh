@@ -872,8 +872,17 @@ interceptor paths. Do not put credentials in either metadata surface; use
 but are removed from persisted and API-visible run configuration copies.
 
 - A single string value is accepted and normalized to a one-element list.
-- Invalid paths or builder failures are logged as warnings without blocking other interceptors.
-- The builder return value must be `callable`; non-callable values are skipped with a warning.
+- Interceptors apply to the servers in `extensions_config.json`. Personal connections and connections made from the
+  catalogue do not use them.
+- An interceptor may be a check, so nothing is sent without it. While an entry does not load (a wrong path, a missing
+  package, a builder that fails or returns something that is not callable, a value that is not a text), those servers
+  give no tools and are not contacted. This also holds for a change made while the Gateway runs. The log has an error
+  that names the entry and what to change. `make doctor` shows the same, and the connection check in Settings gives the
+  reason. Remove an entry that is not needed.
+- Background tasks load the interceptors only when the Gateway starts. If one does not load then, calls of stored tasks
+  fail and are tried again. **Restart the Gateway after the repair**; the tasks then go on.
+- The line `my_package.mcp.auth:build_auth_interceptor`, which the example file used to hold, is skipped with a warning
+  where there is no such package.
 
 ### Migrating legacy MCP credentials
 

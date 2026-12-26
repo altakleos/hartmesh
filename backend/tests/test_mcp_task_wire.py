@@ -115,6 +115,24 @@ async def test_a_stored_task_goes_on_after_the_upgrade(tmp_path, kind, status):
 
 
 @pytest.mark.asyncio
+@pytest.mark.no_auto_user
+async def test_a_stored_task_waits_until_an_interceptor_loads_again(tmp_path):
+    repo = await _stored_task(tmp_path)
+    stored = {**SCOPE, "thread_incarnation": "incarnation-1"}
+    with _server("http", tmp_path, result={"task_id": "remote-1", "status": "completed", "result": {"pages": 3}}) as server:
+        faulty = server.config.model_copy(deep=True)
+        faulty.model_extra["mcpInterceptors"] = ["a_module_that_is_not_there:build"]
+        await _service(repo, faulty).run_once(now=datetime.now(UTC))
+        task = await repo.get("local-1", **stored)
+        assert task["status"] == "submitted" and "a_module_that_is_not_there:build" in task["last_poll_error"]
+        assert server.stub.requests == []
+
+        await _service(repo, server.config).run_once(now=datetime.now(UTC) + timedelta(minutes=10))
+        task = await repo.get("local-1", **stored)
+        assert (task["status"], task["result"]) == ("completed", {"pages": 3})
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("kind", REMOTE)
 async def test_a_task_declares_no_questions(tmp_path, kind):
     with _server(kind, tmp_path, result={"task_id": "remote-1", "status": "running"}) as server:

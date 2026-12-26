@@ -3366,6 +3366,8 @@ export function createEnUS(product: string): Translations {
             "bad-token-format": "The stored token has an unsupported format.",
             "address-not-public":
               "The service address is unavailable under the deployment’s connection policy.",
+            "interceptor-unavailable":
+              "A check that this installation runs before calls to this service could not be loaded, so nothing was sent. The Gateway’s log names it.",
           },
           connected: (n) =>
             n === 1 ? "Connected. 1 tool." : `Connected. ${n} tools.`,

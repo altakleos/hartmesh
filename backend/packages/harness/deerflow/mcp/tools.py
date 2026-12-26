@@ -25,7 +25,7 @@ from deerflow.config.paths import VIRTUAL_PATH_PREFIX, Paths, get_paths
 from deerflow.constants import DEFAULT_MCP_SESSION_INIT_TIMEOUT, MCP_TMP_SUBDIR
 from deerflow.mcp.client import build_servers_config
 from deerflow.mcp.headers import apply_header_overrides
-from deerflow.mcp.interceptors import build_mcp_tool_interceptors, compose_tool_interceptors
+from deerflow.mcp.interceptors import McpInterceptorUnavailable, build_mcp_tool_interceptors, compose_tool_interceptors
 from deerflow.mcp.local_session import list_local_tools, with_environment
 from deerflow.mcp.oauth import OAuthTokenManager, build_oauth_tool_interceptor, get_initial_oauth_headers
 from deerflow.mcp.service_answers import answer_rules_tool
@@ -1491,17 +1491,24 @@ async def _discover_and_wrap_prepared(
     if raise_on_error and asyncio.current_task().cancelling():
         raise asyncio.CancelledError
 
-    prepared_clients = [
-        _prepare_server_client(
-            extensions_config,
-            server_name,
-            prepared.connections[server_name],
-            initial_oauth_header=initial_oauth_headers.get(server_name),
-            oauth_token_manager=oauth_token_manager,
-            connection_scope=prepared.connection_scope,
-        )
-        for server_name in prepared.server_names
-    ]
+    prepared_clients = []
+    for server_name in prepared.server_names:
+        try:
+            prepared_client = _prepare_server_client(
+                extensions_config,
+                server_name,
+                prepared.connections[server_name],
+                initial_oauth_header=initial_oauth_headers.get(server_name),
+                oauth_token_manager=oauth_token_manager,
+                connection_scope=prepared.connection_scope,
+            )
+        except McpInterceptorUnavailable as exc:
+            # The message names the configured line, never a value of the connection.
+            logger.error("MCP server '%s' gives no tools: %s", server_name, exc, exc_info=exc.__cause__)
+            if raise_on_error:
+                raise
+            continue
+        prepared_clients.append(prepared_client)
 
     pairs = await asyncio.gather(
         *(

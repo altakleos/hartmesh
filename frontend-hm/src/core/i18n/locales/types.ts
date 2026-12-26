@@ -2625,6 +2625,7 @@ export interface Translations {
           timeout: string;
           "bad-token-format": string;
           "address-not-public": string;
+          "interceptor-unavailable": string;
         };
       };
       title: string;

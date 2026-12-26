@@ -19,7 +19,7 @@ from deerflow.mcp.agent_auth import McpAgentAuthorizationError, bind_task_agent_
 from deerflow.mcp.client import build_server_params
 from deerflow.mcp.context_headers import build_context_headers_interceptor
 from deerflow.mcp.headers import apply_header_overrides
-from deerflow.mcp.interceptors import build_mcp_tool_interceptors
+from deerflow.mcp.interceptors import McpInterceptorUnavailable, build_mcp_tool_interceptors
 from deerflow.mcp.oauth import OAuthTokenManager, build_oauth_tool_interceptor
 from deerflow.mcp.personal_access import require_personal_mcp_access
 from deerflow.mcp.service_questions import ServiceAsksFirst
@@ -90,15 +90,22 @@ class McpTaskToolCaller:
         context_headers_interceptor = build_context_headers_interceptor(extensions_config)
         # Built once so the two chains keep an identical interceptor order and a
         # custom ``mcpInterceptors`` builder is invoked exactly once.
-        self._submit_interceptors = build_mcp_tool_interceptors(
-            extensions_config,
-            connection_scope=connection_scope,
-            oauth_builder=lambda config: build_oauth_tool_interceptor(
-                config,
-                token_manager=self._oauth_token_manager,
-            ),
-            context_headers_builder=lambda _config: context_headers_interceptor,
-        )
+        self._unavailable: str | None = None
+        try:
+            self._submit_interceptors = build_mcp_tool_interceptors(
+                extensions_config,
+                connection_scope=connection_scope,
+                oauth_builder=lambda config: build_oauth_tool_interceptor(
+                    config,
+                    token_manager=self._oauth_token_manager,
+                ),
+                context_headers_builder=lambda _config: context_headers_interceptor,
+            )
+        except McpInterceptorUnavailable as exc:
+            # The Gateway starts and stored tasks are kept: each call fails, and
+            # is tried again, until the interceptor loads after a restart.
+            self._unavailable, self._submit_interceptors = f"{exc} Then restart the Gateway: background tasks load it only at the start.", []
+            logger.error("MCP tasks cannot run: %s", self._unavailable, exc_info=exc.__cause__)
         # Submitting a durable task is awaited inline inside the Agent's tool
         # call, so ``config.context.secrets`` is still reachable through the
         # ambient LangGraph runtime and the submit goes out under the caller's
@@ -189,6 +196,8 @@ class McpTaskToolCaller:
         request_scoped_headers: bool,
         connection_scope: MCPPoolDomain,
     ) -> Any:
+        if self._unavailable is not None:
+            raise McpInterceptorUnavailable(self._unavailable)
         is_background_call = not request_scoped_headers
         interceptors = self._interceptors if is_background_call else self._submit_interceptors
         server_config = self._extensions_config.get_enabled_mcp_servers().get(server_name)

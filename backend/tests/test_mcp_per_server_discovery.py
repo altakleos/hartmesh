@@ -763,3 +763,19 @@ async def test_per_server_discovery_failure_log_redacts_resolved_credentials(mon
     assert secret not in caplog.text  # the resolved credential never reaches the log
     assert "server 'A'" in caplog.text  # the offending server name is retained
     assert "HTTPStatusError" in caplog.text  # exception type retained
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("transport", ["http", "sse"])
+async def test_a_real_refusal_is_logged_without_the_address(monkeypatch, caplog, transport):
+    """The error comes from the libraries here, whose text holds the whole address."""
+    from support.mcp_endpoint_stubs import EndpointStub
+
+    secret = "s3cr3t-pass-123"
+    _patch_common(monkeypatch)
+    with EndpointStub() as stub, caplog.at_level("WARNING"):
+        url = stub.url(f"/nothing-here?key={secret}").replace("://", f"://alice:{secret}@")
+        assert await get_mcp_tools_by_server(_config({"A": {"enabled": True, "type": transport, "url": url}})) == {}
+        assert stub.requests
+    assert "server 'A'" in caplog.text
+    assert secret not in caplog.text

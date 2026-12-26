@@ -1815,6 +1815,7 @@ async def test_http_transport_tools_not_pooled():
         "playwright": MagicMock(type="stdio", command="npx", args=["-y", "@anthropic/mcp-server-playwright"], env=None, url=None, headers=None),
     }
     extensions_config.model_extra = {}
+    extensions_config.model_copy.return_value = extensions_config
 
     servers_config = {
         "myserver": {"transport": "http", "url": "http://localhost:8000/mcp"},
@@ -1890,6 +1891,7 @@ async def test_non_stdio_tool_call_timeout_warns_that_it_is_ignored(caplog):
     extensions_config.get_enabled_mcp_servers.return_value = {"remote": server_cfg}
     extensions_config.mcp_servers = {"remote": server_cfg}
     extensions_config.model_extra = {}
+    extensions_config.model_copy.return_value = extensions_config
 
     servers_config = {
         "remote": {"transport": "http", "url": "https://example.com/mcp"},
@@ -1962,6 +1964,7 @@ async def test_stdio_tool_call_timeout_does_not_raise_typeerror():
     extensions_config.get_enabled_mcp_servers.return_value = {"biomcp": server_cfg}
     extensions_config.mcp_servers = {"biomcp": server_cfg}
     extensions_config.model_extra = {}
+    extensions_config.model_copy.return_value = extensions_config
 
     # Connection dict must NOT contain tool_call_timeout — this is the key assertion.
     servers_config = {

@@ -6,7 +6,7 @@ from typing import Literal
 
 import httpx
 
-DiscoveryReason = Literal["changed", "busy", "refused", "unreachable", "not-mcp", "timeout", "bad-token-format", "address-not-public"]
+DiscoveryReason = Literal["changed", "busy", "refused", "unreachable", "not-mcp", "timeout", "bad-token-format", "address-not-public", "interceptor-unavailable"]
 
 
 class InvalidCredentialHeader(ValueError):
@@ -22,6 +22,7 @@ class NotAnMcpMessage(ValueError):
 
 
 def discovery_failure(error: Exception) -> DiscoveryReason:
+    from deerflow.mcp.interceptors import McpInterceptorUnavailable
     from deerflow.mcp.oauth import McpOAuthReauthorizationRequired
     from deerflow.mcp.tasks.runtime import McpTaskConfigurationError
 
@@ -33,6 +34,8 @@ def discovery_failure(error: Exception) -> DiscoveryReason:
             if reason in reasons:
                 return reason
         return "not-mcp"
+    if isinstance(error, McpInterceptorUnavailable):
+        return "interceptor-unavailable"
     if isinstance(error, EndpointAddressRefused):
         return "address-not-public"
     if isinstance(error, InvalidCredentialHeader):

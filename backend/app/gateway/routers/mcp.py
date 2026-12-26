@@ -608,7 +608,7 @@ class McpCheckConnected(BaseModel):
 
 class McpCheckFailed(BaseModel):
     status: Literal["failed"] = "failed"
-    reason: Literal["unreachable", "refused", "not-mcp", "timeout", "bad-token-format", "address-not-public"]
+    reason: Literal["unreachable", "refused", "not-mcp", "timeout", "bad-token-format", "address-not-public", "interceptor-unavailable"]
 
 
 McpCheckResponse = Annotated[McpCheckConnected | McpCheckFailed, Field(discriminator="status")]

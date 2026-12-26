@@ -1087,6 +1087,23 @@ def check_env_file(project_root: Path) -> CheckResult:
 # ---------------------------------------------------------------------------
 
 
+def check_mcp_interceptors() -> CheckResult:
+    label = "MCP interceptors"
+    try:
+        from deerflow.config.extensions_config import ExtensionsConfig
+        from deerflow.mcp.interceptors import McpInterceptorUnavailable, load_configured_interceptors
+
+        extensions = ExtensionsConfig.from_file()
+    except Exception:
+        return CheckResult(label, "skip", "extensions_config.json could not be read")
+    try:
+        load_configured_interceptors(extensions)
+    except McpInterceptorUnavailable as exc:
+        # A warning: a container may hold a package that this environment lacks.
+        return CheckResult(label, "warn", "MCP servers give no tools until this is repaired", fix=str(exc))
+    return CheckResult(label, "ok")
+
+
 def main() -> int:
     # Keep reporting usable on terminals and pipes with legacy encodings.
     if hasattr(sys.stdout, "reconfigure"):
@@ -1164,6 +1181,7 @@ def main() -> int:
         check_config_version(config_path, project_root),
         check_config_loadable(config_path),
         check_memory_backend_config(config_path),
+        check_mcp_interceptors(),
         check_models_configured(config_path),
     ]
     sections.append(("Configuration", cfg_checks))

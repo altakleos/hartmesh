@@ -55,6 +55,7 @@ _GUIDANCE = {
     "refused": "The outside service refused this request.",
     "timeout": "The service took too long to list its tools. The action was not sent.",
     "address-not-public": "The company endpoint policy refuses this address. Ask an administrator to check it.",
+    "interceptor-unavailable": "A check that this installation runs before calls to this service is not working, so nothing was sent. Ask an administrator to tell the provider.",
     "bad-token-format": "The connection's credential is incorrectly formatted. Ask an administrator to check it.",
     "not-mcp": "The service did not answer as a tool connection. Ask an administrator to check it.",
     "failed": "The outside action could not be confirmed. Check the service before repeating it.",
