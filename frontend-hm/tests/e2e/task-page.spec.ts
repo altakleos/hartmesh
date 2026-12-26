@@ -770,6 +770,7 @@ test("@phone everyone is asked at a question, by the keyboard alone, and what wa
   for (const status of [0, 500, 409]) {
     server.answers = [status ? { status, json: { detail: "x" } } : null];
     await ask.press("Enter");
+    await expect(asks.getByRole("button", { name: "Cancel" })).toBeFocused();
     await page.keyboard.press("Tab");
     await page.keyboard.press("Enter");
     await expect(page.getByText(/^That did not work/)).toBeVisible();
@@ -777,6 +778,7 @@ test("@phone everyone is asked at a question, by the keyboard alone, and what wa
   }
   server.sent.length = 0;
   await ask.press("Enter");
+  await expect(asks.getByRole("button", { name: "Cancel" })).toBeFocused();
   await page.keyboard.press("Tab");
   await page.keyboard.press("Enter");
   await expect(
