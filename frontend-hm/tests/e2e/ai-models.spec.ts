@@ -534,3 +534,49 @@ for (const locale of ["en-US", "zh-CN"]) {
     }
   });
 }
+
+// The page is built anew for the colleague the reader has become, after the
+// answer to who they are. What they were told must still be there.
+for (const [locale, sentence, unavailable] of [
+  [
+    "en-US",
+    "Only an administrator can do this.",
+    "This page is not available to you.",
+  ],
+  ["zh-CN", "只有管理员可以执行此操作。", "你无法使用此页面。请联系管理员。"],
+] as const)
+  for (const [from, code] of [
+    ["in the act", "not_administrator"],
+    // The role is read at the request too, and that refusal has no code.
+    ["at the request", ""],
+  ] as const)
+    test(`@phone a role lost ${from} is told in ${locale}, and stays told`, async ({
+      page,
+    }) => {
+      const { dialog, state } = await open(
+        page,
+        { read: providerOnly() },
+        locale,
+      );
+      const model = dialog.getByRole("switch", { name: "Orbit 5" });
+      await expect(model).toBeVisible();
+      let answered = false;
+      await page.route("**/api/v1/auth/me", async (route) => {
+        await new Promise((done) => setTimeout(done, 350));
+        await route.fulfill({
+          json: {
+            id: "default",
+            email: "test@example.com",
+            system_role: "user",
+          },
+        });
+        answered = true;
+      });
+      state.refuse = { status: 403, code };
+      await press(page, model);
+      await expect.poll(() => answered).toBe(true);
+      await expect(model).toHaveCount(0);
+      const told = dialog.getByRole("status").filter({ hasText: sentence });
+      await expect(told).toContainText(unavailable);
+      await expect(told).toBeFocused();
+    });
