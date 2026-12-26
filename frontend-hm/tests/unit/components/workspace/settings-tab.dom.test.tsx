@@ -61,6 +61,7 @@ rs.mock("@/core/agent-instances/api", () => ({
 rs.mock("@/core/agent-instances/synths", { spy: true });
 
 import { DeletedAgentNavigation } from "@/components/workspace/instances/delete-agent-dialog";
+import { useCardUploads } from "@/components/workspace/instances/job-files";
 import {
   LifecycleActionsProvider,
   LifecycleState,
@@ -82,6 +83,16 @@ const UNCONFIRMED =
   "It is not confirmed that the change was saved. Press Try again; nothing is done twice.";
 const REMOVED =
   /Retire|Can chat|Can see all work|Can manage|supervisor|proposal|custom agent|AI employee|AI assistant|accepts assignments/i;
+/** The tab with the card's uploads, which its page holds. */
+function Tab(props: { section?: SettingsSection; brief?: string }) {
+  const { instance } = useLifecycleActions();
+  return (
+    <SettingsTab
+      cardUploads={useCardUploads(instance, () => undefined)}
+      {...props}
+    />
+  );
+}
 function show(
   overrides: Partial<SynthDetail> = {},
   section?: SettingsSection,
@@ -100,7 +111,7 @@ function show(
     >
       <LifecycleState />
       <DeletedAgentNavigation />
-      <SettingsTab section={section} brief={brief} />
+      <Tab section={section} brief={brief} />
     </LifecycleActionsProvider>,
   );
 }

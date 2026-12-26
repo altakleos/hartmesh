@@ -194,7 +194,43 @@ async function arrange(
     });
   });
   const open = (more = "") => page.goto(PATH + more);
-  return { now, writes, open, told };
+  return { now, writes, open, told, state };
+}
+
+/** A file on its way to what the synth keeps; ``done`` lets it arrive. */
+async function giveFile(
+  page: Page,
+  {
+    state,
+    start,
+  }: {
+    state: Awaited<ReturnType<typeof setupAgents>>;
+    start: () => Promise<unknown>;
+  },
+) {
+  let done: () => void = () => undefined;
+  state.uploadGate = new Promise<void>((resolve) => (done = resolve));
+  const noted: string[] = [];
+  await page.route("**/api/agent-instances/*/job/files/0", (route) => {
+    const { name } = route.request().postDataJSON() as { name: string };
+    noted.push(name);
+    state.instance.job!.given["0"] = name;
+    return route.fulfill({ status: 204 });
+  });
+  await start();
+  const chooser = page.waitForEvent("filechooser");
+  await page
+    .getByRole("button", { name: "Add a file: The order form" })
+    .click();
+  await (
+    await chooser
+  ).setFiles({
+    name: "form.txt",
+    mimeType: "text/plain",
+    buffer: Buffer.from("Beans"),
+  });
+  await expect(card(page)).toContainText("Uploading…");
+  return { done, noted };
 }
 
 const card = (page: Page) =>
@@ -213,7 +249,11 @@ const cutOff = (part: Locator) =>
       .filter((one) => one.scrollWidth > one.clientWidth + 1)
       .map((one) => one.textContent),
   );
-async function picture(page: Page, name: string, again?: Locator) {
+async function picture(
+  page: Page,
+  name: string,
+  { again, shows }: { again?: Locator; shows?: Locator } = {},
+) {
   if (!process.env.PICTURES) return;
   mkdirSync(process.env.PICTURES, { recursive: true });
   await page.evaluate(() =>
@@ -231,6 +271,7 @@ async function picture(page: Page, name: string, again?: Locator) {
       await again.click();
       await page.waitForTimeout(700);
     }
+    await shows?.evaluate((one) => one.scrollIntoView({ block: "center" }));
     await page.screenshot({
       path: `${process.env.PICTURES}/${name}-${width}.png`,
     });
@@ -501,6 +542,161 @@ test("what came of the sign-in is told on the card, and not again @phone", async
   await expect(card(page)).toHaveCount(0);
 });
 
+test("nobody leaves for a service before the file they gave is there @phone", async ({
+  page,
+  baseURL,
+}) => {
+  const { state, open } = await arrange(page, baseURL!, shop(), {
+    needs: [FORM, NEED],
+  });
+  const { done, noted } = await giveFile(page, { state, start: open });
+  const connect = page.getByRole("button", { name: words.en.connect });
+  await connect.click();
+  const window = page.getByRole("dialog", { name: words.en.question });
+  const next = window.getByRole("button", { name: words.en.next, exact: true });
+  await expect(window.getByText(/^form\.txt: Uploading…/)).toBeInViewport({
+    ratio: 1,
+  });
+  await expect(next).toBeDisabled();
+  await expect(window.getByRole("button", { name: "Cancel" })).toBeEnabled();
+  await picture(page, "question-upload", { again: connect });
+  done();
+  await expect(next).toBeEnabled();
+  await expect(window.getByText(/Uploading…/)).toHaveCount(0);
+  expect(noted).toEqual(["form.txt"]);
+  await next.click();
+  await expect(page.getByText("Allow it?")).toBeVisible();
+});
+
+for (const arrives of [true, false])
+  test(`signing in again waits for the file, which ${arrives ? "arrives" : "is refused"} @phone`, async ({
+    page,
+    baseURL,
+  }) => {
+    const { state, open, writes } = await arrange(
+      page,
+      baseURL!,
+      shop({ state: "needs-reconnect", ...connected }),
+      { needs: [FORM, NEED] },
+    );
+    const { done, noted } = await giveFile(page, { state, start: open });
+    if (!arrives) state.uploadRefusal = "files-full";
+    await page.getByRole("button", { name: /^Reconnect/ }).click();
+    await expect.poll(() => writes.length).toBe(1);
+    // Long enough for a page that does not wait.
+    await page.waitForTimeout(500);
+    await expect(card(page)).toContainText("Uploading…");
+    done();
+    if (arrives) {
+      await expect(page.getByText("Allow it?")).toBeVisible();
+      expect(noted).toEqual(["form.txt"]);
+      return;
+    }
+    await expect(card(page)).toContainText("form.txt");
+    await expect(card(page)).not.toContainText("Uploading…");
+    await expect(
+      page.getByRole("button", { name: /^Reconnect/ }),
+    ).toBeEnabled();
+    expect(noted).toEqual([]);
+  });
+
+test("a file given in the settings arrives though another tab is opened @phone", async ({
+  page,
+  baseURL,
+}) => {
+  const { state } = await arrange(page, baseURL!, shop(), {
+    needs: [FORM, NEED],
+  });
+  const { done, noted } = await giveFile(page, {
+    state,
+    start: () => page.goto(SETTINGS),
+  });
+  await page.getByRole("tab", { name: "Files", exact: true }).click();
+  await expect(card(page)).toHaveCount(0);
+  await page.getByRole("tab", { name: "Settings", exact: true }).click();
+  await expect(card(page)).toContainText("Uploading…");
+  await page.getByRole("tab", { name: "Files", exact: true }).click();
+  await expect(card(page)).toHaveCount(0);
+  done();
+  await expect.poll(() => noted).toEqual(["form.txt"]);
+  await page.getByRole("tab", { name: "Settings", exact: true }).click();
+  await expect(card(page)).toContainText(
+    "It has form.txt, in every conversation.",
+  );
+});
+
+test("setting a time keeps the message and its file for the way back @phone", async ({
+  page,
+  baseURL,
+}) => {
+  const { open } = await arrange(page, baseURL!, shop(), {
+    needs: [LIST, { time: "every evening" }],
+    tasks: [],
+  });
+  await open();
+  const box = page.locator("textarea[name='message']");
+  await box.fill("Look at the beds by the wall first.");
+  await page
+    .locator("input[type='file'][multiple]")
+    .first()
+    .setInputFiles({
+      name: "note.txt",
+      mimeType: "text/plain",
+      buffer: Buffer.from("Beans"),
+    });
+  const chip = page.locator("form").getByText("note.txt").first();
+  await expect(chip).toBeVisible();
+  await page.getByRole("link", { name: "Set a time: every evening" }).click();
+  await expect(page).toHaveURL(/assignment=new&when=repeats/);
+  await page.goBack();
+  await expect(chip).toBeVisible();
+  await expect(box).toHaveValue("Look at the beds by the wall first.");
+});
+
+test("setting a time waits for a file on its way @phone", async ({
+  page,
+  baseURL,
+}) => {
+  const { state, open } = await arrange(page, baseURL!, shop(), {
+    needs: [FORM, { time: "every evening" }],
+    tasks: [],
+  });
+  const { done, noted } = await giveFile(page, { state, start: open });
+  await page.getByRole("link", { name: "Set a time: every evening" }).click();
+  // Long enough for a page that does not wait.
+  await page.waitForTimeout(500);
+  await expect(card(page)).toContainText("Uploading…");
+  done();
+  await expect(page).toHaveURL(/assignment=new&when=repeats/);
+  expect(noted).toEqual(["form.txt"]);
+});
+
+test("tasks that can't be read bring no card, and nothing is said of them @phone", async ({
+  page,
+  baseURL,
+}) => {
+  const { state, open } = await arrange(page, baseURL!, shop(), {
+    needs: [{ time: "every evening" }],
+    tasks: [],
+  });
+  await page.route("**/api/agent-instances/*/tasks?limit=1", (route) =>
+    route.fulfill({ status: 500, json: { detail: "private diagnostic" } }),
+  );
+  const read = page.waitForResponse(/tasks\?limit=1/);
+  await open();
+  await read;
+  await page.waitForTimeout(500);
+  await expect(card(page)).toHaveCount(0);
+  state.instance.job!.needs = [LIST, { time: "every evening" }];
+  await open();
+  const row = card(page)
+    .getByRole("listitem")
+    .filter({ hasText: "A time to start by itself" });
+  await expect(row).toContainText('You said "every evening".');
+  await expect(row).not.toContainText("Until");
+  await expect(row.getByRole("link")).toHaveCount(0);
+});
+
 test("setting up a service leads to the page of the services @phone", async ({
   page,
   baseURL,
@@ -572,7 +768,9 @@ for (const [language, copy] of Object.entries(words) as [string, Copy][]) {
           }).toPass({ timeout: 15_000 });
         }
       });
-      await picture(page, `${name}-${language}`.replaceAll(" ", "-"));
+      await picture(page, `${name}-${language}`.replaceAll(" ", "-"), {
+        shows: card(page).getByRole("listitem").last(),
+      });
     }
   });
 
@@ -614,7 +812,7 @@ for (const [language, copy] of Object.entries(words) as [string, Copy][]) {
       }
       await expectUncoveredFocus(window);
     });
-    await picture(page, `question-${language}`, connect);
+    await picture(page, `question-${language}`, { again: connect });
   });
 }
 
@@ -666,7 +864,7 @@ for (const [language, copy] of Object.entries(words) as ["en" | "zh", Copy][]) {
       expect(await wide(page)).toBeLessThanOrEqual(0);
       expect(await cutOff(card(page))).toEqual([]);
     });
-    await picture(page, `time-${language}`);
+    await picture(page, `time-${language}`, { shows: row });
   });
 
   test(`a time that was named leads to a task that repeats, ${language} @phone`, async ({
@@ -694,7 +892,7 @@ for (const [language, copy] of Object.entries(words) as ["en" | "zh", Copy][]) {
       await set.evaluate((link) => link.scrollIntoView({ block: "center" }));
       await expectPressableTarget(set, small ? 36 : 24);
     });
-    await picture(page, `time-set-${language}`);
+    await picture(page, `time-set-${language}`, { shows: row });
     await set.click();
     await expect(page).toHaveURL(/assignment=new&when=repeats/);
     await expect(
@@ -710,7 +908,7 @@ for (const [language, copy] of Object.entries(words) as ["en" | "zh", Copy][]) {
     await page.goBack();
     await expect(row).toContainText(said.done);
     await expect(set).toHaveCount(0);
-    await picture(page, `time-done-${language}`);
+    await picture(page, `time-done-${language}`, { shows: row });
   });
 
   test(`the settings begin with the card, which stays, ${language} @phone @workspace-smoke`, async ({

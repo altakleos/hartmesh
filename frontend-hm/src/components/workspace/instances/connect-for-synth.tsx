@@ -19,6 +19,7 @@ import {
 } from "@/core/connections/presentation";
 import type { ServiceChoice } from "@/core/connections/types";
 
+import type { CardUploads } from "./job-files";
 import { ServiceLimitNote } from "./service-limit-note";
 import { useJobServicesCopy } from "./use-job-services-copy";
 
@@ -26,12 +27,15 @@ import { useJobServicesCopy } from "./use-job-services-copy";
 export function ConnectForSynth({
   synth,
   row,
+  underWay,
   returnFocus,
   onTried,
   onClose,
 }: {
   synth: Pick<SynthView, "id" | "name" | "sharing">;
   row: NeededService;
+  /** Files that leaving now would lose: it waits for them. */
+  underWay: CardUploads["underWay"];
   returnFocus: RefObject<HTMLElement | null>;
   /** The sign-in was refused, or the page is about to be left for it. */
   onTried: () => void;
@@ -60,6 +64,7 @@ export function ConnectForSynth({
       title={fmt(copy.title)}
       confirm={fmt(copy.next)}
       busy={busy}
+      disabled={underWay.length > 0}
       // There is something to read before the choice.
       atTitle
       returnFocus={returnFocus}
@@ -80,6 +85,14 @@ export function ConnectForSynth({
         ).then(onTried)
       }
     >
+      {/* First, since it says why the button below can't be pressed yet. */}
+      {underWay.map(({ name, percentage }, index) => (
+        <p key={index} role="status" className="[overflow-wrap:anywhere]">
+          {name}
+          {language === "zh" ? "：" : ": "}
+          {t.agentInstances.files.uploading(Math.round(percentage))}
+        </p>
+      ))}
       <p>
         {[
           fmt(copy.go),

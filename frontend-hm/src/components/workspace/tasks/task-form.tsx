@@ -42,7 +42,7 @@ import {
   operationID,
   type InstanceApiError,
 } from "@/core/agent-instances/api";
-import { hasCeiling } from "@/core/agent-instances/presentation";
+import { mayGiveTask } from "@/core/agent-instances/presentation";
 import { pausedRefusal } from "@/core/agent-instances/refusals";
 import {
   getSynthDefinition,
@@ -79,6 +79,7 @@ import {
   type TaskRequest,
 } from "@/core/synth-tasks/form";
 import { rememberWhy } from "@/core/synth-tasks/given";
+import { forgetRepeating } from "@/core/synth-tasks/hooks";
 import { CHANGED, isRefused, whyRefused } from "@/core/synth-tasks/refusals";
 import { readTelegramInstances } from "@/core/telegram-bots/instance-reads";
 import {
@@ -166,9 +167,7 @@ function asItWas(basis: Basis): Given {
 function useDoers() {
   const { user } = useAuth();
   const feature = useAgentInstances();
-  const may = ["agents:read", "agents:write", "runs:create"].every((right) =>
-    hasCeiling(user?.permissions, right),
-  );
+  const may = mayGiveTask(user?.permissions);
   const { locale } = useI18n();
   const query = useQuery({
     queryKey: [
@@ -434,6 +433,7 @@ export function TaskForm({
     return job.request ? saved.current!.given : asItWas(basis!);
   }
   function readAgain() {
+    forgetRepeating(client);
     for (const key of [
       "scheduled-tasks",
       "synth-tasks",

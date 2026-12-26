@@ -134,7 +134,7 @@ function Card({ synth, needs }: { synth: SynthView; needs: ServiceNeed[] }) {
   return (
     <section aria-label="card" data-state={services.state}>
       <ul>
-        <ServiceRows services={services} />
+        <ServiceRows services={services} underWay={[]} />
       </ul>
       <ServiceReturn services={services} />
     </section>

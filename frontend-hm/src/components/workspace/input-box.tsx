@@ -384,6 +384,8 @@ export function InputBox({
   agentRefusal?: AgentThreadRunRefusal | null;
   agentFiles?: {
     id: string;
+    /** False until the synth itself was read, a little after its conversation. */
+    known?: boolean;
     homeScope: string;
     name: string;
     /** Only its owner can ever open anything of a private synth. */
@@ -1325,7 +1327,11 @@ export function InputBox({
     owner: user?.id,
     draftKey,
     agent: agentFiles?.id ?? null,
-    ready: !earlyComposer && hydratedDraftKey === draftKey,
+    // Where its files are is known with the synth: put back before, they go again.
+    ready:
+      !earlyComposer &&
+      hydratedDraftKey === draftKey &&
+      agentFiles?.known !== false,
     current: () => ({
       text: textInput.value,
       skillName:

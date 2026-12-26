@@ -6,16 +6,21 @@ import {
   rs,
   test,
 } from "@rstest/core";
-import { screen, waitFor } from "@testing-library/react";
+import { act, screen, waitFor } from "@testing-library/react";
 
-rs.mock("@/core/auth/AuthProvider", () => ({
-  useAuth: () => ({ user: { id: "owner-1" } }),
+const person = rs.hoisted(() => ({
+  id: "owner-1",
+  permissions: null as string[] | null,
 }));
+rs.mock("@/core/auth/AuthProvider", () => ({
+  useAuth: () => ({ user: person }),
+}));
+rs.mock("next/navigation", () => ({ useRouter: () => ({ push: rs.fn() }) }));
 const gate = rs.hoisted(() => ({ open: true }));
 rs.mock("@/core/features/hooks", () => ({ useSynthTasks: () => gate.open }));
 
 import { TimeRow } from "@/components/workspace/instances/job-time";
-import { useHasRepeating } from "@/core/synth-tasks/hooks";
+import { forgetRepeating, useHasRepeating } from "@/core/synth-tasks/hooks";
 
 import { cleanSynth, renderSynth } from "../../../helpers/render-synth";
 
@@ -29,6 +34,7 @@ const tasks = (...list: object[]) => {
 
 beforeEach(() => {
   gate.open = true;
+  person.permissions = null;
   tasks();
   sent.mockReset().mockImplementation(async () => answer());
 });
@@ -88,12 +94,50 @@ test("only a task that comes again and still stands counts", async () => {
   expect(screen.queryByRole("link")).toBeNull();
 });
 
-test("where the tasks can't be read, one can still be given", async () => {
+test("where the tasks can't be read, nothing is said of them", async () => {
   answer = () => new Response("{}", { status: 500 });
   renderSynth(<Row />);
-  await known("false");
-  expect(screen.getByRole("link")).toBeTruthy();
+  await known("unknown");
+  expect(row()).toContain('You said "every evening".');
+  expect(row()).not.toMatch(/Until|It has|can't/);
+  expect(screen.queryByRole("link")).toBeNull();
 });
+
+test("when reading them again fails, the last answer stays", async () => {
+  tasks(task);
+  const { client } = renderSynth(<Row />);
+  await known("true");
+  answer = () => new Response("{}", { status: 500 });
+  const before = sent.mock.calls.length;
+  await act(() => client.invalidateQueries({ queryKey: ["synth-tasks"] }));
+  expect(sent.mock.calls.length).toBeGreaterThan(before);
+  expect(row()).toContain("It has a task that repeats.");
+  expect(screen.queryByRole("link")).toBeNull();
+});
+
+test("the answer from before a task was given is not held on to", async () => {
+  const { client, show } = renderSynth(<Row />);
+  await known("false");
+  show(null);
+  answer = () => new Response("{}", { status: 500 });
+  forgetRepeating(client);
+  show(<Row />);
+  await known("unknown");
+  expect(screen.queryByRole("link")).toBeNull();
+});
+
+test.each(["agents:write", "runs:create"])(
+  "nobody without %s is sent to a form they can't use",
+  async (without) => {
+    person.permissions = ["agents:read", "agents:write", "runs:create"].filter(
+      (right) => right !== without,
+    );
+    renderSynth(<Row />);
+    await known("false");
+    expect(row()).toContain("Until you give it a task that repeats");
+    expect(screen.queryByRole("link")).toBeNull();
+  },
+);
 
 test("while no synth can be given a time, nobody asks for tasks", async () => {
   gate.open = false;

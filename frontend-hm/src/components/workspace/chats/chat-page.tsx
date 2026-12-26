@@ -1062,6 +1062,7 @@ export default function ChatPage() {
                                   ? {
                                       name: binding.name,
                                       id: binding.id,
+                                      known: !!instance,
                                       private: instance?.sharing === "private",
                                       people: participantIds,
                                       homeScope: JSON.stringify([

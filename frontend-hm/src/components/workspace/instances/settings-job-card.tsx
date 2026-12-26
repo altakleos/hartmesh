@@ -9,8 +9,8 @@ import {
   CardFrame,
   FileRow,
   LibraryFile,
-  useCardUploads,
   useKeptFiles,
+  type CardUploads,
 } from "./job-files";
 import { ServiceReturn, ServiceRows, useServiceNeeds } from "./job-services";
 import { useRefusalReader } from "./refusal-reader";
@@ -19,29 +19,32 @@ import { useSynthStartCopy } from "./use-synth-start-copy";
 /** What the job of a synth needs for good, for its owner: it stays also when all is there. */
 export function SettingsJobCard({
   synth,
+  uploads,
   refresh,
 }: {
   synth: SynthDetail;
+  uploads: CardUploads;
   refresh: () => void;
 }) {
   return isOwner(synth) && synth.job ? (
-    <Card synth={synth} job={synth.job} refresh={refresh} />
+    <Card synth={synth} job={synth.job} uploads={uploads} refresh={refresh} />
   ) : null;
 }
 
 function Card({
   synth,
   job,
+  uploads,
   refresh,
 }: {
   synth: SynthDetail;
   job: NonNullable<SynthDetail["job"]>;
+  uploads: CardUploads;
   refresh: () => void;
 }) {
   const copy = useSynthStartCopy().card;
   const { locale } = useI18n();
   const reader = useRefusalReader(synth);
-  const uploads = useCardUploads(synth, refresh);
   const services = useServiceNeeds(
     synth,
     job.needs.flatMap((need) => ("service" in need ? [need] : [])),
@@ -104,7 +107,7 @@ function Card({
             </FileRow>
           );
         })}
-        <ServiceRows services={services} />
+        <ServiceRows services={services} underWay={uploads.underWay} />
       </ul>
       <ServiceReturn services={services} />
       {(failed || uploads.failed) && (

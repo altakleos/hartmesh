@@ -1,4 +1,9 @@
-import { useQuery, useQueryClient, type QueryKey } from "@tanstack/react-query";
+import {
+  useQuery,
+  useQueryClient,
+  type QueryClient,
+  type QueryKey,
+} from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
 
 import type { WorkRecord } from "@/core/agent-instances/api";
@@ -93,23 +98,34 @@ export function useTaskOf(
   );
 }
 
+const REPEATING = "repeating";
+
 /**
- * Whether a synth has a task that repeats. Undefined until that is known, and
- * null as long as no synth can be given one here.
+ * Whether a synth has a task that repeats. Undefined until that was read, null
+ * as long as no synth can be given one here. Where reading again fails the last
+ * answer stays; with none to go by it is "unknown".
  */
 export function useHasRepeating(synth: string, asked: boolean) {
   const { user } = useAuth();
   const open = useSynthTasks();
   const tasks = useQuery({
-    queryKey: ["synth-tasks", user?.id, synth, "repeating"],
+    queryKey: ["synth-tasks", user?.id, synth, REPEATING],
     queryFn: ({ signal }) => listTasksOf(synth, signal),
     enabled: open && asked && !!user,
     retry: false,
     staleTime: 0,
   });
   if (!open) return null;
-  if (tasks.isError) return false;
-  return tasks.data?.some(
+  if (!tasks.data) return tasks.isError ? "unknown" : undefined;
+  return tasks.data.some(
     (task) => task.schedule_type !== "once" && !task.withdrawn,
   );
+}
+
+/** After a task was given: the answer from before it would invite a second one. */
+export function forgetRepeating(client: QueryClient) {
+  client.removeQueries({
+    predicate: ({ queryKey }) =>
+      queryKey[0] === "synth-tasks" && queryKey[3] === REPEATING,
+  });
 }

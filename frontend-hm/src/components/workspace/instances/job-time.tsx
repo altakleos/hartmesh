@@ -1,10 +1,16 @@
 import { Clock } from "lucide-react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useEffect, useRef } from "react";
 
 import { Button } from "@/components/ui/button";
 import { synthURL } from "@/core/agent-instances/addresses";
+import { mayGiveTask } from "@/core/agent-instances/presentation";
+import { useAuth } from "@/core/auth/AuthProvider";
 import { useI18n } from "@/core/i18n/hooks";
 import { nameList } from "@/core/i18n/name-list";
+import type { useHasRepeating } from "@/core/synth-tasks/hooks";
+import { leaving } from "@/core/threads/kept-draft";
 
 import { CONTROL, ROW, WORDS } from "./job-services";
 import { useSynthStartCopy } from "./use-synth-start-copy";
@@ -18,8 +24,8 @@ export function TimeRow({
 }: {
   words: string;
   synth: string;
-  /** Whether it has such a task; null as long as no synth can be given one. */
-  repeating: boolean | null | undefined;
+  /** Whether it has such a task, as far as that is known. */
+  repeating: ReturnType<typeof useHasRepeating>;
   /** The person's own services the job uses, which a task never does. */
   services: string[];
 }) {
@@ -28,9 +34,36 @@ export function TimeRow({
   const said =
     repeating === null
       ? copy.notByItself(words)
-      : repeating
+      : repeating === true
         ? copy.repeats
-        : copy.untilTask(words);
+        : repeating === false
+          ? copy.untilTask(words)
+          : copy.youSaid(words);
+  const { user } = useAuth();
+  const router = useRouter();
+  const href = synthURL(synth, {
+    tab: "work",
+    assignment: "new",
+    when: "repeats",
+  });
+  const going = useRef(false);
+  const here = useRef(false);
+  useEffect(() => {
+    here.current = true;
+    return () => {
+      here.current = false;
+    };
+  }, []);
+  /** What is attached to the message is kept, as before a sign-in. */
+  async function go() {
+    if (going.current) return;
+    going.current = true;
+    try {
+      if ((await leaving()) && here.current) router.push(href);
+    } finally {
+      going.current = false;
+    }
+  }
   return (
     <li className={ROW}>
       <span
@@ -48,15 +81,23 @@ export function TimeRow({
           </p>
         )}
       </div>
-      {repeating === false && (
+      {repeating === false && mayGiveTask(user?.permissions) && (
         <Button asChild variant="outline" className={CONTROL}>
           <Link
             aria-label={`${copy.setTime}: ${words}`}
-            href={synthURL(synth, {
-              tab: "work",
-              assignment: "new",
-              when: "repeats",
-            })}
+            href={href}
+            onClick={(event) => {
+              // Into another tab nothing here is left.
+              if (
+                event.metaKey ||
+                event.ctrlKey ||
+                event.shiftKey ||
+                event.altKey
+              )
+                return;
+              event.preventDefault();
+              void go();
+            }}
           >
             {copy.setTime}
           </Link>

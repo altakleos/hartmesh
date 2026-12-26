@@ -54,9 +54,10 @@ async function open(
 ) {
   const given = rs.fn();
   const cancel = rs.fn();
+  let view!: ReturnType<typeof renderSynth>;
   await act(
     async () =>
-      void renderSynth(
+      void (view = renderSynth(
         <TaskForm
           scheduled={start.who === null}
           start={start}
@@ -66,11 +67,11 @@ async function open(
           onGiven={given}
         />,
         locale,
-      ),
+      )),
   );
   if (server.synths.length)
     await screen.findAllByRole("option", { name: / · / });
-  return { given, cancel };
+  return { given, cancel, client: view.client };
 }
 const words = () => screen.getByLabelText<HTMLTextAreaElement>(/^What should/);
 const who = () => screen.getByLabelText<HTMLSelectElement>("Who does it?");
@@ -107,7 +108,10 @@ test("each way to combine who and when is sent as the box said", async () => {
 });
 
 test("a synth once and repeating", async () => {
-  const { given } = await open();
+  const { given, client } = await open();
+  // What was read of its tasks before this one says nothing of it.
+  const before = ["synth-tasks", "owner-1", NOVA, "repeating"];
+  client.setQueryData(before, []);
   type(words(), "Count the shelves.");
   type(who(), NOVA);
   expect(box()).toMatch(/Each result waits in Attention until you open it\.$/);
@@ -117,6 +121,7 @@ test("a synth once and repeating", async () => {
     path: "/api/synth-tasks",
     body: { instance_id: NOVA, schedule_spec: { cron: "0 8 * * 1" } },
   });
+  expect(client.getQueryData(before)).toBeUndefined();
   pick("Once");
   type(screen.getByLabelText("Day"), "2035-04-17");
   type(screen.getByLabelText("Time"), "09:00");

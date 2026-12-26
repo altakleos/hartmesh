@@ -52,6 +52,7 @@ import {
   ConnectionsReadOnly,
   OwnerConnections,
 } from "./instance-connections";
+import type { CardUploads } from "./job-files";
 import { useLifecycleActions } from "./lifecycle-actions";
 import { MemorySection } from "./memory-tab";
 import { PeopleSection } from "./people-section";
@@ -288,11 +289,14 @@ export function SettingsTab({
   section = null,
   onHandedOver,
   onUnavailableSection,
+  cardUploads,
 }: {
   brief?: string;
   briefFailed?: boolean;
   refreshBrief?: () => void;
   section?: SettingsSection | null;
+  /** Held by the page, which another tab does not end. Without it there is no card. */
+  cardUploads?: CardUploads;
   onHandedOver?: () => void;
   onUnavailableSection?: () => void;
 }) {
@@ -422,11 +426,12 @@ export function SettingsTab({
 
   return (
     <div ref={root} className="mx-auto w-full max-w-[720px] lg:px-6">
-      {feature.start && (
+      {feature.start && cardUploads && (
         <div className={cn("mb-6 empty:hidden", selected && "max-lg:hidden")}>
           <SettingsJobCard
             key={instance.id}
             synth={instance}
+            uploads={cardUploads}
             refresh={() => void actions.refresh()}
           />
         </div>

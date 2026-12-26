@@ -284,6 +284,7 @@ export function sweepKeptDrafts(owner?: string) {
 }
 
 const keepers = new Set<() => Promise<boolean>>();
+const waits = new Set<() => Promise<boolean>>();
 
 /** ``keep`` runs before the page is left for a sign-in. Returns its removal. */
 export function beforeLeaving(keep: () => Promise<boolean>) {
@@ -291,8 +292,19 @@ export function beforeLeaving(keep: () => Promise<boolean>) {
   return () => void keepers.delete(keep);
 }
 
-/** False where the person, told that something can't be kept, stays. */
+/**
+ * ``wait`` ends when what is under way has ended, false where it went wrong.
+ * It comes before anything is kept: until then a message can still change.
+ */
+export function waitBeforeLeaving(wait: () => Promise<boolean>) {
+  waits.add(wait);
+  return () => void waits.delete(wait);
+}
+
+/** False where the person stays: told that something can't be kept, or was refused. */
 export async function leaving() {
+  const ended = await Promise.all([...waits].map((wait) => wait()));
+  if (!ended.every(Boolean)) return false;
   const answers = await Promise.all([...keepers].map((keep) => keep()));
   return answers.every(Boolean);
 }

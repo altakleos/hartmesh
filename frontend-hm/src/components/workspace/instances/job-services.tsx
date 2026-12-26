@@ -46,6 +46,7 @@ import {
 } from "../settings/settings-dialog-store";
 
 import { ConnectForSynth } from "./connect-for-synth";
+import type { CardUploads } from "./job-files";
 import { useChoiceRefusal } from "./service-choice";
 import { ServiceLimitNote } from "./service-limit-note";
 import { useJobServicesCopy } from "./use-job-services-copy";
@@ -174,7 +175,13 @@ export const CONTROL =
   "col-span-full h-auto min-h-9 max-w-full justify-self-start whitespace-normal @max-[12rem]:px-3 @[12rem]:col-span-1 @[12rem]:col-start-2 @[26rem]:col-start-3";
 
 /** One item of the card's list for each service. */
-export function ServiceRows({ services }: { services: ServiceNeeds }) {
+export function ServiceRows({
+  services,
+  underWay,
+}: {
+  services: ServiceNeeds;
+  underWay: CardUploads["underWay"];
+}) {
   const copy = useJobServicesCopy();
   const { t } = useConnectionCopy();
   if (services.state === "missing" && !services.rows.length)
@@ -197,6 +204,7 @@ export function ServiceRows({ services }: { services: ServiceNeeds }) {
       row={row}
       need={need}
       listKey={services.listKey}
+      underWay={underWay}
     />
   ));
 }
@@ -296,11 +304,13 @@ function ServiceRow({
   row,
   need,
   listKey,
+  underWay,
 }: {
   synth: Synth;
   row: NeededService;
   need: ServiceNeed;
   listKey: readonly unknown[];
+  underWay: CardUploads["underWay"];
 }) {
   const words = useJobServicesCopy();
   const { t, copy, fmt, language } = useConnectionCopy(row.name, row.vendor);
@@ -540,6 +550,7 @@ function ServiceRow({
         <ConnectForSynth
           synth={synth}
           row={row}
+          underWay={underWay}
           returnFocus={returnFocus}
           onTried={reread}
           onClose={() => {

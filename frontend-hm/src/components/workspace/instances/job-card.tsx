@@ -214,12 +214,14 @@ function Card({
     services.state === "looking" ||
     (times.length > 0 && repeating === undefined) ||
     states.some((state) => state.at === "kept" && !state.known);
-  const done =
+  const allElse =
     !looking &&
     services.state !== "missing" &&
-    (!times.length || !!repeating) &&
     states.every((state) => state.at !== "missing");
-  if (looking && missingIn.current !== threadId) return null;
+  const done = allElse && (!times.length || repeating === true);
+  // Nor from tasks that could not be read, when nothing else is missing.
+  const unsure = allElse && repeating === "unknown" && !services.returned;
+  if ((looking || unsure) && missingIn.current !== threadId) return null;
   // Somebody back from a sign-in finds the card, also when nothing is missing now.
   if (!done || services.returned) missingIn.current = threadId;
   const empty = !files.length && !times.length && services.state === "none";
@@ -282,7 +284,7 @@ function Card({
             </FileRow>
           );
         })}
-        <ServiceRows services={services} />
+        <ServiceRows services={services} underWay={uploads.underWay} />
         {times.map((need) => (
           <TimeRow
             key={need.time}

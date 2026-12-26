@@ -37,6 +37,7 @@ rs.mock("@/components/workspace/person-name", () => ({
   usePersonName: () => "Kim",
 }));
 
+import { useCardUploads } from "@/components/workspace/instances/job-files";
 import { PersonalConnections } from "@/components/workspace/instances/personal-connections";
 import { SettingsJobCard } from "@/components/workspace/instances/settings-job-card";
 import type { SynthDetail, SynthNeed } from "@/core/agent-instances/synths";
@@ -126,11 +127,14 @@ const job = (
   hidden: false,
   ...changes,
 });
+/** The card with the uploads its page holds for it. */
+function Held({ synth }: { synth: SynthDetail }) {
+  const uploads = useCardUploads(synth, refresh);
+  return <SettingsJobCard synth={synth} uploads={uploads} refresh={refresh} />;
+}
 async function show(changes: Partial<SynthDetail>) {
   await act(async () => {
-    renderSynth(
-      <SettingsJobCard synth={synthDetail(changes)} refresh={refresh} />,
-    );
+    renderSynth(<Held synth={synthDetail(changes)} />);
   });
 }
 
@@ -186,7 +190,7 @@ test("what is switched on the card shows in the list below it, and the other way
     const synth = synthDetail({ job: job([MAIL]) });
     renderSynth(
       <>
-        <SettingsJobCard synth={synth} refresh={refresh} />
+        <Held synth={synth} />
         <div data-testid="below">
           <PersonalConnections instance={synth} />
         </div>
