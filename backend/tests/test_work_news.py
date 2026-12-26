@@ -33,7 +33,9 @@ from deerflow.agent_instances.sharing import change_person
 from deerflow.config.auth_config import LOCAL_ACCOUNT_ISSUER
 from deerflow.persistence.agent_instances.model import AgentInstanceRow
 from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkEventRow, AgentWorkRow
+from deerflow.persistence.run.model import RunRow
 from deerflow.persistence.user.access import DisabledIdentityRow
+from deerflow.runtime.runs.manager import GATEWAY_STOP_REASON
 
 pytestmark = pytest.mark.asyncio
 OPENING = import_module("deerflow.persistence.migrations.versions.0097_results_count_from_now")
@@ -239,13 +241,24 @@ async def opens_tasks(news):
 
 
 async def test_work_that_goes_on_across_the_update_is_news_when_it_ends(news):
-    """Also when the update itself is what ends it."""
     await news.ended()
     attempt = await news.work("running")
     await opens_tasks(news)
     assert await news.entries(BOB, "all") == []
     await news.ends(attempt, "failed")
     assert await news.waits(BOB) == FAILED
+
+
+async def test_work_that_the_gateway_cut_as_it_stopped_for_the_update_is_news(news):
+    await news.ended()
+    attempt = await news.work("running", run_id="cut", thread_id="chat")
+    (synth,) = await news.company.rows(AgentInstanceRow, AgentInstanceRow.id == news.company.instance.id)
+    await news.company.write(AgentWorkAttemptRow, AgentWorkAttemptRow.id == attempt.id, instance_generation=synth.generation)
+    async with news.company.sf() as session, session.begin():
+        session.add(RunRow(run_id="cut", thread_id="chat", status="interrupted", stop_reason=GATEWAY_STOP_REASON, created_at=attempt.created_at))
+    await news.ends(attempt)
+    await opens_tasks(news)
+    assert await news.waits(BOB) == [("stopped", "stopped")]
 
 
 @pytest.mark.parametrize("end", [_result, _failure, _stop], ids=lambda end: end.__name__[1:])

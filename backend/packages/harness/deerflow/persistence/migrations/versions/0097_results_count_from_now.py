@@ -4,8 +4,9 @@
 were then, and later ones got it when they were made or, in the first releases
 after it, not at all. No release before this one shows anybody a result, a
 failure or a stop as new, so whatever ended until now would appear all at once.
-Work that still goes on is not over: there it counts from the beginning of that
-work, so that its end is told, also when this update is what ends it.
+Work that still goes on is not over, and neither is what the Gateway cut when it
+stopped for this update: there it counts from the beginning of that work, so that
+its end is told.
 
 Only this column is written, and not for an assignment made at a set time, which
 never has it. What such a task came to, a question and a review each wait by a
@@ -25,18 +26,20 @@ depends_on = None
 
 work = sa.table("agent_work", sa.column("id"), sa.column("news_from", sa.DateTime(timezone=True)))
 pieces = sa.table("scheduled_task_pieces", sa.column("work_id"))
-
-
-attempts = sa.table("agent_work_attempts", sa.column("work_id"), sa.column("status"), sa.column("created_at", sa.DateTime(timezone=True)))
+attempts = sa.table("agent_work_attempts", *(sa.column(name) for name in ("work_id", "run_id", "status")), *(sa.column(name, sa.DateTime(timezone=True)) for name in ("created_at", "settled_at")))
+runs = sa.table("runs", sa.column("run_id"), sa.column("stop_reason"), sa.column("created_at", sa.DateTime(timezone=True)))
 GOES_ON = ("starting", "running", "stopping", "uncertain")
 
 
 def count_from_now(connection) -> None:
     at_a_set_time = sa.exists().where(pieces.c.work_id == work.c.id)
-    # An assignment has at most one of these, begun after all that ended.
-    going_on = sa.select(attempts.c.created_at).where(attempts.c.work_id == work.c.id, attempts.c.status.in_(GOES_ON)).scalar_subquery()
+    # Nobody's run began after the last stop of the Gateway, which is the one for this update.
+    newest = sa.select(sa.func.max(runs.c.created_at)).scalar_subquery()
+    cut = sa.exists().where(runs.c.run_id == attempts.c.run_id, runs.c.stop_reason == "gateway_stopped") & (attempts.c.settled_at >= newest)
+    # An assignment has at most one of these, begun after all else that ended.
+    last = sa.select(sa.func.max(attempts.c.created_at)).where(attempts.c.work_id == work.c.id, attempts.c.status.in_(GOES_ON) | cut).scalar_subquery()
     now = sa.literal(datetime.now(UTC), sa.DateTime(timezone=True))
-    connection.execute(work.update().where(~at_a_set_time).values(news_from=sa.func.coalesce(going_on, now)))
+    connection.execute(work.update().where(~at_a_set_time).values(news_from=sa.func.coalesce(last, now)))
 
 
 def upgrade() -> None:

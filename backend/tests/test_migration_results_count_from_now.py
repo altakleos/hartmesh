@@ -22,6 +22,7 @@ from deerflow.persistence import bootstrap
 (FILE,) = (path.stem for path in (bootstrap._MIGRATIONS_DIR / "versions").glob("*_results_count_from_now.py"))
 MIGRATION = import_module(f"deerflow.persistence.migrations.versions.{FILE}")
 REVISION, PREVIOUS = MIGRATION.revision, MIGRATION.down_revision
+TOKENS = ("total_input_tokens", "total_output_tokens", "total_tokens", "llm_call_count", "lead_agent_tokens", "subagent_tokens", "middleware_tokens")
 
 
 @pytest.fixture
@@ -65,6 +66,23 @@ def test_where_work_goes_on_it_counts_from_the_beginning_of_that_work(between, s
     between.upgrade(REVISION)
     since = _since(between)
     assert since["since"] == began and since["work"] >= start
+
+
+@pytest.mark.parametrize(("reason", "later", "told"), [("gateway_stopped", False, True), ("gateway_stopped", True, False), (None, False, False)], ids=["cut by the stop", "cut earlier", "ended by itself"])
+def test_what_the_gateway_cut_when_it_stopped_for_the_update_is_told(between, reason, later, told):
+    """That stop is the last thing that happened: no run of anybody began since."""
+    began, cut = EARLIER + timedelta(days=1), EARLIER + timedelta(days=2)
+    run = dict(assistant_id="lead_agent", user_id="ana", status="interrupted", metadata_json={}, kwargs_json={}, message_count=0, **dict.fromkeys(TOKENS, 0))
+    _add(between, "runs", run_id="cut", thread_id="chat", stop_reason=reason, created_at=began, updated_at=cut, **run)
+    # Somebody else's, cut a little later by the same stop, or begun after it.
+    _add(between, "runs", run_id="other", thread_id="another", stop_reason="gateway_stopped", created_at=cut + timedelta(seconds=1) if later else began, updated_at=cut + timedelta(seconds=2), **run)
+    attempt = dict(requester_id="ana", assignment_revision=1, instance_generation=1, definition_revision="brief", request={})
+    _add(between, "agent_work_attempts", id="before", work_id="since", activation_id="before", run_id="gone", status="failed", created_at=EARLIER, settled_at=EARLIER, **attempt)
+    _add(between, "agent_work_attempts", id="cut", work_id="since", activation_id="cut", run_id="cut", status="cancelled", created_at=began, settled_at=cut, **attempt)
+    start = datetime.now(UTC)
+    between.upgrade(REVISION)
+    since = _since(between)
+    assert since["work"] >= start and (since["since"] == began if told else since["since"] >= start)
 
 
 def test_what_was_made_at_a_set_time_goes_on_without_it(between):
