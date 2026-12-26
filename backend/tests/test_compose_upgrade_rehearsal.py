@@ -941,6 +941,7 @@ def seed_first_page(r, phase):
     features = r.person("admin").request("GET", "/api/features").json()
     if features.get("first_page"):
         r.saved["first_page"] = phase["first_page"] = None
+        r.evidence.older_has_first_page()
         return
     # The older release reads the same file, so it is where the candidate will look.
     assert [starter["id"] for starter in features["ui"]["starters"]] == [starter["id"] for starter in TENANT_STARTERS], features["ui"]
@@ -966,8 +967,6 @@ def seed_first_page(r, phase):
 
 def check_first_page(r):
     saved = r.saved["first_page"]
-    if saved is None:
-        return "the older release already has the first page"
     bundle, admin, member = r.candidate, r.person("admin"), r.person("member")
     answered = sorted(saved["ids"][label] for label in saved["answered"])
     marked = json.loads(bundle.psql("SELECT COALESCE(json_agg(user_id), '[]') FROM first_page_rows WHERE key = 'before'"))
@@ -976,7 +975,7 @@ def check_first_page(r):
     assert features.get("first_page") is True and "starters" not in features["ui"], features
 
     day = datetime.now(UTC).date().isoformat()
-    pages = {}
+    pages, replied = {}, {}
     for label in (*saved["answered"], saved["fresh"]):
         person = sign_in(bundle, PERSON_EMAILS[label], PERSON_PASSWORD) if label == "newcomer" else r.person(label)
         pages[label] = page = person.request("GET", "/api/first-page", params={"day": day}, headers=own(person)).json()
@@ -986,6 +985,9 @@ def check_first_page(r):
             assert page["company"] and page["company"]["key"] == "company", page
         else:
             assert page["company"] is None, (label, page)
+        # What the page greets by.
+        replied[label] = preferences(person).get("first_reply_completed")
+        assert (replied[label] is True) == (label in saved["answered"]), (label, replied[label])
         if label == "newcomer":
             person.client.close()
     company = admin.request("GET", "/api/first-page/company", headers=own(admin)).json()
@@ -996,13 +998,11 @@ def check_first_page(r):
     counts = first_page_rows(bundle, used), first_page_rows(bundle, "settled_at IS NOT NULL"), first_page_rows(bundle, f"user_id = {literal(saved['ids'][saved['fresh']])}")
     assert counts == (len(answered), len(answered), 0), counts
     assert preferences(member) == saved["preferences"], preferences(member)
-    return {"marked": len(marked), "pages": pages, "company": company}
+    return {"marked": len(marked), "first_reply_completed": replied, "pages": pages, "company": company}
 
 
 def check_restored_first_page(r):
     saved = r.saved["first_page"]
-    if saved is None:
-        return "the older release already has the first page"
     assert people_states(r) == saved["people"], people_states(r)
     assert first_page_rows(r.older) == saved["rows"]
     assert preferences(r.person("member")) == saved["preferences"]
@@ -1656,7 +1656,8 @@ def way_back_by_snapshot(r, phase):
     r.checks.run("restored-older-release", restored)
     if r.pair.kind == "synths-to-synths":
         r.checks.run("connection-data-after-restore", lambda: check_restored_connections(r))
-        r.checks.run("first-page-after-restore", lambda: check_restored_first_page(r))
+        if r.saved["first_page"] is not None:
+            r.checks.run("first-page-after-restore", lambda: check_restored_first_page(r))
     if r.data == "synths":
         r.checks.run("assignments-after-restore", lambda: check_restored_assignments(r))
     return r.older
@@ -1793,7 +1794,8 @@ def test_phase_3_existing_data_works_on_the_candidate(rehearsal):
         if r.data == "synths":
             r.checks.run("assignments-through-upgrade", lambda: check_assignments(r))
         # Before any new run, so that nobody has had an answer only since the upgrade.
-        r.checks.run("first-page-through-upgrade", lambda: check_first_page(r))
+        if r.saved["first_page"] is not None:
+            r.checks.run("first-page-through-upgrade", lambda: check_first_page(r))
         r.checks.run("connection-data-through-upgrade", lambda: check_connection_upgrade(r))
     if r.upgrades_agents and r.data == "no-agents":
         r.checks.run("synth-slots-prepared", lambda: check_synth_slots_prepared(r, logs))

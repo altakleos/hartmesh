@@ -28,6 +28,7 @@ from _compose_upgrade_rehearsal import (
     ASSIGNMENTS,
     BASE_ENV,
     CHECKS,
+    FIRST_PAGE_CHECKS,
     HOLDER_LABEL_FILTER,
     HOLDER_NAME_FILTERS,
     OPEN,
@@ -1285,6 +1286,22 @@ def test_evidence_document_must_record_every_check_of_the_dispatch_as_passed(sce
     document = finished(scenario=scenario)
     del document["checks"]["migration-line"]
     assert document_problems(document, way_back="snapshot", scenario=scenario)
+
+
+def test_the_first_page_checks_do_not_apply_to_a_release_that_has_the_page(tmp_path):
+    evidence = Evidence(tmp_path / "evidence.json", way_back="snapshot")
+    evidence.declare("synths-to-synths", "agents", "snapshot")
+    evidence.older_has_first_page()
+    assert [evidence.document["checks"][name]["outcome"] for name in FIRST_PAGE_CHECKS] == ["not-applicable"] * 2
+    document = finished(pair="synths-to-synths")
+    document["older_release_has_first_page"] = True
+    assert len(document_problems(document, way_back="snapshot", scenario="agents")) == len(FIRST_PAGE_CHECKS)
+    for name in FIRST_PAGE_CHECKS:
+        document["checks"][name]["outcome"] = "not-applicable"
+    assert document_problems(document, way_back="snapshot", scenario="agents") == []
+    # Without that fact they have to pass.
+    del document["older_release_has_first_page"]
+    assert len(document_problems(document, way_back="snapshot", scenario="agents")) == len(FIRST_PAGE_CHECKS)
 
 
 def test_a_check_of_another_pair_must_stay_not_applicable():

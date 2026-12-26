@@ -428,7 +428,10 @@ From a release without the first page, every job between releases with synths
 puts a `starters.json` in the old form, a plain list, in the tenant folder. After
 the upgrade whoever had an answer must not be greeted and gets none of its rows,
 whoever had none gets them, an administrator has the company's row and page, and
-a saved setting is unchanged. The restored release must have the same people.
+a saved setting is unchanged. `first_reply_completed` in each person's
+preferences, by which the page greets, is true exactly for those who had an
+answer. The restored release must have the same people. From a release that has
+the first page, both checks are `not-applicable`.
 
 Every job also compares who is an administrator. The upgrade must leave each
 account its role and its sessions and record one source per administrator. An

@@ -1270,6 +1270,8 @@ CHECKS = {
     "restored-older-release": CheckSpec(ALL_PAIRS, EVERY_SCENARIO, "the restored disk with the older bundle: ai list, ai status, pending operations, files and Homes are what was saved", frozenset({"snapshot"})),
 }
 OUTCOMES = ("passed", "failed", "not-run", "not-applicable")
+# What only an upgrade from a release without the first page shows; what a release is, its API says in phase 1.
+FIRST_PAGE_CHECKS = ("first-page-through-upgrade", "first-page-after-restore")
 
 
 def applicable(name: str, pair: str, scenario: str, way_back: str) -> bool:
@@ -1296,6 +1298,13 @@ class Evidence:
             else:
                 outcome = {"outcome": "not-applicable", "detail": f"concerns {sorted(spec.pairs)}, scenarios {sorted(spec.scenarios)} and way back {sorted(spec.way_backs)}"}
             self.document["checks"][name] = {**outcome, "what": spec.what}
+
+    def older_has_first_page(self) -> None:
+        """The first page's checks have nothing to look at: record that they do not apply."""
+        self.document["older_release_has_first_page"] = True
+        for name in FIRST_PAGE_CHECKS:
+            self.document["checks"][name].update(outcome="not-applicable", detail="the older release already has the first page")
+        self.save()
 
     def record(self, name: str, outcome: str, detail) -> None:
         if name not in CHECKS or outcome not in OUTCOMES:
@@ -1377,7 +1386,10 @@ def document_problems(document: Mapping, *, way_back: str, scenario: str) -> lis
         problems.append(f"the evidence records the checks {sorted(checks)}; expected {sorted(CHECKS)}")
     for name in sorted(set(checks) & set(CHECKS)):
         outcome = checks[name].get("outcome")
-        wanted = "passed" if pair in SUPPORTED_PAIRS and applicable(name, pair, scenario, way_back) else "not-applicable"
+        passes = pair in SUPPORTED_PAIRS and applicable(name, pair, scenario, way_back)
+        if name in FIRST_PAGE_CHECKS and document.get("older_release_has_first_page") is True:
+            passes = False
+        wanted = "passed" if passes else "not-applicable"
         if outcome != wanted:
             problems.append(f"check {name} is {outcome}, expected {wanted}: {checks[name].get('detail')}")
     return problems
