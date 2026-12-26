@@ -57,6 +57,21 @@ describe("a refusal", () => {
     ).toEqual({ at: "who", text: "Nova is not available to you any more." });
   });
 
+  it("names the file that is not shared, where the page knows it", () => {
+    const answered = whyRefused(
+      InstanceApiError.fromResponse(409, {
+        detail: "x",
+        reason: "source-not-shared",
+      }),
+      enUS,
+      taskFormTranslations("en-US"),
+      reader,
+      false,
+      "prices.csv",
+    );
+    expect(answered.text).toContain("Save prices.csv to Nova's library");
+  });
+
   it("names a file that is gone at the files", () => {
     expect(
       why(409, { detail: "x", reason: "source-missing", file: "a.csv" }),

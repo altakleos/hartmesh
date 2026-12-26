@@ -177,7 +177,11 @@ export function FileRecoveryNotice({
         }}
       >
         {selected && (
-          <DialogContent showCloseButton={!busy}>
+          // In a low window a header and buttons that stay would cover the rest.
+          <DialogContent
+            showCloseButton={!busy}
+            className="[@media(height<500px)]:*:static!"
+          >
             <DialogTitle>{copy.accept}</DialogTitle>
             <DialogDescription>
               {copy.confirm(instance.name, selected.place === "other-task")}
