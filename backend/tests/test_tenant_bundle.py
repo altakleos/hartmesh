@@ -24,6 +24,7 @@ from pathlib import Path
 
 import pytest
 
+from deerflow.config import synth_start
 from deerflow.config.tenant_bundle import TenantBundleConfig, load_tenant_bundle
 
 PNG = b"\x89PNG\r\n\x1a\n" + b"\0" * 16
@@ -33,7 +34,19 @@ def _role(**changes):
     return {"id": "researcher", "name": "Researcher", "description": "Researches a question.", "soul": "You research carefully and keep notes in your own files.", "skills": ["data-analysis"], **changes}
 
 
-def test_roles_json_replaces_the_template_roles_and_an_empty_list_leaves_none(tmp_path):
+@pytest.fixture
+def closed(monkeypatch):
+    """Where synths begin with a job, ``job_catalog`` reads the file (``test_job_catalog.py``)."""
+    monkeypatch.setattr(synth_start, "SYNTH_START_READY", False)
+
+
+def test_open_the_bundle_leaves_roles_json_to_the_list_of_jobs(tmp_path):
+    (tmp_path / "roles.json").write_text("{", encoding="utf-8")
+    bundle = load_tenant_bundle(tmp_path)
+    assert bundle.roles is None and not bundle.problems
+
+
+def test_roles_json_replaces_the_template_roles_and_an_empty_list_leaves_none(tmp_path, closed):
     assert load_tenant_bundle(tmp_path).roles is None
     path = tmp_path / "roles.json"
     path.write_text(json.dumps([_role()]), encoding="utf-8")
@@ -45,7 +58,7 @@ def test_roles_json_replaces_the_template_roles_and_an_empty_list_leaves_none(tm
 
 
 @pytest.mark.parametrize("change", ["not-list", "malformed", "unknown-key", "control", "duplicates", "too-many", "policy-key"])
-def test_malformed_roles_json_keeps_the_template_roles_and_names_the_rule(tmp_path, change):
+def test_malformed_roles_json_keeps_the_template_roles_and_names_the_rule(tmp_path, closed, change):
     value = [_role()]
     if change == "not-list":
         value = {"private-key": "private-value"}

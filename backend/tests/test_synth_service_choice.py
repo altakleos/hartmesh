@@ -322,6 +322,7 @@ async def saved(world, user):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("actions", [ACTIONS, None], ids=["sorted", "unsorted"])
 async def test_closed_everything_is_saved_as_with_and_no_answer_tells_of_it(world, monkeypatch, actions):
+    monkeypatch.setattr(synth_start, "SYNTH_START_READY", False)
     service, _agent, path = await switched(world, monkeypatch, actions=None)
     async with browser(world, monkeypatch, world.owner, service) as http:
         assert (await http.put(path + "/sample-mail", json={"choice": "without"})).status_code == 204
@@ -334,6 +335,22 @@ async def test_closed_everything_is_saved_as_with_and_no_answer_tells_of_it(worl
             assert (answers[0].status_code, answers[0].text) == (answers[1].status_code, answers[1].text) and answers[0].status_code == 404
         assert await saved(world, world.owner) == "with"
         assert "/choice" not in str(http._transport.app.openapi()["paths"].keys())
+
+
+@pytest.mark.asyncio
+async def test_what_was_switched_on_before_the_opening_keeps_everything_until_its_person_says_otherwise(world, monkeypatch):
+    monkeypatch.setattr(synth_start, "SYNTH_START_READY", False)
+    service, _agent, path = await switched(world, monkeypatch, actions=None)
+    async with browser(world, monkeypatch, world.owner, service) as http:
+        assert (await http.put(path + "/sample-mail")).status_code == 204
+        offer(service.catalog, actions=ACTIONS)
+        monkeypatch.setattr(synth_start, "SYNTH_START_READY", True)
+        (row,) = (await http.get(path)).json()["connections"]
+        assert (row["granted"], row["choice"]) == (True, "with")
+        assert (await http.put(path + "/sample-mail")).status_code == 204
+        assert await saved(world, world.owner) == "with"
+        assert (await http.put(path + "/sample-mail/choice", json={"choice": "without"})).status_code == 204
+        assert await saved(world, world.owner) == "without"
 
 
 @pytest.mark.asyncio

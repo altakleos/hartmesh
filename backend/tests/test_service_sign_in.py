@@ -284,7 +284,7 @@ async def test_settings_and_direct_removal_only_reveal_the_callers_personal_conn
     for who, scope in [("ana", "personal"), ("manager", "company")]:
         await callback(svc, user=who, administrator=who == "manager", parameters=await approve(await begin(install, user=who, scope=scope, admin=who == "manager")))
     reader = read_connections(svc, "ana", False)["services"][0]
-    assert reader["company"] == {"state": "connected"} and reader["personal"]["state"] == "connected"
+    assert reader["company"] == {"state": "connected", "choice": "with"} and reader["personal"]["state"] == "connected"
     admin = read_connections(svc, "manager", True)["services"][0]
     assert admin["personal"] is None and admin["company"]["connected_by"] == "manager"
     with pytest.raises(ConnectionRefusal) as absent:

@@ -149,7 +149,7 @@ def test_a_company_connection_counts_only_shared_synths(installation):
     raw["agentConnections"] = {"agents": {synth: {catalogue_binding("company"): grant} for synth in ("hers", "ours", "sales", "gone")}}
     rows = {row["service_id"]: row for row in read_connections(service, "admin", True)["services"]}
     assert rows["sample-mail"]["company"]["agent_count"] == 2
-    assert "losing" not in rows["sample-mail"]["company"]
+    assert rows["sample-mail"]["company"]["losing"] == 2
 
 
 def test_an_administrator_reads_how_many_shared_synths_can_do_everything_with_the_companys_account(installation, monkeypatch):
@@ -291,7 +291,7 @@ def test_feature_attention_and_service_view_only_show_the_callers_data(installat
     assert _attention(service, "nobody", True) == ["Sample Mail"]
     assert _attention(service, "nobody", False) == [], "the company's broken connection is not this person's to repair"
     row = service.service_view("sample-mail", "nobody", False)
-    assert row["company"] == {"state": "needs-reconnect"}
+    assert row["company"] == {"state": "needs-reconnect", "choice": "with"}
     assert row["personal"] is None and "setup" not in row
     assert service.service_view("sample-mail", "ana", True)["personal"]["state_reason"] == "token-refused"
 

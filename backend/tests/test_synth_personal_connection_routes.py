@@ -86,6 +86,8 @@ async def test_only_the_readers_own_connections_are_listed_and_granted_with_or_w
                 "state": "connected",
                 "granted": False,
                 "granted_at": None,
+                "choice": None,
+                "choices": None,
                 "limited": True,
                 "picture": service.catalog.picture_url("sample-mail"),
                 "glyph": "mail",

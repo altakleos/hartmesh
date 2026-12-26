@@ -34,7 +34,10 @@ from deerflow.mcp import service_questions as words
 from deerflow.mcp.service_answers import ServiceBlocked
 from deerflow.mcp.tools import get_mcp_tools_by_server
 from deerflow.persistence import engine as persistence_engine
+from deerflow.persistence import models  # noqa: F401 - what the tables below refer to
+from deerflow.persistence.agent_instances.model import AgentInstanceRow
 from deerflow.persistence.run.model import RunRow
+from deerflow.persistence.service_connections.model import ServiceConnectionRow
 from deerflow.persistence.service_questions import ServiceQuestionClaim, ServiceQuestionRepository, claim_in_admission
 from deerflow.persistence.service_questions.model import ServiceQuestionRow
 from deerflow.persistence.thread_meta.model import ThreadMetaRow
@@ -64,7 +67,7 @@ def product(monkeypatch):
 async def store(tmp_path, monkeypatch):
     engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'questions.db'}")
     async with engine.begin() as connection:
-        for row in (ServiceQuestionRow, ThreadMetaRow, RunRow):
+        for row in (ServiceQuestionRow, ThreadMetaRow, RunRow, AgentInstanceRow, ServiceConnectionRow):
             await connection.run_sync(row.__table__.create)
     sessions = async_sessionmaker(engine, expire_on_commit=False)
     async with sessions.begin() as session:
@@ -607,7 +610,6 @@ async def test_a_changed_address_under_the_same_name_receives_no_call(store, ser
 @pytest.mark.asyncio
 async def test_a_reconnected_account_cannot_receive_an_answer_even_through_a_cached_tool(store, service_installation, monkeypatch):  # noqa: F811
     from deerflow.mcp import service_connections
-    from deerflow.persistence.service_connections.model import ServiceConnectionRow
 
     monkeypatch.setattr("deerflow.runtime.user_context.get_effective_user_id", lambda: PERSON)
     env = service_installation("sample-mail")

@@ -443,7 +443,7 @@ async def test_roles_route_serves_the_template_list_or_the_tenant_file(tmp_path,
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test", cookies={"access_token": "fixture"}) as client:
         response = await client.get(path)
         assert response.status_code == 200, response.text
-        assert response.json() == {"roles": [{**_role(), "work_policy": None}]}
+        assert response.json()["roles"] == [{**_role(), "work_policy": None}]
         role = _role(id="tenant-researcher", skills=["data-analysis", "private-value", "not-installed"])
         file = tmp_path / "roles.json"
         file.write_text(json.dumps([role]), encoding="utf-8")
@@ -452,9 +452,9 @@ async def test_roles_route_serves_the_template_list_or_the_tenant_file(tmp_path,
         assert response.json()["roles"][0]["skills"] == ["data-analysis"]
         assert "unknown skill" in caplog.text and "private-value" not in caplog.text and "not-installed" not in caplog.text
         file.write_text("[]", encoding="utf-8")
-        assert (await client.get(path)).json() == {"roles": []}
+        assert (await client.get(path)).json()["roles"] == []
         file.write_text("{}", encoding="utf-8")
-        assert (await client.get(path)).json() == {"roles": [{**_role(), "work_policy": None}]}
+        assert (await client.get(path)).json()["roles"] == [{**_role(), "work_policy": None}]
         monkeypatch.setattr(routes, "get_agents_api_config", lambda: SimpleNamespace(enabled=False))
         assert (await client.get(path)).status_code == 403
     denied = app_for(None, None, None, monkeypatch, permissions=[])
@@ -994,7 +994,7 @@ async def test_the_company_account_reaches_only_an_owner_who_is_an_administrator
     # Somebody who does not own the synth is not told either, administrator or not.
     for role in ("user", "admin"):
         [shared] = (await read(BOB, role=role)).json()["connections"]
-        assert set(shared) == {"name", "service_name", "picture", "glyph"}
+        assert set(shared) == {"name", "service_name", "picture", "glyph", "choice", "company_choice", "choices"}
         assert shared["service_name"] == "Sample Mail"
 
 

@@ -40,6 +40,11 @@ def opened(monkeypatch):
     monkeypatch.setattr(synth_start, "SYNTH_START_READY", True)
 
 
+@pytest.fixture
+def closed(monkeypatch):
+    monkeypatch.setattr(synth_start, "SYNTH_START_READY", False)
+
+
 def offer(catalog, service_id, *, actions=ACTIONS):
     entry = catalog.entry(service_id)
     display = entry.display.model_copy(update={"choices": GENERAL_CHOICES if actions else None})
@@ -141,7 +146,7 @@ async def test_a_service_without_sorted_tools_gives_everything_and_has_nothing_t
 
 
 @pytest.mark.parametrize("actions", [ACTIONS, None], ids=["sorted", "unsorted"])
-async def test_closed_no_answer_tells_of_it_and_the_address_is_unknown(company, requests, actions):
+async def test_closed_no_answer_tells_of_it_and_the_address_is_unknown(company, requests, closed, actions):
     here = company()
     await here.connect(ADMINISTRATOR, scope="company")
     assert here.row().choice == "with"

@@ -14,7 +14,9 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from app.gateway.routers import service_questions as admission
 from deerflow.mcp import service_questions as words
 from deerflow.persistence import engine as persistence_engine
+from deerflow.persistence.agent_instances.model import AgentInstanceRow
 from deerflow.persistence.run.model import RunRow
+from deerflow.persistence.service_connections.model import ServiceConnectionRow
 from deerflow.persistence.service_questions import ServiceQuestionRepository
 from deerflow.persistence.service_questions.model import ServiceQuestionRow
 from deerflow.persistence.thread_meta.model import ThreadMetaRow
@@ -31,7 +33,7 @@ CHOICES = [
 async def store(tmp_path, monkeypatch):
     engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'questions.db'}")
     async with engine.begin() as connection:
-        for row in (ServiceQuestionRow, ThreadMetaRow, RunRow):
+        for row in (ServiceQuestionRow, ThreadMetaRow, RunRow, AgentInstanceRow, ServiceConnectionRow):
             await connection.run_sync(row.__table__.create)
     sessions = async_sessionmaker(engine, expire_on_commit=False)
     async with sessions.begin() as session:
