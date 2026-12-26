@@ -990,12 +990,15 @@ export default function ChatPage() {
                                   refusal={newestRun.notice.refusal}
                                 />
                               ))}
-                            {composerMounted && fileNotice && (
-                              <FilesStateNotice
-                                refusal={fileNotice}
-                                area="chat"
-                              />
-                            )}
+                            {/* Files not read about yet are not files that are not there. */}
+                            {composerMounted &&
+                              fileNotice &&
+                              (!storage.isLoading || runRefusal) && (
+                                <FilesStateNotice
+                                  refusal={fileNotice}
+                                  area="chat"
+                                />
+                              )}
                             <ThreadRunInputs
                               account={user?.id}
                               inputs={runInputs}

@@ -446,7 +446,7 @@ test("a row survives its chat app being disabled meanwhile", async ({
 
 for (const [scripts, wait] of [
   ["at once", 0],
-  ["later than the page waits", 4_500],
+  ["later than the page waits", 3_500],
 ] as const)
   test(
     `a full load whose scripts come ${scripts} shows the heading once, where it stays`,
@@ -456,38 +456,48 @@ for (const [scripts, wait] of [
       const held = new Promise<void>((resolve) => (release = resolve));
       // Opened before its scripts are held back, so that the page is warm.
       await open(page, { answer: () => (wait ? Promise.resolve() : held) });
+      // In every frame: where the heading stands, or that it is not shown.
+      await page.addInitScript(() => {
+        const places: (number | null)[] = [];
+        Object.assign(window, { headingPlaces: places });
+        const look = () => {
+          const heading = document.querySelector("main h1");
+          const place =
+            heading && getComputedStyle(heading).visibility === "visible"
+              ? Math.round(heading.getBoundingClientRect().y)
+              : null;
+          if (places.at(-1) !== place) places.push(place);
+          requestAnimationFrame(look);
+        };
+        requestAnimationFrame(look);
+      });
+      const start = Date.now();
       await page.route(/\/_next\/static\/.*\.js/, async (route) => {
-        if (wait) await new Promise((resolve) => setTimeout(resolve, wait));
+        const left = start + wait - Date.now();
+        if (left > 0) await new Promise((resolve) => setTimeout(resolve, left));
         await route.continue().catch(() => undefined);
       });
+      // What the server offers takes a moment to read, as on a real connection.
+      await page.route("**/api/features", async (route) => {
+        await new Promise((resolve) => setTimeout(resolve, 400));
+        await route.fallback();
+      });
+      const read = page.waitForResponse("**/api/features");
       await page.goto("/workspace/chats/new", { waitUntil: "commit" });
-      // By its tag: a role is not found while it is hidden.
-      const heading = page.locator("main h1");
-      // Where the heading stands whenever it is shown, and when it is not.
-      const places: (number | null)[] = [];
-      const look = async () => {
-        const place = await heading
-          .evaluate((one) =>
-            getComputedStyle(one).visibility === "visible"
-              ? Math.round(one.getBoundingClientRect().y)
-              : null,
-          )
-          .catch(() => null);
-        if (places.at(-1) !== place) places.push(place);
-      };
-      const until = async (time: number) => {
-        for (const end = Date.now() + time; Date.now() < end; ) await look();
-      };
-      if (wait) await until(wait + 500);
-      await expect(box(page)).toBeEditable();
-      await until(500);
+      await read;
+      await expect(page.getByText("Getting HartMesh ready…")).toHaveCount(0);
       release();
       if (!wait) await expect(rows(page)).toHaveCount(1);
-      await until(wait ? 3_500 : 500);
+      await page.waitForTimeout(1_000);
       await expect(rows(page)).toHaveCount(wait ? 0 : 1);
-      // Not shown at first, then shown, and never again gone or elsewhere.
-      expect(places.filter((place) => place !== null)).toHaveLength(1);
-      expect(places.at(-1)).not.toBeNull();
+      const places = await page.evaluate(
+        () =>
+          (window as unknown as { headingPlaces: (number | null)[] })
+            .headingPlaces,
+      );
+      // Once shown, it is never again gone or elsewhere.
+      const shown = places.slice(places.findIndex((place) => place !== null));
+      expect(shown).toEqual([expect.any(Number)]);
     },
   );
 
