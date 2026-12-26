@@ -5,6 +5,7 @@ import { key, PROVIDER, read, row } from "../fixtures/ai-models";
 
 import { mockAIModels } from "./utils/ai-models";
 import { mockLangGraphAPI } from "./utils/mock-api";
+import { answers, answerWho } from "./utils/who-can-see";
 
 // Ids of synths are the server's.
 const SYNTH_ID = "5a".repeat(16);
@@ -33,13 +34,14 @@ async function open(
     synthsOn = true,
     address = "/workspace/chats/new",
     apps = () => [] as object[],
+    /** False: an older server, which has no words for "Who can see what". */
+    worded = true,
   } = {},
 ) {
   mockLangGraphAPI(page, {
     features: {
       firstPage: true,
-      // "Who can see what" in the page's own words, as where the server's can't be had.
-      whereTextGoes: false,
+      whereTextGoes: worded,
       agentInstancesEnabled: synthsOn,
       branding: { provider: { display_name: "Sample IT" } },
     },
@@ -81,6 +83,10 @@ async function open(
   );
   await page.route("**/api/first-page/seen", (route) =>
     route.fulfill({ status: 204 }),
+  );
+  await answerWho(
+    page,
+    role === "admin" ? answers.who_administrator : answers.who_person,
   );
   await page.goto(address);
   // The account the server drew has no name: read it again once the page
@@ -188,11 +194,12 @@ test(
       "Where it is kept",
       "Synths",
       "The AI models",
+      "Others who get something",
     ])
       await expect(part(page, name)).toBeVisible();
     await expect(dialog).toContainText("you can't open other people's");
     await expect(dialog).toContainText(
-      "Sample IT can read what is kept there, chats included.",
+      "Hostwell can read what is kept there, chats included.",
     );
     await expect(dialog).toContainText("nobody else sees it");
     // The title, not its row in the list, on every size.
@@ -201,7 +208,7 @@ test(
     ).toBeFocused();
     await expect(part(page, "The AI models")).toHaveAttribute(
       "id",
-      "who-ai-models",
+      "who-models",
     );
     await page.goBack();
     await expect(dialog).toHaveCount(0);
@@ -213,8 +220,23 @@ test("tells everybody else their own version", async ({ page }) => {
   await open(page, {
     role: "user",
     company: null,
+    address: "/workspace/chats/new?settings=who",
+  });
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toContainText("not even an administrator");
+  await expect(dialog).toContainText("If you don't want that, ask an");
+  await expect(dialog).not.toContainText("Hostwell");
+});
+
+test("tells everybody else their own version with an older server", async ({
+  page,
+}) => {
+  await open(page, {
+    role: "user",
+    company: null,
     synthsOn: false,
     address: "/workspace/chats/new?settings=who",
+    worded: false,
   });
   const dialog = page.getByRole("dialog");
   await expect(dialog).toContainText("not even an administrator");
@@ -225,10 +247,10 @@ test("tells everybody else their own version", async ({ page }) => {
   await expect(part(page, "Synths")).toHaveCount(0);
 });
 
-test("says who chose the models only without a company's own", async ({
+test("with an older server says who chose the models only without a company's own", async ({
   page,
 }) => {
-  await open(page);
+  await open(page, { worded: false });
   const gateway = await mockAIModels(page, {
     read: read([row("one")]),
   });
@@ -347,7 +369,9 @@ test("Tab goes on from the title and round Settings", async ({ page }) => {
 const GROUPS =
   "If you talk to the AI in a group of a chat app, everyone in that group reads what you write and the answers.";
 
-test("mentions group chats only with an active chat app", async ({ page }) => {
+test("with an older server mentions group chats only with an active chat app", async ({
+  page,
+}) => {
   let providers: object[] = [];
   const slack = {
     provider: "slack",
@@ -372,6 +396,7 @@ test("mentions group chats only with an active chat app", async ({ page }) => {
         company: null,
         address: "/workspace/chats/new?settings=who",
         apps: () => providers,
+        worded: false,
       });
       await read;
       const chats = page
@@ -386,12 +411,15 @@ test("mentions group chats only with an active chat app", async ({ page }) => {
     }
 });
 
-test("says of a task only who can open it", async ({ page }) => {
+test("with an older server says of a task only who can open it", async ({
+  page,
+}) => {
   for (const role of ["admin", "user"] as const) {
     await open(page, {
       role,
       company: null,
       address: "/workspace/chats/new?settings=who",
+      worded: false,
     });
     const dialog = page.getByRole("dialog");
     await expect(dialog).toContainText(

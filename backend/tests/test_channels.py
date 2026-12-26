@@ -4813,6 +4813,52 @@ class TestChannelManager:
         # It is a 409, as a busy thread is: only the order of the checks tells them apart.
         assert _is_thread_busy_error(_make_no_model_exc())
 
+    def test_a_refused_message_says_why_and_leaves_the_kept_choice(self, monkeypatch):
+        """The server keeps the choice: a start refused for no model offered is answered with its message, and nothing is chosen anew."""
+        from app.channels.manager import ChannelManager
+
+        _mock_gateway_models(monkeypatch, ["model-a"])
+        keep = AsyncMock()
+        monkeypatch.setattr(ChannelManager, "_kept_model_choice", AsyncMock(return_value={"model_name": "gone-model", "mode": "thinking", "kept": True}))
+        monkeypatch.setattr(ChannelManager, "_keep_model_choice", keep)
+
+        async def go():
+            bus = MessageBus()
+            outbounds: list[OutboundMessage] = []
+            bus.subscribe_outbound(outbounds.append)
+            store = JsonChannelStore(path=Path(tempfile.mkdtemp()) / "store.json")
+            await store.set_thread_id("test", "chat1", "thread-1")
+            manager = ChannelManager(bus=bus, store=store)
+            mock_client = _make_mock_langgraph_client(thread_id="thread-1")
+            mock_client.threads.update = AsyncMock(return_value={"thread_id": "thread-1"})
+
+            def refused(*args, **kwargs):
+                async def gen():
+                    raise _make_no_model_exc()
+                    yield  # pragma: no cover
+
+                return gen()
+
+            mock_client.runs.stream = refused
+            manager._client = mock_client
+            msg = InboundMessage(channel_name="test", chat_id="chat1", user_id="platform-user", text="hello")
+            await manager._handle_streaming_chat(
+                mock_client,
+                msg,
+                "thread-1",
+                "lead_agent",
+                {"configurable": {"thread_id": "thread-1"}},
+                {"thread_id": "thread-1"},
+                {"role": "user", "content": "hello"},
+            )
+
+            assert [out.text for out in outbounds if out.is_final] == [NO_MODEL_TEXT]
+            keep.assert_not_awaited()
+            mock_client.threads.update.assert_not_awaited()
+            assert manager._thread_model_names == {}
+
+        _run(go())
+
     @pytest.mark.parametrize("replacement", [None, "new-model"])
     def test_streaming_chat_replies_with_the_no_model_message(self, pins_in_the_metadata, monkeypatch, replacement):
         """A start refused for no model offered surfaces inside _handle_streaming_chat: its message is the single final outbound."""
@@ -6577,6 +6623,41 @@ class TestGithubFollowupBuffer:
             await manager._drain_followups_for_thread(mock_client, thread_id, carrier_msg)
 
             assert len(manager._followup_buffers[thread_id]) == 1
+
+        _run(go())
+
+    @pytest.mark.parametrize("session", [False, True])
+    def test_a_refused_batch_waits_and_leaves_the_kept_choice(self, monkeypatch, caplog, session):
+        """The server keeps the choice: a drained run refused for no model offered keeps its batch, names no model of the person's and chooses none."""
+        from app.channels.manager import ChannelManager
+
+        _mock_gateway_models(monkeypatch, ["model-a"])
+        keep = AsyncMock()
+        monkeypatch.setattr(ChannelManager, "_kept_model_choice", AsyncMock(return_value={"model_name": "gone-model", "mode": None, "kept": True}))
+        monkeypatch.setattr(ChannelManager, "_keep_model_choice", keep)
+
+        async def go():
+            thread_id = "gh-thread-no-model"
+            manager, carrier_msg, mock_client, bus = await _no_model_drain_setup(thread_id)
+            mock_client.threads.update = AsyncMock()
+            mock_client.threads.get = AsyncMock(return_value={"thread_id": thread_id, "metadata": {}})
+            if session:
+                manager._default_session = {"context": {"model_name": "cfg-model"}}
+            outbounds = []
+            bus.subscribe_outbound(outbounds.append)
+
+            with caplog.at_level(logging.INFO):
+                await manager._drain_followups_for_thread(mock_client, thread_id, carrier_msg)
+
+            # The Gateway puts the person's choice in by itself.
+            assert mock_client.runs.create.await_args.kwargs["context"].get("model_name") == ("cfg-model" if session else None)
+            assert len(manager._followup_buffers[thread_id]) == 1
+            assert outbounds == []
+            keep.assert_not_awaited()
+            mock_client.threads.update.assert_not_awaited()
+            assert manager._thread_model_names == {}
+            assert any(record.levelno == logging.WARNING and "refused (no_model)" in record.message for record in caplog.records)
+            assert "busy" not in caplog.text
 
         _run(go())
 

@@ -1,6 +1,3 @@
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
-
 import { expect, type Page, test } from "@playwright/test";
 
 import { read, row } from "../fixtures/ai-models";
@@ -11,23 +8,13 @@ import { serve } from "./utils/chat-options";
 import { mockLangGraphAPI, MOCK_THREAD_ID } from "./utils/mock-api";
 import { expectNothingCut } from "./utils/nothing-cut";
 import { expectPressableTarget } from "./utils/pressable-target";
+import { answers, answerWho } from "./utils/who-can-see";
 
-const answers = JSON.parse(
-  readFileSync(
-    resolve(process.cwd(), "../contracts/where_text_goes_answers.v1.json"),
-    "utf-8",
-  ),
-);
 const settings = (page: Page) =>
   page.locator("[role=dialog].settings-navigation");
 const models = (page: Page) =>
   settings(page).getByRole("heading", { name: "The AI models" });
 
-async function answer(page: Page, body = answers.who_administrator) {
-  await page.route("**/api/who-can-see?*", (route) =>
-    route.fulfill({ json: body }),
-  );
-}
 async function open(page: Page, address: string) {
   mockLangGraphAPI(page, {
     threads: [],
@@ -37,7 +24,7 @@ async function open(page: Page, address: string) {
     read: read([row("Slim", { default: true })]),
     where: whereAnswer({ Slim: { ways: [[RELAY]] } }),
   });
-  await answer(page);
+  await answerWho(page);
   await page.goto(address);
 }
 
@@ -82,7 +69,7 @@ test("from AI models to its part here and back @phone", async ({ page }) => {
 
 test("from the options of a chat and back to them @phone", async ({ page }) => {
   await serve(page);
-  await answer(page, answers.who_person);
+  await answerWho(page, answers.who_person);
   await page.goto(`/workspace/chats/${MOCK_THREAD_ID}`);
   const options = page.getByTestId("composer-options");
   await options.click();
@@ -134,7 +121,7 @@ for (const about of ["models", "people"] as const)
         },
       ],
     });
-    await answer(page, answers.who_person);
+    await answerWho(page, answers.who_person);
     await page.goto(`/workspace/chats/${MOCK_THREAD_ID}`);
     const open = page.getByRole("button", { name: 'Open "Who can see what"' });
     await expect(page.getByText("Birch Example gets it.")).toBeVisible();
