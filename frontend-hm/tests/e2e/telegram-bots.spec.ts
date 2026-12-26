@@ -1,6 +1,7 @@
 import { expect, test, type Page, type Route } from "@playwright/test";
 
 import type { SynthDetail } from "../../src/core/agent-instances/synths";
+import { channelsTranslations } from "../../src/core/i18n/locales/channels";
 import { enUS } from "../../src/core/i18n/locales/en-US";
 import type {
   RemovedBot,
@@ -17,6 +18,7 @@ import {
 } from "./utils/settings-menu";
 
 const strings = enUS.telegramBots;
+const channelCopy = channelsTranslations("en-US", enUS.pages.appName);
 const READY = { enabled: true, bots: "ready", reason: null };
 const NAME = strings.chatName;
 const OPEN_CHAT = strings.action.openChat;
@@ -1645,7 +1647,7 @@ test.describe("channel labels @phone", () => {
     await expect(
       dialog.getByText(enUS.settings.channels.description),
     ).toHaveCount(0);
-    await expect(dialog.getByText(enUS.channels.unavailable)).toHaveCount(0);
+    await expect(dialog.getByText(channelCopy.unavailable)).toHaveCount(0);
   }
   for (const ready of [true, false]) {
     for (const slow of [true, false]) {
@@ -1769,7 +1771,7 @@ test.describe("channel labels @phone", () => {
     const channels = row(page, "Channels");
     await expect(channels).toBeVisible({ timeout: 20000 });
     await pressControl(page, channels);
-    const error = page.getByText(enUS.channels.unavailable, { exact: true });
+    const error = page.getByText(channelCopy.unavailable, { exact: true });
     await expect(error).toBeVisible({ timeout: 20000 });
     await expect(page.getByText("The apps could not be loaded.")).toHaveCount(
       0,

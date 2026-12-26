@@ -401,6 +401,9 @@ A synth conversation's parts load through `chats/synth-parts.ts`; do not import
 them statically into the chat page.
 Defer `ConversationHeader` actions, account theme sync and server search results.
 Recheck cold New chat and route budgets on Next.js or Turbopack chunking changes.
+Browser bundles get `src/core/langsmith-stub.js` in place of `langsmith`; alias any
+new specifier `@langchain/core` imports. `globals.css` has no class safelist, so
+write class names whole.
 
 Attention polls human requests every 30 seconds. Scope counts and pages to current
 access. Open WorkPanel in place, keep the list mounted, and mark the addressed

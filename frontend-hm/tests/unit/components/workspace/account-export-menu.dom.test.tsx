@@ -50,9 +50,10 @@ import {
   WorkspaceNavMenu,
 } from "@/components/workspace/workspace-nav-menu";
 import { I18nProvider } from "@/core/i18n/context";
-import { enUS } from "@/core/i18n/locales";
+import { accountExportTranslations } from "@/core/i18n/locales/account-export";
+import { DEFAULT_PRODUCT_NAME } from "@/core/product";
 
-const t = enUS.accountExport;
+const t = accountExportTranslations("en-US", DEFAULT_PRODUCT_NAME);
 
 const clients = new Set<QueryClient>();
 

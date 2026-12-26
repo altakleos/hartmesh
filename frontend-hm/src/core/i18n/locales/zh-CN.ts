@@ -1956,84 +1956,6 @@ export function createZhCN(product: string): Translations {
       },
     },
 
-    subagentBatches: {
-      providerPause: "模型暂时不可用，已导致三次尝试失败。请在模型恢复后继续。",
-      jobState: {
-        waiting: "正在等待启动。",
-        working: "正在此对话中处理。",
-        done: "最终回复已完成。",
-        ended: "后续工作已结束。",
-      },
-      jobReasons: {
-        "execution-unavailable": "工作区暂不可用。",
-        "start-failed": "工作区暂时无法启动。",
-        "starting-elsewhere": "工作区正在启动。",
-        "run-limit": "Synth 正在其他对话中工作。",
-        "goal-active": "此对话有一个进行中的目标。",
-        unavailable: "当时无法运行大型作业。",
-        interrupted: "作业中断。你可以请智能体根据已保存的结果重新回复。",
-        cancelled: "作业已停止。",
-        stopped_by_requester: "你已停止此作业。",
-        stopped_by_manager: "已被 Synth 的所有者停止。",
-        source_ended: "原始请求已停止。",
-        start_timeout: "作业未能在规定时间内启动。",
-        time_limit: "作业已达到时限。",
-        "account-changed": "你的账号已发生变化。",
-        "access-lost": "此对话的访问权限已变化。",
-        "agent-paused": "Synth 已暂停。",
-        "agent-archived": "Synth 暂不可用。",
-        "cannot-run": "Synth 暂不可用。",
-        "files-full": "Synth 的文件空间已满。",
-        busy: "对话或工作区正忙。",
-        restarting: "工作区正在重启。",
-        "waiting-for-answer": "此对话需要你回复。",
-        "storage-busy": "工作区存储正忙。",
-      },
-      finishedChecks: (finished, total) =>
-        `共 ${total} 项检查，已完成 ${finished} 项。`,
-      conversationBusy: "大型作业结束前，此对话处于忙碌状态。",
-      deadlineSummary: (count) => `已达到时间上限，${count} 项检查未及时完成。`,
-      itemDeadline: "此项检查未在时间上限内完成。",
-      unavailableNotice: (finished, total) =>
-        `大型作业尚未完成就被取消。当时无法运行大型作业。共 ${total} 项检查，已完成 ${finished} 项。你可以在批处理中查看结果。该作业不会继续运行。`,
-      openPanel: "打开批处理",
-      askAgain: "再次提问即可启动新作业。",
-      switchedOff: "目前已关闭大型作业。",
-      dismiss: "关闭提示",
-      followUpPending: "这批作业结束后，会继续完成你要求的后续工作。",
-      followUpStopped: "已停止自动接续。",
-      label: "批处理",
-      title: "子智能体批处理",
-      description: "面向大量独立条目的持久化、可恢复执行。",
-      workerUnavailable:
-        "批处理 worker 未运行。历史批次仍可查看和导出，当前为只读模式。",
-      empty: "暂无子智能体批处理",
-      emptyHint: "当前对话通过 batch_task 提交的批处理会显示在这里。",
-      loadFailed: "无法加载子智能体批处理",
-      active: "进行中",
-      recent: "最近任务",
-      pause: "暂停",
-      resume: "继续",
-      cancel: "取消",
-      retryItem: "重试",
-      retryNeedsWorker: "批处理 worker 运行后即可重试。",
-      exportResults: "导出 JSONL",
-      viewItems: "查看条目",
-      hideItems: "收起条目",
-      itemsFailed: "无法加载批处理条目",
-      progress: (completed, total) => `${completed}/${total} 已结束`,
-      limits: (live, running) =>
-        `最多 ${live} 项处于活动状态 · 最多同时运行 ${running} 项`,
-      status: {
-        queued: "排队中",
-        running: "运行中",
-        paused: "已暂停",
-        completed: "已结束",
-        failed: "已失败",
-        cancelled: "已取消",
-      },
-    },
-
     // 定时任务
     scheduledTasks: {
       quota: {
@@ -2379,59 +2301,6 @@ export function createZhCN(product: string): Translations {
       modelLoadRetrying: "正在重试…",
     },
 
-    // Download all my data
-    accountExport: {
-      menuItem: "下载我的全部数据",
-      title: "下载我的全部数据",
-      description: `${product} 中你的数据副本，包括对话和其中的文件、我的文件、${product} 对你的记忆、定时任务和设置。下载中附有完整清单。`,
-      onlyYours:
-        "只包含你自己的内容，不含他人的内容，也不含你保存的密码、密钥或连接设置。",
-      closeAnytime: "准备可能需要一些时间。你可以关闭后再回来。",
-      keepsGoing: "你可以关闭后再回来。准备工作将继续进行。",
-      start: "准备我的下载",
-      preparing: "正在准备你的下载…",
-      stop: "停止准备",
-      stopped: "已停止。未生成下载。",
-      deleted: "下载已删除。你账户中的内容未被删除。",
-      singleFile: "你的下载",
-      download: "下载",
-      downloaded: "已下载",
-      lessThanMB: "小于 1 MB",
-      keptWhileDownloading: "文件下载期间会保留此副本。",
-      allDownloaded:
-        "全部文件已下载。此副本将在几分钟后删除，在此之前可以再次下载任意文件。你账户中的内容不会被删除。",
-      whatIsInside: "包含哪些内容",
-      deleteNow: "删除此下载",
-      deleteFailed: "无法删除此下载。请重试。",
-      gone: "之前的下载已删除。你可以重新准备。",
-      noSpace: `${product} 的空间不足，无法准备下载。请联系管理员。`,
-      failed: "无法准备你的下载。请重试。",
-      tryAgain: "重试",
-      busy: "正在为其他人准备下载。请几分钟后重试。",
-      unavailable: "此处不提供下载全部数据的功能。",
-      loadFailed: `${product} 无法检查你的下载。`,
-      conversationsProgress: (done: number, total: number) =>
-        `对话：${done}/${total}`,
-      filesProgress: (done: number, total: number) => `文件：${done}/${total}`,
-      ready: (time: string) =>
-        `你的下载已准备好，包含截至 ${time} 的所有内容。`,
-      part: (number: number, count: number) =>
-        `第 ${number} 部分，共 ${count} 部分`,
-      downloadPart: (number: number, count: number) =>
-        `下载第 ${number} 部分，共 ${count} 部分`,
-      multiPart: (count: number) =>
-        `共 ${count} 个文件。请全部下载，然后在同一个文件夹中打开。`,
-      megabytes: (amount: string) => `${amount} MB`,
-      gigabytes: (amount: string) => `${amount} GB`,
-      availableUntil: (time: string) =>
-        `保留至 ${time}。开始下载后，保留时间会延长。`,
-      todayAt: (time: string) => `今天 ${time}`,
-      skipped: (count: number) =>
-        `有 ${count} 项未能包含在内。下载中的说明列出了这些项目及原因。`,
-      noSpaceAdmin: (provider: string) =>
-        `${product} 的空间不足，无法准备下载。请联系 ${provider} 增加空间。`,
-    },
-
     // Conversation
     reply: {
       copy: "复制",
@@ -2704,62 +2573,6 @@ export function createZhCN(product: string): Translations {
       continuing: "继续当前侧边对话",
       selectionCrossesMessages:
         "选区跨越了多条消息，请在同一条回复内选择要引用的文本。",
-    },
-
-    // Channels
-    channels: {
-      title: "渠道",
-      connect: "连接",
-      modify: "修改",
-      reconnect: "重新连接",
-      disconnect: "断开连接",
-      connected: "已连接",
-      notConnected: "未连接",
-      pending: "待完成",
-      revoked: "已断开",
-      disabled: "已停用",
-      unconfigured: "未配置",
-      unavailable: "当前无法使用渠道连接。",
-      unavailableShort: "不可用",
-      tryAgain: "再试一次",
-      setupTitle: (name: string) => `连接 ${name}`,
-      unlink: (name: string) => `断开 ${name} 的连接`,
-      restoreNotifications: "重新连接以接收通知",
-      connectAnother: "连接另一个账号",
-      askAdmin: "请联系管理员设置此渠道。",
-      disable: (name: string) => `为所有人停用 ${name}`,
-      settingsChanged: "渠道设置已更改。请重新加载“设置”，然后再申请连接码。",
-      checkValues: "未能设置此渠道。请检查输入的值后重试。",
-      codeLimit:
-        "有效的连接码过多。请使用现有的连接码，或等待其中一个过期后再试。",
-      credentialStorage:
-        "无法确认设置是否已保存。请联系支持人员检查凭据存储，然后重试。",
-      workspaceId: (id: string) => `工作区 ID ${id}`,
-      accountId: (id: string) => `账号 ID ${id}`,
-      connectionId: (id: string) => `连接 ID ${id}`,
-      disabling: (name: string) => `正在为所有人停用 ${name}…`,
-      disableTitle: (name: string) => `为所有人停用 ${name}？`,
-      disableImpact: (name: string) =>
-        `此操作会移除 ${name} 的共享设置，并断开通过此渠道连接的所有账号。重新设置后，所有人都需要重新连接。`,
-      saved: "渠道设置已保存。",
-      unconfirmed: "无法确认更改是否成功。请先检查连接状态，再决定是否重试。",
-      bindingTitle: (name: string) => `连接你的 ${name} 账号`,
-      setupEditTitle: (name: string) => `修改 ${name}`,
-      setupDescription:
-        "填写当前服务进程需要的配置值。这些内容不会写入 config.yaml。",
-      saveAndConnect: "保存并连接",
-      saveChanges: "保存修改",
-      descriptions: {
-        buzz: `通过 ${product} 智能体接收 Buzz 频道消息和私聊。`,
-        telegram: `通过 ${product} Bot 接收 Telegram 私聊消息。`,
-        slack: "接收 Slack 工作区消息和提及。",
-        discord: `通过 ${product} Bot 接收 Discord 服务器消息。`,
-        feishu: `通过 ${product} 应用接收飞书和 Lark 消息。`,
-        dingtalk: `通过 ${product} Bot 接收钉钉 Stream Push 消息。`,
-        wechat: `通过 ${product} Bot 接收微信 iLink 消息。`,
-        wecom: `通过 ${product} AI Bot 接收企业微信消息。`,
-      },
-      connectedAs: (name: string) => `已连接为 ${name}。`,
     },
 
     // Page titles (document title)

@@ -3,69 +3,11 @@
 
 /* Browser fixtures and test selectors are not application styles. */
 @source not "../../tests";
+/* The demo's files draw in their own frames and use none of these styles. */
+@source not "../../public/demo";
 @source "../../node_modules/streamdown/dist/*.js";
 @source "../../node_modules/@streamdown/code/dist/*.js";
 @source "../../node_modules/@streamdown/mermaid/dist/*.js";
-
-/* Heading */
-@source inline("text-{xs,sm,base,lg,xl,2xl,3xl,4xl,5xl,6xl}");
-@source inline("font-{normal,medium,semibold,bold,extrabold}");
-@source inline("leading-{none,tight,snug,normal,relaxed,loose}");
-
-/* List */
-@source inline("list-{disc,decimal,none,inside,outside}");
-
-/* Text */
-@source inline("text-{left,center,right,justify}");
-/* Literal text colors are discovered in their components. */
-@source inline("italic");
-@source inline("underline");
-@source inline("line-through");
-
-/* Code */
-@source inline("font-mono");
-@source inline("bg-{slate,gray,zinc,muted}-{50,100,200}");
-@source inline("rounded{,-sm,-md,-lg,-xl}");
-@source inline("border{,-2,-4}");
-@source inline("border-{slate,gray,zinc,border}-{200,300}");
-
-/* Blockquote */
-@source inline("border-l-{2,4}");
-@source inline("border-l-{slate,gray,primary}-{300,400,500}");
-
-/* Link */
-@source inline("text-{blue,primary,accent}-{500,600,700}");
-@source inline("hover:text-{blue,primary,accent}-{600,700,800}");
-@source inline("hover:underline");
-
-/* Table */
-@source inline("border-collapse");
-@source inline("table-auto");
-@source inline("w-full");
-@source inline("divide-{x,y}");
-@source inline("divide-{slate,gray,border}-{200,300}");
-
-/* Image */
-@source inline("max-w-{xs,sm,md,lg,xl,2xl,full}");
-@source inline("h-auto");
-@source inline("object-cover");
-
-/* Horizontal Rule */
-@source inline("border-t");
-@source inline("border-{slate,gray,border}-{200,300}");
-
-/* General */
-@source inline("block");
-@source inline("inline");
-@source inline("inline-block");
-@source inline("break-words");
-@source inline("overflow-{auto,hidden,x-auto}");
-@source inline("whitespace-pre-wrap");
-
-/* Shadcn Colors */
-@source inline("text-{foreground,muted-foreground,primary,secondary,accent}");
-@source inline("bg-{background,muted,primary,secondary,accent}");
-@source inline("border-{border,input}");
 
 @custom-variant dark (&:is(.dark *));
 

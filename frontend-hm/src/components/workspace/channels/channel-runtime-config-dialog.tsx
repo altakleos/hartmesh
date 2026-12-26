@@ -25,6 +25,7 @@ import type {
   ChannelRuntimeConfigValues,
 } from "@/core/channels/types";
 import { useI18n } from "@/core/i18n/hooks";
+import { useChannelsCopy } from "@/core/i18n/locales/channels";
 
 type ChannelRuntimeConfigDialogProps = {
   provider: ChannelProvider | null;
@@ -57,6 +58,7 @@ export function ChannelRuntimeConfigDialog({
   onSubmit,
 }: ChannelRuntimeConfigDialogProps) {
   const { t } = useI18n();
+  const channelCopy = useChannelsCopy();
   const alert = useRef<HTMLParagraphElement>(null);
   useEffect(() => {
     if (error) alert.current?.focus();
@@ -101,10 +103,12 @@ export function ChannelRuntimeConfigDialog({
           <DialogHeader>
             <DialogTitle>
               {isEditing
-                ? t.channels.setupEditTitle(provider.display_name)
-                : t.channels.setupTitle(provider.display_name)}
+                ? channelCopy.setupEditTitle(provider.display_name)
+                : channelCopy.setupTitle(provider.display_name)}
             </DialogTitle>
-            <DialogDescription>{t.channels.setupDescription}</DialogDescription>
+            <DialogDescription>
+              {channelCopy.setupDescription}
+            </DialogDescription>
           </DialogHeader>
 
           <div className="space-y-3">
@@ -168,7 +172,7 @@ export function ChannelRuntimeConfigDialog({
               {submitting ? (
                 <LoaderCircleIcon className="animate-spin" />
               ) : null}
-              {isEditing ? t.channels.saveChanges : t.channels.saveAndConnect}
+              {isEditing ? channelCopy.saveChanges : channelCopy.saveAndConnect}
             </Button>
           </DialogFooter>
         </form>

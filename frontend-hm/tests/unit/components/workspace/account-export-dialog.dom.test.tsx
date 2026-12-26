@@ -21,9 +21,10 @@ rs.mock("@/core/features/hooks", () => ({
 
 import { AccountExportDialog } from "@/components/workspace/account-export-dialog";
 import { I18nProvider } from "@/core/i18n/context";
-import { enUS } from "@/core/i18n/locales";
+import { accountExportTranslations } from "@/core/i18n/locales/account-export";
+import { DEFAULT_PRODUCT_NAME } from "@/core/product";
 
-const t = enUS.accountExport;
+const t = accountExportTranslations("en-US", DEFAULT_PRODUCT_NAME);
 
 // The expiry line, whatever its copy and however the time is written.
 const MARK = "\u0000";

@@ -26,6 +26,10 @@ import {
 } from "@/core/channels/provider-state";
 import type { ChannelConnection } from "@/core/channels/types";
 import { useI18n } from "@/core/i18n/hooks";
+import {
+  type ChannelsTranslations,
+  useChannelsCopy,
+} from "@/core/i18n/locales/channels";
 
 import { ChannelProviderIcon } from "../channels/channel-provider-icon";
 import { CompanyLink } from "../channels/company-link";
@@ -37,7 +41,7 @@ import type { Group, useSettingsChannels } from "./use-settings-channels";
 
 function accountLabels(
   connections: ChannelConnection[],
-  copy: ReturnType<typeof useI18n>["t"]["channels"],
+  copy: ChannelsTranslations,
 ) {
   const names = new Map<string, number>();
   const identities = new Map<string, number>();
@@ -83,6 +87,7 @@ function ChannelProviderItem({
   onRemoved: () => void;
 }) {
   const { t } = useI18n();
+  const channelCopy = useChannelsCopy();
   const title = useRef<HTMLHeadingElement>(null);
   const flow = useChannelConnectFlow(() => {
     if (title.current?.getClientRects().length) title.current.focus();
@@ -130,13 +135,13 @@ function ChannelProviderItem({
   const local = provider?.personal_binding_enabled === false;
   const status =
     unavailable || !provider || provider.unavailable_reason
-      ? t.channels.unavailableShort
+      ? channelCopy.unavailableShort
       : !provider.configured
-        ? t.channels.unconfigured
+        ? channelCopy.unconfigured
         : connections.length ||
             (local && provider.connection_status === "connected")
-          ? t.channels.connected
-          : t.channels.notConnected;
+          ? channelCopy.connected
+          : channelCopy.notConnected;
   return (
     <section
       data-theme-part="card"
@@ -156,13 +161,13 @@ function ChannelProviderItem({
       </div>
       {provider && (
         <p className="text-muted-foreground text-sm">
-          {t.channels.descriptions[id] ?? name}
+          {channelCopy.descriptions[id] ?? name}
         </p>
       )}
       {provider && !provider.configured && !flow.isAdmin && (
-        <p className="text-sm">{t.channels.askAdmin}</p>
+        <p className="text-sm">{channelCopy.askAdmin}</p>
       )}
-      {accountLabels(connections, t.channels).map(({ account, label }) => {
+      {accountLabels(connections, channelCopy).map(({ account, label }) => {
         return (
           <div
             key={account.id}
@@ -174,18 +179,18 @@ function ChannelProviderItem({
               size="sm"
               variant="outline"
               disabled={pending}
-              aria-label={t.channels.unlink(label)}
+              aria-label={channelCopy.unlink(label)}
               onClick={() => {
                 unlink.mutate(account.id, {
                   onSuccess: () => {
                     onRemoved();
-                    toast.success(t.channels.revoked);
+                    toast.success(channelCopy.revoked);
                   },
-                  onError: () => toast.error(t.channels.unconfirmed),
+                  onError: () => toast.error(channelCopy.unconfirmed),
                 });
               }}
             >
-              {t.channels.disconnect}
+              {channelCopy.disconnect}
             </Button>
           </div>
         );
@@ -203,12 +208,12 @@ function ChannelProviderItem({
               }}
             >
               {restoreNotifications
-                ? t.channels.restoreNotifications
+                ? channelCopy.restoreNotifications
                 : connections.length
-                  ? t.channels.connectAnother
+                  ? channelCopy.connectAnother
                   : provider.connection_status === "revoked"
-                    ? t.channels.reconnect
-                    : t.channels.connect}
+                    ? channelCopy.reconnect
+                    : channelCopy.connect}
             </Button>
           )}
           {configured && providerCanEditRuntimeConfig(provider) && (
@@ -219,7 +224,7 @@ function ChannelProviderItem({
               disabled={pending}
               onClick={(event) => flow.openSetup(provider, event.currentTarget)}
             >
-              {t.channels.modify}
+              {channelCopy.modify}
             </Button>
           )}
           {configured && (
@@ -232,7 +237,7 @@ function ChannelProviderItem({
               ref={opener}
               onClick={() => setConfirm("ready")}
             >
-              {t.channels.disable(name)}
+              {channelCopy.disable(name)}
             </Button>
           )}
         </div>
@@ -266,14 +271,14 @@ function ChannelProviderItem({
             }}
           >
             <DialogHeader>
-              <DialogTitle>{t.channels.disableTitle(name)}</DialogTitle>
+              <DialogTitle>{channelCopy.disableTitle(name)}</DialogTitle>
               <DialogDescription>
-                {t.channels.disableImpact(name)}
+                {channelCopy.disableImpact(name)}
               </DialogDescription>
             </DialogHeader>
             {disabling && (
               <p ref={feedback} tabIndex={-1} role="status" className="text-sm">
-                {t.channels.disabling(name)}
+                {channelCopy.disabling(name)}
               </p>
             )}
             {confirm === "failed" && (
@@ -283,7 +288,7 @@ function ChannelProviderItem({
                 role="alert"
                 className="text-bad text-sm"
               >
-                {t.channels.unconfirmed}
+                {channelCopy.unconfirmed}
               </p>
             )}
             <DialogFooter>
@@ -307,13 +312,13 @@ function ChannelProviderItem({
                     disable.mutate(undefined, {
                       onSuccess: () => {
                         setConfirm(null);
-                        toast.success(t.channels.disabled);
+                        toast.success(channelCopy.disabled);
                       },
                       onError: () => setConfirm("failed"),
                     });
                   }}
                 >
-                  {t.channels.disable(name)}
+                  {channelCopy.disable(name)}
                 </Button>
               )}
             </DialogFooter>
@@ -375,6 +380,7 @@ function LocalChannels({
   focusSection?: () => void;
 }) {
   const { t } = useI18n();
+  const channelCopy = useChannelsCopy();
 
   const heading = useRef<HTMLHeadingElement>(null);
   const showAccounts = Array.from(groups.values()).some(
@@ -413,7 +419,7 @@ function LocalChannels({
         >
           {!telegramOnly && error && (
             <p role="alert" className="text-bad text-sm">
-              {t.channels.unavailable}
+              {channelCopy.unavailable}
             </p>
           )}
           {retryProviders && (
@@ -425,7 +431,7 @@ function LocalChannels({
                 void retryProviders();
               }}
             >
-              {t.channels.tryAgain}
+              {channelCopy.tryAgain}
             </Button>
           )}
           {loading ? (

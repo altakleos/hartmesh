@@ -29,6 +29,7 @@ import type {
   ChannelRuntimeConfigValues,
 } from "@/core/channels/types";
 import { useI18n } from "@/core/i18n/hooks";
+import { useChannelsCopy } from "@/core/i18n/locales/channels";
 
 import { ChannelRuntimeConfigDialog } from "./channel-runtime-config-dialog";
 
@@ -45,6 +46,7 @@ function prepare(provider: ChannelProvider) {
 /** Connects one app in Settings. Keep one-time codes within this account's dialog. */
 export function useChannelConnectFlow(fallback?: () => void) {
   const { t } = useI18n();
+  const channelCopy = useChannelsCopy();
   const { user } = useAuth();
   const isAdmin = user?.system_role === "admin";
   const connection = useConnectChannelProvider();
@@ -124,7 +126,7 @@ export function useChannelConnectFlow(fallback?: () => void) {
       } else if (
         !(error instanceof DOMException && error.name === "AbortError")
       )
-        toast.error(t.channels.unavailable);
+        toast.error(channelCopy.unavailable);
     } finally {
       issuing.current = false;
     }
@@ -155,7 +157,7 @@ export function useChannelConnectFlow(fallback?: () => void) {
         await startConnect(updated, opener.current, popup);
       } else {
         closeConnectWindow(popup);
-        toast.success(t.channels.saved);
+        toast.success(channelCopy.saved);
       }
     } catch (error) {
       closeConnectWindow(popup);
@@ -188,7 +190,7 @@ export function useChannelConnectFlow(fallback?: () => void) {
             onCloseAutoFocus={restoreFocus}
             open={!!setup}
             submitting={configure.isPending}
-            error={setupError ? t.channels[setupError] : undefined}
+            error={setupError ? channelCopy[setupError] : undefined}
             onOpenChange={(open) => {
               if (!open) changeSetup(null);
             }}
@@ -210,11 +212,11 @@ export function useChannelConnectFlow(fallback?: () => void) {
             >
               <DialogHeader>
                 <DialogTitle>
-                  {t.channels.bindingTitle(binding.provider.display_name)}
+                  {channelCopy.bindingTitle(binding.provider.display_name)}
                 </DialogTitle>
                 <DialogDescription role="status">
                   {binding.result
-                    ? t.channels[binding.result]
+                    ? channelCopy[binding.result]
                     : binding.instruction}
                 </DialogDescription>
               </DialogHeader>

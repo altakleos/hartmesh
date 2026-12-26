@@ -28,6 +28,17 @@ const config = {
   experimental: { turbopackChunking: { minChunkSize: 60_000 } },
   turbopack: {
     root: fileURLToPath(new URL(".", import.meta.url)),
+    // The browser never traces. Server bundles keep the real package.
+    resolveAlias: Object.fromEntries(
+      [
+        "langsmith",
+        "langsmith/run_trees",
+        "langsmith/singletons/traceable",
+      ].map((specifier) => [
+        specifier,
+        { browser: "./src/core/langsmith-stub.js" },
+      ]),
+    ),
   },
   devIndicators: false,
   // The product renders no next/image, so the Image Optimization API serves
