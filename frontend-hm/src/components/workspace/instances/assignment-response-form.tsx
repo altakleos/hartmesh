@@ -59,6 +59,14 @@ export function writeDraft(key: string, text = "", question = "") {
   }
 }
 
+/** Where the page says how the task is now. */
+const told = () => {
+  const box = document.querySelector<HTMLElement>("[data-told-next]");
+  return box?.matches("[tabindex]")
+    ? box
+    : box?.querySelector<HTMLElement>("[tabindex]");
+};
+
 export function AssignmentResponseForm({
   activation,
   request,
@@ -68,6 +76,7 @@ export function AssignmentResponseForm({
   retryRead,
   draftKey,
   resultOf,
+  withdrawn,
   holds,
   askEveryone,
 }: {
@@ -77,6 +86,8 @@ export function AssignmentResponseForm({
   askEveryone?: React.ReactNode;
   /** The day of a result nobody has to review: all that can be asked for is a change of this one. */
   resultOf?: string;
+  /** The task was withdrawn: a result can still be accepted, and no longer be changed. */
+  withdrawn: boolean;
   activation: WorkActivationProps;
   request?: InputRequest;
   responses: InputResponse[];
@@ -140,6 +151,22 @@ export function AssignmentResponseForm({
   useEffect(() => {
     if (submission.stale) setOpen(false);
   }, [submission.stale]);
+  // What is being typed stays to be copied. An answer that is awaited or missing is told first.
+  const ended = review && withdrawn && !sending && !retry;
+  const typed = !!reason.trim();
+  const endSaid = useRef<HTMLParagraphElement>(null);
+  const hadEnded = useRef(ended);
+  useLayoutEffect(() => {
+    const before = hadEnded.current;
+    hadEnded.current = ended;
+    if (!ended || before) return;
+    if (!typed) setOpen(false);
+    // The focus was on what went away.
+    if (document.activeElement === document.body)
+      (endSaid.current ?? told())?.focus({ preventScroll: true });
+    endSaid.current?.scrollIntoView?.({ block: "nearest" });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only when it ends
+  }, [ended]);
   const active =
     record.attempt &&
     ["starting", "running", "stopping", "uncertain"].includes(
@@ -407,19 +434,21 @@ export function AssignmentResponseForm({
         }
       }}
     >
-      <Trigger asChild>
-        <Button
-          className={
-            review
-              ? "h-auto flex-auto px-2 whitespace-normal md:flex-none md:px-4"
-              : "text-primary h-auto shrink py-1.5 whitespace-normal"
-          }
-          variant={review ? "outline" : "ghost"}
-          disabled={locked}
-        >
-          {review ? copy.changes : copy.cant}
-        </Button>
-      </Trigger>
+      {!ended && (
+        <Trigger asChild>
+          <Button
+            className={
+              review
+                ? "h-auto flex-auto px-2 whitespace-normal md:flex-none md:px-4"
+                : "text-primary h-auto shrink py-1.5 whitespace-normal"
+            }
+            variant={review ? "outline" : "ghost"}
+            disabled={locked}
+          >
+            {review ? copy.changes : copy.cant}
+          </Button>
+        </Trigger>
+      )}
       <Content
         {...(mobile ? { side: "bottom" as const } : {})}
         aria-describedby={id + "help"}
@@ -427,6 +456,11 @@ export function AssignmentResponseForm({
         onOpenAutoFocus={(e) => {
           e.preventDefault();
           why.current?.focus();
+        }}
+        onCloseAutoFocus={(e) => {
+          if (!ended) return;
+          e.preventDefault();
+          told()?.focus({ preventScroll: true });
         }}
       >
         <Title className="border-b pb-4">
@@ -444,6 +478,7 @@ export function AssignmentResponseForm({
               (resultOf === undefined ? "" : ` ${id}once`)
             }
             disabled={locked}
+            readOnly={ended}
             maxLength={4096}
             value={reason}
             onChange={(e) => {
@@ -452,7 +487,17 @@ export function AssignmentResponseForm({
             }}
           />
         </label>
-        {open && error}
+        {ended && (
+          <p
+            ref={endSaid}
+            tabIndex={-1}
+            role="alert"
+            className="text-destructive scroll-my-4"
+          >
+            {t.synths.refusals["task-withdrawn"]}
+          </p>
+        )}
+        {open && !ended && error}
         <p className="text-muted-foreground -mt-2 text-sm" id={id + "help"}>
           {review
             ? copy.changeHelp(name)
@@ -466,13 +511,13 @@ export function AssignmentResponseForm({
             {copy.changeOnce(resultOf)}
           </p>
         )}
-        {review && restriction}
-        {open && readFailure}
-        {open && notice}
+        {review && !ended && restriction}
+        {open && !ended && readFailure}
+        {open && !ended && notice}
         <div className="flex flex-wrap justify-end gap-2 border-t pt-3">
           {retryButton ?? (
             <>
-              {review && canStart
+              {review && canStart && !ended
                 ? button("changes", copy.send, false, true)
                 : null}
               <Button
@@ -487,19 +532,22 @@ export function AssignmentResponseForm({
               >
                 {t.common.cancel}
               </Button>
-              {review
-                ? button(
-                    "changes",
-                    canStart ? copy.sendResume : copy.changes,
-                    canStart,
-                  )
-                : button("cannot", t.common.save)}
+              {ended
+                ? null
+                : review
+                  ? button(
+                      "changes",
+                      canStart ? copy.sendResume : copy.changes,
+                      canStart,
+                    )
+                  : button("cannot", t.common.save)}
             </>
           )}
         </div>
       </Content>
     </Modal>
   );
+  if (resultOf !== undefined && ended && !open) return null;
   if (resultOf !== undefined)
     return (
       <div className="space-y-3 border-t pt-3">

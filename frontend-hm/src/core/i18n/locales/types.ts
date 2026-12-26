@@ -979,6 +979,7 @@ export interface Translations {
       };
       "piece-working": string;
       "piece-waits": string;
+      "task-withdrawn": string;
       "not-in-folder": (file: string) => string;
       "files-full": {
         owner: (name: string) => string;

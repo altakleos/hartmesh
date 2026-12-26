@@ -234,6 +234,8 @@ export function useSubmission(
             (error.status === 404 || error.reason === "not-giver")
           )
             void client.invalidateQueries({ queryKey });
+          if (error.reason === "task-withdrawn")
+            void client.invalidateQueries({ queryKey: ["synth-tasks"] });
           const file =
             typeof error.extra.path === "string"
               ? (error.extra.path.split("/").at(-1) ?? "")

@@ -80,6 +80,7 @@ export function synthRefusal(
     case "not-available":
     case "piece-working":
     case "piece-waits":
+    case "task-withdrawn":
       return copy[reason];
     case "newer-piece": {
       const stands = copy["newer-piece"];

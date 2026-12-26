@@ -1178,6 +1178,7 @@ export function createZhCN(product: string): Translations {
         },
         "piece-working": "任务即将再次执行。请等待新的结果。",
         "piece-waits": "此任务仍在等待回答或“恢复执行”。请先处理。",
+        "task-withdrawn": "任务已撤回，因此不会再执行。",
         "not-in-folder": (file) =>
           `${file} 不在本对话的文件或资料库中，因此无法在此显示或保存。`,
         "files-full": {

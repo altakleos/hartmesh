@@ -1256,6 +1256,8 @@ export function createEnUS(product: string): Translations {
           "The task is about to run again. Wait for the new result.",
         "piece-waits":
           "This task still waits for an answer or for “Resume”. Go on with that first.",
+        "task-withdrawn":
+          "The task was withdrawn, so it does not run any more.",
         "not-in-folder": (file) =>
           `${file} is not in this conversation's files or in the library, so it cannot be shown or saved here.`,
         "files-full": {

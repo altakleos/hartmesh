@@ -468,7 +468,7 @@ function WorkControls({
     }
   }, [selected, detail.data, id, question, target]);
   const ofTask = useTaskOf(instance, view || task ? null : detail.data);
-  const repeats = task ? task.repeats && !task.withdrawn : ofTask;
+  const { repeats = false, withdrawn = false } = task ?? ofTask ?? {};
   const edited = useKept(taskForm && editing ? selected : null, detail.data);
   const editingRecord = editing ? (detail.data ?? edited) : undefined;
   const closing =
@@ -1064,7 +1064,8 @@ function WorkControls({
                         ? (record) => create(undefined, record)
                         : undefined
                     }
-                    repeats={repeats}
+                    repeats={repeats && !withdrawn}
+                    withdrawn={withdrawn}
                     stale={detail.isRefetchError}
                     key={`${selected}:${formVersion}`}
                     recovery={
@@ -1587,6 +1588,7 @@ function WorkDetail({
   task,
   copy: makeCopy,
   repeats,
+  withdrawn,
   startFailure,
   recovery,
   actionError,
@@ -1617,6 +1619,8 @@ function WorkDetail({
   copy?: (record: api.WorkRecord) => void;
   /** The newest piece of a task that comes again. */
   repeats: boolean;
+  /** Its task was withdrawn, so nothing is changed any more. */
+  withdrawn: boolean;
   startFailure?: Refusal;
   row?: api.WorkRecord;
   recovery: React.ReactNode;
@@ -1958,7 +1962,10 @@ function WorkDetail({
     manager &&
     (record.mine === "account-off" || record.mine === "account-deleted")
       ? record.mine === "account-off"
-        ? taskCopy.left.accountOff(person(record.giver_id ?? record.creator_id))
+        ? taskCopy.left.accountOff(
+            collaborators.get(record.giver_id ?? record.creator_id, "bare") ??
+              "…",
+          )
         : taskCopy.left.deleted
       : null;
   const asking = legacy
@@ -2029,6 +2036,7 @@ function WorkDetail({
           }
           draftKey={draftKey}
           holds={manager}
+          withdrawn={withdrawn}
           askEveryone={
             manager &&
             liveRecord.open_to_everyone === false &&

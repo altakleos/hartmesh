@@ -67,6 +67,17 @@ test("distinguishes inactive and missing people from a failed lookup", () => {
   expect(screen.getByText("a former colleague")).toBeDefined();
   expect(screen.getByText("a colleague")).toBeDefined();
 });
+test("names somebody inactive without the mark where the sentence says it", () => {
+  state.people.set("bo", {
+    status: "ready",
+    person: { name: "Bo Lind", active: false },
+  });
+  state.people.set("gone", { status: "ready", person: null });
+  const { result } = renderHook(() => usePersonNames(["bo", "gone"], true));
+  expect(result.current.get("bo", "bare")).toBe("Bo Lind");
+  expect(result.current.get("bo")).toBe("Bo Lind (no longer active)");
+  expect(result.current.get("gone", "bare")).toBe("A former colleague");
+});
 test("follows the active locale", () => {
   state.locale = "zh";
   render(<PersonName id="reader" />);
