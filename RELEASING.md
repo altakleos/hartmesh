@@ -424,6 +424,12 @@ release starts every task closed, the job opens the shared ones there and leaves
 closed, which must stay its giver's alone. The restored older release must have the
 same rows. Read `assignments-before.json` and `assignments-after-upgrade.json`.
 
+From a release without the first page, every job between releases with synths
+puts a `starters.json` in the old form, a plain list, in the tenant folder. After
+the upgrade whoever had an answer must not be greeted and gets none of its rows,
+whoever had none gets them, an administrator has the company's row and page, and
+a saved setting is unchanged. The restored release must have the same people.
+
 Every job also compares who is an administrator. The upgrade must leave each
 account its role and its sessions and record one source per administrator. An
 administrator then gives the role on the page **People** and ends it, and
