@@ -229,6 +229,22 @@ export function ScheduledTaskScheduleInput({
     once && validZone && date && onceTime
       ? original.current || zonedLocalToUtcIso(date + "T" + onceTime, zone)
       : "";
+  // A time that has passed runs no more, also one that passes while it stands here.
+  const [checked, check] = useState(0);
+  const passed = !!instant && Date.parse(instant) <= Date.now();
+  useEffect(() => {
+    const wait = Date.parse(instant) - Date.now();
+    if (!(wait > 0)) return;
+    const again = () => check((n) => n + 1);
+    // A computer that slept is late with its timers.
+    document.addEventListener("visibilitychange", again);
+    // Longer than a timer can wait is weeks away; it would fire at once.
+    const timer = wait <= 2 ** 31 - 1 ? setTimeout(again, wait) : undefined;
+    return () => {
+      clearTimeout(timer);
+      document.removeEventListener("visibilitychange", again);
+    };
+  }, [instant, checked]);
   const interval = !once && preset === "interval";
   const value = useMemo<ScheduleValue>(
     () => ({
@@ -596,7 +612,7 @@ export function ScheduledTaskScheduleInput({
         className="bg-accent rounded-lg p-3 text-sm wrap-anywhere empty:hidden"
       >
         {validZone &&
-          (once ? instant : expression || interval) &&
+          (once ? instant && !passed : expression || interval) &&
           !cronError &&
           (box ? (
             box({
