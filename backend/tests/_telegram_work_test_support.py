@@ -1,11 +1,13 @@
 """Real account, instance and Work services without a filesystem effect fixture."""
 
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, contextmanager
 
+import pytest
 from _storage_spaces_test_support import task_tables
 from sqlalchemy import select, update
 from test_telegram_instance import instance_environment
 
+from deerflow.agent_instances import timed_tasks
 from deerflow.agent_instances.contract import DefinitionSnapshot
 from deerflow.agent_instances.human_input import HumanInput
 from deerflow.agent_instances.human_input_contract import CreateRequest
@@ -22,6 +24,14 @@ from deerflow.spaces.contract import PrincipalRef
 async def in_hand_of(writer, instance_id, person_id):
     """From now on this person has the synth's tasks in hand; they are open to everyone."""
     await writer.execute(update(AgentWorkRow).where(AgentWorkRow.instance_id == instance_id).values(giver_id=person_id, open_to_everyone=True))
+
+
+@contextmanager
+def before_tasks():
+    """What is sent inside is a message of the release before, which looked at the synth's owner alone."""
+    with pytest.MonkeyPatch.context() as release:
+        release.setattr(timed_tasks, "SYNTH_TASKS_READY", False)
+        yield
 
 
 @asynccontextmanager

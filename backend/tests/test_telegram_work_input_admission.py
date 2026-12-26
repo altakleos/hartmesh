@@ -4,7 +4,7 @@ from uuid import uuid4
 
 import pytest
 from _telegram_repository_test_support import db as db
-from sqlalchemy import select
+from sqlalchemy import select, update
 from test_telegram_work_control_admission import admissions
 from test_telegram_work_input_capture import accept, capture, prompt
 from test_telegram_work_interaction_delivery import guard_for
@@ -12,6 +12,7 @@ from test_telegram_work_source_delivery import work_delivery as work_delivery
 from test_work_attention_pages import work_pages as work_pages
 
 from deerflow.agent_instances.human_input_contract import Respond
+from deerflow.persistence.agent_instances.work import AgentWorkRow
 from deerflow.persistence.telegram_bots.model import TelegramActRow
 
 
@@ -137,13 +138,13 @@ async def test_late_permission_change_rolls_back_only_action_admission(work_deli
     async def withdraw(*args, **kwargs):
         result = await original(*args, **kwargs)
         writer = kwargs["session"]
-        await e.db.hold(writer, e.link.agent_ref, e.link.owner_user_id, "shared")
-        await writer.flush()
+        await e.db.hold(writer, e.link.agent_ref, e.link.owner_user_id, "shared", with_tasks=True)
+        await writer.execute(update(AgentWorkRow).values(open_to_everyone=False))
         changed.append(True)
         return result
 
     monkeypatch.setattr(host.controls.acts, "_stage_work_act", withdraw)
-    # Once the person no longer owns the synth, the question no longer waits for them.
+    # Once the task is somebody else's and closed to them, its question no longer waits for them.
     with pytest.raises(ProductSourceRetired):
         await stage_input(e, host, mark)
     assert changed and (await capture(e, inbox, mark, prompt_id)).route_basis == saved.route_basis

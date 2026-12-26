@@ -4,6 +4,7 @@ from uuid import uuid4
 
 import pytest
 from _telegram_repository_test_support import db as db
+from _telegram_work_test_support import in_hand_of
 from sqlalchemy import select
 from test_telegram_bot_adapter import message
 from test_telegram_work_news_delivery import prepare
@@ -154,7 +155,9 @@ async def change_proposal(e, item, change):
         if change == "actor":
             event.actor_id = "foreign-principal"
         elif change == "attempt":
+            # Somebody else had the work done, and has what came of it in hand.
             (await writer.get(AgentWorkAttemptRow, event.request["attempt_id"])).requester_id = "foreign-requester"
+            await in_hand_of(writer, e.instance.id, "foreign-requester")
         elif change == "source":
             event.request = {**event.request, "source_work_id": item.work_id}
         elif change == "extra":

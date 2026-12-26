@@ -6,11 +6,12 @@ from uuid import uuid4
 
 import pytest
 from _telegram_repository_test_support import db as db
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from test_telegram_work_actions import actions as actions
 
 from deerflow.persistence.agent_instances.human_input import HumanInputEventRow, HumanInputRequestRow
 from deerflow.persistence.agent_instances.model import AgentInstanceRow
+from deerflow.persistence.agent_instances.work import AgentWorkRow
 from deerflow.persistence.telegram_bots.model import TelegramActRow, TelegramBotLinkRow, TelegramInstancePolicyRow
 
 
@@ -49,7 +50,9 @@ async def test_answer_rolls_back_changes_during_final_provider_await(actions, mo
                 changed.append(True)
                 now = datetime.now(UTC)
                 if change in {"shared", "removed"}:
-                    await e.db.hold(writer, e.instance.id, e.actor.subject_id, "shared" if change == "shared" else None)
+                    await e.db.hold(writer, e.instance.id, e.actor.subject_id, "shared" if change == "shared" else None, with_tasks=True)
+                    # Everyone who reads a task answers its question, so it is closed again.
+                    await writer.execute(update(AgentWorkRow).values(open_to_everyone=False))
                 elif change == "owner_disabled":
                     writer.add(DisabledIdentityRow(issuer=LOCAL_ACCOUNT_ISSUER, subject=e.actor.subject_id, disabled_at=now))
                 elif change == "binding":

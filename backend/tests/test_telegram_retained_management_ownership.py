@@ -39,7 +39,7 @@ async def test_retained_management_preserves_real_owners(capture_environment, mo
                     act = await writer.get(TelegramActRow, identity)
                     bodies.append(act.body)
                     if change != "event-before":
-                        await e.hold(writer, e.instance.id, e.link.owner_user_id, "shared")
+                        await e.hold(writer, e.instance.id, e.link.owner_user_id, "shared", with_tasks=True)
             return await check(identity, **kwargs)
 
         fixed, read = e.host.work_saved_refusals, e.host.work_saved_refusals.read_part
@@ -57,7 +57,7 @@ async def test_retained_management_preserves_real_owners(capture_environment, mo
                     human = HumanInput(AgentWork(e.app.state.agent_instances))
                     await human.work.command(actor=PrincipalRef("human", e.link.owner_user_id), instance_id=e.instance.id, work_id=work["id"], request=WorkCommand.model_validate(bodies[0]), can_stop=False)
                     async with e.e.sf.begin() as writer:
-                        await e.hold(writer, e.instance.id, e.link.owner_user_id, "shared")
+                        await e.hold(writer, e.instance.id, e.link.owner_user_id, "shared", with_tasks=True)
                 elif change == "dispatch-history":
                     async with e.e.sf.begin() as writer:
                         act = await writer.get(TelegramActRow, control.id)
@@ -78,7 +78,7 @@ async def test_retained_management_preserves_real_owners(capture_environment, mo
                 assert act.state == "done" and event is not None and event.action == "cancel"
                 # Only the journal is damaged. The genuine service event wins.
                 act.state, act.reason, act.result = "refused", "grant-required", None
-                await e.hold(writer, e.instance.id, e.link.owner_user_id, "shared")
+                await e.hold(writer, e.instance.id, e.link.owner_user_id, "shared", with_tasks=True)
                 canonical = await writer.scalar(select(TelegramOutboxRow).where(TelegramOutboxRow.payload["work_management_intent"]["act_id"].as_string() == control.id))
                 identity = canonical.id
             with suppress(ProductSourceRetired):

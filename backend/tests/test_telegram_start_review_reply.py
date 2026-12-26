@@ -578,7 +578,7 @@ async def test_last_review_reply_fence_rechecks_actual_owners(work_delivery, mon
                         elif change == "origin":
                             await writer.delete(await writer.get(TelegramCallbackRow, button.id))
                         else:
-                            await e.db.hold(writer, e.instance.id, e.link.owner_user_id, None if change == "inspect" else "shared")
+                            await e.db.hold(writer, e.instance.id, e.link.owner_user_id, None if change == "inspect" else "shared", with_tasks=change == "manager")
             return settings
 
         monkeypatch.setattr(sources.settings, "get", retire)

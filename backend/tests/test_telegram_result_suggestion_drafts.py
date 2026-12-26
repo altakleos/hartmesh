@@ -4,7 +4,7 @@ from uuid import uuid4
 
 import pytest
 from _telegram_repository_test_support import db as db
-from _telegram_work_test_support import in_hand_of
+from _telegram_work_test_support import before_tasks, in_hand_of
 from sqlalchemy import select
 from test_telegram_bot_adapter import message
 from test_telegram_result_notice_delivery import prepare
@@ -168,7 +168,8 @@ async def test_an_old_result_card_drafts_for_everyone_with_access_whoever_owns_t
     monkeypatch.setattr("app.telegram_bots.assign.run_oneshot_llm", model)
     monkeypatch.setattr("app.telegram_bots.assign.get_app_config", lambda: e.live.config)
     try:
-        _plans, identity, selected = await ready_suggestion(e)
+        with before_tasks():
+            _plans, identity, selected = await ready_suggestion(e)
         if change == "takes_over":
             async with e.db.sessions.begin() as writer:
                 await e.db.hold(writer, e.link.agent_ref, e.link.owner_user_id, "owner")
@@ -375,7 +376,8 @@ async def test_an_old_result_card_whose_result_was_accepted_gives_everyone_with_
     monkeypatch.setattr("app.telegram_bots.assign.get_app_config", lambda: e.live.config)
     try:
         if hasattr(e, "reviewer"):
-            _plans, _identity, selected = await ready_suggestion(e)
+            with before_tasks():
+                _plans, _identity, selected = await ready_suggestion(e)
         else:
             plans, identity = await queued(e)
             assert await WorkReviewEventDelivery(plans).materialize(e.link, identity)

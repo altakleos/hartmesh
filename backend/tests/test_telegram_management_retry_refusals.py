@@ -109,7 +109,7 @@ async def test_current_management_retry_denial_preserves_unknown_owner(
                         (await writer.get(AgentInstanceRow, e.instance.id)).status = "suspended"
             elif change == "manage":
                 async with e.e.sf.begin() as writer:
-                    await e.hold(writer, e.instance.id, e.link.owner_user_id, "shared")
+                    await e.hold(writer, e.instance.id, e.link.owner_user_id, "shared", with_tasks=True)
             else:
                 from deerflow.config.app_config import peek_loaded_app_config
                 from deerflow.config.authorization_config import AuthorizationConfig
@@ -239,7 +239,7 @@ async def test_current_management_retry_denial_preserves_unknown_owner(
                 await e.hold(writer, e.instance.id, e.link.owner_user_id, "owner")
             await actual_command(actor=PrincipalRef("human", e.link.owner_user_id), instance_id=e.instance.id, work_id=selected_original.work_id, request=WorkCommand.model_validate(thaw(selected_original.body)), can_stop=True)
             async with e.e.sf.begin() as writer:
-                await e.hold(writer, e.instance.id, e.link.owner_user_id, "shared")
+                await e.hold(writer, e.instance.id, e.link.owner_user_id, "shared", with_tasks=True)
                 control_row = await writer.get(TelegramCallbackRow, retry.id)
                 if invalid == "retarget":
                     control_row.target_id = selected_original.id
@@ -324,7 +324,7 @@ async def test_current_management_retry_denial_preserves_unknown_owner(
 
                         await actual_command(actor=PrincipalRef("human", e.link.owner_user_id), instance_id=e.instance.id, work_id=original.work_id, request=WorkCommand.model_validate(thaw(original.body)), can_stop=True)
                         async with e.e.sf.begin() as writer:
-                            await e.hold(writer, e.instance.id, e.link.owner_user_id, "shared")
+                            await e.hold(writer, e.instance.id, e.link.owner_user_id, "shared", with_tasks=True)
                 return result
 
             monkeypatch.setattr(e.host.work_retry_denials, "authorize", final_authorize)

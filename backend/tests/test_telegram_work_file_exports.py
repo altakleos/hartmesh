@@ -101,7 +101,7 @@ async def work_exports(work_delivery, tmp_path, monkeypatch, request):
             e.reviewer = await e.live.users.create_user(User(email="result-reviewer@example.com"))
             owner_id = str(e.reviewer.id)
         async with e.db.sessions.begin() as writer:
-            await e.db.hold(writer, e.instance.id, e.actor.subject_id, "shared", next_owner=owner_id)
+            await e.db.hold(writer, e.instance.id, e.actor.subject_id, "shared", next_owner=owner_id, with_tasks=True)
     await scope.report(execution, ReportWork(operation_id=uuid4().hex, expected_revision=current["revision"], action="outcome", statement="The findings are verified.", sources=sources))
     await scope.finish(execution, run, settled=True)
     e.result = await e.human.work.get(actor=e.actor, instance_id=e.instance.id, work_id=record["id"])

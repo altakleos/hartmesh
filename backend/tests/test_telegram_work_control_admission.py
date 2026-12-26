@@ -136,7 +136,7 @@ async def test_late_admission_change_rolls_back_choice_and_journal(work_delivery
         if change == "revision":
             (await writer.get(AgentWorkRow, record["id"])).revision += 1
         elif change == "grant":
-            await e.db.hold(writer, e.link.agent_ref, e.link.owner_user_id, "shared")
+            await e.db.hold(writer, e.link.agent_ref, e.link.owner_user_id, "shared", with_tasks=True)
         else:
             (await writer.get(TelegramBotLinkRow, e.link.id)).acts_paused_since = datetime.now(UTC)
         await writer.flush()

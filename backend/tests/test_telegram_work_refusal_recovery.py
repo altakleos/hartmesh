@@ -148,13 +148,13 @@ async def test_late_grant_withdrawal_rolls_back_retirement_and_fresh_preview(wor
 
     async def withdraw(self, writer, *args, **kwargs):
         result = await original(self, writer, *args, **kwargs)
-        await e.db.hold(writer, e.link.agent_ref, e.link.owner_user_id, "shared")
+        await e.db.hold(writer, e.link.agent_ref, e.link.owner_user_id, "shared", with_tasks=True)
         await writer.flush()
         changed.append(True)
         return result
 
     monkeypatch.setattr(WorkInteractionPlans, "_publish", withdraw)
-    # Once the person no longer owns the synth, the question no longer waits for them.
+    # Once somebody else has the task in hand, its result no longer waits for them.
     with pytest.raises(ProductSourceRetired):
         await refresh(e, controller, callback)
     assert changed
