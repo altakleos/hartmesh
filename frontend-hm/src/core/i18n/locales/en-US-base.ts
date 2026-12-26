@@ -230,7 +230,7 @@ export function createEnUS(product: string): Translations {
       attemptFailed: (name, support) =>
         `${name} stopped working on this because of an error. Press Resume to try again; if this keeps happening, ask ${support}.`,
       endedWithoutReport: (name, mayEdit) =>
-        `${name} stopped without reporting a result or asking a question. What it wrote last is in the task’s conversation. ${mayEdit ? "If it asked something there, edit the task to say so. Then press Resume." : "Press Resume to go on."}`,
+        `${name} stopped without reporting a result or asking a question. What it wrote last is in the task’s conversation. ${mayEdit ? "If it asked something there, edit the task to include the answer. Then press Resume." : "Press Resume to go on."}`,
       endedWithoutReportReader: (name, owner) =>
         `${name} stopped without reporting a result or asking a question.${owner ? ` It goes on when ${owner} resumes it.` : ""}`,
       recoverActivationNote: "This does not start the work a second time.",
@@ -257,7 +257,7 @@ export function createEnUS(product: string): Translations {
           `${name} stopped before it finished: it used up the steps one piece of work may take. What it did so far is in its files. Press ${action} to go on${mayEdit ? ", or edit the task to ask for less" : ""}.`,
       },
       workLimit: {
-        one: "Another task is running, and only one can run at a time here. You can start this one when the other finishes.",
+        one: "Another task of a synth is running, and only one can run at a time here. You can start this one when it finishes.",
         many: (count) =>
           `${count} tasks of synths are running, the most that can run at once here. You can start this one when one of them finishes.`,
         which: (agent, objective, time, person) =>
