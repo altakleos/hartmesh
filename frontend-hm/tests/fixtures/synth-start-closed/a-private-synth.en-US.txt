@@ -12,7 +12,7 @@
   - list:
     - listitem: Attach a file to give it to Researcher.
     - listitem:
-      - link "Give it an assignment on its Assignments tab.":
+      - link "Give it a task on its Tasks tab.":
         - /url: /workspace/instances?instance=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&tab=work
   - group:
     - group
@@ -51,7 +51,7 @@
   - tablist "Researcher":
     - tab "Conversations"
     - tab "Files"
-    - tab "Assignments"
+    - tab "Tasks"
     - tab "Settings" [selected]
   - tabpanel "Settings":
     - button "Name Researcher"
@@ -66,14 +66,14 @@
     - paragraph: This is a private synth. Only you can use it. It cannot be shared or handed to someone else.
     - button "Pause… Nobody can talk to it until you resume it"
     - button "Delete… Removes it, its memory and all its files"
-    - paragraph: Nothing starts Researcher on a schedule. It works when someone sends a message or starts an assignment.
+    - paragraph: Nothing starts Researcher on a schedule. It works when someone sends a message or starts a task.
     - region "Brief":
       - heading "Brief" [level=2]
       - text: Brief
       - textbox "Brief": Research carefully and explain evidence.
       - paragraph: This brief also guides what Researcher remembers. A line that only says not to pass something on does not keep it from remembering it. If you want something not remembered, say so in the brief.
       - group: Advanced settings
-      - paragraph: Saving the brief stops what Researcher is doing now; the next message starts it again. Open assignments then wait until you confirm them on the Assignments tab.
+      - paragraph: Saving the brief stops what Researcher is doing now; the next message starts it again. Open tasks then wait until you confirm them on the Tasks tab.
       - button "Save brief"
 
 ## asked

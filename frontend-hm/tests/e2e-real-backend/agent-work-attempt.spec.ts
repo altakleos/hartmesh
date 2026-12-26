@@ -107,7 +107,7 @@ test("a second assignment shows the limit and what is running", async ({
     page.getByRole("button", { name: "Work on this", exact: true }),
   ).toBeDisabled();
   await expect(
-    page.getByText(/Another task is running, and only one can run/),
+    page.getByText(/Another task of a synth is running, and only one can run/),
   ).toBeVisible();
   await expect(
     page.getByText(

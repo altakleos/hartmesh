@@ -641,7 +641,7 @@ test("a long assignment and its report fit both themes @phone", async ({
 });
 
 for (const [reason, description] of [
-  ["capacity", /Another task is running/],
+  ["capacity", /Another task of a synth is running/],
   [
     "operator-hold",
     /Synths are paused.*Answers are kept until Inventory clerk can work again/,
@@ -1965,9 +1965,7 @@ for (const [width, height] of [
       await field.fill("Compare it with the lease");
       await field.pressSequentially(" and");
       Object.assign(first, { status: "cancelled" });
-      const said = page.getByText(
-        /^This task was withdrawn, so changes can/,
-      );
+      const said = page.getByText(/^This task was withdrawn, so changes can/);
       await expect(said).toBeInViewport({ ratio: 1 });
       await expect(field).toBeFocused();
       await expect(field).toBeInViewport({ ratio: 1 });
