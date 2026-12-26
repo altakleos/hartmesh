@@ -116,6 +116,8 @@ async def test_console_routes_read_model_pricing_off_the_loop(call, tmp_path: Pa
     monkeypatch.setattr(console, "_build_pricing_map", reads)
     monkeypatch.setattr(console, "_session_factory_or_503", lambda: _empty_session)
     monkeypatch.setattr(console, "get_current_user", AsyncMock(return_value="user-1"))
+    # Prices are read for an administrator alone.
+    monkeypatch.setattr(console, "administrator_session", lambda request: True)
 
     await call()
 
