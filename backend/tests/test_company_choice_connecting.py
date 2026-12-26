@@ -145,7 +145,7 @@ def key(company, requests, monkeypatch):
 
 
 async def test_a_key_is_saved_with_the_choice_that_is_named_and_a_new_key_keeps_it(key, opened):
-    offer(key.here.service.catalog, key.here.slug)
+    sort_tools(key.here)
     answer = await key.save("?choice=with")
     assert answer.status_code == 200, answer.text
     assert answer.json()["choice"] == "with" and key.here.row().choice == "with"

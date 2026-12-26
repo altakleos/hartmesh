@@ -161,7 +161,7 @@ export interface PersonalGrant extends ServiceMark {
   state: ConnectionState;
   granted: boolean;
   granted_at: string | null;
-  /** What was saved, or null where nothing readable is. Absent from a Gateway without choices. */
+  /** What was saved, or null where nothing readable is. Absent where nothing can be chosen and nothing is held back. */
   choice?: ServiceChoice | null;
   /** The words for both, where this service has a choice. */
   choices?: ServiceChoices | null;

@@ -391,7 +391,7 @@ async def test_a_service_without_sorted_tools_offers_no_choice(world, monkeypatc
     async with browser(world, monkeypatch, world.owner, service) as http:
         assert (await http.put(path + "/sample-mail")).status_code == 204
         (row,) = (await http.get(path)).json()["connections"]
-        assert (row["choice"], row["choices"]) == ("with", None)
+        assert row["granted"] and not {"choice", "choices"} & row.keys()
         refused = await http.put(path + "/sample-mail/choice", json={"choice": "without"})
         assert (refused.status_code, refused.json()["reason"]) == (409, "no-choice")
         assert "There is nothing to choose for Sample Mail right now." in refused.text

@@ -286,6 +286,11 @@ def choice_problem(choice, service):
     return None if service.actions else "choice-without-lists"
 
 
+def choice_shown(service, *saved):
+    """Whether answers speak of a choice. A service whose tools are not sorted has none, unless one that was ``saved`` still holds something back."""
+    return bool(service and service.actions) or any(choice != WITH for choice in saved)
+
+
 def strictest(*choices):
     """What is left where several choices hold at once. One that nobody can read gives nothing."""
     unreadable = [choice for choice in choices if choice not in (WITH, WITHOUT)]

@@ -11,6 +11,7 @@ import sqlalchemy as sa
 from sqlalchemy.engine import make_url
 from sqlalchemy.orm import sessionmaker
 from support.service_examples import example_catalogue
+from test_company_choice_saved import sort_tools
 
 from app.connections.accounts import read_connections
 from app.connections.cipher import connections_cipher
@@ -149,7 +150,8 @@ def test_a_company_connection_counts_only_shared_synths(installation):
     raw["agentConnections"] = {"agents": {synth: {catalogue_binding("company"): grant} for synth in ("hers", "ours", "sales", "gone")}}
     rows = {row["service_id"]: row for row in read_connections(service, "admin", True)["services"]}
     assert rows["sample-mail"]["company"]["agent_count"] == 2
-    assert rows["sample-mail"]["company"]["losing"] == 2
+    # Nothing to choose at a service whose tools are not sorted, so nobody can lose anything.
+    assert not {"choice", "losing"} & rows["sample-mail"]["company"].keys()
 
 
 def test_an_administrator_reads_how_many_shared_synths_can_do_everything_with_the_companys_account(installation, monkeypatch):
@@ -157,6 +159,7 @@ def test_an_administrator_reads_how_many_shared_synths_can_do_everything_with_th
     monkeypatch.setattr("deerflow.config.synth_start.SYNTH_START_READY", True)
     build, sessions, raw = installation
     service = build()
+    sort_tools(SimpleNamespace(service=service, slug="sample-mail"))
     service.set_enabled("sample-mail", True, "host:operator", operator=True)
     with sessions.begin() as session:
         _seed(session, "company")
@@ -291,7 +294,7 @@ def test_feature_attention_and_service_view_only_show_the_callers_data(installat
     assert _attention(service, "nobody", True) == ["Sample Mail"]
     assert _attention(service, "nobody", False) == [], "the company's broken connection is not this person's to repair"
     row = service.service_view("sample-mail", "nobody", False)
-    assert row["company"] == {"state": "needs-reconnect", "choice": "with"}
+    assert row["company"] == {"state": "needs-reconnect"}
     assert row["personal"] is None and "setup" not in row
     assert service.service_view("sample-mail", "ana", True)["personal"]["state_reason"] == "token-refused"
 

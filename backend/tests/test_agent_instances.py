@@ -994,7 +994,7 @@ async def test_the_company_account_reaches_only_an_owner_who_is_an_administrator
     # Somebody who does not own the synth is not told either, administrator or not.
     for role in ("user", "admin"):
         [shared] = (await read(BOB, role=role)).json()["connections"]
-        assert set(shared) == {"name", "service_name", "picture", "glyph", "choice", "company_choice", "choices"}
+        assert set(shared) == {"name", "service_name", "picture", "glyph"}
         assert shared["service_name"] == "Sample Mail"
 
 
