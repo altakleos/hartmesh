@@ -154,6 +154,8 @@ reconnection state to the admitted run and visible prompt so a later message
 cannot relocate the notice. Other message-list surfaces can still show wall-clock
 duration. The initial conversation screen bounds metadata, checkpoint and
 message-history reads and replaces the composer with one reload notice on failure.
+Within that bound, `useThreadHistory` reads a page again only after a lost
+request or a 502/503/504.
 
 Within each thread, a run's last assistant bubble owns its workspace-change
 card (`core/messages/workspace-change-anchor.ts`). Status and duration can
