@@ -12,19 +12,14 @@ from dataclasses import dataclass, field
 from functools import cache
 from pathlib import Path
 
+from .hidden_characters import first_unseen_character
 from .product_identity import MAX_ASSET, _raster, _read, _unique, mounted_identity
 from .tenant_bundle import _valid_support_url
-from .ui_config import DEFAULT_PRODUCT_NAME, MAX_ABOUT_MARKDOWN_CHARS, first_control_or_reordering_character
+from .ui_config import DEFAULT_PRODUCT_NAME, MAX_ABOUT_MARKDOWN_CHARS
 
 
 def plain(value, limit=40):
-    return (
-        isinstance(value, str)
-        and 0 < len(value) <= limit
-        and value.strip() == value
-        and first_control_or_reordering_character(value, allow_newlines=False) is None
-        and not any(0x80 <= ord(c) <= 0x9F or 0xD800 <= ord(c) <= 0xDFFF or c in "\u2028\u2029" for c in value)
-    )
+    return isinstance(value, str) and 0 < len(value) <= limit and value.strip() == value and first_unseen_character(value, joiners_anywhere=True) is None
 
 
 @dataclass

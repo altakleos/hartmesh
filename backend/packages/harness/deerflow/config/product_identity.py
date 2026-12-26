@@ -22,6 +22,7 @@ from typing import Literal
 from PIL import Image
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from deerflow.config.hidden_characters import without_unseen
 from deerflow.config.ui_config import DEFAULT_PRODUCT_NAME, first_control_or_reordering_character
 
 MAX_ASSET = 256 * 1024
@@ -41,7 +42,7 @@ class Product(StrictModel):
     def plain_name(cls, value: str) -> str:
         if value != value.strip() or first_control_or_reordering_character(value, allow_newlines=False) or any(unicodedata.category(c) in {"Cc", "Cs", "Cf", "Zl", "Zp"} for c in value):
             raise ValueError("name must be a bounded plain line")
-        return value
+        return without_unseen(value, where="product.json: name", stand_in=DEFAULT_PRODUCT_NAME)
 
     @field_validator("logo", "browser_icon")
     @classmethod
@@ -215,7 +216,8 @@ def identity_for(config) -> dict:
     if ui is not None and "product_name" in ui.model_fields_set and legacy != snapshot["name"]:
         raise ValueError("ui.product_name conflicts with fixed product identity")
     old_env = os.environ.get("HARTMESH_PRODUCT_NAME", "").strip()
-    if old_env and old_env != snapshot["name"]:
+    # Read as the payload's name is, or one hidden character in both would stop the start.
+    if old_env and without_unseen(old_env, where="HARTMESH_PRODUCT_NAME", stand_in=DEFAULT_PRODUCT_NAME) != snapshot["name"]:
         raise ValueError("HARTMESH_PRODUCT_NAME conflicts with fixed product identity")
     tenant = getattr(getattr(config, "tenant_bundle", None), "path", None)
     if tenant and os.path.lexists(Path(tenant) / "provider.json"):

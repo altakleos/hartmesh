@@ -40,6 +40,7 @@ from urllib.parse import urlsplit
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from deerflow.config import synth_start
+from deerflow.config.hidden_characters import first_unseen_character
 from deerflow.config.ui_config import RoleConfig, UiConfig, first_control_or_reordering_character
 
 logger = logging.getLogger(__name__)
@@ -175,6 +176,9 @@ def _read_provider(root: Path, problems: list[str]) -> tuple[str | None, str | N
         if not isinstance(name, str) or any(0xD800 <= ord(c) <= 0xDFFF for c in name) or not name.strip() or len(name.strip()) > MAX_COMPANY_NAME_CHARS or first_control_or_reordering_character(name, allow_newlines=False) is not None:
             problems.append("provider.json: display_name must be one plain line of at most 80 characters")
             name = None
+        elif first_unseen_character(name.strip(), joiners_anywhere=True) is not None:
+            problems.append("provider.json: display_name has an invisible character")
+            name = None
         else:
             name = name.strip()
     url = data.get("support_url")
@@ -228,6 +232,9 @@ def _company_name(value: object, problems: list[str]) -> str | None:
         return None
     if first_control_or_reordering_character(name, allow_newlines=False) is not None:
         problems.append("brand.json: company_name must be one line without control or reordering characters")
+        return None
+    if first_unseen_character(name, joiners_anywhere=True) is not None:
+        problems.append("brand.json: company_name has an invisible character")
         return None
     return name
 

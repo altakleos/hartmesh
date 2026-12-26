@@ -18,6 +18,7 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator, model_validator
 
+from deerflow.config.hidden_characters import without_unseen
 from deerflow.config.work_policy import WorkPolicy
 
 logger = logging.getLogger(__name__)
@@ -82,7 +83,9 @@ class RoleConfig(BaseModel):
             raise ValueError("must not contain control characters")
         if info.field_name != "soul" and any(char in value for char in "\u2028\u2029"):
             raise ValueError("must be a single line")
-        return value
+        # The rest was accepted before, so it is taken out rather than refused.
+        role = info.data.get("id", "?")
+        return without_unseen(value, where=f"role {role}: {info.field_name}", stand_in=role, allow_newlines=info.field_name == "soul")
 
 
 class UiConfig(BaseModel):
@@ -138,7 +141,7 @@ class UiConfig(BaseModel):
         char = first_control_or_reordering_character(value, allow_newlines=False)
         if char is not None:
             raise ValueError(f"must not contain the control or reordering character {char!r}")
-        return value
+        return without_unseen(value, where="ui.product_name", stand_in=DEFAULT_PRODUCT_NAME)
 
     @model_validator(mode="after")
     def _say_once_that_starters_are_unread(self) -> "UiConfig":

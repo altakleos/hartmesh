@@ -1285,7 +1285,7 @@ The layout is the skill's contract, and every file is optional:
 ```
 
 `provider.json` configures the **Contact support** link in **Settings and more → About**.
-`display_name` is an optional plain line of at most 80 characters; it names the
+`display_name` is an optional plain line of at most 80 characters, without invisible characters; it names the
 service provider without changing the customer brand or product name.
 `support_url` must be an absolute HTTPS URL of at most 2048 characters, without
 credentials, whitespace or backslashes. Missing or invalid URLs hide the action;
@@ -4345,7 +4345,7 @@ Two things in the tenant bundle (§ "Tenant bundle") shape what a person sees wh
 | `first` | Optional: what the person sends first, at most 2,000 characters. It waits in the message box |
 | `skills`, `work_policy` | Optional, as below |
 
-In this form, `title`, `text`, `name`, `instructions`, `first` and the texts of `needs` may not hold an invisible character, such as a zero-width space, a soft hyphen or a Unicode tag: nobody sees it, and the model reads it. Emoji and the joiners that Arabic and Indic scripts need are fine. The one-language form below and `ui.roles` are not checked for all of these. A need for a service that is not offered here is not shown. An entry with a fault is left out and named in the journal and by `cn pack`, never with the value; the others are kept.
+In this form, `title`, `text`, `name`, `instructions`, `first` and the texts of `needs` may not hold an invisible character, such as a zero-width space, a soft hyphen or a Unicode tag: nobody sees it, and the model reads it. Emoji and the joiners that Arabic and Indic scripts need are fine. Private-use and unassigned characters, the blank Braille pattern and more than eight combining marks on one letter count too. The one-language form below and `ui.roles` accept a single joiner or variation selector anywhere; what else nobody sees is taken out of them with a warning. A need for a service that is not offered here is not shown. An entry with a fault is left out and named in the journal and by `cn pack`, never with the value; the others are kept.
 
 The tenant's `roles.json` takes the same form, and still takes the one below, in one language:
 

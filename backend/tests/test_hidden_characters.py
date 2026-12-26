@@ -2,7 +2,7 @@
 
 import pytest
 
-from deerflow.config.hidden_characters import first_hidden_character
+from deerflow.config.hidden_characters import first_unseen_character
 
 
 @pytest.mark.parametrize(
@@ -18,7 +18,7 @@ from deerflow.config.hidden_characters import first_hidden_character
 )
 @pytest.mark.parametrize("around", ["Count{}pears", "数{}梨", "{}Count", "Count{}", "7{}7"])
 def test_what_nobody_sees_is_found(hidden, around):
-    assert first_hidden_character(around.format(hidden)) == hidden
+    assert first_unseen_character(around.format(hidden)) == hidden
 
 
 @pytest.mark.parametrize(
@@ -42,7 +42,7 @@ def test_what_nobody_sees_is_found(hidden, around):
     ],
 )
 def test_writing_and_emoji_stay_possible(text):
-    assert first_hidden_character(text) is None
+    assert first_unseen_character(text, allow_newlines=True) is None
 
 
 @pytest.mark.parametrize(
@@ -58,4 +58,4 @@ def test_writing_and_emoji_stay_possible(text):
     ],
 )
 def test_an_emoji_or_a_letter_hides_nothing_behind_it(text, hidden):
-    assert first_hidden_character(text) == hidden
+    assert first_unseen_character(text) == hidden

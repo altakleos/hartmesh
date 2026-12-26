@@ -16,16 +16,14 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, Protocol
-from unicodedata import category
 
 from deerflow.mcp.service_pack import SERVICE_GLYPHS
 
+from .hidden_characters import can_be_seen, first_unseen_character
 from .product_identity import _read
 from .ui_config import first_control_or_reordering_character
 
 LANGUAGES = ("en", "zh")
-#: Letters and symbols by their category, yet blank on screen.
-_BLANK = frozenset("\u115f\u1160\u3164\uffa0\u2800")
 
 Texts = dict[str, str]
 Source = Literal["customer", "pack"]
@@ -54,11 +52,6 @@ def _twice(value: object) -> bool:
     return isinstance(value, list) and any(map(_twice, value))
 
 
-def _visible(letter: str) -> bool:
-    kind = category(letter)
-    return kind[0] not in "MZ" and kind not in {"Cc", "Cf", "Cn"} and letter not in _BLANK
-
-
 def both(en: str, zh: str) -> Texts:
     return {"en": en, "zh": zh}
 
@@ -72,12 +65,14 @@ def read_text(value: object, name: str, limit: int, *, lines: bool = False, open
         raise Fault(f"{name}: empty")
     if len(value) > limit:
         raise Fault(f"{name}: longer than {limit} characters")
-    if first_control_or_reordering_character(value, allow_newlines=lines) is not None or any(0xD800 <= ord(char) <= 0xDFFF for char in value):
+    if first_control_or_reordering_character(value, allow_newlines=lines) is not None or any(0x80 <= ord(char) <= 0x9F or 0xD800 <= ord(char) <= 0xDFFF for char in value):
         raise Fault(f"{name}: a control or reordering character")
     if "\u2028" in value or "\u2029" in value:
         raise Fault(f"{name}: a line or paragraph separator")
-    if not any(map(_visible, value)):
+    if not any(map(can_be_seen, value)):
         raise Fault(f"{name}: nothing that can be seen")
+    if first_unseen_character(value, allow_newlines=lines, joiners_anywhere=True) is not None:
+        raise Fault(f"{name}: an invisible character")
     return value
 
 

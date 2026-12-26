@@ -497,6 +497,13 @@ ownership; `product_name` and Gateway readers use that complete snapshot. Never
 merge tenant material into it. Changes require all Gateway workers to restart;
 see [contract](../../../../../docs/RUNTIME_PRODUCT_IDENTITY.md).
 
+Invisible characters in configured names, lists and job texts have one check,
+`hidden_characters.py`. Lists and bundle fields leave the bad entry out; a
+place that would refuse to start (`ui.product_name`, `ui.roles`, the public
+identity) keeps refusing what it always did and uses `without_unseen` for the
+rest. Work-policy labels are only cleaned. Never make a newly caught character
+stop a start.
+
 The tenant bundle reader keeps each optional field independent. The Gateway
 reads it for authenticated branding, starters and roles. Configuration accepts
 the legacy alias and names retired fields before environment expansion.
