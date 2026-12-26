@@ -38,17 +38,17 @@ def test_services_record_discovery_and_calls_separately_and_never_collect_argume
         assert first.get("/observations").json() == {"requests": 3, "discoveries": 1, "calls": 1}
         assert second.get("/observations").json() == empty
 
-        # Exercise the same SDK adapter, model-facing middleware and OpenAI
+        # Exercise the product's own conversion, model-facing middleware and OpenAI
         # serializer that send the hosted fixture's result to the scripted model.
         import runpy
 
         import pytest
         from langchain_core.messages import AIMessage, ToolMessage
-        from langchain_mcp_adapters.tools import _convert_call_tool_result
         from langchain_openai.chat_models.base import _convert_message_to_dict
         from mcp.types import CallToolResult
 
         from deerflow.agents.middlewares.tool_result_meta import normalize_tool_message, tool_result_for_model
+        from deerflow.mcp.tools import _convert_call_tool_result
 
         blocks, artifact = _convert_call_tool_result(CallToolResult.model_validate(answer))
         tool = ToolMessage(content=blocks, artifact=artifact, tool_call_id="call_notice", name="notices_read_notice")

@@ -24,9 +24,9 @@ what the product needs:
   library's result model refuses it before any interceptor runs. Results are
   read with a permissive model and handed on as an ordinary ``CallToolResult``.
 - **Complete answers.** Structured content follows the text blocks as JSON,
-  except where a text block already decodes to the same value
-  (``whole_answer_json``). It goes ahead of them when every one is blank
-  (``answer_json_position``). stdio conversion uses the same two rules.
+  except where the text already says the same value, also when the server
+  wrapped it under a lone ``result`` (``whole_answer_json``). It goes ahead
+  of them when every one is blank (``answer_json_position``). stdio conversion uses the same two rules.
 - **The answer's shape in the operator log.** Each answer logs a single INFO
   line on ``deerflow.mcp.answer_shape``: types, counts and declared key names,
   never a value, a text, an error message or an address (``answer_shape``).
@@ -144,21 +144,35 @@ def client_meta(identity: types.Implementation, *, stateless: bool) -> types.Req
 
 
 def whole_answer_json(texts: list[str], structured: Any) -> str | None:
-    """Structured content serialised for the model, or ``None`` when absent or repeated by a text block."""
+    """Structured content serialised for the model, or ``None`` when absent or already said by the text.
+
+    Python servers wrap a tool's plain value as ``{"result": value}`` beside
+    its text; that wrapper alone is looked into. A list sent one text per item
+    counts as said only when its items are objects: the ends of other items
+    are lost once a model's client joins the texts.
+    """
     if structured is None:
         return None
-    try:
-        # Canonical JSON keeps types apart: ``1``, ``1.0`` and ``true`` differ.
-        wanted = json.dumps(structured, sort_keys=True)
-    except (TypeError, ValueError, RecursionError):
-        wanted = None
-    for text in texts:
-        try:
-            if wanted is not None and json.dumps(json.loads(text), sort_keys=True) == wanted:
+    said = {_canonical(text, encoded=True) for text in texts} - {None}
+    if _canonical(structured) in said:
+        return None
+    if isinstance(structured, dict) and structured.keys() == {"result"}:
+        value = structured["result"]
+        if _canonical(value) in said or (isinstance(value, str) and value.strip() and value in texts):
+            return None
+        if value and isinstance(value, list) and all(isinstance(item, dict) for item in value):
+            items = [_canonical(item) for item in value]
+            if None not in items and items == [_canonical(text, encoded=True) for text in texts]:
                 return None
-        except (TypeError, ValueError, RecursionError):
-            continue
     return json.dumps(structured, ensure_ascii=False)
+
+
+def _canonical(value: Any, *, encoded: bool = False) -> str | None:
+    """JSON that keeps types apart (``1``, ``1.0`` and ``true`` differ), or ``None`` if there is none."""
+    try:
+        return json.dumps(json.loads(value) if encoded else value, sort_keys=True)
+    except (TypeError, ValueError, RecursionError):
+        return None
 
 
 def answer_json_position(content: list, end: int) -> int:
