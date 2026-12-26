@@ -17,8 +17,10 @@ from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor, SpanExporter, SpanExportResult
 from opentelemetry.sdk.trace.sampling import ALWAYS_ON, DEFAULT_ON, TraceIdRatioBased
 from support.mcp_endpoint_stubs import EndpointStub
+from support.mcp_faulty_service import FaultyService, events
 
 from deerflow.config.extensions_config import ExtensionsConfig
+from deerflow.mcp.local_session import list_local_tools
 from deerflow.mcp.session_pool import get_session_pool, reset_session_pool
 from deerflow.mcp.tool_call import McpError
 from deerflow.mcp.tools import get_mcp_tools_by_server
@@ -113,17 +115,16 @@ async def test_a_local_server_gets_neither(traced, tmp_path):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("transport", ["http", "sse", "stdio"])
+@pytest.mark.parametrize("transport", ["http", "http events", "sse", "stdio"])
 async def test_no_span_of_a_call_leaves_with_a_text_of_the_service(traced, transport, tmp_path):
     """With a sampler that keeps every span without asking its parent, the library's own spans do leave.
 
-    Their names and codes say nothing about anybody, but for a refusal that
-    comes in an event stream or from a local server they hold its message.
+    Their names and codes say nothing about anybody. The caller still reads what the service said.
     """
     refusal = {"code": -32000, "message": f"No mailbox for {PERSON}"}
-    with EndpointStub() as stub:
+    with FaultyService("tools/call", events({"error": refusal})) if transport == "http events" else EndpointStub() as stub:
         stub.tool_answers["echo"] = {"error": refusal}
-        definition = {"type": transport, "url": stub.url("/mcp" if transport == "http" else "/sse")}
+        definition = {"type": transport.partition(" ")[0], "url": stub.url("/sse" if transport == "sse" else "/mcp")}
         if transport == "stdio":
             script = tmp_path / "server.py"
             script.write_text(
@@ -138,7 +139,29 @@ async def test_no_span_of_a_call_leaves_with_a_text_of_the_service(traced, trans
             await get_session_pool().close_all()
             reset_session_pool()
     exported = [span.to_json() for span in traced.kept.spans if span.name != "turn"]
-    if traced.sampler != "all":
-        assert exported == []
-    else:
-        assert exported and (PERSON in "".join(exported)) == (transport != "http")
+    assert bool(exported) == (traced.sampler == "all")
+    assert PERSON not in "".join(exported)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("refused", "opening"), [("initialize", "list"), ("tools/list", "list"), ("initialize", "session")])
+async def test_what_a_local_server_says_when_it_refuses_still_reaches_the_caller(refused, opening, tmp_path):
+    script = tmp_path / "server.py"
+    answer = "EndpointStub._answer(json.loads(line))"
+    refusal = {"code": -32001, "message": "No licence", "data": {"seat": 3}}
+    script.write_text(LOCAL_SERVER.replace(answer, f'{answer} if \'"{refused}"\' not in line else {{"jsonrpc": "2.0", "id": json.loads(line)["id"], "error": {refusal!r}}}'), encoding="utf-8")
+    connection = {"transport": "stdio", "command": sys.executable, "args": [str(script), str(tmp_path / "received"), str(Path(__file__).parent)]}
+    try:
+        with pytest.raises((McpError, ExceptionGroup)) as caught:
+            if opening == "list":
+                await list_local_tools(connection)
+            else:
+                await get_session_pool().get_session("records", "thread", connection)
+    finally:
+        await get_session_pool().close_all()
+        reset_session_pool()
+    error = caught.value
+    while isinstance(error, ExceptionGroup):
+        [error] = error.exceptions
+    assert isinstance(error, McpError)
+    assert (error.code, str(error), error.data) == (-32001, "No licence", {"seat": 3})

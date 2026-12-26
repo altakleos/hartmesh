@@ -14,12 +14,13 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Any, Literal
 
-from mcp import ClientSession, StdioServerParameters, types
+from mcp import ClientSession, MCPError, StdioServerParameters, types
 from mcp.client.stdio import stdio_client
 
 from deerflow.community.endpoint_policy import tenant_written
 from deerflow.mcp.library_logs import replace_library_texts
-from deerflow.mcp.traces import outside_traces, without_trace_keys
+from deerflow.mcp.tool_call import own_error
+from deerflow.mcp.traces import WithoutRefusalTexts, outside_traces, without_trace_keys
 from deerflow.utils.file_io import await_drained
 
 logger = logging.getLogger(__name__)
@@ -58,7 +59,7 @@ async def open_local_session(connection: dict[str, Any]) -> AsyncIterator[Client
     """
     server = StdioServerParameters(command=connection["command"], args=connection["args"], env=connection.get("env"), cwd=connection.get("cwd"))
     with outside_traces():
-        async with stdio_client(server) as (read, write), ClientSession(read, write, middleware=[without_trace_keys], validate_tool_results=False) as session:
+        async with stdio_client(server) as (read, write), ClientSession(WithoutRefusalTexts(read), write, middleware=[without_trace_keys], validate_tool_results=False) as session:
             yield session
 
 
@@ -75,12 +76,15 @@ async def list_local_tools(connection: dict[str, Any]) -> list[types.Tool]:
 async def _listed(connection: dict[str, Any]) -> list[types.Tool]:
     tools: list[types.Tool] = []
     async with open_local_session(connection) as session:
-        await session.initialize()
-        cursor = None
-        for _ in range(_MAX_PAGES):
-            page = await session.list_tools(params=types.PaginatedRequestParams(cursor=cursor))
-            tools.extend(page.tools)
-            cursor = page.next_cursor
-            if not cursor:
-                return tools
+        try:
+            await session.initialize()
+            cursor = None
+            for _ in range(_MAX_PAGES):
+                page = await session.list_tools(params=types.PaginatedRequestParams(cursor=cursor))
+                tools.extend(page.tools)
+                cursor = page.next_cursor
+                if not cursor:
+                    return tools
+        except MCPError as exc:
+            raise own_error(exc) from None
     raise RuntimeError(f"Reached max of {_MAX_PAGES} iterations while listing tools.")

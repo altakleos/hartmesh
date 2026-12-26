@@ -60,7 +60,7 @@ async def test_remote_session_failure_has_one_shape_and_no_body(caplog, monkeypa
             await list_remote_tools({"url": url}, server="address")
         else:
             await call_remote_tool({"url": url}, tool, {}, server="address")
-    assert lost or caught.value is failure
+    assert lost or (str(caught.value), caught.value.response) == ("The service answered HTTP 503", response)
     protocol = "-" if phase == "initialize" else "2025-06-18"
     sent = " sent=1" if tool != "tools/list" and phase != "initialize" else ""
     assert _lines(caplog) == [f"mcp answer server=address tool={tool} protocol={protocol}{sent} failure=HTTPStatusError http_status=503"]

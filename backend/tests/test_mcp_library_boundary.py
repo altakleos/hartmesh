@@ -33,7 +33,7 @@ def test_the_archived_client_package_is_neither_imported_nor_installed():
 def test_the_library_is_used_in_these_modules_and_by_its_public_names():
     """The next change of the library then touches these files and no other."""
     used = {path.name: _library_names(path) for path in SOURCES if {"mcp", "mcp_types"} & _imports(path)}
-    assert set(used) == {"wire.py", "remote_http.py", "local_session.py", "session_pool.py", "tool_call.py", "business.py"}
+    assert set(used) == {"wire.py", "remote_http.py", "local_session.py", "session_pool.py", "tool_call.py", "traces.py", "business.py"}
     assert [name for names in used.values() for name in names if any(part.startswith("_") for part in name.split("."))] == []
 
 

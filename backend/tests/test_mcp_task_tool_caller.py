@@ -689,7 +689,10 @@ async def test_task_user_context_restored_after_remote_error(transport: str, pha
         with pytest.raises(RuntimeError) as error:
             await _remote_status_call(config)
 
-    assert error.value is original_error if phase == "initialize" else type(error.value) is CallOutcomeUnknown
+    if phase == "initialize":
+        assert str(error.value) == "The request to the service failed (RuntimeError)"
+    else:
+        assert type(error.value) is CallOutcomeUnknown
     assert get_current_user() is previous_user
 
 
@@ -884,7 +887,7 @@ async def test_remote_task_unrelated_timeout_is_not_relabelled(transport: str, p
     if phase in ("call", "cleanup"):  # The call was sent.
         assert type(error.value) is CallTimedOut
     else:
-        assert error.value is original
+        assert str(error.value) == "The service did not answer in time"
 
 
 @pytest.mark.asyncio

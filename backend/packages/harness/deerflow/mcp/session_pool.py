@@ -566,7 +566,7 @@ class MCPSessionPool:
         except BaseException as error:
             if not ready.done():
                 if self._binding_is_current(expected_binding):
-                    ready.set_exception(error)
+                    ready.set_exception(own_error(error))
                 else:
                     logger.debug(
                         "Suppressing MCP session error for superseded binding '%s'",

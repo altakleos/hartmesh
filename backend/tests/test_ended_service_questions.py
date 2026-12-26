@@ -8,7 +8,7 @@ import asyncio
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
 
-import httpx
+import httpx2
 import pytest
 import pytest_asyncio
 from fastapi import HTTPException
@@ -56,8 +56,8 @@ FORM = {"key": "approval", "field": "decision", "title": "t", "message": "m", "c
 
 
 def _status(code):
-    request = httpx.Request("POST", "https://records.example.com/mcp")
-    return httpx.HTTPStatusError(str(code), request=request, response=httpx.Response(code, request=request))
+    request = httpx2.Request("POST", "https://records.example.com/mcp")
+    return httpx2.HTTPStatusError(str(code), request=request, response=httpx2.Response(code, request=request))
 
 
 @pytest_asyncio.fixture
@@ -583,7 +583,7 @@ async def test_a_synths_call_tells_whether_its_answer_went_out(garden, change):
 
 @pytest.mark.parametrize(
     ("failure", "sent"),
-    [(None, True), (httpx.ReadTimeout("late"), True), (_status(503), True), (_status(401), False), (ExceptionGroup("in the transport", [_status(401)]), False), ("moved", False), ("no session", False)],
+    [(None, True), (httpx2.ReadTimeout("late"), True), (_status(503), True), (_status(401), False), (ExceptionGroup("in the transport", [_status(401)]), False), ("moved", False), ("no session", False)],
     ids=["a reply", "no reply", "503", "401", "401 in a group", "the connection moved", "no session"],
 )
 async def test_an_answer_counts_as_sent_once_it_is_handed_over_unless_the_service_refused_the_sign_in(monkeypatch, failure, sent):
@@ -598,7 +598,7 @@ async def test_an_answer_counts_as_sent_once_it_is_handed_over_unless_the_servic
     @asynccontextmanager
     async def session(*_args, **_options):
         if failure == "no session":
-            raise httpx.ConnectError("nobody there")
+            raise httpx2.ConnectError("nobody there")
         yield SimpleNamespace(call=handed_over, protocol="a", stateless=False, calls_sent=1)
 
     monkeypatch.setattr(wire, "_opened", session)

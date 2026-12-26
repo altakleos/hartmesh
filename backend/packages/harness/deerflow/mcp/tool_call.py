@@ -27,6 +27,8 @@ from langchain_core.tools import StructuredTool
 from mcp import MCPError
 from pydantic import BaseModel
 
+from deerflow.mcp.traces import KeptRefusal
+
 
 @dataclass
 class ToolCall:
@@ -180,7 +182,8 @@ def own_error(failure: BaseException) -> BaseException:
     """A refusal as the product's own error; anything else as it is."""
     if not isinstance(failure, MCPError) or isinstance(failure, McpError):
         return failure
-    error = McpError(failure.code, failure.message, failure.data)
+    said = failure.data.error if isinstance(failure.data, KeptRefusal) else failure.error
+    error = McpError(said.code, said.message, said.data)
     error.http_status = getattr(failure, "http_status", None)
     error.__cause__, error.__suppress_context__ = failure.__cause__, failure.__suppress_context__
     return error.with_traceback(failure.__traceback__)

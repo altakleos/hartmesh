@@ -5,6 +5,10 @@ refused request in ways that hide the status or never end the call, and quotes
 answers in its errors. ``RemoteClient.send``, which every request passes,
 decides instead what a response means. What it raises there reaches the caller
 as it is and ends that request only (``RemoteFailure``).
+
+The HTTP library quotes header values and addresses in its errors, and tracing
+prints an error with all that came before it. ``told`` keeps the kind of an
+error and replaces its text.
 """
 
 from __future__ import annotations
@@ -13,8 +17,8 @@ import asyncio
 import json
 import threading
 import weakref
-from collections.abc import Callable
-from functools import cache
+from collections.abc import Awaitable, Callable
+from functools import cache, wraps
 from ssl import SSLContext
 from typing import Any
 
@@ -27,6 +31,7 @@ from pydantic_core import from_json
 
 from deerflow.mcp.discovery_errors import NotAnMcpMessage
 from deerflow.mcp.personal_network import PublicEndpoints
+from deerflow.mcp.tool_call import own_error
 
 # One event of a stream, and one plain answer once unpacked.
 ANSWER_BYTES = 32 * 1024 * 1024
@@ -39,6 +44,55 @@ _REDIRECTS = "deerflow.redirects"
 
 class NotAnAnswer(ValueError):
     """The server replied, but not with an MCP message that answers the request."""
+
+
+class ConnectionLost(httpx2.RemoteProtocolError):
+    """The connection ended without an answer."""
+
+    def __init__(self, **options: Any) -> None:
+        super().__init__("The service closed the connection before it answered", **options)
+
+
+def told(failure: Exception) -> Exception:
+    """The failure as it may be shown: of the same kind for those who choose by it, and with a text known to be safe.
+
+    The product's own errors and a service's refusal keep theirs.
+    """
+    text = f"The request to the service failed ({type(failure).__name__})"
+    if isinstance(failure, MCPError):
+        safe = own_error(failure)
+    elif type(failure).__module__.partition(".")[0] in ("deerflow", "app"):
+        safe = failure
+    elif isinstance(failure, httpx2.HTTPStatusError):
+        safe = httpx2.HTTPStatusError(f"The service answered HTTP {failure.response.status_code}", request=failure.request, response=failure.response)
+    elif isinstance(failure, TimeoutError):
+        safe = TimeoutError("The service did not answer in time")
+    elif isinstance(failure, httpx2.RequestError):
+        safe = _nearest(failure, "httpx2")(text)
+    elif isinstance(failure, OSError):
+        safe = _nearest(failure, "builtins")(text)
+    else:
+        safe = (ValueError if isinstance(failure, ValueError) else RuntimeError)(text)
+    return safe.with_traceback(failure.__traceback__)
+
+
+def _nearest(failure: Exception, package: str) -> type[Exception]:
+    return next(kind for kind in type(failure).__mro__ if kind.__module__.partition(".")[0] == package)
+
+
+def told_alone[**P, T](work: Callable[P, Awaitable[T]]) -> Callable[P, Awaitable[T]]:
+    """What fails in ``work`` leaves it as ``told``, and without the errors before it, which ``from None`` only hides."""
+
+    @wraps(work)
+    async def run(*args: P.args, **kwargs: P.kwargs) -> T:
+        try:
+            return await work(*args, **kwargs)
+        except Exception as exc:
+            failure = told(exc)
+        failure.__cause__ = failure.__context__ = None
+        raise failure
+
+    return run
 
 
 class RemoteFailure(OAuthError):
@@ -121,7 +175,7 @@ class RemoteClient(httpx2.AsyncClient):
                 await response.aclose()
                 raise
         except Exception as exc:
-            raise RemoteFailure(exc) from None
+            raise RemoteFailure(told(exc)) from None
 
     def _count(self, request: httpx2.Request, asked: tuple[str, Any] | None) -> None:
         if asked and asked[0] == "tools/call" and _REDIRECTS not in request.extensions:
@@ -133,7 +187,7 @@ class RemoteClient(httpx2.AsyncClient):
         elif request.method == "GET" and "Last-Event-ID" in request.headers and task in self._resumptions:
             self._resumptions[task] += 1
             if self._resumptions[task] > _MOST_RESUMPTIONS:
-                raise httpx2.RemoteProtocolError("The service closed the connection before it answered", request=request)
+                raise ConnectionLost(request=request)
 
     async def _checked(self, request: httpx2.Request, response: httpx2.Response, asked: tuple[str, Any] | None) -> httpx2.Response:
         status = response.status_code

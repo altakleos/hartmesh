@@ -70,10 +70,10 @@ from deerflow.mcp.answer_shape import answer_shape, shape_logger
 from deerflow.mcp.call_outcome import CallOutcomeUnknown, one_attempt, outcome
 from deerflow.mcp.headers import apply_header_overrides
 from deerflow.mcp.library_logs import replace_library_texts
-from deerflow.mcp.remote_http import ACCOUNT_OR_MOMENT, ANSWER_BYTES, NotAnAnswer, RemoteClient, RemoteFailure, configured_client, load_trust
+from deerflow.mcp.remote_http import ACCOUNT_OR_MOMENT, ANSWER_BYTES, ConnectionLost, NotAnAnswer, RemoteClient, RemoteFailure, configured_client, load_trust, told, told_alone
 from deerflow.mcp.service_questions import ConnectionChangedError, ServiceAsksFirst, ServiceQuestionExpired, catalogue_account, read_form, read_request_state
-from deerflow.mcp.tool_call import AnswerPart, McpError, ToolAnswer, answer_json_position, own_error, texts_of, whole_answer_json
-from deerflow.mcp.traces import outside_traces, without_trace_keys
+from deerflow.mcp.tool_call import AnswerPart, McpError, ToolAnswer, answer_json_position, texts_of, whole_answer_json
+from deerflow.mcp.traces import WithoutRefusalTexts, outside_traces, without_trace_keys
 
 logger = logging.getLogger(__name__)
 replace_library_texts()
@@ -353,22 +353,22 @@ class Sender:
 # --- the connection ----------------------------------------------------------
 
 
-def _plain(failure: BaseException) -> BaseException:
+def _plain(failure: Exception) -> Exception:
     """What went wrong with a request, out of the library's groups and wrappers and without its text, which quotes answers."""
-    if isinstance(failure, BaseExceptionGroup):
+    if isinstance(failure, ExceptionGroup):
         inner = [_plain(child) for child in failure.exceptions]
         return next((child for child in inner if not isinstance(child, httpx2.RemoteProtocolError)), inner[0])
     if isinstance(failure, RemoteFailure):
-        return own_error(failure.failure)
+        return told(failure.failure)
     if isinstance(failure, ConnectionClosedError):
         if isinstance(failure.__cause__, httpx2.RequestError):
-            return failure.__cause__
-        return httpx2.RemoteProtocolError("The service closed the connection before it answered")
+            return told(failure.__cause__)
+        return ConnectionLost()
     if isinstance(failure, RequestTimeoutError):
-        return TimeoutError("The service did not answer in time")
+        return told(TimeoutError())
     if isinstance(failure, ValidationError) or (isinstance(failure, MCPError) and failure.code == _PARSE_ERROR):
         return NotAnAnswer("The response is not an MCP message")
-    return own_error(failure)
+    return told(failure)
 
 
 @asynccontextmanager
@@ -394,7 +394,12 @@ async def _connected(connection: dict[str, Any], identity: types.Implementation,
     @asynccontextmanager
     async def streams() -> AsyncIterator[tuple[Any, Any]]:
         if connection["transport"] == "sse":
-            async with sse_client(connection["url"], timeout=SSE_SECONDS, sse_read_timeout=SILENT_SECONDS, httpx_client_factory=sse_factory, max_sse_event_size=ANSWER_BYTES, **options) as opened:
+            # The library would wait without end for an address to post to, also after one it refuses.
+            async with (
+                asyncio.timeout(SILENT_SECONDS) as opening,
+                sse_client(connection["url"], timeout=SSE_SECONDS, sse_read_timeout=SILENT_SECONDS, httpx_client_factory=sse_factory, max_sse_event_size=ANSWER_BYTES, **options) as opened,
+            ):
+                opening.reschedule(None)
                 yield opened
             return
         async with factory(timeout=httpx2.Timeout(HTTP_SECONDS, read=SILENT_SECONDS), **options) as client:
@@ -405,7 +410,7 @@ async def _connected(connection: dict[str, Any], identity: types.Implementation,
     finished = False
     with outside_traces():
         try:
-            async with streams() as (read, write), ClientSession(read, write, client_info=identity, middleware=[exchange], validate_tool_results=False) as session:
+            async with streams() as (read, write), ClientSession(WithoutRefusalTexts(read), write, client_info=identity, middleware=[exchange], validate_tool_results=False) as session:
                 yield session, clients[-1]
                 finished = True
         except Exception as exc:
@@ -536,6 +541,7 @@ async def _opened(
 # --- listings and calls --------------------------------------------------------
 
 
+@told_alone
 async def list_remote_tools(connection: dict[str, Any], *, server: str, limit: float | None = None) -> list[types.Tool]:
     """Every page of ``tools/list``. ``limit`` is the time the caller gives all of it.
 
@@ -610,6 +616,10 @@ class TaskCall:
     schemas: dict[str, Any]
 
 
+class EndlessList(RuntimeError):
+    """A list of tools that goes on after the most pages that are read."""
+
+
 async def _all_pages(sender: Sender) -> list[types.Tool]:
     tools: list[types.Tool] = []
     cursor = None
@@ -618,7 +628,11 @@ async def _all_pages(sender: Sender) -> list[types.Tool]:
         tools.extend(page)
         if not cursor:
             return tools
-    raise RuntimeError(f"Reached max of {_MAX_PAGES} iterations while listing tools.")
+    raise EndlessList(f"Reached max of {_MAX_PAGES} iterations while listing tools.")
+
+
+class TaskNotOpened(TimeoutError):
+    """The time for opening the connection of a durable task has passed."""
 
 
 async def _task_input_schema(sender: Sender, task: TaskCall, name: str) -> Any:
@@ -630,6 +644,7 @@ async def _task_input_schema(sender: Sender, task: TaskCall, name: str) -> Any:
 
 
 @one_attempt
+@told_alone
 async def call_remote_tool(
     connection: dict[str, Any],
     name: str,
@@ -687,7 +702,7 @@ async def call_remote_tool(
                 failure = _plain(exc)
     except Exception as exc:
         if bring_up.expired():
-            raise TimeoutError(f"MCP task session initialization for server {server_name!r} timed out after {init_timeout}s") from None
+            raise TaskNotOpened(f"MCP task session initialization for server {server_name!r} timed out after {init_timeout}s") from None
         exc = _plain(exc)
         _not_read(replay, exc)
         if handed_over and (known := outcome(exc, sender.calls_sent)) is not None:
