@@ -794,10 +794,20 @@ export function InputBox({
     rewrittenText: string;
   } | null>(null);
   const [textareaFocused, setTextareaFocused] = useState(false);
-  const [skillSuggestionIndex, setSkillSuggestionIndex] = useState(0);
+  useEffect(() => {
+    // Somebody can be in it before the page's scripts run, which hear of no focus.
+    if (document.activeElement === textareaRef.current)
+      setTextareaFocused(true);
+  }, []);
+  const [highlighted, setHighlighted] = useState<
+    (SlashSuggestion & { query: string | null }) | null
+  >(null);
   const [selectedSlashSkill, setSelectedSlashSkill] =
     useState<SlashSuggestion | null>(null);
-  const [hydratedDraftKey, setHydratedDraftKey] = useState<string | null>(null);
+  // Null once the box is emptied for its conversation, whose draft is still due.
+  const [hydratedDraftKey, setHydratedDraftKey] = useState<
+    string | null | undefined
+  >();
   const [dismissedSkillSuggestionValue, setDismissedSkillSuggestionValue] =
     useState<string | null>(null);
   const lastFollowupOwner = useRef<string | null>(null);
@@ -1199,7 +1209,7 @@ export function InputBox({
   }, [flushLatestDraft]);
 
   useEffect(() => {
-    if (earlyComposer || skillsLoading || hydratedDraftKey === draftKey) {
+    if (earlyComposer || skillsLoading || hydratedDraftKey !== null) {
       return;
     }
 
@@ -1207,8 +1217,10 @@ export function InputBox({
       preserveNativeText && draftThreadId === "new"
         ? textareaRef.current?.value
         : undefined;
-    if (nativeText && nativeText !== textInput.value) {
-      setTextInput(nativeText);
+    // What is in the box by now is newer than any saved draft.
+    const written = [nativeText, textInput.value].find(Boolean);
+    if (written) {
+      setTextInput(written);
       setHydratedDraftKey(draftKey);
       return;
     }
@@ -1218,7 +1230,7 @@ export function InputBox({
       draftKey,
     );
     if (!savedDraft) {
-      if (!textInput.value && initialValue) {
+      if (initialValue) {
         setTextInput(initialValue);
       }
       setHydratedDraftKey(draftKey);
@@ -2070,6 +2082,11 @@ export function InputBox({
       ? matches.filter(({ kind }) => kind === "skill")
       : matches;
   }, [builtinSlashCommands, selectedSlashSkill, skills, slashSkillQuery]);
+  // Large text or a low screen: the conversation keeps its room. While a reply is
+  // written, the choice above the text needs room too, and Stop and Send stay.
+  const textRoom = busyComposer
+    ? "max-h-[min(12rem,27dvh,max(3rem,100dvh-20.5rem))]"
+    : "max-h-[min(12rem,27dvh)]";
   // A selected skill does not close the catalog: `/` reopens it so a skill can
   // be found by browsing and swapped without first clearing the chip.
   const showSkillSuggestions =
@@ -2078,6 +2095,50 @@ export function InputBox({
     slashSkillQuery !== null &&
     skillSuggestions.length > 0 &&
     dismissedSkillSuggestionValue !== textInput.value;
+  // The highlight belongs to an entry, wherever others join the open list.
+  const highlightedPlace = skillSuggestions.findIndex(
+    ({ kind, name }) =>
+      highlighted?.query === slashSkillQuery &&
+      highlighted.kind === kind &&
+      highlighted.name === name,
+  );
+  const skillSuggestionIndex = Math.max(highlightedPlace, 0);
+  const highlight = useCallback(
+    (index: number) => {
+      const entry = skillSuggestions[index];
+      setHighlighted(entry ? { ...entry, query: slashSkillQuery } : null);
+    },
+    [skillSuggestions, slashSkillQuery],
+  );
+  useLayoutEffect(() => {
+    if (!showSkillSuggestions) setHighlighted(null);
+    else if (highlightedPlace < 0) highlight(0);
+  }, [highlight, highlightedPlace, showSkillSuggestions]);
+  // Its lower edge is fixed. Skills that arrive late come in above, so what is
+  // seen stays in its place as long as the same part of the list is below it.
+  const suggestionList = useRef<HTMLDivElement>(null);
+  const belowView = useRef<{ query: string | null; height: number }>(null);
+  const rememberBelowView = useCallback(() => {
+    const list = suggestionList.current;
+    belowView.current = list && {
+      query: slashSkillQuery,
+      height: list.scrollHeight - list.clientHeight - list.scrollTop,
+    };
+  }, [slashSkillQuery]);
+  useLayoutEffect(() => {
+    const list = suggestionList.current;
+    if (list)
+      list.scrollTop =
+        belowView.current?.query === slashSkillQuery
+          ? list.scrollHeight - list.clientHeight - belowView.current.height
+          : 0;
+    rememberBelowView();
+  }, [
+    rememberBelowView,
+    showSkillSuggestions,
+    skillSuggestions,
+    slashSkillQuery,
+  ]);
   const isComposerDisabled = disabled === true;
   const isMockThread = isMock === true;
   const composerLocked =
@@ -2378,10 +2439,6 @@ export function InputBox({
     return () => abortVoiceInput();
   }, [abortVoiceInput, threadId]);
 
-  useEffect(() => {
-    setSkillSuggestionIndex(0);
-  }, [slashSkillQuery, skillSuggestions.length]);
-
   const applySkillSuggestion = useCallback(
     (suggestion: SlashSuggestion) => {
       if (suggestion.kind === "skill") {
@@ -2396,6 +2453,9 @@ export function InputBox({
 
       const nextValue = `/${suggestion.name} `;
       textInput.setInput(nextValue);
+      // While the skills load, the box is read again, so it must hold the choice.
+      if (preserveNativeText && textareaRef.current)
+        textareaRef.current.value = nextValue;
       setDismissedSkillSuggestionValue(nextValue);
       requestAnimationFrame(() => {
         const textarea = textareaRef.current;
@@ -2406,7 +2466,7 @@ export function InputBox({
         textarea.setSelectionRange(nextValue.length, nextValue.length);
       });
     },
-    [textInput],
+    [preserveNativeText, textInput],
   );
 
   const handleSkillSuggestionKeyDown = useCallback(
@@ -2415,20 +2475,15 @@ export function InputBox({
         return;
       }
 
-      if (event.key === "ArrowDown") {
+      if (event.key === "ArrowDown" || event.key === "ArrowUp") {
         event.preventDefault();
-        setSkillSuggestionIndex(
-          (index) => (index + 1) % skillSuggestions.length,
-        );
-        return;
-      }
-
-      if (event.key === "ArrowUp") {
-        event.preventDefault();
-        setSkillSuggestionIndex(
-          (index) =>
-            (index - 1 + skillSuggestions.length) % skillSuggestions.length,
-        );
+        const count = skillSuggestions.length;
+        const step = event.key === "ArrowDown" ? 1 : count - 1;
+        const next = (skillSuggestionIndex + step) % count;
+        highlight(next);
+        suggestionList.current?.children[next]?.scrollIntoView({
+          block: "nearest",
+        });
         return;
       }
 
@@ -2451,6 +2506,7 @@ export function InputBox({
     },
     [
       applySkillSuggestion,
+      highlight,
       showSkillSuggestions,
       skillSuggestionIndex,
       skillSuggestions,
@@ -3093,52 +3149,6 @@ export function InputBox({
           </div>
         </div>
       )}
-      {showSkillSuggestions && (
-        <div className="absolute right-0 bottom-full left-0 z-40 mb-2 px-1">
-          <div
-            aria-label="Skill suggestions"
-            className="bg-popover/95 text-popover-foreground border-border max-h-72 overflow-y-auto rounded-xl border p-1 shadow-lg backdrop-blur-sm"
-            role="listbox"
-          >
-            {skillSuggestions.map((suggestion, index) => {
-              const selected = index === skillSuggestionIndex;
-              return (
-                <button
-                  aria-selected={selected}
-                  className={cn(
-                    "flex min-h-12 w-full min-w-0 cursor-pointer items-center gap-3 rounded-lg px-3 py-2 text-left transition-colors",
-                    selected
-                      ? "bg-accent text-accent-foreground"
-                      : "text-popover-foreground hover:bg-accent/70 hover:text-accent-foreground",
-                  )}
-                  key={`${suggestion.kind}:${suggestion.name}`}
-                  onClick={() => applySkillSuggestion(suggestion)}
-                  onMouseDown={(event) => event.preventDefault()}
-                  onMouseEnter={() => setSkillSuggestionIndex(index)}
-                  role="option"
-                  type="button"
-                >
-                  {suggestion.kind === "builtin" ? (
-                    <TargetIcon className="text-muted-foreground size-4 shrink-0" />
-                  ) : (
-                    <SparklesIcon className="text-muted-foreground size-4 shrink-0" />
-                  )}
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate text-sm font-medium">
-                      /{suggestion.name}
-                    </span>
-                    {suggestion.description && (
-                      <span className="text-muted-foreground block truncate text-xs">
-                        {suggestion.description}
-                      </span>
-                    )}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-        </div>
-      )}
       {newChatHeading ? (
         <div className="flex min-h-0 grow flex-col gap-[inherit] overflow-y-auto">
           <div
@@ -3495,6 +3505,55 @@ export function InputBox({
           props.onInputCapture?.(event);
         }}
       >
+        {/* Above the box itself: in a new chat the part around it fills the page. */}
+        {showSkillSuggestions && (
+          <div className="absolute right-0 bottom-full left-0 z-40 mb-2 px-1">
+            <div
+              aria-label="Skill suggestions"
+              className="bg-popover/95 text-popover-foreground border-border max-h-[min(18rem,40dvh)] overflow-y-auto rounded-xl border p-1 shadow-lg backdrop-blur-sm [overflow-anchor:none]"
+              onScroll={rememberBelowView}
+              ref={suggestionList}
+              role="listbox"
+            >
+              {skillSuggestions.map((suggestion, index) => {
+                const selected = index === skillSuggestionIndex;
+                return (
+                  <button
+                    aria-selected={selected}
+                    className={cn(
+                      "flex min-h-12 w-full min-w-0 cursor-pointer items-center gap-3 rounded-lg px-3 py-2 text-left transition-colors",
+                      selected
+                        ? "bg-accent text-accent-foreground"
+                        : "text-popover-foreground hover:bg-accent/70 hover:text-accent-foreground",
+                    )}
+                    key={`${suggestion.kind}:${suggestion.name}`}
+                    onClick={() => applySkillSuggestion(suggestion)}
+                    onMouseDown={(event) => event.preventDefault()}
+                    onMouseEnter={() => highlight(index)}
+                    role="option"
+                    type="button"
+                  >
+                    {suggestion.kind === "builtin" ? (
+                      <TargetIcon className="text-muted-foreground size-4 shrink-0" />
+                    ) : (
+                      <SparklesIcon className="text-muted-foreground size-4 shrink-0" />
+                    )}
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-sm font-medium">
+                        /{suggestion.name}
+                      </span>
+                      {suggestion.description && (
+                        <span className="text-muted-foreground block truncate text-xs">
+                          {suggestion.description}
+                        </span>
+                      )}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
         {polishingInput && (
           <div
             aria-hidden="true"
@@ -3704,7 +3763,12 @@ export function InputBox({
             />
           )}
           {selectedSlashSkill ? (
-            <div className="max-h-48 min-h-6 w-full min-w-0 cursor-text overflow-y-auto text-base leading-6 break-all whitespace-pre-wrap md:text-sm">
+            <div
+              className={cn(
+                "min-h-6 w-full min-w-0 cursor-text overflow-y-auto text-base leading-6 break-all whitespace-pre-wrap md:text-sm",
+                textRoom,
+              )}
+            >
               <SlashSkillChip
                 name={selectedSlashSkill.name}
                 className="mr-2 max-w-[min(11rem,45%)] align-top"
@@ -3748,6 +3812,7 @@ export function InputBox({
               data-message-box
               className={cn(
                 "min-h-6! w-full min-w-0 p-0! leading-6!",
+                textRoom,
                 earlyComposer && "relative",
               )}
               id={textareaId}
@@ -3980,7 +4045,7 @@ export function InputBox({
         </PromptInputFooter>
       </PromptInput>
       {!isWelcomeMode && (
-        <div className="bg-background invisible absolute right-0 -bottom-[17px] left-0 z-0 h-4 print:visible forced-colors:visible" />
+        <div className="bg-background absolute right-0 -bottom-4 left-0 z-0 hidden h-4 print:block forced-colors:block" />
       )}
 
       {earlyComposer && (

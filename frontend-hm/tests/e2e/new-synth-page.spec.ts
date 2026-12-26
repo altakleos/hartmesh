@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 
 import type {
   OwnWordsAnswer,
@@ -170,6 +170,21 @@ const row = (page: Page, title: string) =>
 const field = (page: Page, name: string) =>
   page.getByRole("textbox", { name, exact: true });
 const heading = (page: Page) => page.getByRole("heading", { level: 1 });
+/**
+ * Presses twice, the second time once what the first press began has the focus. A slow
+ * machine does this to any double click, and the second press lands where the first did.
+ */
+async function pressTwice(
+  page: Page,
+  control: Locator,
+  arrived: () => Promise<void>,
+) {
+  const at = (await control.boundingBox())!;
+  await page.mouse.click(at.x + at.width / 2, at.y + at.height / 2);
+  await arrived();
+  await page.mouse.down({ clickCount: 2 });
+  await page.mouse.up({ clickCount: 2 });
+}
 
 /** A phone shows the beginning first; the box is one press away. */
 async function openInstructions(page: Page, copy = words.en) {
@@ -492,7 +507,11 @@ test("other words replace changed instructions only after a yes, and Stop ends t
   await expect(question).toHaveCount(0);
   await expect(button(page, own.goOn)).toBeFocused();
   await button(page, own.goOn).press("Enter");
-  await question.getByRole("button", { name: words.en.replace }).dblclick();
+  await pressTwice(
+    page,
+    question.getByRole("button", { name: words.en.replace }),
+    () => expect(page.getByText(own.writing)).toBeFocused(),
+  );
 
   await expect(question).toHaveCount(0);
   await expect(page.getByText(own.writing)).toBeFocused();
@@ -508,8 +527,68 @@ test("other words replace changed instructions only after a yes, and Stop ends t
   // The yes from before does not outlive the answer to keep them.
   await button(page, "Change").click();
   await button(page, own.goOn).click();
-  await question.getByRole("button", { name: words.en.keepMine }).click();
+  await pressTwice(
+    page,
+    question.getByRole("button", { name: words.en.keepMine }),
+    () => expect(heading(page)).toBeFocused(),
+  );
+  await expect(heading(page)).toBeFocused();
   await expect(field(page, words.en.instructions)).toHaveValue("Own rules.");
+});
+
+test("a field pressed again after a press beside the question takes the text @phone", async ({
+  page,
+  hasTouch,
+}) => {
+  await arrange(page, jobs, READY);
+  await answerOwnWords(page, [WRITTEN]);
+  const own = synthStartEn.own;
+  await page.goto(NEW);
+  const box = field(page, own.question);
+  await box.fill("Put our seed list in order.");
+  await button(page, own.goOn).click();
+  await (await openInstructions(page)).fill("Own rules.");
+  await button(page, "Change").click();
+  await box.fill("Read our maps.");
+  const question = page.getByRole("dialog", { name: words.en.replaceTitle });
+  for (const touch of hasTouch ? [false, true] : [false]) {
+    // Found before the question opens: the page behind it has no roles to find.
+    const behind = await box.elementHandle();
+    await button(page, own.goOn).press("Enter");
+    await expect(
+      question.getByRole("button", { name: words.en.keepMine }),
+    ).toBeFocused();
+    // A place where the field is under the backdrop, clear of the question.
+    const at = await behind.evaluate((element: Element) => {
+      const { left, width, top, bottom } = element.getBoundingClientRect();
+      const x = left + width / 2;
+      for (let y = top + 4; y < bottom; y += 4)
+        if (
+          document
+            .elementFromPoint(x, y)
+            ?.matches('[data-slot="dialog-overlay"]')
+        )
+          return { x, y };
+      return null;
+    });
+    expect(at).not.toBeNull();
+    const { x, y } = at!;
+    if (touch) await page.touchscreen.tap(x, y);
+    else await page.mouse.click(x, y);
+    await expect(question).toHaveCount(0);
+    await expect(button(page, own.goOn)).toBeFocused();
+    // The backdrop fades after that, and the second press is for the field.
+    await expect(page.locator('[data-slot="dialog-overlay"]')).toHaveCount(0);
+    if (touch) await page.touchscreen.tap(x, y);
+    else {
+      await page.mouse.down({ clickCount: 2 });
+      await page.mouse.up({ clickCount: 2 });
+    }
+    await expect(box).toBeFocused();
+    await box.fill("");
+    await page.keyboard.type("Read our maps.");
+    await expect(box).toHaveValue("Read our maps.");
+  }
 });
 
 test("pressing twice doesn't stop the writing, and Stop right after does @phone @workspace-smoke", async ({
