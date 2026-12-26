@@ -186,3 +186,14 @@ describe("counts", () => {
     );
   });
 });
+
+describe("a source that is not shared", () => {
+  it("says every place a task takes files from, and names no file", () => {
+    expect(synthRefusal(enUS, "source-not-shared", owner)).toBe(
+      "A file for a task must be in Nova's library, in a task of Nova that whoever gives the file can open, or in Company shared where everyone Nova is shared with can open it. Save the file to Nova's library first, then choose it from there.",
+    );
+    expect(synthRefusal(zhCN, "source-not-shared", owner)).toContain(
+      "提供者可以打开的某项 Nova 任务",
+    );
+  });
+});

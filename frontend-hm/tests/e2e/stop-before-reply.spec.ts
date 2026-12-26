@@ -173,7 +173,10 @@ for (const phase of ["waiting", "streaming"] as const) {
           } else {
             await expect.poll(() => controller.submissions).toEqual([question]);
           }
-          const stop = page.getByRole("button", { name: "Stop", exact: true });
+          const stop = page.getByRole("button", {
+            name: "Stop current work",
+            exact: true,
+          });
           const composerFocus = await page.evaluateHandle(() => {
             const activity = { receivedFocus: false };
             document.addEventListener("focusin", ({ target }) => {
@@ -250,7 +253,10 @@ for (const path of [newChat, existingChat]) {
         await expect(composer).toHaveValue("");
         const wait = page.getByTestId("run-activity");
         await expect(wait).toBeVisible();
-        const stop = page.getByRole("button", { name: "Stop", exact: true });
+        const stop = page.getByRole("button", {
+          name: "Stop current work",
+          exact: true,
+        });
         await stop.click();
         const notice = page.getByRole("status").filter({ hasText: stopped });
         await expect(notice).toBeVisible({ timeout: 1000 });
@@ -301,7 +307,9 @@ test(
       await composer.fill(question);
       await page.getByRole("button", { name: "Send", exact: true }).click();
       await expect.poll(() => controller.submissions).toEqual([question]);
-      await page.getByRole("button", { name: "Stop", exact: true }).click();
+      await page
+        .getByRole("button", { name: "Stop current work", exact: true })
+        .click();
       await expect(page.getByText(stopped, { exact: true })).toBeVisible();
       await page.reload();
       await expect(page).toHaveURL(/\/workspace\/chats\/new$/);
@@ -325,7 +333,9 @@ test("a later read shows the server's reply to the locally stopped message", asy
     await composer.fill(question);
     await page.getByRole("button", { name: "Send", exact: true }).click();
     await expect.poll(() => controller.submissions).toEqual([question]);
-    await page.getByRole("button", { name: "Stop", exact: true }).click();
+    await page
+      .getByRole("button", { name: "Stop current work", exact: true })
+      .click();
     await expect(page.getByText(stopped, { exact: true })).toBeVisible();
     controller.messages.push(
       { type: "human", id: "recorded-question", content: question },

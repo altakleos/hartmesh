@@ -421,6 +421,7 @@ export interface Translations {
       recovery: {
         reader: (name: string, owner: string) => string;
         readerOwnerless: (name: string) => string;
+        readerOwner: (name: string) => string;
         otherConversation: string;
         otherTask: string;
         pending: (name: string) => string;
@@ -986,7 +987,7 @@ export interface Translations {
         participant: (name: string, owner: string) => string;
         participantOwnerless: (name: string) => string;
       };
-      "source-not-shared": (name: string, file: string) => string;
+      "source-not-shared": (name: string) => string;
       "same-owner": (person: string, name: string) => string;
       "not-yours": string;
       "not-between-agents": string;
@@ -2070,6 +2071,7 @@ export interface Translations {
     appsAndMore: (first: string, second: string, total: number) => string;
   };
   composer: {
+    stopCurrent: string;
     message: string;
     placeholder: string;
     attach: string;

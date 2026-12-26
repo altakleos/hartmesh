@@ -725,7 +725,7 @@ export function ConversationHeader({
       {view === "background" && (
         <ThreadBackgroundTasks
           threadId={threadId}
-          panel={{ open: true, close }}
+          panel={{ open: true, close, returnFocus: opener }}
         />
       )}
       {fullscreenFeatures && (

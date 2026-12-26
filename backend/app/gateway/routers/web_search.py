@@ -11,7 +11,7 @@ from app.gateway.provider_keys.service import KEY_MAX_LENGTH
 from deerflow.mcp.service_catalog import Identifier
 
 _SLUG = TypeAdapter(Identifier)
-_ERRORS = {"key_refused": 422, "at_limit": 422, "not_answering": 422, "slow": 422, "invalid_key": 422, "stale": 409, "too_many": 429}
+_ERRORS = {"key_refused": 422, "at_limit": 422, "not_answering": 422, "slow": 422, "invalid_key": 422, "stale": 409, "too_many": 429, "not_administrator": 403}
 
 
 class _Found(BaseModel):

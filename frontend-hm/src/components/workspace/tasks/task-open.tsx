@@ -313,10 +313,11 @@ export function AskEveryone({
         ref={button}
         type="button"
         variant="outline"
-        className="h-auto min-w-0 flex-auto px-2 font-semibold whitespace-normal md:flex-none md:px-4"
+        className="aria-disabled:bg-muted aria-disabled:text-muted-foreground h-auto min-w-0 flex-auto px-2 font-semibold whitespace-normal aria-disabled:cursor-not-allowed md:flex-none md:px-4"
         aria-busy={sending}
-        disabled={disabled || sending}
-        onClick={() => setAsking(true)}
+        // Not `disabled`: the dialog gives the focus back while this is sent.
+        aria-disabled={disabled || sending}
+        onClick={disabled || sending ? undefined : () => setAsking(true)}
       >
         {taskPageTranslations(locale).open.ask}
       </Button>

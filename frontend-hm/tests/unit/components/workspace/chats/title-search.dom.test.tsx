@@ -72,6 +72,10 @@ rs.mock("@/components/workspace/workspace-container", () => ({
 }));
 
 import ChatsPage from "@/app/workspace/chats/page";
+// The page loads these on demand. Loaded with this file, they don't use up the
+// time of the first test that searches.
+import "@/components/workspace/conversation-message-results";
+import "@/components/workspace/conversation-title-results";
 import { fetch } from "@/core/api/fetcher";
 import { enUS } from "@/core/i18n/locales/en-US";
 

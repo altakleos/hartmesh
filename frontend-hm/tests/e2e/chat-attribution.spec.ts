@@ -206,7 +206,7 @@ test("a replacement removes interrupted text while streaming @phone", async ({
         frame("end", {}),
     );
     await expect(
-      page.getByRole("button", { name: "Stop", exact: true }),
+      page.getByRole("button", { name: "Stop current work", exact: true }),
     ).toHaveCount(0);
     await expect(page.getByText(answer.content)).toBeVisible();
     await expect(page.getByText(partial)).toHaveCount(0);
