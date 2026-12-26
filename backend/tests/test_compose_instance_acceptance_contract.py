@@ -821,6 +821,7 @@ def test_initial_browser_read_evidence_survives_timeout_and_keeps_only_expected_
                 ],
             },
             "history": {"state": "not-issued", "attempts": []},
+            "page": {"state": "not-issued", "attempts": []},
         }
     }
     for event, handler in handlers.items():
@@ -883,6 +884,47 @@ def test_confirmed_history_allows_reloading_a_conversation_with_only_its_metadat
     successful = [{"state": "completed", "http_status": 200, "valid_body": True}]
     assert opening_read_state({"metadata": failures, "history": successful}, editable=False) == "interrupted"
     assert opening_read_state({"metadata": successful, "history": failures}, editable=False) == "refused"
+
+
+def test_a_lost_message_page_read_is_what_the_reload_button_answers():
+    from _compose_connection_evidence import opening_read_state
+
+    lost = [{"state": "failed", "failure_kind": "network-changed"}]
+    successful = [{"state": "completed", "http_status": 200, "valid_body": True}]
+
+    def state(metadata, history, page, *, editable=False):
+        return opening_read_state({"metadata": metadata, "history": history, "page": page}, editable=editable)
+
+    assert state(successful, successful, lost) == "interrupted"
+    assert state(lost, successful, lost) == "interrupted"
+    # The button stands before the other reads end; they are waited for.
+    assert state([{"state": "pending"}], successful, lost) == "pending"
+    assert state(successful, [{"state": "pending"}], lost) == "pending"
+    assert state(successful, lost, successful) == "refused"
+    assert state(successful, successful, successful) == "refused"
+    assert state(successful, successful, [{"state": "completed", "http_status": 503}]) == "refused"
+    assert state(successful, successful, [{"state": "failed", "failure_kind": "blocked-by-client"}]) == "refused"
+    # A page that was not asked for says nothing either way.
+    assert state(successful, successful, [], editable=True) == "confirmed"
+    assert state(successful, successful, lost, editable=True) == "pending"
+
+
+def test_the_message_page_read_is_observed_beside_the_thread_reads():
+    from unittest.mock import Mock
+
+    import _compose_connection_evidence as receipt
+
+    page = Mock()
+    handlers = {}
+    page.on.side_effect = handlers.__setitem__
+    evidence = {}
+    with receipt.observe_initial_thread_reads(page, "http://localhost:2026/api/langgraph/threads/existing", evidence):
+        request = Mock(method="GET", url="http://localhost:2026/api/threads/existing/messages/page?limit=50")
+        handlers["request"](request)
+        request.response.return_value.json.return_value = {"data": [], "has_more": False}
+        handlers["response"](Mock(request=request, status=200))
+        handlers["requestfinished"](request)
+    assert [(row["state"], row["valid_body"]) for row in evidence["initial_reads"]["page"]["attempts"]] == [("completed", True)]
 
 
 def test_registry_assignment_receipt_accepts_only_the_issued_company_connection():

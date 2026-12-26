@@ -49,6 +49,8 @@ def _valid_thread_body(request, thread_id):
     except Exception:
         # An unreadable browser response cannot establish authority. Keep its contents out of evidence.
         return False
+    if request.url.partition("?")[0].endswith("/messages/page"):
+        return isinstance(body, dict) and isinstance(body.get("data"), list) and isinstance(body.get("has_more"), bool)
     if request.method == "GET":
         return isinstance(body, dict) and body.get("thread_id") == thread_id
     return isinstance(body, list) and all(isinstance(item, dict) and isinstance(item.get("checkpoint_id"), str) for item in body)
@@ -56,9 +58,10 @@ def _valid_thread_body(request, thread_id):
 
 @contextmanager
 def observe_initial_thread_reads(page, thread_url, evidence, *, key="initial_reads"):
-    """Observe only the two canonical reads between navigation and the first edit."""
-    endpoints = {("GET", thread_url): "metadata", ("POST", thread_url + "/history"): "history"}
-    attempts = {"metadata": [], "history": []}
+    """Observe only the reads that decide whether a conversation opens, between navigation and the first edit."""
+    page_url = thread_url.replace("/api/langgraph/threads/", "/api/threads/") + "/messages/page"
+    endpoints = {("GET", thread_url): "metadata", ("POST", thread_url + "/history"): "history", ("GET", page_url): "page"}
+    attempts = {"metadata": [], "history": [], "page": []}
     tracked = {}
     start = monotonic()
 
@@ -103,25 +106,29 @@ def observe_initial_thread_reads(page, thread_url, evidence, *, key="initial_rea
 
 
 def opening_read_state(attempts, *, editable):
-    for kind, rows in attempts.items():
+    for rows in attempts.values():
         for row in rows:
             status = row.get("http_status")
-            if status is not None and (not 200 <= status < 300 or (not editable and kind == "metadata")):
+            if status is not None and not 200 <= status < 300:
                 return "refused"
             if row["state"] == "completed" and row.get("valid_body") is not True:
                 return "refused"
             if row["state"] == "failed" and (status is not None or row.get("failure_kind") not in _INTERRUPTED):
                 return "refused"
-    if all(attempts.values()):
-        if editable and all(rows[-1]["state"] == "completed" and 200 <= rows[-1].get("http_status", 0) < 300 for rows in attempts.values()):
-            return "confirmed"
-        # The failed metadata lookup displays Reload. Its history peer can still be between SDK attempts.
-        if not editable and attempts["metadata"][-1]["state"] == "failed":
-            history = attempts["history"][-1]
-            if history["state"] == "completed" and 200 <= history.get("http_status", 0) < 300:
-                return "interrupted"
-            if history["state"] == "failed" and len(attempts["history"]) >= len(attempts["metadata"]):
-                return "interrupted"
+    # A conversation need not have asked for its message page yet; the other two reads it must have.
+    if not all(rows for kind, rows in attempts.items() if kind != "page"):
+        return "pending"
+    last = {kind: rows[-1]["state"] for kind, rows in attempts.items() if rows}
+    if editable:
+        return "confirmed" if all(state == "completed" for state in last.values()) else "pending"
+    # The Reload button answers a failed metadata lookup or a failed read of the message page, and can
+    # render while the other reads are still out, or between SDK attempts at the history.
+    if "pending" in last.values():
+        return "pending"
+    if last["metadata"] != "failed" and last.get("page") != "failed":
+        return "refused"
+    if last["history"] == "completed" or len(attempts["history"]) >= len(attempts["metadata"]):
+        return "interrupted"
     return "pending"
 
 
