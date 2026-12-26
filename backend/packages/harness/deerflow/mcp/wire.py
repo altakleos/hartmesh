@@ -72,7 +72,7 @@ from deerflow.mcp.headers import apply_header_overrides
 from deerflow.mcp.library_logs import replace_library_texts
 from deerflow.mcp.remote_http import ACCOUNT_OR_MOMENT, ANSWER_BYTES, ConnectionLost, NotAnAnswer, RemoteClient, RemoteFailure, configured_client, load_trust, told, told_alone
 from deerflow.mcp.service_questions import ConnectionChangedError, ServiceAsksFirst, ServiceQuestionExpired, catalogue_account, read_form, read_request_state
-from deerflow.mcp.tool_call import AnswerPart, McpError, ToolAnswer, answer_json_position, texts_of, whole_answer_json
+from deerflow.mcp.tool_call import McpError, ToolAnswer, answer_json_position, own_error, texts_of, whole_answer_json
 from deerflow.mcp.traces import WithoutRefusalTexts, outside_traces, without_trace_keys
 
 logger = logging.getLogger(__name__)
@@ -368,6 +368,9 @@ def _plain(failure: Exception) -> Exception:
         return told(TimeoutError())
     if isinstance(failure, ValidationError) or (isinstance(failure, MCPError) and failure.code == _PARSE_ERROR):
         return NotAnAnswer("The response is not an MCP message")
+    if isinstance(failure, MCPError) and own_error(failure).message.startswith("SSE stream failed: "):
+        # The library ends the request like this, as if the service had refused, when an event is too large.
+        return NotAnAnswer("The answer is too large")
     return told(failure)
 
 
@@ -723,8 +726,8 @@ async def call_remote_tool(
             raise ServiceAsksFirst(read_form(raw), read_request_state(raw), tool=name, server=server_name or server, scope=scope, connection_binding=bindings[sender.stateless])
         content = list(answer.content)
         if (extra := whole_answer_json(texts_of(content), answer.structuredContent)) is not None:
-            content.insert(answer_json_position(answer.content, len(content)), AnswerPart(type="text", text=extra))
-        return replace(answer, content=content)
+            content.insert(answer_json_position(answer.content, len(content)), {"type": "text", "text": extra})
+        return ToolAnswer(content=content, structuredContent=answer.structuredContent, isError=answer.isError, meta=answer.meta)
     except ServiceAsksFirst:
         raise
     except Exception:  # The action was done, and its answer cannot be read.

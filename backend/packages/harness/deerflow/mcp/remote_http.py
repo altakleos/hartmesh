@@ -15,11 +15,12 @@ from __future__ import annotations
 
 import asyncio
 import json
+import socket
 import threading
 import weakref
 from collections.abc import Awaitable, Callable
 from functools import cache, wraps
-from ssl import SSLContext
+from ssl import SSLCertVerificationError, SSLContext
 from typing import Any
 
 import httpcore2  # noqa: F401 - reads files as it loads, which httpx2 would do on the event loop
@@ -29,10 +30,13 @@ from mcp import MCPError
 from mcp.client.oauth import OAuthError
 from pydantic_core import from_json
 
+from deerflow.mcp.call_outcome import nothing_left
 from deerflow.mcp.discovery_errors import NotAnMcpMessage
 from deerflow.mcp.personal_network import PublicEndpoints
 from deerflow.mcp.tool_call import own_error
 
+_NO_SUCH_NAME = "The name in the address of the service was not found"
+_CERTIFICATE_REFUSED = "The certificate of the service was not accepted"
 # One event of a stream, and one plain answer once unpacked.
 ANSWER_BYTES = 32 * 1024 * 1024
 _ERROR_BYTES = 1024 * 1024
@@ -58,7 +62,7 @@ def told(failure: Exception) -> Exception:
 
     The product's own errors and a service's refusal keep theirs.
     """
-    text = f"The request to the service failed ({type(failure).__name__})"
+    text = _known_reason(failure) or f"The request to the service failed ({type(failure).__name__})"
     if isinstance(failure, MCPError):
         safe = own_error(failure)
     elif type(failure).__module__.partition(".")[0] in ("deerflow", "app"):
@@ -74,6 +78,21 @@ def told(failure: Exception) -> Exception:
     else:
         safe = (ValueError if isinstance(failure, ValueError) else RuntimeError)(text)
     return safe.with_traceback(failure.__traceback__)
+
+
+def _known_reason(failure: BaseException) -> str | None:
+    """What a person who sets up a connection can act on. The errors below ``failure`` say it, in words that may quote the address."""
+    if (text := str(failure)) in (_NO_SUCH_NAME, _CERTIFICATE_REFUSED):
+        return text  # It was told before.
+    seen: list[BaseException] = []
+    while failure is not None and not any(failure is one for one in seen):
+        if isinstance(failure, socket.gaierror):
+            return _NO_SUCH_NAME
+        if isinstance(failure, SSLCertVerificationError):
+            return _CERTIFICATE_REFUSED
+        seen.append(failure)
+        failure = failure.__cause__ or failure.__context__
+    return None
 
 
 def _nearest(failure: Exception, package: str) -> type[Exception]:
@@ -115,6 +134,10 @@ def _asked(request: httpx2.Request) -> tuple[str, Any] | None:
         return None
     message = json.loads(request.content)
     return (message["method"], message["id"]) if "method" in message and "id" in message else None
+
+
+def _is_call(asked: tuple[str, Any] | None) -> bool:
+    return asked is not None and asked[0] == "tools/call"
 
 
 def _is_followed(sent: httpx2.Request, following: httpx2.Request) -> bool:
@@ -165,8 +188,10 @@ class RemoteClient(httpx2.AsyncClient):
         self._resumptions: weakref.WeakKeyDictionary[Any, int] = weakref.WeakKeyDictionary()
 
     async def send(self, request: httpx2.Request, **options: Any) -> httpx2.Response:
+        sent_on = False
         try:
             asked = _asked(request)
+            sent_on = _is_call(asked) and _REDIRECTS in request.extensions
             self._count(request, asked)
             response = await super().send(request, **options)
             try:
@@ -175,10 +200,11 @@ class RemoteClient(httpx2.AsyncClient):
                 await response.aclose()
                 raise
         except Exception as exc:
-            raise RemoteFailure(told(exc)) from None
+            # The service that redirected the call had it.
+            raise RemoteFailure(ConnectionLost() if sent_on and nothing_left(exc) else told(exc)) from None
 
     def _count(self, request: httpx2.Request, asked: tuple[str, Any] | None) -> None:
-        if asked and asked[0] == "tools/call" and _REDIRECTS not in request.extensions:
+        if _is_call(asked) and _REDIRECTS not in request.extensions:
             self.calls_sent += 1
         # The task that sent a request also resumes its answer. The library would do so without end.
         task = asyncio.current_task()

@@ -8,7 +8,7 @@ import json
 import logging
 import re
 from collections.abc import Callable, Collection, Iterable, Mapping
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
@@ -542,8 +542,7 @@ def _convert_call_tool_result(
 
     if _is_own_message(call_tool_result):
         return call_tool_result, None
-    # A copy reads the blocks that an interceptor added.
-    answer = replace(ToolAnswer.from_library(call_tool_result))
+    answer = ToolAnswer.from_library(call_tool_result)  # Also reads the blocks that an interceptor added.
 
     if changed_files is not None:
         changed_files = tuple(changed_files)

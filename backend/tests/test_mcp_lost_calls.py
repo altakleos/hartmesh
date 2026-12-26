@@ -20,10 +20,9 @@ from unittest.mock import AsyncMock
 
 import anyio
 import httpx
+import httpx2
 import pytest
 from langgraph.prebuilt.tool_node import ToolCallRequest
-from mcp import McpError
-from mcp.types import ErrorData
 from support.mcp_resetting_service import Resetting, ResettingService, reset
 from support.service_endpoint_stub import ServiceEndpointStub
 from test_agent_execution_runtime import execution
@@ -35,11 +34,12 @@ from deerflow.agent_instances.conversations import AGENT_EXECUTION_CONTEXT_KEY, 
 from deerflow.agents.middlewares.tool_error_handling_middleware import ToolErrorHandlingMiddleware
 from deerflow.capabilities.business import BusinessClient
 from deerflow.config.extensions_config import ExtensionsConfig
-from deerflow.mcp import stateless_http, wire
+from deerflow.mcp import remote_http, wire
 from deerflow.mcp.call_outcome import CallOutcomeUnknown, CallTimedOut, unknown_outcome
 from deerflow.mcp.discovery_errors import EndpointAddressRefused
 from deerflow.mcp.service_questions import ServiceAsksFirst
 from deerflow.mcp.task_tool_caller import McpTaskToolCaller
+from deerflow.mcp.tool_call import McpError
 from deerflow.mcp.tools import get_mcp_tools_by_server
 from deerflow.runtime.journal import RunJournal
 
@@ -48,7 +48,6 @@ CUTS = ["at once", "midway", "stream", 502]
 CHECK = "before repeating it"
 NOT_REACHED = "could not be reached"
 AMPLE = 60  # Seconds. Nothing waits for them; the outcome comes from the connection.
-WAITED = 5  # Seconds for a call that only its limit ends.
 
 
 @pytest.fixture(params=CUTS, ids=str)
@@ -64,15 +63,6 @@ def service(request, cut):
         stub.serves = "handshake" if request.param == "sse" else request.param
         _cut(stub, cut)
         yield SimpleNamespace(stub=stub, definition={"type": "sse", "url": stub.url("/sse")} if request.param == "sse" else {"type": "http", "url": stub.url("/mcp")})
-
-
-# Version 1 of the protocol library waits on when an answer breaks off in the handshake form. Then the time limit of the call decides.
-def _waits(service):
-    return service.stub.serves == "handshake" and service.definition["type"] == "http" and service.stub.cut == "midway"
-
-
-def _limit(service):
-    return WAITED if _waits(service) else AMPLE
 
 
 def _cut(stub, cut):
@@ -123,9 +113,9 @@ async def _refused(tool, **arguments):
 
 @pytest.mark.asyncio
 async def test_a_synth_is_told_to_check(service, synth):
-    tool = await synth.tool("records_echo", {"records": {**service.definition, "tool_call_timeout": _limit(service)}})
+    tool = await synth.tool("records_echo", {"records": {**service.definition, "tool_call_timeout": AMPLE}})
     refused = await _refused(tool, text="x")
-    assert refused.reason == ("timed-out" if _waits(service) else "failed")
+    assert refused.reason == ("failed")
     _assert_unknown(_shown(tool, refused))
     assert synth.events == [("sending", None), ("failed", refused.reason)]
     assert len(service.stub.requests_of("tools/call")) == 1
@@ -133,8 +123,6 @@ async def test_a_synth_is_told_to_check(service, synth):
 
 @pytest.mark.asyncio
 async def test_a_chat_is_told_to_check(service):
-    if _waits(service):
-        pytest.skip("Nothing ends this call.")
     grouped = await get_mcp_tools_by_server(ExtensionsConfig(mcpServers={"records": service.definition}), server_names={"records"}, raise_on_error=True)
     [tool] = grouped["records"].tools
     with pytest.raises(Exception) as failed:  # noqa: B017 - its text is what counts
@@ -142,6 +130,41 @@ async def test_a_chat_is_told_to_check(service):
     _assert_unknown(_shown(tool, failed.value))
     assert service.stub.url("") not in _shown(tool, failed.value)
     assert len(service.stub.requests_of("tools/call")) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("serves", ["handshake", "stateless"])
+@pytest.mark.parametrize("goes", ["reset", "ended"])
+async def test_a_service_that_is_gone_when_its_answer_is_resumed_had_the_call(serves, goes, synth):
+    """The attempt to resume finds no connection. That says nothing about the call before it."""
+    with ResettingService() as stub:
+        stub.serves, stub.cut, stub.streams, stub.goes = serves, "midway", True, goes
+        tool = await synth.tool("records_echo", {"records": {"type": "http", "url": stub.url("/mcp")}})
+        refused = await _refused(tool, text="x")
+        _assert_unknown(_shown(tool, refused))
+        assert synth.events[-1] == ("failed", "failed")
+        assert len(stub.requests_of("tools/call")) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("answer", ["too large", "accepted only"])
+async def test_an_answer_that_is_not_taken_does_not_look_like_a_refusal(kind, answer, synth, monkeypatch):
+    """The library then ends the request in the service's name."""
+    if (kind, answer) == ("sse", "accepted only"):
+        pytest.skip("There it is the usual receipt.")
+    monkeypatch.setattr(wire, "ANSWER_BYTES", 20_000)
+    monkeypatch.setattr(remote_http, "ANSWER_BYTES", 20_000)
+    with ResettingService() as stub:
+        stub.serves, stub.stateless_media = "handshake" if kind == "sse" else kind, "sse"
+        stub.cut = 202 if answer == "accepted only" else None
+        stub.tool_answers["echo"] = {"result": {"content": [{"type": "text", "text": "x" * 30_000}]}}
+        definition = {"type": "sse", "url": stub.url("/sse")} if kind == "sse" else {"type": "http", "url": stub.url("/mcp")}
+        tool = await synth.tool("records_echo", {"records": definition})
+        refused = await _refused(tool, text="x")
+        _assert_unknown(_shown(tool, refused))
+        assert synth.events[-1] == ("failed", "failed")
+        assert len(stub.requests_of("tools/call")) == 1
 
 
 class ResettingCatalogueService(Resetting, ServiceEndpointStub):
@@ -157,19 +180,14 @@ def listed_service(installation, monkeypatch, cut):  # noqa: F811
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("serves", ["handshake", "stateless"])
-async def test_a_synth_is_told_to_check_at_a_service_of_the_list(listed_service, serves, synth, monkeypatch):
+async def test_a_synth_is_told_to_check_at_a_service_of_the_list(listed_service, serves, synth):
     stub, lose = listed_service
     stub.serves = serves
     tool = await synth.tool("sample-mail_write_draft", {})
     lose()
-    waited = serves == "handshake" and stub.cut == "midway"
-    if waited and not stub.streams:
-        pytest.skip("Waits for the same limit as with the stream.")
-    dispatch = connection_tools._dispatch
-    monkeypatch.setattr(connection_tools, "_dispatch", lambda tool, request, config, _timeout, binding: dispatch(tool, request, config, WAITED if waited else AMPLE, binding))
     refused = await _refused(tool)
     _assert_unknown(_shown(tool, refused))
-    assert synth.events == [("sending", None), ("failed", "timed-out" if waited else "failed")], "not refused, which would say that nothing was sent"
+    assert synth.events == [("sending", None), ("failed", "failed")], "not refused, which would say that nothing was sent"
     assert len(stub.requests_of("tools/call")) == 1
 
 
@@ -177,9 +195,7 @@ async def test_a_synth_is_told_to_check_at_a_service_of_the_list(listed_service,
 @pytest.mark.no_auto_user
 @pytest.mark.parametrize("tool", ["submit_report", "status_report", "cancel_report"])
 async def test_a_call_of_a_stored_task_is_told_as_unknown(service, tool):
-    if _waits(service) and (tool != "submit_report" or service.stub.streams):
-        pytest.skip("One wait for the limit is enough.")
-    caller = McpTaskToolCaller(_config(service.definition, {"tool_call_timeout": _limit(service)}))
+    caller = McpTaskToolCaller(_config(service.definition, {"tool_call_timeout": AMPLE}))
     with pytest.raises(Exception) as failed:  # noqa: B017 - its text is what counts
         await caller.call_tool(server_name="reports", tool_name=tool, arguments={"task_id": "remote-1"}, **SCOPE)
     _assert_unknown(_shown(SimpleNamespace(name=tool), failed.value))
@@ -189,10 +205,8 @@ async def test_a_call_of_a_stored_task_is_told_as_unknown(service, tool):
 @pytest.mark.asyncio
 @pytest.mark.no_auto_user
 async def test_a_stored_task_is_kept_and_asked_about_again(tmp_path, service):
-    if _waits(service):
-        pytest.skip("One wait for the limit is enough.")
     repo = await _stored_task(tmp_path)
-    await _service(repo, _config(service.definition, {"tool_call_timeout": _limit(service)})).run_once(now=datetime.now(UTC))
+    await _service(repo, _config(service.definition, {"tool_call_timeout": AMPLE})).run_once(now=datetime.now(UTC))
     task = await repo.get("local-1", **SCOPE, thread_incarnation="incarnation-1")
     assert task["status"] == "submitted" and CHECK in task["last_poll_error"]
     assert len(service.stub.requests_of("tools/call")) == 1
@@ -204,10 +218,10 @@ async def test_a_silent_service_of_the_list_and_a_lost_session(installation, syn
     """404 to a call within a session says that the session is gone, and nothing about the call."""
     monkeypatch.setattr("test_service_connection_runtime.ServiceEndpointStub", ResettingCatalogueService)
     stub = installation("sample-mail").stub
-    stub.serves = "handshake" if cut == 404 else "stateless"
+    stub.serves, stub.session = ("handshake", "s-1") if cut == 404 else ("stateless", "")
     tool = await synth.tool("sample-mail_write_draft", {})
     if cut == "silent":
-        monkeypatch.setattr(stateless_http, "SILENT_SECONDS", 2.0)  # How long the service may be silent.
+        monkeypatch.setattr(wire, "SILENT_SECONDS", 2.0)  # How long the service may be silent.
     stub.cut = cut
     refused = await _refused(tool)
     _assert_unknown(_shown(tool, refused))
@@ -220,11 +234,10 @@ MALFORMED = {"content": [{"type": "text", "text": 5, "note": "account 4711"}]}
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("serves", ["handshake", "stateless"])
-@pytest.mark.parametrize("answer", ["malformed", "redirect", "nobody listed it"])
+@pytest.mark.parametrize("answer", ["redirect", "nobody listed it"])
 async def test_any_other_failure_after_the_call_is_unknown_too(serves, answer, monkeypatch):
     with ResettingService() as stub:
         stub.serves, stub.cut = serves, 303 if answer == "redirect" else None
-        stub.tool_answers["echo"] = {"result": MALFORMED}
         grouped = await get_mcp_tools_by_server(ExtensionsConfig(mcpServers={"records": {"type": "http", "url": stub.url("/mcp")}}), server_names={"records"}, raise_on_error=True)
         [tool] = grouped["records"].tools
         if answer == "nobody listed it":
@@ -237,41 +250,52 @@ async def test_any_other_failure_after_the_call_is_unknown_too(serves, answer, m
     assert "4711" not in _shown(tool, failed.value) + "".join(traceback.format_exception(failed.value))
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("serves", ["handshake", "stateless"])
+async def test_malformed_content_is_shown_and_fails_nothing(serves):
+    """The action was done, and the model sees what came back."""
+    with ResettingService() as stub:
+        stub.serves, stub.cut = serves, None
+        stub.tool_answers["echo"] = {"result": MALFORMED}
+        grouped = await get_mcp_tools_by_server(ExtensionsConfig(mcpServers={"records": {"type": "http", "url": stub.url("/mcp")}}), server_names={"records"}, raise_on_error=True)
+        assert "account 4711" in str(await grouped["records"].tools[0].ainvoke({"text": "x"}))
+        assert len(stub.requests_of("tools/call")) == 1
+
+
 class NobodyListedThis(Exception):
     pass
 
 
-REQUEST = httpx.Request("POST", "https://records.example.test/mcp")
+REQUEST = httpx2.Request("POST", "https://records.example.test/mcp")
 
 
-def _status(status):
-    return httpx.HTTPStatusError("", request=REQUEST, response=httpx.Response(status, request=REQUEST))
+def _status(status, headers=None):
+    request = httpx2.Request("POST", REQUEST.url, headers=headers)
+    return httpx2.HTTPStatusError("", request=request, response=httpx2.Response(status, request=request))
 
 
 def _refusal(code, message):
-    return McpError(ErrorData(code=code, message=message))
+    return McpError(code, message)
 
 
 @pytest.mark.parametrize(
     ("failure", "expected"),
     [
-        *((kind(""), CallOutcomeUnknown) for kind in (httpx.ReadError, httpx.WriteError, httpx.CloseError, httpx.RemoteProtocolError, httpx.DecodingError, OSError)),
+        *((kind(""), CallOutcomeUnknown) for kind in (httpx2.ReadError, httpx2.WriteError, httpx2.CloseError, httpx2.RemoteProtocolError, httpx2.DecodingError, OSError)),
         *((kind(), CallOutcomeUnknown) for kind in (anyio.ClosedResourceError, anyio.BrokenResourceError, anyio.EndOfStream)),
-        *((kind(""), CallTimedOut) for kind in (httpx.ReadTimeout, httpx.WriteTimeout, TimeoutError)),
-        *((kind(""), None) for kind in (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout, httpx.ProxyError, httpx.UnsupportedProtocol, httpx.LocalProtocolError)),
+        *((kind(""), CallTimedOut) for kind in (httpx2.ReadTimeout, httpx2.WriteTimeout, TimeoutError)),
+        *((kind(""), None) for kind in (httpx2.ConnectError, httpx2.ConnectTimeout, httpx2.PoolTimeout, httpx2.ProxyError, httpx2.UnsupportedProtocol, httpx2.LocalProtocolError)),
         *((_status(status), CallOutcomeUnknown) for status in (408, 500, 503)),
         *((_status(status), None) for status in (400, 401, 403, 404, 429)),
-        (_refusal(32600, "Session terminated"), CallOutcomeUnknown),
-        (_refusal(-32000, "Connection closed"), CallOutcomeUnknown),
+        (_status(404, {"Mcp-Session-Id": "s-1"}), CallOutcomeUnknown),
         (_refusal(-32000, "Mailbox is full"), None),
-        (stateless_http.NotAnAnswer("no answer"), CallOutcomeUnknown),
+        (wire.NotAnAnswer("no answer"), CallOutcomeUnknown),
         *((kind(""), CallOutcomeUnknown) for kind in (NobodyListedThis, RuntimeError, KeyError)),
         *((_status(status), CallOutcomeUnknown) for status in (302, 303, 307)),
-        (_refusal(408, "Timed out"), CallTimedOut),
         (EndpointAddressRefused("not public"), None),
-        (stateless_http.HeaderAnnotationError("too long"), None),
-        (ExceptionGroup("", [ExceptionGroup("", [httpx.ConnectError("")])]), None),
-        (ExceptionGroup("", [httpx.ConnectError(""), httpx.ReadError("")]), CallOutcomeUnknown),
+        (wire.HeaderAnnotationError("too long"), None),
+        (ExceptionGroup("", [ExceptionGroup("", [httpx2.ConnectError("")])]), None),
+        (ExceptionGroup("", [httpx2.ConnectError(""), httpx2.ReadError("")]), CallOutcomeUnknown),
     ],
     ids=repr,
 )
@@ -280,6 +304,18 @@ def test_what_a_failure_says_about_the_call(failure, expected):
 
 
 # --- nothing was sent ---------------------------------------------------------
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("serves", ["handshake", "stateless"])
+async def test_a_call_that_cannot_be_written_down_was_not_sent(serves):
+    """The library fails before the HTTP client has anything, with an error of its own."""
+    with ResettingService() as stub:
+        stub.serves = serves
+        grouped = await get_mcp_tools_by_server(ExtensionsConfig(mcpServers={"records": {"type": "http", "url": stub.url("/mcp")}}), server_names={"records"}, raise_on_error=True)
+        with pytest.raises(httpx2.ConnectError):
+            await grouped["records"].tools[0].ainvoke({"text": "half a character: \ud800"})
+        assert stub.requests_of("tools/call") == []
 
 
 @pytest.mark.asyncio
@@ -319,15 +355,15 @@ async def test_a_service_behind_a_redirect_is_listed_and_called(serves, status):
 @pytest.fixture
 def gone_after_the_first(monkeypatch):
     """Nobody can be reached any more once a service has the call."""
-    send = httpx.AsyncHTTPTransport.handle_async_request
+    send = httpx2.AsyncHTTPTransport.handle_async_request
 
     def watch(stub):
         async def handle(self, request):
             if stub.requests_of("tools/call"):
-                raise httpx.ConnectError("nobody there")
+                raise httpx2.ConnectError("nobody there")
             return await send(self, request)
 
-        monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", handle)
+        monkeypatch.setattr(httpx2.AsyncHTTPTransport, "handle_async_request", handle)
 
     return watch
 
@@ -473,7 +509,7 @@ async def test_a_refused_first_try_did_nothing(first, monkeypatch, gone_after_th
             ExtensionsConfig.model_validate({"mcpServers": {"records": {"type": "http", "url": stub.url("/mcp")}}, "mcpInterceptors": [f"{__name__}:trying_again"]}), server_names={"records"}, raise_on_error=True
         )
         gone_after_the_first(stub)
-        with pytest.raises(httpx.ConnectError):
+        with pytest.raises(httpx2.ConnectError):
             await grouped["records"].tools[0].ainvoke({"text": "x"})
 
 
@@ -490,15 +526,13 @@ async def test_a_task_whose_listing_before_the_call_is_lost_was_not_sent():
 
 @pytest.mark.asyncio
 async def test_a_listed_service_without_a_connection_was_not_sent_anything(installation, synth, monkeypatch):  # noqa: F811
-    from deerflow.mcp import personal_network
-
     env = installation("sample-mail")
     tool = await synth.tool("sample-mail_write_draft", {})
 
     async def nobody_there(*_):
-        raise httpx.ConnectError("nobody there")
+        raise httpx2.ConnectError("nobody there")
 
-    monkeypatch.setattr(personal_network.httpx.AsyncHTTPTransport, "handle_async_request", nobody_there)
+    monkeypatch.setattr(httpx2.AsyncHTTPTransport, "handle_async_request", nobody_there)
     assert (await _refused(tool)).reason == "unreachable"
     assert synth.events[-1] == ("refused", "unreachable")
     assert env.stub.requests_of("tools/call") == []

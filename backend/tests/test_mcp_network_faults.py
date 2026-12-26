@@ -17,6 +17,7 @@ import pytest
 from support.mcp_faulty_service import FaultyService, events, lost, lost_midway, rpc, silent, whole
 
 from deerflow.mcp import remote_http, wire
+from deerflow.mcp.call_outcome import CallOutcomeUnknown
 from deerflow.mcp.discovery_errors import EndpointAddressRefused
 from deerflow.mcp.service_connections import http_status_of
 from deerflow.mcp.tool_call import McpError
@@ -73,8 +74,10 @@ async def _failure(service, connection, method):
     return caught.value, time.monotonic() - started
 
 
-def _assert_plain(error, expected, caplog):
+def _assert_plain(error, expected, method, caplog):
     kind, status, code = expected
+    if method == "tools/call" and (kind not in (httpx2.HTTPStatusError, McpError) or (status or 400) // 100 != 4):
+        kind, status, code = CallOutcomeUnknown, None, None  # It arrived, and nobody said that it was refused.
     assert isinstance(error, kind), repr(error)
     assert (http_status_of(error), getattr(error, "code", None)) == (status, code)
     assert MARKER not in str(error) + repr(error) + caplog.text
@@ -88,7 +91,7 @@ async def test_a_failed_request_ends_as_one_plain_error(fault, serves, method, c
     answer, *expected = {**FAULTS, **ANSWERS}[fault]
     with FaultyService(method, answer, serves=serves) as service:
         error, seconds = await _failure(service, _connection(service), method)
-    _assert_plain(error, expected, caplog)
+    _assert_plain(error, expected, method, caplog)
     assert seconds < 1
 
 
@@ -100,7 +103,7 @@ async def test_a_message_refused_beside_an_event_stream_ends_as_one_plain_error(
     answer, *expected = FAULTS[fault]
     with FaultyService(method, answer) as service:
         error, seconds = await _failure(service, _connection(service, "/sse"), method)
-    _assert_plain(error, expected, caplog)
+    _assert_plain(error, expected, method, caplog)
     assert seconds < 1
 
 
@@ -165,7 +168,7 @@ async def test_silence_ends_and_the_call_is_not_repeated(path, monkeypatch):
     fault = silent(1) if path == "/mcp" else whole(202)
     with FaultyService("tools/call", fault) as service:
         error, seconds = await _failure(service, _connection(service, path), "tools/call")
-        assert seconds < 2 and isinstance(error, httpx2.TransportError | TimeoutError), repr(error)
+        assert seconds < 2 and isinstance(error, CallOutcomeUnknown), repr(error)
 
 
 @pytest.mark.asyncio
@@ -222,8 +225,7 @@ async def test_large_answers_pass_and_enormous_ones_do_not(form, megabytes, pass
             assert (await _use(_connection(service), "tools/call")).content[0].text == text
         else:
             error, _ = await _failure(service, _connection(service), "tools/call")
-            # The library reports an event over the limit like a refusal of the service, with a text of its own.
-            assert isinstance(error, McpError if form == "event" else wire.NotAnAnswer) and len(str(error)) < 200
+            assert isinstance(error, CallOutcomeUnknown) and len(str(error)) < 200
 
 
 @pytest.mark.asyncio
@@ -242,7 +244,7 @@ async def test_a_broken_answer_stream_is_resumed_a_few_times_only():
         handler.do_GET = lambda self: (self._record(), broken(self, None))
         error, seconds = await _failure(service, _connection(service), "tools/call")
         resumed = [request for request in service.requests if "last-event-id" in request.headers]
-    assert isinstance(error, httpx2.RemoteProtocolError) and len(resumed) == remote_http._MOST_RESUMPTIONS and seconds < 5
+    assert isinstance(error, CallOutcomeUnknown) and len(resumed) == remote_http._MOST_RESUMPTIONS and seconds < 5
 
 
 @pytest.mark.asyncio

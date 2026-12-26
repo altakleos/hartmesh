@@ -5,7 +5,7 @@ from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
-from unittest.mock import ANY, AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import anyio
 import pytest
@@ -539,7 +539,6 @@ async def test_http_task_call_authenticates_session_initialization() -> None:
                 "X-Static": "configured",
                 "Authorization": "Bearer task-token",
             },
-            "httpx_client_factory": ANY,  # Notes what the call sends.
         }
     )
     session.initialize.assert_awaited_once_with()
@@ -586,7 +585,6 @@ async def test_remote_task_uses_persisted_user_for_user_scoped_auth(transport: s
                 "X-Static": "configured",
                 "Authorization": "Bearer user-token",
             },
-            "httpx_client_factory": ANY,  # Notes what the call sends.
         }
     )
     session.initialize.assert_awaited_once_with()

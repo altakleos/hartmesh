@@ -8,6 +8,10 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import socket
+import ssl
+import subprocess
+import threading
 import time
 import traceback
 
@@ -182,3 +186,50 @@ async def test_the_limit_of_the_opening_does_not_bound_the_work_after_it(monkeyp
         started = time.monotonic()
         assert await wire.list_remote_tools({"transport": "sse", "url": stub.url("/sse")}, server="address")
         assert time.monotonic() - started > 0.9
+
+
+@pytest.fixture
+def untrusted(tmp_path):
+    """A service whose certificate nobody signed but itself."""
+    key, certificate = tmp_path / "key.pem", tmp_path / "certificate.pem"
+    subprocess.run(["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes", "-keyout", key, "-out", certificate, "-days", "2", "-subj", "/CN=localhost"], check=True, capture_output=True)
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(certificate, key)
+    listener = socket.create_server(("127.0.0.1", 0))
+
+    def serve():
+        while True:
+            try:
+                connection, _ = listener.accept()
+            except OSError:
+                return
+            try:
+                context.wrap_socket(connection, server_side=True).close()
+            except OSError:
+                connection.close()
+
+    threading.Thread(target=serve, daemon=True).start()
+    yield f"https://localhost:{listener.getsockname()[1]}/{SECRET}"
+    listener.shutdown(socket.SHUT_RDWR)
+    listener.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("transport", ["http", "sse"])
+async def test_a_certificate_that_is_not_accepted_is_named(untrusted, transport):
+    with pytest.raises(httpx2.ConnectError, match="^The certificate of the service was not accepted$") as caught:
+        await wire.list_remote_tools({"transport": transport, "url": untrusted}, server="records")
+    assert SECRET not in _told(caught.value) and "self-signed" not in _told(caught.value)
+    assert discovery_failure(caught.value) == "unreachable"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("transport", ["http", "sse"])
+async def test_a_name_that_nobody_knows_is_named(monkeypatch, transport):
+    def unknown(*_args, **_options):
+        raise socket.gaierror(socket.EAI_NONAME, f"nobody knows {SECRET}")
+
+    monkeypatch.setattr(socket, "getaddrinfo", unknown)
+    with pytest.raises(httpx2.ConnectError, match="^The name in the address of the service was not found$") as caught:
+        await wire.list_remote_tools({"transport": transport, "url": f"https://{SECRET}.example.test/mcp"}, server="records")
+    assert SECRET not in _told(caught.value)
