@@ -1,7 +1,7 @@
 """Characters that nobody sees and a model reads all the same.
 
-The one check for them: names a configuration gives, lists read entry by entry
-and the texts of jobs all go through it.
+The one rule for them is ``without_unseen``: names a configuration gives, lists
+read entry by entry and the texts of jobs all go through it.
 
 A few of them do something that can be seen, in the right place only: a
 variation selector after an emoji, a joiner between emoji or after a letter of
@@ -82,7 +82,7 @@ def _alone(char: str, before: str) -> bool:
     return False
 
 
-def _unseen(text: str, allow_newlines: bool, joiners_anywhere: bool) -> Iterator[int]:
+def _unseen(text: str, allow_newlines: bool) -> Iterator[int]:
     """Where the characters are that nobody sees."""
     in_flags = set()
     for flag in _FLAGS:
@@ -102,7 +102,7 @@ def _unseen(text: str, allow_newlines: bool, joiners_anywhere: bool) -> Iterator
         if _hidden(char):
             # A selector or a joiner neither adds to a pile of marks nor ends it.
             before = text[position - 1 : position]
-            if not _does_something(char, before, text[position + 1 : position + 2]) and not (joiners_anywhere and _alone(char, before)):
+            if not _does_something(char, before, text[position + 1 : position + 2]) and not _alone(char, before):
                 yield position
         elif kind[0] == "M":
             marks += 1
@@ -112,18 +112,18 @@ def _unseen(text: str, allow_newlines: bool, joiners_anywhere: bool) -> Iterator
             marks = 0
 
 
-def first_unseen_character(text: str, *, allow_newlines: bool = False, joiners_anywhere: bool = False) -> str | None:
-    """The first character that nobody sees and that changes nothing anybody sees, or None.
+def first_hidden_character(text: str) -> str | None:
+    """The first hidden character for which a job's text is left out, or None.
 
-    Controls, directions, private use, what is no character, blanks and marks
-    piled on one letter are among them.
-
-    ``joiners_anywhere``: for names, where one joiner or one variation selector
-    has always been accepted wherever it stands. Texts of jobs allow them only
-    where they change what is drawn.
+    Narrower than what ``without_unseen`` takes out, and it stays so: an entry
+    that is shown today must not disappear with an upgrade.
     """
-    position = next(_unseen(text, allow_newlines, joiners_anywhere), None)
-    return None if position is None else text[position]
+    for flag in _FLAGS:
+        text = text.replace(flag, flag[0])
+    for position, char in enumerate(text):
+        if _hidden(char) and not _does_something(char, text[position - 1 : position], text[position + 1 : position + 2]):
+            return char
+    return None
 
 
 @lru_cache(maxsize=256)
@@ -133,18 +133,22 @@ def _say_taken_out(where: str, value: str) -> None:
 
 
 def without_unseen(value: str, *, where: str, stand_in: str, allow_newlines: bool = False) -> str:
-    """``value`` without them, for a name in a place that must not refuse what it accepted before.
+    """``value`` without what nobody sees: the one rule for every name and listed text.
 
-    A line break or a tab leaves a space behind. ``stand_in`` is for a value of
-    which nothing that can be seen is left. ``where`` is logged and holds
-    nothing of the value.
+    Controls, directions, private use, what is no character, blanks and marks
+    piled on one letter go; one joiner or one variation selector stays wherever
+    it stands. A line break or a tab leaves a space behind. What a place refused
+    or left out before, it checks first. ``stand_in`` is for a value of which
+    nothing that can be seen is left. ``where`` names the setting for the log
+    and holds nothing of the value.
     """
     text = value
     # Again until none is left: taking one out changes what its neighbours do.
-    while found := set(_unseen(text, allow_newlines, True)):
+    while found := set(_unseen(text, allow_newlines)):
         text = "".join(char if position not in found else " " if char.isspace() else "" for position, char in enumerate(text))
     if text == value and any(map(can_be_seen, value)):
         return value
     _say_taken_out(where, value)
-    text = text.strip()
+    # A space that the value ended with on purpose is kept.
+    text = text.lstrip() if value != value.rstrip() else text.strip()
     return text if any(map(can_be_seen, text)) else stand_in

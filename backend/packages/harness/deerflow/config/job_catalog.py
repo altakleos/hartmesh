@@ -28,7 +28,6 @@ from pydantic import TypeAdapter, ValidationError
 
 from deerflow.mcp.service_catalog import ServiceCatalog
 
-from .hidden_characters import first_unseen_character
 from .pack_list import Fault, PackList, Texts, both, read_icon, read_text, read_texts
 from .ui_config import MAX_ROLES, RoleConfig, RoleSkills
 from .work_policy import WorkPolicy, WorkResponsibility
@@ -129,13 +128,11 @@ def _known_services(catalogue: ServiceCatalog) -> frozenset[str] | None:
 
 
 def _texts(value: object, name: str, limit: int, *, lines: bool = False, open_end: bool = False) -> Texts:
-    return {language: _usable(text, f"{name}.{language}") for language, text in read_texts(value, name, limit, lines=lines, open_end=open_end).items()}
+    return {language: _usable(text, f"{name}.{language}") for language, text in read_texts(value, name, limit, lines=lines, open_end=open_end, hidden_is_fault=True).items()}
 
 
 def _usable(text: str, name: str, wished: str = "") -> str:
-    """``text`` as ``read_text`` let it through. A job's text is read by a model too: nothing hidden, and no placeholder."""
-    if first_unseen_character(text, allow_newlines=True) is not None:
-        raise Fault(f"{name}: an invisible character")
+    """``text`` as ``read_text`` let it through, which also has to hold no placeholder."""
     if any(placeholder not in wished for placeholder in _PLACEHOLDER.findall(text)):
         raise Fault(f"{name}: a placeholder")
     return text
@@ -143,7 +140,7 @@ def _usable(text: str, name: str, wished: str = "") -> str:
 
 def read_job_text(value: object, name: str, limit: int, *, wished: str = "") -> str:
     """One line in one language, by the rules of the list. ``wished``: what a person wrote, whose braces are no placeholder."""
-    return _usable(read_text(value, name, limit), name, wished)
+    return _usable(read_text(value, name, limit, hidden_is_fault=True), name, wished)
 
 
 class _Reader:

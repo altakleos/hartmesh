@@ -1,8 +1,8 @@
-"""One check for characters nobody sees, at every place a configuration names something.
+"""One rule for characters nobody sees, at every place a configuration names something.
 
-What a place did with a bad value before is what it does with a new one, except
-that nothing which started before may stop starting: where a bad value refused
-the start, what was accepted until now is taken out and said in the log.
+An upgrade takes no name and no entry away. What was refused or left out before
+still is; what is only newly caught is taken out, said once in the log, and the
+rest stays.
 """
 
 import json
@@ -10,28 +10,20 @@ import logging
 
 import pytest
 
-from deerflow.config.hidden_characters import first_unseen_character
-from deerflow.config.identity_pack import plain
+from deerflow.config.hidden_characters import without_unseen
+from deerflow.config.identity_pack import read_identity
 from deerflow.config.job_catalog import load_jobs
 from deerflow.config.pack_list import Fault, read_text
 from deerflow.config.product_identity import Product
+from deerflow.config.starter_catalog import load_starters
 from deerflow.config.tenant_bundle import load_tenant_bundle
 from deerflow.config.ui_config import RoleConfig, UiConfig
 from deerflow.config.work_policy import WorkPolicy
+from deerflow.mcp.service_catalog import current_service_catalog
 
 TAG = "\U000e0041"
-UNSEEN = [
-    TAG,
-    "\ue000",  # private use
-    "\U000f0000",  # private use, a further plane
-    "\u0378",  # unassigned
-    "\ufffe",  # no character at all
-    "\u2800",  # blank braille
-    "\u00ad",
-    "\u2060",
-    "\ud800",
-    "a" + "\u0301" * 9,
-]
+#: Only newly caught: each of these was shown before.
+NEW = [TAG, "\ue000", "\U000f0000", "\u0378", "\ufffe", "\u2800", "\u00ad", "\u2060"]
 SEEN = [
     "Müller & Söhne",
     "Mu\u0308ller",
@@ -48,6 +40,7 @@ SEEN = [
     "ᠠ\u180bᠠ",
     "商店\u3000東京",
     "葛\U000e0100城",
+    "Example\u200dAssist",
     "\U000323b0",  # an ideograph newer than these tables
     "\U0001fae9 Tea",  # an emoji newer than these tables
     "Tea ☕\ufe0f",
@@ -57,30 +50,128 @@ SEEN = [
 ]
 
 
-@pytest.mark.parametrize("text", UNSEEN)
-def test_what_nobody_sees_is_found(text):
-    assert first_unseen_character(f"Acme {text} Works", joiners_anywhere=True) is not None
+def cleaned(value):
+    return without_unseen(value, where="a setting", stand_in="")
+
+
+@pytest.fixture(autouse=True)
+def heard(caplog):
+    caplog.set_level(logging.WARNING)
+
+
+def warned(caplog, setting):
+    return [record.getMessage() for record in caplog.records if setting in record.getMessage()]
+
+
+@pytest.mark.parametrize("unseen", NEW)
+def test_what_nobody_sees_is_taken_out(unseen):
+    assert cleaned(f"Acme{unseen} Works") == "Acme Works"
+
+
+@pytest.mark.parametrize("text", ["a" + "\u0301" * 30, "Acme\ufe0f\ufe0f", "Acme\U000e0100\U000e0101", "Acme\u200d\u200c"])
+def test_piles_of_marks_and_runs_of_selectors_are_cut(text):
+    assert cleaned(text) != text
+    assert cleaned(cleaned(text)) == cleaned(text)
 
 
 @pytest.mark.parametrize("text", SEEN)
 def test_names_in_the_scripts_people_write_are_left_alone(text):
-    assert first_unseen_character(text, joiners_anywhere=True) is None
+    assert cleaned(text) == text
     assert UiConfig(product_name=text).product_name == text
     assert read_text(text, "name", 60) == text
-    assert plain(text)
 
 
-@pytest.mark.parametrize("unseen", UNSEEN[:8])
-def test_the_lists_that_leave_an_entry_out_do_so(unseen, tmp_path):
-    with pytest.raises(Fault, match="an invisible character"):
-        read_text(f"Acme{unseen}", "title", 60)
-    assert not plain(f"Acme{unseen}")
+def starter(identifier, title):
+    return {"id": identifier, "does": "speak", "title": {"en": title, "zh": title}, "text": {"en": "Say it", "zh": "说"}}
+
+
+@pytest.mark.parametrize("unseen", NEW)
+def test_a_starter_stays(unseen, tmp_path, caplog):
+    rows = [starter("one", f"Talk{unseen}"), starter("two", "Talk")]
+    (tmp_path / "starters.json").write_text(json.dumps({"format": 1, "starters": rows}), encoding="utf-8")
+    for _ in range(2):
+        found = load_starters(None, tmp_path)
+    # Two rows may come to read alike; only an id written twice leaves one out.
+    assert [(row.id, row.title["en"]) for row in found.rows] == [("one", "Talk"), ("two", "Talk")]
+    assert found.problems == ()
+    assert len(warned(caplog, "customer's starters.json: starters[1].title.en")) <= 1
+
+
+def test_the_warning_names_the_setting_once(tmp_path, caplog):
+    (tmp_path / "starters.json").write_text(json.dumps([{"id": "once", "title": "Only\u2800 once", "prompt": "Write "}]), encoding="utf-8")
+    for _ in range(3):
+        load_starters(None, tmp_path)
+    assert len(warned(caplog, "customer's starters.json: starters[1].title")) == 1
+
+
+def job(**changes):
+    words = {"en": "Buy", "zh": "买"}
+    return {"id": "buying", "title": words, "text": words, "name": words, "instructions": words, **changes}
+
+
+def jobs(tmp_path, *entries, document=None):
+    (tmp_path / "roles.json").write_text(json.dumps(document or {"format": 1, "roles": list(entries)}), encoding="utf-8")
+    return load_jobs(None, str(tmp_path), [], current_service_catalog())
+
+
+@pytest.mark.parametrize("unseen", ["\ue000", "\u0378", "\u2800", "\U000f0000"])
+def test_a_job_stays(unseen, tmp_path, caplog):
+    found = jobs(tmp_path, job(name={"en": f"Buy{unseen}er", "zh": "买"}, first={"en": f"Buy{unseen} ", "zh": "买"}))
+    assert [(entry.id, entry.name["en"], entry.first["en"]) for entry in found.jobs] == [("buying", "Buyer", "Buy ")]
+    assert len(warned(caplog, "roles[1].name.en")) == 1
+
+
+@pytest.mark.parametrize("unseen", [TAG, "\u00ad", "\u2060", "\u0085"])
+def test_a_job_left_out_before_is_still_left_out(unseen, tmp_path):
+    found = jobs(tmp_path, job(name={"en": f"Buy{unseen}er", "zh": "买"}))
+    assert "buying" not in [entry.id for entry in found.jobs] and found.problems
+
+
+def test_an_entry_with_nothing_left_to_read_is_left_out():
+    for text in ("\ue000", TAG, "\u2800"):
+        with pytest.raises(Fault, match="nothing that can be seen"):
+            read_text(text, "title", 60)
+    with pytest.raises(Fault, match="control or reordering"):
+        read_text("Bu\u200byer", "title", 60)
+
+
+@pytest.mark.parametrize("unseen", NEW)
+def test_the_names_of_a_tenant_bundle_stay(unseen, tmp_path, caplog):
     (tmp_path / "brand.json").write_text(json.dumps({"company_name": f"Acme{unseen}"}), encoding="utf-8")
-    (tmp_path / "provider.json").write_text(json.dumps({"display_name": f"Acme{unseen}"}), encoding="utf-8")
+    (tmp_path / "provider.json").write_text(json.dumps({"display_name": f"Host{unseen}"}), encoding="utf-8")
+    for _ in range(2):
+        bundle = load_tenant_bundle(tmp_path)
+    assert (bundle.company_name, bundle.provider_name, bundle.problems) == ("Acme", "Host", ())
+    assert len(warned(caplog, "brand.json: company_name")) <= 1
+
+
+def test_a_tenant_name_with_nothing_left_is_left_out(tmp_path):
+    (tmp_path / "brand.json").write_text(json.dumps({"company_name": "\ue000"}), encoding="utf-8")
+    (tmp_path / "provider.json").write_text(json.dumps({"display_name": "\u2800"}), encoding="utf-8")
     bundle = load_tenant_bundle(tmp_path)
-    assert bundle.company_name is None and bundle.provider_name is None
-    assert any("company_name" in problem for problem in bundle.problems)
-    assert any("display_name" in problem for problem in bundle.problems)
+    assert bundle.company_name is None and bundle.provider_name is None and len(bundle.problems) == 2
+
+
+def identity(tmp_path, product, provider):
+    folder = tmp_path / "identity"
+    folder.mkdir()
+    url = "https://support.example.com/\u00adhelp"
+    (folder / "identity.json").write_text(json.dumps({"format": 1, "product": {"name": product}, "provider": {"name": provider, "support_url": url}}), encoding="utf-8")
+    return read_identity(str(tmp_path)), url
+
+
+@pytest.mark.parametrize("unseen", NEW)
+def test_the_identity_of_a_pack_stays(unseen, tmp_path, caplog):
+    record, url = identity(tmp_path, f"Acme{unseen}", f"Host{unseen}")
+    # The address is no name: it is used as it is written, as before.
+    assert (record.name, record.provider, record.problems) == ("Acme", {"name": "Host", "support_url": url}, [])
+    assert record.report(f"Acme{unseen}")[1] is False
+    assert len(warned(caplog, "identity.json: product.name")) <= 1
+
+
+def test_an_identity_with_nothing_left_is_unusable(tmp_path):
+    record, _ = identity(tmp_path, "\ue000", "Host")
+    assert record.name is None and record.problems
 
 
 def role(**changes):
@@ -88,16 +179,15 @@ def role(**changes):
 
 
 def test_a_configured_name_that_started_before_still_starts(caplog):
-    caplog.set_level(logging.WARNING)
     ui = UiConfig(product_name=f"Ac{TAG}me\u2800", roles=[role(name="Bu\ue000yer", soul=f"Buy.\n{TAG}Carefully.")])
     assert ui.product_name == "Acme"
     assert (ui.roles[0].name, ui.roles[0].soul) == ("Buyer", "Buy.\nCarefully.")
-    assert "ui.product_name" in caplog.text and "role buyer: name" in caplog.text
+    assert warned(caplog, "ui.product_name") and warned(caplog, "role buyer: name")
     assert TAG not in caplog.text
     assert Product(name="Acme\ue000", logo="assets/a.png", browser_icon="assets/b.png").name == "Acme"
 
 
-def test_a_name_of_nothing_anybody_sees_gets_a_stand_in():
+def test_a_required_name_of_nothing_anybody_sees_gets_a_stand_in():
     ui = UiConfig(product_name=TAG, roles=[role(name="\u2800", description=TAG, soul="\ue000")])
     assert ui.product_name == "HartMesh"
     assert (ui.roles[0].name, ui.roles[0].description, ui.roles[0].soul) == ("buyer", "buyer", "buyer")
@@ -111,23 +201,12 @@ def test_what_was_refused_before_is_still_refused():
 
 
 def test_a_work_policy_label_is_cleaned_wherever_it_is_read(caplog):
-    caplog.set_level(logging.WARNING)
     labels = [f"Ord{TAG}ers\u202e", "Returns\nand\trefunds", "\u2800"]
     policy = WorkPolicy(responsibilities=[{"key": f"k{n}", "label": label} for n, label in enumerate(labels)])
     assert [item.label for item in policy.responsibilities] == ["Orders", "Returns and refunds", "k2"]
-    assert "work_policy" in caplog.text
+    assert warned(caplog, "work_policy")
 
 
-def test_the_old_role_list_read_as_jobs_is_checked_too(tmp_path):
-    (tmp_path / "roles.json").write_text(json.dumps([role(name=f"Bu{TAG}yer")]), encoding="utf-8")
-    from deerflow.mcp.service_catalog import current_service_catalog
-
-    found = load_jobs(None, str(tmp_path), [], current_service_catalog())
-    assert [job.title["en"] for job in found.jobs] == ["Buyer"]
-
-
-@pytest.mark.parametrize("run", ["\ufe0f\ufe0f", "\U000e0100\U000e0101", "\u200d\u200c"])
-def test_a_run_of_selectors_or_joiners_is_found_in_a_name(run):
-    assert first_unseen_character(f"Acme{run} Works", joiners_anywhere=True) is not None
-    assert first_unseen_character(f"Acme{run[0]} Works", joiners_anywhere=True) is None
-    assert first_unseen_character(f"Acme{run[0]} Works") is not None
+def test_the_old_role_list_read_as_jobs_keeps_its_entry(tmp_path):
+    found = jobs(tmp_path, document=[role(name=f"Bu{TAG}yer")])
+    assert [entry.title["en"] for entry in found.jobs] == ["Buyer"]
