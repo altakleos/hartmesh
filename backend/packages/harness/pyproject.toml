@@ -6,6 +6,10 @@ requires-python = ">=3.12"
 dependencies = [
     "agent-client-protocol>=0.4.0",
     "agent-sandbox>=0.0.30",
+    # Floor matters: before 4.16.0 a Stop or a time limit that arrived just as a
+    # connection was made was lost, and the work went on. httpx, the model
+    # clients and MCP all connect through anyio.
+    "anyio>=4.16.0",
     "beautifulsoup4>=4.12",
     "html5lib>=1.1",
     "croniter>=6.0.0",
