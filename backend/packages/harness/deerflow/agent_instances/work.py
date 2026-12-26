@@ -393,8 +393,8 @@ class AgentWork:
             result["work"] = [self._execution_projection(record, availability) for record in result["work"]]
         return result
 
-    async def list_page(self, *, actor, instance_id, limit=100, cursor=None, as_of=None):
-        """Read one creation-ordered page; mutable status never moves its key."""
+    async def list_page(self, *, actor, instance_id, limit=100, cursor=None, as_of=None, work_ids=None):
+        """Read one creation-ordered page; mutable status never moves its key. ``work_ids`` reads only those of it."""
         from deerflow.agent_instances.paging import PageCursor
 
         basis = PageCursor.read(actor=actor, instance=instance_id, view="work", limit=limit, cursor=cursor, as_of=as_of)
@@ -410,6 +410,8 @@ class AgentWork:
                     .order_by(AgentWorkRow.created_at, AgentWorkRow.id)
                     .limit(limit + 1)
                 )
+                if work_ids is not None:
+                    query = query.where(AgentWorkRow.id.in_(work_ids))
                 rows = list((await session.execute(query)).all())
                 items = await self._project_all(session, actor, [(parent, self._snapshot(row), attempt) for row, parent, attempt in rows[:limit]])
                 following = basis.next(rows[limit - 1][0]) if len(rows) > limit else None

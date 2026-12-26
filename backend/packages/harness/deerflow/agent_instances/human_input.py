@@ -203,8 +203,8 @@ class HumanInput:
                     matched += 1
             return {"requests": page, "counts": counts, "has_more": matched > offset + limit, "execution_available": False}
 
-    async def list_page(self, *, actor, view, instance_id, limit=100, cursor=None, as_of=None, can_write=True):
-        """Fill an authorized page across bounded SQL batches of stable keys."""
+    async def list_page(self, *, actor, view, instance_id, limit=100, cursor=None, as_of=None, can_write=True, work_ids=None):
+        """Fill an authorized page across bounded SQL batches of stable keys. ``work_ids`` reads only the questions of those assignments."""
         from deerflow.agent_instances.paging import PageCursor, stored_time
 
         if type(can_write) is not bool:
@@ -232,6 +232,8 @@ class HumanInput:
                         .order_by(HumanInputRequestRow.created_at, HumanInputRequestRow.id)
                         .limit(100)
                     )
+                    if work_ids is not None:
+                        query = query.where(HumanInputRequestRow.work_id.in_(work_ids))
                     rows = list((await session.execute(query)).all())
                     for (row, _parent, _work), value in zip(rows, await self._project_all(session, actor, rows, can_write=can_write), strict=True):
                         if view == "all" or self._bucket(value, row) == view:

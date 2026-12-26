@@ -30,9 +30,9 @@ class WorkViewsReader(WorkDetailsReader):
     async def read_page(self, link, cursor):
         async def perform():
             frame = await self.page(link, cursor)
-            details = tuple([await self.detail(link, record["id"]) for record in frame["work"]])
             snapshot = await self._list_snapshot(link, cursor)
-            projection = WorkPageProjection(self, link, frame, details, snapshot)
+            # One authority read qualifies every displayed detail at once.
+            projection = WorkPageProjection(self, link, frame, None, snapshot)
             await current_attention(self, link, projection=projection)
             return projection.source
 
@@ -52,7 +52,11 @@ class WorkPageProjection:
     def __init__(self, reader, link, frame, details, snapshot, *, expected=None):
         self.reader, self.link = reader, link
         self.frame, self.snapshot, self.expected = deepcopy(frame), snapshot if type(snapshot) is str else snapshot_signature(snapshot), deepcopy(expected)
-        self.details = {source.record["id"]: WorkDetailProjection(reader, link, source.record, source.request, expected=source) for source in details}
+        if details is None:
+            requests = {request["id"]: request for request in frame["requests"]}
+            self.details = {record["id"]: WorkDetailProjection(reader, link, record, requests.get(record["human_input_request_id"])) for record in frame["work"]}
+        else:
+            self.details = {source.record["id"]: WorkDetailProjection(reader, link, source.record, source.request, expected=source) for source in details}
         self.source = None
 
     def extend(self, query):

@@ -27,10 +27,11 @@ class AttentionReader(WorkListMethods):
     async def _current(self, captured):
         return await current_attention(self, captured)
 
-    async def collect(self, link, *, as_of):
-        return await await_drained(self._collect(link, as_of=utc(as_of)))
+    async def collect(self, link, *, as_of, work_ids=None):
+        """Everything the person reads, or of it only the ``work_ids`` that a page shows."""
+        return await await_drained(self._collect(link, as_of=utc(as_of), work_ids=work_ids))
 
-    async def _collect(self, link, *, as_of):
+    async def _collect(self, link, *, as_of, work_ids=None):
         basis = await self._current(link)
         held = basis[0]
         actor = PrincipalRef("human", link.owner_user_id)
@@ -38,7 +39,7 @@ class AttentionReader(WorkListMethods):
         async def complete(service, **kwargs):
             cursor, seen, items = None, set(), {}
             while True:
-                page = await service.list_page(actor=actor, instance_id=link.agent_ref, limit=100, cursor=cursor, as_of=as_of, **kwargs)
+                page = await service.list_page(actor=actor, instance_id=link.agent_ref, limit=100, cursor=cursor, as_of=as_of, work_ids=work_ids, **kwargs)
                 for item in page["items"]:
                     items[item["id"]] = item
                 cursor = page["next_cursor"]
