@@ -75,6 +75,7 @@ class EndpointStub:
         self.protocol_version: str | None = None
         self.tool_answers: dict[str, dict[str, Any]] = {}
         self.output_schema: dict[str, Any] | None = None  # The listed tool's ``outputSchema``.
+        self.tool_name: str | None = None  # The listed tool's name, if not the usual one.
         self.input_schema: dict[str, Any] | None = None  # The listed tool's ``inputSchema``, if not the usual one.
         self.serves = "handshake"
         self.stateless_media = "json"
@@ -160,6 +161,8 @@ class EndpointStub:
             answer["result"]["protocolVersion"] = self.protocol_version
         if method == "tools/list" and self.output_schema is not None:
             answer["result"]["tools"] = [{**tool, "outputSchema": self.output_schema} for tool in answer["result"]["tools"]]
+        if method == "tools/list" and self.tool_name is not None:
+            answer["result"]["tools"] = [{**tool, "name": self.tool_name} for tool in answer["result"]["tools"]]
         if method == "tools/list" and self.input_schema is not None:
             answer["result"]["tools"] = [{**tool, "inputSchema": self.input_schema} for tool in answer["result"]["tools"]]
         if method == "tools/call" and (scripted := self.tool_answers.get((message.get("params") or {}).get("name"))) is not None:

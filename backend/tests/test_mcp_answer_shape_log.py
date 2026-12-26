@@ -24,8 +24,8 @@ from support.service_installation import service_installation  # noqa: F401 - fi
 
 from deerflow.config.extensions_config import ExtensionsConfig
 from deerflow.mcp import service_connections as runtime
-from deerflow.mcp.remote_calls import call_remote_tool, list_remote_tools
 from deerflow.mcp.tools import get_mcp_tools_by_server
+from deerflow.mcp.wire import call_remote_tool, list_remote_tools
 
 SECRETS = ("pat@example.com", "Draft of the quarterly numbers", "x7-amber-lantern", "dee@example.org", "1234567890", "stub-host")
 
@@ -54,7 +54,7 @@ async def test_remote_session_failure_has_one_shape_and_no_body(caplog, monkeypa
         yield client
         raise failure
 
-    monkeypatch.setattr("langchain_mcp_adapters.sessions.create_session", session)
+    monkeypatch.setattr("deerflow.mcp.wire.open_remote_session", session)
     with pytest.raises(ExceptionGroup) as caught:
         if tool == "tools/list":
             await list_remote_tools({"url": url}, server="address")
@@ -133,7 +133,7 @@ async def test_without_an_output_schema_no_key_is_named(caplog):
 
 
 def test_the_line_is_cut_at_two_thousand_characters(caplog):
-    from deerflow.mcp.remote_calls import answer_shape
+    from deerflow.mcp.answer_shape import answer_shape
 
     caplog.set_level(logging.INFO, logger="deerflow.mcp.answer_shape")
     answer_shape(server="catalogue:" + "s" * 2500, tool="echo", protocol=None)

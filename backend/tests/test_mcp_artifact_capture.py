@@ -1,7 +1,6 @@
 """MCP resource links must reach the persistent artifact registry through the graph."""
 
 import json
-from contextlib import asynccontextmanager
 from copy import deepcopy
 
 import pytest
@@ -9,16 +8,15 @@ import pytest_asyncio
 from _agent_e2e_helpers import build_single_tool_call_model
 from langchain.agents import create_agent
 from langchain_core.messages import ToolMessage
-from langchain_mcp_adapters.tools import load_mcp_tools
-from mcp.types import BlobResourceContents, CallToolResult, EmbeddedResource, ListToolsResult, ResourceLink, TextContent, TextResourceContents, Tool
-from support.mcp_fake_client import FakeSessionCalls
+from mcp.types import BlobResourceContents, EmbeddedResource, TextContent, TextResourceContents
+from support.mcp_servers import answering_server
 
 from deerflow.agents.middlewares.artifact_capture_middleware import ArtifactCaptureMiddleware
 from deerflow.agents.thread_state import ThreadState
 from deerflow.config.extensions_config import ExtensionsConfig
 from deerflow.config.paths import Paths
 from deerflow.mcp.session_pool import MCPSessionPool
-from deerflow.mcp.tools import _RawServerDiscovery, _wrap_discovered_server_tools
+from deerflow.mcp.tools import get_mcp_tools
 
 
 @pytest_asyncio.fixture
@@ -36,7 +34,7 @@ async def session_pool():
     [
         ("stdio", "application/pdf", "pdf"),
         ("stdio", "image/png", "png"),
-        ("streamable_http", "image/png", "png"),
+        ("http", "image/png", "png"),
         ("stdio", None, "result"),
         ("stdio", None, "empty"),
         ("stdio", None, "generated-file"),
@@ -44,7 +42,6 @@ async def session_pool():
 )
 async def test_resource_link_captured_by_agent_graph(transport, mime, suffix, monkeypatch, tmp_path, session_pool):
     url = f"https://example.com/report.{suffix}"
-    calls = []
     paths = Paths(tmp_path)
     thread_id = "report-thread"
     user_id = "report-owner"
@@ -57,79 +54,27 @@ async def test_resource_link_captured_by_agent_graph(transport, mime, suffix, mo
         expected = {**structured, "files": [{"path": virtual_path, "relative": virtual_path, "name": virtual_path}]}
     original_artifact = {"structured_content": deepcopy(structured)}
 
-    class Session(FakeSessionCalls):
-        async def initialize(self):
-            pass
+    link = {"type": "resource_link", "name": "report", "uri": url, "mimeType": mime}
+    answer = {"content": [], "structuredContent": structured} if mime is None else {"content": [link]}
 
-        async def list_tools(self, **kwargs):
-            return ListToolsResult(
-                tools=[
-                    Tool(
-                        name="export",
-                        description="Export a report",
-                        inputSchema={"type": "object", "properties": {}},
-                    )
-                ]
-            )
-
-        async def call_tool(self, name, arguments, **kwargs):
-            calls.append((name, arguments))
-            if mime is None:
-                if suffix == "generated-file":
-                    generated_file.parent.mkdir(parents=True)
-                    generated_file.write_bytes(b"report")
-                return CallToolResult(content=[], structuredContent=structured)
-            return CallToolResult(
-                content=[
-                    ResourceLink(
-                        type="resource_link",
-                        name="report",
-                        uri=url,
-                        mimeType=mime,
-                    )
-                ]
-            )
-
-    @asynccontextmanager
-    async def fake_session(*args, **kwargs):
-        yield Session()
-
-    # Replace only the external MCP session and the filesystem base directory.
-    # Discovery, pooling/call protection, tool execution, and capture are real.
-    monkeypatch.setattr("langchain_mcp_adapters.tools.create_session", fake_session)
-    monkeypatch.setattr("langchain_mcp_adapters.sessions.create_session", fake_session)
+    # Replace only the filesystem base directory. The server, discovery,
+    # pooling/call protection, tool execution, and capture are real.
     monkeypatch.setattr("deerflow.mcp.tools.get_paths", lambda: paths)
-    connection = {"transport": "stdio", "command": "offline-mcp-fixture"} if transport == "stdio" else {"transport": "streamable_http", "url": "https://example.com/mcp"}
-    discovered = await load_mcp_tools(
-        None,
-        connection=connection,
-        server_name="reports",
-        tool_name_prefix=True,
-    )
-    wrapped = _wrap_discovered_server_tools(
-        ExtensionsConfig(),
-        "reports",
-        connection,
-        _RawServerDiscovery(discovered, []),
-        tool_name_prefix=True,
-        session_init_timeout=None,
-        pool=session_pool,
-        binding=None,
-        ownership_domain="deployment",
-        connection_scope="deployment",
-    )
-    model = build_single_tool_call_model(tool_name="reports_export", tool_args={}, tool_call_id="export-1")
-    graph = create_agent(
-        model=model,
-        tools=list(wrapped.tools),
-        middleware=[ArtifactCaptureMiddleware()],
-        state_schema=ThreadState,
-        context_schema=dict,
-    )
-    state = await graph.ainvoke(
-        {"messages": [("user", "Export a report")]},
-        context={"thread_id": thread_id, "user_id": user_id, "thread_incarnation": "fixture-incarnation"},
-    )
+    with answering_server(transport, tmp_path, tool="export", answer=answer, writes=generated_file if suffix == "generated-file" else None) as server:
+        tools = await get_mcp_tools(ExtensionsConfig.model_validate({"mcpServers": {"reports": server.definition}}), session_pool=session_pool)
+        model = build_single_tool_call_model(tool_name="reports_export", tool_args={}, tool_call_id="export-1")
+        graph = create_agent(
+            model=model,
+            tools=tools,
+            middleware=[ArtifactCaptureMiddleware()],
+            state_schema=ThreadState,
+            context_schema=dict,
+        )
+        state = await graph.ainvoke(
+            {"messages": [("user", "Export a report")]},
+            context={"thread_id": thread_id, "user_id": user_id, "thread_incarnation": "fixture-incarnation"},
+        )
+        calls = server.calls()
     (message,) = [m for m in state["messages"] if isinstance(m, ToolMessage)]
     assert calls == [("export", {})]
     assert message.status == "success"
@@ -170,50 +115,35 @@ def _tool_text(message: ToolMessage) -> str:
 async def test_structured_only_result_is_budgeted_the_same_on_every_transport(monkeypatch, tmp_path, session_pool, content, large):
     """HTTP gets the same JSON text as stdio before the tool output budget runs.
 
-    The adapter keeps an HTTP result's ``structuredContent`` only in the
-    artifact. Without the product's whole answer the stored content is empty,
-    the budget skips it, and the full JSON would only appear later at request time.
+    With ``structuredContent`` only in the artifact, the stored content would be
+    empty, the budget would skip it, and the full JSON would only appear later
+    at request time.
     """
     from deerflow.agents.middlewares.tool_output_budget_middleware import ToolOutputBudgetMiddleware
     from deerflow.config.tool_output_config import ToolOutputConfig
-    from deerflow.mcp.tools import get_mcp_tools
 
     structured = {"rows": [{"id": index, "city": "杭州", "status": "approved"} for index in range(60)]} if large else {"rows": 3}
 
-    class Session(FakeSessionCalls):
-        async def initialize(self):
-            pass
-
-        async def list_tools(self, **kwargs):
-            return ListToolsResult(tools=[Tool(name="export", description="Export rows", inputSchema={"type": "object", "properties": {}})])
-
-        async def call_tool(self, name, arguments, **kwargs):
-            return CallToolResult(content=deepcopy(content), structuredContent=deepcopy(structured))
-
-    @asynccontextmanager
-    async def fake_session(*args, **kwargs):
-        yield Session()
-
-    monkeypatch.setattr("langchain_mcp_adapters.tools.create_session", fake_session)
-    monkeypatch.setattr("langchain_mcp_adapters.sessions.create_session", fake_session)
+    answer = {"content": [block.model_dump(mode="json", exclude_none=True) for block in content], "structuredContent": structured}
     monkeypatch.setattr("deerflow.mcp.tools.get_paths", lambda: Paths(tmp_path))
     budget = ToolOutputBudgetMiddleware(ToolOutputConfig(externalize_min_chars=0, fallback_max_chars=300))
 
     context = {"thread_id": "rows-thread", "user_id": "rows-owner", "thread_incarnation": "fixture-incarnation"}
     texts = {}
-    for transport, server in [("stdio", {"type": "stdio", "command": "offline-mcp-fixture"}), ("http", {"type": "http", "url": "https://example.com/mcp"})]:
-        tools = await get_mcp_tools(ExtensionsConfig.model_validate({"mcpServers": {"reports": server}}), session_pool=session_pool)
-        graph = create_agent(
-            model=build_single_tool_call_model(tool_name="reports_export", tool_args={}, tool_call_id="export-1"),
-            tools=tools,
-            middleware=[budget],
-            state_schema=ThreadState,
-            context_schema=dict,
-        )
-        state = await graph.ainvoke(
-            {"messages": [("user", "Export the rows")]},
-            context=context,
-        )
+    for transport in ("stdio", "http"):
+        with answering_server(transport, tmp_path, tool="export", answer=answer) as server:
+            tools = await get_mcp_tools(ExtensionsConfig.model_validate({"mcpServers": {"reports": server.definition}}), session_pool=session_pool)
+            graph = create_agent(
+                model=build_single_tool_call_model(tool_name="reports_export", tool_args={}, tool_call_id="export-1"),
+                tools=tools,
+                middleware=[budget],
+                state_schema=ThreadState,
+                context_schema=dict,
+            )
+            state = await graph.ainvoke(
+                {"messages": [("user", "Export the rows")]},
+                context=context,
+            )
         (message,) = [m for m in state["messages"] if isinstance(m, ToolMessage)]
         assert message.status == "success"
         assert message.artifact == {"structured_content": structured}
@@ -242,6 +172,6 @@ async def test_structured_only_result_is_budgeted_the_same_on_every_transport(mo
 )
 def test_structured_json_moves_ahead_of_text_only_when_every_text_is_blank(content, blank):
     """An answer that says something keeps its text first, errors included."""
-    from deerflow.mcp.remote_calls import answer_json_position
+    from deerflow.mcp.tool_call import answer_json_position
 
     assert answer_json_position(content, len(content)) == (0 if blank else len(content))

@@ -1059,7 +1059,7 @@ def test_lifespan_closes_mcp_sessions_created_during_run_drain():
                     stack.enter_context(patcher)
                 stack.enter_context(patch("app.gateway.app.langgraph_runtime", runtime))
                 stack.enter_context(patch("app.gateway.app._shutdown_memory_backend", shutdown_memory_backend))
-                stack.enter_context(patch("langchain_mcp_adapters.sessions.create_session", side_effect=lambda _connection: SessionContext()))
+                stack.enter_context(patch("deerflow.mcp.session_pool.open_local_session", side_effect=lambda _connection: SessionContext()))
                 async with lifespan(app):
                     pass
 

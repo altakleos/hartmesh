@@ -10,7 +10,7 @@ from unittest.mock import AsyncMock, MagicMock
 import httpx
 import pytest
 from langchain_core.tools import StructuredTool
-from support.mcp_fake_client import remote_discovery_through_fake_client  # noqa: F401 - fixture
+from support.mcp_fake_client import listing_of
 
 from deerflow.config.extensions_config import ExtensionsConfig
 from deerflow.mcp.oauth import get_initial_oauth_headers
@@ -22,8 +22,6 @@ from deerflow.mcp.tools import (
     get_mcp_tools,
     get_mcp_tools_by_server,
 )
-
-pytestmark = pytest.mark.usefixtures("remote_discovery_through_fake_client")
 
 
 def _tool(name: str) -> StructuredTool:
@@ -178,7 +176,7 @@ async def test_wrap_failure_returns_empty_instead_of_partial_tools(monkeypatch):
             raise RuntimeError("wrap failed")
         return tool
 
-    monkeypatch.setattr("langchain_mcp_adapters.client.MultiServerMCPClient", FakeClient)
+    monkeypatch.setattr("deerflow.mcp.tools._list_server_tools", listing_of(FakeClient))
     _patch_common(monkeypatch)
     monkeypatch.setattr("deerflow.mcp.tools._make_session_pool_tool", fake_wrap)
 
@@ -223,7 +221,7 @@ async def test_task_configuration_error_waits_for_sibling_discovery(monkeypatch)
 
     manager = MagicMock()
     manager.has_oauth_servers.return_value = False
-    monkeypatch.setattr("langchain_mcp_adapters.client.MultiServerMCPClient", FakeClient)
+    monkeypatch.setattr("deerflow.mcp.tools._list_server_tools", listing_of(FakeClient))
     monkeypatch.setattr("deerflow.mcp.tools.get_mcp_task_oauth_token_manager", lambda config: manager)
     monkeypatch.setattr("deerflow.mcp.tools.get_initial_oauth_headers", AsyncMock(return_value={}))
     monkeypatch.setattr("deerflow.mcp.tools.build_mcp_tool_interceptors", lambda *args, **kwargs: [])
@@ -273,7 +271,7 @@ async def test_selected_stdio_isolation_builds_one_client_and_only_its_binding(m
         wrapped.append(server_name)
         return tool
 
-    monkeypatch.setattr("langchain_mcp_adapters.client.MultiServerMCPClient", FakeClient)
+    monkeypatch.setattr("deerflow.mcp.tools._list_server_tools", listing_of(FakeClient))
     monkeypatch.setattr("deerflow.mcp.tools.get_initial_oauth_headers", fake_oauth_headers)
     monkeypatch.setattr("deerflow.mcp.tools.build_mcp_tool_interceptors", lambda *args, **kwargs: [])
     monkeypatch.setattr("deerflow.mcp.tools._make_session_pool_tool", fake_wrapper)
@@ -320,7 +318,7 @@ async def test_each_selected_server_gets_its_own_single_server_client(monkeypatc
         async def get_tools(self, *, server_name=None):
             return [_tool(f"{server_name}_search")]
 
-    monkeypatch.setattr("langchain_mcp_adapters.client.MultiServerMCPClient", FakeClient)
+    monkeypatch.setattr("deerflow.mcp.tools._list_server_tools", listing_of(FakeClient))
     _patch_common(monkeypatch)
 
     result = await get_mcp_tools_by_server(config, server_names={"A", "B"})
@@ -356,7 +354,7 @@ async def test_each_client_gets_interceptors_built_from_only_its_server(monkeypa
         built_for.append(tuple(server_config.get_enabled_mcp_servers()))
         return [object()]
 
-    monkeypatch.setattr("langchain_mcp_adapters.client.MultiServerMCPClient", FakeClient)
+    monkeypatch.setattr("deerflow.mcp.tools._list_server_tools", listing_of(FakeClient))
     monkeypatch.setattr("deerflow.mcp.tools.get_initial_oauth_headers", AsyncMock(return_value={}))
     monkeypatch.setattr("deerflow.mcp.tools.build_mcp_tool_interceptors", fake_interceptors)
 
@@ -387,7 +385,7 @@ async def test_failed_discovery_is_absent_but_successful_empty_is_present(monkey
                 raise RuntimeError("offline")
             return []
 
-    monkeypatch.setattr("langchain_mcp_adapters.client.MultiServerMCPClient", FakeClient)
+    monkeypatch.setattr("deerflow.mcp.tools._list_server_tools", listing_of(FakeClient))
     _patch_common(monkeypatch)
 
     result = await get_mcp_tools_by_server(config)
@@ -484,7 +482,7 @@ async def test_get_mcp_tools_full_discovery_preserves_name_order_and_loads_confi
 
     from_file = MagicMock(return_value=config)
     monkeypatch.setattr("deerflow.mcp.tools.ExtensionsConfig.from_file", from_file)
-    monkeypatch.setattr("langchain_mcp_adapters.client.MultiServerMCPClient", FakeClient)
+    monkeypatch.setattr("deerflow.mcp.tools._list_server_tools", listing_of(FakeClient))
     _patch_common(monkeypatch)
 
     tools = await get_mcp_tools()
@@ -531,7 +529,7 @@ async def test_bindings_are_captured_before_the_first_discovery_await(monkeypatc
 
     monkeypatch.setattr("deerflow.mcp.tools.get_initial_oauth_headers", fake_oauth_headers)
     monkeypatch.setattr("deerflow.mcp.tools.build_mcp_tool_interceptors", lambda *args, **kwargs: [])
-    monkeypatch.setattr("langchain_mcp_adapters.client.MultiServerMCPClient", FakeClient)
+    monkeypatch.setattr("deerflow.mcp.tools._list_server_tools", listing_of(FakeClient))
 
     result = await get_mcp_tools_by_server(config, session_pool=pool)
 
@@ -602,7 +600,7 @@ async def test_personal_discovery_uses_personal_pool_domain_and_task_scope(monke
     monkeypatch.setattr("deerflow.mcp.tools.get_mcp_task_oauth_token_manager", deployment_manager)
     monkeypatch.setattr("deerflow.mcp.tools.get_initial_oauth_headers", AsyncMock(return_value={}))
     monkeypatch.setattr("deerflow.mcp.tools.build_mcp_tool_interceptors", lambda *args, **kwargs: [])
-    monkeypatch.setattr("langchain_mcp_adapters.client.MultiServerMCPClient", FakeClient)
+    monkeypatch.setattr("deerflow.mcp.tools._list_server_tools", listing_of(FakeClient))
     monkeypatch.setattr("deerflow.mcp.tools._make_session_pool_tool", fake_wrapper)
     monkeypatch.setattr("deerflow.mcp.tools._configure_task_tools_for_server", fake_configure)
 
@@ -636,7 +634,7 @@ async def test_stale_binding_propagates_before_any_client_is_built(monkeypatch):
         def __init__(self, connections, **kwargs):
             clients.append(set(connections))
 
-    monkeypatch.setattr("langchain_mcp_adapters.client.MultiServerMCPClient", FakeClient)
+    monkeypatch.setattr("deerflow.mcp.tools._list_server_tools", listing_of(FakeClient))
 
     with pytest.raises(StaleMCPBindingError):
         await get_mcp_tools_by_server(config, session_pool=pool)
@@ -674,7 +672,7 @@ async def test_task_configuration_error_propagates_from_grouped_discovery(monkey
 
     manager = MagicMock()
     manager.has_oauth_servers.return_value = False
-    monkeypatch.setattr("langchain_mcp_adapters.client.MultiServerMCPClient", FakeClient)
+    monkeypatch.setattr("deerflow.mcp.tools._list_server_tools", listing_of(FakeClient))
     monkeypatch.setattr("deerflow.mcp.tools.get_mcp_task_oauth_token_manager", lambda config: manager)
     monkeypatch.setattr("deerflow.mcp.tools.get_initial_oauth_headers", AsyncMock(return_value={}))
     monkeypatch.setattr("deerflow.mcp.tools.build_mcp_tool_interceptors", lambda *args, **kwargs: [])
@@ -694,8 +692,8 @@ async def test_selection_matching_only_unknown_or_disabled_names(monkeypatch, ca
     )
     client_calls: list = []
     monkeypatch.setattr(
-        "langchain_mcp_adapters.client.MultiServerMCPClient",
-        lambda *args, **kwargs: client_calls.append((args, kwargs)) or MagicMock(),
+        "deerflow.mcp.tools._list_server_tools",
+        listing_of(lambda *args, **kwargs: client_calls.append((args, kwargs)) or MagicMock()),
     )
     headers = AsyncMock(return_value={})
     monkeypatch.setattr("deerflow.mcp.tools.get_initial_oauth_headers", headers)
@@ -738,7 +736,7 @@ async def test_discovery_and_wrapper_use_the_same_session_init_timeout(monkeypat
         observed["discovery"] = timeout
         return await real_wait_for(awaitable, timeout)
 
-    monkeypatch.setattr("langchain_mcp_adapters.client.MultiServerMCPClient", FakeClient)
+    monkeypatch.setattr("deerflow.mcp.tools._list_server_tools", listing_of(FakeClient))
     monkeypatch.setattr("deerflow.mcp.tools.asyncio.wait_for", spy_wait_for)
     monkeypatch.setattr("deerflow.mcp.tools.get_initial_oauth_headers", AsyncMock(return_value={}))
     monkeypatch.setattr("deerflow.mcp.tools.build_mcp_tool_interceptors", lambda *a, **kw: [])
@@ -761,8 +759,6 @@ async def test_discovery_and_wrapper_use_the_same_session_init_timeout(monkeypat
 @pytest.mark.asyncio
 async def test_per_server_discovery_failure_log_redacts_resolved_credentials(monkeypatch, caplog):
     """A failed per-server discovery must not log a credential-bearing URL."""
-    from langchain_mcp_adapters import client as adapter_client
-
     secret = "s3cr3t-pass-123"
     config = _config({"A": {"enabled": True, "type": "http", "url": "https://alice@remote.test/mcp"}})
     _patch_common(monkeypatch)
@@ -781,7 +777,7 @@ async def test_per_server_discovery_failure_log_redacts_resolved_credentials(mon
                 response=httpx.Response(401, request=request),
             )
 
-    monkeypatch.setattr(adapter_client, "MultiServerMCPClient", FakeClient)
+    monkeypatch.setattr("deerflow.mcp.tools._list_server_tools", listing_of(FakeClient))
 
     with caplog.at_level("WARNING", logger="deerflow.mcp.tools"):
         result = await get_mcp_tools_by_server(config, server_names={"A"})

@@ -1,48 +1,44 @@
-"""Route remote discovery through a faked library client, for tests that fake one.
+"""Stand-ins for what the product asks of an MCP server, for tests that do not speak the protocol.
 
-The product lists the tools of an ``http`` or ``sse`` server itself
-(``deerflow.mcp.remote_calls``). Tests written against a fake
-``MultiServerMCPClient`` or ``load_mcp_tools`` control which tools a remote
-server returns through that fake; this fixture sends remote discovery to the
-fake exactly as the product did before it owned the listing, so those tests
-keep testing what they were written for. Tests of the wire use
-``support.mcp_endpoint_stubs`` instead.
+``listing_of`` replaces the discovery of one server
+(``deerflow.mcp.tools._list_server_tools``) by a fake that names the tools.
+Tests of the wire use ``support.mcp_endpoint_stubs``, tests of a local server
+``support.stdio_mcp_server``. ``remote_service`` answers calls of real remote
+tools at the last place before the network, with the connection that would be
+opened.
 """
 
 from __future__ import annotations
 
-import pytest
+from contextlib import contextmanager
+from unittest.mock import patch
+
+from mcp.types import CallToolResult, TextContent, Tool
 
 
-async def _through_library(prepared_client):
-    import langchain_mcp_adapters.tools as adapter_tools
+def listing_of(client):
+    """Discovery through ``client(connections, tool_interceptors=…).get_tools(server_name=…)``.
 
-    client = prepared_client.client
-    if prepared_client.tool_name_prefix:
-        return await client.get_tools(server_name=prepared_client.server_name)
-    return await adapter_tools.load_mcp_tools(
-        None,
-        connection=prepared_client.connection,
-        callbacks=client.callbacks,
-        server_name=prepared_client.server_name,
-        tool_interceptors=client.tool_interceptors,
-        tool_name_prefix=False,
-    )
-
-
-@pytest.fixture
-def remote_discovery_through_fake_client(monkeypatch):
-    monkeypatch.setattr("deerflow.mcp.tools._list_remote_server_tools", _through_library)
-
-
-class FakeSessionCalls:
-    """For a fake ``ClientSession`` with ``call_tool``: the request the product sends instead.
-
-    The product calls a remote tool with ``send_request`` (``remote_calls``);
-    this answers it from the fake's own ``call_tool``.
+    ``client`` is made for each server with that server's connection alone.
     """
 
-    async def send_request(self, request, result_type, *args, **kwargs):
-        params = request.root.params
-        result = await self.call_tool(params.name, params.arguments)
-        return result_type.model_validate(result.model_dump(by_alias=True, exclude_none=True))
+    async def list_server_tools(prepared):
+        made = client({prepared.server_name: prepared.connection}, tool_interceptors=prepared.tool_interceptors, tool_name_prefix=prepared.tool_name_prefix)
+        return await made.get_tools(server_name=prepared.server_name)
+
+    return list_server_tools
+
+
+@contextmanager
+def remote_service(opened, *, tool="act"):
+    """Every remote server has one *tool*, which answers ``done``; ``opened(connection)`` sees each call's connection."""
+
+    async def listed(connection, **_kwargs):
+        return [Tool(name=tool, inputSchema={"type": "object", "properties": {}})]
+
+    async def called(connection, name, arguments, **_kwargs):
+        opened(connection)
+        return CallToolResult(content=[TextContent(type="text", text="done")])
+
+    with patch("deerflow.mcp.tools.list_remote_tools", listed), patch("deerflow.mcp.wire.call_remote_tool", called):
+        yield

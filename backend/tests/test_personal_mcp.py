@@ -14,7 +14,7 @@ import pytest
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 from langchain_core.tools import ToolException
-from support.mcp_fake_client import remote_discovery_through_fake_client  # noqa: F401 - fixture
+from support.mcp_fake_client import listing_of
 
 from app.gateway.routers import personal_mcp
 from deerflow.config.extensions_config import ExtensionsConfig
@@ -666,7 +666,6 @@ async def test_background_caller_keeps_only_recent_owners(personal_client, monke
 
 
 @pytest.mark.asyncio
-@pytest.mark.usefixtures("remote_discovery_through_fake_client")
 async def test_gateway_registers_driver_for_personal_only_task_toolsets(personal_client):
     from langchain_core.tools import StructuredTool
 
@@ -718,7 +717,7 @@ async def test_gateway_registers_driver_for_personal_only_task_toolsets(personal
         patch("deerflow.config.extensions_config.ExtensionsConfig.from_file", return_value=deployment),
         patch("app.mcp_tasks.McpTaskService.start", AsyncMock()),
         patch("app.mcp_tasks.McpTaskService.stop", AsyncMock()),
-        patch("langchain_mcp_adapters.client.MultiServerMCPClient", FakeClient),
+        patch("deerflow.mcp.tools._list_server_tools", listing_of(FakeClient)),
     ):
         async with lifespan(app):
             assert not deployment.mcp_servers
@@ -779,7 +778,6 @@ def test_personal_mutation_storage_errors_have_fixed_details_and_server_logs(per
 
 
 @pytest.mark.asyncio
-@pytest.mark.usefixtures("remote_discovery_through_fake_client")
 async def test_unreachable_personal_task_server_keeps_other_personal_tools(personal_client):
     from langchain_core.tools import StructuredTool
 
@@ -810,7 +808,7 @@ async def test_unreachable_personal_task_server_keeps_other_personal_tools(perso
 
     with (
         patch("deerflow.mcp.tasks.runtime.is_mcp_task_runtime_available", return_value=True),
-        patch("langchain_mcp_adapters.client.MultiServerMCPClient", FakeClient),
+        patch("deerflow.mcp.tools._list_server_tools", listing_of(FakeClient)),
     ):
         personal = load_user_mcp_config("alice")
         tools = await _load("alice", personal)

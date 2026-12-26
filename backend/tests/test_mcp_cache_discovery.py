@@ -30,11 +30,12 @@ import threading
 
 import pytest
 from langchain_core.tools import StructuredTool
-from support.mcp_fake_client import remote_discovery_through_fake_client  # noqa: F401 - fixture
+from support.mcp_fake_client import listing_of, remote_service
 
 from deerflow.config.extensions_config import ExtensionsConfig
 from deerflow.mcp import cache as cache_module
 from deerflow.mcp import session_pool as session_pool_module
+from deerflow.mcp import tools as tools_module
 from deerflow.mcp.cache import (
     _AppliedMcpRevision,
     _binding_matches,
@@ -258,7 +259,7 @@ _DISCOVERY_TRACKED_GLOBALS = (
 
 
 @pytest.fixture()
-def discovery_cache(tmp_path, monkeypatch, remote_discovery_through_fake_client):  # noqa: F811
+def discovery_cache(tmp_path, monkeypatch):
     """Isolate cache coordination state, ``_server_tool_cache`` and the pool singleton."""
     saved = {name: getattr(cache_module, name, _DISCOVERY_MISSING) for name in _DISCOVERY_TRACKED_GLOBALS}
     cache_module._mcp_tools_cache = None
@@ -618,7 +619,7 @@ async def test_unchanged_server_oauth_is_not_refetched(discovery_cache, monkeypa
         async def get_tools(self, *, server_name=None):
             return [_structured_tool(server_name)]
 
-    monkeypatch.setattr("langchain_mcp_adapters.client.MultiServerMCPClient", FakeClient)
+    monkeypatch.setattr("deerflow.mcp.tools._list_server_tools", listing_of(FakeClient))
 
     await cache_module.initialize_mcp_tools()
     assert oauth_requests[-1] == {"A", "B"}
@@ -635,6 +636,12 @@ def _http(name: str, url: str | None = None) -> dict:
     return {"enabled": True, "type": "http", "url": url or f"https://{name.lower()}.test/mcp"}
 
 
+@pytest.fixture
+def remote_tools():
+    with remote_service(lambda connection: None, tool="probe"):
+        yield
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     "before,after,fail_once",
@@ -648,11 +655,8 @@ def _http(name: str, url: str | None = None) -> dict:
     ],
     ids=["add", "remove", "replace", "reorder", "equivalent-spelling", "failed-claim-retry"],
 )
-async def test_claim_time_interceptor_change_rewraps_unchanged_servers(discovery_cache, monkeypatch, before, after, fail_once):
+async def test_claim_time_interceptor_change_rewraps_unchanged_servers(discovery_cache, remote_tools, monkeypatch, before, after, fail_once):
     """A global change between reconciliation and the claim must reach every tool."""
-    from langchain_mcp_adapters.tools import convert_mcp_tool_to_langchain_tool
-    from mcp.types import CallToolResult, TextContent, Tool
-
     cfg = discovery_cache
     servers = {"A": _http("A"), "B": _http("B")}
     _write_config(cfg, servers, interceptors=before)
@@ -660,27 +664,13 @@ async def test_claim_time_interceptor_change_rewraps_unchanged_servers(discovery
     invoked: list[tuple[str, str]] = []
     fail_discovery = False
 
-    class OfflineSession:
-        async def call_tool(self, name, arguments, **kwargs):
-            return CallToolResult(content=[TextContent(type="text", text="ok")])
+    real_listing = tools_module._list_server_tools
 
-    class OfflineClient:
-        def __init__(self, connections, *, tool_interceptors, **kwargs):
-            self.tool_interceptors = tool_interceptors
-
-        async def get_tools(self, *, server_name):
-            discovered.append(server_name)
-            if fail_discovery:
-                raise RuntimeError("offline discovery failure")
-            return [
-                convert_mcp_tool_to_langchain_tool(
-                    OfflineSession(),
-                    Tool(name="probe", inputSchema={"type": "object", "properties": {}}),
-                    server_name=server_name,
-                    tool_interceptors=self.tool_interceptors,
-                    tool_name_prefix=True,
-                )
-            ]
+    async def list_server_tools(prepared):
+        discovered.append(prepared.server_name)
+        if fail_discovery:
+            raise RuntimeError("offline discovery failure")
+        return await real_listing(prepared)
 
     def resolve_builder(path):
         async def interceptor(request, handler):
@@ -689,7 +679,7 @@ async def test_claim_time_interceptor_change_rewraps_unchanged_servers(discovery
 
         return lambda: interceptor
 
-    monkeypatch.setattr("langchain_mcp_adapters.client.MultiServerMCPClient", OfflineClient)
+    monkeypatch.setattr(tools_module, "_list_server_tools", list_server_tools)
     monkeypatch.setattr("deerflow.mcp.tools.resolve_variable", resolve_builder)
     initial_tools = await cache_module.initialize_mcp_tools()
     initial_b = next(tool for tool in initial_tools if tool.name == "B_probe")

@@ -39,8 +39,8 @@ from deerflow.agents.middlewares.service_question_middleware import ServiceQuest
 from deerflow.config import synth_start
 from deerflow.mcp import service_catalog
 from deerflow.mcp import service_questions as words
-from deerflow.mcp.remote_calls import Replay, replaying
 from deerflow.mcp.service_questions import Choice, ServiceAsksFirst, ServiceForm
+from deerflow.mcp.wire import Replay, replaying
 from deerflow.persistence.agent_instances.model import AgentInstanceRow
 from deerflow.persistence.postgres_schema import dsn_with_search_path
 from deerflow.persistence.service_connections.model import ServiceConnectionRow

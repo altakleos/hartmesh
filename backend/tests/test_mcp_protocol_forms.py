@@ -24,7 +24,7 @@ from support.service_installation import service_installation  # noqa: F401 - fi
 
 from deerflow.config.extensions_config import ExtensionsConfig
 from deerflow.config.ui_config import UiConfig
-from deerflow.mcp import remote_calls, stateless_http
+from deerflow.mcp import remote_calls, stateless_http, wire
 from deerflow.mcp import service_connections as runtime
 from deerflow.mcp.service_connections import http_status_of
 from deerflow.mcp.service_questions import ServiceAsksFirst, input_responses
@@ -179,11 +179,11 @@ async def test_a_question_is_asked_and_its_answer_goes_back(serves):
         with pytest.raises(ServiceAsksFirst) as asked:
             await tool.ainvoke(call)
         question = asked.value
-        token = remote_calls.replaying.set(remote_calls.Replay("echo", question.request_state, input_responses(question.form, "ALLOW_THIS_TIME"), question.connection_binding, 1))
+        token = wire.replaying.set(wire.Replay("echo", question.request_state, input_responses(question.form, "ALLOW_THIS_TIME"), question.connection_binding, 1))
         try:
             answered = await tool.ainvoke(call)
         finally:
-            remote_calls.replaying.reset(token)
+            wire.replaying.reset(token)
         assert "done:ALLOW_THIS_TIME" in answered.content[0]["text"]
         [replay] = asking.replays
         assert replay["requestState"] == "opaque-state-1" and asking.mismatches == []
@@ -236,10 +236,10 @@ async def test_without_a_clear_yes_the_handshake_is_used_and_asking_stays_rare(r
         await tool.ainvoke({"text": "hello"})
         await tool.ainvoke({"text": "hello"})
         assert _asked(stub) == 1
-        clock.value += stateless_http.UNCLEAR_SECONDS + 1
+        clock.value += wire.UNCLEAR_SECONDS + 1
         await tool.ainvoke({"text": "hello"})
         assert _asked(stub) == {"long": 1, "short": 2}[kept]
-        clock.value += stateless_http.CLEAR_SECONDS + 1
+        clock.value += wire.CLEAR_SECONDS + 1
         await tool.ainvoke({"text": "hello"})
         assert _asked(stub) == {"long": 2, "short": 3}[kept]
         assert _methods(stub).count("tools/call") == 4
@@ -252,10 +252,10 @@ async def test_a_stateless_service_in_use_is_not_asked_again(clock):
         stub.serves = "stateless"
         [tool] = await _tools(stub)
         for _ in range(3):
-            clock.value += stateless_http.CLEAR_SECONDS - 1
+            clock.value += wire.CLEAR_SECONDS - 1
             await tool.ainvoke({"text": "hello"})
         assert _asked(stub) == 1
-        clock.value += stateless_http.CLEAR_SECONDS + 1
+        clock.value += wire.CLEAR_SECONDS + 1
         await tool.ainvoke({"text": "hello"})
         assert _asked(stub) == 2
 
@@ -289,7 +289,7 @@ async def test_a_refused_sign_in_is_reported_only_for_a_refused_form(handshake, 
     with EndpointStub() as stub:
         stub._refused_form = lambda headers, message: (401, None) if message.get("method") == "server/discover" else stub._to(message, handshake)
         with pytest.raises(Exception) as caught:  # noqa: B017 - the refusal's type is the transport's
-            await remote_calls.list_remote_tools({"transport": "http", "url": stub.url("/mcp")}, server="address")
+            await wire.list_remote_tools({"transport": "http", "url": stub.url("/mcp")}, server="address")
         assert http_status_of(caught.value) == seen
 
 
@@ -370,8 +370,8 @@ async def test_a_failed_listing_in_both_forms_reports_the_first_and_forgets():
         stub.serves = "stateless"
         stub.stateless_reply = lambda message: (200, _error(-32603))
         with pytest.raises(McpError) as caught:
-            await remote_calls.list_remote_tools({"transport": "http", "url": stub.url("/mcp")}, server="address")
-        assert caught.value.error.code == -32603 and len(stateless_http.forms) == 0
+            await wire.list_remote_tools({"transport": "http", "url": stub.url("/mcp")}, server="address")
+        assert caught.value.error.code == -32603 and len(wire.forms) == 0
 
 
 @pytest.mark.asyncio
@@ -424,14 +424,14 @@ async def test_an_answer_goes_back_in_the_form_of_its_question(asked_in):
             await tool.ainvoke(call)
         question = asked.value
         # The memory has expired or a restart has cleared it, and the service answers otherwise now.
-        stateless_http.forms.clear()
+        wire.forms.clear()
         stub.serves, stub.discover_reply = "both", (503, None) if asked_in == "both" else (200, LISTED)
         stub.requests.clear()
-        token = remote_calls.replaying.set(remote_calls.Replay("echo", question.request_state, input_responses(question.form, "DENY_REQUEST"), question.connection_binding, 1))
+        token = wire.replaying.set(wire.Replay("echo", question.request_state, input_responses(question.form, "DENY_REQUEST"), question.connection_binding, 1))
         try:
             await tool.ainvoke(call)
         finally:
-            remote_calls.replaying.reset(token)
+            wire.replaying.reset(token)
         assert len(asking.replays) == 1 and "server/discover" not in _methods(stub)
         assert ("initialize" in _methods(stub)) == (asked_in == "handshake")
 
@@ -445,12 +445,12 @@ async def test_a_question_stored_by_the_release_before_is_answered_by_handshake(
         with pytest.raises(ServiceAsksFirst) as asked:
             await tool.ainvoke({"text": "send it"})
         asking.first = ("echo", {"text": "send it"})
-        stored = remote_calls._binding({"url": stub.url("/mcp")}, "address", "company")
-        token = remote_calls.replaying.set(remote_calls.Replay("echo", asked.value.request_state, input_responses(asked.value.form, "ALLOW_THIS_TIME"), stored, 1))
+        stored = wire._binding({"url": stub.url("/mcp")}, "address", "company")
+        token = wire.replaying.set(wire.Replay("echo", asked.value.request_state, input_responses(asked.value.form, "ALLOW_THIS_TIME"), stored, 1))
         try:
             await tool.ainvoke({"text": "send it"})
         finally:
-            remote_calls.replaying.reset(token)
+            wire.replaying.reset(token)
         assert len(asking.replays) == 1 and "initialize" in _methods(stub)
 
 
@@ -458,12 +458,12 @@ async def test_a_question_stored_by_the_release_before_is_answered_by_handshake(
 async def test_two_services_behind_one_path_are_told_apart():
     with EndpointStub() as stub:
         stub._refused_form, usual = lambda headers, message: None, stub._refused_form
-        await remote_calls.list_remote_tools({"transport": "http", "url": stub.url("/mcp?service=old")}, server="address")
+        await wire.list_remote_tools({"transport": "http", "url": stub.url("/mcp?service=old")}, server="address")
         stub._refused_form, stub.serves = usual, "stateless"
-        await remote_calls.list_remote_tools({"transport": "http", "url": stub.url("/mcp?service=new")}, server="address")
-        assert stateless_http.forms.known({"url": stub.url("/mcp?service=old")}) is False
-        assert stateless_http.forms.known({"url": stub.url("/mcp?service=new")}) is True
-        assert "service" not in repr(stateless_http.forms._entries)
+        await wire.list_remote_tools({"transport": "http", "url": stub.url("/mcp?service=new")}, server="address")
+        assert wire.forms.known({"url": stub.url("/mcp?service=old")}) is False
+        assert wire.forms.known({"url": stub.url("/mcp?service=new")}) is True
+        assert "service" not in repr(wire.forms._entries)
 
 
 @pytest.mark.asyncio
@@ -475,8 +475,8 @@ async def test_one_persons_wrong_key_does_not_cost_another_their_call():
         good, wrong = ({"transport": "http", "url": stub.url("/mcp"), "headers": {"X-Key": key}} for key in ("good", "wrong"))
         for _ in range(2):
             with pytest.raises(Exception):  # noqa: B017 - the refusal's type is the transport's
-                await remote_calls.call_remote_tool(wrong, "echo", {"text": "x"}, server="address")
-            answer = await remote_calls.call_remote_tool(good, "echo", {"text": "x"}, server="address")
+                await wire.call_remote_tool(wrong, "echo", {"text": "x"}, server="address")
+            answer = await wire.call_remote_tool(good, "echo", {"text": "x"}, server="address")
             assert answer.content[0].text == "echo:x"
 
 
@@ -619,7 +619,7 @@ def test_an_argument_that_no_header_can_hold_is_refused(value):
 
 
 def test_what_is_remembered_is_bounded():
-    memory = stateless_http.FormMemory(limit=3)
+    memory = wire.FormMemory(limit=3)
     for number in range(5):
         memory.remember({"url": f"https://{number}.example.test/mcp"}, True, 60)
     assert len(memory) == 3
@@ -642,12 +642,12 @@ def _refuses_the_listing(stub, method, reply, *, delay=0.0):
 async def test_a_listing_refused_after_a_good_handshake_drops_the_remembered_form():
     with EndpointStub() as stub:
         connection = {"transport": "http", "url": stub.url("/mcp")}
-        await remote_calls.list_remote_tools(connection, server="address")
-        assert stateless_http.forms.known(connection) is False
+        await wire.list_remote_tools(connection, server="address")
+        assert wire.forms.known(connection) is False
         _refuses_the_listing(stub, "tools/list", (400, None))
         with pytest.raises(Exception) as caught:  # noqa: B017 - the refusal's type is the transport's
-            await remote_calls.list_remote_tools(connection, server="address")
-        assert http_status_of(caught.value) == 400 and len(stateless_http.forms) == 0
+            await wire.list_remote_tools(connection, server="address")
+        assert http_status_of(caught.value) == 400 and len(wire.forms) == 0
 
 
 @pytest.mark.asyncio
@@ -658,13 +658,13 @@ async def test_a_refused_sign_in_of_the_second_listing_is_not_hidden_by_the_firs
         stub.stateless_reply = lambda message: (200, _error(-32603))
         _refuses_the_listing(stub, refused, (401, None))
         with pytest.raises(Exception) as caught:  # noqa: B017 - the refusal's type is the transport's
-            await remote_calls.list_remote_tools({"transport": "http", "url": stub.url("/mcp")}, server="address")
+            await wire.list_remote_tools({"transport": "http", "url": stub.url("/mcp")}, server="address")
         # Only after a good handshake is a 401 about the sign-in: some services answer ``initialize`` so whatever it is.
         if refused == "initialize":
             assert isinstance(caught.value, McpError) and caught.value.error.code == -32603
         else:
             assert http_status_of(caught.value) == 401
-        assert len(stateless_http.forms) == 0
+        assert len(wire.forms) == 0
 
 
 @pytest.mark.asyncio
@@ -675,8 +675,8 @@ async def test_a_second_listing_that_hangs_leaves_the_first_error_within_the_lim
         _refuses_the_listing(stub, "tools/list", None, delay=5)
         connection = {"transport": "http", "url": stub.url("/mcp")}
         with pytest.raises(McpError) as caught:
-            await asyncio.wait_for(remote_calls.list_remote_tools(connection, server="address", limit=2), timeout=2)
-        assert caught.value.error.code == -32603 and len(stateless_http.forms) == 0
+            await asyncio.wait_for(wire.list_remote_tools(connection, server="address", limit=2), timeout=2)
+        assert caught.value.error.code == -32603 and len(wire.forms) == 0
 
 
 @pytest.mark.asyncio

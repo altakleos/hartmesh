@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from langchain_core.tools import StructuredTool
 from pydantic import BaseModel
+from support.mcp_fake_client import listing_of
 
 from deerflow.config.extensions_config import ExtensionsConfig
 from deerflow.mcp import session_pool as session_pool_module
@@ -89,7 +90,7 @@ async def test_reconcile_detaches_only_changed_server_and_preserves_registry_key
     cm_a = _GatedSessionCm()
     cm_b = _GatedSessionCm()
 
-    with patch("langchain_mcp_adapters.sessions.create_session", side_effect=[cm_a, cm_b]):
+    with patch("deerflow.mcp.session_pool.open_local_session", side_effect=[cm_a, cm_b]):
         session_a = await pool.get_session("A", "u:t", _CONNECTION, binding=a)
         session_b = await pool.get_session("B", "u:t", _CONNECTION, binding=b)
 
@@ -122,7 +123,7 @@ async def test_reconcile_force_rebind_reepochs_same_fingerprint_and_preserves_ot
     cm_b = _GatedSessionCm()
     cm_personal = _GatedSessionCm()
 
-    with patch("langchain_mcp_adapters.sessions.create_session", side_effect=[cm_a, cm_b, cm_personal]):
+    with patch("deerflow.mcp.session_pool.open_local_session", side_effect=[cm_a, cm_b, cm_personal]):
         session_a = await pool.get_session("A", "u:t", _CONNECTION, binding=a)
         session_b = await pool.get_session("B", "u:t", _CONNECTION, binding=b)
         session_personal = await pool.get_session("A", "u:p", _CONNECTION, binding=personal_a)
@@ -166,7 +167,7 @@ async def test_stale_binding_fails_before_session_creation():
     old = pool.ensure_binding("A", "a1")
     pool.reconcile_bindings({"A": "a2"}, ())
 
-    with patch("langchain_mcp_adapters.sessions.create_session") as create_session:
+    with patch("deerflow.mcp.session_pool.open_local_session") as create_session:
         with pytest.raises(StaleMCPBindingError):
             await pool.get_session("A", "u:t", _CONNECTION, binding=old)
 
@@ -180,7 +181,7 @@ async def test_reconcile_fences_creator_blocked_in_initialize():
     gate = asyncio.Event()
     cm = _GatedSessionCm(gate)
 
-    with patch("langchain_mcp_adapters.sessions.create_session", return_value=cm):
+    with patch("deerflow.mcp.session_pool.open_local_session", return_value=cm):
         creator = asyncio.create_task(pool.get_session("A", "u:t", _CONNECTION, binding=old))
         await asyncio.wait_for(cm.initialize_started.wait(), 1)
 
@@ -204,7 +205,7 @@ async def test_creator_and_joiner_both_observe_superseded_binding():
     gate = asyncio.Event()
     cm = _GatedSessionCm(gate)
 
-    with patch("langchain_mcp_adapters.sessions.create_session", return_value=cm):
+    with patch("deerflow.mcp.session_pool.open_local_session", return_value=cm):
         creator = asyncio.create_task(pool.get_session("A", "u:t", _CONNECTION, binding=old))
         await asyncio.wait_for(cm.initialize_started.wait(), 1)
         joiner = asyncio.create_task(pool.get_session("A", "u:t", _CONNECTION, binding=old))
@@ -228,7 +229,7 @@ async def test_reset_fences_old_pool_and_old_binding():
     retired = session_pool_module.reset_session_pool()
     assert retired is pool
 
-    with patch("langchain_mcp_adapters.sessions.create_session") as create_session:
+    with patch("deerflow.mcp.session_pool.open_local_session") as create_session:
         with pytest.raises(StaleMCPBindingError):
             await pool.get_session("A", "u:t", _CONNECTION, binding=binding)
     create_session.assert_not_called()
@@ -289,7 +290,7 @@ async def test_discovery_captures_pool_and_binding_before_first_await():
         patch("deerflow.mcp.tools.build_servers_config", return_value=servers),
         patch("deerflow.mcp.tools.get_initial_oauth_headers", new_callable=AsyncMock, return_value={}),
         patch("deerflow.mcp.tools.build_mcp_tool_interceptors", return_value=[]),
-        patch("langchain_mcp_adapters.client.MultiServerMCPClient", FakeClient),
+        patch("deerflow.mcp.tools._list_server_tools", listing_of(FakeClient)),
         patch("deerflow.mcp.tools._make_session_pool_tool", side_effect=lambda wrapped, *_args, **_kwargs: wrapped) as wrap,
     ):
         tools = await get_mcp_tools(config)
@@ -336,7 +337,7 @@ async def test_durable_stdio_call_binds_base_connection_before_workspace_augment
         with (
             patch("deerflow.mcp.task_tool_caller.get_session_pool", return_value=pool),
             patch("deerflow.mcp.task_tool_caller._prepare_stdio_connection", return_value=prepared),
-            patch("langchain_mcp_adapters.sessions.create_session", return_value=cm),
+            patch("deerflow.mcp.session_pool.open_local_session", return_value=cm),
         ):
             actual = await caller.call_tool(
                 server_name="reports",
@@ -393,7 +394,7 @@ async def test_reconcile_retains_detached_owners_when_retirement_is_dropped():
     gate = asyncio.Event()
     cm = _GatedSessionCm(gate)
 
-    with patch("langchain_mcp_adapters.sessions.create_session", return_value=cm):
+    with patch("deerflow.mcp.session_pool.open_local_session", return_value=cm):
         creator = asyncio.create_task(pool.get_session("A", "u:t", _CONNECTION, binding=binding))
         await asyncio.wait_for(cm.initialize_started.wait(), 1)
 

@@ -23,8 +23,8 @@ from app.gateway.csrf_middleware import generate_csrf_token
 from app.gateway.routers import service_questions
 from app.telegram_bots.split import visible_text
 from deerflow.agents.middlewares import service_question_middleware
-from deerflow.mcp.remote_calls import replaying
 from deerflow.mcp.service_questions import Choice, ServiceAsksFirst, ServiceForm
+from deerflow.mcp.wire import replaying
 from deerflow.persistence.service_questions import ServiceQuestionRepository
 from deerflow.persistence.service_questions.model import ServiceQuestionRow
 from deerflow.persistence.telegram_bots.model import TelegramOutboxRow
