@@ -67,6 +67,7 @@ from mcp.shared import exceptions as library_errors
 from mcp.shared._httpx_utils import create_mcp_http_client
 
 from deerflow.mcp.answer_shape import answer_shape
+from deerflow.mcp.call_outcome import unknown_outcome
 from deerflow.mcp.headers import apply_header_overrides
 from deerflow.mcp.service_questions import ConnectionChangedError, ServiceAsksFirst, ServiceQuestionExpired, catalogue_account, read_form, read_request_state
 from deerflow.mcp.tool_call import McpError, answer_json_position, own_error, texts_of, whole_answer_json
@@ -313,7 +314,8 @@ async def call_remote_tool(
     """One ``tools/call`` with the product's ``_meta``, read whole.
 
     A question raises ``ServiceAsksFirst``; while ``replaying`` names this
-    tool, the call carries the stored state and the person's answer.
+    tool, the call carries the stored state and the person's answer. A call
+    that was lost on the way raises ``CallOutcomeUnknown``.
     """
     from deerflow.mcp import remote_calls
 
@@ -331,6 +333,7 @@ async def call_remote_tool(
         if form is None:
             raise ConnectionChangedError
     replay_round = replay.round if replay else 0
+    handed_over = False  # From then on a lost connection says nothing about the action.
     bring_up = asyncio.timeout(init_timeout if task else None)
     try:
         async with (
@@ -344,6 +347,7 @@ async def call_remote_tool(
                 if task:
                     input_schema = await _task_input_schema(sender, task, name)
                 bring_up.reschedule(None)
+                handed_over = True
                 async with asyncio.timeout(task.call_timeout if task else None):
                     answer = await sender.call(name, arguments, extra, input_schema)
             except Exception as exc:  # Re-raised outside the session, where the library can no longer change it.
@@ -352,6 +356,8 @@ async def call_remote_tool(
         if bring_up.expired():
             raise TimeoutError(f"MCP task session initialization for server {server_name!r} timed out after {init_timeout}s") from None
         _not_read(replay, exc)
+        if handed_over and (unknown := unknown_outcome(exc)) is not None:
+            raise unknown from None
         if (own := own_error(exc)) is not exc:
             raise own from None
         raise
@@ -360,6 +366,8 @@ async def call_remote_tool(
     if failure is not None:
         if task is not None and isinstance(failure, library_errors.McpError):
             task.schemas.clear()  # The service may have changed its tools.
+        if handed_over and (unknown := unknown_outcome(failure)) is not None:
+            raise unknown from None
         failure = own_error(failure)
         if replay is not None and isinstance(failure, McpError) and failure.code == _STATE_REFUSED:
             raise ServiceQuestionExpired() from None

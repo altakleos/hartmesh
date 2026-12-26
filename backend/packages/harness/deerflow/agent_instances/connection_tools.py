@@ -463,6 +463,7 @@ class InstanceConnectionTool(BaseTool):
             await record("refused", "not-available")
             raise self._refusal("not-available") from None
         except Exception as exc:
+            from deerflow.mcp.call_outcome import CallOutcomeUnknown
             from deerflow.mcp.discovery_errors import discovery_failure
             from deerflow.mcp.oauth import McpOAuthReauthorizationRequired
             from deerflow.mcp.service_answers import ServiceBlocked
@@ -490,7 +491,7 @@ class InstanceConnectionTool(BaseTool):
                     refused = self._refusal(exc.reason, exc)
                     await record("refused", refused.reason, refused)
                     raise refused from None
-            reason = {"timeout": "timed-out", "unreachable": "unreachable", "refused": "refused"}.get(discovery_failure(exc), "error")
+            reason = {"timeout": "timed-out", "unreachable": "unreachable", "refused": "refused"}.get(discovery_failure(exc), "failed" if isinstance(exc, CallOutcomeUnknown) else "error")
             if isinstance(exc, McpOAuthReauthorizationRequired):
                 reason = "needs-new-token"
             await record("failed", reason)

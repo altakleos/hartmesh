@@ -609,6 +609,7 @@ def include_service_tool(definition, original_name, tool):
 
 def service_connection_interceptor(definition):
     async def intercept(request, handler):
+        from deerflow.mcp.call_outcome import CallOutcomeUnknown
         from deerflow.mcp.service_credentials import authorized_operation
         from deerflow.runtime.user_context import resolve_runtime_user_id
 
@@ -633,7 +634,7 @@ def service_connection_interceptor(definition):
 
         try:
             return await authorized_operation(definition, send, tool=request.name, user_id=owner)
-        except ServiceConnectionUnavailable:
+        except (ServiceConnectionUnavailable, CallOutcomeUnknown):
             raise
         except Exception as exc:
             if _discovery_reason(exc) in {"unreachable", "timeout", "address-not-public"}:

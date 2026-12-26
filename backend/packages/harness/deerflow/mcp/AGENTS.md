@@ -113,16 +113,17 @@ enabled declaration order and warn when dropping a later duplicate; never
 publish two declarations whose bound names match.
 ## Remote listings, calls and answers
 
-`wire.py` lists and calls `http`/`sse` tools itself, durable tasks' calls
-(`TaskCall`) included, as the innermost interceptor, after header
-interceptors; `remote_calls.py` holds its senders. Never mix protocol forms (rules: `stateless_http.py`): `http`
+`wire.py` lists and calls `http`/`sse` tools, durable tasks' too (`TaskCall`),
+as the innermost interceptor, after header interceptors (senders:
+`remote_calls.py`). Never mix protocol forms (`stateless_http.py`): `http`
 servers whose `server/discover` lists `2026-07-28` get it in `_meta` and
 headers, no `initialize`; others `initialize`, no version in `_meta`. Never
-repeat a call in the other form; answer a question in its own. `_meta` names
-client and release. A result without `content` converts; no schema check.
-Fake the remote client with `support/mcp_fake_client.py`.
+repeat a call in the other form; answer a question in its own. A lost call is
+`CallOutcomeUnknown`, never "unreachable". `_meta` names client and release.
+A result without `content` converts; no schema check.
+Fake it with `support/mcp_fake_client.py`.
 
-One conversion for all (`_convert_call_tool_result`): a link to a file becomes text plus
+One conversion (`_convert_call_tool_result`): a link to a file becomes text plus
 `resource_links`, never a `file` block. JSON follows text once, leads blank text, errors too (`whole_answer_json`). Success keeps
 `structured_content` in the artifact. Log one `deerflow.mcp.answer_shape`
 INFO line (2,000 chars): types, counts, `outputSchema` keys only, or exception

@@ -15,6 +15,7 @@ from support.mcp_fake_client import remote_sessions
 
 from deerflow.config.extensions_config import ExtensionsConfig, McpUserScopedAuthConfig
 from deerflow.config.paths import Paths
+from deerflow.mcp.call_outcome import CallTimedOut
 from deerflow.mcp.session_pool import MCPSessionPool
 from deerflow.mcp.task_tool_caller import McpTaskToolCaller
 from deerflow.mcp.tasks.ordinary import McpTaskConnectionUnavailableError
@@ -836,7 +837,7 @@ async def test_remote_task_call_respects_configured_timeout(transport: str) -> N
 
     with remote_sessions(MagicMock(return_value=_SessionContext(session))):
         await _assert_configured_timeout(
-            expected_message="",
+            expected_message=CallTimedOut.guidance,
             awaitable=caller.call_tool(
                 server_name="reports",
                 tool_name="status_report",
@@ -877,7 +878,10 @@ async def test_remote_task_unrelated_timeout_is_not_relabelled(transport: str, p
     with remote_sessions(fake_session):
         with pytest.raises(TimeoutError) as error:
             await _remote_status_call(config)
-    assert error.value is original
+    if phase in ("call", "cleanup"):  # The call was sent.
+        assert type(error.value) is CallTimedOut
+    else:
+        assert error.value is original
 
 
 @pytest.mark.asyncio
