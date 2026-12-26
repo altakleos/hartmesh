@@ -357,7 +357,6 @@ test(
       .getByRole("button", { name: /in Telegram/ })
       .click();
     await expect(page.getByRole("dialog")).toContainText("Telegram");
-    await expect(page.getByTestId("telegram-welcome-card")).toHaveCount(0);
     await expect
       .poll(() => seen.map((report) => report.keys))
       .toEqual([["pack:apps"]]);
@@ -401,36 +400,20 @@ test("a report that was not taken is made again", async ({ page }) => {
   await expect.poll(() => seen.length).toBe(before + 1);
 });
 
-test.describe("while nothing says the rows are offered", () => {
-  const released = /^Attach a file and ask about it/;
-
-  test(
-    "the released rows are there before the answer is",
-    { tag: "@phone" },
-    async ({ page }) => {
-      mockLangGraphAPI(page);
-      await page.route(
-        "**/api/features",
-        () => new Promise<void>(() => undefined),
-      );
-      await page.goto("/workspace/chats/new");
-      await expect(page.getByRole("button", { name: released })).toBeVisible();
-    },
-  );
-
-  test("a dictated message is sent as it was before", async ({ page }) => {
+test(
+  "while nothing says the rows are offered, none are drawn",
+  { tag: "@phone" },
+  async ({ page }) => {
     mockLangGraphAPI(page);
-    await page.addInitScript(dictation);
-    await page.goto("/workspace/chats/new");
-    await page.getByRole("button", { name: /^Say it out loud/ }).click();
-    await expect(box(page)).toHaveValue("Water the beds");
-    const sent = page.waitForRequest("**/runs/stream");
-    await page.getByRole("button", { name: "Send", exact: true }).click();
-    expect(JSON.stringify((await sent).postDataJSON())).not.toContain(
-      '"dictated"',
+    await page.route(
+      "**/api/features",
+      () => new Promise<void>(() => undefined),
     );
-  });
-});
+    await page.goto("/workspace/chats/new");
+    await expect(box(page)).toBeVisible();
+    await expect(rows(page)).toHaveCount(0);
+  },
+);
 
 test("a row survives its chat app being disabled meanwhile", async ({
   page,
@@ -460,6 +443,63 @@ test("a row survives its chat app being disabled meanwhile", async ({
   );
   await expect(rows(page).getByRole("button")).toHaveCount(2);
 });
+
+for (const [scripts, wait] of [
+  ["at once", 0],
+  ["later than the page waits", 3_500],
+] as const)
+  test(
+    `a full load whose scripts come ${scripts} shows the heading once, where it stays`,
+    { tag: "@phone" },
+    async ({ page }) => {
+      let release = () => undefined as void;
+      const held = new Promise<void>((resolve) => (release = resolve));
+      // Opened before its scripts are held back, so that the page is warm.
+      await open(page, { answer: () => (wait ? Promise.resolve() : held) });
+      // In every frame: where the heading stands, or that it is not shown.
+      await page.addInitScript(() => {
+        const places: (number | null)[] = [];
+        Object.assign(window, { headingPlaces: places });
+        const look = () => {
+          const heading = document.querySelector("main h1");
+          const place =
+            heading && getComputedStyle(heading).visibility === "visible"
+              ? Math.round(heading.getBoundingClientRect().y)
+              : null;
+          if (places.at(-1) !== place) places.push(place);
+          requestAnimationFrame(look);
+        };
+        requestAnimationFrame(look);
+      });
+      const start = Date.now();
+      await page.route(/\/_next\/static\/.*\.js/, async (route) => {
+        const left = start + wait - Date.now();
+        if (left > 0) await new Promise((resolve) => setTimeout(resolve, left));
+        await route.continue().catch(() => undefined);
+      });
+      // What the server offers takes a moment to read, as on a real connection.
+      await page.route("**/api/features", async (route) => {
+        await new Promise((resolve) => setTimeout(resolve, 400));
+        await route.fallback();
+      });
+      const read = page.waitForResponse("**/api/features");
+      await page.goto("/workspace/chats/new", { waitUntil: "commit" });
+      await read;
+      await expect(page.getByText("Getting HartMesh ready…")).toHaveCount(0);
+      release();
+      if (!wait) await expect(rows(page)).toHaveCount(1);
+      await page.waitForTimeout(1_000);
+      await expect(rows(page)).toHaveCount(wait ? 0 : 1);
+      const places = await page.evaluate(
+        () =>
+          (window as unknown as { headingPlaces: (number | null)[] })
+            .headingPlaces,
+      );
+      // Once shown, it is never again gone or elsewhere.
+      const shown = places.slice(places.findIndex((place) => place !== null));
+      expect(shown).toEqual([expect.any(Number)]);
+    },
+  );
 
 for (const [late, wait] of [
   ["a little later", 1_000],

@@ -88,13 +88,14 @@ test("phone Settings opens a section, returns focus and closes every step @phone
     name: /^Notifications/,
   });
   const rows = await navigation.getByRole("button").allTextContents();
-  expect(rows.slice(0, 7).map((name) => name.trim())).toEqual([
+  expect(rows.slice(0, 8).map((name) => name.trim())).toEqual([
     expect.stringMatching(/^Account/),
     expect.stringMatching(/^Appearance/),
     expect.stringMatching(/^Notifications/),
     expect.stringMatching(/^(Channels|Telegram)/),
     expect.stringMatching(/^Memory/),
     expect.stringMatching(/^Connections/),
+    expect.stringMatching(/^Who can see what/),
     expect.stringMatching(/^About/),
   ]);
   for (const goBack of [

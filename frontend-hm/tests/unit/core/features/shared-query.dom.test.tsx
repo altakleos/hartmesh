@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import { useEffect } from "react";
 
 rs.mock("@/core/api/fetcher", () => ({ fetch: rs.fn() }));
 rs.mock("@/core/config", () => ({ getBackendBaseURL: () => "" }));
@@ -16,6 +17,7 @@ import {
   useCustomerAdministration,
   useBrowserControlEnabled,
   useMcpTasksEnabled,
+  useStorage,
   useSubagentBatchesCapability,
   useWorkspacePresentation,
 } from "@/core/features/hooks";
@@ -42,7 +44,6 @@ const response = {
   },
   ui: {
     technical_screens: true,
-    starters: [{ id: "review", title: "Monthly review", prompt: "Review it." }],
   },
 };
 
@@ -148,7 +149,6 @@ describe("shared feature discovery", () => {
       },
       presentation: {
         technicalScreens: true,
-        starters: response.ui.starters,
         isLoading: false,
         unread: false,
       },
@@ -181,7 +181,6 @@ describe("shared feature discovery", () => {
     });
     expect(state().presentation).toEqual({
       technicalScreens: false,
-      starters: [],
       isLoading: false,
       unread: false,
     });
@@ -307,4 +306,63 @@ it("closes management controls after a successful discovery is followed by a ref
   await waitFor(() =>
     expect(screen.getByTestId("management").textContent).toBe("false"),
   );
+});
+
+it("a failure that brings new readers is not asked again by them, but later", async () => {
+  mockedFetch.mockRejectedValue(new Error("Offline"));
+  let shown = 0;
+  function Failure() {
+    useBranding();
+    useEffect(() => {
+      shown += 1;
+    }, []);
+    return <p>Not available</p>;
+  }
+  // As a page does that shows one thing while it reads and another afterwards.
+  function Page({ late = false }) {
+    const { isLoading } = useStorage();
+    return (
+      <>
+        {isLoading ? <p>Reading</p> : <Failure />}
+        {late && <Failure />}
+      </>
+    );
+  }
+  const client = newClient();
+  const page = (late: boolean) => (
+    <QueryClientProvider client={client}>
+      <Page late={late} />
+    </QueryClientProvider>
+  );
+  const app = render(page(false));
+  await screen.findByText("Not available");
+  await act(() => new Promise((resolve) => setTimeout(resolve, 100)));
+  expect(shown).toBe(1);
+  expect(mockedFetch).toHaveBeenCalledTimes(3);
+
+  const now = Date.now();
+  const clock = rs.spyOn(Date, "now").mockReturnValue(now + 31_000);
+  mockedFetch.mockImplementation(async () => Response.json(response));
+  app.rerender(page(true));
+  await waitFor(() => expect(mockedFetch).toHaveBeenCalledTimes(4));
+  clock.mockRestore();
+});
+
+it("what was given up on stays read while it is asked again", async () => {
+  mockedFetch.mockRejectedValue(new Error("Offline"));
+  const read: boolean[] = [];
+  function Reader() {
+    const { isRead, refetch } = useStorage();
+    if (read.at(-1) !== isRead) read.push(isRead);
+    return <button onClick={() => void refetch()}>Again</button>;
+  }
+  render(
+    <QueryClientProvider client={newClient()}>
+      <Reader />
+    </QueryClientProvider>,
+  );
+  await waitFor(() => expect(read).toEqual([false, true]));
+  act(() => screen.getByRole("button").click());
+  await waitFor(() => expect(mockedFetch).toHaveBeenCalledTimes(6));
+  expect(read).toEqual([false, true]);
 });

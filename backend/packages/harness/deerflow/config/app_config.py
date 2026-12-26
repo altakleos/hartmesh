@@ -394,7 +394,7 @@ class AppConfig(BaseModel):
     pii_redaction: PiiRedactionConfig = Field(default_factory=PiiRedactionConfig, description="PII redaction middleware configuration (issue #3190)")
     safety_finish_reason: SafetyFinishReasonConfig = Field(default_factory=SafetyFinishReasonConfig, description="Provider safety-filter finish_reason interception middleware configuration")
     auth: AuthAppConfig = Field(default_factory=AuthAppConfig, description="Authentication configuration (local + OIDC SSO)")
-    ui: UiConfig = Field(default_factory=UiConfig, description="Workspace presentation: the Home starters and which screens non-administrators are offered.")
+    ui: UiConfig = Field(default_factory=UiConfig, description="Workspace presentation: the product's name, the About content and whether administrators are offered the technical screens.")
     product_pack: ProductPackConfig = Field(default_factory=ProductPackConfig)
     tenant_bundle: TenantBundleConfig = Field(
         default_factory=TenantBundleConfig, description="Where the deployment's generic branding, provider support and starter list are read from; sandboxes can mount the same directory at /mnt/tenant."

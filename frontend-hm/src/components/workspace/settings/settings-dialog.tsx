@@ -310,14 +310,8 @@ export function SettingsDialog({
     ({ id }) =>
       offered.administration.includes(id) && !(id === "people" && peopleTaken),
   );
-  // Until the server offers it, Settings is as it was.
-  const own = primary.filter(({ id }) => id !== "who" || firstPage);
-  const allRows = [...own, ...more, ...administration];
-  // An unoffered "who" is an unknown address, and those open Account.
-  const active =
-    defaultSection === "list" || (defaultSection === "who" && !firstPage)
-      ? "account"
-      : defaultSection;
+  const allRows = [...primary, ...more, ...administration];
+  const active = defaultSection === "list" ? "account" : defaultSection;
   // The address of a page that this person isn't offered says so.
   const notOffered = !allRows.some(({ id }) => id === active);
   // Which of its two pages People is, only the server's answer says.
@@ -652,7 +646,7 @@ export function SettingsDialog({
               aria-label={copy.sectionsLabel}
               className="min-h-0 overflow-y-auto overscroll-contain px-4 pt-2 pb-4 md:border-r md:px-2"
             >
-              {renderRows(own)}
+              {renderRows(primary)}
               {renderRows(more, copy.more)}
               {renderRows(administration, copy.administrators)}
               {firstPage && <CompanyPageRow />}

@@ -51,10 +51,10 @@ catalogue. The earlier, unversioned file still replaces the entire list.
 With neither list, fragment selection follows the installed settings.
 
 The rendered ``tenant_bundle.path`` names the directory the operator writes
-the company's brand, provider support and starter list into. The render reads
+the company's brand, provider support and new-chat rows into. The render reads
 it through the Gateway's own loader and reports one summary line -- whether a
-company name and a logo are set, how many starters there
-are -- plus one ``warning:`` line per problem the loader names. A problem
+company name and a logo are set, how many rows its starter list has -- plus
+one ``warning:`` line per problem the loader names. A problem
 never refuses the render: a brand typo is not a reason to deny the tenant a
 Gateway, and the summary is how an operator sees it first.
 
@@ -895,11 +895,6 @@ def _technical_screens(ui: dict[str, Any], environ: Mapping[str, str]) -> None:
         # A template kept from an earlier release has it, and must not stop the start.
         print(f"ui.profile: ignored template setting; {TECHNICAL_SCREENS_ENV} selects it", file=sys.stderr)
     ui["profile"] = "developer" if TECHNICAL_SCREENS_ENV in environ else "business"
-    if ui["profile"] == "developer" and ui.get("starters") is None:
-        # The other profile's default is no starters at all; the switch is not about Home.
-        from deerflow.config.ui_config import DEFAULT_STARTERS
-
-        ui["starters"] = [starter.model_dump() for starter in DEFAULT_STARTERS]
 
 
 def select_token_expiry_days(environ: Mapping[str, str]) -> int | None:
@@ -1308,9 +1303,11 @@ def bundle_report(document: Mapping[str, Any]) -> tuple[str, tuple[str, ...]]:
     bundle = import_module("deerflow.config.tenant_bundle").load_tenant_bundle(path)
     if not bundle.present:
         return f"tenant bundle at {path}: unusable", bundle.problems
-    starters = "none" if bundle.starters is None else str(len(bundle.starters))
-    summary = f"tenant bundle at {path}: company_name {'set' if bundle.company_name else 'unset'}; logo {'present' if bundle.logo else 'absent'}; starters {starters}"
-    return summary, bundle.problems
+    starters = import_module("deerflow.config.starter_catalog").read_file(path, "customer")
+    count = "none" if starters is None or starters.unreadable else len(starters.rows)
+    summary = f"tenant bundle at {path}: company_name {'set' if bundle.company_name else 'unset'}; logo {'present' if bundle.logo else 'absent'}; starters {count}"
+    faults = starters.problems if starters is not None else ()
+    return summary, (*bundle.problems, *faults)
 
 
 def pack_report(document: Mapping[str, Any]) -> tuple[str, str, list[str], tuple[str, ...]]:
@@ -1321,11 +1318,15 @@ def pack_report(document: Mapping[str, Any]) -> tuple[str, str, list[str], tuple
     summary = import_module("deerflow.mcp.service_pack").pack_summary(catalogue)
     themes = import_module("deerflow.mcp.theme_pack").load_themes(path)
     apps = import_module("deerflow.config.channel_catalog").load_channels(path, bool(section and section.get("channel_verification")))
-    jobs = []
+    lines = apps.lines()
+    starters = import_module("deerflow.config.starter_catalog").read_file(path, "pack")
+    if starters is not None and not starters.unreadable:
+        lines = [*lines, f"starters in the pack: {len(starters.rows)}"]
+    faults = starters.problems if starters is not None else ()
     if import_module("deerflow.config.synth_start").SYNTH_START_READY:
         tenant = document.get("tenant_bundle")
-        jobs = import_module("deerflow.config.job_catalog").report_lines(path, tenant.get("path") if isinstance(tenant, Mapping) else None, catalogue)
-    return summary, themes.summary(), [*apps.lines(), *jobs], (*catalogue.report.problems, *themes.problems)
+        lines = [*lines, *import_module("deerflow.config.job_catalog").report_lines(path, tenant.get("path") if isinstance(tenant, Mapping) else None, catalogue)]
+    return summary, themes.summary(), lines, (*catalogue.report.problems, *themes.problems, *faults)
 
 
 def render_text(template_text: str, fragments: tuple[Fragment, ...], environ: Mapping[str, str], *, inputs=None) -> tuple[str, tuple[Fragment, ...]]:

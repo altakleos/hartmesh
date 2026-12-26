@@ -17,7 +17,7 @@ from test_models_authorization import _make_app_config, _make_models_app
 
 from app.gateway.auth_disabled import AUTH_SOURCE_PAT, AUTH_SOURCE_SESSION
 from app.gateway.routers import models as models_router
-from deerflow.config.ui_config import StarterConfig, UiConfig
+from deerflow.config.ui_config import UiConfig
 
 PROFILE = Path(__file__).resolve().parents[2] / "deploy" / "compose"
 TEMPLATE = PROFILE / "config.yaml"
@@ -115,18 +115,6 @@ def test_the_shipped_template_is_not_told_so(renderer, capsys) -> None:
     assert "ui.profile" not in capsys.readouterr().err
 
 
-def test_the_switch_leaves_home_s_starters_alone(renderer) -> None:
-    template = _template()
-    for starters in ("as shipped", "left out", None, []):
-        if starters == "left out":
-            del template["ui"]["starters"]
-        elif starters != "as shipped":
-            template["ui"]["starters"] = starters
-        off, on = (UiConfig.model_validate(_ui(renderer, SWITCH[switch], template)).starters for switch in ("absent", "on"))
-        assert on == off, starters
-        assert bool(off) is (starters != [])
-
-
 def test_the_operator_finds_the_variable_where_the_settings_are_listed() -> None:
     assert f"\n#{KEY}=on\n" in (PROFILE / ".env.example").read_text(encoding="utf-8")
     readme = (PROFILE / "README.md").read_text(encoding="utf-8")
@@ -146,7 +134,7 @@ def test_features_answers_each_person(monkeypatch, profile, person) -> None:
     role, source = PEOPLE[person]
     # The model notices of an administrator's session need a whole configuration.
     monkeypatch.setattr("app.gateway.provider_keys.model_notices.in_memory", lambda config: SimpleNamespace(asks=lambda: None))
-    app = _app_with_config(agents_api_enabled=True, ui=UiConfig(profile=profile, starters=[StarterConfig(id="one", title="One", prompt="Do one.")]))
+    app = _app_with_config(agents_api_enabled=True, ui=UiConfig(profile=profile))
     reader = _features_reader(app)
     reader.system_role = role
 
@@ -162,7 +150,6 @@ def test_features_answers_each_person(monkeypatch, profile, person) -> None:
     assert ui == {
         "profile": "developer" if shown else "business",
         "technical_screens": shown,
-        "starters": [{"id": "one", "title": "One", "prompt": "Do one."}],
     }
 
 

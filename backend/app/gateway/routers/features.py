@@ -37,8 +37,8 @@ from deerflow.agent_instances.service import NOT_DELETED
 from deerflow.config import synth_start, where_text_goes
 from deerflow.config.app_config import AppConfig
 from deerflow.config.scheduler_config import DEFAULT_MAX_ACTIVE_TASKS_PER_USER
-from deerflow.config.tenant_bundle import MAX_COMPANY_NAME_CHARS, MAX_SUPPORT_URL_CHARS, TenantBundle, configured_tenant_bundle
-from deerflow.config.ui_config import MAX_ABOUT_MARKDOWN_CHARS, MAX_STARTER_PROMPT_CHARS, MAX_STARTER_TITLE_CHARS, MAX_STARTERS, UiConfig
+from deerflow.config.tenant_bundle import MAX_COMPANY_NAME_CHARS, MAX_SUPPORT_URL_CHARS, configured_tenant_bundle
+from deerflow.config.ui_config import MAX_ABOUT_MARKDOWN_CHARS, UiConfig
 from deerflow.features.resources import StorageFeatureLinkRow
 from deerflow.files.store import supports_descriptor_reads
 from deerflow.knowledge.providers import get_knowledge_capabilities
@@ -160,20 +160,11 @@ class KnowledgeBaseFeature(BaseModel):
     )
 
 
-class UiStarter(BaseModel):
-    """One thing Home offers before anyone has typed."""
-
-    id: str = Field(..., max_length=64, description="Stable identifier; the grid's key")
-    title: str = Field(..., max_length=MAX_STARTER_TITLE_CHARS, description="The words on the tile")
-    prompt: str = Field(..., max_length=MAX_STARTER_PROMPT_CHARS, description="What choosing the tile puts in the message box; nothing is sent")
-
-
 class UiFeature(BaseModel):
     """What the deployment says the workspace should show."""
 
     technical_screens: bool = Field(..., description="Whether this person is shown the technical screens: they are switched on and the person is an administrator")
     profile: Literal["business", "developer"] = Field(..., description="The same answer for a web client that does not know `technical_screens`: 'developer' where it is true, else 'business'")
-    starters: list[UiStarter] = Field(..., max_length=MAX_STARTERS, description="Home's starter grid, in the order it is shown")
     about_markdown: str | None = Field(
         default=None,
         max_length=MAX_ABOUT_MARKDOWN_CHARS,
@@ -473,10 +464,9 @@ async def list_features(request: Request, response: Response, config: AppConfig 
         # Startup-scoped: the read repository exists only with SQL persistence.
         thread_activity=ThreadActivityFeature(available=thread_activity_available(request.app.state)),
         # Presentation the frontend cannot decide for itself: the profile is
-        # the deployment's choice and the starters are its words. Read through
-        # `get_config`, so an edit reaches the next page load; the bundle is
-        # read from disk the same way, so an operator's edit there does too.
-        ui=_ui_feature(config.ui, bundle, administrator=administrator),
+        # the deployment's choice. Read through `get_config`, so an edit reaches
+        # the next page load.
+        ui=_ui_feature(config.ui, administrator=administrator),
         branding=BrandingFeature(
             company_name=bundle.company_name,
             colors=BrandColors(primary=bundle.primary, secondary=bundle.secondary),
@@ -572,15 +562,13 @@ async def _storage_features(request, config):
         return StorageSpacesFeature(state="unavailable"), AccountsFeature(), AgentInstancesFeature()
 
 
-def _ui_feature(ui: UiConfig, bundle: TenantBundle, *, administrator: bool) -> UiFeature:
-    """The workspace presentation: the bundle's starters where it has a usable list, else the config's."""
-    starters = ui.starters if bundle.starters is None else bundle.starters
+def _ui_feature(ui: UiConfig, *, administrator: bool) -> UiFeature:
+    """The workspace presentation."""
     technical = administrator and ui.technical_screens
     return UiFeature(
         technical_screens=technical,
         profile="developer" if technical else "business",
         about_markdown=ui.about_markdown if administrator else None,
-        starters=[UiStarter(id=starter.id, title=starter.title, prompt=starter.prompt) for starter in starters],
     )
 
 

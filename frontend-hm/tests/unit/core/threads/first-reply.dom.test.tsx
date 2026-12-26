@@ -26,7 +26,6 @@ describe("useFirstReply", () => {
       Response.json({ first_reply_completed: false }),
     );
     await waitFor(() => expect(result.current.isNewPerson).toBe(true));
-    expect(result.current.isFirstVisit).toBe(true);
   });
 
   test("takes nobody for new where the read fails", async () => {
@@ -37,8 +36,8 @@ describe("useFirstReply", () => {
       },
     ]) {
       const { result } = read(answer);
-      // As released: what a first visit is offered stays.
-      await waitFor(() => expect(result.current.isFirstVisit).toBe(true));
+      await waitFor(() => expect(fetch).toHaveBeenCalled());
+      await new Promise((done) => setTimeout(done, 20));
       expect(result.current.isNewPerson).toBe(false);
       cleanup();
     }

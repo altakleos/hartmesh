@@ -95,16 +95,6 @@ def test_the_template_leaves_the_profile_to_the_operator_s_switch(template: dict
     assert "profile" not in template["ui"]
 
 
-def test_report_enabled_provider_selects_the_existing_three_starters(template: dict) -> None:
-    from deerflow.config.ui_config import UiConfig
-
-    selected = UiConfig.model_validate(template["ui"]).starters
-    assert [starter.id for starter in selected] == ["business-review", "summarize-document", "ask-a-spreadsheet"]
-    assert selected[0].title == "Monthly business review"
-    assert "PDF, Word and Excel" in selected[0].prompt
-    assert template["ui"]["starters"], "the provider selects capability content explicitly"
-
-
 def test_the_rendered_profile_validates_both_sections(render_config: ModuleType) -> None:
     from deerflow.config.sandbox_config import SandboxConfig
     from deerflow.config.tenant_bundle import TenantBundleConfig
@@ -154,14 +144,45 @@ def test_check_names_what_is_wrong_and_still_renders(render_config: ModuleType, 
     bundle = tmp_path / "tenant"
     bundle.mkdir()
     (bundle / "brand.json").write_text("{not json", encoding="utf-8")
-    (bundle / "starters.json").write_text(json.dumps([{"id": "a", "title": "A", "prompt": "p"}, {"id": "a", "title": "B", "prompt": "q"}]), encoding="utf-8")
+    entry = {"id": "a", "title": "SECRET-TITLE", "prompt": "p"}
+    (bundle / "starters.json").write_text(json.dumps([entry, entry]), encoding="utf-8")
 
     code, out, err = _check(render_config, _template_pointing_at(tmp_path, bundle), capsys, monkeypatch)
 
     assert code == 0
-    assert f"tenant bundle at {bundle}: company_name unset; logo absent; starters none" in out
+    assert f"tenant bundle at {bundle}: company_name unset; logo absent; starters 1" in out
     assert "render_config: warning: tenant bundle: brand.json: not a JSON object" in err
-    assert "render_config: warning: tenant bundle: starters.json: value_error" in err
+    assert "render_config: warning: tenant bundle: customer's starters.json: starters[2].id: repeated" in err
+    assert "SECRET-TITLE" not in out + err
+
+
+def test_check_says_that_a_starter_list_could_not_be_read(render_config: ModuleType, tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch) -> None:
+    bundle = tmp_path / "tenant"
+    bundle.mkdir()
+    (bundle / "starters.json").write_text("{not json", encoding="utf-8")
+
+    code, out, err = _check(render_config, _template_pointing_at(tmp_path, bundle), capsys, monkeypatch)
+
+    assert code == 0
+    assert "logo absent; starters none" in out
+    assert "render_config: warning: tenant bundle: customer's starters.json: cannot be read" in err
+
+
+def test_check_names_what_is_wrong_in_the_pack_s_starters(render_config: ModuleType, tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch) -> None:
+    pack = tmp_path / "pack"
+    (pack / "starters").mkdir(parents=True)
+    entry = {"id": "a", "does": "attach", "title": {"en": "A", "zh": "A"}}
+    (pack / "starters" / "starters.json").write_text(json.dumps({"format": 1, "starters": [entry, entry]}), encoding="utf-8")
+    template_path = _template_pointing_at(tmp_path, tmp_path / "tenant")
+    document = yaml.safe_load(template_path.read_text(encoding="utf-8"))
+    document["product_pack"] = {"path": str(pack)}
+    template_path.write_text(yaml.safe_dump(document), encoding="utf-8")
+
+    code, out, err = _check(render_config, template_path, capsys, monkeypatch)
+
+    assert code == 0
+    assert "starters in the pack: 1" in out
+    assert "render_config: warning: starters/starters.json: starters[2].id: repeated" in err
 
 
 def test_check_says_when_the_directory_is_not_there(render_config: ModuleType, tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch) -> None:

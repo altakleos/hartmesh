@@ -1,7 +1,7 @@
 """What a person's new chat holds, and what counts one of its rows as used.
 
-The gate is closed: the routes are not there, ``/api/features`` says nothing
-and no message is noted.
+``FIRST_PAGE_READY`` is the gate: closed, the routes are not there,
+``/api/features`` says nothing and no message is noted.
 """
 
 from __future__ import annotations
@@ -27,7 +27,7 @@ from deerflow.persistence.first_page import BEFORE, COMPANY_AWAY, FirstPageRepos
 from deerflow.persistence.run.model import RunRow
 from deerflow.persistence.telegram_bots.model import TelegramBotLinkRow
 
-FIRST_PAGE_READY = False
+FIRST_PAGE_READY = True
 #: The row an administrator has for setting the company up.
 COMPANY = "company"
 #: The rows for the company and for shared synths expire once shown on this many days.

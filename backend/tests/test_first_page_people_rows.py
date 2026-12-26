@@ -312,6 +312,56 @@ async def test_putting_the_page_away_is_for_one_administrator(administrators):
     assert await company() is not None
 
 
+async def test_each_administrator_puts_the_page_away_on_all_their_devices_and_on_nobody_elses(administrators, monkeypatch):
+    async def is_admin(request):
+        return True
+
+    async def person(request):
+        return SimpleNamespace(id=request.headers["X-Signed-In"])
+
+    async def nothing(*_):
+        return []
+
+    async def people():
+        return 2
+
+    async def agents(request):
+        return None
+
+    monkeypatch.setattr(first_page, "FIRST_PAGE_READY", True)
+    monkeypatch.setattr(first_page, "page", nothing)
+    monkeypatch.setattr(routes, "is_admin_user", is_admin)
+    monkeypatch.setattr(routes, "get_current_user_from_request", person)
+    monkeypatch.setattr(routes, "_agents", agents)
+    monkeypatch.setattr(routes, "_company_facts", lambda request, owner, config: {"connected": nothing, "people": people, "apps": nothing})
+    app = FastAPI()
+    app.include_router(routes.router)
+    app.dependency_overrides[routes.get_config] = lambda: None
+
+    @app.middleware("http")
+    async def session(request, call_next):
+        request.state.auth_source = AUTH_SOURCE_SESSION
+        return await call_next(request)
+
+    def device(name):
+        return AsyncClient(transport=ASGITransport(app=app), base_url="http://test", headers={"X-Signed-In": name, "X-Expected-User-Id": name})
+
+    async def shown(client):
+        """Whether the page counts as put away, and whether a new chat has its row."""
+        page = await client.get("/api/first-page/company")
+        chat = await client.get("/api/first-page", params={"day": datetime.now(UTC).date().isoformat()})
+        return page.json()["away"], chat.json()["company"] is not None
+
+    async with device("admin") as desk, device("admin") as phone, device("other") as others:
+        assert (await desk.put("/api/first-page/company/away")).status_code == 204
+        assert [await shown(client) for client in (desk, phone, others)] == [(True, False), (True, False), (False, True)]
+
+        # Both away: one brings theirs back on the other device, and the other's stays away.
+        assert (await others.put("/api/first-page/company/away")).status_code == 204
+        assert (await phone.delete("/api/first-page/company/away")).status_code == 204
+        assert [await shown(client) for client in (desk, phone, others)] == [(False, True), (False, True), (True, False)]
+
+
 async def test_the_company_row_stands_for_three_days(administrators):
     for passed in range(3):
         await administrators.seen("admin", TODAY + timedelta(days=passed), ["company"])

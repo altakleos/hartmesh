@@ -123,6 +123,30 @@ test("does not greet who had an answer, or may have", async ({ page }) => {
   }
 });
 
+test("neither greets a new person nor asks for rows where a skill is made", async ({
+  page,
+}) => {
+  await open(page);
+  await expect(hello(page)).toBeVisible();
+  const asked: string[] = [];
+  page.on("request", (request) => {
+    const { pathname } = new URL(request.url());
+    if (pathname === "/api/first-page") asked.push(pathname);
+  });
+  await page.goto("/workspace/chats/new?mode=skill");
+  // The page is alive once it has put its own words into the box.
+  await expect(page.getByRole("textbox", { name: "Message" })).not.toHaveValue(
+    "",
+  );
+  await page.waitForTimeout(1_000);
+  await expect(
+    page.getByRole("heading", { name: "New chat", exact: true }),
+  ).toBeVisible();
+  await expect(hello(page)).toHaveCount(0);
+  await expect(rows(page)).toHaveCount(0);
+  expect(asked).toEqual([]);
+});
+
 test("opens a conversation with a synth from its row", async ({ page }) => {
   await open(page);
   const asked: string[] = [];
@@ -221,20 +245,6 @@ test("says who chose the models only without a company's own", async ({
   await expect(dialog).not.toContainText("chose the models");
 });
 
-test("Settings has no such page while the new chat is as released", async ({
-  page,
-}) => {
-  mockLangGraphAPI(page, { threads: [] });
-  await page.goto("/workspace/chats/new?settings=who");
-  const dialog = page.getByRole("dialog");
-  await expect(
-    dialog.getByRole("button", { name: "Account", exact: false }).first(),
-  ).toHaveAttribute("aria-current", "page");
-  await expect(
-    dialog.getByRole("button", { name: "Who can see what" }),
-  ).toHaveCount(0);
-});
-
 test("only the setup row is active without an AI model", async ({ page }) => {
   await open(page);
   await page.route("**/api/models", (route) =>
@@ -246,6 +256,42 @@ test("only the setup row is active without an AI model", async ({ page }) => {
   await expect(rows(page).getByRole("button")).toHaveText([
     /Set up HartMesh for your company/,
   ]);
+});
+
+for (const [state, words] of [
+  ["are still loading", "Loading models…"],
+  ["can't be loaded", "Models could not be loaded. Retry to send your draft."],
+] as const)
+  test(`invites to nothing while the AI models ${state}`, async ({ page }) => {
+    await open(page);
+    const answered = page.waitForResponse("**/api/first-page?**");
+    await page.route("**/api/models", (route) =>
+      state === "are still loading"
+        ? new Promise<void>(() => undefined)
+        : route.fulfill({ status: 503, json: {} }),
+    );
+    await page.reload();
+    await answered;
+    await expect(page.getByText(words)).toBeVisible();
+    // The greeting stands without them, and stays so.
+    await expect(link(page)).toBeVisible();
+    await expect(rows(page)).toHaveCount(0);
+  });
+
+test("has its rows once the AI models are there", async ({ page }) => {
+  await open(page);
+  let answer: () => void = () => undefined;
+  const asked = new Promise<void>((resolve) => (answer = resolve));
+  await page.route("**/api/models", async (route) => {
+    await asked;
+    await route.fallback();
+  });
+  const answered = page.waitForResponse("**/api/first-page?**");
+  await page.reload();
+  await answered;
+  await expect(rows(page)).toHaveCount(0);
+  answer();
+  await expect(rows(page).getByRole("button")).toHaveCount(3);
 });
 
 test("breaks no word on a small phone with large text @phone", async ({

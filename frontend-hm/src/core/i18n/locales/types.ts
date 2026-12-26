@@ -2062,12 +2062,6 @@ export interface Translations {
     heading: string;
     gettingReady: (product: string) => string;
     waitingToSend: (product: string) => string;
-    attach: string;
-    attachDetail: string;
-    voice: string;
-    voiceDetail: string;
-    type: string;
-    typeDetail: string;
     startAnother: string;
     answerPlaceholder: string;
     useApp: (product: string, app: string) => string;
@@ -2971,10 +2965,6 @@ export interface Translations {
     };
     offer: {
       tip: (values: { name: string }) => string;
-      chatTitle: string;
-      chatBody: string;
-      /** For a tenant with a company name, which the product's name does not replace here. */
-      later: string;
     };
     sidebar: {
       attention: (values: { count: number }) => string;

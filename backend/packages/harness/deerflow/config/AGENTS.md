@@ -1,11 +1,10 @@
 ### Configuration System
 
 Tenant branding/provider/starters are generic. Skills own additional resources;
-never enumerate report profiles in the Gateway or Compose diagnostics. Business
-starter defaults cover documents/spreadsheets; providers select domain starters
-explicitly through `ui.starters` or tenant `starters.json`, including empty overrides.
+never enumerate report profiles in the Gateway or Compose diagnostics.
 `starter_catalog.py` reads new-chat rows (customer's `starters.json`, else the
-pack's `starters/`, else built in), entry by entry; no screen calls it yet.
+pack's `starters/`, else built in), entry by entry, empty lists included.
+`ui.starters` is accepted, unread, and logged once.
 `job_catalog.py` reads the jobs a synth may begin with (customer's `roles.json`,
 else the pack's `roles/`, else `ui.roles`); both share `pack_list.py`. A service
 that is not offered is no fault: `listed()` hides the job or need. Jobs wait

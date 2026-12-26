@@ -35,7 +35,6 @@ import {
 } from "@/components/workspace/scheduled-task-notices";
 import { SharedHistoryBoundary } from "@/components/workspace/shared-conversations/history";
 import { SidecarProvider } from "@/components/workspace/sidecar/context";
-import { TelegramWelcomeCard } from "@/components/workspace/telegram/welcome-card";
 import { ThreadRunInputs } from "@/components/workspace/thread-run-inputs";
 import { TodoList } from "@/components/workspace/todo-list";
 import { useActiveGoal } from "@/components/workspace/use-active-goal";
@@ -70,8 +69,6 @@ import {
   useStorage,
   useBranding,
 } from "@/core/features";
-import { selectFirstPage } from "@/core/features/api";
-import { useFeatures } from "@/core/features/hooks";
 import { fileAreaNotice } from "@/core/file-areas/storage-state";
 import { useI18n } from "@/core/i18n/hooks";
 import {
@@ -184,9 +181,8 @@ export default function ChatPage() {
   // the moment the user submits so the UI animates immediately, even though
   // `isNewThread` stays true until the backend actually creates the thread.
   const [isWelcomeMode, setIsWelcomeMode] = useState(isNewThread);
-  const firstPageOffered = useFeatures(selectFirstPage).data === true;
   const isSkillMode = useSearchParams().get("mode") === "skill";
-  const { isFirstVisit, isNewPerson, isRead } = useFirstReply(
+  const { isNewPerson, isRead } = useFirstReply(
     isMock ? undefined : user?.id,
     isWelcomeMode,
   );
@@ -994,12 +990,15 @@ export default function ChatPage() {
                                   refusal={newestRun.notice.refusal}
                                 />
                               ))}
-                            {composerMounted && fileNotice && (
-                              <FilesStateNotice
-                                refusal={fileNotice}
-                                area="chat"
-                              />
-                            )}
+                            {/* Files not read about yet are not files that are not there. */}
+                            {composerMounted &&
+                              fileNotice &&
+                              (storage.isRead || runRefusal) && (
+                                <FilesStateNotice
+                                  refusal={fileNotice}
+                                  area="chat"
+                                />
+                              )}
                             <ThreadRunInputs
                               account={user?.id}
                               inputs={runInputs}
@@ -1112,7 +1111,6 @@ export default function ChatPage() {
                                   ? isWelcomeMode && isNewPerson
                                   : null
                               }
-                              firstVisit={isWelcomeMode && isFirstVisit}
                               newChatHeading={
                                 isWelcomeMode ? t.newChat.heading : undefined
                               }
@@ -1127,12 +1125,6 @@ export default function ChatPage() {
                                 !binding &&
                                 !isMock &&
                                 !isSkillMode
-                              }
-                              extraFooter={
-                                isWelcomeMode &&
-                                !firstPageOffered &&
-                                !hasGoal &&
-                                !hasTodos && <TelegramWelcomeCard />
                               }
                               disabled={
                                 isMock ||

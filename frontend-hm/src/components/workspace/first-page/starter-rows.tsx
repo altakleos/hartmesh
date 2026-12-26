@@ -19,7 +19,7 @@ import { cn } from "@/lib/utils";
 import { ConversationActionRow } from "../chats/conversation-action-row";
 import { SERVICE_GLYPHS } from "../connections/parts";
 
-import { NARROW_ROW, ROW_CLASS } from "./released-rows";
+import { NARROW_ROW, ROW_CLASS } from "./row-style";
 
 const KINDS = {
   ask: MessageCircleIcon,

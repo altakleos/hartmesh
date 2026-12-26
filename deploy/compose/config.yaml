@@ -233,24 +233,6 @@ ui:
         max_derived_per_activation: 3
         responsibilities:
           - {key: newsletter, label: Newsletter and digest drafts}
-  # This report-enabled provider selects its capability content explicitly.
-  # A tenant starters.json still overrides this list, including an empty list.
-  starters:
-    - id: business-review
-      title: Monthly business review
-      prompt: >-
-        Build a monthly business review from the spreadsheet I am about to
-        attach, and give me the PDF, Word and Excel versions.
-    - id: summarize-document
-      title: Summarize a document
-      prompt: >-
-        Read the document I am about to attach and summarize it: what it says,
-        what it asks of me, and anything I should check.
-    - id: ask-a-spreadsheet
-      title: Ask about a spreadsheet
-      prompt: >-
-        Look at the spreadsheet I am about to attach and answer questions about
-        it. Start by telling me what is in it.
 
 # Telegram bots (README, "Telegram bots"). Renderer-owned values stay out of here.
 # Reserved, with no effect in this release: `files.retry_seconds`, `intents`,
@@ -315,7 +297,7 @@ telegram_bots:
   profile:
     retry_hours: 24
 
-# Where the Gateway reads the company's brand, provider support and starters:
+# Where the Gateway reads the company's brand, provider support and new-chat rows:
 # brand.json, an optional PNG or JPEG logo, provider.json and starters.json
 # under /srv/hartmesh/operator/tenant, the operator's own directory on the
 # tenant data disk. Skills read their own report-profiles/ there.

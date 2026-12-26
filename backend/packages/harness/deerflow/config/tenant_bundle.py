@@ -2,8 +2,7 @@
 
 One directory on the deployment's own disk, written by the operator and read
 by independent consumers: sandboxes can mount it read-only for skills,
-and the Gateway reads its generic branding and starters for legacy About
-content and Home's starter grid. There is no second place a brand is written and nothing that copies
+and the Gateway reads its generic branding for About content. There is no second place a brand is written and nothing that copies
 one into the other; the config carries one optional path and nothing else.
 
 The generic layout is:
@@ -12,11 +11,9 @@ The generic layout is:
   ``colors.primary`` and ``colors.secondary`` as ``#rrggbb``;
 * ``provider.json`` -- optional service provider ``display_name`` and HTTPS
   ``support_url`` for provider support, separate from the customer brand;
-* ``starters.json`` -- Home's starter list, the same shape ``ui.starters``
-  takes in ``config.yaml`` and validated by the same rules, because it is the
-  same list arriving from a different file;
 * ``roles.json`` -- optional agent briefs, validated as ``ui.roles``; ``job_catalog.py``
   reads it once jobs are open;
+* ``starters.json`` -- the new chat's rows, read by ``starter_catalog``;
 
 Skills own additional resources and validation; this loader never enumerates them.
 
@@ -24,7 +21,7 @@ Every file is optional and a missing one is not a problem. A malformed one is
 a *named* problem -- the file, the field and the rule, never the value, since
 an operator's paste can put anything in any field and the problem line is
 journalled -- and it degrades that field alone: a bad logo still leaves the
-name, a bad starter list leaves the grid the config would have shown. Nothing
+name. Nothing
 here can take a deployment down; ``render_config.py --check`` is where an
 operator sees the problems before a start.
 
@@ -43,7 +40,7 @@ from urllib.parse import urlsplit
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from deerflow.config import synth_start
-from deerflow.config.ui_config import RoleConfig, StarterConfig, UiConfig, first_control_or_reordering_character
+from deerflow.config.ui_config import RoleConfig, UiConfig, first_control_or_reordering_character
 
 logger = logging.getLogger(__name__)
 
@@ -104,19 +101,17 @@ class TenantBundle:
     secondary: str | None
     #: Absolute path of a PNG or JPEG inside the bundle; None when there is no usable logo.
     logo: Path | None
-    #: None when there is no usable starters.json; an empty tuple is a deliberate empty grid.
-    starters: tuple[StarterConfig, ...] | None
     problems: tuple[str, ...]
     provider_name: str | None = None
     support_url: str | None = None
     roles: tuple[RoleConfig, ...] | None = None
 
 
-EMPTY_BUNDLE = TenantBundle(path=None, present=False, company_name=None, primary=None, secondary=None, logo=None, starters=None, problems=())
+EMPTY_BUNDLE = TenantBundle(path=None, present=False, company_name=None, primary=None, secondary=None, logo=None, problems=())
 
 
 def _unusable(root: Path, problem: str) -> TenantBundle:
-    return TenantBundle(path=root, present=False, company_name=None, primary=None, secondary=None, logo=None, starters=None, problems=(problem,))
+    return TenantBundle(path=root, present=False, company_name=None, primary=None, secondary=None, logo=None, problems=(problem,))
 
 
 def load_tenant_bundle(path: str | Path | None) -> TenantBundle:
@@ -134,7 +129,6 @@ def load_tenant_bundle(path: str | Path | None) -> TenantBundle:
             return _unusable(root, "tenant bundle directory does not exist")
         company_name, primary, secondary, logo = _read_brand(root, problems)
         provider_name, support_url = _read_provider(root, problems)
-        starters = _read_starters(root, problems)
         # Once jobs are open, ``job_catalog`` reads the file, and it takes more than this form.
         roles = None if synth_start.SYNTH_START_READY else _read_roles(root, problems)
     except OSError:
@@ -146,7 +140,6 @@ def load_tenant_bundle(path: str | Path | None) -> TenantBundle:
         primary=primary,
         secondary=secondary,
         logo=logo,
-        starters=starters,
         problems=tuple(problems),
         provider_name=provider_name,
         support_url=support_url,
@@ -268,27 +261,6 @@ def _inside(path: Path, root: Path) -> bool:
     except ValueError:
         return False
     return True
-
-
-def _read_starters(root: Path, problems: list[str]) -> tuple[StarterConfig, ...] | None:
-    data = _read_json(root / "starters.json", problems)
-    # A document with a ``format`` is the newer list, which ``starter_catalog`` reads.
-    if data is None or (isinstance(data, dict) and "format" in data):
-        return None
-    if data is _MALFORMED or not isinstance(data, list):
-        problems.append("starters.json: not a JSON list")
-        return None
-    try:
-        # The config's own rules -- ids, lengths, plain text, the cap, distinct
-        # ids -- applied to the same list from a different file.
-        resolved = UiConfig.model_validate({"starters": data}).starters
-    except ValidationError as error:
-        # Entry index, field and rule type only. Pydantic's `input` is the
-        # operator's text, and so is an unknown key's name in `loc`, which is
-        # why the location keeps only the index and a field the schema knows.
-        problems.append(f"starters.json: {schema_rules(error, StarterConfig.model_fields)}")
-        return None
-    return tuple(resolved)
 
 
 def schema_rules(error: ValidationError, known: Container[str]) -> str:

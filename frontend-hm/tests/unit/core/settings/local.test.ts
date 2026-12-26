@@ -30,23 +30,16 @@ test.each([
   expect(getLocalSettings().tokenUsage).toEqual({ inlineMode });
 });
 
-test("keeps the Telegram offer's dismissal and defaults settings saved before it", () => {
-  const stored = new Map<string, string>();
+test("forgets what the Telegram card stored", () => {
   rs.stubGlobal("window", {
     localStorage: {
-      getItem: (key: string) => stored.get(key) ?? null,
-      setItem: (key: string, value: string) => stored.set(key, value),
+      getItem: (key: string) =>
+        key === LOCAL_SETTINGS_KEY
+          ? JSON.stringify({ telegram: { offerDismissed: true } })
+          : null,
     },
   });
-
-  stored.set(LOCAL_SETTINGS_KEY, JSON.stringify({ notification: {} }));
-  expect(getLocalSettings().telegram).toEqual({ offerDismissed: false });
-
-  saveLocalSettings({
-    ...DEFAULT_LOCAL_SETTINGS,
-    telegram: { offerDismissed: true },
-  });
-  expect(getLocalSettings().telegram).toEqual({ offerDismissed: true });
+  expect(getLocalSettings()).toEqual(DEFAULT_LOCAL_SETTINGS);
 });
 
 test("falls back when localStorage access is blocked", () => {

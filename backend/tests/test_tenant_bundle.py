@@ -25,7 +25,6 @@ from pathlib import Path
 import pytest
 
 from deerflow.config.tenant_bundle import TenantBundleConfig, load_tenant_bundle
-from deerflow.config.ui_config import StarterConfig
 
 PNG = b"\x89PNG\r\n\x1a\n" + b"\0" * 16
 
@@ -85,14 +84,13 @@ def test_no_path_is_an_empty_bundle_with_nothing_to_report() -> None:
     assert bundle.path is None
     assert bundle.company_name is None and bundle.logo is None
     assert bundle.primary is None and bundle.secondary is None
-    assert bundle.starters is None
     assert bundle.problems == ()
 
 
 def test_a_directory_that_is_not_there_yet_is_named_and_nothing_else_breaks(tmp_path: Path) -> None:
     bundle = load_tenant_bundle(tmp_path / "absent")
     assert bundle.path == tmp_path / "absent"
-    assert bundle.company_name is None and bundle.starters is None
+    assert bundle.company_name is None
     assert bundle.present is False
     assert bundle.problems == ("tenant bundle directory does not exist",)
 
@@ -107,7 +105,7 @@ def test_a_directory_the_gateway_cannot_traverse_is_one_named_problem_not_a_trac
     finally:
         root.chmod(0o750)
     assert bundle.present is False
-    assert bundle.company_name is None and bundle.starters is None
+    assert bundle.company_name is None
     assert bundle.problems == ("tenant bundle directory cannot be read",)
 
 
@@ -196,57 +194,6 @@ def test_brand_json_is_optional(tmp_path: Path) -> None:
     bundle = load_tenant_bundle(root)
     assert bundle.company_name is None and bundle.logo is None
     assert bundle.problems == ()
-
-
-def test_starters_come_from_the_bundle_under_the_config_s_own_rules(tmp_path: Path) -> None:
-    root = _bundle(tmp_path, FULL_BRAND)
-    (root / "starters.json").write_text(
-        json.dumps(
-            [
-                {"id": "review", "title": "Monthly review", "prompt": "Build the monthly review from the export I attach."},
-                {"id": "ask", "title": "Ask about a spreadsheet ", "prompt": "Answer questions about the spreadsheet I attach.\n"},
-            ]
-        ),
-        encoding="utf-8",
-    )
-    bundle = load_tenant_bundle(root)
-    assert bundle.starters == (
-        StarterConfig(id="review", title="Monthly review", prompt="Build the monthly review from the export I attach."),
-        StarterConfig(id="ask", title="Ask about a spreadsheet", prompt="Answer questions about the spreadsheet I attach."),
-    )
-    assert bundle.problems == ()
-
-
-def test_an_empty_starter_list_is_a_deployment_that_wants_no_grid(tmp_path: Path) -> None:
-    root = _bundle(tmp_path, FULL_BRAND)
-    (root / "starters.json").write_text("[]", encoding="utf-8")
-    assert load_tenant_bundle(root).starters == ()
-
-
-@pytest.mark.parametrize(
-    ("body", "rule"),
-    [
-        ("{not json", "starters.json: not a JSON list"),
-        ('{"id": "x"}', "starters.json: not a JSON list"),
-        (json.dumps([{"id": "a", "title": "A", "prompt": "p"}, {"id": "a", "title": "B", "prompt": "q"}]), "starters.json: value_error"),
-        (json.dumps([{"id": "Bad Id", "title": "A", "prompt": "p"}]), "starters.json: 0.id: string_pattern_mismatch"),
-        (json.dumps([{"id": f"s{i}", "title": "A", "prompt": "p"} for i in range(7)]), "starters.json: too_long"),
-        (json.dumps([{"id": "a", "title": "", "prompt": "p"}]), "starters.json: 0.title: value_error"),
-        (json.dumps([{"id": "a", "title": "A", "prompt": "p", "SECRET\nKEY\x1b[31m": 1}]), "starters.json: 0: extra_forbidden"),
-    ],
-)
-def test_a_starter_list_that_breaks_the_rules_is_a_named_problem_and_no_list(tmp_path: Path, body: str, rule: str) -> None:
-    """The grid falls back to what the config says; a typo in the bundle never empties Home.
-
-    The problem names the entry, the field and the rule. It never carries what
-    the operator typed, and an unknown key's *name* is operator text too: it is
-    journalled, so the location keeps only fields the schema knows.
-    """
-    root = _bundle(tmp_path, FULL_BRAND)
-    (root / "starters.json").write_text(body, encoding="utf-8")
-    bundle = load_tenant_bundle(root)
-    assert bundle.starters is None
-    assert bundle.problems == (rule,)
 
 
 def test_skill_profiles_remain_skill_owned_and_are_not_enumerated_by_the_gateway(tmp_path: Path) -> None:
@@ -348,11 +295,3 @@ def test_provider_file_is_optional_and_malformed_file_only_removes_provider(tmp_
     assert bundle.support_url is None and bundle.provider_name is None
     assert bundle.company_name == FULL_BRAND["company_name"]
     assert bundle.problems == ("provider.json: not a JSON object",)
-
-
-def test_the_new_form_of_the_starters_file_is_left_to_the_first_page(tmp_path):
-    (tmp_path / "starters.json").write_text('{"format": 1, "starters": []}', encoding="utf-8")
-
-    bundle = load_tenant_bundle(tmp_path)
-
-    assert bundle.starters is None and bundle.problems == ()

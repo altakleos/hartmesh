@@ -1,7 +1,6 @@
 """What the workspace shows before anyone has asked for anything.
 
-The deployment owns the product name, the About content, the starters Home
-offers, and whether administrators are shown the technical screens; nobody else
+The deployment owns the product name, the About content, and whether administrators are shown the technical screens; nobody else
 is. `profile` hides those screens and changes no route. The
 endpoints behind them allow exactly what they allowed before: `authorization`
 has no permission covering these APIs, so it is not the lever that closes them.
@@ -14,11 +13,15 @@ channels are the exception: they take the product name when they start. A config
 fixes product identity for the Gateway process; its replacement requires restart.
 """
 
+import logging
 from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator, model_validator
 
 from deerflow.config.work_policy import WorkPolicy
+
+logger = logging.getLogger(__name__)
+_said_starters_unread = False
 
 #: How many starters Home will offer. Past this a grid stops being a choice.
 MAX_STARTERS = 6
@@ -53,58 +56,6 @@ def first_control_or_reordering_character(value: str, *, allow_newlines: bool) -
         if ord(char) < 32 or ord(char) == 127 or char in _REORDERING_CHARS:
             return char
     return None
-
-
-class StarterConfig(BaseModel):
-    """One thing Home offers to someone who has not typed anything yet."""
-
-    # Strip before the length constraint, so a `prompt: >-` block scalar's
-    # trailing newline does not spend one of the 2000 characters. Frozen
-    # because `DEFAULT_STARTERS` is shared by every `UiConfig` that takes it.
-    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True, frozen=True)
-
-    id: str = Field(
-        ...,
-        pattern=r"^[a-z][a-z0-9-]*$",
-        max_length=64,
-        description="Stable identifier for this starter; it is the grid's key.",
-    )
-    title: str = Field(..., max_length=MAX_STARTER_TITLE_CHARS, description="The words on the tile.")
-    prompt: str = Field(
-        ...,
-        max_length=MAX_STARTER_PROMPT_CHARS,
-        description="What the message box is filled with when the tile is chosen. Nothing is sent; the person adds their files and words first.",
-    )
-
-    @field_validator("title", "prompt")
-    @classmethod
-    def _must_say_something(cls, value: str, info: ValidationInfo) -> str:
-        if not value:
-            raise ValueError("must not be blank")
-        # A tile whose glyphs run in a different order than its prompt reads as
-        # one action and performs another. A prompt may hold newlines; a title,
-        # which is one line on a button, may not.
-        char = first_control_or_reordering_character(value, allow_newlines=info.field_name == "prompt")
-        if char is not None:
-            raise ValueError(f"must not contain the control or reordering character {char!r}")
-        return value
-
-
-#: What `profile: business` opens on before an operator writes their own.
-#: Deliberately generic: these name what the workspace can do, not who is
-#: using it. A `developer` deployment resolves to no grid at all.
-DEFAULT_STARTERS = (
-    StarterConfig(
-        id="summarize-document",
-        title="Summarize a document",
-        prompt="Read the document I am about to attach and summarize it: what it says, what it asks of me, and anything I should check.",
-    ),
-    StarterConfig(
-        id="ask-a-spreadsheet",
-        title="Ask about a spreadsheet",
-        prompt="Look at the spreadsheet I am about to attach and answer questions about it. Start by telling me what is in it.",
-    ),
-)
 
 
 RoleSkills = Annotated[list[str], Field(max_length=16)]
@@ -158,11 +109,7 @@ class UiConfig(BaseModel):
             "Presentation only: it hides screens and changes no route; `system_role` is what limits a person."
         ),
     )
-    starters: list[StarterConfig] | None = Field(
-        default=None,
-        max_length=MAX_STARTERS,
-        description="What Home offers before anyone types. Unset takes the profile's default; an empty list shows no grid.",
-    )
+    starters: Any = Field(default=None, exclude=True, description="No longer read. Accepted so that a configuration that has it starts.")
     roles: list[RoleConfig] | None = Field(default=None, max_length=MAX_ROLES)
 
     @property
@@ -194,15 +141,11 @@ class UiConfig(BaseModel):
         return value
 
     @model_validator(mode="after")
-    def _resolve_starters(self) -> "UiConfig":
-        # Unset is not empty: a `developer` deployment that said nothing keeps
-        # exactly the Home it had, and `business` gets a grid without being
-        # asked twice.
-        if self.starters is None:
-            self.starters = list(DEFAULT_STARTERS) if self.profile == "business" else []
-        seen = {starter.id for starter in self.starters}
-        if len(seen) != len(self.starters):
-            raise ValueError("every starter needs its own id")
+    def _say_once_that_starters_are_unread(self) -> "UiConfig":
+        global _said_starters_unread
+        if "starters" in self.model_fields_set and not _said_starters_unread:
+            _said_starters_unread = True
+            logger.warning("ui.starters is not read any more; the new chat's rows come from starters.json")
         return self
 
 
