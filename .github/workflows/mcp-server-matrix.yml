@@ -1,0 +1,52 @@
+name: MCP server matrix
+
+# The product's MCP client against published server libraries, which are
+# downloaded when it runs. It is not one of the required checks, so an outage
+# of a package registry holds nothing up. Read it before a change of the
+# client's own libraries is merged.
+
+on:
+  pull_request:
+    paths:
+      - 'backend/uv.lock'
+      - 'backend/pyproject.toml'
+      - 'backend/packages/harness/pyproject.toml'
+      - 'backend/packages/harness/deerflow/mcp/remote_calls.py'
+      - 'backend/packages/harness/deerflow/mcp/remote_http.py'
+      - 'backend/packages/harness/deerflow/mcp/stateless_http.py'
+      - 'backend/packages/harness/deerflow/mcp/wire.py'
+      - 'backend/tests/mcp_servers/**'
+      - '.github/workflows/mcp-server-matrix.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mcp-server-matrix-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  matrix:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          prune-cache: true
+          version: '0.11.1'
+      - name: Install the product's client
+        working-directory: backend
+        run: uv sync --locked
+      - name: Use every server
+        working-directory: backend
+        run: uv run --no-sync python tests/mcp_servers/run.py
