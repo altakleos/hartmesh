@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 from functools import cache
 from pathlib import Path
 
+from .hidden_characters import without_unseen
 from .product_identity import MAX_ASSET, _raster, _read, _unique, mounted_identity
 from .tenant_bundle import _valid_support_url
 from .ui_config import DEFAULT_PRODUCT_NAME, MAX_ABOUT_MARKDOWN_CHARS, first_control_or_reordering_character
@@ -25,6 +26,11 @@ def plain(value, limit=40):
         and first_control_or_reordering_character(value, allow_newlines=False) is None
         and not any(0x80 <= ord(c) <= 0x9F or 0xD800 <= ord(c) <= 0xDFFF or c in "\u2028\u2029" for c in value)
     )
+
+
+def _shown(value, where, limit):
+    """``value`` as the name people are shown, or None where it is no plain line."""
+    return (without_unseen(value, where=where, stand_in="") or None) if plain(value, limit) else None
 
 
 @dataclass
@@ -55,10 +61,11 @@ class Identity:
             return
         self.unknown(doc, ("format", "product", "provider"))
         product = doc.get("product")
-        if not isinstance(product, dict) or not plain(product.get("name")):
+        name = _shown(product.get("name"), "identity.json: product.name", 40) if isinstance(product, dict) else None
+        if not name:
             self.problem("product.name", "expected a plain line of 1 to 40 characters")
             return
-        self.name = product["name"]
+        self.name = name
         keys = ("logo", "logo_on_dark", "browser_icon")
         self.unknown(product, ("name", *keys), "product.")
         names = set(os.listdir(fd))
@@ -90,14 +97,15 @@ class Identity:
             provider = doc["provider"]
             if isinstance(provider, dict):
                 self.unknown(provider, ("name", "support_url"), "provider.")
-            if not isinstance(provider, dict) or not plain(provider.get("name"), 80):
+            named = _shown(provider.get("name"), "identity.json: provider.name", 80) if isinstance(provider, dict) else None
+            if not named:
                 self.problem("provider.name", "expected a plain line of 1 to 80 characters")
             else:
                 url = provider.get("support_url")
                 if "support_url" in provider and (not plain(url, 2048) or not _valid_support_url(url)):
                     self.problem("provider.support_url", "expected an HTTPS support address")
                     url = None
-                self.provider = dict(name=provider["name"], support_url=url)
+                self.provider = dict(name=named, support_url=url)
         self.owns_about = "about.md" in names
         if self.owns_about:
             try:
@@ -122,14 +130,16 @@ class Identity:
             lines.pop()  # Only the operator check prints names.
         elif not plain(today):
             lines.append("the name people see today was not given")
-        elif today != self.name:
-            lines.append(f'the name changes: people see "{today}" today')
+        elif (today := _shown(today, "the name seen today", 40)) != self.name:
+            seen = f'"{today}"' if today else "nothing readable"
+            lines.append(f"the name changes: people see {seen} today")
         if self.owns_provider and tenant and os.path.lexists(Path(tenant) / "provider.json"):
             lines.append("provider.json: will not be used")
         if environ is not None:
             if "HARTMESH_PRODUCT_PAYLOAD" in environ:
                 lines.append("HARTMESH_PRODUCT_PAYLOAD: will not be used")
-            if environ.get("HARTMESH_PRODUCT_NAME", "").strip() not in ("", self.name):
+            old = environ.get("HARTMESH_PRODUCT_NAME", "").strip()
+            if old and _shown(old, "HARTMESH_PRODUCT_NAME", 40) != self.name:
                 lines.append("HARTMESH_PRODUCT_NAME: will not be used")
         return lines, not plain(today) or (today != self.name and not new_name)
 

@@ -40,6 +40,7 @@ from urllib.parse import urlsplit
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from deerflow.config import synth_start
+from deerflow.config.hidden_characters import without_unseen
 from deerflow.config.ui_config import RoleConfig, UiConfig, first_control_or_reordering_character
 
 logger = logging.getLogger(__name__)
@@ -176,7 +177,9 @@ def _read_provider(root: Path, problems: list[str]) -> tuple[str | None, str | N
             problems.append("provider.json: display_name must be one plain line of at most 80 characters")
             name = None
         else:
-            name = name.strip()
+            name = without_unseen(name.strip(), where="provider.json: display_name", stand_in="") or None
+            if name is None:
+                problems.append("provider.json: display_name has nothing that can be seen")
     url = data.get("support_url")
     if url is not None and not _valid_support_url(url):
         problems.append("provider.json: support_url must be an HTTPS URL without credentials, whitespace or backslashes (at most 2048 characters)")
@@ -228,6 +231,10 @@ def _company_name(value: object, problems: list[str]) -> str | None:
         return None
     if first_control_or_reordering_character(name, allow_newlines=False) is not None:
         problems.append("brand.json: company_name must be one line without control or reordering characters")
+        return None
+    name = without_unseen(name, where="brand.json: company_name", stand_in="")
+    if not name:
+        problems.append("brand.json: company_name has nothing that can be seen")
         return None
     return name
 

@@ -4,6 +4,8 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StringConstraints, model_validator
 
+from deerflow.config.hidden_characters import without_unseen
+
 ResponsibilityKey = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=64)]
 WorkPriority = Literal["low", "normal", "high", "urgent"]
 
@@ -12,6 +14,12 @@ class WorkResponsibility(BaseModel):
     model_config = ConfigDict(extra="forbid")
     key: ResponsibilityKey
     label: str = Field(min_length=1, max_length=128)
+
+    @model_validator(mode="after")
+    def label_can_be_seen(self):
+        # Cleaned, never refused: labels are read back from stored settings.
+        self.label = without_unseen(self.label, where=f"work_policy: responsibility {self.key!r}: label", stand_in=self.key)
+        return self
 
 
 class WorkPolicy(BaseModel):

@@ -497,6 +497,13 @@ ownership; `product_name` and Gateway readers use that complete snapshot. Never
 merge tenant material into it. Changes require all Gateway workers to restart;
 see [contract](../../../../../docs/RUNTIME_PRODUCT_IDENTITY.md).
 
+Invisible characters in configured names, lists and job texts have one rule,
+`hidden_characters.without_unseen`. A place first refuses or leaves out what it
+did before, then cleans the rest with one warning naming the setting. A newly
+caught character never removes a name or an entry, or stops a start; only a
+value with nothing left to read counts as missing. Do not clean ids, keys or
+addresses.
+
 The tenant bundle reader keeps each optional field independent. The Gateway
 reads it for authenticated branding, starters and roles. Configuration accepts
 the legacy alias and names retired fields before environment expansion.

@@ -1775,6 +1775,11 @@ When fine-grained authorization is enabled, Live Browser connections require `th
 
 The bundled Docker, local and Helm nginx configs proxy Live Browser WebSocket upgrades with a 600-second read timeout for quiet streams. Helm uses nginx's default connection and send timeouts for the in-cluster Gateway. Any additional Ingress or reverse proxy must also allow WebSocket upgrades.
 
+No other site can show a page of the product in a frame: pages send
+`frame-ancestors 'self'` and `X-Frame-Options: SAMEORIGIN`, and the page for
+choosing a password allows no frame at all. A reverse proxy in front does not
+need to add either header.
+
 The sign-in page shows the installation's password form, company sign-in
 buttons, or both. It explains a refusal in the selected language. When the
 server is away, the page offers a retry and returns to sign-in automatically

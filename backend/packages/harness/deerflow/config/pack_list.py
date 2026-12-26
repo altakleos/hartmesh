@@ -13,22 +13,23 @@ import json
 import os
 import stat
 from collections.abc import Callable
+from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, Protocol
-from unicodedata import category
 
 from deerflow.mcp.service_pack import SERVICE_GLYPHS
 
+from .hidden_characters import can_be_seen, first_hidden_character, without_unseen
 from .product_identity import _read
 from .ui_config import first_control_or_reordering_character
 
 LANGUAGES = ("en", "zh")
-#: Letters and symbols by their category, yet blank on screen.
-_BLANK = frozenset("\u115f\u1160\u3164\uffa0\u2800")
 
 Texts = dict[str, str]
 Source = Literal["customer", "pack"]
+#: The entry that is being read, for what the log says about one of its texts.
+_entry: ContextVar[str] = ContextVar("pack_list_entry", default="")
 
 
 class Fault(Exception):
@@ -54,17 +55,16 @@ def _twice(value: object) -> bool:
     return isinstance(value, list) and any(map(_twice, value))
 
 
-def _visible(letter: str) -> bool:
-    kind = category(letter)
-    return kind[0] not in "MZ" and kind not in {"Cc", "Cf", "Cn"} and letter not in _BLANK
-
-
 def both(en: str, zh: str) -> Texts:
     return {"en": en, "zh": zh}
 
 
-def read_text(value: object, name: str, limit: int, *, lines: bool = False, open_end: bool = False) -> str:
-    """``lines``: it may break lines. ``open_end``: what it ends with is kept."""
+def read_text(value: object, name: str, limit: int, *, lines: bool = False, open_end: bool = False, hidden_is_fault: bool = False) -> str:
+    """``lines``: it may break lines. ``open_end``: what it ends with is kept.
+
+    ``hidden_is_fault``: a job's text, which was left out for a control or a
+    hidden character before and still is. What else nobody sees is taken out.
+    """
     if not isinstance(value, str):
         raise Fault(f"{name}: not text")
     value = value.lstrip() if open_end else value.strip()
@@ -72,19 +72,24 @@ def read_text(value: object, name: str, limit: int, *, lines: bool = False, open
         raise Fault(f"{name}: empty")
     if len(value) > limit:
         raise Fault(f"{name}: longer than {limit} characters")
-    if first_control_or_reordering_character(value, allow_newlines=lines) is not None or any(0xD800 <= ord(char) <= 0xDFFF for char in value):
+    if first_control_or_reordering_character(value, allow_newlines=lines) is not None or any(0xD800 <= ord(char) <= 0xDFFF or (hidden_is_fault and 0x80 <= ord(char) <= 0x9F) for char in value):
         raise Fault(f"{name}: a control or reordering character")
     if "\u2028" in value or "\u2029" in value:
         raise Fault(f"{name}: a line or paragraph separator")
-    if not any(map(_visible, value)):
+    if not any(map(can_be_seen, value)):
+        raise Fault(f"{name}: nothing that can be seen")
+    if hidden_is_fault and first_hidden_character(value) is not None:
+        raise Fault(f"{name}: an invisible character")
+    value = without_unseen(value, where=_entry.get() + name, stand_in="", allow_newlines=lines)
+    if not value:
         raise Fault(f"{name}: nothing that can be seen")
     return value
 
 
-def read_texts(value: object, name: str, limit: int, *, lines: bool = False, open_end: bool = False) -> Texts:
+def read_texts(value: object, name: str, limit: int, *, lines: bool = False, open_end: bool = False, hidden_is_fault: bool = False) -> Texts:
     if not isinstance(value, dict) or set(value) != set(LANGUAGES):
         raise Fault(f"{name}: both en and zh are needed, and no other")
-    return {language: read_text(value[language], f"{name}.{language}", limit, lines=lines, open_end=open_end) for language in LANGUAGES}
+    return {language: read_text(value[language], f"{name}.{language}", limit, lines=lines, open_end=open_end, hidden_is_fault=hidden_is_fault) for language in LANGUAGES}
 
 
 def read_icon(entry: dict) -> str | None:
@@ -180,7 +185,11 @@ class PackList[T: Entry]:
                     raise Fault("not a JSON object")
                 if _twice(raw):
                     raise Fault("a key written twice")
-                entry = self.read_entry(raw, as_list=isinstance(document, list), old_form=old_form)
+                reading = _entry.set(f"{prefix}.")
+                try:
+                    entry = self.read_entry(raw, as_list=isinstance(document, list), old_form=old_form)
+                finally:
+                    _entry.reset(reading)
                 if entry.id in kept:
                     raise Fault("id: repeated")
             except Fault as fault:

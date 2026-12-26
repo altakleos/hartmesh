@@ -1638,7 +1638,9 @@ suggestions:
 # sign-in and setup pages, the browser tab, the workspace when the tenant
 # bundle names no company, the assistant's own name and DingTalk's message
 # title. One line, at most 40 characters. Unset, HartMesh. It is served
-# before sign-in (GET /api/v1/auth/product), so it is public.
+# before sign-in (GET /api/v1/auth/product), so it is public. Controls and
+# characters that reorder text are refused; other characters nobody sees are
+# taken out with a warning, here, in roles and in work_policy labels.
 #
 # about_markdown optionally replaces the entire Settings → About panel with
 # operator-authored Markdown after sign-in. Omit it or set it to null for the
