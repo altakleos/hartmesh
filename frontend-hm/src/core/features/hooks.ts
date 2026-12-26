@@ -1,6 +1,8 @@
 import {
   useQuery,
   useQueryClient,
+  type QueryClient,
+  type QueryKey,
   type UseQueryOptions,
 } from "@tanstack/react-query";
 import { useCallback, useContext, useEffect } from "react";
@@ -31,6 +33,22 @@ import {
 } from "./api";
 import { featuresKey } from "./where-text-goes";
 
+const FAILURE_STANDS_MS = 30_000;
+
+/**
+ * Whether somebody already shows that the features can't be read. Asking again
+ * makes them unknown anew. A page that then draws something else brings new
+ * readers, and if each of them asked, it would never end.
+ */
+function failureStands(client: QueryClient, queryKey: QueryKey) {
+  const query = client.getQueryCache().find({ queryKey });
+  return (
+    query?.state.status === "error" &&
+    query.getObserversCount() > 0 &&
+    Date.now() - query.state.errorUpdatedAt < FAILURE_STANDS_MS
+  );
+}
+
 /** All feature observers share transport, retries and the identity's cache. */
 export function useFeatures<T>(
   select: (features: FeaturesResponse) => T,
@@ -40,14 +58,17 @@ export function useFeatures<T>(
   > = {},
 ) {
   const { user } = useAuth();
+  const queryKey = featuresKey(user?.id ?? null, user?.system_role ?? null);
+  const client = useQueryClient();
   return useQuery({
-    queryKey: featuresKey(user?.id ?? null, user?.system_role ?? null),
+    queryKey,
     queryFn: fetchFeatures,
     select,
     // Re-check when a consumer mounts or the window regains focus, preserving
     // live deployment changes and recovery after a temporary discovery failure.
     staleTime: 0,
     refetchOnMount: true,
+    retryOnMount: !failureStands(client, queryKey),
     retry: 2,
     ...options,
   });
@@ -183,6 +204,8 @@ export function useStorage() {
       ? selectStorageState(undefined)
       : (query.data ?? selectStorageState(undefined))),
     isLoading: query.isPending,
+    // Answered or given up on once. Asking again takes nothing back.
+    isRead: query.isFetched,
     dataUpdatedAt: query.dataUpdatedAt,
     refetch: query.refetch,
   };
@@ -226,7 +249,6 @@ export function useWorkspacePresentation() {
   const { data, isPending, isError } = useFeatures(selectWorkspacePresentation);
   return {
     technicalScreens: data?.technicalScreens ?? false,
-    starters: data?.starters,
     isLoading: isPending,
     /** No answer, or only one from before the last failed read. */
     unread: isError || data === undefined,

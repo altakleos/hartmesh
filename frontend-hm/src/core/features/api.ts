@@ -3,16 +3,9 @@ import { getBackendBaseURL } from "@/core/config";
 
 import { noteGates } from "./gates";
 
-export interface UiStarter {
-  id: string;
-  title: string;
-  prompt: string;
-}
-
 export interface WorkspacePresentation {
   /** Whether this person is shown the technical screens. */
   technicalScreens: boolean;
-  starters: UiStarter[];
 }
 
 const TELEGRAM_REASONS = [
@@ -159,7 +152,6 @@ export interface FeaturesResponse {
   ui?: {
     about_markdown?: unknown;
     technical_screens?: unknown;
-    starters?: { id?: unknown; title?: unknown; prompt?: unknown }[];
   };
   branding?: {
     company_name?: unknown;
@@ -548,9 +540,6 @@ export function selectBranding(
   };
 }
 
-/** How many starters Home will draw, mirroring the backend's own cap. */
-const MAX_STARTERS = 6;
-
 /**
  * What this deployment says the workspace should show. The operator's switch
  * and the person's role are settled on the server; only its yes shows the
@@ -569,22 +558,7 @@ export function selectWorkspacePresentation(
   features: FeaturesResponse,
 ): WorkspacePresentation {
   const ui = features.ui;
-  const starters = Array.isArray(ui?.starters) ? ui.starters : [];
-  return {
-    technicalScreens: ui?.technical_screens === true,
-    starters: starters
-      .filter(
-        (starter): starter is UiStarter =>
-          typeof starter?.id === "string" &&
-          typeof starter.title === "string" &&
-          typeof starter.prompt === "string" &&
-          starter.title.trim().length > 0 &&
-          starter.prompt.trim().length > 0,
-      )
-      // The config enforces this too; holding it here as well keeps the grid
-      // a grid if the block ever arrives from somewhere that has not.
-      .slice(0, MAX_STARTERS),
-  };
+  return { technicalScreens: ui?.technical_screens === true };
 }
 
 export function selectCustomerAdministration(features: FeaturesResponse) {

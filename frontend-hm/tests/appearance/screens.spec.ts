@@ -178,6 +178,7 @@ async function prepare(page: Page, scene: Scene) {
   const replies =
     scene in messages ? messages[scene as keyof typeof messages] : [];
   mockLangGraphAPI(page, {
+    features: { firstPage: true },
     files,
     threads: replies.length
       ? [

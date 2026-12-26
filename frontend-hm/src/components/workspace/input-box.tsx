@@ -179,7 +179,6 @@ import { OpenAIModels } from "./chats/open-ai-models";
 import { PersonalAttachmentAction } from "./chats/personal-attachment-action";
 import { useCompanySetupCopy } from "./company-setup/copy";
 import { CompanyRowLink, SynthRows } from "./first-page/people-rows";
-import { ReleasedRows } from "./first-page/released-rows";
 import { StarterRows } from "./first-page/starter-rows";
 import {
   abortGoalRequest,
@@ -348,7 +347,6 @@ export function InputBox({
   status = "ready",
   context,
   extraHeader,
-  extraFooter,
   isWelcomeMode,
   threadId,
   draftThreadId = threadId,
@@ -358,7 +356,6 @@ export function InputBox({
   defaultModelLoading: agentLoading = false,
   chatChoice = null,
   initialValue,
-  firstVisit,
   newPerson,
   offerStarterRows = false,
   newChatHeading,
@@ -418,11 +415,6 @@ export function InputBox({
   };
   extraHeader?: React.ReactNode;
   /**
-   * Optional content below the composer, kept in the layout so it cannot
-   * cover message or attachment controls.
-   */
-  extraFooter?: React.ReactNode;
-  /**
    * Whether to render the input in welcome layout (vertically centered,
    * with hero + quick action suggestions).  This is purely a visual flag,
    * decoupled from "the backend has created the thread" — see issue #2746.
@@ -444,7 +436,6 @@ export function InputBox({
   /** The model and thinking time that the server keeps for this chat; null while the browser does. */
   chatChoice?: ChatChoice | null;
   initialValue?: string;
-  firstVisit?: boolean;
   /** Known to have had no answer yet: the hello stands for the heading. */
   newPerson?: boolean | null;
   /** A new chat with the main assistant: it may offer rows to begin with. */
@@ -2326,15 +2317,41 @@ export function InputBox({
     [],
   );
   const voiceInputSupported = speechRecognitionConstructor !== null;
+  // A page that took long to come alive has shown its heading already. It stays
+  // as it is and where it is, so this visit has neither a greeting nor rows.
+  const [shownEarly, setShownEarly] = useState<{
+    visit: string;
+    top: number;
+  } | null>(null);
+  useLayoutEffect(() => {
+    const content = newChatStarterContent.current;
+    const heading = content?.querySelector("h1");
+    if (!earlyComposer || !offerStarterRows || !content || !heading) return;
+    if (getComputedStyle(heading).visibility !== "visible") return;
+    setShownEarly({
+      visit: threadId,
+      top:
+        heading.getBoundingClientRect().top -
+        content.getBoundingClientRect().top,
+    });
+    // Only as the page comes alive.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  const headingTop = shownEarly?.visit === threadId ? shownEarly.top : null;
   const starters = useStarterRows({
     noModel,
-    offered: offerStarterRows && !!newChatHeading && !earlyComposer,
+    offered:
+      offerStarterRows &&
+      !!newChatHeading &&
+      !earlyComposer &&
+      headingTop === null,
     visit: threadId,
     speak: voiceInputSupported || showRecording,
     // Words kept from before are in the box only once the draft is read.
     ready: hydratedDraftKey === draftKey,
-    // The greeting is part of what is shown at once with the rows.
-    waiting: newPerson === null,
+    // The greeting is part of what is shown at once with the rows, and no row
+    // invites before it is known that something can answer.
+    waiting: newPerson === null || !hasLoadedModels,
     occupied: () =>
       !!textInput.value || !!textareaRef.current?.value || !!selectedSlashSkill,
   });
@@ -2342,8 +2359,7 @@ export function InputBox({
     starters.rows.length > 0 ||
     starters.synths.length > 0 ||
     !!starters.company;
-  const showsRows =
-    !asked && (starters.on ? hasServerRows : firstVisit && starters.released);
+  const showsRows = !asked && starters.on && hasServerRows;
   const hello = starters.on && !!newPerson && !earlyComposer;
   useEffect(() => {
     if (textInput.value.trim()) return;
@@ -3286,9 +3302,18 @@ export function InputBox({
             <div
               ref={newChatStarterContent}
               className={cn(
-                "flex min-h-[calc(100%+var(--starter-notice-space,0px))] flex-col justify-end-safe md:justify-center-safe",
-                !earlyComposer && starters.held && "invisible",
+                "flex min-h-[calc(100%+var(--starter-notice-space,0px))] flex-col",
+                headingTop === null &&
+                  "justify-end-safe md:justify-center-safe",
+                // Before the page is alive nobody knows whether rows will come. It
+                // waits as long as the page does, then shows without scripts too.
+                earlyComposer
+                  ? offerStarterRows && "show-late"
+                  : starters.held && "invisible",
               )}
+              style={
+                headingTop === null ? undefined : { paddingTop: headingTop }
+              }
             >
               <h1
                 id={questionId}
@@ -3370,27 +3395,6 @@ export function InputBox({
                 >
                   {setup.copy.whoLink}
                 </button>
-              )}
-              {!earlyComposer && firstVisit && starters.released && (
-                <ReleasedRows
-                  attachDisabled={!canAddAttachments}
-                  onAttach={(row) => {
-                    newChatAttachmentStarter.current = row;
-                    setAttachmentsOpen(true);
-                  }}
-                  voice={
-                    voiceInputSupported || showRecording
-                      ? {
-                          disabled: composerLocked,
-                          onClick: showRecording
-                            ? toggleRecording
-                            : toggleVoiceInput,
-                        }
-                      : undefined
-                  }
-                  typeDisabled={composerLocked}
-                  onType={() => textareaRef.current?.focus()}
-                />
               )}
             </div>
             <div
@@ -4203,12 +4207,6 @@ export function InputBox({
         >
           {t.newChat.waitingToSend(t.pages.appName)}
         </p>
-      )}
-
-      {!earlyComposer && extraFooter && (
-        <div className="flex justify-center [@media(max-height:515px)]:hidden">
-          {extraFooter}
-        </div>
       )}
 
       <Dialog open={confirmOpen} onOpenChange={setConfirmOpen}>

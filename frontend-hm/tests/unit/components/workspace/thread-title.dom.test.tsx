@@ -19,6 +19,7 @@ rs.mock("@/core/i18n/hooks", () => ({
 }));
 
 rs.mock("@tanstack/react-query", () => ({
+  useQueryClient: () => ({ getQueryCache: () => ({ find: () => undefined }) }),
   useQuery: () => ({ data: { companyName: "Example Customer" } }),
 }));
 rs.mock("@/core/auth/AuthProvider", () => ({ useAuth: () => ({}) }));

@@ -2482,12 +2482,6 @@ export function createZhCN(product: string): Translations {
       gettingReady: (product: string) => `${product} 正在准备…`,
       waitingToSend: (product: string) =>
         `你可以先开始输入。${product} 准备好后，按发送即可发送消息。`,
-      attach: "添加文件并提问",
-      attachDetail: "电子表格、PDF、文档或照片",
-      voice: "把问题说出来",
-      voiceDetail: "你的话会转成文字显示在输入框中，供你检查",
-      type: "输入问题",
-      typeDetail: "用自己的话提问",
       startAnother: "换一种方式开始",
       answerPlaceholder: "输入你的回答",
       useApp: (product: string, app: string) => `在 ${app} 中使用 ${product}`,
@@ -3507,9 +3501,6 @@ export function createZhCN(product: string): Translations {
       },
       offer: {
         tip: ({ name }) => `在 Telegram 上与 ${name} 聊天。`,
-        chatTitle: `随身带上 ${product}`,
-        chatBody: `在 Telegram 上与 ${product} 聊天：在手机上提问、发送文件并获得回答。设置需要几分钟。`,
-        later: "以后再说",
       },
       sidebar: {
         attention: ({ count }) => `${count} 个需要处理`,

@@ -78,7 +78,6 @@ export function useFirstReply(
     }).catch(() => undefined);
   }, [account, client, headers, key, url]);
   return {
-    isFirstVisit: !account || data === false || data === "unknown",
     /** Known to have had no answer yet; unknown is not new. */
     isNewPerson: data === false,
     /** The answer to that has been read, or could not be. */

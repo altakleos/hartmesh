@@ -73,7 +73,7 @@ IMPORTED_UPSTREAM_DIAMOND = {
     "0050_history_seed_authority": "0049_run_producer_fencing",
     "0051_merge_run_inputs_fencing": ("0049_run_inputs", "0050_history_seed_authority"),
 }
-HEAD = "0099_sign_in_synth"
+HEAD = "0098_first_page_marks"
 PUBLISHED_FIXTURES = [
     "release_39_ancestry.json",
     "release_43_ancestry.json",
@@ -105,7 +105,9 @@ def test_the_step_two_import_keeps_upstreams_diamond_on_the_appended_chain():
         assert len(revision) <= 32, "alembic_version.version_num is VARCHAR(32)"
     fresh = [step.revision.revision for step in script._upgrade_revs("head", "base")]
     assert fresh[-1] == HEAD
-    assert script.get_revision(HEAD).down_revision == "0097_results_count_from_now"
+    # Numbered before the order of the merges was known: 0098 comes after 0099.
+    assert script.get_revision(HEAD).down_revision == "0099_sign_in_synth"
+    assert script.get_revision("0099_sign_in_synth").down_revision == "0097_results_count_from_now"
     assert script.get_revision("0097_results_count_from_now").down_revision == "0096_work_that_makes_news"
     assert script.get_revision("0096_work_that_makes_news").down_revision == "0095_thread_model_choices"
     assert script.get_revision("0095_thread_model_choices").down_revision == "0094_first_page"

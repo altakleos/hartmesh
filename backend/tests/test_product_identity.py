@@ -193,9 +193,8 @@ def test_contract_literals_do_not_coerce_boolean_and_integer(payload, field, val
 def test_supported_defaults_are_independent_of_fixed_identity(payload):
     from deerflow.config.app_config import AppConfig
 
-    cfg = AppConfig.model_validate({"sandbox": {"use": "deerflow.sandbox.local:LocalSandboxProvider"}, "ui": {"profile": "business", "starters": []}})
+    cfg = AppConfig.model_validate({"sandbox": {"use": "deerflow.sandbox.local:LocalSandboxProvider"}, "ui": {"profile": "business"}})
     assert cfg.ui.profile == "business"
-    assert cfg.ui.starters == []
     assert identity_for(cfg)["name"] == "Example Product One"
 
 

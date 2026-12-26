@@ -39,7 +39,6 @@ customer_administration:
   local_mcp_management: false
 ui:
   profile: business
-  starters: []
 memory:
   enabled: false
   injection_enabled: false

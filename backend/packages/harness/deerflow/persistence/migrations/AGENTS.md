@@ -1,6 +1,8 @@
 Decide new tables and columns in `app/gateway/account_data/register.py`.
 
-`0099_sign_in_synth`: two empty columns for a sign-in under way; no gap to fill at 0098.
+`0098_first_page_marks`, after 0099: marks accounts that had an answer; downgrade removes only the marks.
+
+`0099_sign_in_synth`: two empty columns for a sign-in under way.
 
 `0097_results_count_from_now`: writes `agent_work.news_from` again, for the release that opens tasks.
 

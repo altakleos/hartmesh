@@ -10,6 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from app.gateway import first_page
 from app.gateway.auth_disabled import AUTH_SOURCE_SESSION
 from app.gateway.deps import get_config, get_current_user_from_request, is_admin_user
+from app.gateway.storable_text import refuse_unstorable
 from app.telegram_bots.router import telegram_feature
 from deerflow.config.agents_api_config import get_agents_api_config
 from deerflow.config.app_config import AppConfig
@@ -134,6 +135,7 @@ def _company_facts(request: Request, owner: str, config: AppConfig) -> dict:
 
 @router.post("/seen", status_code=204, response_class=Response)
 async def report_seen(body: Seen, owner: Owner, config: AppConfig = Depends(get_config)) -> Response:
+    refuse_unstorable(body.keys)
     return _stored(await first_page.seen(config, owner, _near(body.day), body.keys))
 
 

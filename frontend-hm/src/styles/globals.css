@@ -79,6 +79,17 @@
   animation: streaming-list-marker-fade-in 200ms ease both;
 }
 
+/* For what waits for the page to be alive, and shows without it after a while. */
+.show-late {
+  visibility: hidden;
+  animation: show-late 0s 3s forwards;
+}
+@keyframes show-late {
+  to {
+    visibility: visible;
+  }
+}
+
 @theme {
   --font-sans:
     ui-sans-serif, system-ui, sans-serif, "Apple Color Emoji", "Segoe UI Emoji",

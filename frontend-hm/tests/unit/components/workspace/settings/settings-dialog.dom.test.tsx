@@ -109,6 +109,7 @@ rs.mock("@/core/channels/hooks", () => ({
 import { SettingsDialog } from "@/components/workspace/settings/settings-dialog";
 import type { SettingsSectionId } from "@/components/workspace/settings/settings-sections";
 import { I18nContext } from "@/core/i18n/context";
+import { companySetupEn } from "@/core/i18n/locales/company-setup-en";
 import { enUS } from "@/core/i18n/locales/en-US";
 import { zhCN } from "@/core/i18n/locales/zh-CN";
 
@@ -338,6 +339,7 @@ describe("the section for people", () => {
     sections.channels,
     sections.memory,
     enUS.connections.section,
+    `${companySetupEn.whoTitle}${companySetupEn.whoSecond}`,
     sections.about,
   ];
   const technical = [sections.subagents, sections.customAgents];

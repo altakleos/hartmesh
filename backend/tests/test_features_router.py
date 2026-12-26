@@ -12,7 +12,7 @@ from test_storage_spaces_startup import startup as startup
 
 from app.gateway.deps import get_config
 from app.gateway.routers import features
-from deerflow.config.ui_config import StarterConfig, UiConfig
+from deerflow.config.ui_config import UiConfig
 
 
 @pytest.fixture(autouse=True)
@@ -93,7 +93,6 @@ def _default_ui_payload() -> dict:
     return {
         "profile": "business",
         "technical_screens": False,
-        "starters": [{"id": starter.id, "title": starter.title, "prompt": starter.prompt} for starter in UiConfig().starters],
     }
 
 
@@ -121,6 +120,7 @@ def test_features_reports_agents_api_enabled(monkeypatch) -> None:
         "customer_administration": {"plugin_management": False, "local_skill_management": False, "local_mcp_management": False, "provider_operations": False},
         "agents_api": {"enabled": True},
         "synth_tasks": True,
+        "first_page": True,
         "run_inputs": False,
         "voice_input": {"enabled": False, "max_audio_bytes": 0, "max_duration_seconds": 0},
         "browser_control": {"enabled": False},
@@ -385,6 +385,7 @@ def test_features_reports_agents_api_disabled(monkeypatch) -> None:
         "customer_administration": {"plugin_management": False, "local_skill_management": False, "local_mcp_management": False, "provider_operations": False},
         "agents_api": {"enabled": False},
         "synth_tasks": True,
+        "first_page": True,
         "run_inputs": False,
         "voice_input": {"enabled": False, "max_audio_bytes": 0, "max_duration_seconds": 0},
         "browser_control": {"enabled": False},
@@ -535,24 +536,17 @@ def test_features_reports_browser_control_disabled_for_unguarded_cdp() -> None:
     assert response.json()["browser_control"] == {"enabled": False}
 
 
-def test_features_reports_the_workspace_profile_and_its_starters() -> None:
-    # The frontend cannot decide either of these for itself: the profile is a
-    # deployment's choice and the starters are its words.
-    ui = UiConfig(
-        profile="business",
-        starters=[StarterConfig(id="review", title="Monthly review", prompt="Build my monthly review.")],
-    )
-
-    with TestClient(_app_with_config(agents_api_enabled=True, ui=ui)) as client:
+def test_features_reports_the_workspace_profile() -> None:
+    # The frontend cannot decide this for itself.
+    with TestClient(_app_with_config(agents_api_enabled=True, ui=UiConfig(profile="business"))) as client:
         payload = client.get("/api/features").json()
 
     assert payload["ui"]["profile"] == "business"
-    assert payload["ui"]["starters"] == [{"id": "review", "title": "Monthly review", "prompt": "Build my monthly review."}]
+    assert "starters" not in payload["ui"]
 
 
-def test_features_reports_a_developer_deployment_with_an_empty_grid() -> None:
-    # What an untouched install serves an administrator: every screen, and the
-    # Home it already had. The helper supplies `UiConfig()`, the same value the
+def test_features_reports_a_developer_deployment() -> None:
+    # What an untouched install serves an administrator: every screen. The helper supplies `UiConfig()`, the same value the
     # `AppConfig` default factory builds.
     app = _app_with_config(agents_api_enabled=True)
     _features_reader(app).system_role = "admin"
@@ -560,24 +554,14 @@ def test_features_reports_a_developer_deployment_with_an_empty_grid() -> None:
         payload = client.get("/api/features").json()
 
     assert payload["ui"]["profile"] == "developer"
-    assert payload["ui"]["starters"] == []
 
 
-def test_an_operator_can_clear_the_starter_grid() -> None:
-    with TestClient(_app_with_config(agents_api_enabled=True, ui=UiConfig(profile="business", starters=[]))) as client:
-        payload = client.get("/api/features").json()
-
-    assert payload["ui"]["starters"] == []
-
-
-def _bundle(tmp_path: Path, brand: dict, *, starters: list | str | None = None, logo: bool = True) -> str:
+def _bundle(tmp_path: Path, brand: dict, *, logo: bool = True) -> str:
     root = tmp_path / "tenant"
     root.mkdir()
     if logo:
         (root / "logo.png").write_bytes(b"\x89PNG\r\n\x1a\n" + b"\0" * 16)
     (root / "brand.json").write_text(json.dumps(brand), encoding="utf-8")
-    if starters is not None:
-        (root / "starters.json").write_text(starters if isinstance(starters, str) else json.dumps(starters), encoding="utf-8")
     return str(root)
 
 
@@ -598,28 +582,6 @@ def test_a_bundle_without_a_picture_still_names_the_company(tmp_path: Path) -> N
 
     assert payload["branding"]["company_name"] == "Example Services Co."
     assert payload["branding"]["has_logo"] is False
-
-
-def test_the_bundle_s_starters_replace_the_config_s_when_it_has_a_usable_list(tmp_path: Path) -> None:
-    ui = UiConfig(profile="business", starters=[StarterConfig(id="config", title="From config", prompt="Config prompt.")])
-    starters = [{"id": "bundle", "title": "From the bundle", "prompt": "Bundle prompt."}]
-
-    with TestClient(_app_with_config(agents_api_enabled=True, ui=ui, tenant_bundle_path=_bundle(tmp_path, BRAND, starters=starters))) as client:
-        payload = client.get("/api/features").json()
-
-    assert payload["ui"]["profile"] == "business"
-    assert payload["ui"]["starters"] == starters
-
-
-def test_a_bundle_starter_list_that_breaks_the_rules_leaves_the_config_s_grid(tmp_path: Path) -> None:
-    """A typo in the operator's file never empties Home; the problem is journalled and --check names it."""
-    ui = UiConfig(profile="business", starters=[StarterConfig(id="config", title="From config", prompt="Config prompt.")])
-
-    with TestClient(_app_with_config(agents_api_enabled=True, ui=ui, tenant_bundle_path=_bundle(tmp_path, BRAND, starters="{not a list"))) as client:
-        payload = client.get("/api/features").json()
-
-    assert payload["ui"]["starters"] == [{"id": "config", "title": "From config", "prompt": "Config prompt."}]
-    assert payload["branding"]["company_name"] == "Example Services Co.", "one bad file degrades its own field alone"
 
 
 def test_a_deployment_that_names_no_bundle_reports_no_brand() -> None:

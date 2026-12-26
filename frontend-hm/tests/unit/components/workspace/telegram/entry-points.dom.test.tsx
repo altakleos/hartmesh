@@ -12,7 +12,6 @@ rs.mock("@/core/config", () => ({ getBackendBaseURL: () => "" }));
 const auth = rs.hoisted(() => ({ user: { id: "alice", system_role: "user" } }));
 const i18n = rs.hoisted(() => ({ t: {} as unknown }));
 const local = rs.hoisted(() => ({
-  dismissed: false,
   set: rs.fn(),
   push: rs.fn(),
   openSettings: rs.fn(),
@@ -21,10 +20,7 @@ const local = rs.hoisted(() => ({
 rs.mock("@/core/auth/AuthProvider", () => ({ useAuth: () => auth }));
 rs.mock("@/core/i18n/hooks", () => ({ useI18n: () => ({ t: i18n.t }) }));
 rs.mock("@/core/settings", () => ({
-  useLocalSettings: () => [
-    { telegram: { offerDismissed: local.dismissed } },
-    local.set,
-  ],
+  useLocalSettings: () => [{}, local.set],
 }));
 rs.mock("next/navigation", () => ({
   useRouter: () => ({ push: local.push }),
@@ -39,7 +35,6 @@ import {
   resetTelegramPageState,
   useTelegramPageState,
 } from "@/components/workspace/telegram/setup-dialog-store";
-import { TelegramWelcomeCard } from "@/components/workspace/telegram/welcome-card";
 import { fetch } from "@/core/api/fetcher";
 import { createEnUS } from "@/core/i18n/locales/en-US";
 import type { BotList } from "@/core/telegram-bots/api";
@@ -58,11 +53,6 @@ i18n.t = createEnUS("HartMesh");
 
 const READY = { enabled: true, bots: "ready", reason: null };
 const OFF = { enabled: false, bots: "unavailable", reason: "off" };
-const MISSING = {
-  enabled: true,
-  bots: "unavailable",
-  reason: "secret-missing",
-};
 
 function serve(
   telegram: unknown,
@@ -89,7 +79,6 @@ afterEach(() => {
   clearClients();
   resetTelegramPageState();
   rs.mocked(fetch).mockReset();
-  local.dismissed = false;
   local.search = "";
   local.set.mockReset();
   local.push.mockReset();
@@ -97,75 +86,6 @@ afterEach(() => {
 });
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 30));
-
-describe("the welcome card", () => {
-  it("is shown until Not now, which is remembered", async () => {
-    serve(READY);
-    renderWithClient(<TelegramWelcomeCard />);
-    fireEvent.click(await screen.findByRole("button", { name: "Not now" }));
-    expect(local.set).toHaveBeenCalledWith("telegram", {
-      offerDismissed: true,
-    });
-    cleanup();
-    clearClients();
-
-    local.dismissed = true;
-    serve(READY);
-    renderWithClient(<TelegramWelcomeCard />);
-    await settle();
-    expect(screen.queryByTestId("telegram-welcome-card")).toBeNull();
-  });
-
-  it("opens the set-up for the ordinary chat", async () => {
-    serve(READY);
-    render(<Setup />);
-    renderWithClient(<TelegramWelcomeCard />);
-    fireEvent.click(
-      await screen.findByRole("button", { name: "Connect Telegram" }),
-    );
-    expect(await screen.findByTestId("set-up-for")).toBeTruthy();
-    expect(screen.getByTestId("set-up-for").textContent).toBe("chat");
-  });
-
-  it("is absent when the ordinary chat has a bot or Telegram is switched off", async () => {
-    serve(READY, listOf([bot()]));
-    renderWithClient(<TelegramWelcomeCard />);
-    await settle();
-    expect(screen.queryByTestId("telegram-welcome-card")).toBeNull();
-    cleanup();
-    clearClients();
-
-    serve(OFF);
-    renderWithClient(<TelegramWelcomeCard />);
-    await settle();
-    expect(screen.queryByTestId("telegram-welcome-card")).toBeNull();
-  });
-
-  it("stays out of the page that creates a skill", async () => {
-    local.search = "mode=skill";
-    serve(READY);
-    renderWithClient(<TelegramWelcomeCard />);
-    await settle();
-    expect(screen.queryByTestId("telegram-welcome-card")).toBeNull();
-  });
-
-  it("hides the welcome card when Telegram is unavailable", async () => {
-    serve(MISSING);
-    renderWithClient(<TelegramWelcomeCard />);
-    await settle();
-    expect(screen.queryByTestId("telegram-welcome-card")).toBeNull();
-  });
-
-  it.each([undefined, { company_name: "Example Services Co." }])(
-    "uses the product title and body with branding %j",
-    async (branding) => {
-      serve(READY, listOf([]), branding);
-      renderWithClient(<TelegramWelcomeCard />);
-      await screen.findByRole("heading", { name: "Take HartMesh with you" });
-      expect(screen.getByText(/Chat with HartMesh on Telegram/)).toBeTruthy();
-    },
-  );
-});
 
 describe("the agent card's button", () => {
   const custom = bot({
@@ -231,15 +151,9 @@ describe("the agent card's button", () => {
       [listOf([custom]), true],
     ] as const) {
       serve(paused, list);
-      renderWithClient(
-        <>
-          <TelegramWelcomeCard />
-          <TelegramAgentCardButton name="helper" />
-        </>,
-      );
+      renderWithClient(<TelegramAgentCardButton name="helper" />);
       await settle();
       await waitFor(() => expect(!!screen.queryByRole("button")).toBe(shown));
-      expect(screen.queryByTestId("telegram-welcome-card")).toBeNull();
       expect(screen.queryByText("Connect Telegram")).toBeNull();
       cleanup();
       clearClients();

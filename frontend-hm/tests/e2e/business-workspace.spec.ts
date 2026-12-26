@@ -2,35 +2,11 @@ import { expect, test, type Page } from "@playwright/test";
 
 import { mockLangGraphAPI } from "./utils/mock-api";
 
-const STARTERS = [
-  {
-    id: "business-review",
-    title: "Monthly business review",
-    prompt: "Build a monthly business review from the spreadsheet I attach.",
-  },
-  {
-    id: "summarize-document",
-    title: "Summarize a document",
-    prompt: "Read the document I attach and summarize it.",
-  },
-  {
-    id: "spreadsheet-questions",
-    title: "Ask about a spreadsheet",
-    prompt: "Help me interpret the spreadsheet I attach.",
-  },
-];
-
 async function mockWorkspace(
   page: Page,
-  {
-    technicalScreens,
-    starters = STARTERS,
-  }: {
-    technicalScreens: boolean;
-    starters?: typeof STARTERS;
-  },
+  { technicalScreens }: { technicalScreens: boolean },
 ) {
-  mockLangGraphAPI(page);
+  mockLangGraphAPI(page, { features: { firstPage: true } });
   // Routed after the shared mock so these win.
   await page.route("**/api/features", (route) =>
     route.fulfill({
@@ -40,7 +16,8 @@ async function mockWorkspace(
         agents_api: { enabled: true },
         browser_control: { enabled: true },
         mcp_tasks: { enabled: true },
-        ui: { technical_screens: technicalScreens, starters },
+        first_page: true,
+        ui: { technical_screens: technicalScreens },
       }),
     }),
   );
@@ -59,11 +36,6 @@ test.describe("workspace home", () => {
 
     const composer = page.getByPlaceholder("Type your message");
     await expect(composer).toBeVisible({ timeout: 15_000 });
-    for (const starter of STARTERS) {
-      await expect(
-        page.getByRole("button", { name: starter.title }),
-      ).toHaveCount(0);
-    }
     await expect(
       page.getByText("Pick one to fill the message box", { exact: false }),
     ).toHaveCount(0);
@@ -85,7 +57,7 @@ test.describe("workspace home", () => {
   test("offers the first-chat actions without suggested prompts while the technical screens are on", async ({
     page,
   }) => {
-    await mockWorkspace(page, { technicalScreens: true, starters: [] });
+    await mockWorkspace(page, { technicalScreens: true });
     await page.goto("/workspace/chats/new");
 
     await expect(

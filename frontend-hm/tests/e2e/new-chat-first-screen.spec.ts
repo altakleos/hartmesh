@@ -10,7 +10,7 @@ test(
   "the first chat offers actions using the person's own material",
   { tag: "@phone" },
   async ({ page, hasTouch }) => {
-    mockLangGraphAPI(page);
+    mockLangGraphAPI(page, { features: { firstPage: true } });
     await page.addInitScript(() => {
       class Recognition {
         onstart?: () => void;
@@ -58,7 +58,6 @@ test(
     await expect(page.getByRole("textbox", { name: "Message" })).toHaveValue(
       "",
     );
-    await expect(page.getByTestId("telegram-welcome-card")).toHaveCount(0);
   },
 );
 
@@ -67,7 +66,7 @@ test(
   { tag: "@phone" },
   async ({ page }) => {
     let stored = false;
-    mockLangGraphAPI(page);
+    mockLangGraphAPI(page, { features: { firstPage: true } });
     await page.addInitScript(() => {
       Object.defineProperty(window, "SpeechRecognition", {
         value: undefined,
@@ -95,6 +94,8 @@ test(
     });
 
     await page.goto("/workspace/chats/new");
+    const greeting = page.getByRole("heading", { name: /^Welcome/ });
+    await expect(greeting).toBeVisible();
     await expect(page.getByRole("button", { name: attachName })).toBeVisible();
     await expect(page.getByRole("button", { name: voiceName })).toHaveCount(0);
     await page
@@ -106,17 +107,21 @@ test(
     ).toBeVisible();
     await expect.poll(() => stored).toBe(true);
 
+    // The greeting is over; the rows stay for as long as the server sends them.
+    const greeted = async () => {
+      await expect(
+        page.getByRole("heading", { name: "New chat", exact: true }),
+      ).toBeVisible();
+      await expect(
+        page.getByRole("button", { name: attachName }),
+      ).toBeVisible();
+      await expect(greeting).toHaveCount(0);
+    };
     await page.goto("/workspace/chats/new");
-    await expect(
-      page.getByRole("heading", { name: "New chat", exact: true }),
-    ).toBeVisible();
-    await expect(page.getByTestId("new-chat-starters")).toHaveCount(0);
+    await greeted();
     await page.evaluate(() => localStorage.clear());
     await page.reload();
-    await expect(
-      page.getByRole("heading", { name: "New chat", exact: true }),
-    ).toBeVisible();
-    await expect(page.getByTestId("new-chat-starters")).toHaveCount(0);
+    await greeted();
   },
 );
 

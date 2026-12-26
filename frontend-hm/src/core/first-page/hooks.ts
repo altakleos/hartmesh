@@ -191,11 +191,10 @@ export function useStarterRows({
     return () => window.clearTimeout(timer);
   }, [offered, visit]);
   const current = on && drawn?.visit === visit ? drawn : undefined;
-  // Only where the server is known to offer rows: a closed gate shows the
-  // heading at once, as the release did.
   const held =
     offered &&
-    feature.data === true &&
+    feature.data !== false &&
+    !feature.isError &&
     !answer.isError &&
     drawn?.visit !== visit &&
     late !== visit;
@@ -227,12 +226,6 @@ export function useStarterRows({
   return {
     on,
     held,
-    /**
-     * The fixed rows of the release, for wherever the server's are not known to
-     * be offered: also while that is still being asked, so that a closed gate
-     * shows them as the release did.
-     */
-    released: !offered || feature.data !== true,
     ...shown,
     apps,
   };

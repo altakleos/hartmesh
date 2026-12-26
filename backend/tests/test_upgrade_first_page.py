@@ -4,13 +4,19 @@ The database is built by Alembic at the released revision and filled through
 its own tables, so it can stand in a rehearsal of the upgrade.
 """
 
+import asyncio
+import logging
 import os
+from datetime import UTC, datetime
 
 import pytest
-from test_first_page_routes import write_list
+from sqlalchemy.ext.asyncio import async_sessionmaker
+from test_first_page_routes import ROWS, write_list
 from test_gateway_services import _RUN_MODEL
 from test_migration_0059_synths import EARLIER, Seed, Template
 
+from app.gateway import first_page
+from deerflow.config import ui_config
 from deerflow.config.app_config import AppConfig
 
 RELEASED = "0086_password_links"
@@ -36,7 +42,17 @@ def released(request, tmp_path_factory):
         made.close()
 
 
-def test_the_upgrade_keeps_what_is_there_and_a_copy_brings_the_release_back(released, tmp_path):
+def offered(database, config, monkeypatch, *people):
+    sessions = async_sessionmaker(database.engine, expire_on_commit=False)
+    monkeypatch.setattr(first_page, "_sessions", lambda: sessions)
+
+    async def read():
+        return {person: [row["id"] for row in await first_page.page(config, person, datetime.now(UTC).date())] for person in people}
+
+    return asyncio.run(read())
+
+
+def test_the_upgrade_keeps_what_is_there_and_a_copy_brings_the_release_back(released, tmp_path, monkeypatch, caplog):
     made, database = released
     before = database.contents()
     copy = made.copy(database)
@@ -48,14 +64,16 @@ def test_the_upgrade_keeps_what_is_there_and_a_copy_brings_the_release_back(rele
     changed = {name for name in before if before[name] != after[name]}
     assert changed == {"alembic_version"}
 
-    # The list a configuration of the release could hold is read as before.
+    # The list a configuration of the release could hold still starts, and is said to be unread once.
     write_list(tmp_path)
+    monkeypatch.setattr(ui_config, "_said_starters_unread", False)
     planted = {"sandbox": {"use": "deerflow.sandbox.local:LocalSandboxProvider"}, "models": [_RUN_MODEL], "tenant_bundle": {"path": str(tmp_path)}, "ui": {"starters": [{"id": "old", "title": "Old", "prompt": "Old."}]}}
-    config = AppConfig.model_validate(planted)
-    assert [starter.id for starter in config.ui.starters] == ["old"]
+    with caplog.at_level(logging.WARNING, logger=ui_config.__name__):
+        config = AppConfig.model_validate(planted)
+        AppConfig.model_validate(planted)
+    assert [record.getMessage() for record in caplog.records].count("ui.starters is not read any more; the new chat's rows come from starters.json") == 1
 
-    # Closed, the page has nothing on anybody, so an export of their data is as before.
-    assert after["first_page_rows"] == []
+    assert offered(upgraded, config, monkeypatch, "ana", "ben") == {"ana": [], "ben": [row["id"] for row in ROWS]}
 
     # Going back is the copy made before the upgrade, not a downgrade of what was used since.
     assert copy.contents() == before
