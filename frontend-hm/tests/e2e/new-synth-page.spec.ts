@@ -536,6 +536,61 @@ test("other words replace changed instructions only after a yes, and Stop ends t
   await expect(field(page, words.en.instructions)).toHaveValue("Own rules.");
 });
 
+test("a field pressed again after a press beside the question takes the text @phone", async ({
+  page,
+  hasTouch,
+}) => {
+  await arrange(page, jobs, READY);
+  await answerOwnWords(page, [WRITTEN]);
+  const own = synthStartEn.own;
+  await page.goto(NEW);
+  const box = field(page, own.question);
+  await box.fill("Put our seed list in order.");
+  await button(page, own.goOn).click();
+  await (await openInstructions(page)).fill("Own rules.");
+  await button(page, "Change").click();
+  await box.fill("Read our maps.");
+  const question = page.getByRole("dialog", { name: words.en.replaceTitle });
+  for (const touch of hasTouch ? [false, true] : [false]) {
+    // Found before the question opens: the page behind it has no roles to find.
+    const behind = await box.elementHandle();
+    await button(page, own.goOn).press("Enter");
+    await expect(
+      question.getByRole("button", { name: words.en.keepMine }),
+    ).toBeFocused();
+    // A place where the field is under the backdrop, clear of the question.
+    const at = await behind.evaluate((element: Element) => {
+      const { left, width, top, bottom } = element.getBoundingClientRect();
+      const x = left + width / 2;
+      for (let y = top + 4; y < bottom; y += 4)
+        if (
+          document
+            .elementFromPoint(x, y)
+            ?.matches('[data-slot="dialog-overlay"]')
+        )
+          return { x, y };
+      return null;
+    });
+    expect(at).not.toBeNull();
+    const { x, y } = at!;
+    if (touch) await page.touchscreen.tap(x, y);
+    else await page.mouse.click(x, y);
+    await expect(question).toHaveCount(0);
+    await expect(button(page, own.goOn)).toBeFocused();
+    // The backdrop fades after that, and the second press is for the field.
+    await expect(page.locator('[data-slot="dialog-overlay"]')).toHaveCount(0);
+    if (touch) await page.touchscreen.tap(x, y);
+    else {
+      await page.mouse.down({ clickCount: 2 });
+      await page.mouse.up({ clickCount: 2 });
+    }
+    await expect(box).toBeFocused();
+    await box.fill("");
+    await page.keyboard.type("Read our maps.");
+    await expect(box).toHaveValue("Read our maps.");
+  }
+});
+
 test("pressing twice doesn't stop the writing, and Stop right after does @phone @workspace-smoke", async ({
   page,
   hasTouch,
