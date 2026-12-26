@@ -81,6 +81,16 @@ describe("route asset measurement", () => {
     ]);
   });
 
+  it("fails when no built script holds the dictionary's mark", () => {
+    expect(
+      evaluateDictionary({
+        "/workspace/chats/new": { chinese: [], markBuilt: false },
+      }),
+    ).toEqual([
+      "/workspace/chats/new: no built script holds the Chinese dictionary's mark, so this check can't see it",
+    ]);
+  });
+
   it("formats a stable human-readable route summary", () => {
     expect(
       formatMeasurementSummary({

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 import { spawn } from "node:child_process";
-import { readFile, stat, writeFile } from "node:fs/promises";
+import { readdir, readFile, stat, writeFile } from "node:fs/promises";
 import net from "node:net";
 import path from "node:path";
 import process from "node:process";
@@ -78,12 +78,36 @@ export function evaluateBudgets(measurements, budgets) {
 }
 
 export function evaluateDictionary(measurements) {
-  return Object.entries(measurements).flatMap(([route, { chinese }]) =>
-    chinese.map(
-      (file) =>
-        `${route}: English document links the Chinese dictionary in ${file}`,
-    ),
+  return Object.entries(measurements).flatMap(
+    ([route, { chinese, markBuilt }]) => [
+      ...chinese.map(
+        (file) =>
+          `${route}: English document links the Chinese dictionary in ${file}`,
+      ),
+      // Every build has the dictionary somewhere. Where it can't be found, a
+      // page that links it would pass unseen.
+      ...(markBuilt === false
+        ? [
+            `${route}: no built script holds the Chinese dictionary's mark, so this check can't see it`,
+          ]
+        : []),
+    ],
   );
+}
+
+async function anyBuiltScriptHoldsDictionary() {
+  const directory = path.join(frontendDir, ".next", "static", "chunks");
+  for (const file of await readdir(directory, { recursive: true })) {
+    if (
+      file.endsWith(".js") &&
+      containsChineseDictionary(
+        await readFile(path.join(directory, file), "utf8"),
+      )
+    ) {
+      return true;
+    }
+  }
+  return false;
 }
 
 export function formatMeasurementSummary(measurements) {
@@ -173,7 +197,15 @@ async function measureRoute(baseUrl, route) {
       }
     }
   }
-  return { ...totals, assets, chinese, html: Buffer.byteLength(html) };
+  return {
+    ...totals,
+    assets,
+    chinese,
+    ...(route === NEW_CHAT_ROUTE
+      ? { markBuilt: await anyBuiltScriptHoldsDictionary() }
+      : {}),
+    html: Buffer.byteLength(html),
+  };
 }
 
 async function measureBuild(routes, staticWebsiteOnly) {

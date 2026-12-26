@@ -87,6 +87,35 @@ export default tseslint.config(
     },
   },
   {
+    // A static import puts Chinese words on English pages. zh-CN.ts hands the
+    // ones New chat can show to `chineseWords`.
+    files: ["src/**/*.ts", "src/**/*.tsx"],
+    ignores: [
+      "src/core/i18n/index.ts",
+      "src/core/i18n/locales/index.ts",
+      "src/core/i18n/locales/zh-CN.ts",
+      "src/core/i18n/locales/*-zh.ts",
+      // Parts of Settings that load on their own.
+      "src/components/workspace/settings/people/copy.ts",
+      "src/components/workspace/settings/ai-models/copy.ts",
+    ],
+    rules: {
+      "@typescript-eslint/no-restricted-imports": [
+        "error",
+        {
+          patterns: [
+            {
+              group: ["**/*-zh", "**/zh-CN"],
+              allowTypeImports: true,
+              message:
+                "Read Chinese words from core/i18n/locales/chinese-words.",
+            },
+          ],
+        },
+      ],
+    },
+  },
+  {
     linterOptions: {
       reportUnusedDisableDirectives: true,
     },

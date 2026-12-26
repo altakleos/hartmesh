@@ -4,10 +4,13 @@ import { DEFAULT_PRODUCT_NAME } from "@/core/product";
 import { chatModelsZh } from "./chat-models-zh";
 import { chatOptionsZh } from "./chat-options-zh";
 import { chineseWords } from "./chinese-words";
+import { companySetupZh } from "./company-setup-zh";
 import { connectionsZh } from "./connections-zh";
 import type { synthSettingsEnUS, workspaceFilesEnUS } from "./en-US";
 import { interruptedReplyZh } from "./interrupted-reply";
+import { jobServicesZh } from "./job-services-zh";
 import { modelSummaryZh } from "./model-summary-zh";
+import { synthStartZh } from "./synth-start-zh";
 import type { LinkMaker, Translations } from "./types";
 
 const smallSize = "小于 1 KB";
@@ -4052,5 +4055,8 @@ export const workspaceFilesZhCN: typeof workspaceFilesEnUS = {
   },
 };
 
+chineseWords.companySetup = companySetupZh;
+chineseWords.jobServices = jobServicesZh;
+chineseWords.synthStart = synthStartZh;
 chineseWords.synthSettings = synthSettingsZhCN;
 chineseWords.workspaceFiles = workspaceFilesZhCN;

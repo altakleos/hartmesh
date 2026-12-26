@@ -392,9 +392,11 @@ Tests: `tests/unit/` (`pnpm test`), `tests/e2e/` (`pnpm test:e2e`).
 `.next/performance-results.json` against `performance-budgets.json`. Fix route
 ownership or split points before documenting and reviewing budget increases.
 The frontend build job in CI runs the script with `--built`: it fails when
-English New chat links the Chinese dictionary and checks no budget. Import
-`zh-CN` only dynamically; Chinese words outside `Translations` reach components
-through `core/i18n/locales/chinese-words.ts`.
+English New chat links the Chinese dictionary and checks no budget. Lint
+refuses a static import of `zh-CN` or `*-zh`: Chinese words outside
+`Translations` reach components through `core/i18n/locales/chinese-words.ts`.
+A synth conversation's parts load through `chats/synth-parts.ts`; do not import
+them statically into the chat page.
 Defer `ConversationHeader` actions, account theme sync and server search results.
 Recheck cold New chat and route budgets on Next.js or Turbopack chunking changes.
 
