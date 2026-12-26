@@ -26,6 +26,7 @@ rs.mock("@/components/workspace/person-name", () => ({
 import { TaskForm } from "@/components/workspace/tasks/task-form";
 import type { TaskDraft } from "@/core/synth-tasks/form";
 
+import { choiceWords } from "../../../../fixtures/service-choice";
 import { cleanSynth, renderSynth } from "../../../helpers/render-synth";
 import {
   json,
@@ -227,6 +228,29 @@ test("the box says who can open it and what can be used", async () => {
   type(who(), "");
   expect(everyone()).toBeNull();
 });
+
+for (const [locale, said] of [
+  ["en-US", "Nova can use Fern Ledger and Larch Shop (“Look only”)."],
+  ["zh-CN", "Nova 可以使用 Fern Ledger、Larch Shop（“只看”）。"],
+] as const)
+  test(`a service with a choice is named with what holds, ${locale}`, async () => {
+    const given = { given: true, reason: null, host: "x", can_give: true };
+    server.connections = {
+      [NOVA]: [
+        {
+          ...given,
+          id: "1",
+          name: "Larch Shop",
+          choices: choiceWords,
+          choice: "with",
+          company_choice: "without",
+        },
+        { ...given, id: "2", name: "Fern Ledger", choices: null },
+      ],
+    };
+    await open({ who: NOVA, when: "now" }, locale);
+    expect(await screen.findByText(said)).toBeTruthy();
+  });
 
 test("a colleague opens their task to everyone, and it is sent so", async () => {
   const { given } = await open({ who: VEGA, when: "now" });
