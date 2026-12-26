@@ -54,7 +54,7 @@ async def refused(e):
         assert mark.route_complete and list(await reader.scalars(select(TelegramActRow))) == []
         replies = [row for row in await reader.scalars(select(TelegramOutboxRow)) if row.dedupe_key.startswith("notice:work-")]
     (reply,) = replies
-    assert [part["source_ref"]["key"] for part in reply.parts] == ["denied.other"]
+    assert [part["source_ref"]["key"] for part in reply.parts] == ["denied.not_giver"]
 
 
 async def replies(e, message):

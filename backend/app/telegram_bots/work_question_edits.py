@@ -13,6 +13,7 @@ from app.telegram_bots.attention_authority import prepare_attention
 from app.telegram_bots.callbacks import CallbackRefused, _validate_rows
 from app.telegram_bots.links import prepare_publication_guard
 from app.telegram_bots.producer import _PART_IDENTITY, _TRANSPORT_RECEIPTS, DeliveryClaimRetired, DeliveryRetry, ProductSourceRetired, _item
+from app.telegram_bots.question_messages import showing_nothing
 from app.telegram_bots.render import render
 from app.telegram_bots.split import split_html, visible_text
 from app.telegram_bots.work_actions import same_body
@@ -286,14 +287,16 @@ class WorkQuestionEdits:
                     .with_for_update()
                 )
             )
-            matching = [parent for parent in parents if parent.payload.get("work_request_basis", {}).get("source", {}).get("seen", {}).get("request_revision") == source["request_revision"]]
+            # Several messages about one question can have the same age; only one that was sent can be changed.
+            unseen = set() if "decision_anchor" in source else await showing_nothing(writer, parents)
+            matching = [parent for parent in parents if parent.id not in unseen and parent.payload.get("work_request_basis", {}).get("source", {}).get("seen", {}).get("request_revision") == source["request_revision"]]
             if "decision_anchor" in source:
                 matching = parents  # anchor() proves the exact acknowledged card and revisions.
             if not matching:
                 # A conclusively retired raw question has no Telegram message
                 # to edit. Missing or ambiguous anchors must remain held.
-                relevant = [parent for parent in parents if parent.payload.get("work_event_intent", {}).get("request_revision") == source["request_revision"]]
-                if relevant and all(retired_without_delivery(link, parent, source) for parent in relevant):
+                relevant = [parent for parent in parents if parent.id in unseen or parent.payload.get("work_event_intent", {}).get("request_revision") == source["request_revision"]]
+                if relevant and all(parent.id in unseen or retired_without_delivery(link, parent, source) for parent in relevant):
                     row.state, row.skip_reason, row.closed_at = "skipped", "superseded", self.outbox.clock()
                     await writer.flush()
                     # Recapture authority and the complete original intent in

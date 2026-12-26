@@ -222,8 +222,11 @@ through the same projection. Told is what was sent or is on its way; a message t
 ended in any other way counts as not told, whatever ended it, and is tried three
 times a day at most. Whoever wants no messages gets a row that says `not-wanted`, so
 nothing is made up for later. A question asked before the chat was connected, or
-longer ago than sent messages are kept, is left out. Others who read an open task are told for
-whom the synth works, and get no "I can't answer".
+longer ago than sent messages are kept, is left out. So a question can have several
+messages of the same age. `question_messages.py` says which of them the chat shows:
+only that one gets the answer and loses its buttons, and a failure is told once.
+Others who read an open task are told for whom the synth works, and get no
+"I can't answer".
 
 Review creation shares the Work settlement event in the current domain service.
 That event can create both the owner's review and a requester result;

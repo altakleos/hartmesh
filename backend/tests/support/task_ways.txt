@@ -362,6 +362,8 @@ app/telegram_bots/work_stop_retries.py: capture_stop_scope
 app/telegram_bots/work_suggestion_projection.py: WorkSuggestionProjection.extend
 app/telegram_bots/work_untied_delivery.py: _NoticeProjection.check
 app/telegram_bots/work_views.py: work_buttons
+# Compared before and after a read, never shown.
+app/telegram_bots/source_state.py: source_state
 
 [uses a step]
 # These use a step, or what reads a conversation, after the person was asked about, for the host, or to refuse. They hand out nothing of a task that the reader may not read.

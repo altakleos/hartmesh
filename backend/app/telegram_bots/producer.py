@@ -3313,7 +3313,10 @@ class OutboxSender:
                 if binding is None or binding.state != "connected" or (binding.owner_user_id, binding.binding_generation, binding.chat_id) != (row.owner_user_id, generation, row.chat_id):
                     return
                 from app.telegram_bots.callbacks import CallbackRefused, CallbackRepository
+                from app.telegram_bots.question_messages import failure_was_told
 
+                if await failure_was_told(session, row):
+                    return
                 # Preserve the original failed-delivery journal even if its
                 # account/connection custody has since ended. Only construction
                 # of the now-undeliverable old-scope notice is rolled back.
