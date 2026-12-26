@@ -67,6 +67,7 @@ import {
   isSearchLayer,
   useAIModelsLayer,
 } from "./ai-models/layer";
+import { LostRole, wasRefused } from "./ai-models/lost-role";
 import {
   backFromChatApp,
   useSettingsDialog,
@@ -569,6 +570,9 @@ export function SettingsDialog({
         }}
         onOpenAutoFocus={(event) => {
           event.preventDefault();
+          // What was just refused is read first.
+          if (contentRef.current?.querySelector("[data-lost-role]:focus"))
+            return;
           // A list or an app's page opened by its address can be there at once:
           // its title has the focus, not the section at the left. So has a page
           // without a row, and "Who can see what", which is led to for itself.
@@ -698,6 +702,10 @@ export function SettingsDialog({
                   <SettingsPageLoading />
                 ) : waits && presentationUnread ? (
                   <SettingsPageUnread focusTitle={focusTitle} />
+                ) : notOffered &&
+                  active === "aiModels" &&
+                  wasRefused(user?.id) ? (
+                  <LostRole>{copy.notAvailable}</LostRole>
                 ) : notOffered ? (
                   <p role="status" className="text-sm">
                     {administrator && !(active === "people" && peopleTaken)

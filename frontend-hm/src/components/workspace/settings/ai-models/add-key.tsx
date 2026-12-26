@@ -30,6 +30,7 @@ import { CompanyFacts } from "./company-facts";
 import { Notice } from "./first-screen";
 import { KeyRow, rows, type Selection, useKeyCopy } from "./keys-list";
 import { closeAIModelsLayer, openAIModelsLayer } from "./layer";
+import { useLostRole } from "./lost-role";
 
 const blank: Draft = { entry: null, address: "", key: "" };
 
@@ -52,6 +53,7 @@ export function AddKey({
 }) {
   const { user } = useAuth();
   const account = useFileActionLifetime();
+  const lost = useLostRole();
   const { copy, words, t, provider, locale } = useKeyCopy();
   const catalog = useQuery({
     queryKey: ["key-providers", user?.id],
@@ -103,6 +105,8 @@ export function AddKey({
   const adds = listing?.companies && keyAdds(listing, checked, told);
 
   function failure(reason: unknown, save = false) {
+    const role = lost(reason);
+    if (role) return role;
     if (!(reason instanceof AIModelsRefusal))
       return save ? t.aiModels.acts.unanswered : copy.next;
     const { code } = reason;

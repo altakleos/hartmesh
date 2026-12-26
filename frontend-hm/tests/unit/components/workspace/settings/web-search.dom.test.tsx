@@ -12,6 +12,7 @@ import { useState } from "react";
 
 const gateway = rs.hoisted(() => ({
   admin: true,
+  refreshUser: rs.fn(),
   branding: {
     providerName: null as string | null,
     supportURL: null as string | null,
@@ -22,6 +23,7 @@ rs.mock("@/core/api/fetcher", () => ({ fetch: gateway.fetch }));
 rs.mock("@/core/auth/AuthProvider", () => ({
   useAuth: () => ({
     user: { id: "one", system_role: gateway.admin ? "admin" : "user" },
+    refreshUser: gateway.refreshUser,
   }),
 }));
 rs.mock("@/core/features/hooks", () => ({
@@ -1548,4 +1550,16 @@ describe("What an administrator reads", () => {
     await press("Add a key");
     expect(await drawn("Birch")).toContain(picture);
   });
+});
+
+it("says that only an administrator can change a search, once the role is lost", async () => {
+  answer({ ...owned, rows: [builtin, limited, birch] });
+  show();
+  const radio = await screen.findByRole("radio", { name: /Birch/ });
+  refuse("not_administrator", 403);
+  fireEvent.click(radio);
+  expect((await screen.findByRole("alert")).textContent).toBe(
+    "Only an administrator can do this.",
+  );
+  expect(gateway.refreshUser).toHaveBeenCalled();
 });

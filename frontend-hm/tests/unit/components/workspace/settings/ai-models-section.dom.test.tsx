@@ -28,10 +28,14 @@ const gateway = rs.hoisted(() => ({
   reads: 0,
   sent: [] as { route: string; body: unknown }[],
   refuse: null as null | { code: string; status: number },
+  refreshUser: rs.fn(),
 }));
 
 rs.mock("@/core/auth/AuthProvider", () => ({
-  useAuth: () => ({ user: { id: "u1", system_role: gateway.role } }),
+  useAuth: () => ({
+    user: { id: "u1", system_role: gateway.role },
+    refreshUser: gateway.refreshUser,
+  }),
 }));
 rs.mock("@/core/features/hooks", () => ({
   useBranding: () => ({ providerName: gateway.provider }),
@@ -186,6 +190,8 @@ afterEach(() => {
     save: null,
     refuse: null,
   });
+  gateway.refreshUser.mockClear();
+  Object.assign(gateway, {});
   window.history.replaceState(null, "", "/");
 });
 
@@ -931,5 +937,57 @@ describe("Chinese", () => {
       ),
     ).toBeTruthy();
     expect(screen.getByText("可选择的模型")).toBeTruthy();
+  });
+});
+
+const ONLY_ADMIN = "Only an administrator can do this.";
+
+describe("a lost administrator role", () => {
+  it.each([
+    [false, ONLY_ADMIN],
+    [true, "只有管理员可以执行此操作。"],
+  ])("is said for a refused switch, in Chinese: %s", async (zh, sentence) => {
+    gateway.refuse = { code: "not_administrator", status: 403 };
+    show(zh);
+    fireEvent.click(await screen.findByRole("switch", { name: "Orbit 5" }));
+    expect((await screen.findByRole("alert")).textContent).toBe(sentence);
+    expect(gateway.refreshUser).toHaveBeenCalled();
+  });
+
+  // The role is read at the request too, and that refusal has no code.
+  it("is looked up where the refusal carries no code", async () => {
+    gateway.refuse = { code: "", status: 403 };
+    show();
+    fireEvent.click(await screen.findByRole("switch", { name: "Orbit 5" }));
+    await screen.findByRole("alert");
+    expect(gateway.refreshUser).toHaveBeenCalled();
+  });
+
+  it("is said where it ends the answer to a new key's models", async () => {
+    gateway.save = Promise.resolve(
+      new Response(
+        JSON.stringify({
+          id: null,
+          results: [],
+          code: "not_administrator",
+        }),
+      ),
+    );
+    show();
+    const press = async (name: RegExp) =>
+      fireEvent.click(await screen.findByRole("button", { name }));
+    await press(/Your company's own keys/);
+    await press(/Add a key/);
+    await press(/Another address/);
+    fireEvent.change(await screen.findByLabelText("Address"), {
+      target: { value: "https://models.example" },
+    });
+    fireEvent.change(screen.getByPlaceholderText("Paste the key"), {
+      target: { value: "example-token" },
+    });
+    await press(/Check the key/);
+    await press(/Add 1 model/);
+    expect(await screen.findByText(ONLY_ADMIN)).toBeTruthy();
+    expect(gateway.refreshUser).toHaveBeenCalled();
   });
 });
