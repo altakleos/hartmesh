@@ -1,6 +1,7 @@
 import type { Locale } from "../locale";
 
-import { interruptedReplyEn, interruptedReplyZh } from "./interrupted-reply";
+import { interruptedReplyEn } from "./interrupted-reply";
+import { interruptedReplyZh } from "./interrupted-reply-zh";
 
 const scheduledTaskOverviewEnglish = {
   active: "Active",

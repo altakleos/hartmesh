@@ -25,8 +25,6 @@ import {
   InputBox,
   type InputBoxSubmitOptions,
 } from "@/components/workspace/input-box";
-import { AgentAvailabilityNotice } from "@/components/workspace/instances/agent-header";
-import { ConnectionDisclosure } from "@/components/workspace/instances/instance-connections";
 import { ThreadContext } from "@/components/workspace/messages/context";
 import { usePersonName } from "@/components/workspace/person-name";
 import {
@@ -95,22 +93,15 @@ import {
 import { env } from "@/env";
 import { cn } from "@/lib/utils";
 
-import { JobCard } from "../instances/job-card";
-import { useCardUploads } from "../instances/job-files";
+import { useCardUploads } from "../instances/use-card-uploads";
 
-import { AgentWelcome, PrefilledMessageNotice } from "./agent-welcome";
 import { branchRefusal } from "./branch-refusal";
 import { ChatBox } from "./chat-box";
 import { ChatHeaderFrame, NewChatHeader } from "./chat-header-frame";
-import { ConversationAttachmentChips } from "./conversation-attachment-chips";
-import { ConversationFileDropHint } from "./conversation-file-drop-hint";
 import { ConversationFilesContext } from "./conversation-files";
-import { ConversationPeople } from "./conversation-people";
-import { ConversationPrivacy } from "./conversation-privacy";
 import { FilesStateNotice } from "./files-state-notice";
 import { FirstSynthOffer } from "./first-synth-offer";
-import { InstanceRunNotice } from "./instance-run-notice";
-import { PausedSynthNotice } from "./paused-synth-notice";
+import { useSynthParts } from "./synth-parts";
 import { useSpecificChatMode } from "./use-chat-mode";
 import { useConversationStop } from "./use-conversation-stop";
 import { usePrewarmWorkspace } from "./use-prewarm-workspace";
@@ -338,7 +329,8 @@ export default function ChatPage() {
         ? agentRunRefusal.sequence
         : null,
   });
-  const instance = resident.detail;
+  const parts = useSynthParts(!!binding);
+  const instance = parts ? resident.detail : null;
   // One person exchanged for another leaves the count, so the line that names
   // them is told to read again.
   const [sharingChanges, setSharingChanges] = useState(0);
@@ -389,7 +381,7 @@ export default function ChatPage() {
         binding,
         detail: instance,
         feature,
-        detailStatus: resident.status,
+        detailStatus: parts ? resident.status : "loading",
         pendingLifecycle: resident.pending,
         kind: people.kind,
         left: people.left,
@@ -421,21 +413,24 @@ export default function ChatPage() {
       void resident.refresh();
     },
   });
-  const jobCard = feature.start === true && binding && instance?.job && (
-    <JobCard
-      key={`${user?.id}:${threadId}:${instance.id}`}
-      synth={instance}
-      reader={reader}
-      threadId={threadId}
-      messages={thread.messages}
-      saved={attachedFiles.restored}
-      canAttach={mayAttachToSynth && !agentDisabled}
-      refresh={() => void resident.refresh()}
-      missingIn={missingIn}
-      hidden={focusComposer}
-      uploads={cardUploads}
-    />
-  );
+  const jobCard = feature.start === true &&
+    binding &&
+    parts &&
+    instance?.job && (
+      <parts.JobCard
+        key={`${user?.id}:${threadId}:${instance.id}`}
+        synth={instance}
+        reader={reader}
+        threadId={threadId}
+        messages={thread.messages}
+        saved={attachedFiles.restored}
+        canAttach={mayAttachToSynth && !agentDisabled}
+        refresh={() => void resident.refresh()}
+        missingIn={missingIn}
+        hidden={focusComposer}
+        uploads={cardUploads}
+      />
+    );
   const withdrawn =
     !!binding && (resident.status === "not-found" || people.left);
   const fileSentence = withdrawn ? t.synths.conversation.unavailable : null;
@@ -453,8 +448,11 @@ export default function ChatPage() {
         filesFull(t, reader)
       ) : sendBlock === "model-off" ? (
         t.sidebar.synthsUnavailable
-      ) : sendBlock === "loading" ? null : instance && availability ? (
-        <AgentAvailabilityNotice instance={instance} block={availability} />
+      ) : sendBlock === "loading" ? null : parts && instance && availability ? (
+        <parts.AgentAvailabilityNotice
+          instance={instance}
+          block={availability}
+        />
       ) : (
         t.agentInstances.operationError
       )
@@ -677,8 +675,8 @@ export default function ChatPage() {
             initialNewChat={isNewThread}
           >
             <div className="relative flex size-full min-h-0 flex-col">
-              {binding && (
-                <ConversationFileDropHint
+              {binding && parts && (
+                <parts.ConversationFileDropHint
                   key={`${threadId}:${binding.id}`}
                   name={binding.name}
                   enabled={!agentDisabled && !isMock}
@@ -715,8 +713,9 @@ export default function ChatPage() {
                     synthSettings={
                       !isMock &&
                       feature.connections === true &&
+                      parts &&
                       instance?.status === "active" ? (
-                        <ConnectionDisclosure
+                        <parts.ConnectionDisclosure
                           key={instance.id}
                           instance={instance}
                         />
@@ -748,21 +747,23 @@ export default function ChatPage() {
                     >
                       {!isWelcomeMode &&
                         (binding && !hasThreadMessages && !isHistoryLoading ? (
-                          <AgentWelcome
-                            key={`${user?.id}:${threadId}:${binding.id}`}
-                            binding={binding}
-                            detail={instance}
-                            threadId={threadId}
-                            canAddPeople={
-                              people.kind === "conversation" &&
-                              !!people.people &&
-                              hasCeiling(user?.permissions, "threads:write")
-                            }
-                            onAddPeople={openWelcomePeople}
-                            onPrefilled={onPrefilled}
-                            refreshSynth={sharingChanged}
-                            card={jobCard}
-                          />
+                          parts && (
+                            <parts.AgentWelcome
+                              key={`${user?.id}:${threadId}:${binding.id}`}
+                              binding={binding}
+                              detail={instance}
+                              threadId={threadId}
+                              canAddPeople={
+                                people.kind === "conversation" &&
+                                !!people.people &&
+                                hasCeiling(user?.permissions, "threads:write")
+                              }
+                              onAddPeople={openWelcomePeople}
+                              onPrefilled={onPrefilled}
+                              refreshSynth={sharingChanged}
+                              card={jobCard}
+                            />
+                          )
                         ) : (
                           <SharedHistoryBoundary
                             thread={threadId}
@@ -962,16 +963,18 @@ export default function ChatPage() {
                               <div role="alert">{stop.message}</div>
                             )}
                             {binding &&
+                              parts &&
                               agentRunRefusal &&
                               agentRunRefusal.refusal.reason !== "files-full" &&
                               sendBlock !== "files-full" && (
-                                <InstanceRunNotice
+                                <parts.InstanceRunNotice
                                   binding={binding}
                                   detail={instance}
                                   refusal={agentRunRefusal.refusal}
                                 />
                               )}
                             {binding &&
+                              parts &&
                               !agentRunRefusal &&
                               newestRun.notice &&
                               (newestRun.notice.kind !== "refusal" ||
@@ -984,7 +987,7 @@ export default function ChatPage() {
                                   {t.agentInstances.interruptedByService}
                                 </p>
                               ) : (
-                                <InstanceRunNotice
+                                <parts.InstanceRunNotice
                                   binding={binding}
                                   detail={instance}
                                   refusal={newestRun.notice.refusal}
@@ -1008,8 +1011,8 @@ export default function ChatPage() {
                               }
                               isRunning={thread.isLoading}
                             />
-                            {binding && (
-                              <PausedSynthNotice
+                            {binding && parts && (
+                              <parts.PausedSynthNotice
                                 key={threadId}
                                 id={pausedNoticeId}
                                 reader={reader}
@@ -1024,8 +1027,9 @@ export default function ChatPage() {
                               />
                             )}
                             {prefilled?.thread === threadId &&
+                              parts &&
                               !hasThreadMessages && (
-                                <PrefilledMessageNotice
+                                <parts.PrefilledMessageNotice
                                   value={prefilled.value}
                                 />
                               )}
@@ -1084,8 +1088,8 @@ export default function ChatPage() {
                                       saved: attachedFiles.saved,
                                       unsavedPartIds:
                                         attachedFiles.unsavedPartIds,
-                                      content: (
-                                        <ConversationAttachmentChips
+                                      content: parts && (
+                                        <parts.ConversationAttachmentChips
                                           reader={reader}
                                           files={attachedFiles}
                                           disabled={agentDisabled}
@@ -1149,10 +1153,11 @@ export default function ChatPage() {
                               }
                             />
                             {welcomePeople === threadId &&
+                              parts &&
                               instance &&
                               people.kind &&
                               people.people && (
-                                <ConversationPeople
+                                <parts.ConversationPeople
                                   synth={instance}
                                   threadId={threadId}
                                   kind={people.kind}
@@ -1167,8 +1172,8 @@ export default function ChatPage() {
                                   startAtAdd
                                 />
                               )}
-                            {binding && instance && (
-                              <ConversationPrivacy
+                            {binding && parts && instance && (
+                              <parts.ConversationPrivacy
                                 // Not the bare id: the paused notice beside it has that one.
                                 key={`hearers:${threadId}`}
                                 synth={instance}

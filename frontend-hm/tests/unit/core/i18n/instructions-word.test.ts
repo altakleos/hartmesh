@@ -5,6 +5,8 @@ import { expect, test } from "@rstest/core";
 import ts from "typescript";
 
 import { synthSettingsTranslations } from "@/core/i18n/locales/synth-settings";
+// The Chinese words, as the provider loads them before anything is shown.
+import "@/core/i18n/locales/zh-CN";
 
 const SOURCE = join(import.meta.dirname, "../../../../src");
 /** The word by itself. In "brief-changed" or an element's id it is a name in code. */

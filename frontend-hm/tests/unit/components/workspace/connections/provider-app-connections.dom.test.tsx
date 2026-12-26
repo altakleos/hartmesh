@@ -63,10 +63,8 @@ import type {
   Connections,
   ServiceView,
 } from "@/core/connections/types";
-import {
-  connectionRefusalsEn,
-  connectionRefusalsZh,
-} from "@/core/i18n/locales/connection-refusals";
+import { connectionRefusalsEn } from "@/core/i18n/locales/connection-refusals";
+import { connectionRefusalsZh } from "@/core/i18n/locales/connection-refusals-zh";
 
 import {
   adminService,
