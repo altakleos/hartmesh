@@ -43,13 +43,14 @@ from tempfile import TemporaryDirectory
 
 import httpx
 import pytest
+import yaml
 
 if os.environ.get("GITHUB_ACTIONS") != "true" or os.environ.get("HARTMESH_VERIFY_UPGRADE_REHEARSAL") != "1":
     pytest.skip("requires the hosted upgrade rehearsal", allow_module_level=True)
 
 from _compose_administrators_fixture import compare_return as compare_administrators_return
 from _compose_administrators_fixture import compare_upgrade as compare_administrators_upgrade
-from _compose_connection_fixture import compare_candidate_write, compare_restore, compare_upgrade
+from _compose_connection_fixture import GRANTS, compare_candidate_write, compare_restore, compare_upgrade
 from _compose_gateway_restart import start_gateway, stop_gateway
 from _compose_search_key_fixture import compare_return as compare_search_key_return
 from _compose_search_key_fixture import compare_upgrade as compare_search_key_upgrade
@@ -58,17 +59,28 @@ from _compose_upgrade_rehearsal import (
     AGENTS,
     ASSIGNMENT_TABLES,
     ASSIGNMENTS,
+    DEFAULT_MODEL,
+    FIRST_PAGE_CHECKS,
     HOLDER_LABEL_FILTER,
     HOLDER_NAME_FILTERS,
     HOME_FILES,
+    KEPT_MODEL,
+    MARKED_MODEL,
+    MODEL_CHECKS,
+    MODELS_PATH,
     OPEN,
     PERSON_EMAILS,
     PERSON_PASSWORD,
+    RESTORED_TABLES,
     RUNTIME_INSTANCE_FIELDS,
     RUNTIME_SPACE_FIELDS,
     SCENARIOS,
+    SYNTH_START_CHECKS,
+    TENANT_ROLES,
+    TENANT_ROLES_PATH,
     TENANT_STARTERS,
     TENANT_STARTERS_PATH,
+    UNTOUCHED_TABLES,
     WAY_BACK_CHOICES,
     Checks,
     DataDisk,
@@ -111,6 +123,7 @@ from _compose_upgrade_rehearsal import (
     release_pack,
     release_product,
     removed_keys_warning,
+    row_problems,
     scenario_env,
     schedule_problems,
     starter_row,
@@ -122,6 +135,7 @@ from _compose_upgrade_rehearsal import (
     tree_problems,
     waiting_for,
     waiting_line,
+    with_marked_models,
 )
 from test_compose_instance_acceptance import ARTIFACT, MARKER, Bundle, Person, activate, await_attempt, await_execution_ready, eventually, required, synth_path, work_path
 
@@ -474,6 +488,20 @@ def check_without_pack(r, candidate):
     return {"state": report["state"], "retained": report["orphans"], "by_address": "saved", "restored_digest": saved["digest"]}
 
 
+def check_personal_switch(r):
+    """The member's own account stays switched on for the shared synth, to a service whose actions are not sorted.
+
+    The older release has no pack, so what the synth is offered is read here first.
+    """
+    member = r.person("member")
+    (row,) = [row for row in member.request("GET", f"/api/agent-instances/{r.instances['shared']['id']}/my-connections").json()["connections"] if row["service_id"] == "sample-mail"]
+    (account,) = [service["personal"] for service in member.request("GET", "/api/connections").json()["services"] if service["service_id"] == "sample-mail"]
+    assert row["granted"] is True and row["state"] == account["state"] and row["state"] not in ("switched-off", "no-longer-offered"), (row, account)
+    # A shared synth gets the narrower tools, and there is no amount to choose.
+    assert row["limited"] is True and row["limit_note"] and "choice" not in row and "choices" not in row, row
+    return row
+
+
 def check_connection_upgrade(r):
     saved = r.saved["connections"]
     action = "inspect-upgrade" if saved["tables"] else "inspect"
@@ -484,6 +512,8 @@ def check_connection_upgrade(r):
     if before_binding is not None:
         detail["issued_hosts"] = "verified"
     r.saved["new_connection_tables"] = detail["new_empty_tables"]
+    if GRANTS in saved["tables"] and "shared" in r.instances:
+        detail["personal_switch"] = check_personal_switch(r)
     revision = os.environ.get("REHEARSAL_CANDIDATE_COMMIT") or required("GITHUB_SHA")
     with TemporaryDirectory() as folder:
         catalogue = release_pack(revision, Path(__file__).resolve().parents[2], Path(folder))
@@ -909,12 +939,12 @@ SEEDS = {"agents": seed_old_agents, "synths": seed_synths, "no-agents": seed_no_
 PREFERENCES = "/api/v1/auth/preferences"
 
 
-def install_starters(r):
-    """The tenant folder's starters, as the operator installs a bundle file."""
+def install(r, target, text):
+    """A file of the operator's, as the operator installs it."""
     with TemporaryDirectory() as folder:
-        source = Path(folder) / TENANT_STARTERS_PATH.name
-        source.write_text(json.dumps(TENANT_STARTERS), encoding="utf-8")
-        r.older.invoke(["sudo", "install", "-m", "0644", str(source), str(TENANT_STARTERS_PATH)])
+        source = Path(folder) / target.name
+        source.write_text(text, encoding="utf-8")
+        r.older.invoke(["sudo", "install", "-m", "0644", str(source), str(target)])
 
 
 def own(person):
@@ -941,7 +971,7 @@ def seed_first_page(r, phase):
     features = r.person("admin").request("GET", "/api/features").json()
     if features.get("first_page"):
         r.saved["first_page"] = phase["first_page"] = None
-        r.evidence.older_has_first_page()
+        r.evidence.already_in_older_release(FIRST_PAGE_CHECKS, "the older release already has the first page")
         return
     # The older release reads the same file, so it is where the candidate will look.
     assert [starter["id"] for starter in features["ui"]["starters"]] == [starter["id"] for starter in TENANT_STARTERS], features["ui"]
@@ -1010,6 +1040,130 @@ def check_restored_first_page(r):
     if saved["fresh"] == "newcomer":
         sign_in(r.older, PERSON_EMAILS["newcomer"], PERSON_PASSWORD).client.close()
     return {"people": len(saved["people"]), "rows": saved["rows"]}
+
+
+# Models, synths and the rows nothing may change ------------------------------------------------------------------
+
+# Whether the release's model lists know the mark at all: one that does not refuses the whole list.
+KNOWS_MARK = "import pathlib, deerflow.config as c; print(any('starts_off' in p.read_text() for p in pathlib.Path(c.__file__).parent.glob('*.py')))"
+
+
+def run_chat(bundle, person, thread, model=None):
+    """One message the scripted model answers at once; the name of the model the run was given to."""
+    context = {"thinking_enabled": False, "subagent_enabled": False, **({"model_name": model} if model else {})}
+    body = {"assistant_id": "lead_agent", "input": {"messages": [{"type": "human", "content": "acceptance:timing"}]}, "context": context, "stream_mode": ["values"]}
+    response = person.request("POST", f"/api/langgraph/threads/{thread}/runs/stream", json=body)
+    run_id = response.headers["Content-Location"].rstrip("/").rsplit("/", 1)[-1]
+
+    def ended():
+        status, used = bundle.psql(f"SELECT status || '|' || COALESCE(model_name, '') FROM runs WHERE run_id = {literal(run_id)}").split("|")
+        return (status, used) if status not in ("pending", "running") else None
+
+    status, used = eventually(ended, timeout=120, interval=2)
+    assert status == "success", (run_id, status)
+    return used
+
+
+def offered_models(person):
+    return {model["name"] for model in person.request("GET", "/api/models").json()["models"]}
+
+
+def seed_models(r, phase):
+    """Two marked models, one of them switched by an administrator, and a chat with each, on a release that only reports the mark."""
+    r.saved["models"] = None
+    if r.person("admin").request("GET", "/api/features").json().get("where_text_goes") or r.older.gateway("python", "-c", KNOWS_MARK) != "True":
+        r.evidence.already_in_older_release(MODEL_CHECKS, "the older release already acts on the mark, or does not know it")
+        return
+    listed = yaml.safe_load(r.older.invoke(["sudo", "cat", str(MODELS_PATH)]).stdout)
+    install(r, MODELS_PATH, yaml.safe_dump(with_marked_models(listed), sort_keys=False))
+    stop_gateway(r.older)
+    start_gateway(r.older, r.person("admin"))
+    agents_ready(r)
+    admin = r.person("admin")
+    assert offered_models(admin) >= {DEFAULT_MODEL, MARKED_MODEL, KEPT_MODEL}
+    for on in (False, True):
+        admin.request("PUT", "/api/ai-models/switch", json={"name": KEPT_MODEL, "on": on})
+    # Its exit status also tells of models that failed a check, so only the report is read.
+    report = r.older.run("exec", "-T", "--user", "1000:1000", "--workdir", "/app/backend", "--env", "PYTHONPATH=.", "gateway", "/app/backend/.venv/bin/python", "-m", "app.connections.cli", "models", check=False)
+    marks = json.loads(report.stdout.splitlines()[-1])["marks"]
+    assert any(MARKED_MODEL in line for line in marks) and not any(KEPT_MODEL in line for line in marks), marks
+    chats = {}
+    for name in (KEPT_MODEL, MARKED_MODEL):
+        chats[name] = admin.thread()
+        assert run_chat(r.older, admin, chats[name], name) == name
+    r.saved["models"] = phase["models"] = {"chats": chats, "marks": marks}
+
+
+def check_models(r):
+    saved, admin = r.saved["models"], r.person("admin")
+    agents_ready(r)
+    assert admin.request("GET", "/api/features").json().get("where_text_goes") is True
+    offered = offered_models(admin)
+    assert {DEFAULT_MODEL, KEPT_MODEL} <= offered and MARKED_MODEL not in offered, offered
+    own, marked = saved["chats"][KEPT_MODEL], saved["chats"][MARKED_MODEL]
+    # What the browser of the older release kept by itself and hands over at its first visit.
+    handed = {"chats": {own: KEPT_MODEL, marked: MARKED_MODEL}, "general": {"model_name": MARKED_MODEL, "mode": None}, "new_chats": {"model_name": None, "mode": None}}
+    admin.request("POST", "/api/model-choices/from-browser", json=handed, expected=204)
+    used = {name: run_chat(r.candidate, admin, saved["chats"][name]) for name in (KEPT_MODEL, MARKED_MODEL)}
+    assert used == {KEPT_MODEL: KEPT_MODEL, MARKED_MODEL: DEFAULT_MODEL}, used
+    kept = {name: admin.request("GET", f"/api/threads/{saved['chats'][name]}/model-choice").json() for name in used}
+    assert all(choice["kept"] and choice["model_name"] == name for name, choice in kept.items()), kept
+    return {"offered": sorted(offered), "answered_by": used}
+
+
+def synth_facts(r):
+    """The instructions and the people of each synth, as its owner reads them."""
+    admin = r.person("admin")
+    return {name: {part: admin.request("GET", f"/api/agent-instances/{r.instances[name]['id']}/{part}").json() for part in ("definition", "sharing")} for name in ("private", "shared")}
+
+
+def seed_synth_facts(r, phase):
+    r.saved["synths"] = None
+    if r.person("admin").request("GET", "/api/features").json().get("synth_start"):
+        r.evidence.already_in_older_release(SYNTH_START_CHECKS, "the older release already has the new beginning of a synth")
+        return
+    roles = r.person("admin").request("GET", "/api/agent-instances/roles").json()["roles"]
+    assert [role["id"] for role in roles] == [role["id"] for role in TENANT_ROLES], roles
+    r.saved["synths"] = phase["synths"] = synth_facts(r)
+
+
+def check_synths_and_jobs(r):
+    current = synth_facts(r)
+    problems = reading_problems(r.saved["synths"], current)
+    assert not problems, problems
+    agents_ready(r)
+    member = r.person("member")
+    assert r.person("admin").request("GET", "/api/features").json().get("synth_start") is True
+    jobs = member.request("GET", "/api/agent-instances/roles").json()["jobs"]
+    assert [job["id"] for job in jobs] == [role["id"] for role in TENANT_ROLES], jobs
+    (job,) = jobs
+    body = {"creation_id": uuid.uuid4().hex, "name": "Rehearsal from a job", "sharing": "private", "brief": job["instructions"]["en"], "job": {"id": job["id"], "digest": job["digest"]}}
+    created = member.request("POST", "/api/agent-instances", json=body, expected=201).json()
+    return {"job": job["id"], "created": created["id"]}
+
+
+def table_rows(bundle):
+    """Every row of the tables, in one order; a release from before a table has none."""
+    rows = {}
+    for table in RESTORED_TABLES:
+        present = bundle.psql(f"SELECT to_regclass('{table}') IS NOT NULL") == "t"
+        rows[table] = json.loads(bundle.psql(f"SELECT COALESCE(json_agg(to_jsonb(t) ORDER BY to_jsonb(t)::text), '[]') FROM {table} t")) if present else []
+    return rows
+
+
+def check_rows(r, bundle, tables):
+    current = table_rows(bundle)
+    problems = row_problems(r.saved["rows"], current, tables)
+    assert not problems, problems
+    return {table: len(current[table]) for table in tables}
+
+
+def check_restored_rows(r):
+    counts = check_rows(r, r.older, RESTORED_TABLES)
+    if r.saved["models"] is not None:
+        offered = offered_models(r.person("admin"))
+        assert {DEFAULT_MODEL, MARKED_MODEL, KEPT_MODEL} <= offered, offered
+    return counts
 
 
 # The rehearsed first starts of an upgrade that moves files ---------------------------------------------------------
@@ -1655,6 +1809,7 @@ def way_back_by_snapshot(r, phase):
 
     r.checks.run("restored-older-release", restored)
     if r.pair.kind == "synths-to-synths":
+        r.checks.run("rows-after-restore", lambda: check_restored_rows(r))
         r.checks.run("connection-data-after-restore", lambda: check_restored_connections(r))
         if r.saved["first_page"] is not None:
             r.checks.run("first-page-after-restore", lambda: check_restored_first_page(r))
@@ -1683,7 +1838,8 @@ def test_phase_1_install_the_older_release_and_create_its_data(rehearsal):
     refusal = pair_refusal(r.pair, r.way_back)
     assert refusal is None, refusal
     if r.pair.kind == "synths-to-synths":
-        install_starters(r)
+        install(r, TENANT_STARTERS_PATH, json.dumps(TENANT_STARTERS))
+        install(r, TENANT_ROLES_PATH, json.dumps(TENANT_ROLES))
     bring_up(r, r.older, "older-first-start")
     phase["images"] = running_images(r.older)
     assert phase["images"] == r.images["older"]
@@ -1697,7 +1853,12 @@ def test_phase_1_install_the_older_release_and_create_its_data(rehearsal):
             seed_accounts(r, phase)
             r.saved["assignments"] = saved_assignments(r)
             r.write("assignments-before.json", r.saved["assignments"])
+        seed_models(r, phase)
         seed_first_page(r, phase)
+        if r.data == "synths":
+            seed_synth_facts(r, phase)
+        # Last: whatever the older release still wrote is in it.
+        r.saved["rows"] = table_rows(r.older)
     r.saved["search_key"] = phase["search_key"] = search_key_fixture(r, r.older, "seed")
     r.saved["administrators"] = phase["administrators"] = administrators_fixture(r.older, "inspect")
 
@@ -1769,6 +1930,9 @@ def test_phase_3_existing_data_works_on_the_candidate(rehearsal):
     failed = len(r.checks.failed)
     sign_in_again(r, r.candidate)
     moving = r.upgrades_agents and r.data == "agents"
+    if r.pair.kind == "synths-to-synths":
+        # Before anything is done on the candidate.
+        r.checks.run("rows-after-the-first-start", lambda: check_rows(r, r.candidate, UNTOUCHED_TABLES))
     if moving:
         _logs, phase["unsettled_moves"] = wait_for_moves(r, r.candidate, "first-start")
     # Read once the moves have settled: some start-up lines come after `up --wait` returns. The containers
@@ -1820,6 +1984,11 @@ def test_phase_3_existing_data_works_on_the_candidate(rehearsal):
         return phase["runs"]
 
     r.checks.run("new-runs-work", runs_work)
+    if r.pair.kind == "synths-to-synths":
+        if r.saved["models"] is not None:
+            r.checks.run("marked-models-and-chat-choices", lambda: check_models(r))
+        if r.data == "synths" and r.saved["synths"] is not None:
+            r.checks.run("synths-and-jobs-through-upgrade", lambda: check_synths_and_jobs(r))
     if r.data == "synths":
         r.checks.run("accounts-through-upgrade", lambda: check_accounts(r))
         r.checks.run("assignments-go-on", lambda: check_assignments_go_on(r))

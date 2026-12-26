@@ -395,12 +395,14 @@ definition. The job with synths grants the enabled connection to a shared synth.
 The older and candidate Gateways call its authenticated local MCP tool. If the
 older image includes the sign-in schema, the rehearsal seeds switches, a client,
 company and personal accounts and a pending sign-in with the installation's
-wrapping key. The candidate must open the existing ciphertext and preserve the
+wrapping key, and switches the personal account on for the shared synth. After
+the upgrade its owner must still see it on, limited as a shared synth is and
+with no amount to choose. The candidate must open the existing ciphertext and preserve the
 earlier fields of each row. When startup binds those credentials to their issued
 hosts, the rehearsal also checks the exact new host lists. Newly added connection
 or grant tables must start empty. Use
 `way_back=snapshot` when either schema is introduced. The candidate then writes
-new credential data and, where applicable, a personal synth grant. The restored
+new credential data. The restored
 older image must recover exactly the saved rows, definitions and grants. The
 evidence includes counts and digests. The rehearsal installs the example pack
 from the selected candidate commit and compares its digest with the installed
@@ -432,6 +434,18 @@ a saved setting is unchanged. `first_reply_completed` in each person's
 preferences, by which the page greets, is true exactly for those who had an
 answer. The restored release must have the same people. From a release that has
 the first page, both checks are `not-applicable`.
+
+Between releases with synths the jobs also compare rows. The candidate's start
+must change none of the synths, their people, switches, conversations or model
+choices, and the restored release must have them, the preferences and the
+new-chat rows as saved. From a release that only reports `starts_off`, the older
+release gets two marked models and an administrator switches one off and on.
+After the upgrade the other is off, a chat that had its own model goes on with
+it, and one that had the marked model is answered by the default with the choice
+kept. From a release without the new beginning of a synth, a `roles.json` in the
+old form lies in the tenant folder, instructions and people are as before and a
+synth is created from the job it gives. A check whose subject the older release
+already has is `not-applicable`.
 
 Every job also compares who is an administrator. The upgrade must leave each
 account its role and its sessions and record one source per administrator. An

@@ -1259,6 +1259,12 @@ CHECKS = {
         SAME, EVERY_SCENARIO, "whoever had an answer is not greeted and gets none of the tenant's old-form rows, whoever had none gets them, an administrator has the company's row and page, settings are as before"
     ),
     "first-page-after-restore": CheckSpec(SAME, EVERY_SCENARIO, "the restored release has the same people, settings and new-chat rows", frozenset({"snapshot"})),
+    "marked-models-and-chat-choices": CheckSpec(
+        SAME, EVERY_SCENARIO, "a marked model nobody acted on is off and one an administrator switched stays, a chat goes on with its own model, one that had the marked model is answered by the default, and the choice is kept"
+    ),
+    "synths-and-jobs-through-upgrade": CheckSpec(SAME, AGENTS_ONLY, "each synth has its instructions and people, the old list of roles is read as jobs, and creating from one answers"),
+    "rows-after-the-first-start": CheckSpec(SAME, EVERY_SCENARIO, "the candidate's start changed no row of synths, their people, switches, conversations or model choices"),
+    "rows-after-restore": CheckSpec(SAME, EVERY_SCENARIO, "the restored release has those rows, preferences and new-chat rows as saved, and offers every model again", frozenset({"snapshot"})),
     "connection-data-after-restore": CheckSpec(SAME, EVERY_SCENARIO, "the restored older image has its exact saved connection data and no candidate-only changes", frozenset({"snapshot"})),
     "existing-data-unchanged": CheckSpec(ALL_PAIRS, EVERY_SCENARIO, "conversations and the files their runs presented open unchanged before any new run; Homes the upgrade does not move are unchanged"),
     "administrators-through-upgrade": CheckSpec(ALL_PAIRS, EVERY_SCENARIO, "every account has the role and the sessions it had, and each administrator one source without a person or a date"),
@@ -1270,8 +1276,48 @@ CHECKS = {
     "restored-older-release": CheckSpec(ALL_PAIRS, EVERY_SCENARIO, "the restored disk with the older bundle: ai list, ai status, pending operations, files and Homes are what was saved", frozenset({"snapshot"})),
 }
 OUTCOMES = ("passed", "failed", "not-run", "not-applicable")
-# What only an upgrade from a release without the first page shows; what a release is, its API says in phase 1.
+# The tenant folder's roles in the form a release before jobs takes: a plain list.
+TENANT_ROLES_PATH = DATA_DIR / "operator/tenant/roles.json"
+TENANT_ROLES = [{"id": "rehearsal-role", "name": "Rehearsal role", "description": "Writes the rehearsal note.", "soul": "Complete the assigned work using the offered tools."}]
+
+# Models beside the workflow's own, which is the default: one the list marks as starting switched off, and one so
+# marked that an administrator of the older release has switched off and on again.
+MODELS_PATH = DATA_DIR / "operator/models.yaml"
+DEFAULT_MODEL, MARKED_MODEL, KEPT_MODEL = "acceptance-model", "rehearsal-marked", "rehearsal-kept"
+
+
+def with_marked_models(document: Mapping) -> dict:
+    (default, *_rest) = document["models"]
+    added = [{**default, "name": name, "display_name": name, "model": name, "starts_off": True} for name in (MARKED_MODEL, KEPT_MODEL)]
+    return {**document, "models": [*document["models"], *added]}
+
+
+# Rows the older release wrote that neither a start of the candidate nor the way back may change. Two more tables
+# are written by the upgrade and by reading a page, so only the restored release is compared with them.
+UNTOUCHED_TABLES = (
+    "agent_instances",
+    "agent_definition_revisions",
+    "agent_instance_grants",
+    "synth_connection_grants",
+    "agent_instance_jobs",
+    "agent_conversations",
+    "agent_conversation_participants",
+    "thread_model_choices",
+    "model_row_switches",
+    "model_default_choice",
+)
+RESTORED_TABLES = (*UNTOUCHED_TABLES, "user_preferences", "first_page_rows")
+
+
+def row_problems(saved: Mapping, current: Mapping, tables: Sequence[str]) -> list[str]:
+    return [f"the rows of {table} are not the saved ones" for table in tables if current[table] != saved[table]]
+
+
+# What only an upgrade from a release without it shows; what a release has, its API says in phase 1.
 FIRST_PAGE_CHECKS = ("first-page-through-upgrade", "first-page-after-restore")
+MODEL_CHECKS = ("marked-models-and-chat-choices",)
+SYNTH_START_CHECKS = ("synths-and-jobs-through-upgrade",)
+MAY_BE_THERE = (*FIRST_PAGE_CHECKS, *MODEL_CHECKS, *SYNTH_START_CHECKS)
 
 
 def applicable(name: str, pair: str, scenario: str, way_back: str) -> bool:
@@ -1299,11 +1345,13 @@ class Evidence:
                 outcome = {"outcome": "not-applicable", "detail": f"concerns {sorted(spec.pairs)}, scenarios {sorted(spec.scenarios)} and way back {sorted(spec.way_backs)}"}
             self.document["checks"][name] = {**outcome, "what": spec.what}
 
-    def older_has_first_page(self) -> None:
-        """The first page's checks have nothing to look at: record that they do not apply."""
-        self.document["older_release_has_first_page"] = True
-        for name in FIRST_PAGE_CHECKS:
-            self.document["checks"][name].update(outcome="not-applicable", detail="the older release already has the first page")
+    def already_in_older_release(self, names: Sequence[str], reason: str) -> None:
+        """These checks have nothing to look at: record that they do not apply."""
+        found = self.document.setdefault("already_in_older_release", [])
+        for name in names:
+            if self.document["checks"][name]["outcome"] != "not-applicable":
+                found.append(name)
+                self.document["checks"][name].update(outcome="not-applicable", detail=reason)
         self.save()
 
     def record(self, name: str, outcome: str, detail) -> None:
@@ -1387,7 +1435,7 @@ def document_problems(document: Mapping, *, way_back: str, scenario: str) -> lis
     for name in sorted(set(checks) & set(CHECKS)):
         outcome = checks[name].get("outcome")
         passes = pair in SUPPORTED_PAIRS and applicable(name, pair, scenario, way_back)
-        if name in FIRST_PAGE_CHECKS and document.get("older_release_has_first_page") is True:
+        if name in MAY_BE_THERE and name in document.get("already_in_older_release", ()):
             passes = False
         wanted = "passed" if passes else "not-applicable"
         if outcome != wanted:
