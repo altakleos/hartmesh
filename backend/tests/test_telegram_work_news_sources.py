@@ -113,7 +113,7 @@ async def review_news(e, action, key):
     else:
         extra = dict(note="Explain the missing evidence.")
     if action in {"accept", "decide"}:
-        req = await e.human.get(actor=peer, request_id=current["human_input_request_id"])
+        req = await e.human.get(actor=e.actor, request_id=current["human_input_request_id"])
         extra["request_basis"] = {"id": req["id"], "revision": req["revision"], "request_revision": req["request_revision"], "response_ids": []}
     async with previous_owner(e, peer):
         await e.human.work.command(actor=peer, instance_id=e.instance.id, work_id=work["id"], request=command(current, action, **extra))
