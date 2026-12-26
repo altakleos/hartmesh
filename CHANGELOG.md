@@ -83,7 +83,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Without a running scheduler, no set time arrives. No setting turns tasks of synths off.
 - `config_version` is 72. If you keep your own `config.yaml`, run `make config-upgrade`.
 - **Chats without an owner.** `python -m app.gateway.ownerless_chats list` shows those that nobody can open, and `assign` gives one to an account. The README of the Compose profile and `AUTH_UPGRADE.md` say how, and what the new owner can then read. `AUTH_UPGRADE.md` also no longer claims that a restart gives old chats to the administrator.
-- **API.** `GET /api/features` answers `synth_tasks: true`; the new routes are in `backend/docs/API.md`, except `POST /api/agent-instances/{id}/work/{work_id}/opened`, which marks a result as seen. Acting on a colleague's task gives `403 not-giver`, and a task the caller may not read gives `404`. The two endpoints that wait for a run answer `503` with `gateway_stopping` while the Gateway stops.
+- **API.** `GET /api/features` answers `synth_tasks: true`; the new routes are in `backend/docs/API.md`. Acting on a colleague's task gives `403 not-giver`, and a task the caller may not read gives `404`. The two endpoints that wait for a run answer `503` with `gateway_stopping` while the Gateway stops.
+- **Preparing the storage no longer fails right after large images were downloaded.** `storage-init` flushed the host's whole system disk for its few lines in `/etc/fstab`, and could run into its time limit of 30 seconds. It flushes only that file now. A command on the host that takes too long is named in the output.
 - If you build your own image: `anyio` 4.16.0 is now the oldest version accepted, and `babel` is a new dependency.
 
 ### Schema changes
