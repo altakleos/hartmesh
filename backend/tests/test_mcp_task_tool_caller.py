@@ -5,7 +5,7 @@ from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import ANY, AsyncMock, MagicMock, patch
 
 import anyio
 import pytest
@@ -15,6 +15,7 @@ from support.mcp_fake_client import remote_sessions
 
 from deerflow.config.extensions_config import ExtensionsConfig, McpUserScopedAuthConfig
 from deerflow.config.paths import Paths
+from deerflow.mcp.call_outcome import CallOutcomeUnknown, CallTimedOut
 from deerflow.mcp.session_pool import MCPSessionPool
 from deerflow.mcp.task_tool_caller import McpTaskToolCaller
 from deerflow.mcp.tasks.ordinary import McpTaskConnectionUnavailableError
@@ -537,6 +538,7 @@ async def test_http_task_call_authenticates_session_initialization() -> None:
                 "X-Static": "configured",
                 "Authorization": "Bearer task-token",
             },
+            "httpx_client_factory": ANY,  # Notes what the call sends.
         }
     )
     session.initialize.assert_awaited_once_with()
@@ -583,6 +585,7 @@ async def test_remote_task_uses_persisted_user_for_user_scoped_auth(transport: s
                 "X-Static": "configured",
                 "Authorization": "Bearer user-token",
             },
+            "httpx_client_factory": ANY,  # Notes what the call sends.
         }
     )
     session.initialize.assert_awaited_once_with()
@@ -685,7 +688,7 @@ async def test_task_user_context_restored_after_remote_error(transport: str, pha
         with pytest.raises(RuntimeError) as error:
             await _remote_status_call(config)
 
-    assert error.value is original_error
+    assert error.value is original_error if phase == "initialize" else type(error.value) is CallOutcomeUnknown
     assert get_current_user() is previous_user
 
 
@@ -836,7 +839,7 @@ async def test_remote_task_call_respects_configured_timeout(transport: str) -> N
 
     with remote_sessions(MagicMock(return_value=_SessionContext(session))):
         await _assert_configured_timeout(
-            expected_message="",
+            expected_message=CallTimedOut.guidance,
             awaitable=caller.call_tool(
                 server_name="reports",
                 tool_name="status_report",
@@ -877,7 +880,10 @@ async def test_remote_task_unrelated_timeout_is_not_relabelled(transport: str, p
     with remote_sessions(fake_session):
         with pytest.raises(TimeoutError) as error:
             await _remote_status_call(config)
-    assert error.value is original
+    if phase in ("call", "cleanup"):  # The call was sent.
+        assert type(error.value) is CallTimedOut
+    else:
+        assert error.value is original
 
 
 @pytest.mark.asyncio

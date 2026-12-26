@@ -16,6 +16,7 @@ from deerflow.config.paths import get_paths
 from deerflow.constants import MCP_TMP_SUBDIR
 from deerflow.mcp import wire
 from deerflow.mcp.agent_auth import McpAgentAuthorizationError, bind_task_agent_authority, validate_task_agent_reference
+from deerflow.mcp.call_outcome import one_tool_call
 from deerflow.mcp.client import build_server_params
 from deerflow.mcp.context_headers import build_context_headers_interceptor
 from deerflow.mcp.headers import apply_header_overrides
@@ -379,14 +380,15 @@ class McpTaskToolCaller:
         # ContextVar state keeps parallel polls for different users isolated.
         user_context_token = set_current_user(_TaskOwner(id=background_user_id)) if background_user_id is not None else None
         try:
-            return await handler(
-                ToolCall(
-                    name=tool_name,
-                    args=arguments,
-                    server_name=server_name,
-                    runtime=None,
+            async with one_tool_call():
+                return await handler(
+                    ToolCall(
+                        name=tool_name,
+                        args=arguments,
+                        server_name=server_name,
+                        runtime=None,
+                    )
                 )
-            )
         finally:
             if user_context_token is not None:
                 reset_current_user(user_context_token)

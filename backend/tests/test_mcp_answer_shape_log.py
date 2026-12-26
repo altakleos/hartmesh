@@ -24,6 +24,7 @@ from support.service_installation import service_installation  # noqa: F401 - fi
 
 from deerflow.config.extensions_config import ExtensionsConfig
 from deerflow.mcp import service_connections as runtime
+from deerflow.mcp.call_outcome import CallOutcomeUnknown
 from deerflow.mcp.tools import get_mcp_tools_by_server
 from deerflow.mcp.wire import call_remote_tool, list_remote_tools
 
@@ -55,12 +56,13 @@ async def test_remote_session_failure_has_one_shape_and_no_body(caplog, monkeypa
         raise failure
 
     monkeypatch.setattr("deerflow.mcp.wire.open_remote_session", session)
-    with pytest.raises(ExceptionGroup) as caught:
+    lost = phase == "shutdown" and tool == "echo"  # The call was sent.
+    with pytest.raises(CallOutcomeUnknown if lost else ExceptionGroup) as caught:
         if tool == "tools/list":
             await list_remote_tools({"url": url}, server="address")
         else:
             await call_remote_tool({"url": url}, tool, {}, server="address")
-    assert caught.value is failure
+    assert lost or caught.value is failure
     protocol = "-" if phase == "initialize" else "2025-06-18"
     assert _lines(caplog) == [f"mcp answer server=address tool={tool} protocol={protocol} failure=ExceptionGroup http_status=503"]
 

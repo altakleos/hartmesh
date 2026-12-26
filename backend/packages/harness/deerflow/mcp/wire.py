@@ -67,6 +67,7 @@ from mcp.shared import exceptions as library_errors
 from mcp.shared._httpx_utils import create_mcp_http_client
 
 from deerflow.mcp.answer_shape import answer_shape
+from deerflow.mcp.call_outcome import CallOutcomeUnknown, Requests, one_attempt
 from deerflow.mcp.headers import apply_header_overrides
 from deerflow.mcp.service_questions import ConnectionChangedError, ServiceAsksFirst, ServiceQuestionExpired, catalogue_account, read_form, read_request_state
 from deerflow.mcp.tool_call import McpError, answer_json_position, own_error, texts_of, whole_answer_json
@@ -296,6 +297,7 @@ async def _task_input_schema(sender: Any, task: TaskCall, name: str) -> Any:
     return task.schemas[name]
 
 
+@one_attempt
 async def call_remote_tool(
     connection: dict[str, Any],
     name: str,
@@ -313,7 +315,8 @@ async def call_remote_tool(
     """One ``tools/call`` with the product's ``_meta``, read whole.
 
     A question raises ``ServiceAsksFirst``; while ``replaying`` names this
-    tool, the call carries the stored state and the person's answer.
+    tool, the call carries the stored state and the person's answer. A call
+    whose end nobody knows raises ``CallOutcomeUnknown``.
     """
     from deerflow.mcp import remote_calls
 
@@ -331,6 +334,9 @@ async def call_remote_tool(
         if form is None:
             raise ConnectionChangedError
     replay_round = replay.round if replay else 0
+    handed_over = False  # From then on a failure says nothing about the action.
+    requests = Requests()
+    connection = requests.watched(connection)
     bring_up = asyncio.timeout(init_timeout if task else None)
     try:
         async with (
@@ -344,6 +350,7 @@ async def call_remote_tool(
                 if task:
                     input_schema = await _task_input_schema(sender, task, name)
                 bring_up.reschedule(None)
+                handed_over = True
                 async with asyncio.timeout(task.call_timeout if task else None):
                     answer = await sender.call(name, arguments, extra, input_schema)
             except Exception as exc:  # Re-raised outside the session, where the library can no longer change it.
@@ -352,6 +359,8 @@ async def call_remote_tool(
         if bring_up.expired():
             raise TimeoutError(f"MCP task session initialization for server {server_name!r} timed out after {init_timeout}s") from None
         _not_read(replay, exc)
+        if handed_over and (outcome := requests.outcome(exc)) is not None:
+            raise outcome from None
         if (own := own_error(exc)) is not exc:
             raise own from None
         raise
@@ -360,17 +369,24 @@ async def call_remote_tool(
     if failure is not None:
         if task is not None and isinstance(failure, library_errors.McpError):
             task.schemas.clear()  # The service may have changed its tools.
+        if handed_over and (outcome := requests.outcome(failure)) is not None:
+            raise outcome from None
         failure = own_error(failure)
         if replay is not None and isinstance(failure, McpError) and failure.code == _STATE_REFUSED:
             raise ServiceQuestionExpired() from None
         raise failure
-    extras = answer.model_extra or {}
-    if extras.get("resultType") == "input_required":
-        raise ServiceAsksFirst(read_form(extras), read_request_state(extras), tool=name, server=server_name or server, scope=scope, connection_binding=bindings[sender.stateless])
-    content = list(answer.content)
-    if (extra := whole_answer_json(texts_of(content), answer.structuredContent)) is not None:
-        content.insert(answer_json_position(answer.content, len(content)), types.TextContent(type="text", text=extra))
-    return types.CallToolResult(content=content, structuredContent=answer.structuredContent, isError=answer.isError)
+    try:
+        extras = answer.model_extra or {}
+        if extras.get("resultType") == "input_required":
+            raise ServiceAsksFirst(read_form(extras), read_request_state(extras), tool=name, server=server_name or server, scope=scope, connection_binding=bindings[sender.stateless])
+        content = list(answer.content)
+        if (extra := whole_answer_json(texts_of(content), answer.structuredContent)) is not None:
+            content.insert(answer_json_position(answer.content, len(content)), types.TextContent(type="text", text=extra))
+        return types.CallToolResult(content=content, structuredContent=answer.structuredContent, isError=answer.isError)
+    except ServiceAsksFirst:
+        raise
+    except Exception:  # The action was done, and its answer cannot be read.
+        raise CallOutcomeUnknown from None
 
 
 def remote_call_interceptor(connection: dict[str, Any], *, server: str, init_timeout: float | None, omitted=lambda: None, server_name: str | None = None, connection_scope: str | None = None):

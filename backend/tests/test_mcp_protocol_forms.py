@@ -26,6 +26,7 @@ from deerflow.config.extensions_config import ExtensionsConfig
 from deerflow.config.ui_config import UiConfig
 from deerflow.mcp import remote_calls, stateless_http, wire
 from deerflow.mcp import service_connections as runtime
+from deerflow.mcp.call_outcome import CallOutcomeUnknown
 from deerflow.mcp.service_connections import http_status_of
 from deerflow.mcp.service_questions import ServiceAsksFirst, input_responses
 from deerflow.mcp.tools import get_mcp_tools_by_server
@@ -487,7 +488,7 @@ async def test_an_answer_to_another_request_is_not_taken(media):
         stub.serves, stub.stateless_media = "stateless", media
         [tool] = await _tools(stub)
         stub.stateless_reply = lambda message: (200, {"jsonrpc": "2.0", "id": "another", "result": {"content": [{"type": "text", "text": "someone else"}]}})
-        with pytest.raises((stateless_http.NotAnAnswer, httpx.RemoteProtocolError)):
+        with pytest.raises(CallOutcomeUnknown):
             await tool.ainvoke({"text": "x"})
 
 
@@ -497,7 +498,7 @@ async def test_an_unknown_kind_of_result_is_not_a_success():
         stub.serves = "stateless"
         [tool] = await _tools(stub)
         stub.tool_answers["echo"] = {"result": {"resultType": "later", "content": []}}
-        with pytest.raises(stateless_http.NotAnAnswer):
+        with pytest.raises(CallOutcomeUnknown):
             await tool.ainvoke({"text": "x"})
 
 
@@ -527,7 +528,7 @@ async def test_a_stored_sign_in_and_switch_go_on_as_they_are(service_installatio
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("status", [400, 200])
-async def test_a_refusal_keeps_its_code_and_a_fault_its_status(status):
+async def test_a_refusal_keeps_its_code_and_a_fault_leaves_the_outcome_open(status):
     with EndpointStub() as stub:
         stub.serves = "stateless"
         [tool] = await _tools(stub)
@@ -539,9 +540,8 @@ async def test_a_refusal_keeps_its_code_and_a_fault_its_status(status):
             await tool.ainvoke({"text": "x"})
         assert caught.value.error.code == -32021
         stub.stateless_reply = lambda message: (503, refused)
-        with pytest.raises(httpx.HTTPStatusError) as fault:
+        with pytest.raises(CallOutcomeUnknown):
             await tool.ainvoke({"text": "x"})
-        assert runtime.http_status_of(fault.value) == 503 and stub.host_port not in str(fault.value)
 
 
 @pytest.mark.asyncio
@@ -550,7 +550,7 @@ async def test_a_redirect_to_another_host_is_not_followed():
         stub.serves = "stateless"
         [tool] = await _tools(stub, headers={"Authorization": "Bearer synthetic"})
         stub.redirect_to = elsewhere.url("/mcp")
-        with pytest.raises(httpx.HTTPStatusError) as caught:
+        with pytest.raises(CallOutcomeUnknown) as caught:
             await tool.ainvoke({"text": "x"})
         assert elsewhere.requests == [] and elsewhere.host_port not in str(caught.value)
 
