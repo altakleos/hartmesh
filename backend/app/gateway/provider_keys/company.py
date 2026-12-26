@@ -9,6 +9,7 @@ from uuid import uuid4
 
 from sqlalchemy import delete, func, select, text
 
+from app.connections.authority import lock_company_administrator
 from app.gateway.provider_keys import key_states
 from app.gateway.provider_keys.cipher import WRAPPING_KEY_ENV, ProviderKeyCipher, UnreadableProviderKey, WrappingKeyInvalid
 from app.gateway.provider_keys.discovery import ProbeError, address
@@ -29,12 +30,14 @@ LABEL = b"hartmesh-company-models/v1"
 class Actor:
     id: str
     label: str
+    # An account at a request, whose role ``lock_for`` reads again. A start of the Gateway and a command have none.
+    account: bool = False
 
     @classmethod
     def of(cls, user) -> "Actor":
         """Under the name others see, else the address."""
         email = getattr(user, "email", None) or ""
-        return cls(str(user.id), shown_name(getattr(user, "display_name", None), email) or email or str(user.id))
+        return cls(str(user.id), shown_name(getattr(user, "display_name", None), email) or email or str(user.id), account=True)
 
 
 class Conflict(Exception):
@@ -43,6 +46,10 @@ class Conflict(Exception):
     def __init__(self, code: str, *, facts: dict | None = None) -> None:
         super().__init__(code)
         self.facts = facts
+
+    @property
+    def status(self) -> int:
+        return {"busy": 429, "not_administrator": 403}.get(str(self), 409)
 
 
 def cipher():
@@ -96,6 +103,22 @@ async def _lock(session):
         await session.execute(text("LOCK TABLE company_model_keys IN SHARE ROW EXCLUSIVE MODE"))
     else:
         await session.execute(text("UPDATE company_model_keys SET version=version WHERE 0"))
+
+
+async def lock_for(db, actor):
+    """``_lock`` for an act of *actor*, refused where they are no administrator any more.
+
+    The role read at the request can be gone by the time the act has the lock.
+    On PostgreSQL the person comes before the keys, so their role stays as it
+    is read until the act ends. SQLite's writer has to come before any read.
+    """
+    postgres = db.get_bind().dialect.name == "postgresql"
+    if not postgres:
+        await _lock(db)
+    if actor.account and not await db.run_sync(lock_company_administrator, actor.id):
+        raise Conflict("not_administrator")
+    if postgres:
+        await _lock(db)
 
 
 async def reserve_check(sessions, now):
@@ -395,7 +418,7 @@ async def change(sessions, original, actor, action, *, key=None, models=None, fi
     config = await asyncio.to_thread(get_app_config)
     providers = await asyncio.to_thread(catalogue, config)
     async with sessions.begin() as db:
-        await _lock(db)
+        await lock_for(db, actor)
         if action != "added":
             row = await db.scalar(select(CompanyModelKey).where(CompanyModelKey.id == original.id))
             if not row:
