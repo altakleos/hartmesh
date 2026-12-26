@@ -8,7 +8,6 @@ import threading
 from collections import OrderedDict
 from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import timedelta
 from typing import Any, Literal
 
 from deerflow.config.extensions_config import ExtensionsConfig
@@ -33,7 +32,7 @@ from deerflow.mcp.session_pool import (
 )
 from deerflow.mcp.tasks.ordinary import McpTaskConnectionUnavailableError, McpTaskProtocolError
 from deerflow.mcp.tasks.runtime import get_mcp_task_oauth_token_manager
-from deerflow.mcp.tool_call import ToolCall
+from deerflow.mcp.tool_call import ToolAnswer, ToolCall
 from deerflow.mcp.user_config import PersonalMcpConfigSnapshot, load_user_mcp_config_if_changed
 from deerflow.mcp_scope import mcp_session_scope_key
 from deerflow.runtime.user_context import reset_current_user, set_current_user
@@ -319,7 +318,7 @@ class McpTaskToolCaller:
         async def execute(request: ToolCall) -> Any:
             call_kwargs: dict[str, Any] = {}
             if timeout_seconds:
-                call_kwargs["read_timeout_seconds"] = timedelta(seconds=timeout_seconds)
+                call_kwargs["read_timeout_seconds"] = timeout_seconds
 
             if persistent_session:
                 assert session is not None and pool is not None
@@ -332,7 +331,7 @@ class McpTaskToolCaller:
                             type(request.headers).__name__,
                         )
                 domain_kwargs = {"domain": connection_scope} if connection_scope != "deployment" else {}
-                return await call_pooled_session_tool(
+                answer = await call_pooled_session_tool(
                     session,
                     pool,
                     server_name=server_name,
@@ -342,6 +341,7 @@ class McpTaskToolCaller:
                     call_kwargs=call_kwargs,
                     **domain_kwargs,
                 )
+                return ToolAnswer.from_library(answer)
 
             effective_connection = dict(connection)
             if request.headers:

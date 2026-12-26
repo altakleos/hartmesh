@@ -266,9 +266,8 @@ release versions, deployment defaults and merge checks.
 
 In `mcp/tools.py`, preserve the local result conversion alongside row 179.
 Include distinct JSON details once, including for errors, after translating
-local paths. Keep `_prepare_server_client` wired to `remote_calls.py` for
-remote discovery and invocation so service confirmations and client metadata
-survive updates to the adapter.
+local paths. Keep remote discovery and invocation in `wire.py`, so that
+service confirmations and client metadata survive a sync.
 
 ## Early port beyond the fixed target
 

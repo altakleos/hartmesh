@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 from typing import Protocol
 
 import httpx
+import httpx2
 from pydantic import PrivateAttr
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
@@ -174,8 +175,8 @@ class StoredConnectionDefinition(McpServerConfig):
 
 
 def http_status_of(error: BaseException) -> int | None:
-    """The MCP SDK wraps transport exceptions in one or more AnyIO task groups."""
-    if isinstance(error, httpx.HTTPStatusError):
+    """The status of a refused request, also inside a group of errors. Sign-ins use ``httpx``, MCP requests ``httpx2``."""
+    if isinstance(error, httpx.HTTPStatusError | httpx2.HTTPStatusError):
         return error.response.status_code
     if isinstance(error, BaseExceptionGroup):
         return next((status for child in error.exceptions if (status := http_status_of(child)) is not None), None)
@@ -210,7 +211,7 @@ async def _listing_failure(exc, definition, *, listed_before):
     from deerflow.mcp.discovery_errors import NotAnMcpMessage
 
     status = http_status_of(exc)
-    passes = status in (408, 429) if status is not None else _contains(exc, httpx.RemoteProtocolError)
+    passes = status in (408, 429) if status is not None else _contains(exc, httpx.RemoteProtocolError | httpx2.RemoteProtocolError)
     if not passes and status is None and _contains(exc, NotAnMcpMessage):
         passes = listed_before or await asyncio.to_thread(_answered_before, definition)
     return "unreachable" if passes else _discovery_reason(exc)

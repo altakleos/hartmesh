@@ -58,8 +58,6 @@ class PublicEndpoints:
         self._allow_listed_private_endpoints = allow_listed_private_endpoints
         # A personal connection keeps the text it always had, on every deployment.
         self._refusal = "MCP connections require a public HTTP(S) endpoint" if allow_listed_private_endpoints else "Personal MCP connections require a public HTTP(S) endpoint"
-        self._ssl_context: ssl.SSLContext | None = None
-        self._ssl_context_lock = asyncio.Lock()
         self._transports: dict[tuple[bytes, bytes, int | None], Any] = {}
 
     async def handle_async_request(self, request: Any) -> Any:
@@ -68,18 +66,15 @@ class PublicEndpoints:
         # The host is compared in the encoded form that goes on the wire.
         listed = self._allow_listed_private_endpoints and is_private_endpoint(request.url.scheme, request.url.raw_host.decode("ascii"), request.url.port)
         addresses = [] if listed else await asyncio.to_thread(_public_addresses, request.url, self._refusal)
-        # The synchronous client factory can run on the event loop. Load TLS
-        # trust lazily off-loop, sharing one context across concurrent requests.
-        # Both libraries trust the bundled certificates, not the system's.
-        if self._ssl_context is None:
-            async with self._ssl_context_lock:
-                if self._ssl_context is None:
-                    self._ssl_context = await asyncio.to_thread(httpx.create_ssl_context, trust_env=False)
+        # The synchronous client factory can run on the event loop, so the trust
+        # is loaded here, off the loop and once for all connections. Both
+        # libraries trust the bundled certificates, not the system's.
+        trust = _trust or await asyncio.to_thread(_shared_trust)
         origin = (request.url.raw_scheme, request.url.raw_host, request.url.port)
         # Pin TCP to the vetted IP, but isolate pools by original origin so two
         # names sharing an IP cannot reuse a connection authenticated for one.
         if origin not in self._transports:
-            self._transports[origin] = self.http.AsyncHTTPTransport(verify=self._ssl_context, trust_env=False)
+            self._transports[origin] = self.http.AsyncHTTPTransport(verify=trust, trust_env=False)
         transport = self._transports[origin]
         if listed:
             return await transport.handle_async_request(request)
@@ -181,17 +176,17 @@ def _model_socket_options() -> list[tuple[int, int, int]] | None:
         return None
 
 
-_model_trust_lock = threading.Lock()
-_model_trust: ssl.SSLContext | None = None
+_trust_lock = threading.Lock()
+_trust: ssl.SSLContext | None = None
 
 
-def _shared_model_trust() -> ssl.SSLContext:
-    """One TLS trust for every model request; loading it blocks, so async callers use a worker thread."""
-    global _model_trust
-    with _model_trust_lock:
-        if _model_trust is None:
-            _model_trust = httpx.create_ssl_context(trust_env=False)
-        return _model_trust
+def _shared_trust() -> ssl.SSLContext:
+    """One TLS trust for every request under these rules; loading it blocks, so async callers use a worker thread."""
+    global _trust
+    with _trust_lock:
+        if _trust is None:
+            _trust = httpx.create_ssl_context(trust_env=False)
+        return _trust
 
 
 # A custom model has no organization or project setting, so no request of
@@ -243,7 +238,7 @@ class _ClosingAsyncStream(httpx.AsyncByteStream):
 class _ModelTransport(httpx.BaseTransport):
     def handle_request(self, request: httpx.Request) -> httpx.Response:
         candidates = _model_request_candidates(request)
-        trust = _shared_model_trust()
+        trust = _shared_trust()
         for index, candidate in enumerate(candidates):
             transport = httpx.HTTPTransport(verify=trust, trust_env=False, socket_options=_model_socket_options())
             try:
@@ -261,7 +256,7 @@ class _ModelTransport(httpx.BaseTransport):
 class _ModelAsyncTransport(httpx.AsyncBaseTransport):
     async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
         candidates = await asyncio.to_thread(_model_request_candidates, request)
-        trust = _model_trust or await asyncio.to_thread(_shared_model_trust)
+        trust = _trust or await asyncio.to_thread(_shared_trust)
         for index, candidate in enumerate(candidates):
             transport = httpx.AsyncHTTPTransport(verify=trust, trust_env=False, socket_options=_model_socket_options())
             try:

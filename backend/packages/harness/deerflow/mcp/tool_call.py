@@ -7,7 +7,8 @@ interceptors read is defined here instead:
 - ``ToolCall``: what an interceptor gets.
 - ``ToolAnswer``: what is converted for the model. ``from_library`` is the one
   place that reads the library's names, and reads them without a default: an
-  answer whose failure is not seen would be taken for a success.
+  answer whose failure is not seen would be taken for a success. ``from_wire``
+  reads an answer as the protocol writes it.
 - ``McpError``: the service refused in the protocol.
 - ``McpTool`` and ``build_mcp_tool``: the tool the model calls. It knows its
   server and its name there from when it is built.
@@ -19,10 +20,12 @@ import json
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, replace
 from inspect import Parameter, Signature
+from types import SimpleNamespace
 from typing import Any
 
 from langchain_core.tools import StructuredTool
-from mcp.shared import exceptions as library_errors
+from mcp import MCPError
+from pydantic import BaseModel
 
 
 @dataclass
@@ -45,18 +48,72 @@ class ToolCall:
 
 @dataclass(frozen=True)
 class ToolAnswer:
-    """What a tool answered. The field names are the ones interceptors have always read."""
+    """What a tool answered. The field names are the ones interceptors have always read.
+
+    An interceptor may put blocks of the library into ``content``; they are
+    read here too.
+    """
 
     content: list[Any]
     structuredContent: Any | None
     isError: bool
     meta: dict[str, Any] | None
 
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "content", [_part(block) for block in self.content])
+
     @classmethod
     def from_library(cls, result: Any) -> ToolAnswer:
         if isinstance(result, cls):
             return result
-        return cls(content=list(result.content), structuredContent=result.structuredContent, isError=bool(result.isError), meta=result.meta)
+        return cls(
+            content=result.content,
+            structuredContent=result.structured_content,
+            isError=bool(result.is_error),
+            meta=result.meta,
+        )
+
+    @classmethod
+    def from_wire(cls, result: dict[str, Any]) -> ToolAnswer:
+        """An answer without ``content`` is a whole one. Whatever cannot be read does not fail an action that was done."""
+        content, failed = result.get("content"), result.get("isError")
+        return cls(
+            content=content if isinstance(content, list) else [],
+            structuredContent=result.get("structuredContent"),
+            isError=failed not in (None, False),
+            meta=None,
+        )
+
+
+class AnswerPart(SimpleNamespace):
+    """One part of an answer. Its attributes have the protocol's own names, such as ``mimeType``."""
+
+
+# What each kind must have, and what it may leave out.
+_PARTS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
+    "text": (("text",), ()),
+    "image": (("data", "mimeType"), ()),
+    "audio": (("data", "mimeType"), ()),
+    "resource_link": (("uri", "name"), ("mimeType",)),
+}
+
+
+def _part(block: Any) -> AnswerPart:
+    """A part of an unknown or incomplete kind keeps its fields and is shown as text."""
+    if isinstance(block, AnswerPart):
+        return block
+    if isinstance(block, BaseModel):
+        block = block.model_dump(by_alias=True, mode="json", exclude_none=True)
+    if not isinstance(block, dict) or not isinstance(kind := block.get("type"), str):
+        return AnswerPart(type="unknown", value=block)
+    if kind == "resource" and isinstance(inner := block.get("resource"), dict):
+        if any(isinstance(inner.get(field), str) for field in ("text", "blob")):
+            return AnswerPart(**{**block, "resource": AnswerPart(**{"mimeType": None, "uri": None, **{key: value for key, value in inner.items() if value is not None}})})
+    elif kind in _PARTS and all(isinstance(block.get(field), str) for field in _PARTS[kind][0]):
+        return AnswerPart(**{**dict.fromkeys(_PARTS[kind][1]), **block})
+    if kind in ("image", "audio") and "data" in block:
+        block = {**block, "data": "(left out)"}  # Of no use to the model as text, and long.
+    return AnswerPart(type="unknown", value=block)
 
 
 def texts_of(content: list[Any], *, embedded: bool = False) -> list[str]:
@@ -109,7 +166,7 @@ def answer_json_position(content: list, end: int) -> int:
     return 0 if texts and not any(text.strip() for text in texts) else end
 
 
-class McpError(library_errors.McpError):
+class McpError(MCPError):
     """The service refused in the protocol.
 
     The model and the logs read the name of this class, so it stays when the
@@ -118,20 +175,12 @@ class McpError(library_errors.McpError):
 
     http_status: int | None = None
 
-    @property
-    def code(self) -> int:
-        return self.error.code
-
-    @property
-    def message(self) -> str:
-        return self.error.message
-
 
 def own_error(failure: BaseException) -> BaseException:
     """A refusal as the product's own error; anything else as it is."""
-    if not isinstance(failure, library_errors.McpError) or isinstance(failure, McpError):
+    if not isinstance(failure, MCPError) or isinstance(failure, McpError):
         return failure
-    error = McpError(failure.error)
+    error = McpError(failure.code, failure.message, failure.data)
     error.http_status = getattr(failure, "http_status", None)
     error.__cause__, error.__suppress_context__ = failure.__cause__, failure.__suppress_context__
     return error.with_traceback(failure.__traceback__)

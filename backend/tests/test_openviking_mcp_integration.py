@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 import pytest
 import uvicorn
-from mcp.server.fastmcp import FastMCP
+from mcp.server.mcpserver import MCPServer
 
 from app.gateway.routers.mcp import McpServerConfigResponse, _mask_server_config
 from deerflow.config.extensions_config import ExtensionsConfig
@@ -62,7 +62,7 @@ class _RequestCapture:
 @asynccontextmanager
 async def _openviking_mcp_server() -> AsyncIterator[tuple[str, _RequestCapture, list[str]]]:
     calls: list[str] = []
-    mcp = FastMCP("OpenViking test server", stateless_http=True, json_response=True)
+    mcp = MCPServer("OpenViking test server")
 
     @mcp.tool(name="find")
     async def find(query: str) -> dict[str, list[str]]:
@@ -73,7 +73,7 @@ async def _openviking_mcp_server() -> AsyncIterator[tuple[str, _RequestCapture, 
     async def forget(uri: str) -> dict[str, str]:
         return {"forgotten": uri}
 
-    capture = _RequestCapture(mcp.streamable_http_app())
+    capture = _RequestCapture(mcp.streamable_http_app(stateless_http=True, json_response=True))
     server_socket = socket.socket()
     server_socket.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     server_socket.bind(("127.0.0.1", 0))
@@ -164,7 +164,7 @@ async def test_openviking_http_mcp_discovers_exposes_and_calls_native_tools(
 
     assert calls == ["needle"]
     assert any(block.get("type") == "text" and "needle" in block.get("text", "") for block in result)
-    assert {"initialize", "notifications/initialized", "tools/list", "tools/call"} <= set(capture.methods)
+    assert {"server/discover", "tools/list", "tools/call"} <= set(capture.methods)
     assert capture.headers
     for headers in capture.headers:
         assert headers["x-api-key"] == api_key

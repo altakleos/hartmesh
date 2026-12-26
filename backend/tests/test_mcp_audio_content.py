@@ -16,6 +16,7 @@ from deerflow.agents.middlewares.tool_error_handling_middleware import ToolError
 from deerflow.config.extensions_config import ExtensionsConfig
 from deerflow.config.paths import Paths
 from deerflow.mcp.session_pool import MCPSessionPool
+from deerflow.mcp.tool_call import ToolAnswer
 from deerflow.mcp.tools import _convert_call_tool_result, get_mcp_tools
 
 
@@ -40,8 +41,13 @@ def test_audio_conversion_fails_without_stringifying_payload(audio_content, is_e
     with pytest.raises(NotImplementedError, match="AudioContent.*not.*supported") as exc:
         _convert_call_tool_result(CallToolResult(content=content, isError=is_error))
 
-    assert f"Received audio with mime type: {audio_content.mimeType}" in str(exc.value)
+    assert f"Received audio with mime type: {audio_content.mime_type}" in str(exc.value)
     assert audio_content.data not in str(exc.value)
+
+
+def test_audio_without_its_type_is_shown_without_its_data(audio_content):
+    [shown], _ = _convert_call_tool_result(ToolAnswer.from_wire({"content": [{"type": "audio", "data": audio_content.data}]}))
+    assert shown["text"] == '{"type": "audio", "data": "(left out)"}'
 
 
 @pytest.mark.asyncio
@@ -56,7 +62,7 @@ async def test_audio_tool_reports_error_without_payload_in_agent_messages(transp
     # Replace only the filesystem root. The server, discovery, wrapping, pooling,
     # graph execution, result conversion, and error handling are real.
     monkeypatch.setattr("deerflow.mcp.tools.get_paths", lambda: Paths(tmp_path))
-    answer = {"content": [{"type": "text", "text": "Generated audio"}, audio_content.model_dump(mode="json", exclude_none=True)]}
+    answer = {"content": [{"type": "text", "text": "Generated audio"}, audio_content.model_dump(mode="json", by_alias=True, exclude_none=True)]}
     pool = MCPSessionPool()
     try:
         with answering_server(transport, tmp_path, tool="speak", answer=answer) as server:
@@ -81,7 +87,7 @@ async def test_audio_tool_reports_error_without_payload_in_agent_messages(transp
     assert result.status == "error"
     assert "AudioContent" in result.content
     assert "not yet supported" in result.content
-    assert f"Received audio with mime type: {audio_content.mimeType}" in result.content
+    assert f"Received audio with mime type: {audio_content.mime_type}" in result.content
     assert len(model_inputs) == 2
     assert any(isinstance(message, ToolMessage) and message.status == "error" for message in model_inputs[-1])
     for message in [*state["messages"], *model_inputs[-1]]:

@@ -24,7 +24,8 @@ def command(
 
     ``answer`` is the result of every call. Each call writes a file at
     ``writes``, adds a line with its name and arguments to ``calls`` and waits
-    ``delay`` seconds. ``environment`` names a variable whose value is the
+    ``delay`` seconds; a call that was given up adds ``cancelled``.
+    ``environment`` names a variable whose value is the
     answer instead. The program adds its process id to ``processes``.
     """
     script = {"tools": tools or [TOOL], "answer": answer, "writes": writes, "calls": calls, "delay": delay, "environment": environment, "processes": processes}
@@ -66,6 +67,9 @@ def main() -> None:
         if not greeted and message.get("method") != "initialize":
             sys.exit(3)
         greeted = True
+        if message.get("method") == "notifications/cancelled" and script["calls"]:
+            with open(script["calls"], "a", encoding="utf-8") as log:
+                log.write("cancelled\n")
         if message.get("id") is not None and "method" in message:
             print(json.dumps({"jsonrpc": "2.0", "id": message["id"], **_answer(message, script)}), flush=True)
 

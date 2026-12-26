@@ -811,7 +811,7 @@ Declare interceptors in `extensions_config.json` using the `mcpInterceptors` fie
 }
 ```
 
-Each entry is a Python import path in `module:variable` format (resolved via `resolve_variable`). The variable must be a **no-arg builder function** that returns an async interceptor, or `None` to skip. An interceptor is called as `await interceptor(request, handler)`. `request` has `name`, `args`, `server_name`, `headers` and `runtime`; `request.override(name=…, args=…, headers=…)` returns a changed copy. It returns what `await handler(request)` gave it (`content`, `structuredContent`, `isError`), an answer of its own, or a LangChain `ToolMessage`.
+Each entry is a Python import path in `module:variable` format (resolved via `resolve_variable`). The variable must be a **no-arg builder function** that returns an async interceptor, or `None` to skip. An interceptor is called as `await interceptor(request, handler)`. `request` has `name`, `args`, `server_name`, `headers` and `runtime`; `request.override(name=…, args=…, headers=…)` returns a changed copy. It returns what `await handler(request)` gave it (`content`, `structuredContent`, `isError`), an answer of its own, or a LangChain `ToolMessage`. An answer of its own is a `ToolAnswer` from `deerflow.mcp.tool_call`; a module that imports from the `mcp` package itself has to suit version 2 of it.
 
 **Lifecycle.** Builders run once per enabled MCP server, not once per discovery.
 Tool discovery is server-scoped, so every server gets its own interceptor instance built

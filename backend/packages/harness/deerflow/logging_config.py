@@ -631,7 +631,7 @@ def redact_urls(text: str) -> str:
 # ATTACHED differs per library, because a logging.Filter on a logger only
 # runs for records emitted through that exact logger — it is not inherited
 # by child loggers and never sees propagated records:
-# - httpx emits via the bare ``httpx`` logger, so a logger filter works.
+# - httpx and httpx2 emit via one bare logger each, so a logger filter works.
 # - urllib3 emits via children (``urllib3.poolmanager`` logs
 #   ``Redirecting <url> -> <url>`` at INFO, ``urllib3.connectionpool`` logs
 #   redirect lines, the per-request authority/quoted-target line, and the
@@ -653,7 +653,7 @@ def redact_urls(text: str) -> str:
 # too, because a logger filter survives uvicorn configuring its logging after
 # this ran, which replaces the handlers. Not ``uvicorn.access``: its formatter
 # reads the record's arguments, which a rewrite drops.
-_REDACTED_LOGGER_NAMES = ("httpx", "uvicorn", "uvicorn.error")
+_REDACTED_LOGGER_NAMES = ("httpx", "httpx2", "uvicorn", "uvicorn.error")
 
 
 def _has_url_redaction_filter(handler: logging.Handler) -> bool:
@@ -666,10 +666,10 @@ def _install_url_redaction_filter(handler: logging.Handler) -> None:
 
 
 def install_url_log_redaction() -> None:
-    """Attach URL redaction to httpx, uvicorn's error logs and every root handler.
+    """Attach URL redaction to httpx and httpx2, uvicorn's error logs and every root handler.
 
-    The httpx logger filter covers records at their emission point (httpx
-    logs via the bare ``httpx`` name); the root-handler filters cover
+    The httpx and httpx2 logger filters cover records at their emission point
+    (each logs via its bare name); the root-handler filters cover
     propagated records from libraries that emit through child loggers, such
     as urllib3's ``urllib3.poolmanager`` / ``urllib3.connectionpool``.
     """

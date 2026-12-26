@@ -10,10 +10,11 @@ from contextlib import ExitStack
 import pytest
 from support import loopback_only
 from support.mcp_endpoint_stubs import EndpointStub
+from support.mcp_wire_clients import without_wrapping
 
 from deerflow.mcp.discovery_errors import EndpointAddressRefused
 from deerflow.mcp.personal_network import personal_httpx_client_factory, tenant_written_httpx_client_factory
-from deerflow.mcp.remote_http import public_client
+from deerflow.mcp.remote_http import personal_client, tenant_written_client
 
 NAME = "records.example.test"
 PROXIES = ("HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy")
@@ -24,7 +25,7 @@ def client(request):
     """``client(listed=…)``: whether the provider's list of private endpoints counts for it."""
     if request.param == "httpx":
         return lambda *, listed=True: tenant_written_httpx_client_factory() if listed else personal_httpx_client_factory()
-    return lambda *, listed=True: public_client(allow_listed_private_endpoints=listed)
+    return lambda *, listed=True: without_wrapping(tenant_written_client() if listed else personal_client())
 
 
 @pytest.fixture(autouse=True)

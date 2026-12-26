@@ -36,8 +36,8 @@ from deerflow.agent_instances.conversations import AGENT_EXECUTION_CONTEXT_KEY
 from deerflow.agents.middlewares.service_question_middleware import ASKER_KEY, ServiceQuestionMiddleware
 from deerflow.agents.middlewares.tool_error_handling_middleware import ToolErrorHandlingMiddleware
 from deerflow.config import synth_start
-from deerflow.mcp import remote_calls, wire
 from deerflow.mcp import service_questions as words
+from deerflow.mcp import wire
 from deerflow.mcp.service_connections import set_connection_store
 from deerflow.mcp.service_questions import Choice, ServiceAsksFirst, ServiceForm
 from deerflow.mcp.wire import replaying
@@ -593,15 +593,15 @@ async def test_an_answer_counts_as_sent_once_it_is_handed_over_unless_the_servic
         assert replay.sent
         if failure is not None:
             raise failure
-        return remote_calls._AnyCallResult(content=[])
+        return {"content": []}
 
     @asynccontextmanager
     async def session(*_args, **_options):
         if failure == "no session":
             raise httpx.ConnectError("nobody there")
-        yield SimpleNamespace(call=handed_over, protocol="a", stateless=False)
+        yield SimpleNamespace(call=handed_over, protocol="a", stateless=False, calls_sent=1)
 
-    monkeypatch.setattr(remote_calls, "_session", session)
+    monkeypatch.setattr(wire, "_opened", session)
     binding = "elsewhere" if failure == "moved" else wire._binding(connection, "records", "company", stateless=False)
     replay = wire.Replay("echo", "opaque", {}, binding, 1)
     token = wire.replaying.set(replay)

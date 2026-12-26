@@ -1,88 +1,107 @@
-"""Listing the tools of remote (``http`` and ``sse``) MCP servers, and calling them.
+"""Remote (``http`` and ``sse``) MCP servers: listing their tools, and calling them.
 
-Listings and calls of every remote server, catalogue connections and those
-added by address alike, go through here instead of the library's
-``ClientSession.list_tools`` and ``call_tool``, because mcp 1.30.0 cannot do
-what the product needs:
+The protocol library builds the requests, streams and headers. The product's
+own rules stand between it and the wire:
 
 - **One form of the protocol per request.** An ``http`` server that takes
   revision ``2026-07-28`` gets the stateless form: no ``initialize``, and the
   version in ``_meta`` and in the headers alike. Every other server, and every
-  ``sse`` one, gets ``initialize`` and never the per-request version, which
-  belongs to the newer form only (``stateless_http``).
-- **``_meta`` on each request.** Listings and calls of either form send
-  ``io.modelcontextprotocol/clientInfo`` (configured product name plus
-  release), which ``initialize`` names too, and
-  ``io.modelcontextprotocol/clientCapabilities``. That declares form
-  elicitation, since a server's approval form can be routed to the requester
-  (``service_questions``).
+  ``sse`` one, gets ``initialize`` and never the per-request version.
+- **How to tell who takes it.** ``server/discover`` asks, and ``forms``
+  remembers the outcome per address, in this process. Real work is no test,
+  because an older server may act on a request that it only half understands.
+  Only a version list with ``STATELESS_VERSION`` means stateless. A clear no is
+  remembered for long. Any other answer may be about one account or one
+  moment, so it is remembered only once the handshake has worked, and for a
+  while. What is remembered yields to what happens: a server that refuses the
+  stateless form gets the handshake for a while, one that refuses the
+  handshake is asked again.
+- **``_meta`` on each request** (``Exchange``): client name and release, and
+  form elicitation where a person can be asked (``service_questions``). Nothing
+  of the run's trace.
 - **A question instead of an answer.** A result of ``resultType:
   "input_required"`` raises ``ServiceAsksFirst``; a replay of the same call
-  carries ``requestState`` and ``inputResponses`` beside ``_meta``
-  (``replaying``).
-- **A result without ``content``.** Newer protocol revisions allow it; the
-  library's result model refuses it before any interceptor runs. Results are
-  read with a permissive model and handed on as an ordinary ``CallToolResult``.
+  carries ``requestState`` and ``inputResponses`` (``replaying``).
+- **Answers are read here**, not by the library: it checks them after the
+  action was done and would report a finished call as failed. A result without
+  ``content`` is one. One tool that cannot be read does not cost the others.
 - **Complete answers.** Structured content follows the text blocks as JSON,
   except where the text already says the same value, also when the server
   wrapped it under a lone ``result`` (``whole_answer_json``). It goes ahead
   of them when every one is blank (``answer_json_position``). stdio conversion uses the same two rules.
-- **The answer's shape in the operator log.** Each answer logs a single INFO
-  line on ``deerflow.mcp.answer_shape``: types, counts and declared key names,
-  never a value, a text, an error message or an address (``answer_shape``).
-  A key is named only where the tool's ``outputSchema`` declares it; every
-  other key is counted. A line stops at 2,000 characters.
+- **The answer's shape in the operator log** (``answer_shape``): one INFO line
+  with types, counts and declared key names, never a value, a text, an error
+  message or an address.
 
-What the library's ``call_tool`` did and this path does not: it validated
-``structuredContent`` against the tool's output schema (after a ``tools/list``
-of its own on every fresh session) and passed a progress callback, which the
-product never set. Durable tasks' calls come here too (``TaskCall``).
-Local servers are called through ``session_pool``.
-
-The memory of which form each address took last is here too. The requests
-themselves are made in ``remote_calls`` and ``stateless_http``.
+One connection serves one listing or one call and is never shared
+(``_opened``). A ``tools/call`` is never sent twice. ``remote_http`` decides
+what an HTTP response means. Local servers are called through ``session_pool``.
 """
 
 from __future__ import annotations
 
 import asyncio
+import copy
 import hashlib
 import json
+import logging
+import re
 import time
 from collections import OrderedDict
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import cache
 from importlib.metadata import PackageNotFoundError, version
 from threading import Lock
 from typing import Any
 from urllib.parse import urlsplit
 
-from mcp import ClientSession, types
+import httpx2
+from mcp import ClientSession, MCPError, types
 from mcp.client.sse import sse_client
-from mcp.client.streamable_http import streamablehttp_client
-from mcp.shared import exceptions as library_errors
-from mcp.shared._httpx_utils import create_mcp_http_client
+from mcp.client.streamable_http import streamable_http_client
+from mcp.shared.exceptions import ConnectionClosedError, RequestTimeoutError
+from mcp.shared.inbound import find_invalid_x_mcp_header, mcp_param_headers, x_mcp_header_map
+from pydantic import ValidationError
 
-from deerflow.mcp.answer_shape import answer_shape
-from deerflow.mcp.call_outcome import CallOutcomeUnknown, Requests, one_attempt
+from deerflow.mcp.answer_shape import answer_shape, shape_logger
+from deerflow.mcp.call_outcome import CallOutcomeUnknown, one_attempt, outcome
 from deerflow.mcp.headers import apply_header_overrides
+from deerflow.mcp.library_logs import replace_library_texts
+from deerflow.mcp.remote_http import ACCOUNT_OR_MOMENT, ANSWER_BYTES, NotAnAnswer, RemoteClient, RemoteFailure, configured_client, load_trust
 from deerflow.mcp.service_questions import ConnectionChangedError, ServiceAsksFirst, ServiceQuestionExpired, catalogue_account, read_form, read_request_state
-from deerflow.mcp.tool_call import McpError, answer_json_position, own_error, texts_of, whole_answer_json
+from deerflow.mcp.tool_call import AnswerPart, McpError, ToolAnswer, answer_json_position, own_error, texts_of, whole_answer_json
+from deerflow.mcp.traces import outside_traces, without_trace_keys
+
+logger = logging.getLogger(__name__)
+replace_library_texts()
 
 REMOTE_TRANSPORTS = frozenset({"http", "sse"})
 STATELESS_VERSION = "2026-07-28"
 CLEAR_SECONDS = 3600.0
 UNCLEAR_SECONDS = 600.0
+ASK_SECONDS = 3.0
 # To connect and send, and the longest silence while an answer is awaited.
 HTTP_SECONDS = 30.0
 SSE_SECONDS = 5.0
 SILENT_SECONDS = 300.0
+# For one call. A service that keeps a stream alive and never answers would hold it for good.
+CALL_SECONDS = 3600.0
 _MAX_PAGES = 1000
+_HEADER_LIMIT = 4096
+_SAFE_INTEGER = 2**53 - 1
+_PARSE_ERROR, _UNSUPPORTED_VERSION, _HEADER_MISMATCH, _UNKNOWN_METHOD = -32700, -32022, -32020, -32601
+_MISSING_CAPABILITY = -32021
 # JSON-RPC "invalid params": how a service is assumed to refuse a stored question it no longer takes.
 _STATE_REFUSED = -32602
+PROTOCOL_VERSION_KEY = "io.modelcontextprotocol/protocolVersion"
+CLIENT_INFO_KEY = "io.modelcontextprotocol/clientInfo"
+CLIENT_CAPABILITIES_KEY = "io.modelcontextprotocol/clientCapabilities"
+CAPABILITIES = {"elicitation": {"form": {}}}
+_declares_questions = True  # Tests switch it off to see a service that requires the declaration.
+_TOKEN = re.compile(r"[!#$%&'*+.^_`|~0-9A-Za-z-]+")
 
 
 class FormMemory:
@@ -182,16 +201,339 @@ def client_identity() -> types.Implementation:
     return types.Implementation(name=name, version=_release())
 
 
+def client_meta(identity: types.Implementation, *, stateless: bool, questions: bool = True) -> dict[str, Any]:
+    """``_meta`` of a listing or call. Only the stateless form names a version, and only its own.
+
+    ``questions`` says that a person can be asked during this request.
+    """
+    meta: dict[str, Any] = {CLIENT_INFO_KEY: {"name": identity.name, "version": identity.version}}
+    if questions and _declares_questions:
+        meta[CLIENT_CAPABILITIES_KEY] = CAPABILITIES
+    if stateless:
+        # The capabilities are required here, also when there are none.
+        meta = {PROTOCOL_VERSION_KEY: STATELESS_VERSION, CLIENT_CAPABILITIES_KEY: {}, **meta}
+    return meta
+
+
+class HeaderAnnotationError(ValueError):
+    """A tool asks for a header (``x-mcp-header``) in a way the specification forbids."""
+
+
+def header_arguments(schema: Any, arguments: dict[str, Any] | None) -> dict[str, Any] | None:
+    """The arguments of a tool that wants some repeated in headers, or an error if a header cannot hold one.
+
+    A whole number written as ``2.0`` becomes ``2``: the service compares the texts.
+    """
+    if find_invalid_x_mcp_header(schema) is not None:
+        raise HeaderAnnotationError("The tool asks for headers in a way that is not allowed")
+    wanted = x_mcp_header_map(schema)
+    arguments = copy.deepcopy(arguments)
+    for path in wanted:
+        holder: Any = arguments
+        for key in path[:-1]:
+            holder = holder.get(key) if isinstance(holder, dict) else None
+        value = holder.get(path[-1]) if isinstance(holder, dict) else None
+        if isinstance(value, int | float) and not isinstance(value, bool):
+            if not abs(value) <= _SAFE_INTEGER or value != int(value):
+                raise HeaderAnnotationError("A number cannot be sent in a header")
+            holder[path[-1]] = int(value)
+        elif not isinstance(value, bool | str | None):
+            raise HeaderAnnotationError("A value of this type cannot be sent in a header")
+    if any(len(value) > _HEADER_LIMIT for value in mcp_param_headers(wanted, arguments or {}).values()):
+        raise HeaderAnnotationError("A value is too long for a header")
+    return arguments
+
+
+# What the library is told in place of an answer that is read here.
+_ANSWERED = {"resultType": "complete"}
+_LISTED = {"resultType": "complete", "ttlMs": 0, "cacheScope": "private"}
+
+
+class Exchange:
+    """The product's rules for the messages of one connection, between the library's session and its wire.
+
+    It keeps each result as the server sent it (``raw``) and tells the library
+    only that there was one.
+    """
+
+    def __init__(self, identity: types.Implementation, *, questions: bool = True) -> None:
+        self._meta = {stateless: client_meta(identity, stateless=stateless, questions=questions) for stateless in (True, False)}
+        self.raw: dict[str, Any] | None = None
+        self.answering: dict[str, Any] = {}  # The answer to a question, sent with the call.
+        self.known_tool: dict[str, Any] | None = None  # Told to the library in place of a listing.
+
+    async def __call__(self, message: Any, call_next: Any) -> dict[str, Any]:
+        method = message.method
+        if method not in ("server/discover", "tools/list", "tools/call"):
+            return await without_trace_keys(message, call_next)
+        if method == "tools/list" and self.known_tool is not None:
+            return {**_LISTED, "tools": [self.known_tool]}
+        stateless = method == "server/discover" or message.context.protocol_version == STATELESS_VERSION
+        extra = self.answering if method == "tools/call" else {}
+        self.raw = await call_next(replace(message, params={**message.params, **extra, "_meta": self._meta[stateless]}))
+        if method == "tools/call":
+            return {**_ANSWERED, "content": []}
+        if method == "tools/list":
+            return {**_LISTED, "tools": []}
+        return {**_LISTED, "supportedVersions": [STATELESS_VERSION], "capabilities": {}}
+
+
+_LEFT_OUT = "mcp: the tool %s was left out: %s"
+
+
+def _readable_tools(page: dict[str, Any], *, stateless: bool) -> list[types.Tool]:
+    """The tools of one page. One that cannot be read, or asks for impossible headers, does not cost the others."""
+    if not isinstance(page.get("tools"), list):
+        raise NotAnAnswer("The response is not a list of tools")
+    kept = []
+    for listed in page["tools"]:
+        try:
+            tool = types.Tool.model_validate(listed, by_name=False)
+        except ValidationError:
+            name = listed.get("name") if isinstance(listed, dict) else None
+            logger.warning(_LEFT_OUT, name if isinstance(name, str) and _TOKEN.fullmatch(name) else "<other>", "its description is not valid")
+            continue
+        if stateless and find_invalid_x_mcp_header(tool.input_schema) is not None:
+            logger.warning(_LEFT_OUT, tool.name if _TOKEN.fullmatch(tool.name) else "<other>", "it asks for headers in a way that is not allowed")
+            continue
+        kept.append(tool)
+    return kept
+
+
+class Sender:
+    """Listings and calls on one connection, in the form that was settled for it."""
+
+    def __init__(self, session: ClientSession, exchange: Exchange, client: RemoteClient, connection: dict[str, Any]) -> None:
+        self.protocol = session.protocol_version
+        self.stateless = self.protocol == STATELESS_VERSION
+        self._session = session
+        self._exchange = exchange
+        self._client = client
+        self._connection = connection
+
+    @property
+    def calls_sent(self) -> int:
+        return self._client.calls_sent
+
+    async def _result(self, request: Any) -> dict[str, Any]:
+        await request
+        if self.stateless:
+            forms.remember(self._connection, True, CLEAR_SECONDS)
+        return self._exchange.raw or {}
+
+    async def list(self, cursor: str | None) -> tuple[list[types.Tool], str | None]:
+        page = await self._result(self._session.list_tools(params=types.PaginatedRequestParams(cursor=cursor)))
+        following = page.get("nextCursor")
+        return _readable_tools(page, stateless=self.stateless), following if isinstance(following, str) else None
+
+    async def call(self, name: str, arguments: dict[str, Any] | None, extra: dict[str, Any], input_schema: Any) -> dict[str, Any]:
+        """The result as the server sent it: an answer or a question."""
+        self._exchange.answering = extra
+        if self.stateless and "x-mcp-header" in str(input_schema):
+            arguments = header_arguments(input_schema, arguments)
+            await self._make_known(name, input_schema)
+        try:
+            result = await self._result(self._session.call_tool(name, arguments))
+        except Exception as exc:
+            if self.stateless and refuses_form(_plain(exc)):
+                forms.remember(self._connection, False, UNCLEAR_SECONDS)
+            raise
+        if result.get("resultType", "complete") not in ("complete", "input_required"):
+            raise NotAnAnswer("The service sent a kind of result that is not known")
+        if not isinstance(result.get("content"), list | None):
+            raise NotAnAnswer("The service sent an answer that cannot be read")
+        return result
+
+    async def _make_known(self, name: str, input_schema: Any) -> None:
+        """Let the library learn which arguments the tool wants repeated in headers. Nothing is sent."""
+        self._exchange.known_tool = {"name": name, "inputSchema": {**input_schema, "type": "object"}}
+        await self._session.list_tools()
+
+
+# --- the connection ----------------------------------------------------------
+
+
+def _plain(failure: BaseException) -> BaseException:
+    """What went wrong with a request, out of the library's groups and wrappers and without its text, which quotes answers."""
+    if isinstance(failure, BaseExceptionGroup):
+        inner = [_plain(child) for child in failure.exceptions]
+        return next((child for child in inner if not isinstance(child, httpx2.RemoteProtocolError)), inner[0])
+    if isinstance(failure, RemoteFailure):
+        return own_error(failure.failure)
+    if isinstance(failure, ConnectionClosedError):
+        if isinstance(failure.__cause__, httpx2.RequestError):
+            return failure.__cause__
+        return httpx2.RemoteProtocolError("The service closed the connection before it answered")
+    if isinstance(failure, RequestTimeoutError):
+        return TimeoutError("The service did not answer in time")
+    if isinstance(failure, ValidationError) or (isinstance(failure, MCPError) and failure.code == _PARSE_ERROR):
+        return NotAnAnswer("The response is not an MCP message")
+    return own_error(failure)
+
+
 @asynccontextmanager
-async def open_remote_session(connection: dict[str, Any], identity: types.Implementation) -> AsyncIterator[ClientSession]:
-    """A connection of its own to a remote server, for the handshake form; not yet initialized."""
-    options = {"headers": connection.get("headers"), "auth": connection.get("auth"), "httpx_client_factory": connection.get("httpx_client_factory") or create_mcp_http_client}
-    if connection["transport"] == "sse":
-        opened = sse_client(connection["url"], timeout=SSE_SECONDS, sse_read_timeout=SILENT_SECONDS, **options)
-    else:
-        opened = streamablehttp_client(connection["url"], timeout=HTTP_SECONDS, sse_read_timeout=SILENT_SECONDS, **options)
-    async with opened as (read, write, *_), ClientSession(read, write, client_info=identity) as session:
-        yield session
+async def _connected(connection: dict[str, Any], identity: types.Implementation, exchange: Exchange) -> AsyncIterator[tuple[ClientSession, RemoteClient]]:
+    """A connection of its own, on which nothing was settled yet.
+
+    What fails while it opens leaves here as a single plain error. The caller
+    keeps what fails inside until it is closed; closing then changes nothing.
+    """
+    options = {"headers": connection.get("headers"), "auth": connection.get("auth")}
+    factory = connection.get("httpx_client_factory")
+    if factory is None:
+        await asyncio.to_thread(load_trust)
+        factory = configured_client
+    clients: list[RemoteClient] = []
+
+    def sse_factory(**given: Any) -> RemoteClient:
+        client = factory(**given)
+        client.sse = True
+        clients.append(client)
+        return client
+
+    @asynccontextmanager
+    async def streams() -> AsyncIterator[tuple[Any, Any]]:
+        if connection["transport"] == "sse":
+            async with sse_client(connection["url"], timeout=SSE_SECONDS, sse_read_timeout=SILENT_SECONDS, httpx_client_factory=sse_factory, max_sse_event_size=ANSWER_BYTES, **options) as opened:
+                yield opened
+            return
+        async with factory(timeout=httpx2.Timeout(HTTP_SECONDS, read=SILENT_SECONDS), **options) as client:
+            clients.append(client)
+            async with streamable_http_client(connection["url"], http_client=client, max_sse_event_size=ANSWER_BYTES, keep_open_on_network_error=True) as opened:
+                yield opened
+
+    finished = False
+    with outside_traces():
+        try:
+            async with streams() as (read, write), ClientSession(read, write, client_info=identity, middleware=[exchange], validate_tool_results=False) as session:
+                yield session, clients[-1]
+                finished = True
+        except Exception as exc:
+            if not finished:
+                raise _plain(exc) from None
+            logger.debug("mcp: a connection did not close cleanly (%s)", type(exc).__name__)
+
+
+@dataclass(frozen=True)
+class Finding:
+    """What asking showed. ``reason`` is for the operator log and holds no text of the server."""
+
+    stateless: bool
+    reason: str
+    clear: bool = False
+    refused_sign_in: Exception | None = None
+
+
+async def ask(session: ClientSession, exchange: Exchange, *, limit: float | None = None) -> Finding:
+    """Whether this server takes ``STATELESS_VERSION``. ``limit`` is the time that all of the opening may take."""
+    seconds = ASK_SECONDS if limit is None else min(ASK_SECONDS, limit / 3)
+    try:
+        async with asyncio.timeout(seconds):
+            await session.send_discover(STATELESS_VERSION)
+    except Exception as exc:  # noqa: BLE001 - the handshake meets the same obstacle and reports it
+        failure = _plain(exc)
+        if isinstance(failure, McpError):
+            return Finding(False, f"rpc:{failure.code}", failure.code in (_UNKNOWN_METHOD, _UNSUPPORTED_VERSION) or failure.http_status in (404, 405))
+        if isinstance(failure, httpx2.HTTPStatusError):
+            status = failure.response.status_code
+            # 401 is an expired sign-in, or an older server's word for a method it does not know.
+            return Finding(False, f"http:{status}", status in (404, 405), failure if status == 401 else None)
+        if isinstance(failure, TimeoutError):
+            return Finding(False, "timeout")
+        return Finding(False, "not-mcp" if isinstance(failure, NotAnAnswer) else type(failure).__name__)
+    versions = (exchange.raw or {}).get("supportedVersions")
+    if isinstance(versions, list) and STATELESS_VERSION in versions:
+        return Finding(True, "listed", True)
+    return Finding(False, "not-listed", isinstance(versions, list))
+
+
+def refuses_form(failure: BaseException) -> bool:
+    """Whether a refused stateless call can mean that the server no longer takes this form."""
+    if isinstance(failure, McpError):
+        if failure.code in (_STATE_REFUSED, _MISSING_CAPABILITY):
+            return False  # It read the call and refuses what is in it.
+        return failure.code in (_UNSUPPORTED_VERSION, _HEADER_MISMATCH, _UNKNOWN_METHOD) or failure.http_status in (400, 404, 405)
+    return isinstance(failure, httpx2.HTTPStatusError) and failure.response.status_code in (400, 404, 405)
+
+
+def worth_a_handshake(failure: BaseException) -> bool:
+    """Whether a failed stateless listing is worth repeating in the other form: the server answered, but not with tools."""
+    if isinstance(failure, httpx2.HTTPStatusError):
+        return failure.response.status_code not in ACCOUNT_OR_MOMENT
+    return isinstance(failure, McpError | ValueError)
+
+
+def _refused(failure: BaseException) -> bool:
+    """Whether the server answered and refused, rather than being slow, absent, busy or out of order."""
+    status = failure.response.status_code if isinstance(failure, httpx2.HTTPStatusError) else None
+    return isinstance(failure, McpError) or (status is not None and (400 <= status < 500 or status == 501) and status not in (403, 408, 429))
+
+
+@asynccontextmanager
+async def _opened(
+    connection: dict[str, Any], identity: types.Implementation, init_timeout: float | None, *, server: str, tool: str, stateless: bool | None = None, ask_limit: float | None = None, replay_round: int = 0, questions: bool = True
+) -> AsyncIterator[Sender]:
+    """The sender for this server. ``stateless`` fixes the form; otherwise it is remembered or asked.
+
+    Nothing but the question and the handshake is sent here, so a refused
+    handshake can be followed by asking again without doing any work twice.
+    The caller keeps what fails inside and raises it after this has closed.
+    """
+    protocol = None
+    fixed = stateless is not None or connection.get("transport") != "http"
+    form = bool(stateless) if fixed else forms.known(connection)
+    found: Finding | None = None
+    refused: BaseException | None = None  # A refused handshake that had only been remembered.
+    try:
+        while True:
+            failure: BaseException | None = None
+            exchange = Exchange(identity, questions=questions)
+            async with _connected(connection, identity, exchange) as (session, client):
+                if form is None:
+                    started = time.monotonic()
+                    found = await ask(session, exchange, limit=ask_limit or init_timeout)
+                    form = found.stateless
+                    if found.clear:
+                        forms.remember(connection, form, CLEAR_SECONDS)
+                    shape_logger.info("mcp form server=%s form=%s reason=%.40s ms=%d", server, "stateless" if form else "handshake", found.reason, (time.monotonic() - started) * 1000)
+                if form:
+                    session.adopt(types.DiscoverResult(supported_versions=[STATELESS_VERSION], capabilities=types.ServerCapabilities(), ttl_ms=0, cache_scope="private"))
+                elif refused is not None:
+                    failure = refused
+                else:
+                    try:
+                        async with asyncio.timeout(init_timeout):
+                            await session.initialize()
+                    except Exception as exc:
+                        failure = _plain(exc)
+                if failure is None:
+                    if not form and found is not None and not found.clear:
+                        forms.remember(connection, False, UNCLEAR_SECONDS)
+                    sender = Sender(session, exchange, client, connection)
+                    protocol = sender.protocol
+                    yield sender
+                    return
+            if refused is not None:
+                forms.forget(connection)
+                raise refused
+            if fixed or not _refused(failure):
+                raise failure
+            forms.forget(connection)
+            if found is None:
+                refused, form = failure, None
+                continue
+            status = failure.http_status if isinstance(failure, McpError) else failure.response.status_code
+            if found.refused_sign_in is not None and status in (400, 405):
+                # It wants the other form, with a sign-in that holds. Any other
+                # failure is its own: a 401 here would end a good sign-in.
+                raise found.refused_sign_in
+            raise failure
+    except Exception as exc:
+        answer_shape(server=server, tool=tool, protocol=protocol, failure=exc, replay_round=replay_round)
+        raise
+
+
+# --- listings and calls --------------------------------------------------------
 
 
 async def list_remote_tools(connection: dict[str, Any], *, server: str, limit: float | None = None) -> list[types.Tool]:
@@ -201,18 +543,11 @@ async def list_remote_tools(connection: dict[str, Any], *, server: str, limit: f
     that way gets the handshake in the same attempt. Reading a list twice does
     no harm; a call is never repeated like this.
     """
-    from deerflow.mcp import remote_calls, stateless_http
-
     started = time.monotonic()
     limit = min((value for value in (limit, listing_ceiling.get()) if value is not None), default=None)
     identity = await asyncio.to_thread(client_identity)
-    try:
-        tools, stateless, failure = await _list_tools(connection, identity, server, limit)
-    except Exception as exc:  # A handshake's transport can raise a refused listing on its way out.
-        if remote_calls._refused(exc):
-            forms.forget(connection)
-        raise
-    if stateless and failure is not None and stateless_http.worth_a_handshake(failure):
+    tools, stateless, failure = await _list_tools(connection, identity, server, limit)
+    if stateless and failure is not None and worth_a_handshake(failure):
         opened: list[bool] = []
         try:
             # Ends before the caller's limit does, so that the first error still reaches the caller.
@@ -221,7 +556,7 @@ async def list_remote_tools(connection: dict[str, Any], *, server: str, limit: f
         except Exception as exc:
             again = exc
         if again is None:
-            seconds = CLEAR_SECONDS if stateless_http.refuses_form(failure) else UNCLEAR_SECONDS
+            seconds = CLEAR_SECONDS if refuses_form(failure) else UNCLEAR_SECONDS
             forms.remember(connection, False, seconds)
             failure = None
         else:
@@ -231,7 +566,7 @@ async def list_remote_tools(connection: dict[str, Any], *, server: str, limit: f
             # Only to the listing itself: some services answer ``initialize`` with 401 whatever the sign-in.
             if opened and http_status_of(again) == 401:
                 failure = again  # The sign-in has to be renewed.
-    elif failure is not None and not stateless and remote_calls._refused(failure):
+    elif failure is not None and not stateless and _refused(failure):
         forms.forget(connection)
     if failure is not None:
         raise failure
@@ -239,17 +574,15 @@ async def list_remote_tools(connection: dict[str, Any], *, server: str, limit: f
 
 
 async def _list_tools(connection: dict[str, Any], identity: types.Implementation, server: str, limit: float | None, *, stateless: bool | None = None, opened: list[bool] | None = None) -> tuple[list[types.Tool], bool, BaseException | None]:
-    from deerflow.mcp import remote_calls
-
     tools: list[types.Tool] = []
     failure: BaseException | None = None
-    async with remote_calls._session(connection, identity, None, server=server, tool="tools/list", stateless=stateless, ask_limit=limit) as sender:
+    async with _opened(connection, identity, None, server=server, tool="tools/list", stateless=stateless, ask_limit=limit) as sender:
         if opened is not None and not sender.stateless:
             opened.append(True)  # ``initialize`` has worked.
         try:
             tools = await _all_pages(sender)
-        except Exception as exc:  # Handled outside the session, where the library can no longer change it.
-            failure = exc
+        except Exception as exc:  # Raised once the connection is closed: inside, the library would wrap it.
+            failure = _plain(exc)
     answer_shape(server=server, tool="tools/list", protocol=sender.protocol, failure=failure, tools=None if failure else len(tools))
     return tools, sender.stateless, failure
 
@@ -277,23 +610,22 @@ class TaskCall:
     schemas: dict[str, Any]
 
 
-async def _all_pages(sender: Any) -> list[types.Tool]:
+async def _all_pages(sender: Sender) -> list[types.Tool]:
     tools: list[types.Tool] = []
     cursor = None
     for _ in range(_MAX_PAGES):
-        page = await sender.list(cursor)
-        tools.extend(page.tools)
-        cursor = page.nextCursor
+        page, cursor = await sender.list(cursor)
+        tools.extend(page)
         if not cursor:
             return tools
     raise RuntimeError(f"Reached max of {_MAX_PAGES} iterations while listing tools.")
 
 
-async def _task_input_schema(sender: Any, task: TaskCall, name: str) -> Any:
+async def _task_input_schema(sender: Sender, task: TaskCall, name: str) -> Any:
     if not sender.stateless:
         return None
     if name not in task.schemas:
-        task.schemas.update({name: None, **{tool.name: tool.inputSchema for tool in await _all_pages(sender)}})
+        task.schemas.update({name: None, **{tool.name: tool.input_schema for tool in await _all_pages(sender)}})
     return task.schemas[name]
 
 
@@ -311,17 +643,16 @@ async def call_remote_tool(
     server_name: str | None = None,
     connection_scope: str | None = None,
     task: TaskCall | None = None,
-) -> types.CallToolResult:
+) -> ToolAnswer:
     """One ``tools/call`` with the product's ``_meta``, read whole.
 
     A question raises ``ServiceAsksFirst``; while ``replaying`` names this
     tool, the call carries the stored state and the person's answer. A call
     whose end nobody knows raises ``CallOutcomeUnknown``.
     """
-    from deerflow.mcp import remote_calls
-
     identity = await asyncio.to_thread(client_identity)
-    answer: types.Result | None = None
+    answer: ToolAnswer | None = None
+    raw: dict[str, Any] | None = None
     failure: BaseException | None = None
     replay = replaying.get()
     scope = "personal" if connection_scope == "personal" else "company"
@@ -335,13 +666,11 @@ async def call_remote_tool(
             raise ConnectionChangedError
     replay_round = replay.round if replay else 0
     handed_over = False  # From then on a failure says nothing about the action.
-    requests = Requests()
-    connection = requests.watched(connection)
     bring_up = asyncio.timeout(init_timeout if task else None)
     try:
         async with (
             bring_up,
-            remote_calls._session(connection, identity, init_timeout, server=server, tool=name, stateless=form, replay_round=replay_round, questions=task is None) as sender,
+            _opened(connection, identity, init_timeout, server=server, tool=name, stateless=form, replay_round=replay_round, questions=task is None) as sender,
         ):
             extra = {"requestState": replay.state, "inputResponses": replay.responses} if replay is not None else {}
             if replay is not None:
@@ -351,38 +680,36 @@ async def call_remote_tool(
                     input_schema = await _task_input_schema(sender, task, name)
                 bring_up.reschedule(None)
                 handed_over = True
-                async with asyncio.timeout(task.call_timeout if task else None):
-                    answer = await sender.call(name, arguments, extra, input_schema)
-            except Exception as exc:  # Re-raised outside the session, where the library can no longer change it.
-                failure = exc
+                async with asyncio.timeout(task.call_timeout if task else CALL_SECONDS):
+                    raw = await sender.call(name, arguments, extra, input_schema)
+                answer = ToolAnswer.from_wire(raw)
+            except Exception as exc:  # Raised once the connection is closed: inside, the library would wrap it.
+                failure = _plain(exc)
     except Exception as exc:
         if bring_up.expired():
             raise TimeoutError(f"MCP task session initialization for server {server_name!r} timed out after {init_timeout}s") from None
+        exc = _plain(exc)
         _not_read(replay, exc)
-        if handed_over and (outcome := requests.outcome(exc)) is not None:
-            raise outcome from None
-        if (own := own_error(exc)) is not exc:
-            raise own from None
+        if handed_over and (known := outcome(exc, sender.calls_sent)) is not None:
+            raise known from None
         raise
     _not_read(replay, failure)
-    answer_shape(server=server, tool=name, protocol=sender.protocol, answer=answer, failure=failure, omitted=omitted, output_schema=output_schema, replay_round=replay_round)
+    if sender.calls_sent > 1:
+        logger.warning("mcp: one call left %d times for server=%s", sender.calls_sent, server)
+    answer_shape(server=server, tool=name, protocol=sender.protocol, sent=sender.calls_sent, answer=answer, raw=raw, failure=failure, omitted=omitted, output_schema=output_schema, replay_round=replay_round)
     if failure is not None:
-        if task is not None and isinstance(failure, library_errors.McpError):
+        if task is not None and isinstance(failure, McpError):
             task.schemas.clear()  # The service may have changed its tools.
-        if handed_over and (outcome := requests.outcome(failure)) is not None:
-            raise outcome from None
-        failure = own_error(failure)
         if replay is not None and isinstance(failure, McpError) and failure.code == _STATE_REFUSED:
             raise ServiceQuestionExpired() from None
-        raise failure
+        raise (outcome(failure, sender.calls_sent) if handed_over else None) or failure
     try:
-        extras = answer.model_extra or {}
-        if extras.get("resultType") == "input_required":
-            raise ServiceAsksFirst(read_form(extras), read_request_state(extras), tool=name, server=server_name or server, scope=scope, connection_binding=bindings[sender.stateless])
+        if raw.get("resultType") == "input_required":
+            raise ServiceAsksFirst(read_form(raw), read_request_state(raw), tool=name, server=server_name or server, scope=scope, connection_binding=bindings[sender.stateless])
         content = list(answer.content)
         if (extra := whole_answer_json(texts_of(content), answer.structuredContent)) is not None:
-            content.insert(answer_json_position(answer.content, len(content)), types.TextContent(type="text", text=extra))
-        return types.CallToolResult(content=content, structuredContent=answer.structuredContent, isError=answer.isError)
+            content.insert(answer_json_position(answer.content, len(content)), AnswerPart(type="text", text=extra))
+        return replace(answer, content=content)
     except ServiceAsksFirst:
         raise
     except Exception:  # The action was done, and its answer cannot be read.
@@ -398,7 +725,7 @@ def remote_call_interceptor(connection: dict[str, Any], *, server: str, init_tim
     ``inputSchema`` for the arguments a server wants repeated in headers.
     """
 
-    async def send(request: Any, handler: Any, *, output_schema: Any = None, input_schema: Any = None) -> types.CallToolResult:
+    async def send(request: Any, handler: Any, *, output_schema: Any = None, input_schema: Any = None) -> ToolAnswer:
         effective = connection
         if request.headers:
             effective = {**connection, "headers": apply_header_overrides(connection.get("headers") or {}, request.headers)}

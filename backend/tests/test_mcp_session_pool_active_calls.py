@@ -4,10 +4,11 @@ import asyncio
 from contextlib import asynccontextmanager
 
 import pytest
-from mcp.shared.exceptions import McpError
-from mcp.types import CONNECTION_CLOSED, CallToolResult, ErrorData, TextContent
+from mcp.shared.exceptions import ConnectionClosedError, MCPError
+from mcp.types import CONNECTION_CLOSED, CallToolResult, TextContent
 
 from deerflow.mcp.session_pool import MCPSessionPool, call_pooled_session_tool
+from deerflow.mcp.tool_call import McpError
 
 
 class ControlledSession:
@@ -28,7 +29,7 @@ class ControlledSession:
         arguments.get("started", self.started).set()
         await arguments.get("release", self.release).wait()
         if self.closed.is_set():
-            raise McpError(ErrorData(code=CONNECTION_CLOSED, message="Connection closed"))
+            raise ConnectionClosedError(CONNECTION_CLOSED, "Connection closed")
         if "error" in arguments:
             raise arguments["error"]
         return CallToolResult(content=[TextContent(type="text", text="finished")], isError=arguments.get("is_error", False))
@@ -141,7 +142,7 @@ async def test_call_exit_releases_capacity_protection(controlled_pool, outcome):
     if outcome == "timeout":
         arguments["error"] = TimeoutError("tool timeout")
     elif outcome == "protocol_error":
-        arguments["error"] = McpError(ErrorData(code=408, message="request timed out"))
+        arguments["error"] = MCPError(408, "request timed out")
     elif outcome == "tool_error":
         arguments["is_error"] = True
     running = asyncio.create_task(call(session, pool, "active", arguments=arguments))
@@ -157,7 +158,7 @@ async def test_call_exit_releases_capacity_protection(controlled_pool, outcome):
                 with pytest.raises(type(arguments["error"])):
                     await running
             else:
-                assert (await running).isError is (outcome == "tool_error")
+                assert (await running).is_error is (outcome == "tool_error")
         assert not session.closed.is_set(), "nonfatal call exits must retain the session"
         assert not pool._active_calls
         await pool.get_session("server", "replacement", {})

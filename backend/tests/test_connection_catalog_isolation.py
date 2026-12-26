@@ -24,7 +24,7 @@ def test_conversation_and_assignment_leave_personal_and_local_connections_unopen
     marker = tmp_path / "program-started"
     program = tmp_path / "calendar_service.py"
     program.write_text(
-        "from pathlib import Path\nimport sys\nfrom mcp.server.fastmcp import FastMCP\nPath(sys.argv[1]).touch()\nserver = FastMCP('calendar')\n@server.tool()\ndef next_date() -> str:\n    return 'Friday'\nserver.run()\n",
+        "from pathlib import Path\nimport sys\nfrom mcp.server.mcpserver import MCPServer\nPath(sys.argv[1]).touch()\nserver = MCPServer('calendar')\n@server.tool()\ndef next_date() -> str:\n    return 'Friday'\nserver.run()\n",
         encoding="utf-8",
     )
     monkeypatch.setenv("DEER_FLOW_EXTENSIONS_CONFIG_PATH", str(config_file))

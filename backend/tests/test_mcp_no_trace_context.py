@@ -9,14 +9,18 @@ from __future__ import annotations
 import json
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from opentelemetry import baggage, context, propagate, trace
 from opentelemetry.sdk.trace import TracerProvider
+from opentelemetry.sdk.trace.export import SimpleSpanProcessor, SpanExporter, SpanExportResult
+from opentelemetry.sdk.trace.sampling import ALWAYS_ON, DEFAULT_ON, TraceIdRatioBased
 from support.mcp_endpoint_stubs import EndpointStub
 
 from deerflow.config.extensions_config import ExtensionsConfig
-from deerflow.mcp.session_pool import get_session_pool
+from deerflow.mcp.session_pool import get_session_pool, reset_session_pool
+from deerflow.mcp.tool_call import McpError
 from deerflow.mcp.tools import get_mcp_tools_by_server
 
 FIELDS = {"traceparent", "tracestate", "baggage"}
@@ -35,18 +39,36 @@ for line in sys.stdin:
 """
 
 
-@pytest.fixture
-def traced():
-    """A span of an active tracer, continuing a trace that has state, with baggage."""
+class Kept(SpanExporter):
+    """What an operator's tracing would send off."""
+
+    def __init__(self):
+        self.spans = []
+
+    def export(self, spans):
+        self.spans.extend(spans)
+        return SpanExportResult.SUCCESS
+
+
+SAMPLERS = {"usual": DEFAULT_ON, "half": TraceIdRatioBased(0.5), "all": ALWAYS_ON}
+
+
+@pytest.fixture(params=SAMPLERS)
+def traced(request, monkeypatch):
+    """A span of an active tracer, continuing a trace that has state, with baggage. The protocol library uses the same tracer."""
+    kept = Kept()
+    provider = TracerProvider(sampler=SAMPLERS[request.param])
+    provider.add_span_processor(SimpleSpanProcessor(kept))
+    monkeypatch.setattr("mcp.shared._otel._tracer", provider.get_tracer("mcp-python-sdk"))
     state = trace.TraceState([("vendor", "value")])
     parent = trace.NonRecordingSpan(trace.SpanContext(trace_id=1, span_id=2, is_remote=True, trace_flags=trace.TraceFlags(1), trace_state=state))
     token = context.attach(baggage.set_baggage("user", PERSON, trace.set_span_in_context(parent)))
     try:
-        with TracerProvider().get_tracer("test").start_as_current_span("turn"):
+        with provider.get_tracer("test").start_as_current_span("turn"):
             carried: dict[str, str] = {}
             propagate.inject(carried)
             assert set(carried) == FIELDS, "there is something to leak"
-            yield
+            yield SimpleNamespace(kept=kept, sampler=request.param)
     finally:
         context.detach(token)
 
@@ -83,7 +105,40 @@ async def test_a_local_server_gets_neither(traced, tmp_path):
         await _list_and_call({"type": "stdio", "command": sys.executable, "args": [str(script), str(received), str(Path(__file__).parent)]})
     finally:
         await get_session_pool().close_all()
+        reset_session_pool()
     text = received.read_text(encoding="utf-8")
     messages = [json.loads(line) for line in text.splitlines()]
     assert {"tools/list", "tools/call"} <= {message.get("method") for message in messages}
     assert not FIELDS & _keys(messages) and PERSON not in text and "someone%40" not in text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("transport", ["http", "sse", "stdio"])
+async def test_no_span_of_a_call_leaves_with_a_text_of_the_service(traced, transport, tmp_path):
+    """With a sampler that keeps every span without asking its parent, the library's own spans do leave.
+
+    Their names and codes say nothing about anybody, but for a refusal that
+    comes in an event stream or from a local server they hold its message.
+    """
+    refusal = {"code": -32000, "message": f"No mailbox for {PERSON}"}
+    with EndpointStub() as stub:
+        stub.tool_answers["echo"] = {"error": refusal}
+        definition = {"type": transport, "url": stub.url("/mcp" if transport == "http" else "/sse")}
+        if transport == "stdio":
+            script = tmp_path / "server.py"
+            script.write_text(
+                LOCAL_SERVER.replace("EndpointStub._answer(json.loads(line))", f'EndpointStub._answer(json.loads(line)) if "tools/call" not in line else {{"jsonrpc": "2.0", "id": json.loads(line)["id"], "error": {refusal!r}}}'),
+                encoding="utf-8",
+            )
+            definition = {"type": "stdio", "command": sys.executable, "args": [str(script), str(tmp_path / "received"), str(Path(__file__).parent)]}
+        try:
+            with pytest.raises(McpError, match="No mailbox"):
+                await _list_and_call(definition)
+        finally:
+            await get_session_pool().close_all()
+            reset_session_pool()
+    exported = [span.to_json() for span in traced.kept.spans if span.name != "turn"]
+    if traced.sampler != "all":
+        assert exported == []
+    else:
+        assert exported and (PERSON in "".join(exported)) == (transport != "http")

@@ -12,6 +12,7 @@ from langchain_core.outputs import ChatGeneration, ChatResult
 
 from deerflow.config.agents_config import AgentConfig
 from deerflow.config.app_config import AppConfig, reset_app_config, set_app_config
+from support.mcp_wire_clients import take_offline
 
 
 class AgentAuthModel(BaseChatModel):
@@ -113,13 +114,5 @@ def agent_mcp_transport(monkeypatch):
             raise AssertionError(method)
         return httpx.Response(200, json={"jsonrpc": "2.0", "id": message["id"], "result": result})
 
-    original = httpx.AsyncClient
-
-    class OfflineClient(original):
-        def __init__(self, *args, **kwargs):
-            kwargs.setdefault("transport", httpx.MockTransport(respond))
-            kwargs["trust_env"] = False
-            super().__init__(*args, **kwargs)
-
-    monkeypatch.setattr(httpx, "AsyncClient", OfflineClient)
+    take_offline(monkeypatch, respond)
     return SimpleNamespace(calls=calls, token_clients=token_clients, token_forms=token_forms, discoveries=discoveries)

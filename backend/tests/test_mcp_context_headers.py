@@ -703,7 +703,7 @@ async def test_durable_task_calls_are_not_denied_for_a_missing_run_context():
             thread_id="thread-1",
         )
 
-    assert actual.structuredContent == result.structuredContent
+    assert actual.structuredContent == result.structured_content
 
 
 # ---------------------------------------------------------------------------

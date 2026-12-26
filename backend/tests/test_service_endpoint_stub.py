@@ -11,6 +11,7 @@ from support.service_endpoint_stub import Reply, ServiceAuthority, ServiceEndpoi
 from support.service_examples import example_catalogue, example_entry
 
 from deerflow.mcp.personal_network import personal_httpx_client_factory
+from deerflow.mcp.remote_http import personal_client
 
 RETURN = "https://workspace.example/api/connections/callback"
 VERIFIER = "offline-proof-key-" * 4
@@ -254,9 +255,9 @@ async def test_mcp_sdk_initializes_and_uses_a_replacement_company_key(monkeypatc
             async with personal_httpx_client_factory(headers={"Authorization": "Bearer " + key}) as client:
                 if previous != key:
                     assert (await discover(client, service, {"Authorization": "Bearer " + previous})).status_code == 401
-                async with streamable_http_client(service.endpoint("mcp"), http_client=client) as (reader, writer, _), ClientSession(reader, writer) as session:
+                async with personal_client({"Authorization": "Bearer " + key}) as own, streamable_http_client(service.endpoint("mcp"), http_client=own) as (reader, writer), ClientSession(reader, writer) as session:
                     await session.initialize()
                     tools = await session.list_tools()
                     result = await session.call_tool(tools.tools[0].name, {})
                     assert result.content[0].text == "sample-pay: read_record"
-                    assert not result.isError
+                    assert not result.is_error

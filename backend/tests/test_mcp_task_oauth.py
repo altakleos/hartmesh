@@ -21,6 +21,7 @@ from langgraph.graph import END, START, MessagesState, StateGraph
 from langgraph.prebuilt import ToolNode
 from sqlalchemy.orm import sessionmaker
 from support.mcp_fake_client import remote_sessions
+from support.mcp_wire_clients import take_offline
 
 from deerflow.config.credentials_key import CredentialsCipher
 from deerflow.config.extensions_config import ExtensionsConfig
@@ -52,7 +53,7 @@ class _Clock:
 
 
 class _RotatingServer:
-    """Replace only HTTP transport; run real MCP client/adapters and OAuth code."""
+    """Replace only the HTTP transports; run the real MCP client and OAuth code."""
 
     def __init__(self):
         self.refresh_token = "refresh-0"
@@ -60,7 +61,7 @@ class _RotatingServer:
         self.generation = 0
         self.calls: list[tuple[str, str]] = []
 
-    def handle(self, request: httpx.Request) -> httpx.Response:
+    def handle(self, request) -> httpx.Response:
         if request.url.path == "/token":
             submitted = parse_qs(request.content.decode())["refresh_token"][0]
             self.refresh_requests.append(submitted)
@@ -107,15 +108,7 @@ class _RotatingServer:
 @pytest.fixture
 def rotating_server(monkeypatch):
     server = _RotatingServer()
-    original_client = httpx.AsyncClient
-
-    class OfflineClient(original_client):
-        def __init__(self, *args, **kwargs):
-            kwargs["transport"] = httpx.MockTransport(server.handle)
-            kwargs["trust_env"] = False
-            super().__init__(*args, **kwargs)
-
-    monkeypatch.setattr(httpx, "AsyncClient", OfflineClient)
+    take_offline(monkeypatch, lambda request: server.handle(request))
     monkeypatch.setattr("deerflow.mcp.oauth.datetime", _Clock)
     monkeypatch.setattr(_Clock, "current", datetime(2026, 1, 1, tzinfo=UTC))
     yield server

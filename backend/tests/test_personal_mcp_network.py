@@ -9,9 +9,10 @@ import httpcore2
 import pytest
 from httpcore._backends.anyio import AnyIOBackend
 from httpcore2._backends.anyio import AnyIOBackend as AnyIOBackend2
+from support.mcp_wire_clients import without_wrapping
 
 from deerflow.mcp.personal_network import personal_httpx_client_factory
-from deerflow.mcp.remote_http import public_client
+from deerflow.mcp.remote_http import personal_client
 
 
 @pytest.fixture(params=["httpx", "httpx2"])
@@ -19,7 +20,7 @@ def library(request):
     """One HTTP library: the client under the rules, and what opens its connections."""
     if request.param == "httpx":
         return SimpleNamespace(client=personal_httpx_client_factory, backend=AnyIOBackend, refused=httpcore.ConnectError)
-    return SimpleNamespace(client=public_client, backend=AnyIOBackend2, refused=httpcore2.ConnectError)
+    return SimpleNamespace(client=lambda **options: without_wrapping(personal_client(**options)), backend=AnyIOBackend2, refused=httpcore2.ConnectError)
 
 
 class RecordingStream(httpcore.AsyncNetworkStream, httpcore2.AsyncNetworkStream):

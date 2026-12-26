@@ -84,7 +84,7 @@ def test_mounted_sender_accounts_use_the_real_registration_schema(monkeypatch):
 async def test_fixture_attributes_by_exchanged_bearer_and_keeps_all_provider_traffic_on_loopback(monkeypatch):
     import httpx
     from mcp import ClientSession
-    from mcp.client.streamable_http import streamablehttp_client
+    from mcp.client.streamable_http import streamable_http_client
 
     from deerflow.mcp import personal_network
 
@@ -96,7 +96,7 @@ async def test_fixture_attributes_by_exchanged_bearer_and_keeps_all_provider_tra
     with source.Mail() as mail:
         candidate = gateway.catalogue(mail, verification=True).entry("sample-mail")
         assert candidate and candidate.verified is None and gateway.catalogue(mail).entry("sample-mail") is None
-        client = gateway.offline_client(mail)
+        client, mcp_client = gateway.offline_clients(mail)
         assert httpx.AsyncHTTPTransport is original and personal_network.resolve_host_addresses is resolver
         async with client() as http:
             with pytest.raises((httpx.HTTPError, ValueError)):
@@ -123,11 +123,11 @@ async def test_fixture_attributes_by_exchanged_bearer_and_keeps_all_provider_tra
                 )
                 assert credentials.status_code == 200
                 before = source.control(mail.port)
-                async with streamablehttp_client(candidate.mcp_url, headers={"Authorization": "Bearer " + credentials.json()["access_token"]}, httpx_client_factory=client) as (reader, writer, _):
+                async with mcp_client({"Authorization": "Bearer " + credentials.json()["access_token"]}) as own, streamable_http_client(candidate.mcp_url, http_client=own) as (reader, writer):
                     async with ClientSession(reader, writer) as mcp:
                         await mcp.initialize()
                         result = await mcp.call_tool("read_message", {})
-                        assert not result.isError and result.content[0].text == f"Personal notice for {label}."
+                        assert not result.is_error and result.content[0].text == f"Personal notice for {label}."
                 after = source.control(mail.port)
                 assert after[label]["calls"] == before[label]["calls"] + 1
                 assert all(after[person] == values for person, values in before.items() if person != label)

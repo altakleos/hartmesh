@@ -13,8 +13,8 @@ from langchain_core.tools import ToolException
 from langgraph.graph import END, START, MessagesState, StateGraph
 from langgraph.prebuilt import ToolNode
 from langgraph.types import Command
+from mcp import MCPError as LibraryError
 from mcp import types
-from mcp.shared.exceptions import McpError as LibraryError
 from support.mcp_endpoint_stubs import EndpointStub
 from support.stdio_mcp_server import command
 
@@ -215,8 +215,8 @@ def test_the_conversion_passes_messages_and_commands_of_interceptors():
 
 def test_an_answer_without_the_expected_fields_is_no_success():
     """A renamed field of the library must fail here, never read as an empty answer or as no error."""
-    whole = {"content": [], "structuredContent": None, "isError": False, "meta": None}
-    assert ToolAnswer.from_library(SimpleNamespace(**whole)) == ToolAnswer(**whole)
+    whole = {"content": [], "structured_content": None, "is_error": False, "meta": None}
+    assert ToolAnswer.from_library(SimpleNamespace(**whole)) == ToolAnswer(content=[], structuredContent=None, isError=False, meta=None)
     for missing in whole:
         with pytest.raises(AttributeError):
             ToolAnswer.from_library(SimpleNamespace(**{key: value for key, value in whole.items() if key != missing}))
@@ -248,7 +248,7 @@ async def test_a_refusal_in_the_protocol_is_the_products_own_error():
 
 
 def test_only_a_refusal_is_translated():
-    refused = LibraryError(types.ErrorData(code=-32602, message="expired"))
+    refused = LibraryError(-32602, "expired")
     refused.http_status = 400
     own = own_error(refused)
     assert (own.code, own.http_status) == (-32602, 400)

@@ -22,6 +22,7 @@ from mcp.types import CallToolResult, ResourceLink, TextContent
 from deerflow.config.paths import VIRTUAL_PATH_PREFIX, Paths
 from deerflow.constants import MCP_TMP_SUBDIR
 from deerflow.mcp import tools as mcp_tools
+from deerflow.mcp.tool_call import ToolAnswer
 
 
 @pytest.fixture
@@ -1002,8 +1003,7 @@ class TestResultHasTextContent:
         assert mcp_tools._result_has_text_content(result) is False
 
     def test_empty_content_has_no_text(self):
-        result = CallToolResult(content=[], isError=False)
-        assert mcp_tools._result_has_text_content(result) is False
+        assert mcp_tools._result_has_text_content(ToolAnswer.from_library(CallToolResult(content=[], isError=False))) is False
 
 
 class TestConvertCallToolResultRewrites:
@@ -1088,10 +1088,9 @@ class TestConvertCallToolResultRewrites:
             content, artifact = mcp_tools._convert_call_tool_result(result, thread_id="t1", user_id="u1")
 
         # Scheme matching is case-insensitive: the link stays an image block,
-        # not a text placeholder. The block's URL validation normalizes the
-        # scheme to lowercase; the passthrough itself is what matters.
+        # not a text placeholder, with its address as the server wrote it.
         assert content[0]["type"] == "image"
-        assert content[0]["url"] == "https://example.com/remote.png"
+        assert content[0]["url"] == url
         assert artifact is None
 
     def test_ui_resource_link_becomes_text_placeholder(self, paths: Paths):
@@ -1322,7 +1321,7 @@ class TestConvertCallToolResultRewrites:
         assert content[0]["type"] == "text"
         assert content[0]["text"] == "[Resource: page (image/png)]"
         assert all(":\\" not in block.get("text", "") for block in content)
-        assert artifact == {"resource_links": [{"name": "page", "uri": "c:\\Users\\shots\\page.png", "mime_type": "image/png"}]}
+        assert artifact == {"resource_links": [{"name": "page", "uri": uri, "mime_type": "image/png"}]}
 
     def test_text_content_passthrough(self, paths: Paths):
         result = CallToolResult(content=[TextContent(type="text", text="hello")], isError=False)
@@ -1398,7 +1397,7 @@ class TestConvertCallToolResultRewrites:
             content, _ = mcp_tools._convert_call_tool_result(result, thread_id="t1", user_id="u1")
 
         assert content[0]["type"] == "text"
-        assert content[0]["text"] == "weird-item"
+        assert content[0]["text"] == '"weird-item"'
 
     def test_error_result_raises_tool_exception(self, paths: Paths):
         from langchain_core.tools import ToolException

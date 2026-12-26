@@ -100,16 +100,14 @@ async def test_empty_resource_survives_real_stdio_tool_call(tmp_path, monkeypatc
 import sys
 from mcp.server import Server
 from mcp.server.stdio import stdio_server
-from mcp.types import CallToolResult, Tool
+from mcp.types import CallToolResult, ListToolsResult, Tool
 
-server = Server('empty-resource')
 result = CallToolResult.model_validate_json(sys.argv[1])
-@server.list_tools()
-async def tools():
-    return [Tool(name='read_empty', description='Read a zero-byte file', inputSchema={'type': 'object', 'properties': {}})]
-@server.call_tool()
-async def call(name, arguments):
+async def tools(ctx, params):
+    return ListToolsResult(tools=[Tool(name='read_empty', description='Read a zero-byte file', input_schema={'type': 'object', 'properties': {}})])
+async def call(ctx, params):
     return result
+server = Server('empty-resource', on_list_tools=tools, on_call_tool=call)
 async def main():
     async with stdio_server() as streams:
         await server.run(*streams, server.create_initialization_options())

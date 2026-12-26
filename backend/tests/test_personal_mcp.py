@@ -10,6 +10,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
+import httpx2
 import pytest
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
@@ -419,13 +420,14 @@ async def test_personal_network_rechecks_destination_before_each_request(monkeyp
 
 @pytest.mark.asyncio
 async def test_real_mcp_calls_keep_credentials_separate_and_reject_stale_tools(personal_client, monkeypatch):
-    from mcp.server.fastmcp import Context, FastMCP
+    from mcp.server.mcpserver import Context, MCPServer
     from mcp.server.transport_security import TransportSecuritySettings
 
     from deerflow.mcp import client as mcp_client
+    from deerflow.mcp.remote_http import RemoteClient
     from deerflow.mcp.user_tools import _load
 
-    server = FastMCP("identity", stateless_http=True, json_response=True, transport_security=TransportSecuritySettings(allowed_hosts=["example.com"]))
+    server = MCPServer("identity")
     received = []
 
     @server.tool()
@@ -434,12 +436,12 @@ async def test_real_mcp_calls_keep_credentials_separate_and_reject_stale_tools(p
         received.append(credential)
         return credential
 
-    app = server.streamable_http_app()
+    app = server.streamable_http_app(stateless_http=True, json_response=True, transport_security=TransportSecuritySettings(allowed_hosts=["example.com"]))
     build = mcp_client.build_server_params
 
     def params(name, config):
         result = build(name, config)
-        result["httpx_client_factory"] = lambda headers=None, timeout=None, auth=None: httpx.AsyncClient(transport=httpx.ASGITransport(app=app), headers=headers, timeout=timeout or 30, auth=auth)
+        result["httpx_client_factory"] = lambda headers=None, timeout=None, auth=None: RemoteClient(transport=httpx2.ASGITransport(app=app), headers=headers, timeout=timeout or 30, auth=auth)
         return result
 
     monkeypatch.setattr(mcp_client, "build_server_params", params)

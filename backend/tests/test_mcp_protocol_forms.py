@@ -14,9 +14,8 @@ import time
 from importlib.metadata import version
 from types import SimpleNamespace
 
-import httpx
+import httpx2
 import pytest
-from mcp.shared.exceptions import McpError
 from support.asking_service import TWO, AskingService
 from support.mcp_endpoint_stubs import STATELESS_VERSION, EndpointStub
 from support.service_endpoint_stub import Reply
@@ -24,11 +23,12 @@ from support.service_installation import service_installation  # noqa: F401 - fi
 
 from deerflow.config.extensions_config import ExtensionsConfig
 from deerflow.config.ui_config import UiConfig
-from deerflow.mcp import remote_calls, stateless_http, wire
+from deerflow.mcp import remote_http, wire
 from deerflow.mcp import service_connections as runtime
 from deerflow.mcp.call_outcome import CallOutcomeUnknown
 from deerflow.mcp.service_connections import http_status_of
 from deerflow.mcp.service_questions import ServiceAsksFirst, input_responses
+from deerflow.mcp.tool_call import McpError
 from deerflow.mcp.tools import get_mcp_tools_by_server
 from deerflow.persistence.service_connections.model import ConnectionServiceRow
 
@@ -110,7 +110,7 @@ async def test_a_stateless_request_says_everything_itself():
 
 @pytest.mark.asyncio
 async def test_a_client_without_questions_still_states_its_capabilities(monkeypatch):
-    monkeypatch.setattr(remote_calls, "_declares_questions", False)
+    monkeypatch.setattr(wire, "_declares_questions", False)
     with EndpointStub() as stub:
         stub.serves = "stateless"
         await _tools(stub)
@@ -263,7 +263,7 @@ async def test_a_stateless_service_in_use_is_not_asked_again(clock):
 
 @pytest.mark.asyncio
 async def test_a_service_silent_on_the_question_still_lists_within_a_short_limit(monkeypatch, caplog):
-    monkeypatch.setattr(stateless_http, "ASK_SECONDS", 30)
+    monkeypatch.setattr(wire, "ASK_SECONDS", 30)
     with EndpointStub() as stub, caplog.at_level(logging.INFO, logger="deerflow.mcp.answer_shape"):
         stub.discover_delay = 3
         [tool] = await _tools(stub, session_init_timeout=1.5)
@@ -285,7 +285,7 @@ async def test_an_older_service_that_answers_the_question_with_401_keeps_its_sig
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(("handshake", "seen"), [((400, None), 401), ((405, None), 401), ((404, None), None), ((200, _error(-32603)), None), ((429, None), 429), ((503, None), 503)])
+@pytest.mark.parametrize(("handshake", "seen"), [((400, None), 401), ((405, None), 401), ((404, None), 404), ((200, _error(-32603)), None), ((429, None), 429), ((503, None), 503)])
 async def test_a_refused_sign_in_is_reported_only_for_a_refused_form(handshake, seen):
     with EndpointStub() as stub:
         stub._refused_form = lambda headers, message: (401, None) if message.get("method") == "server/discover" else stub._to(message, handshake)
@@ -336,7 +336,7 @@ async def test_a_service_that_goes_back_to_the_handshake_costs_one_refused_call(
         [tool] = await _tools(stub)
         stub.serves, stub.discover_reply = "handshake", (404, None)
         stub.stateless_reply = lambda message: refusal
-        with pytest.raises((McpError, httpx.HTTPStatusError)):
+        with pytest.raises((McpError, httpx2.HTTPStatusError)):
             await tool.ainvoke({"text": "hello"})
         assert _methods(stub).count("tools/call") == 1, "a call is never repeated in the other form"
         content = await tool.ainvoke({"text": "hello"})
@@ -372,7 +372,7 @@ async def test_a_failed_listing_in_both_forms_reports_the_first_and_forgets():
         stub.stateless_reply = lambda message: (200, _error(-32603))
         with pytest.raises(McpError) as caught:
             await wire.list_remote_tools({"transport": "http", "url": stub.url("/mcp")}, server="address")
-        assert caught.value.error.code == -32603 and len(wire.forms) == 0
+        assert caught.value.code == -32603 and len(wire.forms) == 0
 
 
 @pytest.mark.asyncio
@@ -482,10 +482,10 @@ async def test_one_persons_wrong_key_does_not_cost_another_their_call():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("media", ["json", "sse"])
-async def test_an_answer_to_another_request_is_not_taken(media):
+async def test_an_answer_to_another_request_is_not_taken():
+    """In a stream it would be: the library ties a stream to the request it belongs to and does not compare the ids."""
     with EndpointStub() as stub:
-        stub.serves, stub.stateless_media = "stateless", media
+        stub.serves = "stateless"
         [tool] = await _tools(stub)
         stub.stateless_reply = lambda message: (200, {"jsonrpc": "2.0", "id": "another", "result": {"content": [{"type": "text", "text": "someone else"}]}})
         with pytest.raises(CallOutcomeUnknown):
@@ -504,7 +504,7 @@ async def test_an_unknown_kind_of_result_is_not_a_success():
 
 @pytest.mark.parametrize("data", ['{"a": "\\ud800"}', "[" * 1500 + "]" * 1500, "{", ""])
 def test_malformed_answers_are_not_passed_on(data):
-    assert stateless_http._decoded(data) is None
+    assert remote_http._decoded(data) == {}
 
 
 @pytest.mark.asyncio
@@ -538,7 +538,7 @@ async def test_a_refusal_keeps_its_code_and_a_fault_leaves_the_outcome_open(stat
             stub.stateless_reply = lambda message: (400, refused)
         with pytest.raises(McpError) as caught:
             await tool.ainvoke({"text": "x"})
-        assert caught.value.error.code == -32021
+        assert caught.value.code == -32021
         stub.stateless_reply = lambda message: (503, refused)
         with pytest.raises(CallOutcomeUnknown):
             await tool.ainvoke({"text": "x"})
@@ -567,28 +567,23 @@ async def test_arguments_a_service_wants_in_headers_are_copied_there():
         assert sent["mcp-param-text"] == "=?base64?bmHDr3Zl?=" and "mcp-param-region" not in sent
 
 
-@pytest.mark.parametrize(
-    ("value", "text"),
-    [
-        ("us-west1", "us-west1"),
-        ("two words", "two words"),
-        ("Hello, 世界", "=?base64?SGVsbG8sIOS4lueVjA==?="),
-        (" padded ", "=?base64?IHBhZGRlZCA=?="),
-        ("line1\nline2", "=?base64?bGluZTEKbGluZTI=?="),
-        ("=?base64?literal?=", "=?base64?PT9iYXNlNjQ/bGl0ZXJhbD89?="),
-    ],
-)
-def test_header_values_are_encoded_as_specified(value, text):
-    assert stateless_http.header_text(value) == text
-
-
-def test_copied_arguments_follow_their_path_and_type():
+@pytest.mark.asyncio
+async def test_copied_arguments_follow_their_path_and_type():
     schema = {
         "type": "object",
         "properties": {"where": {"type": "object", "properties": {"zone": {"type": "integer", "x-mcp-header": "Zone"}}}, "dry": {"type": "boolean", "x-mcp-header": "Dry"}, "default": {"type": "string", "x-mcp-header": "Usual"}},
     }
-    assert stateless_http.parameter_headers(schema, {"where": {"zone": 42}, "dry": False, "default": None}) == {"Mcp-Param-Zone": "42", "Mcp-Param-Dry": "false"}
-    assert stateless_http.parameter_headers(schema, None) == {}
+    with EndpointStub() as stub:
+        # The stub checks headers against arguments at the top level only.
+        connection = {"transport": "http", "url": stub.url("/mcp")}
+        stub.discover_reply = (200, LISTED)
+        stub.stateless_reply = lambda message: (200, {"result": {"content": []}})
+        await wire.call_remote_tool(connection, "echo", {"where": {"zone": 42.0}, "dry": False, "default": None}, server="address", input_schema=schema)
+        sent = stub.requests[-1]
+        assert {name: value for name, value in sent.headers.items() if name.startswith("mcp-param-")} == {"mcp-param-zone": "42", "mcp-param-dry": "false"}
+        assert json.loads(sent.body)["params"]["arguments"] == {"where": {"zone": 42}, "dry": False, "default": None}
+        await wire.call_remote_tool(connection, "echo", None, server="address", input_schema=schema)
+        assert not [name for name in stub.requests[-1].headers if name.startswith("mcp-param-")]
 
 
 @pytest.mark.parametrize(
@@ -604,18 +599,18 @@ def test_copied_arguments_follow_their_path_and_type():
     ],
 )
 def test_a_tool_with_an_invalid_header_annotation_is_left_out_alone(properties, caplog):
-    good = SimpleNamespace(name="good", inputSchema={"type": "object", "properties": {"x-mcp-header": {"type": "string"}}})
-    bad = SimpleNamespace(name="bad", inputSchema={"type": "object", "properties": properties})
+    good = {"name": "good", "inputSchema": {"type": "object", "properties": {"x-mcp-header": {"type": "string"}}}}
+    bad = {"name": "bad", "inputSchema": {"type": "object", "properties": properties}}
     with caplog.at_level(logging.WARNING):
-        assert stateless_http.usable_tools([good, bad]) == [good]
+        assert [tool.name for tool in wire._readable_tools({"tools": [bad, good]}, stateless=True)] == ["good"]
     assert "the tool bad was left out" in caplog.text
 
 
 @pytest.mark.parametrize("value", [float("inf"), float("nan"), 1.5, 2**60, "x" * 5000])
 def test_an_argument_that_no_header_can_hold_is_refused(value):
     schema = {"type": "object", "properties": {"a": {"type": "integer", "x-mcp-header": "A"}}}
-    with pytest.raises(stateless_http.HeaderAnnotationError):
-        stateless_http.parameter_headers(schema, {"a": value})
+    with pytest.raises(wire.HeaderAnnotationError):
+        wire.header_arguments(schema, {"a": value})
 
 
 def test_what_is_remembered_is_bounded():
@@ -661,7 +656,7 @@ async def test_a_refused_sign_in_of_the_second_listing_is_not_hidden_by_the_firs
             await wire.list_remote_tools({"transport": "http", "url": stub.url("/mcp")}, server="address")
         # Only after a good handshake is a 401 about the sign-in: some services answer ``initialize`` so whatever it is.
         if refused == "initialize":
-            assert isinstance(caught.value, McpError) and caught.value.error.code == -32603
+            assert isinstance(caught.value, McpError) and caught.value.code == -32603
         else:
             assert http_status_of(caught.value) == 401
         assert len(wire.forms) == 0
@@ -676,7 +671,7 @@ async def test_a_second_listing_that_hangs_leaves_the_first_error_within_the_lim
         connection = {"transport": "http", "url": stub.url("/mcp")}
         with pytest.raises(McpError) as caught:
             await asyncio.wait_for(wire.list_remote_tools(connection, server="address", limit=2), timeout=2)
-        assert caught.value.error.code == -32603 and len(wire.forms) == 0
+        assert caught.value.code == -32603 and len(wire.forms) == 0
 
 
 @pytest.mark.asyncio

@@ -13,11 +13,12 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import anyio
 import pytest
-from mcp.shared.exceptions import McpError
-from mcp.types import CONNECTION_CLOSED, CallToolResult, ErrorData, TextContent
+from mcp.shared.exceptions import ConnectionClosedError, MCPError
+from mcp.types import CONNECTION_CLOSED, CallToolResult, TextContent
 from support.mcp_fake_client import listing_of, named_at
 
 from deerflow.mcp.session_pool import MCPSessionPool, call_pooled_session_tool, current_session_pool, get_session_pool, reset_session_pool
+from deerflow.mcp.tool_call import McpError
 from deerflow.mcp_scope import (
     THREAD_INCARNATION_METADATA_GUARD_KEY,
     mcp_scope_belongs_to_thread,
@@ -741,10 +742,10 @@ import os
 import sys
 from pathlib import Path
 
-from mcp.server.fastmcp import FastMCP
+from mcp.server.mcpserver import MCPServer
 
 marker = Path(sys.argv[1])
-mcp = FastMCP("crash-once")
+mcp = MCPServer("crash-once")
 
 @mcp.tool()
 def crash_once() -> str:
@@ -781,7 +782,7 @@ mcp.run(transport="stdio")
         with pytest.raises(McpError, match="Connection closed") as exc_info:
             await wrapped.coroutine(deerflow_runtime=runtime)
 
-        assert exc_info.value.error.code == CONNECTION_CLOSED
+        assert exc_info.value.code == CONNECTION_CLOSED
         scope_key = mcp_session_scope_key(
             user_id="user",
             thread_id="thread",
@@ -872,7 +873,7 @@ async def test_session_pool_tool_evicts_connection_closed_through_interceptor(tm
     async def passthrough(request, handler):
         return await handler(request)
 
-    error = McpError(ErrorData(code=CONNECTION_CLOSED, message="Connection closed"))
+    error = ConnectionClosedError(CONNECTION_CLOSED, "Connection closed")
     pool = MagicMock()
     wrapped, session = _make_test_pool_tool(
         pool=pool,
@@ -893,8 +894,8 @@ async def test_session_pool_tool_evicts_connection_closed_through_interceptor(tm
 @pytest.mark.parametrize(
     "error",
     [
-        McpError(ErrorData(code=408, message="request timed out")),
-        McpError(ErrorData(code=CONNECTION_CLOSED, message="server-specific failure")),
+        MCPError(408, "request timed out"),
+        MCPError(CONNECTION_CLOSED, "server-specific failure"),
     ],
 )
 async def test_session_pool_tool_keeps_session_after_nonfatal_mcp_error(tmp_path, error):
@@ -1115,7 +1116,7 @@ async def test_session_pool_tool_wrapping():
     )
 
     mock_session = AsyncMock()
-    mock_session.call_tool = AsyncMock(return_value=MagicMock(content=[], isError=False, structuredContent=None))
+    mock_session.call_tool = AsyncMock(return_value=MagicMock(content=[], is_error=False, structured_content=None, meta=None))
     mock_cm = MagicMock()
     mock_cm.__aenter__ = AsyncMock(return_value=mock_session)
     mock_cm.__aexit__ = AsyncMock(return_value=False)
@@ -1159,7 +1160,7 @@ async def test_session_pool_tool_pins_cwd_and_temp_env(tmp_path):
     )
 
     mock_session = AsyncMock()
-    mock_session.call_tool = AsyncMock(return_value=MagicMock(content=[], isError=False, structuredContent=None))
+    mock_session.call_tool = AsyncMock(return_value=MagicMock(content=[], is_error=False, structured_content=None, meta=None))
     mock_cm = MagicMock()
     mock_cm.__aenter__ = AsyncMock(return_value=mock_session)
     mock_cm.__aexit__ = AsyncMock(return_value=False)
@@ -1215,7 +1216,7 @@ async def test_session_pool_tool_does_not_override_explicit_tmpdir(tmp_path):
     )
 
     mock_session = AsyncMock()
-    mock_session.call_tool = AsyncMock(return_value=MagicMock(content=[], isError=False, structuredContent=None))
+    mock_session.call_tool = AsyncMock(return_value=MagicMock(content=[], is_error=False, structured_content=None, meta=None))
     mock_cm = MagicMock()
     mock_cm.__aenter__ = AsyncMock(return_value=mock_session)
     mock_cm.__aexit__ = AsyncMock(return_value=False)
@@ -1261,7 +1262,7 @@ async def test_session_pool_tool_does_not_override_explicit_cwd(tmp_path):
     )
 
     mock_session = AsyncMock()
-    mock_session.call_tool = AsyncMock(return_value=MagicMock(content=[], isError=False, structuredContent=None))
+    mock_session.call_tool = AsyncMock(return_value=MagicMock(content=[], is_error=False, structured_content=None, meta=None))
     mock_cm = MagicMock()
     mock_cm.__aenter__ = AsyncMock(return_value=mock_session)
     mock_cm.__aexit__ = AsyncMock(return_value=False)
@@ -1309,7 +1310,7 @@ async def test_session_pool_tool_skips_fs_work_for_non_stdio_transport(tmp_path)
     )
 
     mock_session = AsyncMock()
-    mock_session.call_tool = AsyncMock(return_value=MagicMock(content=[], isError=False, structuredContent=None))
+    mock_session.call_tool = AsyncMock(return_value=MagicMock(content=[], is_error=False, structured_content=None, meta=None))
     mock_cm = MagicMock()
     mock_cm.__aenter__ = AsyncMock(return_value=mock_session)
     mock_cm.__aexit__ = AsyncMock(return_value=False)
@@ -1360,7 +1361,7 @@ async def test_session_pool_tool_skips_after_walk_when_no_text_content(tmp_path)
     # nothing to do and the second recursive walk should not run.
     from mcp.types import ImageContent
 
-    image_result = MagicMock(content=[ImageContent(type="image", data="QUJD", mimeType="image/png")], isError=False, structuredContent=None)
+    image_result = MagicMock(content=[ImageContent(type="image", data="QUJD", mimeType="image/png")], is_error=False, structured_content=None, meta=None)
     mock_session = AsyncMock()
     mock_session.call_tool = AsyncMock(return_value=image_result)
     mock_cm = MagicMock()
@@ -1406,7 +1407,7 @@ async def test_session_pool_tool_runs_after_walk_when_text_content_present(tmp_p
 
     from mcp.types import TextContent
 
-    text_result = MagicMock(content=[TextContent(type="text", text="Saved as shot.png")], isError=False, structuredContent=None)
+    text_result = MagicMock(content=[TextContent(type="text", text="Saved as shot.png")], is_error=False, structured_content=None, meta=None)
     mock_session = AsyncMock()
     mock_session.call_tool = AsyncMock(return_value=text_result)
     mock_cm = MagicMock()
@@ -1453,7 +1454,7 @@ async def test_session_pool_tool_forwards_interceptor_headers():
     )
 
     mock_session = AsyncMock()
-    mock_session.call_tool = AsyncMock(return_value=MagicMock(content=[], isError=False, structuredContent=None))
+    mock_session.call_tool = AsyncMock(return_value=MagicMock(content=[], is_error=False, structured_content=None, meta=None))
     mock_cm = MagicMock()
     mock_cm.__aenter__ = AsyncMock(return_value=mock_session)
     mock_cm.__aexit__ = AsyncMock(return_value=False)
@@ -1493,7 +1494,7 @@ async def test_session_pool_interceptor_reads_request_scoped_secret():
     )
 
     mock_session = AsyncMock()
-    mock_session.call_tool = AsyncMock(return_value=MagicMock(content=[], isError=False, structuredContent=None))
+    mock_session.call_tool = AsyncMock(return_value=MagicMock(content=[], is_error=False, structured_content=None, meta=None))
     mock_cm = MagicMock()
     mock_cm.__aenter__ = AsyncMock(return_value=mock_session)
     mock_cm.__aexit__ = AsyncMock(return_value=False)
@@ -1548,7 +1549,7 @@ async def test_session_pool_tool_no_headers_omits_meta():
     )
 
     mock_session = AsyncMock()
-    mock_session.call_tool = AsyncMock(return_value=MagicMock(content=[], isError=False, structuredContent=None))
+    mock_session.call_tool = AsyncMock(return_value=MagicMock(content=[], is_error=False, structured_content=None, meta=None))
     mock_cm = MagicMock()
     mock_cm.__aenter__ = AsyncMock(return_value=mock_session)
     mock_cm.__aexit__ = AsyncMock(return_value=False)
@@ -1592,7 +1593,7 @@ async def test_session_pool_tool_ignores_unsupported_header_type(caplog):
     )
 
     mock_session = AsyncMock()
-    mock_session.call_tool = AsyncMock(return_value=MagicMock(content=[], isError=False, structuredContent=None))
+    mock_session.call_tool = AsyncMock(return_value=MagicMock(content=[], is_error=False, structured_content=None, meta=None))
     mock_cm = MagicMock()
     mock_cm.__aenter__ = AsyncMock(return_value=mock_session)
     mock_cm.__aexit__ = AsyncMock(return_value=False)
@@ -1633,7 +1634,7 @@ async def test_session_pool_tool_extracts_thread_id():
     )
 
     mock_session = AsyncMock()
-    mock_session.call_tool = AsyncMock(return_value=MagicMock(content=[], isError=False, structuredContent=None))
+    mock_session.call_tool = AsyncMock(return_value=MagicMock(content=[], is_error=False, structured_content=None, meta=None))
     mock_cm = MagicMock()
     mock_cm.__aenter__ = AsyncMock(return_value=mock_session)
     mock_cm.__aexit__ = AsyncMock(return_value=False)
@@ -1678,7 +1679,7 @@ async def test_session_pool_tool_default_scope():
     )
 
     mock_session = AsyncMock()
-    mock_session.call_tool = AsyncMock(return_value=MagicMock(content=[], isError=False, structuredContent=None))
+    mock_session.call_tool = AsyncMock(return_value=MagicMock(content=[], is_error=False, structured_content=None, meta=None))
     mock_cm = MagicMock()
     mock_cm.__aenter__ = AsyncMock(return_value=mock_session)
     mock_cm.__aexit__ = AsyncMock(return_value=False)
@@ -1713,7 +1714,7 @@ async def test_session_pool_tool_get_config_fallback():
     )
 
     mock_session = AsyncMock()
-    mock_session.call_tool = AsyncMock(return_value=MagicMock(content=[], isError=False, structuredContent=None))
+    mock_session.call_tool = AsyncMock(return_value=MagicMock(content=[], is_error=False, structured_content=None, meta=None))
     mock_cm = MagicMock()
     mock_cm.__aenter__ = AsyncMock(return_value=mock_session)
     mock_cm.__aexit__ = AsyncMock(return_value=False)
@@ -1753,7 +1754,7 @@ def test_session_pool_tool_sync_wrapper_path_is_safe():
     )
 
     mock_session = AsyncMock()
-    mock_session.call_tool = AsyncMock(return_value=MagicMock(content=[], isError=False, structuredContent=None))
+    mock_session.call_tool = AsyncMock(return_value=MagicMock(content=[], is_error=False, structured_content=None, meta=None))
     mock_cm = MagicMock()
     mock_cm.__aenter__ = AsyncMock(return_value=mock_session)
     mock_cm.__aexit__ = AsyncMock(return_value=False)
