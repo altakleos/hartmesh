@@ -2,6 +2,7 @@ import "@/styles/globals.css";
 
 import { type Metadata } from "next";
 
+import { KeptDraftSweep } from "@/components/kept-draft-sweep";
 import { NativeSelectionFocus } from "@/components/native-selection-focus";
 import { ThemeProvider } from "@/components/theme-provider";
 import { initialAppearanceScript } from "@/core/appearance/document";
@@ -30,6 +31,7 @@ export default function RootLayout({
       </head>
       <body>
         <NativeSelectionFocus />
+        <KeptDraftSweep />
         <ThemeProvider
           attribute="class"
           defaultTheme="light"

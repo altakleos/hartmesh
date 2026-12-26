@@ -231,6 +231,7 @@ h/agent_instances/areas.py: <module> branching
 h/agent_instances/conversation_folders.py: _deleted_among _guard remove_for_thread
 h/agent_instances/conversation_people.py: _locked _nobody_remains add delete_if_nobody_remains nobody_remains participants require_alone
 h/agent_instances/file_recovery.py: _synth
+h/agent_instances/jobs.py: _stands claim_conversation
 h/agent_instances/memory.py: InstanceMemory._admitted execution_memory_enabled
 h/agent_instances/owner_gate.py: require_owner
 h/agent_instances/runtime.py: requester_can_manage

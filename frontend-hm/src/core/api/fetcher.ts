@@ -1,4 +1,4 @@
-import { buildLoginUrl } from "@/core/auth/types";
+import { sessionLost } from "@/core/auth/session-lost";
 
 import { UnauthorizedError } from "./errors";
 import {
@@ -115,7 +115,7 @@ export async function fetch(
     // Include the search string: routes that carry their target in the query
     // (e.g. the standalone artifact viewer) are otherwise unrecoverable after
     // login, which lands on the default workspace instead.
-    window.location.href = buildLoginUrl(
+    window.location.href = await sessionLost(
       `${window.location.pathname}${window.location.search}`,
       refused,
     );

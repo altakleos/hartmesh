@@ -65,7 +65,15 @@ export interface SynthDetail extends SynthView {
     reason: ExecutionReason | null;
   };
   /** What its work is best done with. Only its owner receives this. */
-  job?: { needs: SynthNeed[]; first: Localized | null } | null;
+  job?: {
+    needs: SynthNeed[];
+    first: Localized | null;
+    /** The first conversation; the card of what the job needs is there. */
+    conversation: string | null;
+    /** What was given for the files the job asks for, counted from 0. */
+    given: Record<string, string>;
+    hidden: boolean;
+  } | null;
 }
 
 export type SynthNeed =

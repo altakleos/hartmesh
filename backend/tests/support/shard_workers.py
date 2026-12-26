@@ -113,8 +113,8 @@ def worker_shard(shard: str, workers: int, worker: int) -> str:
 def last_line(log: Path) -> str:
     """The test the process last named, or its last line when it has named none.
 
-    After two minutes in one test pytest dumps every thread's stack into the log,
-    and the tail of that dump says nothing about where the process is.
+    pytest dumps every thread's stack into the log of a test that hangs, and the
+    tail of that dump says nothing about where the process is.
     """
     try:
         with log.open("rb") as stream:

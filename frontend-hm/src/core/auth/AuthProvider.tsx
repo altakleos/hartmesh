@@ -14,11 +14,13 @@ import React, {
 } from "react";
 
 import { clearChatCodes } from "@/core/channels/code-store";
+import { forgetKeptDrafts, sweepKeptDrafts } from "@/core/threads/kept-draft";
 
 import { observeGatewayFailures } from "../api/gateway-reachability";
 import { isStaticWebsiteOnly } from "../static-mode";
 
 import { currentReturnPath } from "./next-path";
+import { sessionLost } from "./session-lost";
 import { type User, buildLoginUrl, userSchema } from "./types";
 
 const ThemeAccountSync = lazy(() =>
@@ -73,6 +75,12 @@ export function AuthProvider({
   monitorConnection = false,
 }: AuthProviderProps) {
   const [user, setUser] = useState<User | null>(initialUser);
+  const signedIn = React.useRef(initialUser !== null);
+  React.useEffect(() => {
+    signedIn.current = user !== null;
+    // Another account at this browser: what the last one left is not theirs.
+    if (user) void sweepKeptDrafts(user.id);
+  }, [user]);
   const [isLoading, setIsLoading] = useState(false);
   const [isLoggingOut, setIsLoggingOut] = useState(false);
   const [connectionStatus, setConnectionStatus] =
@@ -148,6 +156,9 @@ export function AuthProvider({
       unauthorizedChecks.current = 0;
       if (next === null) {
         clearChatCodes();
+        // Only where there was somebody to lose: a page that loads without a
+        // session keeps what a sign-in at a service left.
+        if (signedIn.current) void forgetKeptDrafts();
         updateConnection("online");
       }
       setUser(next);
@@ -429,7 +440,7 @@ export function useRequireAuth(): AuthContextType {
 
     // Only redirect if we're sure user is not authenticated (not just loading)
     if (!auth.isLoading && !auth.isAuthenticated) {
-      router.push(buildLoginUrl(currentReturnPath()));
+      void sessionLost(currentReturnPath()).then((url) => router.push(url));
     }
   }, [auth.isAuthenticated, auth.isLoading, router]);
 

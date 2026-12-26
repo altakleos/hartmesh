@@ -1,6 +1,7 @@
 import { request, write } from "@/core/agent-instances/api";
 import { getBackendBaseURL } from "@/core/config";
 import type { ServiceQuestionView } from "@/core/messages/service-question";
+import { leaving } from "@/core/threads/kept-draft";
 
 import { signInReturnPath } from "./presentation";
 import type {
@@ -68,7 +69,8 @@ export async function signIn(
     signal,
   );
   const target = signInTarget(authorize_url);
-  if (!signal.aborted) navigate(target);
+  if (signal.aborted) return;
+  if ((await leaving()) && !signal.aborted) navigate(target);
 }
 export function checkConnection(id: string, scope: Scope, signal: AbortSignal) {
   return request<{
