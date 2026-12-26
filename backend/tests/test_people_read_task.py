@@ -28,6 +28,7 @@ KEPT = {
     ("packages/extension-api/deerflow_extension_api/contracts.py", "item assignment"): ANOTHER,
     ("packages/harness/deerflow/agent_instances/work_tools.py", "assignments/<work id>/outputs"): PATH,
     ("packages/harness/deerflow/persistence/agent_instances/model.py", "kind IN ("): DATABASE,
+    ("packages/harness/deerflow/runtime/runs/worker.py", "The turn ended on an assignment proposal"): "noted with a goal, shown to nobody, and compared word for word with contracts/thread_goal_contract.json",
     ("packages/harness/deerflow/skills/skillscan/orchestrator.py", "Secret-like assignment"): ANOTHER,
     ("packages/harness/deerflow/spaces/service.py", "User storage assignment"): ANOTHER,
     ("packages/harness/deerflow/tools/builtins/task_tool.py", "Delegate a bounded task to a specialized subagent"): "what an agent gives a subagent, with a task named beside it",
