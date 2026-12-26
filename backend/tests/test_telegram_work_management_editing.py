@@ -13,6 +13,8 @@ from test_telegram_work_source_delivery import work_delivery as work_delivery
 from test_work_attention_pages import work_pages as work_pages
 
 from app.telegram_bots.assign import DraftAssignment
+from app.telegram_bots.render import render
+from app.telegram_bots.split import visible_text
 from deerflow.agent_instances import timed_tasks
 from deerflow.persistence.agent_instances.work import AgentWorkEventRow, AgentWorkRow
 from deerflow.persistence.telegram_bots.model import TelegramActRow, TelegramCallbackRow, TelegramOutboxRow
@@ -135,12 +137,28 @@ async def test_the_giver_changes_the_words_and_the_owners_due_date_stays(work_de
     assert await e.sender.tick() == 1
     await e.sender.drain()
     assert not e.dispatch_errors, e.dispatch_errors
+    # Their own deadline is not dropped without a word.
+    shown = [call.parameters["text"] for call in e.channel.bot.request.calls if call.endpoint == "editMessageText"][-1]
+    assert (visible_text(shown).count("by the 5th"), render("assign.due_note", "en-US", name=e.instance.name) in shown) == ((1, True) if asked else (0, False))
     save = await selected(e, "work_change_save")
     act = await cards.confirm(e.link, save.id, chat_id=e.link.chat_id, message_id=save.message_id, message_thread_id=None, guard=await guard_for(e))
     checked = await e.acts.check(act.id)
     assert (checked.state, checked.reason) == ("done", None)
     current = await e.human.work.get(actor=e.actor, instance_id=e.instance.id, work_id=e.work["id"])
     assert (current["objective"], current["due_at"]) == ("Review the expanded guide", due.isoformat())
+    assert current["success_criteria"] == "List verified corrections" + ("\n\nby the 5th" if asked else "")
+
+
+def test_a_deadline_of_somebody_elses_synth_stays_in_the_text_once_or_the_edit_is_refused():
+    from app.telegram_bots.work_management_editing import _keeps_the_date
+
+    due = datetime(2030, 1, 1, 18, tzinfo=UTC)
+    previous = DraftAssignment(objective="Review the guide", success_criteria="List corrections", due_at=due)
+    later = previous.model_copy(update={"due_at": None, "due_text": "by the 5th"})
+    kept = _keeps_the_date(later, previous)
+    assert (kept.due_at, kept.success_criteria) == (due, "List corrections\n\nby the 5th")
+    assert _keeps_the_date(kept, previous).success_criteria == kept.success_criteria
+    assert _keeps_the_date(later.model_copy(update={"success_criteria": "x" * 4096}), previous) is None
 
 
 @pytest.mark.asyncio

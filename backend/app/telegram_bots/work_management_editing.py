@@ -41,6 +41,20 @@ class ManagementEditInput:
     phase: str
 
 
+def _keeps_the_date(proposal, previous):
+    """A correction by somebody who doesn't own the synth: its owner's due date stays, and a deadline they wrote stays in the text, as in a new task.
+
+    ``None`` if the text has no room for it.
+    """
+    criteria = proposal.success_criteria
+    if proposal.due_text and proposal.due_text not in criteria:
+        criteria = f"{criteria}\n\n{proposal.due_text}".strip()
+    try:
+        return DraftAssignment.model_validate({**proposal.model_dump(), "due_at": previous.due_at, "success_criteria": criteria})
+    except ValueError:
+        return None
+
+
 class ManagementPromptPlans(WorkNewsPlans):
     def __init__(self, **kwargs):
         super().__init__(**kwargs, projection=WorkManagementPromptProjection)
@@ -221,6 +235,8 @@ class WorkManagementEdits:
                     raise ProductSourceRetired()
                 previous = DraftAssignment.model_validate(source.work["root"]["body"]["draft"])
                 proposal = await draft_assignment(basis["words"], agent_name=source.values["name"], settings=settings, config=self.outbox.config, previous=previous, now=self.outbox.clock(), before_dispatch=before_dispatch)
+                if proposal is not None and not owns_the_synth(detail.permissions):
+                    proposal = _keeps_the_date(proposal, previous)
                 if proposal is None:
                     async with self.callbacks.writer(link, guard) as writer:
                         prompt = await admission(writer, "extracting")
@@ -235,9 +251,6 @@ class WorkManagementEdits:
                     # An omitted deadline leaves the saved assignment's date
                     # intact; explicit deadline words may clear or replace it.
                     if proposal.due_at is None and proposal.due_text is None and previous.due_at is not None:
-                        proposal = proposal.model_copy(update={"due_at": previous.due_at})
-                    if not owns_the_synth(detail.permissions):
-                        # Saving it would be refused. The preview shows the date that stays.
                         proposal = proposal.model_copy(update={"due_at": previous.due_at})
                     original = await writer.get(TelegramActRow, intent["draft_id"], with_for_update=True, populate_existing=True)
                     snapshot_edit(link, original)
