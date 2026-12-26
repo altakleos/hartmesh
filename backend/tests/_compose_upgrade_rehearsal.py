@@ -500,6 +500,18 @@ def reading_problems(before, after, where: str = "") -> list[str]:
     return [] if before == after else [f"{where} was {str(before)[:300]!r} and is {str(after)[:300]!r}"]
 
 
+def stored_assignment_problems(rows: Sequence[Mapping], ids: Mapping[str, str], assignments: Mapping[str, Assignment] = ASSIGNMENTS) -> list[str]:
+    """What only the upgraded rows show: without ``news_from`` nothing of an assignment is ever told as new, and a private synth's has no switch."""
+    stored, problems = {row["id"]: row for row in rows}, []
+    for label, work_id in ids.items():
+        row, opened = stored.get(work_id), True if assignments[label].synth == "shared" else None
+        if row is None:
+            problems.append(f"{label} is not stored any more")
+        elif not row["news_from"] or row["open_to_everyone"] is not opened:
+            problems.append(f"{label} has news_from {row['news_from']!r} and open_to_everyone {row['open_to_everyone']!r}, expected a moment and {opened!r}")
+    return problems
+
+
 def owners_over(agents: Mapping[str, Agent], per_user: int) -> dict[str, int]:
     """The people who own more synths than one person may, and how many they own."""
     owned = {}
