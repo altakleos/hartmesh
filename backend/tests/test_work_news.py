@@ -387,15 +387,15 @@ async def test_who_opens_it(news, turn):
 async def test_an_end_that_comes_during_a_read_is_named_by_the_next_one(news, monkeypatch, where, again):
     """The read says what it saw. An end it names without showing it would count as seen."""
     before = await news.ended() if again else await news.work("running")
-    standing, came = task_access.standing, []
+    standings, came = task_access.standings, []
 
     async def ends_first(*args):
         if not came:
             came.append(await news.ended() if again else before)
             await news.ends(came[0], "failed")
-        return await standing(*args)
+        return await standings(*args)
 
-    monkeypatch.setattr(task_access, "standing", ends_first)
+    monkeypatch.setattr(task_access, "standings", ends_first)
     path = news.record if where == "page" else news.record.rsplit("/", 1)[0]
 
     async def read():

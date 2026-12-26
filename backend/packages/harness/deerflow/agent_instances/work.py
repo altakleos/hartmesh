@@ -103,24 +103,54 @@ class AgentWork:
         }
 
     async def _can_read_source(self, session, actor, source):
-        try:
-            ref = WorkSource.model_validate(source)
-            row = await session.get(SpaceRow, ref.space_id)
-            if row is None or row.status not in {"active", "archived"}:
-                return False
-            # Nobody holds a right on a synth's Home: its files follow access to it, and a task's files who reads the task.
-            owned = await session.scalar(select(AgentInstanceRow.id).where(AgentInstanceRow.home_id == ref.space_id))
-            if owned is not None:
+        return (await self._sources_read(session, actor, [source]))[0]
+
+    async def _sources_read(self, session, actor, sources) -> list[bool]:
+        """Whether this person reads each of these files, in the same few queries for one as for a page of them."""
+
+        def valid(source):
+            try:
+                return WorkSource.model_validate(source)
+            except ValueError:
+                return None
+
+        refs = [valid(source) for source in sources]
+        named = {ref.space_id for ref in refs if ref is not None}
+        if not named:
+            return [False] * len(refs)
+        spaces = {row.id: row for row in await session.scalars(select(SpaceRow).where(SpaceRow.id.in_(named), SpaceRow.status.in_(("active", "archived"))))}
+        # Nobody holds a right on a synth's Home: its files follow access to it, and a task's files who reads the task.
+        homes = dict((await session.execute(select(AgentInstanceRow.home_id, AgentInstanceRow.id).where(AgentInstanceRow.home_id.in_(spaces)))).tuples().all()) if spaces else {}
+        tasks, synths = set(), set()
+        for ref in refs:
+            if ref is not None and ref.space_id in homes:
                 folder, *rest = ref.path.split("/")
-                if folder == "assignments":
-                    return await task_access.may_read(session, rest[0] if rest else None, actor.subject_id)
-                return await agent_access.access(session, owned, actor.subject_id) is not None
-            grant = await session.get(SpaceGrantRow, (ref.space_id, "human", actor.subject_id))
-            if grant is None:
+                if folder != "assignments":
+                    synths.add(homes[ref.space_id])
+                elif rest:
+                    tasks.add(rest[0])
+        read = await task_access.read_of(session, tasks, actor.subject_id)
+        held = set(await session.scalars(select(AgentInstanceRow.id).where(AgentInstanceRow.id.in_(synths), agent_access.has_access(actor.subject_id)))) if synths else set()
+        others = spaces.keys() - homes.keys()
+        grants = {}
+        if others:
+            query = select(SpaceGrantRow).where(SpaceGrantRow.space_id.in_(others), SpaceGrantRow.principal_kind == "human", SpaceGrantRow.subject_id == actor.subject_id)
+            grants = {grant.space_id: grant for grant in await session.scalars(query)}
+
+        def reads(ref):
+            if ref is None or ref.space_id not in spaces:
                 return False
-            return bool(self.agents.files.registry._view(row, grant.permissions).permissions & Permission.READ)
-        except ValueError:
-            return False
+            if ref.space_id in homes:
+                folder, *rest = ref.path.split("/")
+                return bool(rest) and rest[0] in read if folder == "assignments" else homes[ref.space_id] in held
+            if ref.space_id not in grants:
+                return False
+            try:
+                return bool(self.agents.files.registry._view(spaces[ref.space_id], grants[ref.space_id].permissions).permissions & Permission.READ)
+            except ValueError:
+                return False
+
+        return [reads(ref) for ref in refs]
 
     @staticmethod
     def _is_its_own(parent, space_id, path, work_id):
@@ -129,19 +159,49 @@ class AgentWork:
 
     async def _redact(self, session, actor, parent, value, *, at_work=None):
         """What ``actor`` may know of stored files. ``at_work`` is the assignment whose run is told: its own files are never hidden from it."""
-        if isinstance(value, list):
-            return [await self._redact(session, actor, parent, item, at_work=at_work) for item in value]
-        if isinstance(value, dict):
-            if value.get("kind") == "space_file":
-                if value.get("space_id") != parent.home_id and not work_files.in_company_shared(await work_files.company_shared_space(session), value.get("space_id"), value.get("path", "")):
-                    return {"kind": "unavailable", "current_contents": "not_checked"}
-                if not self._is_its_own(parent, value.get("space_id"), value.get("path", ""), at_work) and not await self._can_read_source(session, actor, value):
-                    return {"kind": "unavailable", "current_contents": "not_checked"}
-                return {**value, "current_contents": "not_checked"}
-            return {key: await self._redact(session, actor, parent, item, at_work=at_work) for key, item in value.items()}
-        return value
+        return (await self._redact_all(session, actor, [(parent, value)], at_work=at_work))[0]
 
-    async def _validate_snapshot(self, session, snapshot):
+    async def _redact_all(self, session, actor, values, *, at_work=None) -> list:
+        """``_redact`` of a page of values, each with its synth. Every file named in them is looked up together."""
+
+        def files(value):
+            if isinstance(value, list):
+                for item in value:
+                    yield from files(item)
+            elif isinstance(value, dict):
+                if value.get("kind") == "space_file":
+                    yield value
+                else:
+                    for item in value.values():
+                        yield from files(item)
+
+        named = [(parent, file) for parent, value in values for file in files(value)]
+        shared = await work_files.company_shared_space(session) if any(file.get("space_id") != parent.home_id for parent, file in named) else None
+        asked, shown = [], set()
+        for parent, file in named:
+            space_id, path = file.get("space_id"), file.get("path", "")
+            if space_id != parent.home_id and not work_files.in_company_shared(shared, space_id, path):
+                continue
+            if self._is_its_own(parent, space_id, path, at_work):
+                shown.add(id(file))
+            else:
+                asked.append(file)
+        if asked:
+            shown |= {id(file) for file, read in zip(asked, await self._sources_read(session, actor, asked), strict=True) if read}
+
+        def redacted(value):
+            if isinstance(value, list):
+                return [redacted(item) for item in value]
+            if isinstance(value, dict):
+                if value.get("kind") == "space_file":
+                    return {**value, "current_contents": "not_checked"} if id(value) in shown else {"kind": "unavailable", "current_contents": "not_checked"}
+                return {key: redacted(item) for key, item in value.items()}
+            return value
+
+        return [redacted(value) for _parent, value in values]
+
+    async def _validate_snapshot(self, session, snapshot, *, attempts=None):
+        """``attempts`` are those of ``_reported_by``, if they were read already."""
         try:
             for name in ("objective", "success_criteria", "progress", "next_action"):
                 if not isinstance(snapshot[name], str) or len(snapshot[name]) > 4096:
@@ -158,7 +218,7 @@ class AgentWork:
             if outcome:
                 if outcome.id != snapshot.get("outcome_id") or outcome.assignment_revision != snapshot["assignment_revision"] or outcome.assignment_revision != snapshot.get("outcome_assignment_revision"):
                     raise ValueError("Outcome identity changed")
-                attempt = await session.get(AgentWorkAttemptRow, outcome.attempt_id)
+                attempt = await session.get(AgentWorkAttemptRow, outcome.attempt_id) if attempts is None else attempts.get(outcome.attempt_id)
                 if attempt is None or attempt.work_id != snapshot["id"] or attempt.assignment_revision != outcome.assignment_revision or attempt.definition_revision != snapshot["definition_revision"] or attempt.status != "succeeded":
                     raise ValueError("Outcome lacks reconciled attempt")
             if review and (outcome is None or review.outcome_id != outcome.id or review.assignment_revision != outcome.assignment_revision or review.evidence_revision != outcome.evidence_revision):
@@ -174,76 +234,111 @@ class AgentWork:
         return query.add_columns(AgentWorkAttemptRow).outerjoin(AgentWorkAttemptRow, AgentWorkAttemptRow.id == latest)
 
     async def _project(self, session, actor, parent, snapshot, *, current_attempt=True, execution_state=None, attempt=_UNREAD, at_work=None):
-        snapshot = {name: value for name, value in snapshot.items() if name != HELD_BY}
-        await self._validate_snapshot(session, snapshot)
-        value = await self._redact(session, actor, parent, snapshot, at_work=at_work)
         if attempt is _UNREAD:
             attempt = None
             if current_attempt:
                 attempt = (await session.execute(select(AgentWorkAttemptRow).where(AgentWorkAttemptRow.work_id == snapshot["id"]).order_by(AgentWorkAttemptRow.created_at.desc(), AgentWorkAttemptRow.id.desc()).limit(1))).scalar_one_or_none()
+        found = await self._project_all(session, actor, [(parent, snapshot, attempt)], current_attempt=current_attempt, at_work=at_work)
+        return self._execution_projection(found[0], execution_state)
+
+    async def _project_all(self, session, actor, found, *, current_attempt=True, at_work=None) -> list[dict]:
+        """Assignments as this person sees them, from their synth, snapshot and last attempt. A page takes no more queries than one of them."""
         from deerflow.persistence.agent_instances.human_input import HumanInputRequestRow
         from deerflow.persistence.run.model import RunRow
 
-        live_request = await session.scalar(select(HumanInputRequestRow.id).where(HumanInputRequestRow.work_id == snapshot["id"], HumanInputRequestRow.state != "closed")) if current_attempt else None
-        suggestion = (
-            await session.scalar(
-                select(AgentWorkEventRow).where(AgentWorkEventRow.work_id == snapshot["id"], AgentWorkEventRow.action == "suggest", AgentWorkEventRow.actor_kind == "nonhuman").order_by(AgentWorkEventRow.revision.desc()).limit(1)
-            )
-            if current_attempt
-            else None
-        )
+        found = [(parent, {name: value for name, value in snapshot.items() if name != HELD_BY}, attempt) for parent, snapshot, attempt in found]
+        reported = await self._reported_by(session, [snapshot for _parent, snapshot, _attempt in found])
+        for _parent, snapshot, _attempt in found:
+            await self._validate_snapshot(session, snapshot, attempts=reported)
+        ids = [snapshot["id"] for _parent, snapshot, _attempt in found]
+        # The files of the records first, then those of what the attempts left.
+        redacted = await self._redact_all(session, actor, [(parent, snapshot) for parent, snapshot, _attempt in found] + [(parent, attempt.candidate if attempt else None) for parent, _snapshot, attempt in found], at_work=at_work)
+        live, suggestions = {}, {}
+        if current_attempt and ids:
+            request, event = HumanInputRequestRow, AgentWorkEventRow
+            # At most one of an assignment is not closed.
+            live = dict((await session.execute(select(request.work_id, request.id).where(request.work_id.in_(ids), request.state != "closed"))).tuples().all())
+            suggested = (event.action == "suggest", event.actor_kind == "nonhuman")
+            last = select(event.work_id, func.max(event.revision).label("revision")).where(event.work_id.in_(ids), *suggested).group_by(event.work_id).subquery()
+            query = select(event).join(last, and_(last.c.work_id == event.work_id, last.c.revision == event.revision)).where(*suggested)
+            suggestions = {row.work_id: row for row in await session.scalars(query)}
         # An attempt from before assignments had their own conversation ran in a person's.
-        readable = attempt is not None and attempt.thread_id is not None and attempt.thread_id in await AgentConversations(self.agents).readable(session, [attempt.thread_id], actor.subject_id)
-        value.update(
-            suggestion={"id": suggestion.id, "statement": suggestion.request["statement"]} if suggestion else None,
-            human_input_request_id=live_request,
-            execution_available=True,
-            availability="explicit_activation",
-            # Always; the Telegram cards still read it.
-            work_enabled=True,
-            needs_mandate_reconciliation=parent.definition_revision != snapshot["definition_revision"],
-            current_contents="not_checked",
-            attempt={
-                "id": attempt.id,
-                "status": attempt.status,
-                "assignment_revision": attempt.assignment_revision,
-                "instance_generation": attempt.instance_generation,
-                # Which conversation it is is for those who may open it, as the memory's answers leave threads out.
-                "thread_id": attempt.thread_id if readable else None,
-                "conversation_readable": readable,
-                "run_id": attempt.run_id,
-                "activation_id": attempt.activation_id,
-                # An attempt made before assignments had their own conversation kept the one it was asked for here.
-                "activation_request": attempt.request if readable or not isinstance(attempt.request, dict) else {key: item for key, item in attempt.request.items() if key != "thread_id"},
-                "requester_id": attempt.requester_id,
-                "candidate": await self._redact(session, actor, parent, attempt.candidate, at_work=at_work),
-                "settled_at": _date(attempt.settled_at) if attempt.settled_at else None,
-                "workspace": "ready" if attempt.status in UNRESOLVED and attempt.workspace_ready_at is not None else "starting" if attempt.status in {"starting", "running"} else None,
-                "contained": {"reason": attempt.contained_reason, "at": _date(attempt.settled_at) if attempt.settled_at else None} if attempt.contained_reason is not None else None,
-            }
-            if attempt
-            else None,
-        )
-        if attempt is not None and attempt.status == "failed" and attempt.run_id is not None and attempt.contained_reason is None:
-            # Only the run's owner may read the run, and everybody who reads
-            # the assignment is told that the steps ran out. No other reason.
-            reason = await session.scalar(select(RunRow.stop_reason).where(RunRow.run_id == attempt.run_id, RunRow.thread_id == attempt.thread_id))
-            if reason == "recursion_capped":
-                value["attempt"]["stop_reason"] = reason
+        threads = {attempt.thread_id for _parent, _snapshot, attempt in found if attempt is not None and attempt.thread_id is not None}
+        opened = await AgentConversations(self.agents).readable(session, threads, actor.subject_id) if threads else set()
+        # Only the run's owner may read the run, and everybody who reads the
+        # assignment is told that the steps ran out. No other reason.
+        failed = {attempt.run_id for _parent, _snapshot, attempt in found if attempt is not None and attempt.status == "failed" and attempt.run_id is not None and attempt.contained_reason is None}
+        capped = set((await session.execute(select(RunRow.run_id, RunRow.thread_id).where(RunRow.run_id.in_(failed), RunRow.stop_reason == "recursion_capped"))).tuples().all()) if failed else set()
+        values = []
+        for (parent, snapshot, attempt), value, candidate in zip(found, redacted[: len(found)], redacted[len(found) :], strict=True):
+            suggestion = suggestions.get(snapshot["id"])
+            readable = attempt is not None and attempt.thread_id in opened
+            value.update(
+                suggestion={"id": suggestion.id, "statement": suggestion.request["statement"]} if suggestion else None,
+                human_input_request_id=live.get(snapshot["id"]),
+                execution_available=True,
+                availability="explicit_activation",
+                # Always; the Telegram cards still read it.
+                work_enabled=True,
+                needs_mandate_reconciliation=parent.definition_revision != snapshot["definition_revision"],
+                current_contents="not_checked",
+                attempt={
+                    "id": attempt.id,
+                    "status": attempt.status,
+                    "assignment_revision": attempt.assignment_revision,
+                    "instance_generation": attempt.instance_generation,
+                    # Which conversation it is is for those who may open it, as the memory's answers leave threads out.
+                    "thread_id": attempt.thread_id if readable else None,
+                    "conversation_readable": readable,
+                    "run_id": attempt.run_id,
+                    "activation_id": attempt.activation_id,
+                    # An attempt made before assignments had their own conversation kept the one it was asked for here.
+                    "activation_request": attempt.request if readable or not isinstance(attempt.request, dict) else {key: item for key, item in attempt.request.items() if key != "thread_id"},
+                    "requester_id": attempt.requester_id,
+                    "candidate": candidate,
+                    "settled_at": _date(attempt.settled_at) if attempt.settled_at else None,
+                    "workspace": "ready" if attempt.status in UNRESOLVED and attempt.workspace_ready_at is not None else "starting" if attempt.status in {"starting", "running"} else None,
+                    "contained": {"reason": attempt.contained_reason, "at": _date(attempt.settled_at) if attempt.settled_at else None} if attempt.contained_reason is not None else None,
+                }
+                if attempt
+                else None,
+            )
+            if attempt is not None and attempt.status == "failed" and attempt.contained_reason is None and (attempt.run_id, attempt.thread_id) in capped:
+                value["attempt"]["stop_reason"] = "recursion_capped"
+            values.append(value)
         if timed_tasks.SYNTH_TASKS_READY:
-            value["name"] = task_name(value["objective"])
-            if current_attempt:
-                from deerflow.agent_instances import work_news
+            await self._whose(session, actor, found, values, current=current_attempt)
+        return values
 
-                stands = await task_access.standing(session, snapshot["id"])
-                value |= stands.seen_by(actor.subject_id)
-                # What Attention names for it, so that opening its page ends that waiting. One made at a set time has its task's.
-                over = value["attempt"] is not None and value["attempt"]["settled_at"] is not None
-                news = await work_news.waiting(session, actor.subject_id, AgentWorkRow.id == snapshot["id"]) if over and value["mine"] and stands.task_id is None else []
+    @staticmethod
+    async def _reported_by(session, snapshots) -> dict[str, AgentWorkAttemptRow]:
+        """The attempts these results name, by id."""
+        named = {outcome.get("attempt_id") for snapshot in snapshots if isinstance(outcome := snapshot.get("outcome"), dict)}
+        named = {attempt_id for attempt_id in named if isinstance(attempt_id, str)}
+        return {row.id: row for row in await session.scalars(select(AgentWorkAttemptRow).where(AgentWorkAttemptRow.id.in_(named)))} if named else {}
+
+    @staticmethod
+    async def _whose(session, actor, found, values, *, current):
+        """Add the name of each assignment, and for the ``current`` ones whose they are and what waits for this person."""
+        for value in values:
+            value["name"] = task_name(value["objective"])
+        if not current or not values:
+            return
+        from deerflow.agent_instances import work_news
+
+        stands = await task_access.standings(session, [snapshot["id"] for _parent, snapshot, _attempt in found])
+        shown = {}
+        for (_parent, snapshot, _attempt), value in zip(found, values, strict=True):
+            held = stands[snapshot["id"]]
+            value |= held.seen_by(actor.subject_id)
+            if value["attempt"] is not None and value["attempt"]["settled_at"] is not None and value["mine"] and held.task_id is None:
                 # An end that came while this was read is not in what the person is shown: named, it would count as seen.
-                shown = {snapshot.get("outcome_id") or value["attempt"]["id"]} if over else set()
-                value["news_key"] = next((one.key for one in news if one.key in shown), None)
-        return self._execution_projection(value, execution_state)
+                shown[snapshot["id"]] = snapshot.get("outcome_id") or value["attempt"]["id"]
+        # What Attention names for it, so that opening its page ends that waiting. One made at a set time has its task's.
+        news = {one.work.id: one.key for one in await work_news.waiting(session, actor.subject_id, AgentWorkRow.id.in_(shown))} if shown else {}
+        for (_parent, snapshot, _attempt), value in zip(found, values, strict=True):
+            key = shown.get(snapshot["id"])
+            value["news_key"] = key if key is not None and news.get(snapshot["id"]) == key else None
 
     @staticmethod
     def _execution_projection(value, state):
@@ -274,7 +369,7 @@ class AgentWork:
             if instance_id is not None:
                 query = query.where(AgentWorkRow.instance_id == instance_id)
             results = (await session.execute(query)).all()
-            records = [await self._project(session, actor, parent, self._snapshot(row), attempt=attempt) for row, parent, attempt in results]
+            records = await self._project_all(session, actor, [(parent, self._snapshot(row), attempt) for row, parent, attempt in results])
         # The probe owns its read session. Never hold a connection while it
         # checks current host/Space state, including a one-connection pool.
         states = {}
@@ -316,7 +411,7 @@ class AgentWork:
                     .limit(limit + 1)
                 )
                 rows = list((await session.execute(query)).all())
-                items = [await self._project(session, actor, parent, self._snapshot(row), attempt=attempt) for row, parent, attempt in rows[:limit]]
+                items = await self._project_all(session, actor, [(parent, self._snapshot(row), attempt) for row, parent, attempt in rows[:limit]])
                 following = basis.next(rows[limit - 1][0]) if len(rows) > limit else None
             state = await self.agents.execution_probe(instance_id) if self.agents.execution_probe is not None else None
             return {"items": [self._execution_projection(item, state) for item in items], "next_cursor": following}

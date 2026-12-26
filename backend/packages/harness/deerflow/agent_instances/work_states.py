@@ -66,7 +66,7 @@ async def read_state(service, session, actor, instance_id, state, limit, cursor,
         last = rows[limit - 1][0]
         position = f"{_date(getattr(last, column.key))}/{last.id}"
         result["next_cursor"] = position + "." + _sign(scope, position)
-    records = [await service._project(session, actor, parent, service._snapshot(row), attempt=latest) for row, parent, latest in rows[:limit]]
+    records = await service._project_all(session, actor, [(parent, service._snapshot(row), latest) for row, parent, latest in rows[:limit]])
     if records:
         await _add_facts(session, records, rows[:limit])
     result["work"] = records

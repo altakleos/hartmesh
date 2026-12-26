@@ -142,6 +142,14 @@ async def may_read(session, work_id, user_id) -> bool:
     return await session.scalar(query.where(AgentWorkRow.id == work_id, reads(user_id))) is not None
 
 
+async def read_of(session, work_ids, user_id) -> set[str]:
+    """Those of these assignments that this person may read, in one query for all."""
+    if not work_ids:
+        return set()
+    query = select(AgentWorkRow.id).join(AgentInstanceRow, AgentInstanceRow.id == AgentWorkRow.instance_id)
+    return set(await session.scalars(query.where(AgentWorkRow.id.in_(work_ids), reads(user_id))))
+
+
 async def may_read_task(session, task_id, user_id) -> bool:
     query = select(ScheduledTaskDetailsRow.task_id).join(AgentInstanceRow, AgentInstanceRow.id == ScheduledTaskDetailsRow.instance_id)
     return await session.scalar(query.where(ScheduledTaskDetailsRow.task_id == task_id, reads_task(user_id))) is not None
@@ -178,9 +186,15 @@ class Standing:
 
 
 async def standing(session, work_id) -> Standing | None:
+    return (await standings(session, [work_id])).get(work_id)
+
+
+async def standings(session, work_ids) -> dict[str, Standing]:
+    """``Standing`` of each of these assignments, in one query for all."""
     owners = _the_owners()
     query = (
         select(
+            AgentWorkRow.id,
             AgentInstanceRow.sharing,
             AgentInstanceRow.owner_id,
             case((owners, True), else_=False),
@@ -189,15 +203,15 @@ async def standing(session, work_id) -> Standing | None:
             _of_task("open_to_everyone").scalar_subquery(),
             _of_task("task_id").scalar_subquery(),
             case((_deleted(_given_by), ACCOUNT_DELETED), (has_left(_given_by), ACCOUNT_OFF), else_=None),
-            AgentInstanceRow.id,
+            case((agent_access.has_access(_given_by), True), else_=False),
         )
         .join(AgentInstanceRow, AgentInstanceRow.id == AgentWorkRow.instance_id)
-        .where(AgentWorkRow.id == work_id)
+        .where(AgentWorkRow.id.in_(work_ids))
     )
-    found = (await session.execute(query)).one_or_none()
-    if found is None:
-        return None
-    sharing, owner_id, of_owner, giver_id, own, of_task, task_id, left, instance_id = found
+    return {work_id: _standing(*facts) for work_id, *facts in await session.execute(query)}
+
+
+def _standing(sharing, owner_id, of_owner, giver_id, own, of_task, task_id, left, here) -> Standing:
     opened = None if sharing == "private" else bool(own or of_task)
     if of_owner:
         return Standing(opened, owner_id, owner_id, GIVER if owner_id else None, task_id)
@@ -206,7 +220,6 @@ async def standing(session, work_id) -> Standing | None:
         return Standing(opened, None, owner_id, GIVER if owner_id else None)
     if left is not None:
         return Standing(opened, giver_id, owner_id, left if owner_id else None)
-    here = await agent_access.access(session, instance_id, giver_id) is not None
     return Standing(opened, giver_id, giver_id if here else None, GIVER if here else None)
 
 

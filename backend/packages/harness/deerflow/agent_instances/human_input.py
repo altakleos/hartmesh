@@ -65,14 +65,16 @@ class HumanInput:
 
     async def _project(self, session, actor, parent, work, row, *, can_write=True):
         """A question goes to whoever has the task in hand when it is read, and one of an open task to everybody; everyone who reads the task reads it."""
-        read = await session.get(HumanInputReadRow, (row.id, actor.subject_id))
-        holds = can_write and await self._holds(session, actor, parent, work)
-        gone = await timed_tasks.gone_on(session, [work.id]) if can_write and row.state != "closed" else ()
-        first = (await self._answered_first(session, [row.id])).get(row.id)
-        values = self._values(actor, parent, work, row, can_write=can_write, holds=holds, first=first, read_revision=read.revision if read else 0, gone=gone)
-        if timed_tasks.SYNTH_TASKS_READY:
-            values |= (await task_access.whose(session, [work.id], actor.subject_id))[work.id]
-        return await self.work._redact(session, actor, parent, values)
+        return (await self._project_all(session, actor, [(row, parent, work)], can_write=can_write))[0]
+
+    async def _project_all(self, session, actor, found, *, can_write) -> list[dict]:
+        """``_project`` of each of these rows, in the same few queries for all."""
+        if not found:
+            return []
+        whose = await self._whose(session, actor, found)
+        held = await task_access.held_by(session, {work.id for _row, _parent, work in found}, actor.subject_id) if timed_tasks.SYNTH_TASKS_READY else self._of_the_owner(actor, found)
+        values = await self._unredacted(session, actor, found, can_write=can_write, whose=whose, held=held)
+        return await self.work._redact_all(session, actor, [(parent, value) for (_row, parent, _work), value in zip(found, values, strict=True)])
 
     def _values(self, actor, parent, work, row, *, can_write, holds, first, read_revision, gone):
         """All of a question, for somebody who reads the task; its sources are still to be redacted.
@@ -106,18 +108,26 @@ class HumanInput:
 
     async def without_sources(self, session, actor, found, *, can_write):
         """These rows of ``visible`` as a list shows them, in one query for all. Each names its files where it is read alone."""
+        whose = await self._whose(session, actor, found)
+        held = {work_id for work_id, stands in whose.items() if stands["mine"] is not None} if timed_tasks.SYNTH_TASKS_READY else self._of_the_owner(actor, found)
+        return [{key: kept for key, kept in value.items() if key != "sources"} for value in await self._unredacted(session, actor, found, can_write=can_write, whose=whose, held=held)]
+
+    @staticmethod
+    async def _whose(session, actor, found) -> dict[str, dict]:
+        return await task_access.whose(session, {work.id for _row, _parent, work in found}, actor.subject_id) if timed_tasks.SYNTH_TASKS_READY else {}
+
+    @staticmethod
+    def _of_the_owner(actor, found) -> set[str]:
+        """Until scheduled tasks are ready the synth's owner has them all in hand."""
+        return {work.id for _row, parent, work in found if parent.owner_id == actor.subject_id}
+
+    async def _unredacted(self, session, actor, found, *, can_write, whose, held) -> list[dict]:
         read = HumanInputReadRow
         reads = select(read.request_id, read.revision).where(read.actor_id == actor.subject_id, read.request_id.in_([row.id for row, *_ in found]))
         seen = {request_id: revision for request_id, revision in await session.execute(reads)}
         gone = await timed_tasks.gone_on(session, {work.id for row, _parent, work in found if row.state != "closed"})
-        if timed_tasks.SYNTH_TASKS_READY:
-            whose = await task_access.whose(session, {work.id for _row, _parent, work in found}, actor.subject_id)
-            held = {work_id for work_id, stands in whose.items() if stands["mine"] is not None}
-        else:
-            whose, held = {}, {work.id for _row, parent, work in found if parent.owner_id == actor.subject_id}
         first = await self._answered_first(session, [row.id for row, *_ in found])
-        values = [self._values(actor, parent, work, row, can_write=can_write, holds=work.id in held, first=first.get(row.id), read_revision=seen.get(row.id, 0), gone=gone) | whose.get(work.id, {}) for row, parent, work in found]
-        return [{key: kept for key, kept in value.items() if key != "sources"} for value in values]
+        return [self._values(actor, parent, work, row, can_write=can_write, holds=work.id in held, first=first.get(row.id), read_revision=seen.get(row.id, 0), gone=gone) | whose.get(work.id, {}) for row, parent, work in found]
 
     @staticmethod
     def _earlier_fields(parent, answers, decides):
@@ -223,8 +233,7 @@ class HumanInput:
                         .limit(100)
                     )
                     rows = list((await session.execute(query)).all())
-                    for row, parent, work in rows:
-                        value = await self._project(session, actor, parent, work, row, can_write=can_write)
+                    for (row, _parent, _work), value in zip(rows, await self._project_all(session, actor, rows, can_write=can_write), strict=True):
                         if view == "all" or self._bucket(value, row) == view:
                             found.append((value, row))
                             if len(found) > limit:
