@@ -27,7 +27,12 @@ export function useSynthParts(wanted: boolean) {
   const [, setArrived] = useState(false);
   const [failure, setFailure] = useState<{ error: unknown } | null>(null);
   useEffect(() => {
-    if (!wanted || loaded) return;
+    if (!wanted) return;
+    // They may have arrived for another page between this render and its effect.
+    if (loaded) {
+      setArrived(true);
+      return;
+    }
     let current = true;
     load().then(
       () => current && setArrived(true),
