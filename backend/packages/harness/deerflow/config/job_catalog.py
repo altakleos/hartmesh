@@ -28,6 +28,7 @@ from pydantic import TypeAdapter, ValidationError
 
 from deerflow.mcp.service_catalog import ServiceCatalog
 
+from .hidden_characters import first_hidden_character
 from .pack_list import Fault, PackList, Texts, both, read_icon, read_text, read_texts
 from .ui_config import MAX_ROLES, RoleConfig, RoleSkills
 from .work_policy import WorkPolicy, WorkResponsibility
@@ -134,6 +135,8 @@ def _texts(value: object, name: str, limit: int, *, lines: bool = False, open_en
 def _usable(text: str, name: str, wished: str = "") -> str:
     if any("\x80" <= char <= "\x9f" for char in text):
         raise Fault(f"{name}: a control or reordering character")
+    if first_hidden_character(text) is not None:
+        raise Fault(f"{name}: an invisible character")
     if any(placeholder not in wished for placeholder in _PLACEHOLDER.findall(text)):
         raise Fault(f"{name}: a placeholder")
     return text

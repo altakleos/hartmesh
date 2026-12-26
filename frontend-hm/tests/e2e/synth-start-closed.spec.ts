@@ -1,5 +1,5 @@
 /**
- * Nobody meets anything of a synth's new beginning while it is built in parts.
+ * Where Gateway does not report a synth's new beginning, nobody meets anything of it.
  *
  * `fixtures/synth-start-closed` holds what the screens of the release before this
  * work said, and which addresses they asked. The whole of both is compared. If

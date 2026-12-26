@@ -184,7 +184,8 @@ is, so that synths share a list of tools. `save_connection` needs a `first_choic
 which only a new company connection gets. Only an administrator changes the company's
 (`company_choice.py`), only the synth's owner the synth's (`choose_for_grant`, or named while switching on), which is
 never `with` while the company's is not. Closed, neither address exists and the file gets
-no choice (`test_company_service_choice.py`, `test_company_choice_saved.py`).
+no choice (`test_company_service_choice.py`, `test_company_choice_saved.py`). For a service
+without `actions` answers name no `choice`, unless a saved one still limits (`choice_shown`).
 Connecting may name the choice, in the sign-in's body or, as a service names its own
 key fields, as `?choice=` with a key; it is saved with the new access, and without one a
 connection in place keeps its own (`test_company_choice_connecting.py`). Whoever saves

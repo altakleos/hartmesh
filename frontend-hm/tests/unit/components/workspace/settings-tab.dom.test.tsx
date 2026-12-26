@@ -439,7 +439,8 @@ test.each(["shared", "owner"] as const)(
       "brief",
       brief,
     );
-    const section = screen.getByRole("region", { name: "Brief" });
+    expect(screen.getByRole("link", { name: /^Instructions/ })).toBeDefined();
+    const section = screen.getByRole("region", { name: "Its instructions" });
     expect(section.textContent).toContain(brief);
     expect(within(section).queryByRole("textbox")).toBeNull();
     expect(within(section).queryByRole("button")).toBeNull();
@@ -482,7 +483,7 @@ test.each(["shared", "owner"] as const)(
       access === "owner"
         ? [
             "Name",
-            "Brief",
+            "Instructions",
             "Shared with",
             "Company connections",
             "Your connections",
@@ -491,7 +492,12 @@ test.each(["shared", "owner"] as const)(
             "Hand over…",
             "Delete…",
           ]
-        : ["Brief", "Shared with", "Company connections", "Your connections"],
+        : [
+            "Instructions",
+            "Shared with",
+            "Company connections",
+            "Your connections",
+          ],
     );
     expect(screen.queryByRole("heading", { name: /^Settings$/ })).toBeNull();
   },
@@ -503,19 +509,14 @@ test.each([
   "the brief editor of a %s synth says what the brief does, and never the creation suggestion",
   async (sharing, keeps) => {
     show({ sharing, shared_count: 0, owner_set_how: "upgrade" });
-    await screen.findByText(words.briefMemory("Researcher"));
+    await screen.findByText(words.briefMemory);
     expect(
       screen.queryByText(copy.settings.briefKeepHelp("Researcher")) !== null,
     ).toBe(keeps);
     expect(screen.queryByText(copy.create.briefSuggestionHelp)).toBeNull();
   },
 );
-test("both brief helps say what a brief cannot keep from being remembered", () => {
-  const settingsHelp = words.briefMemory("Nova");
-  expect(settingsHelp).toContain(
-    "A line that only says not to pass something on does not keep it from remembering it.",
-  );
-  expect(settingsHelp).toContain("say so in the brief");
+test("the released form for a new synth says what a line cannot keep from being remembered", () => {
   expect(copy.create.briefHelp).toContain(
     "A line that only says not to pass something on does not keep the synth from remembering it.",
   );

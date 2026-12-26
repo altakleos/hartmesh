@@ -296,6 +296,8 @@ async def test_the_needs_of_own_words_are_kept_without_a_job(listed, instances):
         {"needs": [{"file": "x" * 61, "for": "message"}]},
         {"needs": [{"file": " ", "for": "message"}]},
         {"needs": [{"file": "a\u202eb", "for": "message"}]},
+        {"needs": [{"file": "a\U000e0049b", "for": "message"}]},
+        {"needs": [{"time": "daily\u2060"}]},
         {"needs": [{"service": "Not An Id"}]},
         {"needs": [{"service": OFFERED, "with": words("In the provider's place")}]},
         {"needs": [{"time": "x" * 61}]},

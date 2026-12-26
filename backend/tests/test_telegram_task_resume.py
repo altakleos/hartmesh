@@ -373,7 +373,7 @@ REFUSALS = {
     "attempt-unsettled": ("{name}'s last work on this is still being closed. Resume when the status says Interrupted or Stopped.", True),
     "awaiting-review": ("This task is waiting for a review, so it cannot be started.", False),
     "work-closed": ("This task is finished or withdrawn. Reopening it is done in HartMesh on the web.", False),
-    "brief-changed": ("{name}'s brief changed after this task was saved. The person whose task this is has to confirm on the web that it still fits before {name} can work on it.", False),
+    "brief-changed": ("{name}'s instructions changed after this task was saved. The person whose task this is has to confirm on the web that it still fits before {name} can work on it.", False),
     "source-unavailable": ("A file this task refers to is no longer available. Correct the task on the web.", False),
     "source-not-shared": ("A file this task refers to is no longer available. Correct the task on the web.", False),
     "work-changed": ("This result has changed since. Open it to see how it stands now.", False),

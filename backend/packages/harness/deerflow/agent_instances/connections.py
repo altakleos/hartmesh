@@ -240,6 +240,7 @@ def list_connections(instance, *, manager, administrator=False):
     """The company connections as one person sees them: ``manager`` is True for the synth's owner,
     who sees every connection and its switch; everyone else sees only the ones switched on."""
     from deerflow.mcp.service_catalog import current_service_catalog
+    from deerflow.mcp.service_connections import choice_shown
 
     catalogue = current_service_catalog()
     raw = _current()
@@ -271,7 +272,10 @@ def list_connections(instance, *, manager, administrator=False):
         service_id = item.catalogue["service_id"] if item.catalogue else None
         service = catalogue.entry(service_id) if service_id else None
         view.update(picture=catalogue.picture_url(service_id) if service_id else None, glyph=service.display.glyph if service else None)
-        if chosen and item.catalogue:
+        saved = [companys[item.catalogue["connection_id"]]] if item.catalogue and item.catalogue["connection_id"] in companys else []
+        if given:
+            saved.append(record.get("choice", WITH))
+        if chosen and item.catalogue and choice_shown(service, *saved):
             words = service.display.choices if service and service.actions else None
             # The owner's and the company's; the stricter of the two holds. One that nobody can read is not shown.
             view.update(

@@ -1,4 +1,4 @@
-"""Nobody meets anything of a synth's new beginning while it is built in parts.
+"""A synth's new beginning is open; where the gate is closed, nobody meets anything of it.
 
 ``fixtures/synth_start_closed.json`` holds what the release before this work
 answered to files and requests that already carry it. The whole answers are
@@ -49,8 +49,16 @@ CUSTOMER_FILES = {
 }
 
 
-def test_this_release_keeps_it_closed():
-    assert synth_start.SYNTH_START_READY is False
+RELEASED = synth_start.SYNTH_START_READY
+
+
+@pytest.fixture(autouse=True)
+def closed(monkeypatch):
+    monkeypatch.setattr(synth_start, "SYNTH_START_READY", False)
+
+
+def test_this_release_opens_it():
+    assert RELEASED is True
 
 
 def test_the_features_and_the_description_name_it_only_while_the_gate_is_open(monkeypatch):

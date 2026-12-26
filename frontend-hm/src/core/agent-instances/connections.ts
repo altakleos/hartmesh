@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 
 import { useAuth } from "@/core/auth/AuthProvider";
+import { choiceName, fill } from "@/core/connections/presentation";
 import type {
   ConnectionState,
   Localized,
@@ -71,6 +72,22 @@ export function activeConnections(rows: AgentConnection[]) {
 }
 export function activeConnectionNames(rows: AgentConnection[]) {
   return activeConnections(rows).map((row) => row.service_name ?? row.name);
+}
+/** The same, each with what holds for it where its service has a choice. */
+export function activeConnectionsWithChoice(
+  rows: AgentConnection[],
+  named: string,
+  language: keyof Localized,
+  product: string,
+) {
+  return activeConnections(rows).map((row) => {
+    const service = row.service_name ?? row.name;
+    const choice = choiceName(row.choices, heldChoice(row), language, {
+      service,
+      product,
+    });
+    return choice ? fill(named, { service, choice }) : service;
+  });
 }
 export function useInstanceConnections(
   instance: { id: string; generation: number; access?: string },
@@ -144,7 +161,7 @@ export interface PersonalGrant extends ServiceMark {
   state: ConnectionState;
   granted: boolean;
   granted_at: string | null;
-  /** What was saved, or null where nothing readable is. Absent from a Gateway without choices. */
+  /** What was saved, or null where nothing readable is. Absent where nothing can be chosen and nothing is held back. */
   choice?: ServiceChoice | null;
   /** The words for both, where this service has a choice. */
   choices?: ServiceChoices | null;

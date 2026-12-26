@@ -225,7 +225,8 @@ def test_the_reports_list_them_with_their_day(opened, pack, tmp_path, sessions, 
 
 
 @pytest.mark.parametrize("value", [actions(), {"critical": "not a list"}, None])
-def test_closed_a_catalogue_file_to_compare_with_may_have_them_and_nothing_is_said(pack, tmp_path, capsys, value):
+def test_closed_a_catalogue_file_to_compare_with_may_have_them_and_nothing_is_said(pack, tmp_path, capsys, monkeypatch, value):
+    monkeypatch.setattr(synth_start, "SYNTH_START_READY", False)
     entries = [entry.model_dump(mode="json", by_alias=True, exclude={"actions": True, "display": {"choices"}}) for entry in load_service_pack(pack).valid_entries()]
 
     def report(**fields):
@@ -256,7 +257,7 @@ def test_the_list_of_services_has_the_words_and_is_otherwise_as_without_them(ope
 
 def test_closed_every_answer_is_the_released_one(pack, sessions, monkeypatch, capsys):
     monkeypatch.delenv("HARTMESH_PRODUCT_NAME", raising=False)
-    assert synth_start.SYNTH_START_READY is False
+    monkeypatch.setattr(synth_start, "SYNTH_START_READY", False)
     seed(sessions, load_service_pack(pack))
     change(pack, actions=actions(), choices=choices())
     change(pack, "reed-docs", choices=choices())

@@ -23,7 +23,7 @@ export type ServiceChoices = Record<
 > & { note?: Localized | null };
 export interface Connection {
   state: ConnectionState;
-  /** Only the company's: what was saved, or null where nothing readable is. */
+  /** Only the company's: what was saved, or null where nothing readable is. Absent where nothing can be chosen and nothing is held back. */
   choice?: ServiceChoice | null;
   /** How many shared synths a change to "without" takes something from. Absent where nobody counted. */
   losing?: number;
