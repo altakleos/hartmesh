@@ -84,6 +84,8 @@ export const modelCompaniesZh: typeof modelCompaniesEn = {
     trainsNo: "{company} 表示不会",
     trainsMay: "有可能",
     read: "依据各公司自行公布的信息，查阅日期：{date}。",
+    readSome: "{companies} 的信息何时查阅，尚不清楚。",
+    readUnknown: "依据各公司自行公布的信息，何时查阅尚不清楚。",
   },
   cost: {
     much_less: "一个普通问题的费用远低于 {default}。",

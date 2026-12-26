@@ -197,15 +197,22 @@ export function factsOf(
   ];
 }
 
-/** The oldest day any of these facts was read; null where nothing was. */
-export function readLine(
-  companies: Company[],
-  { copy, locale }: Words,
-): string | null {
-  const [oldest] = companies.flatMap(({ read }) => read ?? []).sort();
-  return oldest
-    ? fill(copy.facts.read, { date: dayText(oldest, locale) })
-    : null;
+/**
+ * The oldest day any of these facts was read, and for whom no day is known.
+ * Null where nothing was read: a company without a file.
+ */
+export function readLine(companies: Company[], words: Words): string | null {
+  const { facts } = words.copy;
+  const described = companies.filter(({ kind }) => kind === "company");
+  const undated = described.filter(({ read }) => !read);
+  const [oldest] = described.flatMap(({ read }) => read ?? []).sort();
+  if (!oldest) return undated.length ? facts.readUnknown : null;
+  const read = fill(facts.read, { date: dayText(oldest, words.locale) });
+  if (!undated.length) return read;
+  const between = words.locale === "zh-CN" ? "" : " ";
+  return (
+    read + between + fill(facts.readSome, { companies: names(undated, words) })
+  );
 }
 
 /** Beside the default, or who bills; null where nothing can be said. */
