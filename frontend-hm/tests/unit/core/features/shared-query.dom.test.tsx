@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import { useEffect } from "react";
 
 rs.mock("@/core/api/fetcher", () => ({ fetch: rs.fn() }));
 rs.mock("@/core/config", () => ({ getBackendBaseURL: () => "" }));
@@ -16,6 +17,7 @@ import {
   useCustomerAdministration,
   useBrowserControlEnabled,
   useMcpTasksEnabled,
+  useStorage,
   useSubagentBatchesCapability,
   useWorkspacePresentation,
 } from "@/core/features/hooks";
@@ -304,4 +306,33 @@ it("closes management controls after a successful discovery is followed by a ref
   await waitFor(() =>
     expect(screen.getByTestId("management").textContent).toBe("false"),
   );
+});
+
+it("shows what stands for a failed read, although showing it asks again", async () => {
+  mockedFetch.mockImplementation(async () => {
+    throw new Error("No answer");
+  });
+  let mounted = 0;
+  function Notice() {
+    useBranding();
+    useEffect(() => {
+      mounted += 1;
+    }, []);
+    return <p>Not available</p>;
+  }
+  function Page() {
+    return useStorage().isRead ? <Notice /> : <p>Reading</p>;
+  }
+  render(
+    <QueryClientProvider client={newClient()}>
+      <Page />
+    </QueryClientProvider>,
+  );
+  screen.getByText("Reading");
+  // Three times for the page, three times for the notice, and that is all.
+  await waitFor(() => expect(mockedFetch).toHaveBeenCalledTimes(6));
+  await act(() => new Promise((resolve) => setTimeout(resolve, 100)));
+  screen.getByText("Not available");
+  expect(mounted).toBe(1);
+  expect(mockedFetch).toHaveBeenCalledTimes(6);
 });

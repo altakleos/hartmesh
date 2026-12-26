@@ -183,6 +183,9 @@ export function useStorage() {
       ? selectStorageState(undefined)
       : (query.data ?? selectStorageState(undefined))),
     isLoading: query.isPending,
+    // Answered or given up on once. Asking again after a failure, as each new
+    // reader does, takes nothing back.
+    isRead: query.isFetched,
     dataUpdatedAt: query.dataUpdatedAt,
     refetch: query.refetch,
   };

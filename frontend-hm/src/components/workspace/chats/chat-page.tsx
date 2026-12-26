@@ -993,7 +993,7 @@ export default function ChatPage() {
                             {/* Files not read about yet are not files that are not there. */}
                             {composerMounted &&
                               fileNotice &&
-                              (!storage.isLoading || runRefusal) && (
+                              (storage.isRead || runRefusal) && (
                                 <FilesStateNotice
                                   refusal={fileNotice}
                                   area="chat"
