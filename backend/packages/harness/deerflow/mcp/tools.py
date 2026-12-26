@@ -23,6 +23,7 @@ from langgraph.types import Command
 from deerflow.config.extensions_config import ExtensionsConfig, McpServerConfig, resolve_effective_mcp_routing
 from deerflow.config.paths import VIRTUAL_PATH_PREFIX, Paths, get_paths
 from deerflow.constants import DEFAULT_MCP_SESSION_INIT_TIMEOUT, MCP_TMP_SUBDIR
+from deerflow.mcp.call_outcome import one_tool_call
 from deerflow.mcp.client import build_servers_config
 from deerflow.mcp.headers import apply_header_overrides
 from deerflow.mcp.interceptors import McpInterceptorUnavailable, build_mcp_tool_interceptors, compose_tool_interceptors
@@ -1210,7 +1211,8 @@ def _remote_tool(prepared_client: _PreparedServerClient, listed: Any) -> BaseToo
     handler = compose_tool_interceptors([*prepared_client.tool_interceptors, send], None)
 
     async def call(runtime: Any, arguments: dict[str, Any]) -> Any:
-        answer = await handler(ToolCall(name=listed.name, args=arguments, server_name=server_name, runtime=runtime))
+        async with one_tool_call():
+            answer = await handler(ToolCall(name=listed.name, args=arguments, server_name=server_name, runtime=runtime))
         return _convert_call_tool_result(answer, data_shown=True)
 
     # Server and original tool, so a refusal can cover every connection of a service.

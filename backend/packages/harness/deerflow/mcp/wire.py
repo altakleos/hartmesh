@@ -67,7 +67,7 @@ from mcp.shared import exceptions as library_errors
 from mcp.shared._httpx_utils import create_mcp_http_client
 
 from deerflow.mcp.answer_shape import answer_shape
-from deerflow.mcp.call_outcome import CallOutcomeUnknown, Requests
+from deerflow.mcp.call_outcome import CallOutcomeUnknown, Requests, one_attempt
 from deerflow.mcp.headers import apply_header_overrides
 from deerflow.mcp.service_questions import ConnectionChangedError, ServiceAsksFirst, ServiceQuestionExpired, catalogue_account, read_form, read_request_state
 from deerflow.mcp.tool_call import McpError, answer_json_position, own_error, texts_of, whole_answer_json
@@ -254,11 +254,11 @@ async def _list_tools(connection: dict[str, Any], identity: types.Implementation
     return tools, sender.stateless, failure
 
 
-def _not_read(replay: Replay | None, failure: BaseException | None, requests: Requests) -> None:
-    """A service that refuses the sign-in has not read the answer that came with it, and one that was not reached did not get it."""
+def _not_read(replay: Replay | None, failure: BaseException | None) -> None:
+    """A service that refuses the sign-in has not read the answer that came with it."""
     from deerflow.mcp.service_connections import http_status_of
 
-    if replay is not None and failure is not None and (requests.left_nothing(failure) or http_status_of(failure) == 401):
+    if replay is not None and failure is not None and http_status_of(failure) == 401:
         replay.sent.clear()
 
 
@@ -297,6 +297,7 @@ async def _task_input_schema(sender: Any, task: TaskCall, name: str) -> Any:
     return task.schemas[name]
 
 
+@one_attempt
 async def call_remote_tool(
     connection: dict[str, Any],
     name: str,
@@ -357,13 +358,13 @@ async def call_remote_tool(
     except Exception as exc:
         if bring_up.expired():
             raise TimeoutError(f"MCP task session initialization for server {server_name!r} timed out after {init_timeout}s") from None
-        _not_read(replay, exc, requests)
+        _not_read(replay, exc)
         if handed_over and (outcome := requests.outcome(exc)) is not None:
             raise outcome from None
         if (own := own_error(exc)) is not exc:
             raise own from None
         raise
-    _not_read(replay, failure, requests)
+    _not_read(replay, failure)
     answer_shape(server=server, tool=name, protocol=sender.protocol, answer=answer, failure=failure, omitted=omitted, output_schema=output_schema, replay_round=replay_round)
     if failure is not None:
         if task is not None and isinstance(failure, library_errors.McpError):

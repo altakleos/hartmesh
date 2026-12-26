@@ -30,6 +30,7 @@ class Resetting:
     loses = b'"tools/call"'
     leaves = b"no request"  # Once it has this request, the service answers it and takes no new connection.
     cut: str | int | None = "at once"
+    then: str | int | None = "the same"  # What ``cut`` is after the first call.
     streams = False  # An answer over ``http`` begins as an event stream.
 
     def _handler(self):
@@ -55,15 +56,16 @@ class Resetting:
                     stub._server.socket.close()
                 if stub.cut is None or stub.loses not in body:
                     return body
-                if isinstance(stub.cut, int):
-                    self._send(stub.cut)
-                elif stub.cut == "silent":
+                cut, stub.cut = stub.cut, stub.cut if stub.then == "the same" else stub.then
+                if isinstance(cut, int):
+                    self._send(cut)
+                elif cut == "silent":
                     stub._closing.wait(60)
-                elif stub.cut == "midway":
+                elif cut == "midway":
                     self._begin()
                     time.sleep(0.2)  # So that the other side has read it. Only this loopback request thread waits.
                 self.close_connection = True
-                if not isinstance(stub.cut, int):
+                if not isinstance(cut, int):
                     reset(self.connection)
                     for stream in open_streams:
                         reset(stream)

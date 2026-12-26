@@ -72,6 +72,7 @@ class EndpointStub:
         self.sse_post_endpoint_once: str | None = None
         self.redirect_to: str | None = None
         self.redirects: dict[str, str] = {}
+        self.redirect_status = 307
         self.protocol_version: str | None = None
         self.tool_answers: dict[str, dict[str, Any]] = {}
         self.output_schema: dict[str, Any] | None = None  # The listed tool's ``outputSchema``.
@@ -272,7 +273,7 @@ class EndpointStub:
             def _scripted(self, *, mcp_request: bool) -> bool:
                 location = stub.redirect_to or stub.redirects.get(urlsplit(self.path).path)
                 if location is not None:
-                    self._send(307, headers={"Location": location})
+                    self._send(stub.redirect_status, headers={"Location": location})
                     return True
                 if mcp_request and (document := stub._take("unauthorized_once")) is not None:
                     self._send(401, headers={"WWW-Authenticate": f'Bearer resource_metadata="{document}"'})

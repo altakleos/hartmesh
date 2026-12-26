@@ -302,23 +302,119 @@ async def test_a_service_that_leaves_between_the_handshake_and_the_call_got_none
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(("serves", "leaves", "cut", "sent"), [("stateless", None, None, False), ("handshake", b'"initialize"', None, False), ("stateless", b"nothing", "at once", True), ("handshake", b"nothing", "at once", True)])
-async def test_an_approval_counts_as_sent_only_if_it_may_have_left(serves, leaves, cut, sent, monkeypatch):
+@pytest.mark.parametrize("serves", ["handshake", "stateless"])
+@pytest.mark.parametrize("status", [307, 308])
+async def test_a_service_behind_a_redirect_is_listed_and_called(serves, status):
+    """Many services answer ``/mcp`` with a redirect to ``/mcp/``. The client cannot read a request again that it sends on."""
     with ResettingService() as stub:
-        stub.serves, stub.cut, stub.leaves = serves, cut, leaves or b"nothing"
-        connection = {"transport": "http", "url": stub.url("/mcp")}
-        if leaves is None:
-            with socket.create_server(("127.0.0.1", 0)) as nobody:
-                connection["url"] = f"http://127.0.0.1:{nobody.getsockname()[1]}/mcp"
-        replay = wire.Replay(tool="echo", state="state-1", responses={}, round=1, binding=wire._binding(connection, "records", "company", stateless=serves == "stateless"))
-        token = wire.replaying.set(replay)
+        stub.serves, stub.cut, stub.redirect_status, stub.redirects["/old"] = serves, None, status, "/mcp"
+        grouped = await get_mcp_tools_by_server(ExtensionsConfig(mcpServers={"records": {"type": "http", "url": stub.url("/old")}}), server_names={"records"}, raise_on_error=True)
+        assert "echo:x" in str(await grouped["records"].tools[0].ainvoke({"text": "x"}))
+        assert [request.path for request in stub.requests if b'"tools/call"' in request.body] == ["/old", "/mcp"]
+
+
+@pytest.fixture
+def gone_after_the_first(monkeypatch):
+    """Nobody can be reached any more once a service has the call."""
+    send = httpx.AsyncHTTPTransport.handle_async_request
+
+    def watch(stub):
+        async def handle(self, request):
+            if stub.requests_of("tools/call"):
+                raise httpx.ConnectError("nobody there")
+            return await send(self, request)
+
+        monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", handle)
+
+    return watch
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("serves", ["handshake", "stateless"])
+async def test_a_service_that_redirected_the_call_had_it(serves, synth, gone_after_the_first):
+    with ResettingService() as stub:
+        stub.serves, stub.cut, stub.redirects["/old"] = serves, None, "/mcp"
+        tool = await synth.tool("records_echo", {"records": {"type": "http", "url": stub.url("/old")}})
+        gone_after_the_first(stub)
+        refused = await _refused(tool, text="x")
+        assert len(stub.requests_of("tools/call")) == 1
+    _assert_unknown(_shown(tool, refused))
+    assert synth.events == [("sending", None), ("failed", "failed")]
+
+
+def trying_again():
+    async def intercept(request, handler):
         try:
-            with pytest.raises(Exception) as failed:  # noqa: B017 - which one is not the point here
-                await wire.call_remote_tool(connection, "echo", {"text": "x"}, server="records")
-        finally:
-            wire.replaying.reset(token)
-        assert len(stub.requests_of("tools/call")) == sent
-    assert bool(replay.sent) is sent and isinstance(failed.value, CallOutcomeUnknown) is sent
+            answer = await handler(request)
+        except Exception:
+            return await handler(request)
+        return await handler(request) if answer.isError else answer
+
+    return intercept
+
+
+def asking_elsewhere():
+    async def intercept(request, handler):
+        await handler(request)
+        raise httpx.ConnectError("the interceptor's own service")
+
+    return intercept
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("serves", ["handshake", "stateless"])
+@pytest.mark.parametrize(("interceptor", "first"), [("trying_again", "lost"), ("trying_again", "an error"), ("asking_elsewhere", "answered")])
+async def test_a_second_try_does_not_say_that_the_first_was_not_sent(serves, interceptor, first, gone_after_the_first):
+    config = {"mcpInterceptors": [f"{__name__}:{interceptor}"]}
+    with ResettingService() as stub:
+        stub.serves, stub.cut = serves, "at once" if first == "lost" else None
+        stub.tool_answers["echo"] = {"result": {"content": [{"type": "text", "text": "busy"}], "isError": first == "an error"}}
+        grouped = await get_mcp_tools_by_server(ExtensionsConfig.model_validate({"mcpServers": {"records": {"type": "http", "url": stub.url("/mcp")}}, **config}), server_names={"records"}, raise_on_error=True)
+        gone_after_the_first(stub)
+        with pytest.raises(CallOutcomeUnknown):
+            await grouped["records"].tools[0].ainvoke({"text": "x"})
+        assert len(stub.requests_of("tools/call")) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.no_auto_user
+async def test_a_second_try_of_a_task_does_not_say_that_the_first_was_not_sent(gone_after_the_first):
+    with ResettingService() as stub:
+        stub.serves = "stateless"
+        config = _config({"type": "http", "url": stub.url("/mcp")}, {})
+        config.__pydantic_extra__["mcpInterceptors"] = [f"{__name__}:trying_again"]
+        gone_after_the_first(stub)
+        with pytest.raises(CallOutcomeUnknown):
+            await McpTaskToolCaller(config).call_tool(server_name="reports", tool_name="status_report", arguments={"task_id": "remote-1"}, **SCOPE)
+        assert len(stub.requests_of("tools/call")) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("then", [403, None], ids=["403", "an error in the protocol"])
+async def test_a_refused_second_try_says_nothing_about_a_lost_first(then):
+    with ResettingService() as stub:
+        stub.serves, stub.then = "stateless", then
+        stub.tool_answers["echo"] = {"error": {"code": -32000, "message": "Not allowed"}}
+        grouped = await get_mcp_tools_by_server(
+            ExtensionsConfig.model_validate({"mcpServers": {"records": {"type": "http", "url": stub.url("/mcp")}}, "mcpInterceptors": [f"{__name__}:trying_again"]}), server_names={"records"}, raise_on_error=True
+        )
+        with pytest.raises(CallOutcomeUnknown):
+            await grouped["records"].tools[0].ainvoke({"text": "x"})
+        assert len(stub.requests_of("tools/call")) == 2, "the interceptor sent it twice"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("first", [401, 429])
+async def test_a_refused_first_try_did_nothing(first, monkeypatch, gone_after_the_first):
+    """Then a second one that finds no connection leaves nothing open."""
+    with ResettingService() as stub:
+        stub.serves, stub.cut = "stateless", first
+        grouped = await get_mcp_tools_by_server(
+            ExtensionsConfig.model_validate({"mcpServers": {"records": {"type": "http", "url": stub.url("/mcp")}}, "mcpInterceptors": [f"{__name__}:trying_again"]}), server_names={"records"}, raise_on_error=True
+        )
+        gone_after_the_first(stub)
+        with pytest.raises(httpx.ConnectError):
+            await grouped["records"].tools[0].ainvoke({"text": "x"})
 
 
 @pytest.mark.asyncio

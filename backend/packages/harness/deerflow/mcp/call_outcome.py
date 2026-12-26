@@ -8,7 +8,11 @@ exceptions are named here: the service refused, or nothing left.
 
 from __future__ import annotations
 
+from collections.abc import Awaitable, Callable
+from contextlib import asynccontextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
+from functools import wraps
 from typing import Any
 
 import httpx
@@ -16,6 +20,7 @@ from mcp.shared._httpx_utils import create_mcp_http_client
 from mcp.shared.exceptions import McpError
 
 from deerflow.mcp.discovery_errors import EndpointAddressRefused, InvalidCredentialHeader
+from deerflow.mcp.service_questions import ConnectionChangedError, ServiceAsksFirst, ServiceQuestionExpired
 
 _NOT_SENT = (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout, httpx.ProxyError, httpx.UnsupportedProtocol, httpx.LocalProtocolError, EndpointAddressRefused, InvalidCredentialHeader)
 # What the protocol library says itself, in the service's name: the session is gone, or no answer came in time.
@@ -39,14 +44,17 @@ class CallTimedOut(CallOutcomeUnknown, TimeoutError):
 
 @dataclass
 class Requests:
-    """What the HTTP clients of one call were given to send."""
+    """What the HTTP clients of one attempt were given to send."""
 
     any: bool = False
-    call: bool = False
+    calls: int = 0  # Above one, a redirect was followed: the call had arrived before.
 
     async def _note(self, request: httpx.Request) -> None:
         self.any = True
-        self.call = self.call or b'"tools/call"' in request.content
+        try:
+            self.calls += b'"tools/call"' in request.content
+        except Exception:  # Not to be read, as after a redirect. It may have been the call, and noting must not stop it.
+            self.calls += 1
 
     def watched(self, connection: dict[str, Any]) -> dict[str, Any]:
         factory = connection.get("httpx_client_factory") or create_mcp_http_client
@@ -58,16 +66,59 @@ class Requests:
 
         return {**connection, "httpx_client_factory": build}
 
-    def left_nothing(self, failure: BaseException) -> bool:
-        """Whether it is certain that the call did not leave: the requests before it failed, or no connection came about."""
-        return (self.any and not self.call) or all(_not_sent(part) for part in _parts(failure))
-
     def outcome(self, failure: BaseException) -> Exception | None:
         """What to raise for this failure of a call that was handed over, or ``None`` if the failure itself says what happened."""
         unknown = unknown_outcome(failure)
-        if unknown is not None and self.left_nothing(failure):
-            return httpx.ConnectError("The connection was lost before the call left")
-        return unknown
+        if unknown is not None:
+            return httpx.ConnectError("The connection was lost before the call left") if self.any and not self.calls else unknown
+        return CallOutcomeUnknown() if self.calls > 1 and any(_not_sent(part) for part in _parts(failure)) else None
+
+
+# One call by the model, or by a durable task. An operator's interceptor may send it more than once.
+_may_have_acted: ContextVar[list[bool] | None] = ContextVar("deerflow_mcp_may_have_acted", default=None)
+
+
+@asynccontextmanager
+async def one_tool_call():
+    """Around all interceptors. Once an attempt may have acted, no later failure of a connection says that nothing was sent."""
+    earlier: list[bool] = []
+    token = _may_have_acted.set(earlier)
+    try:
+        yield
+    except Exception as exc:
+        # Also a connection of an interceptor's own, to another place.
+        if earlier and not isinstance(exc, CallOutcomeUnknown) and all(isinstance(part, httpx.HTTPError | OSError) for part in _parts(exc)):
+            raise CallOutcomeUnknown from None
+        raise
+    finally:
+        _may_have_acted.reset(token)
+
+
+def one_attempt[**P, T](send: Callable[P, Awaitable[T]]) -> Callable[P, Awaitable[T]]:
+    """For what sends a call: remembers whether it may have acted, and gives a later attempt no other outcome than that."""
+
+    @wraps(send)
+    async def attempt(*args: P.args, **options: P.kwargs) -> T:
+        earlier = _may_have_acted.get()
+        earlier = [] if earlier is None else earlier
+        try:
+            answer = await send(*args, **options)
+        except (ServiceAsksFirst, ServiceQuestionExpired, ConnectionChangedError):
+            raise
+        except CallOutcomeUnknown:
+            earlier.append(True)
+            raise
+        except Exception:
+            if earlier:
+                raise CallOutcomeUnknown from None
+            raise
+        except BaseException:
+            earlier.append(True)
+            raise
+        earlier.append(True)
+        return answer
+
+    return attempt
 
 
 def _parts(failure: BaseException) -> list[BaseException]:
