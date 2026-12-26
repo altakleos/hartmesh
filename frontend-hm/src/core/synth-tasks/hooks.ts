@@ -144,11 +144,9 @@ export function useTaskOf(
         : timed && { task: timed.id },
     news ?? shown,
   );
-  return !!tasks.data?.some(
-    (task) =>
-      task.work_id === record?.id &&
-      task.schedule_type !== "once" &&
-      !task.withdrawn,
+  const of = tasks.data?.find((task) => task.work_id === record?.id);
+  return (
+    of && { repeats: of.schedule_type !== "once", withdrawn: !!of.withdrawn }
   );
 }
 

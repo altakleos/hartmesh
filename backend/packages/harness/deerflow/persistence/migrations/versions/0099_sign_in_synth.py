@@ -12,7 +12,7 @@ from alembic import op
 from deerflow.persistence.migrations._helpers import safe_add_column
 
 revision = "0099_sign_in_synth"
-down_revision = "0096_work_that_makes_news"
+down_revision = "0097_results_count_from_now"
 branch_labels = None
 depends_on = None
 

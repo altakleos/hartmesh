@@ -227,7 +227,7 @@ async def test_malformed_persisted_identity_is_not_conversation_authority(instan
 async def test_a_damaged_synth_is_refused_to_a_run_of_its_assignment_as_well(work):
     service, agent, sf = work
     agents, authority, _threads, sf = await conversations((service.agents, service.agents.files, sf, None))
-    record = await delegate(service, agent)
+    record = await delegate(service, agent, actor=BOB)
     chat = await authority.assignment(actor=BOB, instance_id=agent.id, work_id=record["id"])
     attempt = SimpleNamespace(work_id=record["id"])
     assert (await authority.execution(actor=BOB, thread_id=chat["thread_id"], work=attempt)).requester == BOB

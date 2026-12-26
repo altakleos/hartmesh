@@ -129,6 +129,10 @@ async def test_multiple_work_targets_require_a_real_acknowledged_choice(work_del
     # The fixed list horizon must include the committed second assignment,
     # including when strict cold imports outlast the initial fixture clock.
     e.clock.advance(max(1, (datetime.fromisoformat(second_work["created_at"]) - e.clock.now()).total_seconds() + 1))
+    # Both tasks are this person's on somebody else's synth. Its owner's buttons end work without a saved act
+    # (test_telegram_stop_of_others).
+    async with e.db.sessions.begin() as writer:
+        await e.db.hold(writer, e.instance.id, e.actor.subject_id, "shared")
     try:
         assert await e.channel.handle_update(make_update(6311, account=e.link.chat_id, text="/stop"))
         await e.channel._drain_ingress()

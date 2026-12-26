@@ -200,7 +200,7 @@ async def test_retained_management_reports_current_denial(capture_environment, m
                 if loss == "paused":
                     (await writer.get(AgentInstanceRow, e.instance.id)).status = "suspended"
                 else:
-                    await e.hold(writer, e.instance.id, e.link.owner_user_id, {"manage": "shared", "access": None}.get(loss, "owner"))
+                    await e.hold(writer, e.instance.id, e.link.owner_user_id, {"manage": "shared", "access": None}.get(loss, "owner"), with_tasks=loss == "manage")
             if loss == "capability":
                 deny_route(monkeypatch, "agents:write")
 

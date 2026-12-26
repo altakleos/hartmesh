@@ -2,6 +2,7 @@
 
 import pytest
 from _telegram_repository_test_support import db as db
+from _telegram_work_test_support import before_tasks
 from sqlalchemy import select
 from test_telegram_work_file_exports import work_exports as work_exports
 from test_telegram_work_source_delivery import work_delivery as work_delivery
@@ -94,21 +95,31 @@ async def test_result_notice_final_provider_snapshot_refuses_changed_source(work
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("work_exports", ["waiting_event", "unrouted_event"], indirect=True)
+async def test_a_result_that_waits_for_somebody_else_is_not_told_to_the_requester(work_exports):
+    """Whoever has the task in hand hears of its result, whoever started the work."""
+    e = work_exports
+    assert e.result["status"] == "submitted"
+    assert await e.event_worker.tick() >= 1
+    async with e.db.sessions() as reader:
+        told = [row.payload["work_event_intent"]["key"] for row in await reader.scalars(select(TelegramOutboxRow)) if "work_event_intent" in row.payload]
+    assert not {"result.waiting_review", "result.done", "review.ready"} & set(told)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("theirs", [False, True])
 @pytest.mark.parametrize("work_exports", ["waiting_event"], indirect=True)
-async def test_waiting_result_is_for_requester_and_names_current_reviewer(work_exports):
+async def test_a_message_about_it_that_was_left_from_before_is_not_sent(work_exports, theirs):
     from app.telegram_bots.producer import ProductSourceRetired
-    from deerflow.persistence.agent_instances.human_input import HumanInputRequestRow
 
     e = work_exports
-    reader, item = await queued(e)
-    source = await reader.read(e.link, item)
+    with before_tasks():
+        reader, item = await queued(e)
+        source = await reader.read(e.link, item)
     assert source.key == "result.waiting_review" and source.person == e.reviewer.email
-    assert item.silent is True
-    async with e.db.sessions.begin() as writer:
-        (await writer.get(HumanInputRequestRow, item.request_id)).recipient_id = None
-    assert (await reader.read(e.link, item)).person == e.reviewer.email
-    async with e.db.sessions.begin() as writer:
-        await e.db.hold(writer, e.instance.id, e.actor.subject_id, "owner")
+    if theirs:
+        async with e.db.sessions.begin() as writer:
+            await e.db.hold(writer, e.instance.id, e.actor.subject_id, "owner")
     with pytest.raises(ProductSourceRetired):
         await reader.read(e.link, item)
 

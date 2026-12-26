@@ -6,11 +6,12 @@ from uuid import uuid4
 
 import pytest
 from _telegram_repository_test_support import db as db
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from test_telegram_work_actions import actions as actions
 
 from deerflow.persistence.agent_instances.human_input import HumanInputEventRow, HumanInputRequestRow
 from deerflow.persistence.agent_instances.model import AgentInstanceRow
+from deerflow.persistence.agent_instances.work import AgentWorkRow
 from deerflow.persistence.telegram_bots.model import TelegramActRow, TelegramBotLinkRow, TelegramInstancePolicyRow
 
 
@@ -49,7 +50,9 @@ async def test_answer_rolls_back_changes_during_final_provider_await(actions, mo
                 changed.append(True)
                 now = datetime.now(UTC)
                 if change in {"shared", "removed"}:
-                    await e.db.hold(writer, e.instance.id, e.actor.subject_id, "shared" if change == "shared" else None)
+                    await e.db.hold(writer, e.instance.id, e.actor.subject_id, "shared" if change == "shared" else None, with_tasks=True)
+                    # Everyone who reads a task answers its question, so it is closed again.
+                    await writer.execute(update(AgentWorkRow).values(open_to_everyone=False))
                 elif change == "owner_disabled":
                     writer.add(DisabledIdentityRow(issuer=LOCAL_ACCOUNT_ISSUER, subject=e.actor.subject_id, disabled_at=now))
                 elif change == "binding":
@@ -85,6 +88,44 @@ async def test_answer_rolls_back_changes_during_final_provider_await(actions, mo
         assert await reader.scalar(select(func.count()).select_from(HumanInputEventRow).where(HumanInputEventRow.operation_id == operation_id)) == 0
         assert (await reader.get(HumanInputRequestRow, e.request["id"])).state == "pending"
         assert (await reader.get(AgentInstanceRow, e.instance.id)).owner_id == e.actor.subject_id
+
+
+@pytest.mark.asyncio
+async def test_a_result_is_not_accepted_by_somebody_who_lost_the_open_task_meanwhile(actions, monkeypatch):
+    """They still read it, so only the last look at whose it is refuses them."""
+    from test_telegram_work_actions import management_request
+
+    from app.gateway import authz
+    from deerflow.authz.provider import AuthzDecision
+    from deerflow.persistence.agent_instances.work import AgentWorkEventRow
+
+    e, operation_id, writers, changed = actions, uuid4().hex, [], []
+    record, request, seen = await management_request(e, "review")
+    original = type(e.human.work)._event
+
+    async def recorded(self, session, *args, **kwargs):
+        result = await original(self, session, *args, **kwargs)
+        if await session.scalar(select(AgentWorkEventRow.id).where(AgentWorkEventRow.operation_id == operation_id)):
+            writers.append(session)
+        return result
+
+    class Provider:
+        async def aauthorize(self, request):
+            if writers and not changed:
+                changed.append(True)
+                await e.db.hold(writers[0], e.instance.id, e.actor.subject_id, "shared", with_tasks=True)
+            return AuthzDecision(allow=True)
+
+    async def prepared(_config):
+        return Provider()
+
+    e.live.config.authorization.enabled = True
+    monkeypatch.setattr(authz, "_aget_cached_route_provider", prepared)
+    monkeypatch.setattr(type(e.human.work), "_event", recorded)
+    result = await e.acts.accept(e.link, operation_id=operation_id, request_id=request["id"], work_id=record["id"], outcome_id=seen["outcome_id"], evidence_revision=seen["evidence_revision"], seen=seen)
+    assert changed and (result.state, result.reason) == ("refused", "not-owner"), result
+    current = await e.human.work.get(actor=e.actor, instance_id=e.instance.id, work_id=record["id"])
+    assert (current["status"], current["revision"]) == ("submitted", seen["work_revision"])
 
 
 @pytest.mark.asyncio

@@ -129,10 +129,7 @@ test("a narrow assignment returns to its row with either back control @phone", a
     }),
   ).toBeFocused();
   await expect(first).toBeHidden();
-  await touch(
-    page,
-    page.getByRole("link", { name: "Assignments", exact: true }),
-  );
+  await touch(page, page.getByRole("link", { name: "Tasks", exact: true }));
   await expect(page).toHaveURL(assignmentList);
   await expect(first).toBeFocused();
   await expect
@@ -155,9 +152,7 @@ test("the desktop assignment list stays visible and marks the selected row", asy
   await page.setViewportSize({ width: 1024, height: 800 });
   const { records, opened } = await prepareAssignments(page);
   await page.goto(assignmentList);
-  await expect(
-    page.getByText("Choose an assignment to read it."),
-  ).toBeVisible();
+  await expect(page.getByText("Choose a task to read it.")).toBeVisible();
   expect(opened).toEqual([]);
 
   const first = page.getByRole("button", { name: /Review parcel 1/ });
@@ -180,7 +175,7 @@ test("the desktop assignment list stays visible and marks the selected row", asy
   await page.goto(`${assignmentList}&work=${"e".repeat(32)}`);
   await expect(
     page.getByRole("heading", {
-      name: "This assignment is not available to you.",
+      name: "This task is not available to you.",
     }),
   ).toBeVisible();
   await expect(
@@ -196,11 +191,9 @@ test("saving validates both required fields and opens the saved assignment @phon
   await page.setViewportSize({ width: 360, height: 640 });
   const { saved } = await prepareAssignments(page);
   await page.goto(assignmentList);
-  await page
-    .getByRole("button", { name: "New assignment", exact: true })
-    .click();
+  await page.getByRole("button", { name: "New task", exact: true }).click();
   await expect(
-    page.getByRole("heading", { name: "New assignment", exact: true }),
+    page.getByRole("heading", { name: "New task", exact: true }),
   ).toBeFocused();
   const objective = page.getByRole("textbox", {
     name: "What should be done?",
@@ -211,7 +204,7 @@ test("saving validates both required fields and opens the saved assignment @phon
     exact: true,
   });
   const submit = page.getByRole("button", {
-    name: "Save assignment",
+    name: "Save task",
     exact: true,
   });
   await submit.click();
@@ -232,9 +225,7 @@ test("saving validates both required fields and opens the saved assignment @phon
       exact: true,
     }),
   ).toBeFocused();
-  await expect(
-    page.getByText("Assignment saved.", { exact: true }),
-  ).toBeVisible();
+  await expect(page.getByText("Task saved.", { exact: true })).toBeVisible();
   await expect(page).toHaveURL(`${assignmentList}&work=${"c".repeat(32)}`);
   expect(saved).toHaveLength(1);
   expect(saved[0]).toMatchObject({
@@ -250,7 +241,7 @@ test("cancel asks before leaving a draft and keeps it on request @phone", async 
   const { saved } = await prepareAssignments(page);
   await page.goto(assignmentList);
   const create = page.getByRole("button", {
-    name: "New assignment",
+    name: "New task",
     exact: true,
   });
   await create.click();
@@ -266,7 +257,7 @@ test("cancel asks before leaving a draft and keeps it on request @phone", async 
   await objective.fill("Check the damaged parcels");
   await cancel.click();
   const dialog = page.getByRole("dialog", {
-    name: "Leave without saving the assignment?",
+    name: "Leave without saving the task?",
   });
   await expect(
     dialog.getByRole("button", { name: "Keep editing" }),
@@ -318,7 +309,7 @@ test("an owner confirms the actual local day of the brief change, once @phone", 
   await dialog.getByRole("textbox").fill("The destination is the same");
   await confirm.click();
   await expect(
-    page.getByText("Confirmed. The assignment can be worked on again."),
+    page.getByText("Confirmed. The task can be worked on again."),
   ).toBeVisible();
   await expect(
     page.getByRole("button", { name: "Work on this" }),
@@ -344,7 +335,7 @@ test("an unknown brief change day never uses the assignment date @phone", async 
   const open = page.getByRole("button", { name: "Confirm it still fits" });
   await open.click();
   await expect(page.getByRole("dialog")).toContainText(
-    "Inventory clerk's brief changed after this assignment was saved. Read the assignment again.",
+    "Inventory clerk's brief changed after this task was saved. Read the task again.",
   );
   await page.keyboard.press("Escape");
   await expect(open).toBeFocused();
@@ -419,13 +410,13 @@ test("a lost acknowledgement retries one creation with its original operation @p
   await page
     .getByLabel("How will you know it is done?")
     .fill("All vendors are listed");
-  await page.getByRole("button", { name: "Save assignment" }).click();
+  await page.getByRole("button", { name: "Save task" }).click();
   await expect(
-    page.getByText(/It is not confirmed that the assignment was saved/),
+    page.getByText(/It is not confirmed that the task was saved/),
   ).toBeVisible();
   await expect(objective).toHaveValue("Check the delivery slips");
   await page.getByRole("button", { name: "Try again", exact: true }).click();
-  await expect(page.getByText("Assignment saved.")).toBeVisible();
+  await expect(page.getByText("Task saved.")).toBeVisible();
   expect(requests).toHaveLength(2);
   expect(requests[0]).toEqual(requests[1]);
 });
@@ -437,7 +428,7 @@ test("paused work explains why and the file picker uses names @phone", async ({
   synth.status = "suspended";
   await page.goto(assignmentList);
   const create = page.getByRole("button", {
-    name: "New assignment",
+    name: "New task",
     exact: true,
   });
   await expect(create).toBeDisabled();
@@ -530,7 +521,7 @@ test("editing during work explains the stop and keeps a draft across updates @ph
   await expect(page.getByText("Changes saved.")).toBeVisible();
   await expect(
     page.getByText(
-      "Stopped because you edited the assignment. Press Resume to continue with the new version.",
+      "Stopped because you edited the task. Press Resume to continue with the new version.",
     ),
   ).toBeVisible();
 });
@@ -550,7 +541,7 @@ test("a refused save keeps both fields and focuses the explanation @phone", asyn
   const criteria = page.getByLabel("How will you know it is done?");
   await objective.fill("Check the parts");
   await criteria.fill("Every part has a number");
-  await page.getByRole("button", { name: "Save assignment" }).click();
+  await page.getByRole("button", { name: "Save task" }).click();
   const alert = page.locator("form [role=alert]");
   await expect(alert).toBeFocused();
   await expect(alert).toBeInViewport({ ratio: 1 });
@@ -650,7 +641,7 @@ test("a long assignment and its report fit both themes @phone", async ({
 });
 
 for (const [reason, description] of [
-  ["capacity", /Another assignment is running/],
+  ["capacity", /Another task of a synth is running/],
   [
     "operator-hold",
     /Synths are paused.*Answers are kept until Inventory clerk can work again/,
@@ -757,9 +748,7 @@ test("the keyboard starts work once and Escape returns to Stop @phone", async ({
   await expect(control(/^Stop$/)).toBeFocused();
   expect(started).toBe(1);
   if (page.viewportSize()!.width < 1024) {
-    await enterByTab(
-      page.getByRole("link", { name: "Assignments", exact: true }),
-    );
+    await enterByTab(page.getByRole("link", { name: "Tasks", exact: true }));
     await expect(control(/Review parcel 1/)).toBeFocused();
   } else await enterByTab(control(/Review parcel 2/));
 });
@@ -779,11 +768,11 @@ test("saving from the bottom of the desktop form reveals confirmation and start"
   });
   await touch(
     page,
-    page.getByRole("button", { name: "Save assignment", exact: true }),
+    page.getByRole("button", { name: "Save task", exact: true }),
   );
-  await expect(
-    page.getByText("Assignment saved.", { exact: true }),
-  ).toBeInViewport({ ratio: 1 });
+  await expect(page.getByText("Task saved.", { exact: true })).toBeInViewport({
+    ratio: 1,
+  });
   await expect(
     page.getByRole("button", { name: "Work on this" }),
   ).toBeInViewport({ ratio: 1 });
@@ -1612,7 +1601,7 @@ for (const fail of [false, true])
     }
   });
 
-const changedAssignment = "This assignment changed while you were reading it.";
+const changedAssignment = "This task changed while you were reading it.";
 for (const update of ["progress", "question", "assignment"] as const)
   test(`assignment recovery after a concurrent ${update} update @phone`, async ({
     page,
@@ -1700,7 +1689,7 @@ test("assignment recovery after browser Back ends on explicit discard or save @p
 }) => {
   await prepareAssignments(page);
   await page.goto(assignmentList);
-  const create = actButton(page, "New assignment");
+  const create = actButton(page, "New task");
   const what = page.getByLabel("What should be done?");
   const done = page.getByLabel("How will you know it is done?");
   await enter(page, create);
@@ -1718,7 +1707,7 @@ test("assignment recovery after browser Back ends on explicit discard or save @p
   await expect(done).toHaveValue("");
   await what.fill("Compare the labels");
   await done.fill("No repeated labels");
-  await enter(page, actButton(page, "Save assignment"));
+  await enter(page, actButton(page, "Save task"));
   await expect(
     page.getByRole("heading", { name: "Compare the labels" }),
   ).toBeVisible();
@@ -1735,11 +1724,11 @@ test("assignment recovery retries only the draft shown after Back @phone", async
   const what = page.getByLabel("What should be done?");
   const done = page.getByLabel("How will you know it is done?");
   await page.goto(assignmentList);
-  await enter(page, actButton(page, "New assignment"));
+  await enter(page, actButton(page, "New task"));
   await what.fill("Read the stock list");
   await page.goBack();
   await enter(page, page.locator("[data-assignment-row]").first());
-  await enter(page, actButton(page, "New assignment from this"));
+  await enter(page, actButton(page, "New task from this"));
   await what.fill("Read the delivery log");
   await done.fill("All deliveries checked");
   await page.route(
@@ -1748,11 +1737,11 @@ test("assignment recovery retries only the draft shown after Back @phone", async
       route.request().method() === "POST" ? route.abort() : route.fallback(),
     { times: 1 },
   );
-  await enter(page, actButton(page, "Save assignment"));
+  await enter(page, actButton(page, "Save task"));
   await expect(actButton(page, "Try again")).toBeEnabled();
   await page.goBack();
   await page.goBack();
-  await enter(page, actButton(page, "New assignment"));
+  await enter(page, actButton(page, "New task"));
   await expect(what).toHaveValue("Read the delivery log");
   await expect(done).toHaveValue("All deliveries checked");
   await enter(page, actButton(page, "Try again"));
@@ -1768,7 +1757,7 @@ test("assignment recovery retries only the draft shown after Back @phone", async
   await page.goto(assignmentList + "&assignment=new");
   await expect(what).toHaveValue("Read the stock list");
   await page.goto(assignmentList + "&work=" + item.id);
-  await enter(page, actButton(page, "New assignment from this"));
+  await enter(page, actButton(page, "New task from this"));
   await expect(what).toHaveValue("Check deliveries");
   await expect(done).toHaveValue("");
 });
@@ -1860,15 +1849,15 @@ test("assignment recovery keeps a suggestion separate from a general draft @phon
   await page.goto(assignmentList + "&assignment=new");
   await what.fill("Read the stock list");
   await page.goto(assignmentList + "&work=" + item.id);
-  await enter(page, actButton(page, "New assignment from this"));
+  await enter(page, actButton(page, "New task from this"));
   await expect(what).toHaveValue("Review delivery times");
   await what.fill("Read the delivery log");
   await page.goBack();
   await page.goto(assignmentList);
-  await enter(page, actButton(page, "New assignment"));
+  await enter(page, actButton(page, "New task"));
   await expect(what).toHaveValue("Read the stock list");
   await page.goto(assignmentList + "&work=" + item.id);
-  await enter(page, actButton(page, "New assignment from this"));
+  await enter(page, actButton(page, "New task from this"));
   await expect(what).toHaveValue("Read the delivery log");
 });
 for (const outage of [true, false])
@@ -1946,7 +1935,7 @@ for (const act of ["start", "edit"] as const)
       return;
     }
     await expect(
-      page.getByText(/^This assignment was withdrawn, so changes can/),
+      page.getByText(/^This task was withdrawn, so changes can/),
     ).toBeFocused();
     await expect(actButton(page, "Save changes")).toHaveCount(0);
     await expect(field).toHaveValue("Compare it with the lease");
@@ -1976,9 +1965,7 @@ for (const [width, height] of [
       await field.fill("Compare it with the lease");
       await field.pressSequentially(" and");
       Object.assign(first, { status: "cancelled" });
-      const said = page.getByText(
-        /^This assignment was withdrawn, so changes can/,
-      );
+      const said = page.getByText(/^This task was withdrawn, so changes can/);
       await expect(said).toBeInViewport({ ratio: 1 });
       await expect(field).toBeFocused();
       await expect(field).toBeInViewport({ ratio: 1 });
@@ -2002,7 +1989,7 @@ test("assignment recovery never offers a withdrawal retry on a new draft @phone"
     await r.fulfill({ json: { ...records[0], status: "cancelled" } });
   });
   await page.goto(assignmentList);
-  const create = actButton(page, "New assignment");
+  const create = actButton(page, "New task");
   await enter(page, create);
   const field = page.getByLabel("What should be done?");
   await field.fill("Check the new inventory");
@@ -2092,7 +2079,7 @@ test("assignment controls line up with the tabs and keep recovery in the status 
     await page.setViewportSize({ width, height: width === 360 ? 640 : 800 });
     await page.goto(url);
     const actions = [
-      "The assignment’s conversation",
+      "The task’s conversation",
       "History",
       "Edit…",
       "Withdraw…",
@@ -2133,9 +2120,7 @@ test("assignment controls line up with the tabs and keep recovery in the status 
         .or(page.getByRole("tab", { name: "Conversations" }))
         .first();
       const left = (await tabs.boundingBox())!.x;
-      expect((await actButton(page, "New assignment").boundingBox())!.x).toBe(
-        left,
-      );
+      expect((await actButton(page, "New task").boundingBox())!.x).toBe(left);
       expect(
         (await page.locator("[data-assignment-row]").first().boundingBox())!.x,
       ).toBe(left);

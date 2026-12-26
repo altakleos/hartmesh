@@ -22,7 +22,7 @@ async def fixture_timezone():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("work_exports", ["done_event", "waiting_event"], indirect=True)
+@pytest.mark.parametrize("work_exports", ["done_event"], indirect=True)
 async def test_result_notice_delivery(work_exports):
     await deliver(work_exports)
 

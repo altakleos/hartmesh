@@ -4,6 +4,7 @@ These cases use SQL journal/offline-manager fixtures, not native workers.
 """
 
 from datetime import UTC, datetime, timedelta
+from unittest.mock import AsyncMock
 
 import pytest
 from _storage_spaces_test_support import operation
@@ -11,7 +12,9 @@ from _telegram_repository_test_support import db as db
 from test_telegram_activation import seeded_attempt
 from test_telegram_work_actions import actions as actions
 
+from app.telegram_bots.execution_notices import execution_notice
 from app.telegram_bots.retention import sweep_rows
+from deerflow.agent_instances.contract import NotGiver, NotOwner, Ownerless
 from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow
 from deerflow.persistence.telegram_bots.model import TelegramActRow
 
@@ -43,6 +46,21 @@ async def test_ended_followup_history_needs_authoritative_original_settlement(ac
     await sweep_rows(e.db.sessions, e.acts.outbox.clock() + timedelta(days=401), callback_max_age_days=180)
     async with e.db.sessions() as reader:
         assert (await reader.get(TelegramActRow, result.id) is None) is settled
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("refusal", [NotGiver(), NotOwner("Ivy", "casey"), Ownerless("Ivy")], ids=["giver", "owner", "ownerless"])
+async def test_a_stop_that_is_no_longer_theirs_to_send_ends_and_is_not_tried_again(actions, monkeypatch, refusal):
+    e = actions
+    attempt_id, _record, manager = await seeded_attempt(e)
+    sent = AsyncMock(side_effect=refusal)
+    monkeypatch.setattr("app.gateway.work_execution.dispatch_work_stop", sent)
+    result = await e.acts.stop(e.link, operation_id=operation(), work_id=e.work["id"], attempt_id=attempt_id)
+    assert (result.state, result.stop_dispatch["state"], result.stop_dispatch["ended_from"]) == ("done", "ended", "ready")
+    assert execution_notice(result, dispatch=result.stop_dispatch).key == "stop.unconfirmed"
+    assert (await e.acts.resume_stop_dispatch(result)).stop_dispatch == result.stop_dispatch
+    sent.assert_awaited_once()
+    manager.cancel.assert_not_awaited()
 
 
 @pytest.mark.asyncio

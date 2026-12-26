@@ -50,12 +50,13 @@ async def test_saved_stop_reports_current_permission(capture_environment, monkey
     async with installed_worker(capture_environment, monkeypatch, tmp_path) as e:
         actor = PrincipalRef("human", e.link.owner_user_id)
         human = HumanInput(AgentWork(e.app.state.agent_instances))
-        work = await human.work.delegate(actor=actor, instance_id=e.instance.id, request=DelegateWork(operation_id=uuid4().hex, objective="Review the guide", success_criteria="Report verified gaps"))
         if loss == "manage":
             account = await SQLiteUserRepository(e.e.sf).create_user(User(email="other-requester@example.com", password_hash="unusable-fixture", system_role="user"))
             actor = PrincipalRef("human", str(account.id))
             async with e.e.sf.begin() as writer:
                 await e.hold(writer, e.instance.id, actor.subject_id, "shared")
+        given = DelegateWork(operation_id=uuid4().hex, objective="Review the guide", success_criteria="Report verified gaps")
+        work = await human.work.delegate(actor=actor, instance_id=e.instance.id, request=given, open_to_everyone=True)
         conversation = await e.app.state.agent_conversations.create(actor=actor, instance_id=e.instance.id, creation_id=uuid4().hex)
         execution = await e.app.state.agent_conversations.execution(actor=actor, thread_id=conversation["thread_id"])
         original = await WorkExecution(human.work).reserve(

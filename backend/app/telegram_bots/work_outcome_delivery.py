@@ -16,6 +16,7 @@ from sqlalchemy.orm import aliased
 from app.telegram_bots.attention_authority import current_attention, prepare_attention
 from app.telegram_bots.authority import AccessOff, CeilingRefused
 from app.telegram_bots.callbacks import CallbackRefused, _validate_rows, canonical_keyboard
+from app.telegram_bots.card_shape import same_buttons, same_parts
 from app.telegram_bots.inbox import InboxRepository, InboxRow
 from app.telegram_bots.links import prepare_publication_guard
 from app.telegram_bots.notifications import aware
@@ -710,8 +711,9 @@ class WorkOutcomeSources:
             if result is None:
                 raise ValueError()
             parts, keyboard, _text = result
-            if not same_body(parts, basis["parts"]) or not same_body(keyboard, basis["keyboard"]) or not same_body(keyboard, captured.item.payload.get("product_keyboard_basis")):
+            if not same_parts(basis["parts"], parts) or not same_buttons(basis["keyboard"], keyboard) or not same_body(basis["keyboard"], captured.item.payload.get("product_keyboard_basis")):
                 raise ValueError()
+            parts = basis["parts"]
             if (
                 (captured.item.instance_id, captured.item.work_id, captured.item.request_id) != (captured.link.agent_ref, read.act.work_id, read.act.request_id)
                 or type(captured.item.payload.get("presentation_version")) is not int

@@ -107,7 +107,7 @@ async def offer(e):
 @pytest.mark.parametrize(
     "locale,scope,labels",
     [
-        ("en-US", "all its conversations and assignments", ["Allow for 5 minutes", "Keep blocked"]),
+        ("en-US", "all its conversations and tasks", ["Allow for 5 minutes", "Keep blocked"]),
         ("zh-CN", "所有对话和任务", ["允许 5 分钟", "继续阻止"]),
     ],
 )

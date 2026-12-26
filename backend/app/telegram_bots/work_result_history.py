@@ -18,6 +18,11 @@ _HIDDEN = {"kind": "unavailable", "current_contents": "not_checked"}
 
 def _recipes(proof):
     files = result_files(proof["work"], locale=proof["locale"])
+    # What a file without a name was called then is wording, too.
+    called = {file["source_index"]: file["filename"] for part in proof["parts"] for file in part.get("files", ()) if file["source"] is None}
+    for file in files:
+        if file["source"] is None:
+            file["filename"] = called.get(file["source_index"], file["filename"])
     return [
         {
             **part,

@@ -23,6 +23,7 @@ from app.scheduler.service import ScheduledTaskService
 from deerflow.persistence.base import Base
 from deerflow.persistence.run import RunRepository
 from deerflow.persistence.run.model import RunChangeClockRow, RunRow
+from deerflow.persistence.scheduled_task_details.model import ScheduledTaskDetailsRow
 from deerflow.persistence.scheduled_task_runs import ScheduledTaskRunRepository
 from deerflow.persistence.scheduled_task_runs.model import ScheduledTaskRunRow
 from deerflow.persistence.scheduled_tasks import ScheduledTaskRepository
@@ -78,6 +79,7 @@ async def occurrence_databases(request, tmp_path):
                     tables=[
                         Base.metadata.tables["users"],
                         ScheduledTaskRow.__table__,
+                        ScheduledTaskDetailsRow.__table__,
                         ScheduledTaskRunRow.__table__,
                         RunRow.__table__,
                         RunChangeClockRow.__table__,

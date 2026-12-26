@@ -98,11 +98,11 @@ test("a paused synth explains the pause and has no start button", () => {
   for (const [reader, explanation] of [
     [
       owner,
-      "Researcher is paused. Its assignments cannot start or change until you resume it.",
+      "Researcher is paused. Its tasks cannot start or change until you resume it.",
     ],
     [
       other,
-      "Researcher is paused, so its assignments cannot start or change until Casey resumes it.",
+      "Researcher is paused, so its tasks cannot start or change until Casey resumes it.",
     ],
     [
       ownerless,

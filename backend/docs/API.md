@@ -1891,6 +1891,12 @@ POST /api/trash/purge
 
 **Response:** `{"purged": <int>}` — permanently deletes every trashed document of the caller, regardless of age: the confirmation covers the whole listing, so the retention cutoff never gates this route. Each row goes through the same guarded row-locked transaction as the single-document purge — bytes first, then the row. A file-cleanup failure other than already-absent content answers `500` with a retryable message, leaving that row and every row not yet visited trashed. Retention expiry is enforced only by the sweep (lazily before `GET /api/trash/documents` and once at gateway startup).
 
+### Who reads a synth's task
+
+A task of a shared synth is read by whoever gave it, with its conversation, files, notes and questions, and by everyone with access while it is open to them. The synth's owner reads a closed one only while the giver's account is off or deleted. A scheduled task and what it makes are the owner's. To everybody else a closed task answers as an unknown one; the running work lists it with the synth's name and `null` for `work_id`, `objective`, `requester_id` and `started_at`.
+
+`PUT /api/agent-instances/{id}/work/{work_id}/open-to-everyone` and `PUT /api/synth-tasks/{task_id}/open-to-everyone` take `{"open": bool}` and answer `{"id", "instance_id", "open_to_everyone", "giver_id", "mine"}`; `mine` is `giver`, `account-off`, `account-deleted` or `null`. Refusals: `403 not-giver` for a reader who does not have the task in hand, `409 private-synth`, `409 timed-task` (with `task_id`) for what a scheduled task made. Both routes exist once synths have scheduled tasks; until then every new assignment is open.
+
 ### A synth's files
 
 Nobody holds a right on a synth's storage. Each route below names one place of it, checks that place's rule, then acts as the synth, confined to that place; `/api/spaces/{space_id}/...` answers a synth's storage as an unknown Space. Paths are relative to the place named, canonical, with no leading slash. Prefix: `/api/agent-instances/{id}`. While the synth's earlier files are being moved into `before-upgrade/` (at the first start after the upgrade), every route here except the two recovery routes answers `409 storage-busy`.
@@ -1902,8 +1908,8 @@ Nobody holds a right on a synth's storage. Each route below names one place of i
 | `POST /conversations/{thread_id}/files/from-conversation`, `.../files/from-library` | People in the conversation, synth active | Copy a file into `uploads/`; `from-library` takes `{"operation_id", "path"}` relative to `library/`. |
 | `POST /conversations/{thread_id}/files/remove` | People in the conversation, synth not paused | `{"operation_id", "path"}`. |
 | `POST /conversations/{thread_id}/files/save-to-library` | People in the conversation, synth active | `{"operation_id", "path", "library_path"?}` → `201 {"library_path", "saved_by", "saved_at"}`. An independent copy under a free numbered name; `library_path` is the name actually used. |
-| `GET /work/{work_id}/files`, `.../files/content` | Everyone with access | One assignment's folder. |
-| `POST /work/{work_id}/files/save-to-library` | Everyone with access, synth active | As above, recorded as from that assignment. |
+| `GET /work/{work_id}/files`, `.../files/content` | Whoever reads the assignment | One assignment's folder. |
+| `POST /work/{work_id}/files/save-to-library` | Whoever reads the assignment, synth active | As above, recorded as from that assignment. |
 | `GET /api/file-browser/v1/agents/{id}/folder`, `/selection`, `/text`, `/content` | Everyone with access | The library; each entry carries `saved_by`, `saved_at`, `source_kind` (all `null`: the synth wrote it). |
 | `PUT /home/content`, `/home/operations/content`; `POST /home/files`, `/home/operations` | The owner, synth not paused | Write, upload, `mkdir`, `rename`, `remove` in the library. |
 | `POST /library/remove-mine` | Everyone with access, synth not paused, also without an owner | Delete a library file whose own record names the caller as its saver; otherwise `403 not-yours`. |
@@ -1911,7 +1917,7 @@ Nobody holds a right on a synth's storage. Each route below names one place of i
 | `POST /before-upgrade/files/save-to-library` | The owner, synth not paused | A file or a whole folder; copies, the original stays. |
 | `POST /before-upgrade/files/remove` | The owner, synth not paused | A file or a folder with everything in it; the folder of earlier files goes when it is empty. |
 | `POST /files/copy-to-my-files` | The source's rule | `{"source", "folder"?}`: a `synth_library`, `synth_assignment` or `synth_working_file` source, copied into the caller's My files. |
-| `GET /files/recovery`, `POST /files/recovery` | Everyone with access, for the places they read; the owner for every file change | List and accept interrupted file changes (`{"operation_id", "generation", "acknowledge_uncertain_outcome": true}`). `place` is `library`, `assignment`, `conversation`, `before-upgrade` or `other-conversation`. |
+| `GET /files/recovery`, `POST /files/recovery` | Everyone with access, for the places they read; the owner for every file change | List and accept interrupted file changes (`{"operation_id", "generation", "acknowledge_uncertain_outcome": true}`). `place` is `library`, `assignment`, `conversation`, `before-upgrade`, `other-conversation` or `other-task`; the last two have no `path`, for the owner does not read them. |
 
 A synth's run works in `conversations/<thread>/` (an assignment's attempt in `assignments/<work>/`), presents only files there or in `library/`, and stores them by their real path under `/mnt/spaces/home`; its tool `save_to_library` makes the same save as the button for the run's requester. Deleting a conversation removes its folder. A full storage answers `files-full` (`409` for a run, `507` for a file route) with a sentence for its reader and the `owner_id`.
 
@@ -1996,6 +2002,14 @@ GET    /api/threads/{thread_id}/scheduled-tasks
 GET    /api/threads/{thread_id}/scheduled-task-events?limit=50
 POST   /api/scheduled-tasks/preview-cron
 ```
+
+A task's `title` may be empty or left out on create: it is then named after the
+words of `prompt`. Create and PATCH also take `done_when` (when the work is done;
+blank means none, and no goal is judged by it), and create takes `operation_id`:
+sent again with the same content it answers with the task it made, with other
+content `409`. Task responses carry `done_when` and `own_name` (whether a person
+typed the name). Tasks that a synth does are not on these routes; see
+[Tasks of synths](#tasks-of-synths).
 
 **Task fields.** Create and PATCH accept `title`, `prompt`, `schedule_type`
 (`once` | `cron` | `interval`), `schedule_spec`, `timezone`, `context_mode`,
@@ -2181,6 +2195,126 @@ see `backend/docs/CONFIGURATION.md` for the events and the merge rule.
 ```json
 { "provider": "wecom", "display_name": "WeCom", "connection_status": "connected", "proactive_notifications": true }
 ```
+
+### Tasks of synths
+
+`GET /api/features` carries `synth_tasks: true` where these routes are offered.
+Every route needs `agents:read`. A write also needs `agents:write`, except
+`opened`; create, `run` and `work/start` need `runs:create` too; `GET
+/api/tasks/scheduled` also needs `threads:read`. A synth or task the caller may
+not read answers `404`.
+
+```http
+POST   /api/synth-tasks
+GET    /api/synth-tasks/{task_id}
+GET    /api/synth-tasks/{task_id}/earlier?limit=&cursor=&time=
+PATCH  /api/synth-tasks/{task_id}
+POST   /api/synth-tasks/{task_id}/pause
+POST   /api/synth-tasks/{task_id}/resume
+POST   /api/synth-tasks/{task_id}/run
+POST   /api/synth-tasks/{task_id}/withdraw
+POST   /api/synth-tasks/{task_id}/opened
+PUT    /api/synth-tasks/{task_id}/open-to-everyone
+GET    /api/tasks/scheduled
+GET    /api/agent-instances/{instance_id}/tasks?state=&limit=&cursor=
+POST   /api/agent-instances/{instance_id}/work/start
+POST   /api/agent-instances/{instance_id}/work/{work_id}/opened
+PUT    /api/agent-instances/{instance_id}/work/{work_id}/open-to-everyone
+GET    /api/agent-instances/{instance_id}/others-tasks
+POST   /api/agent-instances/{instance_id}/others-tasks/{work_id}/stop
+GET    /api/attention?view=&limit=&cursor=
+```
+
+**Make** (`201`, the synth's owner only):
+
+| Field | Notes |
+|---|---|
+| `operation_id` | The request's own key. Sent again it gets the answer it got and does nothing twice; every act below takes one. |
+| `instance_id`, `objective` | The synth and what it should do. |
+| `success_criteria`, `sources`, `responsibility`, `review_required` | Optional, as on an assignment; at most 16 sources. A repeating task's results need no review. |
+| `name` | Optional, at most 200 characters. Without one the task is named after `objective`. |
+| `open_to_everyone` | Default `false`. No effect on a private synth. |
+| `schedule_type`, `schedule_spec`, `timezone` | `once` with `{"run_at"}`, or `cron` with `{"cron"}` naming one minute and one hour, with weekdays or a day of the month or neither. Anything more frequent, and `interval`, is `422 too-often`. |
+
+`PATCH` takes `operation_id`, the task's `revision`, and at least one of the
+fields above except `instance_id` and `open_to_everyone`; another revision is
+`409 task-changed`. `pause`, `resume`, `run` and `withdraw` take
+`{"operation_id"}`. Make and each of these answer `{"id", "instance_id",
+"revision", "status", "next_run_at"}`; `run` adds `occurrence_id` and queues one
+time for the scheduler. Make and `run` answer `409 scheduler_not_running` while
+this process's scheduler is off. Withdrawing cancels the unfinished work and asks
+its run to end.
+
+**Read.** A task row has `id`, `name`, `synth` (`id`, `name`, `status`,
+`owner_id`), `shared`, `status`, the three schedule fields, `next_run_at`,
+`revision`, `off` (`reason` `new_owner` or `no_owner`, `at`,
+`previous_owner`; or null), `withdrawn`, `state`, `waits_for`, `last` (the
+newest time), `ended_at`, `key`, `new_result`, `work_id`, `acts` (what the
+reader may do: `change`, `withdraw`, `pause`, `resume`, `run`; empty for
+anybody but the owner), `open_to_everyone`, `giver_id`, `holder_id` and `mine`.
+`GET /api/synth-tasks/{task_id}` adds `objective`, `success_criteria`,
+`sources`, `responsibility`, `review_required`, `own_name`, `given_by`,
+`given_at` and `piece`, the newest assignment. `earlier` answers `{"times",
+"next_cursor"}`, newest first (`limit` 1–100, default 20); `time` reads that one
+alone. `GET /api/tasks/scheduled` answers `{"tasks"}` with the caller's own
+scheduled tasks (`synth: null`) and those of the synths they own. A synth's
+`tasks` route answers a page of its assignments that have no set time, as the
+assignment list does (`state` is `unfinished`, the default, or `finished`), and
+on the first page `tasks`: its scheduled tasks the caller may read.
+
+**Start now.** `work/start` takes an assignment's fields with `operation_id` and
+`open_to_everyone`, makes it and starts it. It answers `201 {"work", "refused"}`:
+once the assignment exists, a start that was refused is told in `refused`
+(`status`, `detail`, `reason`) and the assignment stays.
+
+**The switch.** `PUT .../open-to-everyone` with `{"open": true|false}` is for
+whoever has the task in hand and answers `id`, `instance_id`,
+`open_to_everyone`, `giver_id`, `holder_id` and `mine`. It changes no revision.
+Others get `403 not-giver`; a private synth `409 private-synth`; an assignment a
+task made at its time `409 timed-task` with `task_id`.
+
+**Other people's tasks** are for the synth's owner. The list answers `{"tasks":
+[{"id", "giver_id", "given_at", "state", "at", "attempt"}]}` for closed
+assignments the owner cannot read that are not over; `state` is `starting`,
+`working`, `stopping`, `waiting`, `not-started`, `not-resumed` or
+`did-not-finish`. `attempt` is an opaque key, present while the work can be
+stopped. Stop takes `{"operation_id", "attempt"}` with that key, needs
+`runs:cancel` (`403 stop-not-allowed`), ends only that work, and answers the row
+as `stopping`. It answers `409` `already-ended`, `newer-work` or `task-open` (the
+owner can now open the task and stops it there).
+
+**Attention** holds questions and what scheduled tasks came to, newest first:
+`{"entries", "counts": {"pending", "answered"}, "next_cursor"}`; `view` is
+`pending` (default), `answered` or `all`, `limit` 1–100 (default 50). A
+`request` entry has `key`, `at`, `task_id` and `request`. A `result` or
+`unfinished` entry, for the owner only, has `key`, `at`, `task`, `synth`,
+`time_id`, `work_id`, `state`, `detail`, `result` and `waits`; `pending` holds
+at most one for each task. When the owner's page has shown it, send `POST
+/api/synth-tasks/{task_id}/opened` with `{"key"}`; it answers `{"id", "waits"}`.
+A task without a set time has such an entry for whoever has it in hand, with
+`task.id` null, and one of kind `stopped`, with `by`, when somebody else stopped
+it. Send its key to `POST
+/api/agent-instances/{instance_id}/work/{work_id}/opened`, which answers the
+same; a reader who does not have the task in hand gets `403 not-giver`.
+`/api/human-input` goes on listing the questions alone.
+
+**Answers.** Whoever reads a task may answer its question for information
+(`disposition: "supplied"`) or decide its decision, through
+`/api/human-input/{request_id}/responses` or the assignment's `input` and
+`decide` commands. The first answer counts; a later one is `409
+already-answered` with `answered_by`. When the answer is not from whoever has
+the task in hand, the host starts the work as theirs, and the response adds
+`started: true`, or `started: false` with `waits_for`. Other changes to
+somebody else's task are `403 not-giver`. Assignment records add `name`,
+`open_to_everyone`, `giver_id`, `holder_id`, `mine`, and for one a task made,
+`task`. Only a task's newest work goes on: an earlier one answers `409
+newer-piece`.
+
+Refusals are `{"detail", "reason"}`; the reasons are in
+`contracts/synth_task_refusals_contract.json`. A schedule that cannot be is
+refused as on the scheduled-task routes, with `detail.code`.
+
+---
 
 ### Channel connections
 

@@ -99,8 +99,8 @@ async def test_installed_list_detail_start_uses_original_sdk_controls_and_separa
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("entry", ["inline", "prompt"])
-async def test_installed_assign_words_reach_one_private_review_card(work_delivery, monkeypatch, entry):
+@pytest.mark.parametrize(("command", "entry"), [("/task", "inline"), ("/task", "prompt"), ("/assign", "inline"), ("/assign", "prompt")])
+async def test_installed_assign_words_reach_one_private_review_card(work_delivery, monkeypatch, command, entry):
     from sqlalchemy import func
 
     from app.telegram_bots.assign import DraftAssignment
@@ -119,7 +119,7 @@ async def test_installed_assign_words_reach_one_private_review_card(work_deliver
     async with e.db.sessions() as reader:
         before = await reader.scalar(select(func.count()).select_from(AgentWorkRow))
     try:
-        first = make_update(6121, account=e.link.chat_id, text="/assign" + (" " + words if entry == "inline" else ""))
+        first = make_update(6121, account=e.link.chat_id, text=command + (" " + words if entry == "inline" else ""))
         assert await e.channel.handle_update(first)
         await e.channel._drain_ingress()
         final = first

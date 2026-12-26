@@ -13,7 +13,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
-from sqlalchemy import delete, select, update
+from sqlalchemy import select, update
 from support.service_endpoint_stub import Grant
 from test_compose_user_assignment import account_storage as account_storage
 from test_compose_user_assignment import seated_accounts as seated_accounts
@@ -24,6 +24,7 @@ from test_synth_personal_connection_routes import installation as service_of
 from test_synth_personal_connection_runtime import conversation as conversation
 
 from app.connections.personal_grants import change_personal_grant
+from app.connections.store import ConnectionRefusal
 from app.gateway.auth.account_acts import OPERATOR
 from deerflow.agent_instances import connection_tools
 from deerflow.agent_instances.conversations import AGENT_EXECUTION_CONTEXT_KEY
@@ -390,12 +391,24 @@ async def test_a_choice_named_when_switching_on_replaces_the_saved_one(world, mo
     for named, then in (("with", "with"), (None, "with"), ("without", "without"), (None, "without")):
         await change_personal_grant(world.service, service, person, agent.id, "sample-mail", give=True, choice=named)
         assert await saved(world, world.owner) == then
-    async with world.sf.begin() as db:
-        await db.execute(delete(SynthConnectionGrantRow))
-    # The provider took the lists back while the person was signing in: what was chosen does not turn into everything.
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("before", [None, "with", "without"])
+async def test_less_is_not_given_once_the_provider_took_its_lists_back(world, monkeypatch, opened, before):
+    """What the person then reads after signing in is tested in ``test_connect_for_a_synth``."""
+    service, agent, _path = await switched(world, monkeypatch)
+    person = PrincipalRef("human", world.owner)
+    if before:
+        await change_personal_grant(world.service, service, person, agent.id, "sample-mail", give=True, choice=before)
     offer(service.catalog, actions=None)
-    await change_personal_grant(world.service, service, person, agent.id, "sample-mail", give=True, choice="without")
-    assert await saved(world, world.owner) == "without"
+    with pytest.raises(ConnectionRefusal) as refused:
+        await change_personal_grant(world.service, service, person, agent.id, "sample-mail", give=True, choice="without")
+    assert (refused.value.status, refused.value.reason) == (409, "no-choice")
+    assert refused.value.detail == "There is nothing to choose for Sample Mail right now."
+    # Off stays off, and what was saved is as it was.
+    async with world.sf() as db:
+        assert (await db.scalars(select(SynthConnectionGrantRow.choice))).all() == ([before] if before else [])
 
 
 @pytest.mark.asyncio

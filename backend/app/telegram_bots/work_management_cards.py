@@ -5,6 +5,7 @@ from dataclasses import replace
 from app.telegram_bots.callbacks import canonical_keyboard
 from app.telegram_bots.render import render
 from app.telegram_bots.split import split_html, visible_text
+from app.telegram_bots.task_relations import owns_the_synth
 from app.telegram_bots.work_view_sources import present_view
 from app.telegram_bots.work_views import WorkViewPresentation
 from deerflow.agent_instances import agent_access
@@ -31,6 +32,8 @@ def present_management(source, basis, link):
         html = render("work.change_title", locale, name=source.values["name"]) + "\n" + render("assign.card", locale, objective_full=draft["objective"], success_criteria=draft["success_criteria"])
         if source.values.get("due"):
             html += "\n" + render("assign.due", locale, due=source.values["due"])
+        if draft.get("due_text") and draft["due_text"] in draft["success_criteria"] and not owns_the_synth(data["detail"]["permissions"]):
+            html += "\n" + render("assign.due_note", locale, name=source.values["name"])
         if data.get("edit_failed"):
             html += "\n" + render("assign.draft_failed", locale)
         if phase == "unchanged":

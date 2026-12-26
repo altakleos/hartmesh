@@ -19,15 +19,16 @@ from test_timed_task_acts import STRANGER, TASKS, UNKNOWN, said
 from test_timed_task_acts import act as act
 from test_timed_task_acts import ask as ask
 from test_timed_task_owners import give_to
-from test_timed_task_views import _new_process, many
+from test_timed_task_views import _new_process, many, of
 from test_timed_task_views import read as read
 from test_work_execution import execution as execution
 
-from deerflow.agent_instances import timed_tasks
+from deerflow.agent_instances import timed_task_views, timed_tasks
 from deerflow.agent_instances.contract import ResidentBusy
 from deerflow.persistence.agent_instances.human_input import HumanInputRequestRow
 from deerflow.persistence.agent_instances.work import AgentWorkRow
-from deerflow.persistence.scheduled_task_details.model import ScheduledTaskDetailsRow
+from deerflow.persistence.scheduled_task_details.model import ScheduledTaskDetailsRow, ScheduledTaskPieceRow
+from deerflow.persistence.scheduled_task_runs.model import ScheduledTaskRunRow
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.usefixtures("open_tasks")]
 ATTENTION = "/api/attention"
@@ -153,6 +154,75 @@ async def test_while_the_next_time_only_waits_the_piece_before_is_what_is_opened
 
 async def a_file_is_gone(company):
     await company.write(ScheduledTaskDetailsRow, sources=[source(company.instance.home_id, "library/gone.txt")])
+
+
+# What happens, before which of the four queries, and where it is read.
+MOMENTS = [(then, point, "page") for then in ("the waiting time ends", "a later time ends", "a later time begins") for point in range(4)]
+MOMENTS += [("the working time ends", 3, "page"), ("a later time begins", 1, "person"), ("a later time begins", 1, "synth")]
+
+
+@pytest.mark.parametrize("then,point,where", MOMENTS)
+async def test_a_task_is_shown_as_it_was_at_one_moment(company, works, read, waits, opened, monkeypatch, then, point, where):
+    """Mixed, the page could name an end it does not show, which would count as seen."""
+    if company.sf.kw["bind"].dialect.name == "sqlite":
+        # As in the product: somebody who reads keeps nobody from writing.
+        async with company.sf.kw["bind"].connect() as connection:
+            await connection.exec_driver_sql("PRAGMA journal_mode=WAL")
+    await company.give()
+    if then == "the waiting time ends":
+        _no_room(company, monkeypatch, *[ResidentBusy("Analyst")] * 4)
+        await company.poll()
+    else:
+        await company.poll()
+        if then != "the working time ends":
+            await reports(works[0])
+            await company.poll()
+            await _new_process(company)
+        if then == "a later time ends":
+            await a_file_is_gone(company)
+
+    async def shown():
+        if where != "page":
+            (task,) = (await read("/api/tasks/scheduled" if where == "person" else of(company)))["tasks"]
+            return task
+        # The assignment on the page is read for itself.
+        return {name: value for name, value in (await read(f"{TASKS}/weekly")).items() if name != "piece"}
+
+    now, asked, happened = await shown(), [], []
+
+    def before(query):
+        async def asks(*args):
+            # The poll asks some of them, too.
+            if len(happened) != 1:
+                asked.append(query)
+            if len(asked) == point + 1 and not happened:
+                happened.append("begun")
+                if then == "the waiting time ends":
+                    await company.write(ScheduledTaskPieceRow, outcome="could_not_start", ended_at=datetime.now(UTC))
+                    await company.write(ScheduledTaskRunRow, status="failed")
+                elif then == "the working time ends":
+                    await reports(works[0])
+                    await company.poll()
+                else:
+                    await company.come_due()
+                    await company.poll()
+                happened.append("over")
+            return await query(*args)
+
+        return asks
+
+    with monkeypatch.context() as patch:
+        for name in ("_came_last", "_newest", "_pieces"):
+            patch.setattr(timed_task_views, name, before(getattr(timed_task_views, name)))
+        crossed = await shown()
+    later = await shown()
+    comes_to = {"a later time begins": "working", "the working time ends": "result"}.get(then, "could_not_start")
+    assert len(asked) == 4 and later["state"] == comes_to != now["state"]
+    assert crossed in (now, later)
+    if comes_to == "could_not_start" and crossed == now:
+        if now["key"] is not None:
+            await opened(now["key"])
+        assert await waits() == [("unfinished", "could_not_start")]
 
 
 @pytest.mark.parametrize("before", ["nothing", "an opened result"])

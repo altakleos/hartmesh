@@ -89,6 +89,10 @@ async def test_cold_selected_stop_only_cancels_its_actual_original_publication(w
         await asyncio.wait_for(reached.wait(), 5)
         await until(lambda: state.posts == 1)
         captured.append(next(iter(turns._turns.values())).record)
+        if retention:
+            # Their own task on somebody else's synth: its owner's buttons end work without a saved act.
+            async with e.db.sessions.begin() as writer:
+                await e.db.hold(writer, e.instance.id, e.actor.subject_id, "shared")
         assert await e.channel.handle_update(make_update(6502, account=e.link.chat_id, text="/stop"))
         async with e.db.sessions() as reader:
             card = await reader.scalar(select(TelegramOutboxRow).where(TelegramOutboxRow.payload["command_stop_intent"]["message_id"].as_integer() == 6502))

@@ -26,7 +26,7 @@
 # Everything else is copied through unchanged. Paths are literal because this
 # file cannot interpolate them: HARTMESH_DATA_DIR is therefore fixed at
 # /srv/hartmesh by this file (README: "Mount points").
-config_version: 71
+config_version: 72
 log_level: info
 
 models: []
@@ -393,9 +393,12 @@ verification:
 #     sandbox and a real report build, short enough that a run that never
 #     finishes frees the slot. The occurrence ends failed and says how long it
 #     had.
+#   - synth_max_run_seconds is the same bound for work a scheduled task starts on
+#     a synth: an hour, as such work does more than one question. It holds the
+#     one place meanwhile. Work a person starts or resumes has no bound.
 #   - queue_timeout_seconds is how long an occurrence may wait, measured from
 #     when it was admitted, behind the run ahead of it before it is failed:
-#     eight full-length runs.
+#     four full-length pieces of synth work. One value for every scheduled task.
 #   - Model calls keep the interactive numbers: a scheduled run does the work a
 #     person would ask for. The graph's step limit (recursion_limit, 1000; the
 #     lead-agent graph spends about 11 steps a model turn, so a run ends near
@@ -405,7 +408,8 @@ scheduler:
   enabled: true
   max_concurrent_runs: 1
   max_run_seconds: 900
-  queue_timeout_seconds: 7200
+  synth_max_run_seconds: 3600
+  queue_timeout_seconds: 14400
 
 tool_groups:
   - name: conversation

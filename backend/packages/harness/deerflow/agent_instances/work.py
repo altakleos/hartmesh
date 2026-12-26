@@ -87,9 +87,9 @@ class AgentWork:
         if parent.status == "active":
             return
         if parent.owner_id is None:
-            doing = f"{parent.name} is paused and has no owner, so its assignments cannot start or change until an administrator assigns an owner who resumes it."
+            doing = f"{parent.name} is paused and has no owner, so its tasks cannot start or change until an administrator assigns an owner who resumes it."
         else:
-            doing = f"{parent.name} is paused, so its assignments cannot start or change until {await self.agents.directory.person_name(parent.owner_id, session)} resumes it."
+            doing = f"{parent.name} is paused, so its tasks cannot start or change until {await self.agents.directory.person_name(parent.owner_id, session)} resumes it."
         raise WorkRefused(doing, reason="agent-not-active")
 
     @staticmethod
@@ -152,7 +152,7 @@ class AgentWork:
                 WorkSource.model_validate(source)
             blocker = WorkBlocker.model_validate(snapshot["blocker"]) if snapshot.get("blocker") is not None else None
             if blocker and blocker.assignment_revision != snapshot["assignment_revision"]:
-                raise ValueError("Blocker assignment changed")
+                raise ValueError("The blocker's task changed")
             outcome = WorkOutcome.model_validate(snapshot["outcome"]) if snapshot.get("outcome") is not None else None
             review = WorkReview.model_validate(snapshot["review"]) if snapshot.get("review") is not None else None
             if outcome:
@@ -238,8 +238,11 @@ class AgentWork:
                 stands = await task_access.standing(session, snapshot["id"])
                 value |= stands.seen_by(actor.subject_id)
                 # What Attention names for it, so that opening its page ends that waiting. One made at a set time has its task's.
-                news = await work_news.waiting(session, actor.subject_id, AgentWorkRow.id == snapshot["id"]) if value["mine"] and stands.task_id is None else []
-                value["news_key"] = news[0].key if news else None
+                over = value["attempt"] is not None and value["attempt"]["settled_at"] is not None
+                news = await work_news.waiting(session, actor.subject_id, AgentWorkRow.id == snapshot["id"]) if over and value["mine"] and stands.task_id is None else []
+                # An end that came while this was read is not in what the person is shown: named, it would count as seen.
+                shown = {snapshot.get("outcome_id") or value["attempt"]["id"]} if over else set()
+                value["news_key"] = next((one.key for one in news if one.key in shown), None)
         return self._execution_projection(value, execution_state)
 
     @staticmethod
@@ -351,7 +354,7 @@ class AgentWork:
             record = await self._project(session, actor, parent, self._snapshot(row), attempt=attempt)
             if web_detail and agent_access.manages(view.access):
                 record["brief_changed_at"] = _date(parent.brief_changed_at) if parent.brief_changed_at else None
-            if web_detail and attempt is not None and attempt.status in {"starting", "running"}:
+            if web_detail and attempt is not None and record["attempt"]["status"] in {"starting", "running"}:
                 record["attempt"]["started_at"] = _date(attempt.created_at)
                 if await timed_tasks.started_by_schedule(session, attempt):
                     record["attempt"]["by_schedule"] = True
@@ -497,7 +500,7 @@ class AgentWork:
 
     @staticmethod
     def _not_shared(parent):
-        return WorkRefused(f"Only files from {parent.name}'s library, from its assignments or from Company shared can be given to an assignment. Save the file to the library first.", reason="source-not-shared")
+        return WorkRefused(f"Only files from {parent.name}'s library, from its tasks or from Company shared can be given to a task. Save the file to the library first.", reason="source-not-shared")
 
     async def _blocks_decision(self, session, actor, parent, source):
         """Whether a decision waits for a source the person cannot read.
@@ -651,8 +654,6 @@ class AgentWork:
         answers = request.action in {"input", "decide"}
         if ready and request.action != "stop" and not answers:
             await self._require_in_hand(session, actor, view, work_id)
-            if request.model_fields_set & _OWNERS:
-                await self.agents.require_owner(view, view.access, session)
         if request.action == "stop":
             # A replay still dispatches cancellation, so authority must
             # be current even when the exact receipt already exists.
@@ -675,6 +676,11 @@ class AgentWork:
             await timed_tasks.require_newest(session, work_id, changes=request.action == "changes_requested")
         if row.revision != request.expected_revision or row.assignment_revision != request.expected_assignment_revision or row.revision >= 2147483647:
             raise WorkRevisionConflict("Work changed; reload before acting")
+        if ready and request.action != "stop" and not answers:
+            kept, asked = self._snapshot(row), {field: getattr(request, field) for field in _OWNERS & request.model_fields_set}
+            # Whoever sends them back as they are, as Telegram does with the due date, sets nothing.
+            if any(kept.get(field) != (_date(value) if isinstance(value, datetime) else value) for field, value in asked.items()):
+                await self.agents.require_owner(view, view.access, session)
         active_attempt = await session.scalar(select(AgentWorkAttemptRow).where(AgentWorkAttemptRow.work_id == row.id, AgentWorkAttemptRow.status.in_(UNRESOLVED)))
         if request.action == "stop" and (active_attempt is None or active_attempt.id != request.attempt_id or active_attempt.status not in {"starting", "running"}):
             raise Refusal("There is no running attempt to stop", reason="no-running-attempt", status=409)
@@ -738,7 +744,7 @@ class AgentWork:
             row.next_action = "The last work on this was interrupted. Check what it changed before you press Resume."
         elif action in {"edit", "reconcile_mandate"}:
             if row.status not in {"open", "blocked"}:
-                raise AgentConflict("Changes requested or Reopen is required before assignment edits")
+                raise AgentConflict("Changes requested or Reopen is required before the task is edited")
             if action == "edit":
                 if policy.review_required and request.review_required is False:
                     raise AgentConflict("The adopted policy requires review")

@@ -93,7 +93,7 @@ class WorkStartAdmissions:
             waiting_id = waiting_act(offered)
             fresh = await self.plans.reader.detail(link, displayed["id"], **({"ignore_activation": waiting_id} if waiting_id else {}))
             if any(not same_body(fresh.record.get(key), displayed.get(key)) for key in ("id", "objective", "success_criteria", "assignment_revision", "due_at")):
-                raise AgentConflict("Review the current assignment", reason="work-changed")
+                raise AgentConflict("Review the current task", reason="work-changed")
             controls = work_buttons(fresh.record, owner_id=link.owner_user_id, permissions=fresh.permissions, held=fresh.held, request=fresh.request, lifecycle_pending=fresh.lifecycle_pending)
             if not any(item.get("kind") == "work_start" for line in controls for item in line):
                 if fresh.record["status"] == "submitted" and fresh.request is not None and fresh.request["state"] == "pending" and fresh.request["purpose"] == "review":

@@ -35,7 +35,7 @@ from deerflow.agent_instances.task_name import task_name
 from deerflow.agent_instances.work_contract import Key, may_be_empty
 from deerflow.agent_instances.work_files import derived
 from deerflow.config.agents_config import AGENT_NAME_PATTERN, load_agent_config
-from deerflow.persistence.scheduled_task_details import NewTaskDetails, ScheduledTaskDetailsRepository
+from deerflow.persistence.scheduled_task_details import NewTaskDetails
 from deerflow.persistence.scheduled_tasks import ActiveScheduledTaskMutationConflict, ScheduledTaskQuotaExceeded
 from deerflow.persistence.scheduled_tasks.model import ScheduledTaskRunStatus
 from deerflow.scheduler.host_notes import RUN_ERROR_DELETED_WHILE_QUEUED, RUN_ERROR_PAUSED_WHILE_QUEUED
@@ -118,7 +118,7 @@ async def _with_run_state(request: Request, repo, tasks: list[dict[str, Any]]) -
 
 
 async def _with_words_beside(repo, tasks: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    return await ScheduledTaskDetailsRepository(repo._sf).words_beside(tasks) if timed_tasks.SYNTH_TASKS_READY else tasks
+    return await repo.words_beside(tasks) if timed_tasks.SYNTH_TASKS_READY else tasks
 
 
 async def _task_response(request: Request, repo, task: dict[str, Any]) -> dict[str, Any]:

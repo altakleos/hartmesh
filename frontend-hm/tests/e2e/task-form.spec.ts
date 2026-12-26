@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 
 import type { SynthView } from "../../src/core/agent-instances/synths";
 import { workRecord } from "../fixtures/agent-work";
@@ -227,7 +227,7 @@ async function open(
       await expect(form.locator(`option[value="${NOVA}"]`)).toHaveText(
         zh ? "Nova · 共享" : "Nova · Shared",
       );
-    if (!address.includes("/chats/"))
+    if (!/chats|assignment=new/.test(address))
       await expect(form.getByTestId("schedule-preview")).toBeVisible();
   }
   return { form, sent };
@@ -355,6 +355,84 @@ for (const zh of [false, true])
       expect(button.y >= text.y + text.height).toBe(large);
     });
 
+test("@phone at a synth it starts at the edge and its buttons stand at the foot", async ({
+  page,
+  isMobile,
+}) => {
+  const { form } = await open(page, {
+    address: `/workspace/instances?instance=${NOVA}&tab=work&assignment=new`,
+  });
+  for (const [width, height] of isMobile
+    ? [[360, 640]]
+    : [
+        [768, 1024],
+        [1280, 1100],
+      ]) {
+    await page.setViewportSize({ width: width!, height: height! });
+    const words = (await form.getByRole("textbox").first().boundingBox())!;
+    if (isMobile) expect(words).toMatchObject({ x: 16, width: 328 });
+    else {
+      expect(words.width).toBeLessThanOrEqual(640);
+      const cancel = form.getByRole("button", { name: "Cancel" });
+      expect((await cancel.boundingBox())!.width).toBeLessThan(200);
+    }
+    const start = form.getByRole("button", { name: "Start", exact: true });
+    const { y, height: tall } = (await start.boundingBox())!;
+    expect(Math.abs(height! - y - tall - 12)).toBeLessThanOrEqual(1);
+    await fits(page);
+  }
+});
+
+for (const zh of [false, true])
+  for (const [name, address] of [
+    [
+      "in a synth's tab",
+      `/workspace/instances?instance=${NOVA}&tab=work&assignment=new`,
+    ],
+    ["on the page", undefined],
+    ["in a window", `/workspace/chats/${MOCK_THREAD_ID}`],
+  ] as const)
+    for (const large of [false, true])
+      test(`@phone the buttons ${name} never cover what is typed, large text ${large}, Chinese ${zh}`, async ({
+        page,
+        isMobile,
+      }) => {
+        test.skip(!isMobile, "There is room");
+        await page.setViewportSize({ width: 360, height: 640 });
+        const { form } = await open(page, { zh, address });
+        if (large)
+          await page.addStyleTag({ content: "html{font-size:200%!important}" });
+        const foot = form.locator(":scope > div:last-of-type");
+        // How far the line that is typed on, the last one, reaches under the buttons.
+        const covered = async (field: Locator) => {
+          const end = await field.evaluate((area) => {
+            const { borderBottomWidth, paddingBottom } = getComputedStyle(area);
+            return (
+              area.getBoundingClientRect().bottom -
+              parseFloat(borderBottomWidth) -
+              parseFloat(paddingBottom)
+            );
+          });
+          return end - (await foot.boundingBox())!.y;
+        };
+        const words = form.getByRole("textbox").first();
+        await words.fill("Count one more shelf.\n".repeat(30));
+        await words.press("ControlOrMeta+End");
+        await page.keyboard.type("Then say what is missing.");
+        await expect.poll(() => covered(words)).toBeLessThanOrEqual(0);
+        const details = form.getByRole("button", {
+          name: zh ? "详细设置" : "Details",
+        });
+        if ((await details.getAttribute("aria-expanded")) === "false")
+          await details.press("Enter");
+        else await details.focus();
+        await page.keyboard.press("Tab");
+        const done = form.getByLabel(/^(How will you know|如何判断)/);
+        await expect(done).toBeFocused();
+        await expect.poll(() => covered(done)).toBeLessThanOrEqual(0);
+        await expect(done).toBeInViewport();
+      });
+
 const EDIT = "/workspace/scheduled-tasks?task=shelves&edit=1";
 const CHAT = `/workspace/chats/${MOCK_THREAD_ID}`;
 
@@ -381,6 +459,47 @@ for (const zh of [false, true])
         await fits(page);
       }
     });
+
+for (const zh of [false, true])
+  test(`@phone no day of the week is wider than another, Chinese ${zh}`, async ({
+    page,
+    isMobile,
+  }) => {
+    const { form } = await open(page, { zh });
+    await form
+      .locator("select", { has: page.locator('option[value="weekly"]') })
+      .selectOption("weekly");
+    const days = form.getByRole("group", {
+      name: zh ? "星期" : "On",
+      exact: true,
+    });
+    const rows = async () => {
+      const boxes = await days
+        .getByRole("button")
+        .evaluateAll((all) => all.map((day) => day.getBoundingClientRect()));
+      expect(boxes).toHaveLength(7);
+      const wide = boxes.map(({ width }) => width);
+      expect(Math.max(...wide) - Math.min(...wide)).toBeLessThan(1);
+      return new Set(boxes.map(({ top }) => Math.round(top))).size;
+    };
+    for (const width of isMobile ? [320, 360] : [1120]) {
+      await page.setViewportSize({ width, height: 800 });
+      expect(await rows()).toBe(1);
+      await fits(page);
+    }
+    if (!isMobile) return;
+    await page.addStyleTag({ content: "html{font-size:200%!important}" });
+    // They may take several rows, but none is stretched over a row of its own.
+    expect(await rows()).toBeGreaterThan(1);
+    await fits(page);
+    expect(
+      await days
+        .getByRole("button")
+        .evaluateAll((all) =>
+          all.every((day) => day.scrollWidth <= day.clientWidth),
+        ),
+    ).toBe(true);
+  });
 
 test("@phone a change of a synth's task sends only what is different", async ({
   page,

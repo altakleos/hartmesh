@@ -12,7 +12,7 @@ from test_agent_conversation_http import app_for
 from test_agent_instances import create, definition, pending_creation, share
 from test_agent_instances import instances as instances
 from test_agent_lifecycle import lifecycle_fixture
-from test_agent_work_records import command
+from test_agent_work_records import command, in_hand_of
 from test_agent_work_records import work as work
 from test_work_execution import activation
 from test_work_execution import execution as execution
@@ -503,6 +503,7 @@ async def test_a_hand_over_is_no_proof_that_an_attempt_was_contained(execution):
     current = await service.work.get(actor=ALICE, instance_id=admitted.instance.id, work_id=row["id"])
     key = operation()
     await hand_over(service.agents, actor=ALICE, instance_id=admitted.instance.id, operation_id=key, owner_id="bob")
+    await in_hand_of(sf, row, BOB)
     recover = command(current, "reconcile_attempt", attempt_id=attempt.attempt_id, containment_operation_id=key, note="Contained by the hand-over")
     with pytest.raises(AgentConflict, match="contained"):
         await service.work.command(actor=BOB, instance_id=admitted.instance.id, work_id=row["id"], request=recover)

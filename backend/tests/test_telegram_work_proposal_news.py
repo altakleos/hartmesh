@@ -4,6 +4,7 @@ from uuid import uuid4
 
 import pytest
 from _telegram_repository_test_support import db as db
+from _telegram_work_test_support import in_hand_of
 from sqlalchemy import select
 from test_telegram_bot_adapter import message
 from test_telegram_work_news_delivery import prepare
@@ -102,7 +103,7 @@ async def test_not_now_clears_only_the_acknowledged_keyboard_without_changing_wo
     if protected:
         show = await control("reveal")
         assert show.kind == "reveal"
-        assert [call for call in e.channel.bot.request.calls if call.endpoint == "sendMessage"][-1].parameters["text"] == "A new assignment is proposed."
+        assert [call for call in e.channel.bot.request.calls if call.endpoint == "sendMessage"][-1].parameters["text"] == "A new task is proposed."
         await press_work(e, show, message_id=2611)
         message(e.channel.bot.request, "editMessageText", identity=2611)
         clock.advance(2)
@@ -154,7 +155,9 @@ async def change_proposal(e, item, change):
         if change == "actor":
             event.actor_id = "foreign-principal"
         elif change == "attempt":
+            # Somebody else had the work done, and has what came of it in hand.
             (await writer.get(AgentWorkAttemptRow, event.request["attempt_id"])).requester_id = "foreign-requester"
+            await in_hand_of(writer, e.instance.id, "foreign-requester")
         elif change == "source":
             event.request = {**event.request, "source_work_id": item.work_id}
         elif change == "extra":

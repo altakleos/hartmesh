@@ -15,7 +15,7 @@ from deerflow.utils.file_io import await_drained
 
 logger = logging.getLogger(__name__)
 
-ACTIVATION_MESSAGE = "Work on the explicitly activated assignment. Read current Work context, follow the adopted mandate, and report progress, blockers or an outcome."
+ACTIVATION_MESSAGE = "Work on the explicitly activated task. Read current Work context, follow the adopted mandate, and report progress, blockers or an outcome."
 NOT_STARTED = "The work could not be started."
 
 

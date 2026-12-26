@@ -55,6 +55,9 @@ class TaskRepo:
     async def list_by_user_and_thread(self, user_id, thread_id):
         return [self.task]
 
+    async def words_beside(self, tasks):
+        return tasks
+
     async def automatic_runs_used_for(self, ids):
         return {}
 

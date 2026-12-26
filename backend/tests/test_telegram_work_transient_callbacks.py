@@ -95,7 +95,7 @@ async def test_storage_busy_waits_for_explicit_press_and_reuses_original_operati
     else:
         async with e.db.sessions.begin() as writer:
             if retry_state == "grant":
-                await e.db.hold(writer, e.instance.id, e.link.owner_user_id, "shared")
+                await e.db.hold(writer, e.instance.id, e.link.owner_user_id, "shared", with_tasks=True)
             elif retry_state == "cancel":
                 (await writer.get(TelegramActRow, callback.id)).cancel_requested_at = e.clock()
             elif retry_state == "pause":

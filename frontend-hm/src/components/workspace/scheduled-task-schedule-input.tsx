@@ -384,13 +384,13 @@ export function ScheduledTaskScheduleInput({
       {!once && preset === "weekly" && (
         <fieldset className="min-w-0">
           <legend className="mb-1 text-sm font-semibold">{copy.on}</legend>
-          <div className="flex flex-wrap gap-1">
+          <div className="grid grid-cols-[repeat(auto-fit,minmax(2.25rem,1fr))] gap-1">
             {WEEKDAYS.map((d, i) => (
               <button
                 type="button"
                 key={d}
                 data-theme-part="plain"
-                className="control-target aria-pressed:bg-accent aria-pressed:border-primary flex-1 rounded-lg border text-sm"
+                className="control-target aria-pressed:bg-accent aria-pressed:border-primary min-w-0! rounded-lg border text-sm before:w-full!"
                 aria-label={weekday(i, "long")}
                 aria-pressed={days?.includes(d) ?? false}
                 data-invalid={missingDays || undefined}

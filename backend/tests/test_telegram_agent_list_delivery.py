@@ -248,12 +248,12 @@ async def test_the_list_reads_what_the_bound_owner_owns(delivery, empty):
     assert e.observed and all(entry[2] == e.link.owner_user_id for entry in e.observed)
 
 
-@pytest.mark.parametrize("word", ["work", "assign", "status"])
+@pytest.mark.parametrize("word", ["work", "task", "assign", "status"])
 async def test_work_commands_only_point_to_the_other_chats(delivery, word):
     e = delivery
     assert await e.channel.handle_update(message(e, 1901, content="/" + word))
     e.request.enqueue("sendMessage", result=sent(e, identity=901))
     await drain(e)
     text = next(call.parameters["text"] for call in e.request.calls if call.endpoint == "sendMessage")
-    assert text == "This is the ordinary chat. /synths opens the chats of synths. Start and manage assignments on the web."
+    assert text == "This is the ordinary chat. /synths opens the chats of synths. Give and manage tasks on the web."
     assert e.observed == []

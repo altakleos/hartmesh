@@ -129,6 +129,11 @@ class SavedCompositeProof(SavedStartProof):
         self.family = DelegateFamily(effective.id, root.id) if self.consent is not None else None
         self.request = RequestPrimaryProof(owner.host.acts, link, root) if self.consent is None else None
 
+    @property
+    def task_id(self):
+        # The card was sent before there was an assignment, so it does not name the one it made.
+        return self.state["work_id"]
+
     def metadata_options(self):
         return {**super().metadata_options(), "execution_failure": self.execution_failure}
 

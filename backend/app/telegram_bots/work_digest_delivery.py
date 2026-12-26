@@ -10,6 +10,7 @@ from sqlalchemy import false, select
 
 from app.telegram_bots.attention_authority import prepare_attention
 from app.telegram_bots.callbacks import CallbackRefused, _validate_rows
+from app.telegram_bots.card_shape import same_buttons, same_parts
 from app.telegram_bots.digests import _members, validate
 from app.telegram_bots.notifications import aware, preference_skip
 from app.telegram_bots.producer import DeliveryClaimRetired, DeliveryRetry, PermanentDeliveryError, ProductSourceRetired, _item, _safe_json
@@ -68,8 +69,9 @@ def frozen_digest(captured, *, pending=False, acknowledged=False):
             ):
                 raise ValueError()
         parts, keyboard = recipes(basis, item.id)
-        if not same_body(parts, basis["parts"]) or not same_body(keyboard, basis["keyboard"]) or not same_body(keyboard, item.payload["product_keyboard_basis"]) or len(item.parts) != 1:
+        if not same_parts(basis["parts"], parts) or not same_buttons(basis["keyboard"], keyboard) or not same_body(basis["keyboard"], item.payload["product_keyboard_basis"]) or len(item.parts) != 1 or len(basis["parts"]) != 1:
             raise ValueError()
+        parts = basis["parts"]
         part = item.parts[0]
         metadata = {"part_id", "ordinal", "presentation_version", "state", "message_ids", "sent_at", "dispatched_at", "plain_fallback", "invalid_token_verification_pending", "callback_group_id"}
         if (

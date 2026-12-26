@@ -18,6 +18,7 @@ from deerflow.agent_instances.work_states import _before, _sign
 from deerflow.persistence.agent_instances.human_input import HumanInputRequestRow
 from deerflow.persistence.agent_instances.model import AgentInstanceRow
 from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkEventRow, AgentWorkRow
+from deerflow.persistence.readers import one_moment
 from deerflow.persistence.scheduled_task_details.model import Held, ScheduledTaskDetailsRow, ScheduledTaskPieceRow
 from deerflow.persistence.scheduled_task_runs.model import ScheduledTaskRunRow
 from deerflow.persistence.scheduled_task_runs.projection import date_used_up
@@ -73,9 +74,13 @@ async def _pieces(session, work_ids) -> dict[str, _Piece]:
     work_ids = set(work_ids) - {None}
     if not work_ids:
         return {}
-    rows = await session.execute(AgentWork._with_attempt(select(AgentWorkRow).where(AgentWorkRow.id.in_(work_ids))))
-    pieces = {work.id: _Piece(work, attempt) for work, attempt in rows}
-    question, event = HumanInputRequestRow, AgentWorkEventRow
+    rows = await session.execute(AgentWork._with_attempt(select(AgentWorkRow).where(AgentWorkRow.id.in_(work_ids))).execution_options(populate_existing=True))
+    return await _what_decides(session, {work.id: _Piece(work, attempt) for work, attempt in rows})
+
+
+async def _what_decides(session, pieces: dict[str, _Piece]) -> dict[str, _Piece]:
+    """Adds to assignments that are read already what was asked and ordered of them."""
+    question, event, work_ids = HumanInputRequestRow, AgentWorkEventRow, set(pieces)
     asked = select(question.work_id, question.state).where(question.work_id.in_(work_ids), question.state != "closed", question.purpose != "review")
     for work_id, state in await session.execute(asked):
         pieces[work_id].question = state
@@ -105,7 +110,7 @@ async def _newest(session, task_ids, *where) -> dict[str, tuple]:
     time, piece = ScheduledTaskRunRow, ScheduledTaskPieceRow
     last = select(piece.task_id, func.max(time.occurrence_seq).label("seq")).join(time, time.id == piece.occurrence_id).where(piece.task_id.in_(task_ids), *where).group_by(piece.task_id).subquery()
     query = select(time, piece).join(piece, piece.occurrence_id == time.id).join(last, (last.c.task_id == time.task_id) & (last.c.seq == time.occurrence_seq))
-    return {row.task_id: (row, beside) for row, beside in await session.execute(query)}
+    return {row.task_id: (row, beside) for row, beside in await session.execute(query.execution_options(populate_existing=True))}
 
 
 def _came_to_something():
@@ -130,7 +135,8 @@ async def _came_last(session, task_ids) -> dict[str, tuple]:
     # Read by their ids: joined to the search, PostgreSQL without statistics goes through every time.
     found = [time_id for time_id in await session.scalars(select(last).select_from(task).where(task.id.in_(task_ids))) if time_id is not None]
     query = select(time, piece).join(piece, piece.occurrence_id == time.id).where(time.id.in_(found))
-    return {row.task_id: (row, beside) for row, beside in await session.execute(query)}
+    # The session may hold the same time from before it ended.
+    return {row.task_id: (row, beside) for row, beside in await session.execute(query.execution_options(populate_existing=True))}
 
 
 def _time(row, beside, pieces) -> dict:
@@ -245,6 +251,8 @@ def _row(task, details, synth, newest, started, came, pieces, reader: str) -> di
 
 
 async def _rows(session, reader: str, *where) -> list[dict]:
+    """The session is one of ``one_moment``. A time can begin or end between two of these queries: the page would mix
+    before and after, and name an end it does not show, which counts as seen once the page is opened."""
     task, details, synth = ScheduledTaskRow, ScheduledTaskDetailsRow, AgentInstanceRow
     query = select(task, details, synth).join(details, details.task_id == task.id).join(synth, synth.id == details.instance_id)
     found = (await session.execute(query.where(task.context_mode == SYNTH_CONTEXT_MODE, synth.status != "deleted", *where).order_by(task.created_at.desc(), task.id.desc()))).all()
@@ -258,9 +266,10 @@ async def _rows(session, reader: str, *where) -> list[dict]:
     return [_row(row, given, of, newest.get(row.id), started.get(row.id), came.get(row.id), pieces, reader) for row, given, of in found]
 
 
-async def of_person(session, user_id: str) -> list[dict]:
+async def of_person(sessions, user_id: str) -> list[dict]:
     """The tasks of the synths a person owns."""
-    return await _rows(session, user_id, ScheduledTaskRow.user_id == user_id, task_access.holds_task(user_id))
+    async with one_moment(sessions) as session:
+        return await _rows(session, user_id, ScheduledTaskRow.user_id == user_id, task_access.holds_task(user_id))
 
 
 class TimedTaskViews:
@@ -270,7 +279,7 @@ class TimedTaskViews:
         self.work, self._sf = work, work._sf
 
     async def of_synth(self, *, actor, instance_id: str) -> list[dict]:
-        async with self._sf() as session:
+        async with one_moment(self._sf) as session:
             await self.work._parent(session, actor, instance_id)
             return await _rows(session, actor.subject_id, ScheduledTaskDetailsRow.instance_id == instance_id, task_access.reads_task(actor.subject_id))
 
@@ -281,7 +290,7 @@ class TimedTaskViews:
         return await self.work._parent(session, actor, instance_id)
 
     async def get(self, *, actor, task_id: str) -> dict:
-        async with self._sf() as session:
+        async with one_moment(self._sf) as session:
             parent, _view = await self._visible(session, actor, task_id)
             (row,) = await _rows(session, actor.subject_id, ScheduledTaskRow.id == task_id)
             task, details = await session.get(ScheduledTaskRow, task_id), await session.get(ScheduledTaskDetailsRow, task_id)

@@ -182,7 +182,7 @@ def test_text_catalog_locales_have_equal_keys():
 @pytest.mark.parametrize(
     ("key", "en", "zh"),
     [
-        ("denied.start", "Permission to start this assignment is missing. Ask an administrator.", "没有开始此任务的权限。请联系管理员。"),
+        ("denied.start", "Permission to start this task is missing. Ask an administrator.", "没有开始此任务的权限。请联系管理员。"),
         ("denied.permission", "Your account does not have the permission for this. Ask an administrator.", "你的账号没有执行此操作的权限。请联系管理员。"),
         (
             "file.out_busy",
@@ -259,13 +259,24 @@ def test_chat_texts_use_no_internal_term():
 @pytest.mark.parametrize(
     ("key", "en", "zh"),
     [
-        ("interrupted.reason.storage-recovery", "{name}'s workspace closed during this assignment. Check the files before continuing.", "{name}的工作区在这项任务期间关闭了。继续前请检查文件。"),
+        ("interrupted.reason.storage-recovery", "{name}'s workspace closed during this task. Check the files before continuing.", "{name}的工作区在这项任务期间关闭了。继续前请检查文件。"),
         ("refused.interrupted_recovery", "{name}'s workspace closed during this reply. Your message is kept. Check the files before continuing.", "{name}的工作区在这次回复期间关闭了。你的消息已保留。继续前请检查文件。"),
     ],
 )
 def test_file_recovery_reports_the_observed_interruption(key, en, zh):
     assert catalog("en")[key] == en
     assert catalog("zh-CN")[key] == zh
+
+
+# Two of these are about something else than a piece of work, one asks for that piece by a sentence of its own,
+# and two say who can resume in the very words of the browser.
+OTHER_RESUMING = {"agent.paused", "scheduled.paused", "task.newer.unfinished", "ask.saved_for", "ask.saved_for_nobody"}
+
+
+def test_resuming_has_one_name_in_chinese_and_it_is_the_one_in_the_browser():
+    named = {key for key, text in catalog("en").items() if re.search(r"\bresume\b", text, re.IGNORECASE)} - OTHER_RESUMING
+    assert {"label.resume", "label.confirm_resume", "label.save_resume", "summary.button.resume"} <= named
+    assert {key: catalog("zh-CN")[key] for key in named if "恢复执行" not in catalog("zh-CN")[key]} == {}
 
 
 def test_localized_templates_keep_the_same_placeholders_and_current_commands():
@@ -281,11 +292,11 @@ def test_localized_templates_keep_the_same_placeholders_and_current_commands():
     assert "- /settings sets when your synths may message you, and the language" in catalog("en")["help.chat"]
     assert "writes here first" in catalog("en")["help.agent"]
     assert "Deciding, accepting, allowing" in catalog("en")["link.conflict_over.agent"]
-    assert "changing or withdrawing an assignment" in catalog("en")["link.conflict_over.agent"]
+    assert "changing or withdrawing a task" in catalog("en")["link.conflict_over.agent"]
     for locale in ("en", "zh-CN"):
         for key in ("hello.synth", "help.agent", "settings.messages_questions", "settings.messages_off"):
             assert "/work" in catalog(locale)[key]
-        assert "/assign" in catalog(locale)["help.agent"]
+        assert "/task" in catalog(locale)["help.agent"]
         for key in ("help.agent", "help.custom_agent"):
             assert "/synths" not in catalog(locale)[key]
 
@@ -365,7 +376,7 @@ def test_synth_help_and_hello_hide_missing_roles(locale, sharing):
     help_ = render_plain("help.agent", locale, **values)
     assert "A & B" in hello and "A & B" in help_
     assert all(text not in hello + help_ for text in ("None", "()", "（）", "voice note", "语音消息"))
-    assert "/work" in hello and "/work" in help_ and "/assign" in help_
+    assert "/work" in hello and "/work" in help_ and "/task" in help_
     full = render_plain("privacy.full", locale, protected=True, **values)
     assert render_plain("privacy.protected", locale, **values) in full
 
@@ -373,9 +384,9 @@ def test_synth_help_and_hello_hide_missing_roles(locale, sharing):
 ENGLISH = {
     "private": "Only you can use Robin. It can never be shared.",
     "conversation": "Only you and Robin can read this conversation, here and in HartMesh on the web. Nobody can be added to it.",
-    "owner": "Robin remembers what it learns in every conversation and assignment, and may use it with anyone it is shared with, now or later. You can see and change what it remembers.",
-    "other": "Robin remembers what it learns in every conversation and assignment, and may use it with anyone it is shared with, now or later. owner@example.test can see and change what it remembers.",
-    "ownerless": "Robin remembers what it learns in every conversation and assignment, and may use it with anyone it is shared with, now or later. Its next owner will be able to see what it remembers.",
+    "owner": "Robin remembers what it learns in every conversation and task, and may use it with anyone it is shared with, now or later. You can see and change what it remembers.",
+    "other": "Robin remembers what it learns in every conversation and task, and may use it with anyone it is shared with, now or later. owner@example.test can see and change what it remembers.",
+    "ownerless": "Robin remembers what it learns in every conversation and task, and may use it with anyone it is shared with, now or later. Its next owner will be able to see what it remembers.",
 }
 CHINESE = {
     "private": "只有你能使用 Robin，它永远无法共享。",

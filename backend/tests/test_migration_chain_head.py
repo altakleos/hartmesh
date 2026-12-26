@@ -105,7 +105,8 @@ def test_the_step_two_import_keeps_upstreams_diamond_on_the_appended_chain():
         assert len(revision) <= 32, "alembic_version.version_num is VARCHAR(32)"
     fresh = [step.revision.revision for step in script._upgrade_revs("head", "base")]
     assert fresh[-1] == HEAD
-    assert script.get_revision(HEAD).down_revision == "0096_work_that_makes_news"
+    assert script.get_revision(HEAD).down_revision == "0097_results_count_from_now"
+    assert script.get_revision("0097_results_count_from_now").down_revision == "0096_work_that_makes_news"
     assert script.get_revision("0096_work_that_makes_news").down_revision == "0095_thread_model_choices"
     assert script.get_revision("0095_thread_model_choices").down_revision == "0094_first_page"
     assert script.get_revision("0094_first_page").down_revision == "0093_sign_in_choice"

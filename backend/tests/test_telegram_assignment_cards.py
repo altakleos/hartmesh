@@ -49,7 +49,7 @@ def test_tool_proposal_offers_just_answer_instead_of_discard():
     from app.telegram_bots.assignment_cards import present_assignment
 
     view = present_assignment(card(source="tool"), {"locale": "en"}, SimpleNamespace())
-    assert "Assignment proposed by Maya" in view.parts[0]["visible_text"]
+    assert "Task proposed by Maya" in view.parts[0]["visible_text"]
     assert [button["kind"] for button in view.keyboard[-1]] == ["assign_edit", "assign_answer"]
 
 

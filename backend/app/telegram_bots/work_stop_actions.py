@@ -9,7 +9,7 @@ from app.telegram_bots.authority import AccessOff, AuthorityUnavailable, Ceiling
 from app.telegram_bots.task_relations import may_stop
 from app.telegram_bots.work_stop_retries import STOP_REPEATS as STOP_REPEATS
 from app.telegram_bots.work_stop_retries import StopRetryMethods, capture_stop_scope
-from deerflow.agent_instances.contract import AgentConflict, AgentDenied, Refusal
+from deerflow.agent_instances.contract import AgentConflict, AgentDenied, MayNotDecide, Refusal
 from deerflow.agent_instances.work_contract import WorkCommand
 from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkRow
 from deerflow.persistence.telegram_bots.model import TelegramActRow, TelegramBotLinkRow, TelegramCallbackRow
@@ -244,7 +244,7 @@ class StopActionMethods(StopRetryMethods):
                     before_dispatch=guard,
                 )
                 updated = {**scope, "state": "settled" if result.state == "settled" else "requested" if result.state == "requested" else "ready", "run_id": result.run_id}
-        except (AgentDenied, AccessOff, CeilingRefused):
+        except (AgentDenied, MayNotDecide, AccessOff, CeilingRefused):
             updated = {**scope, "state": scope["state"] if scope["state"] in {"requested", "uncertain"} else "ended"}
             if updated["state"] == "ended" and scope["state"] == "ready":
                 updated["ended_from"] = "ready"

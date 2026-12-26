@@ -4,6 +4,7 @@ import asyncio
 from copy import deepcopy
 
 from app.telegram_bots.callbacks import CallbackRefused, _topic
+from app.telegram_bots.card_shape import same_buttons, same_parts
 from app.telegram_bots.links import prepare_publication_guard
 from app.telegram_bots.producer import ProductSourceRetired
 from app.telegram_bots.work_actions import WORK_ACT_KINDS, same_body
@@ -29,16 +30,16 @@ def retry_source(link, parent, basis, parts, keyboard):
             or basis["context"]["act"]["kind"] not in WORK_ACT_KINDS
             or (parent.work_id, parent.request_id) != (basis["context"]["work_id"], basis["context"]["request_id"])
             or not same_body(basis["destination"], {"chat_id": parent.chat_id, "message_thread_id": parent.message_thread_id})
-            or not same_body(basis["parts"], parts)
-            or not same_body(basis["keyboard"], keyboard)
-            or not same_body(parent.payload["product_keyboard_basis"], keyboard)
+            or not same_parts(basis["parts"], parts)
+            or not same_buttons(basis["keyboard"], keyboard)
+            or not same_body(parent.payload["product_keyboard_basis"], basis["keyboard"])
             or type(parent.payload["presentation_version"]) is not int
             or parent.payload["presentation_version"] != 0
-            or len(parent.parts) != len(parts)
+            or len(parent.parts) != len(basis["parts"])
             or not parts
         ):
             raise ValueError()
-        acknowledged_parts(parent, parts)
+        acknowledged_parts(parent, basis["parts"])
     except (KeyError, TypeError, ValueError):
         raise ProductSourceRetired() from None
 

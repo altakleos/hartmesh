@@ -871,8 +871,8 @@
      "What Maya is working on"
     ],
     [
-     "assign",
-     "Hand over a piece of work"
+     "task",
+     "Hand over a task"
     ],
     [
      "new",
@@ -936,7 +936,7 @@
     ]
    ],
    "texts": [
-    "Changing this assignment for Maya. Tap Edit and say what should be different.\nDo: Review the &lt;guide&gt;\nDone when: List\nthe gaps"
+    "Changing this task for Maya. Tap Edit and say what should be different.\nDo: Review the &lt;guide&gt;\nDone when: List\nthe gaps"
    ]
   },
   "edit question": {
@@ -957,13 +957,13 @@
     ]
    ],
    "texts": [
-    "New assignment for Maya\nDo: Review the &lt;guide&gt;\nDone when: List\nthe gaps\nOnly Maya's owner can set a due date, so the deadline stays in the text."
+    "New task for Maya\nDo: Review the &lt;guide&gt;\nDone when: List\nthe gaps\nOnly Maya's owner can set a due date, so the deadline stays in the text."
    ]
   },
   "proposed": {
    "buttons": [],
    "texts": [
-    "Proposed: a new assignment\nDo: Review the &lt;guide&gt;\nDone when: List\nthe gaps\nNot started."
+    "Proposed: a new task\nDo: Review the &lt;guide&gt;\nDone when: List\nthe gaps\nNot started."
    ]
   }
  },
@@ -989,8 +989,8 @@
      "查看 Maya 正在做的工作"
     ],
     [
-     "assign",
-     "交付一项工作"
+     "task",
+     "交付一项任务"
     ],
     [
      "new",

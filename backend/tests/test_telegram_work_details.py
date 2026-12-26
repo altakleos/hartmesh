@@ -24,7 +24,7 @@ async def test_detail_contains_complete_current_work_question_and_capabilities(w
     assert source.record["objective"] == e.work["objective"]
     assert source.record["success_criteria"] == e.work["success_criteria"]
     assert source.request["id"] == e.request["id"] and source.request["can_answer"]
-    assert source.permissions == "owner" and "agents:read" in source.held
+    assert source.permissions == "in-hand/owner" and "agents:read" in source.held
     assert not source.lifecycle_pending
     assert len(source.signature) == 64
 
@@ -85,12 +85,15 @@ async def test_detail_reads_an_attempt_in_the_assignments_conversation_which_nob
 
 
 @pytest.mark.asyncio
-async def test_a_question_waits_for_the_owner_whoever_it_names(work_pages):
+async def test_a_question_waits_for_whoever_reads_the_task_whoever_it_names(work_pages):
+    from _telegram_repository_test_support import given_by_somebody_gone
+    from sqlalchemy import update
+
     from app.gateway.auth.models import User
     from deerflow.persistence.agent_instances.human_input import HumanInputRequestRow
 
     e = work_pages
-    person = await e.live.users.create_user(User(email="detail-recipient@example.com"))
+    person = await e.live.users.create_user(User(email="detail-recipient@example.com", display_name="Casey"))
     before = await reader(e).detail(e.link, e.work["id"])
     assert before.request["can_answer"] and before.request["can_decide"]
     async with e.db.sessions.begin() as writer:
@@ -102,8 +105,17 @@ async def test_a_question_waits_for_the_owner_whoever_it_names(work_pages):
     assert await reader(e).detail(e.link, e.work["id"]) == before
     async with e.db.sessions.begin() as writer:
         await e.db.hold(writer, e.instance.id, e.actor.subject_id, "shared", next_owner=str(person.id))
-    after = await reader(e).detail(e.link, e.work["id"])
-    assert not after.request["can_answer"] and not after.request["can_decide"] and after.recipient == "detail-recipient@example.com"
+    # They gave the task and keep it, without the synth.
+    kept = await reader(e).detail(e.link, e.work["id"])
+    assert kept.permissions == "in-hand/shared" and kept.request["can_answer"] and kept.request["can_decide"]
+    async with e.db.sessions.begin() as writer:
+        await given_by_somebody_gone(writer, e.instance.id)
+    others = await reader(e).detail(e.link, e.work["id"])
+    assert others.permissions == "reads/shared" and others.request["can_answer"] and others.recipient == "Casey"
+    async with e.db.sessions.begin() as writer:
+        await writer.execute(update(AgentWorkRow).values(open_to_everyone=False))
+    with pytest.raises(AgentDenied):
+        await reader(e).detail(e.link, e.work["id"])
 
 
 @pytest.mark.asyncio

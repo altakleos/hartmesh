@@ -42,7 +42,7 @@ async def test_completed_acceptance_reads_exact_receipt_without_repeating_it(wor
     host = WorkOutcomeReader(e.reader, actions.acts)
     result = await host.read(e.link, done.id)
     assert result.act.id == done.id and result.act.body == done.body
-    assert result.permissions == "owner" and not result.attempt_unresolved
+    assert result.permissions == "in-hand/owner" and not result.attempt_unresolved
     assert result.source.request["state"] == "closed"
     assert result.act.result["review"]["accepted_at"]
     assert (await actions.acts._work_record(done.id)).attempts == done.attempts

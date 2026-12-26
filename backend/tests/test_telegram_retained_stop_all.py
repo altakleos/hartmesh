@@ -44,6 +44,9 @@ async def test_stop_all_waits_for_each_actual_refusal_delivery(capture_environme
                 await WorkExecution(human.work).reserve(execution=execution, work_id=work["id"], request=ActivateWork(operation_id=uuid4().hex, expected_revision=work["revision"], expected_assignment_revision=work["assignment_revision"]))
             )
         e.clock.advance(max(1, (datetime.fromisoformat(work["created_at"]) - e.clock.now()).total_seconds() + 1))
+        # Their own tasks on somebody else's synth: its owner's buttons end work without a saved act.
+        async with e.e.sf.begin() as writer:
+            await e.hold(writer, e.instance.id, e.link.owner_user_id, "shared")
         assert await e.channel.handle_update(Update.de_json(update_payload(7050, message_id=7050, account=PERSON, text="/stop"), e.channel.bot))
         await e.channel._drain_ingress()
         await asyncio.wait_for(_delivered(e.e, e.host, e.clock), 30)

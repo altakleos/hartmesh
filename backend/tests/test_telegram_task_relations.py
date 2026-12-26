@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 from _telegram_repository_test_support import db as db
-from _telegram_work_test_support import previous_owner
+from _telegram_work_test_support import before_tasks
 from sqlalchemy import select
 from test_telegram_work_actions import actions as actions
 from test_telegram_work_event_intents import activate, intents, request, setup
@@ -91,9 +91,10 @@ def test_only_whoever_has_a_task_starts_and_changes_it(held, shown):
 
 def test_until_scheduled_tasks_are_ready_no_query_changes():
     query = select(AgentWorkRow)
-    assert task_relations.with_relations(query, "toni") is query
-    assert task_relations.with_relations(query, "toni", work_id="a" * 32) is query
-    assert task_relations.holder_name(AgentWorkRow.id, "toni", AgentInstanceRow.owner_id) is AgentInstanceRow.owner_id
+    with before_tasks():
+        assert task_relations.with_relations(query, "toni") is query
+        assert task_relations.with_relations(query, "toni", work_id="a" * 32) is query
+        assert task_relations.holder_name(AgentWorkRow.id, "toni", AgentInstanceRow.owner_id) is AgentInstanceRow.owner_id
 
 
 async def given(e, person, *, opened=True, off=False, sharing="shared"):
@@ -107,6 +108,12 @@ async def given(e, person, *, opened=True, off=False, sharing="shared"):
             from datetime import UTC, datetime
 
             writer.add(DisabledIdentityRow(issuer=LOCAL_ACCOUNT_ISSUER, subject=person.subject_id, disabled_at=datetime.now(UTC)))
+
+
+async def handed_over(e, person):
+    """The synth is ``person``'s now, and its former owner keeps the tasks they gave."""
+    async with e.db.sessions.begin() as writer:
+        await e.db.hold(writer, e.instance.id, e.actor.subject_id, "shared", next_owner=person.subject_id)
 
 
 def told(rows):
@@ -132,8 +139,8 @@ async def test_a_question_waits_for_everyone_who_reads_the_task(actions, monkeyp
     else:
         await given(e, e.actor, opened=False)
         reads = True
-        async with previous_owner(e, peer):
-            await worker.tick()
+        await handed_over(e, peer)
+        await worker.tick()
     assert told(await intents(e)) == ({key} if reads else set())
 
 
@@ -175,6 +182,6 @@ async def test_reviews_and_failures_go_to_whoever_has_the_task_only(actions, mon
     else:
         await given(e, e.actor, opened=False)
         expected = {key}
-        async with previous_owner(e, peer):
-            await worker.tick()
+        await handed_over(e, peer)
+        await worker.tick()
     assert {found for found in told(await intents(e)) - before if not found.startswith("status.")} == expected

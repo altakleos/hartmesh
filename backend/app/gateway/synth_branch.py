@@ -31,7 +31,7 @@ logger = logging.getLogger(__name__)
 WORKSPACE_CLONE_MODE = "synth_working_folder"
 _KIND_REFUSALS = {
     "telegram": lambda binding: Refusal("This conversation is held through Telegram, so nobody can be added to it.", reason="telegram-conversation"),
-    "assignment": lambda binding: Refusal("This conversation belongs to an assignment. Use the assignment's actions on the Assignments tab instead.", reason="assignment-conversation", work_id=binding.work_id),
+    "assignment": lambda binding: Refusal("This conversation belongs to a task. Use the task's actions on the Tasks tab instead.", reason="assignment-conversation", work_id=binding.work_id),
 }
 
 

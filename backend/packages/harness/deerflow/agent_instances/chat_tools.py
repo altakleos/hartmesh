@@ -1,7 +1,6 @@
 """Artifact-only chat offers; clients own presentation and explicit consent."""
 
 import json
-import re
 from datetime import datetime
 from hashlib import sha256
 from typing import Annotated, Literal
@@ -12,7 +11,6 @@ from langgraph.graph import END
 from langgraph.types import Command
 from pydantic import Field, StringConstraints, field_validator, model_serializer
 
-from deerflow.agent_instances import timed_tasks
 from deerflow.agent_instances.conversations import AGENT_EXECUTION_CONTEXT_KEY, AgentExecution
 from deerflow.agent_instances.run_paths import run_paths
 from deerflow.agent_instances.work_contract import Statement, StrictModel, WorkSource
@@ -26,7 +24,7 @@ def show_web_page(page: WebPageKey, runtime: ToolRuntime[dict | None]) -> ToolMe
     """Offer the person a link that opens one page of the web app.
 
     Use it when the person asks for something that is done on a page: the files,
-    what is remembered, earlier conversations, assignment history, a synth's
+    what is remembered, earlier conversations, a synth's tasks, a synth's
     settings and who it is shared with, creating a synth, Telegram bots,
     scheduled tasks, the account. Answer what you can answer yourself. Name the
     page; never write an address.
@@ -47,15 +45,7 @@ def chat_tools(execution: AgentExecution) -> list:
     """Tools for a normal conversation with a synth."""
     if execution.work is not None:
         return [show_web_page, save_to_library]
-    return [show_web_page, save_to_library, as_tasks_are_read(propose_assignment, "everyone with access to you can", "whoever can read the assignment can")]
-
-
-def as_tasks_are_read(tool, before, now):
-    """The tool as the model reads it, with what is true once an assignment may be closed to others."""
-    if not timed_tasks.SYNTH_TASKS_READY:
-        return tool
-    # The words may be on two lines.
-    return tool.model_copy(update={"description": re.sub(r"\s+".join(before.split()), now, tool.description)})
+    return [show_web_page, save_to_library, propose_assignment]
 
 
 _HELPER_REFUSAL = "Only the synth itself can save to the library, not a helper."
@@ -172,10 +162,10 @@ class ProposeAssignment(StrictModel):
 
 @tool
 def propose_assignment(proposal: ProposeAssignment, runtime: ToolRuntime[dict | None]) -> Command | ToolMessage:
-    """Show the person a card that proposes a tracked assignment.
+    """Show the person a card that proposes a tracked task.
 
-    Call it when the person hands over a piece of work with a result to review
-    or a deadline. Do not call it for a question, a quick look-up, or when the
+    With people, always call it a task. Call this tool when the person hands
+    over a piece of work with a result to review or a deadline. Do not call it for a question, a quick look-up, or when the
     person says to do it now in this conversation. The card is only a proposal:
     nothing is saved or started until the person confirms it. After calling it,
     write nothing more. If the person then says to do it here, do it here and
@@ -184,17 +174,17 @@ def propose_assignment(proposal: ProposeAssignment, runtime: ToolRuntime[dict | 
     zone's offset; a day without a time is 18:00. Otherwise leave it empty and
     put the person's words in due_text. files: the files of this conversation
     the work needs, as absolute paths in your working directory. They are copied
-    to the assignment when the person confirms it, and everyone with access to
-    you can then open them.
+    to the task when the person confirms it, and whoever may open the task can
+    then open them.
     """
     marks = proposal_marks(runtime.state.get("messages", []))
     response = marks.get("assignment_card_response")
     identity = runtime.tool_call_id
     if isinstance(response, dict) and response.get("choice") == "answer_here":
-        return ToolMessage(name="propose_assignment", tool_call_id=identity, content="The person chose to have this done here. Do it now. Do not propose an assignment for it.")
+        return ToolMessage(name="propose_assignment", tool_call_id=identity, content="The person chose to have this done here. Do it now. Do not propose a task for it.")
     cards = marks.get("shows_cards")
     if not isinstance(cards, list) or "assignment_card" not in cards:
-        return ToolMessage(name="propose_assignment", tool_call_id=identity, content="This conversation cannot show an assignment card. Do the request here.")
+        return ToolMessage(name="propose_assignment", tool_call_id=identity, content="This conversation cannot show a task card. Do the request here.")
     if proposal.files:
         workspace = (run_paths(runtime.context) or {}).get("workspace_path")
         elsewhere = next((path for path in proposal.files if workspace is None or not path.startswith(workspace + "/")), None)

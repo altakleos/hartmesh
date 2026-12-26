@@ -70,7 +70,7 @@ async def test_role_requires_access_valid_definition_suffix_and_current_catalog(
         assert "Private" not in str(result)
 
 
-MEMORY = "remembers what it learns in every conversation and assignment, and may use it with anyone it is shared with, now or later."
+MEMORY = "remembers what it learns in every conversation and task, and may use it with anyone it is shared with, now or later."
 
 
 async def shown(e, key):
@@ -154,7 +154,7 @@ async def test_help_privacy_and_pages_use_current_instance_grants(presentation):
     assert not any("tab=access" in url for url in pages)
 
 
-@pytest.mark.parametrize(("locale", "terms"), [("en-US", ("memory", "files", "assignments")), ("zh-CN", ("记忆", "文件", "任务"))])
+@pytest.mark.parametrize(("locale", "terms"), [("en-US", ("memory", "files", "tasks")), ("zh-CN", ("记忆", "文件", "任务"))])
 async def test_new_conversation_explains_retained_agent_data(presentation, monkeypatch, locale, terms):
     from types import SimpleNamespace
     from unittest.mock import AsyncMock
@@ -191,9 +191,9 @@ async def test_synth_profile_names_it_and_registers_current_menu(presentation, s
     script(e)
     assert await ProfileSync(e.services).push(e.link)
     menu = sent(e, "setMyCommands")["commands"]
-    assert [item["command"] for item in menu] == ["work", "assign", "new", "stop", "settings", "help"]
+    assert [item["command"] for item in menu] == ["work", "task", "new", "stop", "settings", "help"]
     assert menu[0]["description"] == ("What Fixture employee is working on" if locale == "en-US" else "查看 Fixture employee 正在做的工作")
-    assert menu[1]["description"] == ("Hand over a piece of work" if locale == "en-US" else "交付一项工作")
+    assert menu[1]["description"] == ("Hand over a task" if locale == "en-US" else "交付一项任务")
     assert menu[3]["description"] == ("Stop what is in progress" if locale == "en-US" else "停止正在进行的工作")
     assert "status" not in {item["command"] for item in menu}
     assert "Synth" in sent(e, "setMyShortDescription")["short_description"]
@@ -203,7 +203,7 @@ async def test_synth_profile_names_it_and_registers_current_menu(presentation, s
 
 
 @pytest.mark.parametrize("locale", ["en-US", "zh-CN"])
-@pytest.mark.parametrize("version", [3, 4])
+@pytest.mark.parametrize("version", [3, 5])
 async def test_an_earlier_profile_gets_the_current_menu_once_on_startup(presentation, locale, version):
     from test_telegram_profile import count, script, sent
 
@@ -220,8 +220,8 @@ async def test_an_earlier_profile_gets_the_current_menu_once_on_startup(presenta
     script(e)
     sync = ProfileSync(e.services)
     await sync.push_owed()
-    assert [item["command"] for item in sent(e, "setMyCommands")["commands"]] == ["work", "assign", "new", "stop", "settings", "help"]
-    assert (await e.db.links.get(e.link.id)).profile_version == 5
+    assert [item["command"] for item in sent(e, "setMyCommands")["commands"]] == ["work", "task", "new", "stop", "settings", "help"]
+    assert (await e.db.links.get(e.link.id)).profile_version == 6
     assert count(e, "setMyCommands") == 1
     await sync.push_owed()
     assert count(e, "setMyCommands") == 1

@@ -84,7 +84,7 @@ test("a proposal in a Telegram conversation displays passive details", async ({
   const card = page.getByTestId("assignment-card");
   await expect(card).toBeVisible({ timeout: 30000 });
   await expect(
-    card.getByRole("link", { name: "Assignments", exact: true }),
+    card.getByRole("link", { name: "Tasks", exact: true }),
   ).toHaveAttribute("href", `/workspace/instances?instance=${id}&tab=work`);
   await expect(card.getByRole("button")).toHaveCount(0);
   await expect(card).toContainText("This message saved and started nothing");

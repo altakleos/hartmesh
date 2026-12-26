@@ -1091,7 +1091,7 @@ describe("other people's closed tasks", () => {
     server.othersLimit = 2;
     server.others = many(7);
     const { client } = await tab({}, undefined, id);
-    await screen.findByText("This assignment is not available to you.");
+    await screen.findByText("This task is not available to you.");
     expect(readOthers().filter((url) => url.includes("cursor=6"))).toHaveLength(
       1,
     );

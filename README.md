@@ -202,7 +202,7 @@ attribution and recheck current access.
 After an operator closes a workspace, the next message confirms its original
 containment before preparing a replacement; uncertain cleanup keeps it unavailable.
 See [the file API](docs/AGENT_EXECUTION.md#direct-agent-file-writes). Open **Synths**
-for Conversations, Files and Assignments. The owner also has Settings for its brief,
+for Conversations, Files and Tasks. The owner also has Settings for its brief,
 people, connections, memory and Telegram. In a synth's **Files** tab, choose **Library** or **My conversations**.
 Open a file to read it, download it or choose **More** for copies and other actions.
 Owners can use **Add** to upload files or create a folder, and **More → Edit** to
@@ -294,45 +294,45 @@ remain pending. Resuming rechecks current rights. New synths start with their ow
 empty files and memory. A conversation disables Send when the synth's storage is
 full and checks for room again. Files from before the upgrade include dotfiles.
 
-[Assignments](docs/AGENT_WORK.md) let everyone with access to a synth give it
+[Tasks](docs/AGENT_WORK.md) let everyone with access to a synth give it
 objectives with success criteria, see them all, and start work on them; every synth
 takes them, with no switch. **Work on this** and **Resume** explicitly
-start an attempt, in the assignment's own conversation, which everyone with access
-reads; saving an assignment or response never starts a run. The owner edits,
-decides, accepts and answers the synth's questions. An assignment names files of the
-synth's library, of its assignments or of the designated Company shared folder. Files of a conversation
+start an attempt, in the task's own conversation, which everyone with access
+reads; saving a task or response never starts a run. The owner edits,
+decides, accepts and answers the synth's questions. A task names files of the
+synth's library, of its tasks or of the designated Company shared folder. Files of a conversation
 are copied to it when it is given from there.
 
-Open **Assignments** to see work waiting for a person, open assignments and
-finished ones. Even an old assignment stays in view while it is unfinished.
-**Done** shows the five most recently finished assignments. Use **Show older**
-to see more. Choose **New assignment**, describe the work and how to check
-the result, then choose **Save assignment**. **Add a file** lets you pick a file
-from the synth's library. To change an assignment, open its page and choose
+Open **Tasks** to see work waiting for a person, open tasks and
+finished ones. Even an old task stays in view while it is unfinished.
+**Done** shows the five most recently finished tasks. Use **Show older**
+to see more. Choose **New task**, describe the work and how to check
+the result, then choose **Save task**. **Add a file** lets you pick a file
+from the synth's library. To change a task, open its page and choose
 **Edit…**, then **Save changes**. If the synth's brief has changed, the owner
-can check whether the assignment still fits. The confirmation shows the local
+can check whether the task still fits. The confirmation shows the local
 date of the change when the service recorded it.
 
-On the assignment page, owners can answer questions with a choice, text or a
+On the task page, owners can answer questions with a choice, text or a
 file from the synth, record a decision, and review a report. Clear an optional
 choice to send a different answer. While a save waits for uploads you can remove
 a file to leave it out. An answer can include up to 16 files. **Save only** leaves
 the work waiting. **Save and resume** starts a separate run after the answer is
 confirmed. Decisions and requests for changes offer the same choice when work
-can start. Everyone with access can read saved answers. The assignment identifies
+can start. Everyone with access can read saved answers. The task names
 who answered or decided even after an ownership change. Once work resumes, the
 list shows the running attempt and its start time. Only unsent answer text
-is kept in the current browser tab, separately for each account and assignment.
-New assignment text also survives browser Back in the same tab for that account
+is kept in the current browser tab, separately for each account and task.
+New task text also survives browser Back in the same tab for that account
 and synth. Saving or explicitly discarding it clears the draft. A progress update
-during an edit may require a second save. The assignment version stays pinned
+during an edit may require a second save. The task version stays pinned
 so a concurrent rewrite cannot be overwritten.
 If a refresh fails, the page keeps your work and offers **Try again**. You can
 keep typing. If the synth replaces a question, review it before saving your draft.
 
 A reviewer’s request-for-changes note stays in later attempts’ context until the
-result is accepted or the assignment is cancelled or reopened.
-In an agent bot, Start on an assignment awaiting review opens the current full
+result is accepted or the task is cancelled or reopened.
+In an agent bot, Start on a task awaiting review opens the current full
 review, including permitted result files, even with proactive notifications off.
 Review controls become available after the complete reply arrives; accepting a
 result still requires confirmation.
@@ -341,10 +341,10 @@ status, with the existing access-loss notice taking precedence.
 Change and Withdraw explain lost permissions when pressed. A denied Stop keeps
 the original attempt and identifies its requester only with current access.
 If permissions change after a preview, Start and Save explain missing access
-without showing assignment contents. Restored access requires another press.
+without showing task contents. Restored access requires another press.
 Saved Starts report current lifecycle and execution-readiness refusals. When
 access and execution are restored, a fresh preview requires a new Start press.
-Unattempted saved assignments explain current lifecycle and permission loss
+Unattempted saved tasks explain current lifecycle and permission loss
 while preserving their original Save or Save and Start operation.
 Saved Change, Withdraw and Stop refusals explain current permission loss without
 reissuing the command. Typed Stop replies remain tied to every selected attempt.
@@ -359,7 +359,7 @@ Current access controls Work visibility. In Work and Attention, select a
 referenced filename to open that file if you still have read access to its Space.
 Uncertain execution requires qualified containment and explicit recovery.
 The Work command API can stop one exact running attempt without cancelling the
-assignment. It requires the run cancellation capability, and the owner or
+task. It requires the run cancellation capability, and the owner or
 that attempt's requester with current access. Delayed cancellation stays tied
 to the original attempt; its acknowledgment keeps Stop pending until that attempt
 settles. Work attempts run autonomously:
@@ -373,7 +373,7 @@ Synths read blocked-site events through their prepared
 workspace provider, so manager prompts and denied-result details reach the same
 conversation path without reading another workspace's events.
 [Attention](docs/HUMAN_INPUT_REQUESTS.md) gives a synth's owner its
-questions, decisions and results to review. Open a row to answer on the assignment
+questions, decisions and results to review. Open a row to answer on the task
 without losing your place. **Answered** shows replies awaiting pickup. **All**
 includes closed questions and those from shared synths. Saving alone starts no run. Domain rules remain in skills and optional trusted plugins.
 
@@ -1399,7 +1399,7 @@ If a file change has been pending for five minutes, the owner can open the
 synth’s **Files** tab, inspect the affected path
 and choose **Accept the files as they are**. This closes the workspace and
 keeps the files in their current state. A running program can leave a file
-unfinished. A reply already in progress may still arrive. For an assignment,
+unfinished. A reply already in progress may still arrive. For a task,
 check its status before continuing. Check the destination folder before
 repeating the file change. The tab confirms when the synth can work again
 after checking both the Home and execution availability. An interrupted
@@ -1520,7 +1520,7 @@ an agent or abandoning its lifecycle operation remains possible when only its
 files Space is unverified. Generic Space actions cannot archive or delete the
 files of an agent that still exists. Work records expose execution availability,
 workspace readiness and containment receipts; capacity counts include hidden
-assignments while their details require access.
+tasks while their details require access.
 
 Deleting a synth marks its files deleted atomically, then tries to reclaim its
 storage slot. The response reports `space_released`. Uncertain cleanup stays
@@ -2403,7 +2403,7 @@ message, even when two messages use the same filename. Pending messages and
 their filenames appear above the composer. You can remove a message while it
 waits. In a synth conversation, the person who started the current chat turn
 can queue a follow-up. Its files go to that conversation’s working folder.
-Scheduled runs, Work assignments and other autonomous runs keep their usual wait.
+Scheduled runs, tasks of synths and other autonomous runs keep their usual wait.
 
 In an ordinary chat, choose **Steer** to send a text update to the current
 task. Active tool calls finish first, and native subagents pause at a safe
@@ -2609,11 +2609,11 @@ first currently connectable next target. Deletion notices remain visible until
 Settings closes. Agent avatars share Telegram bot initials and colors.
 
 In a synth chat, starting a new conversation keeps the synth’s
-memory, files and assignments. After **Confirm** or **Confirm and resume**, the
+memory, files and tasks. After **Confirm** or **Confirm and resume**, the
 decision receipt shows what you chose and when you decided, in your Telegram
-settings timezone. A due time on a saved assignment always includes its day.
+settings timezone. A due time on a saved task always includes its day.
 Telegram names the provider only for administrators. A protected availability
-notice reveals the assignment after
+notice reveals the task after
 you tap **Show**. Starting it requires a separate press.
 
 Every synth has a Telegram setting. Its owner can allow Telegram, prevent forwarding
@@ -2625,8 +2625,8 @@ The ordinary bot offers `/synths`, which lists at most twenty synths: those the 
 owns first, then those shared with them. Names link to the person’s bot or its Telegram
 settings row. Waiting counts include only questions the person can answer, which are
 those of the synths they own. Queued lists recheck access before delivery,
-and obsolete lists retire without delaying later replies. `/work`, `/assign` and
-`/status` point to those chats. Starting an assignment requires a separate action.
+and obsolete lists retire without delaying later replies. `/work`, `/task` and
+`/status` point to those chats. Starting a task requires a separate action.
 Every bot receives the updated command menu at the next start.
 
 The first message and `/privacy` say who reads the conversation. On a shared synth they
@@ -2642,13 +2642,13 @@ writes to commit or roll back and return their database connections.
 Connected synths can message you when a question,
 result or problem needs your attention. The owner replies to questions, reviews complete
 results and files, decides, accepts results and requests changes. Decisions and acceptance require explicit confirmation;
-answering a question never starts or resumes an assignment. Type `/work` (or
-`/status`) to list assignments and open their details. Detail cards offer Start,
-Resume and Stop when your current access allows them. Use `/assign` followed by
+answering a question never starts or resumes a task. Type `/work` (or
+`/status`) to list tasks and open their details. Detail cards offer Start,
+Resume and Stop when your current access allows them. Use `/task` followed by
 your instructions, or answer its prompt with text or voice, to review a private
 draft before saving or starting it. A result's suggested next step, including
 on a reviewer’s result card, offers
-Make this an assignment: review and edit its private draft, then explicitly Save
+Make this a task: review and edit its private draft, then explicitly Save
 or Start it. This works for everyone who has access to the synth, whoever owns it
 now, as long as the result on the card is still current: once the result has been
 accepted, the press tells everyone that nothing is waiting on it. Without access,
@@ -2660,54 +2660,54 @@ an Edit prompt also accepts a voice note and shows its transcript with the revis
 draft. Saving an edit or confirming withdrawal is a separate gesture. Stopping targets the selected attempt;
 a newer attempt cannot inherit an earlier cancellation request. An acknowledgement
 of the request is separate from confirmed settlement.
-Discarding a spoken assignment answer replaces the transcript and buttons with
-a confirmation in your language. The assignment question stays open.
-Late text and voice replies to closed assignment or Edit prompts stay held until
+Discarding a spoken task answer replaces the transcript and buttons with
+a confirmation in your language. The task question stays open.
+Late text and voice replies to closed task or Edit prompts stay held until
 you choose Reopen, Send as new message or Discard. Reopen shows the current full
 preview and asks for a fresh answer; it does not submit the held words.
-Status messages offer Stop for their own active attempt. An assignment you stopped
+Status messages offer Stop for their own active attempt. A task you stopped
 offers Resume beneath its complete current preview; ended attempts lose Stop.
-Eligible assignment news also offers Start or Resume beneath the complete current
+Eligible task news also offers Start or Resume beneath the complete current
 objective and success criteria. The button becomes usable after every preview
 part is delivered, and retains its original event through restart.
-If an assignment changes before you press Start, the bot shows its complete
+If a task changes before you press Start, the bot shows its complete
 current preview and asks for a new Start press. An older button without a saved
-assignment version also refreshes the preview before it can start work.
-Start runs the assignment in its own conversation. If the synth changes during
-admission, Start can make one bounded recovery while preserving the assignment you
+task version also refreshes the preview before it can start work.
+Start runs the task in its own conversation. If the synth changes during
+admission, Start can make one bounded recovery while preserving the task you
 approved. An uncertain launch retains its original operation; Cancel fences its recovery
 too. A Start saved before the upgrade is not sent: the chat says so, and you start again.
 Eligible saved answers, decisions and requests for changes also offer Resume
 beneath the current preview. The owner can open Change after a cannot-help reply
 or an attempt that ended without a result; saving the edit remains a separate press.
-When an answer and running assignments are active, `/stop` offers The answer,
-an assignment, or Everything. With only assignments, choose one or Everything
+When an answer and running tasks are active, `/stop` offers The answer,
+a task, or Everything. With only tasks, choose one or Everything
 when several can be stopped. Choices retain their original targets through
 restart; a later answer or attempt cannot inherit them. Expired choices require
 a new gesture, while an uncertain cancellation keeps its original receipt.
-Ordinary messages continue into the conversation when no assignment prompt is waiting.
-A handover can produce a proposed assignment card. Start now, Save for later and Edit remain explicit
+Ordinary messages continue into the conversation when no task prompt is waiting.
+A handover can produce a proposed task card. Start now, Save for later and Edit remain explicit
 choices; Just answer continues in the same conversation. The proposal itself
-saves no assignment and starts no work.
-Agent-bot menus put `/work` and `/assign` first; `/status` remains a typed alias.
+saves no task and starts no work.
+Agent-bot menus put `/work` and `/task` first; `/status` remains a typed alias.
 Existing connected bots receive the updated menu at their next start.
 
-Capacity counts include every occupied place. Running assignment details require
+Capacity counts include every occupied place. Running task details require
 access to the corresponding synth. Missing start dates
 or requesters stay unknown.
 When a Start is waiting for a place, the bot offers a fresh Start button when
 capacity becomes available. This service message arrives even with proactive
 notifications disabled. Work still waits for the person's press.
 
-An assignment proposal retained in a Telegram conversation appears as a read-only
+A task proposal retained in a Telegram conversation appears as a read-only
 card when opened in the browser. It shows the objective, success criteria and
 any mentioned deadline, with a link to Work. Confirmation belongs to the original
 Telegram card; displaying the proposal saves and starts nothing.
 An active goal waits for the person's choice when a supported client presents a
-proposal; proposing an assignment does not complete the goal.
+proposal; proposing a task does not complete the goal.
 Proposal preparation binds the card to its original message and run. An unreadable
 or conflicting source stays held; it cannot create another draft or silently save Work.
-The backend's assignment-control services retain a confirmed save and its original
+The backend's task-control services retain a confirmed save and its original
 Start request through restart. Uncertain starts keep their original identity;
 cancelling a pending request does not claim that a committed start was undone.
 Recovery replies qualify the original confirmed card and its saved child operation.
@@ -2718,15 +2718,15 @@ the saved answer or decision keeps its own receipt and delivery, while Resume
 retains one original activation request. Ordinary answers keep saving without starting.
 Managed agent bots offer these combined confirmations where current access permits.
 If saving succeeds but Start cannot be admitted, the save remains confirmed and
-the bot explains current access, assignment settings or workspace availability.
+the bot explains current access, task settings or workspace availability.
 Restoring access does not restart that old request; starting later requires a
 fresh current preview and press. Saved decision and spoken-answer requests that
-expire show the current assignment separately, explaining that the original
+expire show the current task separately, explaining that the original
 Start window ended; starting again creates a new request.
-Spoken assignment prompts reuse the private draft flow, preserving the original
+Spoken task prompts reuse the private draft flow, preserving the original
 prompt and displaying the heard text before the complete review card and its controls.
 
-![Assignment proposal in a synthetic conversation](docs/images/assignment-proposal.png)
+![Task proposal in a synthetic conversation](docs/images/assignment-proposal.png)
 
 Notifications follow current access and the synth's Telegram policy. A question goes
 to the synth's owner, in the chat, the morning summary and the count of waiting items. Protected
@@ -2734,7 +2734,7 @@ notifications reveal their details only after Show, and their files remain
 protected. Digests combine related notices, progress messages follow the current
 attempt, and optional morning summaries show completed work and items waiting
 for you. Summary Start and Resume buttons and saved-answer reminders open the
-current assignment preview; starting still takes a separate press there. A summary
+current task preview; starting still takes a separate press there. A summary
 with omitted waiting items opens the first native Work-list page. A summary with
 nothing to report sends no message.
 
@@ -2859,7 +2859,7 @@ gets a plain answer instead.
 **Questions.** Bots present clarification choices, typed alternatives and forms with a
 review step before Send. Free-text questions accept an ordinary chat reply. A
 blocked-site request offers temporary permission or refusal. For a synth, the prompt explains that allowing the site covers all of its conversations
-and assignments for the time shown. `/new` and `/stop` close
+and tasks for the time shown. `/new` and `/stop` close
 the current input, while other commands leave forms and cards open. A reply to an old
 prompt asks first before it becomes new input, and a button press that cannot act says
 why.
@@ -5992,6 +5992,20 @@ Enable background polling with `config.yaml -> scheduler.enabled`. Manual trigge
 
 In the task form, switching an hourly, daily, weekly, or monthly schedule to **Custom cron** starts from its current timing, including selected weekdays or day of the month. Switching back to Custom cron after preset edits uses those edits rather than an older expression.
 
+### Tasks of your synths
+
+A scheduled task can also be done by one of your synths. In **New scheduled
+task**, choose who does it, then **Once** or **Repeats**, at most once a day.
+The synth works on its own, with its brief, memory, files and connections, and
+only its owner sets its times. Each result of a repeating task waits in
+**Attention** until you open it.
+
+A task is yours alone unless you switch on **Open to everyone**. Then everyone
+who can use the synth can open it and answer its questions, and the first
+answer counts. A synth's owner sees that other people's closed tasks exist and
+can stop one that is being worked on, but cannot read it. See
+[the guide](docs/guide/scheduled-tasks.md#tasks-of-your-synths).
+
 ### Control proactive IM notifications
 
 Open **Settings → Notifications → IM notifications** to turn scheduled-task
@@ -6135,7 +6149,7 @@ strict. This policy also applies when conversation schedule tools are disabled;
 it does not authorize sensitive actions or substitute for user authorization.
 
 
-Scheduled runs and assignments use `scheduler.recursion_limit` in `config.yaml` (default `1000`, matching the web UI's interactive budget). Values above `max_recursion_limit` are clamped. This field is read when the run starts, so the next one picks it up without a Gateway restart. An assignment that uses it up stays open, and its page says so.
+Scheduled runs and tasks use `scheduler.recursion_limit` in `config.yaml` (default `1000`, matching the web UI's interactive budget). Values above `max_recursion_limit` are clamped. This field is read when the run starts, so the next one picks it up without a Gateway restart. A task that uses it up stays open, and its page says so.
 
 When a scheduled occurrence reaches its configured time limit, its failed outcome
 and timeout explanation remain in the history even if the worker reports a late

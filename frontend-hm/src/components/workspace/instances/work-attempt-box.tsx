@@ -408,7 +408,7 @@ function AttemptBox({
   return (
     <section
       aria-label={copy.execution(name)}
-      className={`relative space-y-3 rounded-xl p-4 pl-11 wrap-anywhere ${label === "failed" ? "bg-destructive/10" : attempt.contained || label === "notStarted" || label === "noResult" || label === "uncertain" ? "bg-amber-500/10" : "bg-accent"}`}
+      className={`relative space-y-3 rounded-xl p-4 pl-11 wrap-anywhere ${label === "failed" || time?.state === "error" || time?.state === "time_limit" ? "bg-destructive/10" : attempt.contained || label === "notStarted" || label === "noResult" || label === "uncertain" ? "bg-amber-500/10" : "bg-accent"}`}
       ref={status}
       tabIndex={-1}
     >
@@ -455,7 +455,13 @@ function AttemptBox({
       {label === "noResult" &&
         record.status === "open" &&
         !record.human_input_request_id &&
-        !lines && <p>{copy.endedWithoutReport(name)}</p>}
+        !lines && (
+          <p>
+            {holder.isOwner || canResume
+              ? copy.endedWithoutReport(name, manager || holder.isOwner)
+              : copy.endedWithoutReportReader(name, holder.owner)}
+          </p>
+        )}
       {time && (lines?.[1] ?? time.again) && (
         <p>{[lines?.[1], time.again].filter(Boolean).join(gap)}</p>
       )}

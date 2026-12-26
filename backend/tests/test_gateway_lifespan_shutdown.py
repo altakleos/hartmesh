@@ -1102,6 +1102,7 @@ def _notification_startup_config(*, channel_connections_enabled: bool = True):
             queue_timeout_seconds=3600,
             # HartMesh's wall-clock bound on a scheduled run (run_time_bound).
             max_run_seconds=None,
+            synth_max_run_seconds=None,
         ),
         run_ownership=SimpleNamespace(grace_seconds=30),
         channel_connections=ChannelConnectionsConfig.model_validate({"enabled": channel_connections_enabled}),

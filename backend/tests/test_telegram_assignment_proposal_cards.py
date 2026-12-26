@@ -160,7 +160,7 @@ async def test_proposal_adopts_one_private_draft_and_original_primary(proposal_c
         mark = await reader.get(TelegramInboundMarkRow, (e.link.id, e.proposal_input.message_id, e.link.chat_id))
         assert mark.outbox_id == e.identity and mark.route_complete and mark.state == "reply_pending"
         assert not any(part.get("message_ids") for part in row.parts)
-        assert "Assignment proposed by" in row.parts[0]["visible_text"]
+        assert "Task proposed by" in row.parts[0]["visible_text"]
     assert await selected(e, "assign_answer") is not None
 
 

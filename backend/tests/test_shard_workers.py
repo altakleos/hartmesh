@@ -218,6 +218,22 @@ def test_the_reported_line_names_the_test_when_a_stack_dump_follows_it(tmp_path:
     assert shard_workers.last_line(tmp_path / "absent.log") == ""
 
 
+def test_a_test_that_hangs_ends_its_worker_with_a_stack_and_fails_the_shard(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    project = _project(tmp_path, monkeypatch, files=2)
+    (project / "tests" / "test_m0.py").write_text(WAITING, encoding="utf-8")
+    lines: list[str] = []
+
+    # The options of the Makefile's TEST_STALL, with a shorter wait.
+    limit = ["-o", "faulthandler_timeout=2", "-o", "faulthandler_exit_on_timeout=true"]
+    result = shard_workers.run("1/1", 2, tmp_path / "results", "unit", ["-p", "no:cacheprovider", "tests/", "-v", *limit], heartbeat=0.2, write=lines.append)
+
+    assert result == 1
+    log = "\n".join(lines)
+    assert "tests/test_m0.py::test_waits Timeout" in log and " in test_waits" in log
+    # A hang is not retried: it would only take the same time again.
+    assert any(line.startswith("===== not retried: worker 1 of 2 ended with exit code 1") for line in lines)
+
+
 def test_a_stopped_launcher_ends_its_workers_and_prints_what_they_wrote(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     project = _project(tmp_path, monkeypatch, files=2)
     for index in (0, 1):

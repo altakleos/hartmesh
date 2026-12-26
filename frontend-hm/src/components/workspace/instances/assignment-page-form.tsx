@@ -38,6 +38,13 @@ function localDate(value?: string | null) {
     : "";
 }
 
+const pathsOf = (sources: VisibleWorkSource[]) =>
+  JSON.stringify(
+    sources.map((source) =>
+      source.kind === "space_file" ? [source.space_id, source.path] : null,
+    ),
+  );
+
 type DraftText = { objective: string; criteria: string };
 export function restoredText(key: string | undefined) {
   if (!key) return;
@@ -151,12 +158,34 @@ export function AssignmentPageForm({
   const invalidCriteria = submitted && !draft.criteria.trim();
   const unavailable =
     sourcesChanged && sources.some((source) => source.kind === "unavailable");
+  // It ended meanwhile. While an answer is awaited or missing, that is told first.
+  const end =
+    basis &&
+    !saving &&
+    !retry &&
+    (record?.status === "cancelled" || record?.status === "completed")
+      ? record.status
+      : null;
+  // Also after an answer that was lost, what was typed can be stored.
+  const stored =
+    !!end &&
+    !!record &&
+    draft.objective.trim() === record.objective &&
+    draft.criteria.trim() === record.success_criteria &&
+    draft.responsibility === (record.responsibility ?? "") &&
+    (!manager ||
+      (draft.priority === record.priority &&
+        draft.review === record.review_required &&
+        draft.due === localDate(record.due_at))) &&
+    (!sourcesChanged || pathsOf(sources) === pathsOf(record.sources));
+  const ended = end && copy[stored ? "ended" : "editEnded"][end];
   const dirty =
-    retry !== undefined ||
-    (basis ? sourcesChanged : sources.length > 0) ||
-    (Object.keys(initial) as Array<keyof typeof initial>).some(
-      (field) => draft[field] !== initial[field],
-    );
+    !stored &&
+    (retry !== undefined ||
+      (basis ? sourcesChanged : sources.length > 0) ||
+      (Object.keys(initial) as Array<keyof typeof initial>).some(
+        (field) => draft[field] !== initial[field],
+      ));
   const guard = useWorkspaceNavigationGuard();
   const interceptLeave = useCallback(
     (href: string, trigger: HTMLElement) => {
@@ -181,14 +210,6 @@ export function AssignmentPageForm({
     !!record?.human_input_request_id ||
     (!!record?.blocker && !record.blocker.resolution);
   const warnAtSave = openQuestion && error === copy.stale;
-  // It ended meanwhile. While an answer is awaited or missing, that is told first.
-  const ended =
-    basis &&
-    !saving &&
-    !retry &&
-    (record?.status === "cancelled" || record?.status === "completed")
-      ? copy.editEnded[record.status]
-      : null;
   const refused = !saving && !ended && (!!error || !!retry);
   useLayoutEffect(() => {
     if (refused) refusal.current?.focus({ preventScroll: true });

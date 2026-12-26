@@ -166,7 +166,7 @@ class EditDraftProjection:
         ):
             raise ProductSourceRetired()
         if self.staged and ((work.revision, work.assignment_revision) != (row.body["expected_revision"], row.body["expected_assignment_revision"]) or work.status not in {"open", "blocked"}):
-            raise AgentConflict("Review the current assignment", reason="changed")
+            raise AgentConflict("Review the current task", reason="changed")
 
 
 class EditCommandProof:

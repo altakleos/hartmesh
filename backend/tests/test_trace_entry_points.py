@@ -57,6 +57,9 @@ class _StubTaskRepo:
     async def update_after_launch(self, *_args, **_kwargs):
         return None
 
+    async def words_beside(self, tasks):
+        return [{**task, "done_when": None} for task in tasks]
+
 
 class _StubRunRepo:
     async def list_queued_runs(self, *, limit, **_kwargs):

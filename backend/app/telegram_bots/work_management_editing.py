@@ -17,6 +17,7 @@ from app.telegram_bots.callbacks import CallbackRefused, Prompts
 from app.telegram_bots.inbox import InboxRow
 from app.telegram_bots.links import prepare_publication_guard
 from app.telegram_bots.producer import ProductSourceRetired, _item, keyboard_cleanup_row
+from app.telegram_bots.task_relations import owns_the_synth
 from app.telegram_bots.work_actions import _ACT_SCOPE, same_body, thaw
 from app.telegram_bots.work_edit_drafts import edit_signature, snapshot_edit
 from app.telegram_bots.work_input_capture import accepted_text
@@ -38,6 +39,20 @@ logger = logging.getLogger(__name__)
 class ManagementEditInput:
     id: str
     phase: str
+
+
+def _keeps_the_date(proposal, previous):
+    """A correction by somebody who doesn't own the synth: its owner's due date stays, and a deadline they wrote stays in the text, as in a new task.
+
+    ``None`` if the text has no room for it.
+    """
+    criteria = proposal.success_criteria
+    if proposal.due_text and proposal.due_text not in criteria:
+        criteria = f"{criteria}\n\n{proposal.due_text}".strip()
+    try:
+        return DraftAssignment.model_validate({**proposal.model_dump(), "due_at": previous.due_at, "success_criteria": criteria})
+    except ValueError:
+        return None
 
 
 class ManagementPromptPlans(WorkNewsPlans):
@@ -220,6 +235,8 @@ class WorkManagementEdits:
                     raise ProductSourceRetired()
                 previous = DraftAssignment.model_validate(source.work["root"]["body"]["draft"])
                 proposal = await draft_assignment(basis["words"], agent_name=source.values["name"], settings=settings, config=self.outbox.config, previous=previous, now=self.outbox.clock(), before_dispatch=before_dispatch)
+                if proposal is not None and not owns_the_synth(detail.permissions):
+                    proposal = _keeps_the_date(proposal, previous)
                 if proposal is None:
                     async with self.callbacks.writer(link, guard) as writer:
                         prompt = await admission(writer, "extracting")

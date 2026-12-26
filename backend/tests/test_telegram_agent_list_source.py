@@ -125,6 +125,7 @@ async def test_waiting_counts_the_owners_questions_whoever_they_name_and_needs_t
     from deerflow.agent_instances.work import AgentWork
     from deerflow.agent_instances.work_contract import DelegateWork
     from deerflow.persistence.agent_instances.model import AgentDefinitionRevisionRow, AgentInstanceRow
+    from deerflow.persistence.agent_instances.work import AgentWorkRow
     from deerflow.spaces.contract import PrincipalRef
 
     e = lists
@@ -166,6 +167,7 @@ async def test_waiting_counts_the_owners_questions_whoever_they_name_and_needs_t
         assert result.details[e.instance_id].waiting == 0
     async with e.db.sessions.begin() as writer:
         await e.db.hold_every(writer, e.link.owner_user_id, "shared")
+        (await writer.get(AgentWorkRow, record["id"])).giver_id = "somebody-else"
     result = await agent_list_source.read_list(e.services, e.link, before_read=e.list_current)
     assert result.details[e.instance_id].waiting == 0
 

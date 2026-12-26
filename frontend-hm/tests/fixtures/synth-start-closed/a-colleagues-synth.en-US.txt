@@ -12,7 +12,7 @@
   - list:
     - listitem: Attach a file to give it to Researcher.
     - listitem:
-      - link "Give it an assignment on its Assignments tab.":
+      - link "Give it a task on its Tasks tab.":
         - /url: /workspace/instances?instance=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&tab=work
   - group:
     - group
@@ -50,12 +50,12 @@
     - text: "Owner: Alex Rivera ·"
     - link "Shared with nobody":
       - /url: /workspace/instances?instance=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&tab=settings&section=people
-  - paragraph: Researcher remembers what it learns in every conversation and assignment, and may use it with anyone it is shared with, now or later. Alex Rivera can see and change what it remembers.
+  - paragraph: Researcher remembers what it learns in every conversation and task, and may use it with anyone it is shared with, now or later. Alex Rivera can see and change what it remembers.
   - button "New conversation"
   - tablist "Researcher":
     - tab "Conversations"
     - tab "Files"
-    - tab "Assignments"
+    - tab "Tasks"
     - tab "Settings" [selected]
   - tabpanel "Settings":
     - link "Brief Research carefully and explain evidence.":
@@ -66,7 +66,7 @@
       - /url: /workspace/instances?instance=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&tab=settings&section=connections
     - link "Your connections 1 switched on":
       - /url: /workspace/instances?instance=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&tab=settings&section=my-connections
-    - paragraph: Nothing starts Researcher on a schedule. It works when someone sends a message or starts an assignment.
+    - paragraph: Nothing starts Researcher on a schedule. It works when someone sends a message or starts a task.
     - region "Brief":
       - heading "Brief" [level=2]
       - paragraph: The standing instructions Alex Rivera gave Researcher. Only its owner can change them.

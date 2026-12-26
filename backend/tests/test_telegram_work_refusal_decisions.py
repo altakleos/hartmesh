@@ -2,7 +2,9 @@
 
 import asyncio
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from types import SimpleNamespace
+from uuid import uuid4
 
 import pytest
 from _config_singleton_guard import restore_config_singletons  # noqa: F401 -- autouse fixture
@@ -14,7 +16,11 @@ from test_telegram_supervisor import _supervisor_logging as _supervisor_logging
 
 from app.telegram_bots.producer import ProductSourceRetired
 from app.telegram_bots.work_callback_denials import DenialProjection, permissions_for, validate_intent
+from deerflow.agent_instances.human_input import HumanInput
+from deerflow.agent_instances.work import AgentWork
+from deerflow.agent_instances.work_contract import DelegateWork
 from deerflow.persistence.agent_instances.model import AgentInstanceRow
+from deerflow.spaces.contract import PrincipalRef
 
 
 @pytest.mark.asyncio
@@ -24,6 +30,10 @@ async def test_saved_refusals_follow_current_grants_lifecycle_and_routes(capture
     async with installed_worker(capture_environment, monkeypatch, tmp_path) as e:
         metadata = e.host.work_saved_refusals.metadata
         owner = e.link.owner_user_id
+        human = HumanInput(AgentWork(e.app.state.agent_instances))
+        given = DelegateWork(operation_id=uuid4().hex, objective="Review the guide", success_criteria="Report verified gaps")
+        work = await human.work.delegate(actor=PrincipalRef("human", owner), instance_id=e.instance.id, request=given)
+        metadata = partial(metadata, work_id=work["id"])
 
         async def check(edit, cancel, stop, *, active=False):
             required = frozenset({"agents:write", "runs:cancel"})
@@ -37,8 +47,12 @@ async def test_saved_refusals_follow_current_grants_lifecycle_and_routes(capture
         await check(None, None, None)
         async with e.e.sf.begin() as writer:
             await e.hold(writer, e.instance.id, owner, "shared")
-        # Losing management still allows the requester to stop their own attempt.
-        await check("denied.change", "denied.withdraw", None)
+        # Whoever gave the task keeps it without the synth.
+        await check(None, None, None)
+        async with e.e.sf.begin() as writer:
+            await e.hold(writer, e.instance.id, owner, "shared", with_tasks=True)
+        # Once it is somebody else's, having started the work gives no say in it.
+        await check("denied.change", "denied.withdraw", "stop.not_yours")
         async with e.e.sf.begin() as writer:
             await e.hold(writer, e.instance.id, owner, None)
         await check("access.agent_off", "access.agent_off", "access.agent_off")

@@ -7,15 +7,22 @@ import { usePeople } from "@/core/people/hooks";
 
 class PersonNames extends Map<string, string | null> {
   private readonly subjects = new Map<string, string>();
+  private readonly bare = new Map<string, string>();
 
   standIn(id: string, label: string) {
     this.set(id, label);
     this.subjects.set(id, sentenceSubject(null, label));
   }
 
-  override get(id: string, position?: "sentence") {
-    if (position === "sentence" && this.subjects.has(id))
-      return this.subjects.get(id);
+  former(id: string, name: string, marked: string) {
+    this.set(id, marked);
+    this.bare.set(id, name);
+  }
+
+  /** `bare` begins a sentence that says itself that the account is off. */
+  override get(id: string, position?: "sentence" | "bare") {
+    if (position === "bare" && this.bare.has(id)) return this.bare.get(id);
+    if (position && this.subjects.has(id)) return this.subjects.get(id);
     return super.get(id);
   }
 }
@@ -35,7 +42,8 @@ export function usePersonNames(ids: readonly string[], inline = false) {
     else {
       const trimmed = result.person.name?.trim();
       const name = trimmed?.length ? trimmed : result.person.email;
-      names.set(id, result.person.active ? name : t.people.formerNamed(name));
+      if (result.person.active) names.set(id, name);
+      else names.former(id, name, t.people.formerNamed(name));
     }
   }
   return names;

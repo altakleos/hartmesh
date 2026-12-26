@@ -1,9 +1,9 @@
-"""Tasks that a synth does at set times. They are built in parts, and no setting opens them before the last one.
+"""Tasks that a synth does at set times.
 
-Read ``SYNTH_TASKS_READY`` through this module at the moment of use, never by
-name at import. Closed, every released answer and text stays as it was; until
-then ``GET /api/features`` says nothing of them. It stops making, starting and
-showing them, nothing else.
+``SYNTH_TASKS_READY`` opens them, and no setting does. Read it through this
+module at the moment of use, never by name at import. Closed, nothing makes,
+starts or shows them, and ``GET /api/features`` says nothing of them. What is
+stored stays.
 """
 
 from datetime import UTC, datetime
@@ -21,7 +21,7 @@ from deerflow.persistence.scheduled_task_runs.model import ScheduledTaskRunRow
 from deerflow.persistence.scheduled_tasks.model import ACTIVE_RUN_STATUSES, TERMINAL_TASK_STATUSES, ScheduledTaskRow
 from deerflow.runtime.run_origin import origin_kind_of
 
-SYNTH_TASKS_READY = False
+SYNTH_TASKS_READY = True
 
 # States in which work waits for "Resume", which the date of a one-time task does as well.
 GOES_ON = frozenset({"answered", "changes"})

@@ -186,8 +186,24 @@ async def _database(dialect, tmp_path):
                 await admin.dispose()
 
 
-async def hold(session, instance_id, user_id, held, *, next_owner=None):
-    """Give one person ``"owner"``, ``"shared"`` or no access; a synth they stop owning goes to the next owner, if any."""
+async def given_by_somebody_gone(session, instance_id):
+    """The account of whoever gave the synth's tasks was deleted: its owner has them in hand, and they go with the synth.
+
+    They are open, so whoever loses the synth still reads them.
+    """
+    gone = uuid4().hex
+    session.add(UserRow(id=gone, email=f"{gone}@example.com", system_role="user", released_at=datetime.now(UTC)))
+    await session.flush()
+    await session.execute(update(AgentWorkRow).where(AgentWorkRow.instance_id == instance_id).values(giver_id=gone, open_to_everyone=True))
+
+
+async def hold(session, instance_id, user_id, held, *, next_owner=None, with_tasks=False):
+    """Give one person ``"owner"``, ``"shared"`` or no access; a synth they stop owning goes to the next owner, if any.
+
+    They keep the tasks they gave, unless ``with_tasks``: then its owner had them from somebody who is gone, and they go with it.
+    """
+    if with_tasks:
+        await given_by_somebody_gone(session, instance_id)
     row, shared = await session.get(AgentInstanceRow, instance_id), await session.get(AgentInstanceGrantRow, (instance_id, user_id))
     if row.sharing == "private" and (held == "shared" or (held == "owner") != (row.owner_id == user_id)):
         # Only a shared synth has other people or changes hands, and its tasks are open to them.
