@@ -65,18 +65,23 @@ function Composer({
   agentModel,
   isLoading = false,
   isUnread = false,
+  threadId = "thread-1",
 }: {
   first: Choice;
   agentModel?: string;
   isLoading?: boolean;
   isUnread?: boolean;
+  threadId?: string;
 }) {
   const [choice, setChoice] = useState(first);
   const chatChoice: ChatChoice = {
     isLoading,
     isUnread,
     choice,
-    context: choiceContext(choice),
+    // Not known: neither a model nor a thinking time.
+    context: isLoading
+      ? { model_name: undefined, mode: undefined, model_choice: {} }
+      : choiceContext(choice),
     newChats: null,
     newChatsState: "known",
     unsaved: null,
@@ -90,7 +95,7 @@ function Composer({
   };
   return (
     <InputBox
-      threadId="thread-1"
+      threadId={threadId}
       status="ready"
       context={chatChoice.context as never}
       chatChoice={chatChoice}
@@ -106,9 +111,9 @@ function compose(
   first: Choice,
   props: Partial<Parameters<typeof Composer>[0]> = {},
 ) {
-  render(
+  const tree = (props: Partial<Parameters<typeof Composer>[0]>) => (
     <I18nProvider initialLocale={DEFAULT_LOCALE}>
-      <QueryClientProvider client={new QueryClient()}>
+      <QueryClientProvider client={client}>
         <AuthProvider
           initialUser={{
             id: "ann",
@@ -127,8 +132,11 @@ function compose(
           </ThreadContext.Provider>
         </AuthProvider>
       </QueryClientProvider>
-    </I18nProvider>,
+    </I18nProvider>
   );
+  const client = new QueryClient();
+  const { rerender } = render(tree(props));
+  return (next: typeof props) => rerender(tree(next));
 }
 
 const open = () => fireEvent.click(screen.getByTestId("composer-options"));
@@ -204,8 +212,37 @@ it("sends without a model when the choice can't be loaded: the server has it", a
   expect(submitted.mock.calls[0]![1].modelContext).toBeUndefined();
 });
 
-it("waits with sending until the choice is known", async () => {
-  compose(NOTHING, { isLoading: true });
+it("offers Send while the choice is read, and one press sends once it is known", async () => {
+  const goOn = compose(
+    { model_name: "one-way", mode: null },
+    { isLoading: true },
+  );
   await send();
+  const button = screen.getByRole("button", { name: "Send" });
+  expect((button as HTMLButtonElement).disabled).toBe(false);
+  await send();
+  expect(submitted).not.toHaveBeenCalled();
+  goOn({});
+  await waitFor(() => expect(submitted).toHaveBeenCalledTimes(1));
+  expect(submitted.mock.calls[0]![0]).toMatchObject({ text: "Hello" });
+  expect(submitted.mock.calls[0]![1].modelContext).toMatchObject({
+    model_name: "one-way",
+  });
+});
+
+it("sends without a model what waited for a choice that can't be loaded", async () => {
+  const goOn = compose(NOTHING, { isLoading: true });
+  await send();
+  expect(submitted).not.toHaveBeenCalled();
+  goOn({ isUnread: true });
+  await waitFor(() => expect(submitted).toHaveBeenCalledTimes(1));
+  expect(submitted.mock.calls[0]![1].modelContext).toBeUndefined();
+});
+
+it("sends nothing in another chat than the one that was pressed in", async () => {
+  const goOn = compose(NOTHING, { isLoading: true });
+  await send();
+  goOn({ threadId: "thread-2" });
+  await act(async () => undefined);
   expect(submitted).not.toHaveBeenCalled();
 });

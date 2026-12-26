@@ -90,6 +90,7 @@ import {
   withoutPick,
 } from "@/core/models/pick";
 import type { ChatChoice } from "@/core/models/use-chat-choice";
+import { usePressWaits } from "@/core/models/use-press-waits";
 import {
   getThreadEffortOverride,
   reconcileThreadEffort,
@@ -992,6 +993,13 @@ export function InputBox({
         : modelsError
           ? t.inputBox.modelsLoadFailed
           : t.inputBox.modelsLoading;
+  // The models are there and only the chat's choice is still read: "Send" is
+  // offered, or stays so, and a press waits.
+  const choiceWaits =
+    chatChoice?.isLoading === true &&
+    models.length > 0 &&
+    !noModel &&
+    Boolean(modelSubmitError);
   useModelRecovery(
     sendFailure === "no-model",
     modelsLoadedAt,
@@ -1650,8 +1658,33 @@ export function InputBox({
     threadId,
   ]);
 
+  const { isPressed: pressWaits, known: choiceKnown } = usePressWaits(
+    choiceWaits,
+    draftRenderRef.current.owner,
+  );
+  // A press that waited sends what was there when it was made, with the model
+  // that is known by now.
+  const sending = useRef({
+    pick,
+    selectedModel,
+    modelSubmitError,
+    context,
+    onSubmit,
+    status,
+  });
+  sending.current = {
+    pick,
+    selectedModel,
+    modelSubmitError,
+    context,
+    onSubmit,
+    status,
+  };
+
   const submitThreadMessage = useCallback(
-    (message: PromptInputMessage) => {
+    (message: PromptInputMessage, submittedRevision = editRevision.current) => {
+      const { pick, selectedModel, modelSubmitError, context, onSubmit } =
+        sending.current;
       message = {
         ...message,
         files: refused.eligibleFiles(message.files, attachmentParts),
@@ -1707,7 +1740,6 @@ export function InputBox({
       const quoteContexts = quotes.map((quote) => quote.context);
       pendingDraftSubmissionKeyRef.current = draftKey;
       const draftOwner = draftRenderRef.current.owner;
-      const submittedRevision = editRevision.current;
       const submittedText = textInput.value;
       let hidSubmittedText = false;
       const ownsDraft = () => draftRenderRef.current.owner === draftOwner;
@@ -1802,9 +1834,9 @@ export function InputBox({
         message,
         textInput.value,
         attachmentParts,
-        editRevision.current,
+        submittedRevision,
       );
-      agentRefused.capture(message.text, textInput.value, editRevision.current);
+      agentRefused.capture(message.text, textInput.value, submittedRevision);
       return Promise.resolve(onSubmit?.(message, submitOptions)).catch(
         (error: unknown) => {
           if (hidSubmittedText && ownsDraft()) {
@@ -1830,15 +1862,12 @@ export function InputBox({
       );
     },
     [
-      context,
-      pick,
       asked,
       firstPageOpen,
       dismissOver,
       draftKey,
       draftThreadId,
       invalidateDraftSaveTimer,
-      onSubmit,
       agentAttachments,
       configuredUploadLimits,
       importedBytes,
@@ -1851,8 +1880,6 @@ export function InputBox({
       setTextInput,
       attachmentParts,
       reportUploadLimitViolations,
-      modelSubmitError,
-      selectedModel,
       sidecar,
       t.inputBox.suggestionPlaceholderRequired,
       uploadLimits,
@@ -1968,7 +1995,20 @@ export function InputBox({
         fileCount: messageWithSlashSkill.files.length + restoredFileCount,
         status,
       });
+      const submittedEditRevision = editRevision.current;
+      if (
+        submitAction.kind === "message" ||
+        (submitAction.kind === "goal" && submitAction.command.kind === "set")
+      ) {
+        await choiceKnown();
+        // A run can have begun meanwhile, for instance in another window.
+        if (sending.current.status === "streaming") {
+          toast.info(t.inputBox.pleaseWaitStreaming);
+          throw new Error("streaming");
+        }
+      }
       if (submitAction.kind === "goal") {
+        const { modelSubmitError } = sending.current;
         if (submitAction.command.kind === "set" && modelSubmitError) {
           toast.error(modelSubmitError);
           return Promise.reject(new Error("No available model"));
@@ -2011,8 +2051,7 @@ export function InputBox({
       if (submitAction.kind === "empty") {
         return;
       }
-      const submittedEditRevision = editRevision.current;
-      await submitThreadMessage(messageWithSlashSkill);
+      await submitThreadMessage(messageWithSlashSkill, submittedEditRevision);
       if (
         selectedSlashSkill &&
         editRevision.current === submittedEditRevision
@@ -2037,7 +2076,7 @@ export function InputBox({
       handleCompactCommand,
       handleGoalCommand,
       handleStopStreaming,
-      modelSubmitError,
+      choiceKnown,
       onBusySubmit,
       recording,
       reportUploadLimitViolations,
@@ -4171,7 +4210,7 @@ export function InputBox({
             )}
             <PromptInputSubmit
               className="size-11 rounded-full"
-              status={runInputSending ? "submitted" : "ready"}
+              status={runInputSending || pressWaits ? "submitted" : "ready"}
               aria-label={t.inputBox.send}
               aria-describedby={
                 earlyComposer ? "early-composer-explanation" : undefined
@@ -4190,6 +4229,7 @@ export function InputBox({
                   restoredFileCount === 0) ||
                 (status !== "streaming" &&
                   draftNeedsModel &&
+                  !choiceWaits &&
                   Boolean(modelSubmitError))
               }
             />

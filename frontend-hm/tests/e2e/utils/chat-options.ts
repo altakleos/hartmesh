@@ -28,6 +28,8 @@ export async function serve(
     reads = (): boolean | "silent" => true,
     companies = ["Birch Example", "Cedar Example"],
     voiceInput = undefined as Record<string, unknown> | undefined,
+    /** What follows the question in the conversation. */
+    answered = [] as Record<string, unknown>[],
     /** Answers a message that was sent. */
     run = (route: Route): Promise<void> => handleRunStream(route),
   } = {},
@@ -50,7 +52,10 @@ export async function serve(
       {
         thread_id: MOCK_THREAD_ID,
         title: "Shelves",
-        messages: [{ type: "human", id: "start", content: "Count them." }],
+        messages: [
+          { type: "human", id: "start", content: "Count them." },
+          ...answered,
+        ],
       },
     ],
     runStreamHandler: (route) => {
