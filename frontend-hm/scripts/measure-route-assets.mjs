@@ -77,6 +77,15 @@ export function evaluateBudgets(measurements, budgets) {
   return failures;
 }
 
+export function evaluateDictionary(measurements) {
+  return Object.entries(measurements).flatMap(([route, { chinese }]) =>
+    chinese.map(
+      (file) =>
+        `${route}: English document links the Chinese dictionary in ${file}`,
+    ),
+  );
+}
+
 export function formatMeasurementSummary(measurements) {
   const lines = ["Route asset summary"];
   for (const [route, measurement] of Object.entries(measurements)) {
@@ -150,6 +159,7 @@ async function measureRoute(baseUrl, route) {
   const html = await response.text();
   const assets = extractAssetPaths(html);
   const totals = { css: 0, js: 0 };
+  const chinese = [];
   for (const kind of ["css", "js"]) {
     for (const relativePath of assets[kind]) {
       const assetPath = path.join(frontendDir, ".next", "static", relativePath);
@@ -159,13 +169,11 @@ async function measureRoute(baseUrl, route) {
         kind === "js" &&
         containsChineseDictionary(await readFile(assetPath, "utf8"))
       ) {
-        throw new Error(
-          `${route}: English document links the Chinese dictionary in ${relativePath}`,
-        );
+        chinese.push(relativePath);
       }
     }
   }
-  return { ...totals, assets, html: Buffer.byteLength(html) };
+  return { ...totals, assets, chinese, html: Buffer.byteLength(html) };
 }
 
 async function measureBuild(routes, staticWebsiteOnly) {
@@ -251,9 +259,8 @@ async function measureSignedInNewChat() {
   }
 }
 
-async function main() {
-  const check = process.argv.includes("--check");
-  const measurements = {
+async function measureBothBuilds() {
+  return {
     ...(await measureBuild(["/login"], false)),
     ...(await measureSignedInNewChat()),
     ...(await measureBuild(
@@ -261,6 +268,15 @@ async function main() {
       true,
     )),
   };
+}
+
+async function main() {
+  const check = process.argv.includes("--check");
+  // Signed-in New chat alone, on the `next build` that is already there.
+  const built = process.argv.includes("--built");
+  const measurements = built
+    ? await measureSignedInNewChat()
+    : await measureBothBuilds();
   await writeFile(
     path.join(frontendDir, ".next", "performance-results.json"),
     `${JSON.stringify(measurements, null, 2)}\n`,
@@ -268,6 +284,7 @@ async function main() {
   process.stdout.write(`${JSON.stringify(measurements, null, 2)}\n`);
   process.stdout.write(`${formatMeasurementSummary(measurements)}\n`);
 
+  const failures = evaluateDictionary(measurements);
   if (check) {
     const budgets = JSON.parse(
       await readFile(
@@ -275,10 +292,13 @@ async function main() {
         "utf8",
       ),
     );
-    const failures = evaluateBudgets(measurements, budgets);
-    if (failures.length > 0) {
-      throw new Error(`Route asset budgets failed:\n${failures.join("\n")}`);
-    }
+    const expected = built
+      ? { [NEW_CHAT_ROUTE]: budgets[NEW_CHAT_ROUTE] }
+      : budgets;
+    failures.push(...evaluateBudgets(measurements, expected));
+  }
+  if (failures.length > 0) {
+    throw new Error(`Route asset check failed:\n${failures.join("\n")}`);
   }
 }
 

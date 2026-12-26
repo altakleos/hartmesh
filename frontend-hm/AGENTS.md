@@ -391,6 +391,10 @@ Tests: `tests/unit/` (`pnpm test`), `tests/e2e/` (`pnpm test:e2e`).
 `pnpm perf:check` checks `/login`, New chat and static-demo JS/CSS sizes in
 `.next/performance-results.json` against `performance-budgets.json`. Fix route
 ownership or split points before documenting and reviewing budget increases.
+The frontend build job in CI runs the script with `--built`: it fails when
+English New chat links the Chinese dictionary and checks no budget. Import
+`zh-CN` only dynamically; Chinese words outside `Translations` reach components
+through `core/i18n/locales/chinese-words.ts`.
 Defer `ConversationHeader` actions, account theme sync and server search results.
 Recheck cold New chat and route budgets on Next.js or Turbopack chunking changes.
 

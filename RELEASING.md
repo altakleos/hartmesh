@@ -223,6 +223,8 @@ pnpm perf:check
 
 The browser test verifies typing, the caret and successful submission across
 three cold loads. The asset check limits the scripts the initial document links.
+CI runs only its Chinese dictionary part, on each frontend build; the size
+budgets and the browser test run nowhere but here.
 
 ### Docker acceptance
 

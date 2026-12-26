@@ -3,6 +3,7 @@ import { DEFAULT_PRODUCT_NAME } from "@/core/product";
 
 import { chatModelsZh } from "./chat-models-zh";
 import { chatOptionsZh } from "./chat-options-zh";
+import { chineseWords } from "./chinese-words";
 import { connectionsZh } from "./connections-zh";
 import type { synthSettingsEnUS, workspaceFilesEnUS } from "./en-US";
 import { interruptedReplyZh } from "./interrupted-reply";
@@ -4050,3 +4051,6 @@ export const workspaceFilesZhCN: typeof workspaceFilesEnUS = {
     other: "文件",
   },
 };
+
+chineseWords.synthSettings = synthSettingsZhCN;
+chineseWords.workspaceFiles = workspaceFilesZhCN;
