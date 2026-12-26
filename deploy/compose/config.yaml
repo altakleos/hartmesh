@@ -78,7 +78,7 @@ auth:
 # ── Sandbox: the Gateway's local Docker backend (no provisioner_url) ────────
 sandbox:
   use: deerflow.community.aio_sandbox:AioSandboxProvider
-  image: ghcr.io/altakleos/hartmesh-sandbox@sha256:2f9de6b75fa49b2776375a84a432a1f0855af7148bec5e63483c883e3a786609
+  image: ghcr.io/altakleos/hartmesh-sandbox@sha256:92b39a75eaa0142d12a8d71940cd80fb8f9471c9367e879dd359d7879be93c09
   # The HartMesh image build asserts the imports promised to the lead agent.
   python_libraries_profile: hartmesh
   port: 8080
@@ -166,7 +166,7 @@ sandbox:
       - files.pythonhosted.org
       - registry.npmjs.org
       - github.com
-    proxy_image: ghcr.io/altakleos/hartmesh-sandbox-network-proxy@sha256:5f800e7d636ccd3378fa404b8e537554431f90db08ae3f64e472406a5e741f92
+    proxy_image: ghcr.io/altakleos/hartmesh-sandbox-network-proxy@sha256:7cd48ef243f6c51a83783755b5ca75f7457f4f0876575b2fcba907df9467eb47
 
 skills:
   # Skill library on the tenant data disk: public/ is mirrored from the
