@@ -1124,7 +1124,7 @@ class TelegramBotChannel(TelegramChannel):
 
     async def _on_command(self, update, context) -> None:
         word, arguments = self._command(update.message)
-        if word not in FIXED_COMMANDS:
+        if word not in FIXED_COMMANDS or self._may_name_a_skill(update, word):
             # Telegram ends a command at a hyphen, so /web-design arrives here.
             await self._on_text(update, context)
             return
@@ -1154,12 +1154,16 @@ class TelegramBotChannel(TelegramChannel):
         else:
             await self._fixed_reply(update, "cmd.unknown", word)
 
+    def _may_name_a_skill(self, update, word) -> bool:
+        """Tasks are given to synths. In any other chat /task is first the person's own skill of that name."""
+        return word == "task" and self._admission(update).link.agent_kind != "instance"
+
     async def _on_other_slash(self, update, context) -> bool:
         """True for a skill's word, which goes on as a chat message, without any @bot on the word."""
         word, arguments = self._command(update.message)
         if word == "start":
             await self._cmd_start(update, context)
-        elif word in FIXED_COMMANDS:
+        elif word in FIXED_COMMANDS and not self._may_name_a_skill(update, word):
             await self._on_command(update, context)
         elif self._admission(update).link.agent_kind == "instance":
             await self._fixed_reply(update, "cmd.unknown", word)
@@ -1167,7 +1171,8 @@ class TelegramBotChannel(TelegramChannel):
             outcome = await await_drained(asyncio.to_thread(slash_skill_outcome, self._admission(update).link, self.command_text(update.message)))
             if outcome == "run":
                 return True
-            await self._fixed_reply(update, _SKILL_REPLIES.get(outcome, "cmd.unknown"), word)
+            other = "cmd.other_chat" if word == "task" and self._admission(update).link.agent_kind == "lead_agent" else "cmd.unknown"
+            await self._fixed_reply(update, _SKILL_REPLIES.get(outcome, other), word)
         return False
 
     async def _on_text(self, update, context) -> None:

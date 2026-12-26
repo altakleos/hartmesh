@@ -9,6 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import aliased
 
 from app.telegram_bots.attention_authority import prepare_attention
+from app.telegram_bots.card_shape import same_buttons
 from app.telegram_bots.links import prepare_publication_guard
 from app.telegram_bots.notifications import aware
 from app.telegram_bots.producer import _PART_IDENTITY, _TRANSPORT_RECEIPTS, DeliveryClaimRetired, DeliveryRetry, ProductSourceRetired, _item
@@ -24,12 +25,12 @@ from deerflow.persistence.telegram_bots.model import TelegramOutboxRow
 from deerflow.utils.file_io import await_drained
 
 
-def recipes(source, target):
+def recipes(source, target, *, saved=None):
+    """The messages of an update; ``saved`` ones keep the words they were written in."""
     from app.telegram_bots.work_status_update_controls import presentation
 
     status = WorkStatusRead(**source["status"])
-    shown = presentation(source)
-    chunks = [part["html"] for part in shown.parts]
+    chunks = [part["html"] for part in (presentation(source).parts if saved is None else saved)]
     previous = target["messages"]
     if type(target.get("replace")) is not bool:
         raise ProductSourceRetired()
@@ -90,7 +91,7 @@ def _validate_update(row, *, acknowledged=False, readonly_start_refresh=False):
 
             keyboard = canonical_keyboard(presentation(source).keyboard)
             actual = row.payload.get("product_keyboard_basis")
-            matches = start_refresh_keyboard(actual, keyboard) if readonly_start_refresh else same_body(keyboard, actual)
+            matches = start_refresh_keyboard(actual, keyboard) if readonly_start_refresh else same_buttons(actual, keyboard)
             if source["owner_user_id"] != row.owner_user_id or prior == version and not matches:
                 raise ProductSourceRetired()
         else:
@@ -110,7 +111,7 @@ def _validate_update(row, *, acknowledged=False, readonly_start_refresh=False):
             raise ProductSourceRetired()
         if prior < version and (set(history[prior]) != {"basis", "parts"} or saved.get("history") != [] or not compatible(saved["source"], basis["source"], row)):
             raise ProductSourceRetired()
-        expected = recipes(saved["source"], saved["anchor"])
+        expected = recipes(saved["source"], saved["anchor"], saved=saved["parts"])
         actual = [part for part in row.parts if part["presentation_version"] == prior]
         if not same_body(expected, saved["parts"]) or len(actual) != len(expected) or prior < version and not same_body(actual, history[prior]["parts"]):
             raise ProductSourceRetired()

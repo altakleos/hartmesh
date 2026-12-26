@@ -86,7 +86,8 @@ def anchor(link, row, source, moved=None):
     return target
 
 
-def recipes(source, target):
+def recipes(source, target, *, saved=None):
+    """The messages that close a question; ``saved`` ones keep the words they were written in."""
     # An unopened teaser contains no question text to retain. A closure removes
     # Show without exposing the old question or a new recipient's identity.
     upgrade = source["protected"] and not target["protected"]
@@ -107,8 +108,11 @@ def recipes(source, target):
                 "source_ref": {"key": "work.question.update", "values": {"request_id": source["request_id"], "part": 0}},
             }
         )
-    chunks = split_html(html)
-    if not upgrade and len(chunks) > 1:
+    written = [part["html"] for part in saved or [] if not part.get("remove_keyboard")]
+    beside = len(split_html(html)) == 1 if saved is None else len(written) == len(saved)
+    if saved is not None and beside and not (upgrade or target["concealed"] or written[0].startswith(target["html"] + "\n\n")):
+        raise ProductSourceRetired()  # The question itself is no wording.
+    if not upgrade and not beside:
         # Preserve every character of the acknowledged body; only the short
         # closure line needs a new message when it cannot fit beside that body.
         parts.append(
@@ -124,7 +128,8 @@ def recipes(source, target):
                 "source_ref": {"key": "work.question.update", "values": {"request_id": source["request_id"], "part": 0}},
             }
         )
-        chunks = split_html(render(source["key"], source["locale"], **source["values"]))
+        html = render(source["key"], source["locale"], **source["values"])
+    chunks = split_html(html) if saved is None else written
     for index, chunk in enumerate(chunks):
         part = {
             "kind": "text",
@@ -169,7 +174,7 @@ def validate_update(row, *, acknowledged=False):
         messages.add(saved["anchor"]["message_id"])
         if prior < version and (set(history[prior]) != {"basis", "parts"} or saved.get("history") != [] or saved["source"]["event_signature"] != basis["source"]["event_signature"]):
             raise ProductSourceRetired()
-        expected = recipes(saved["source"], saved["anchor"])
+        expected = recipes(saved["source"], saved["anchor"], saved=saved["parts"])
         actual = [part for part in row.parts if part["presentation_version"] == prior]
         if not same_body(expected, saved["parts"]) or len(actual) != len(expected) or prior < version and not same_body(actual, history[prior]["parts"]):
             raise ProductSourceRetired()
@@ -450,7 +455,7 @@ class _EditProjection(QuestionUpdateProjection):
             raise ProductSourceRetired()
         target = anchor(self.link, parent, self.source, rows[0][self.anchor_column + 1])
         self.references.check(rows[0][self.anchor_column + 2])
-        parts = recipes(self.source, target)
+        parts = recipes(self.source, target, saved=self.basis["parts"])
         current = [part for part in row.parts if part["presentation_version"] == row.payload["presentation_version"]]
         if not same_body(target, self.basis["anchor"]) or not same_body(parts, self.basis["parts"]) or len(current) != len(parts):
             raise ProductSourceRetired()

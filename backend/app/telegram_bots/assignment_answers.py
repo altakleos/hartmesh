@@ -42,7 +42,8 @@ def validate_answer_document(data):
             or type(data["version"]) is not int
             or data["version"] != 2
             or data["locale"] not in {"en-US", "zh-CN"}
-            or data["text"] != render_plain("assign.just_answer_message", data["locale"])
+            or type(data["text"]) is not str  # The words of the day it was pressed.
+            or not data["text"].strip()
             or not _hex(data["source_outbox_id"])
             or not _hex(data["draft_id"])
         ):

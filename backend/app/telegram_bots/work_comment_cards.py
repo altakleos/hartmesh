@@ -2,6 +2,7 @@
 
 from dataclasses import asdict
 
+from app.telegram_bots.card_shape import same_buttons, same_parts
 from app.telegram_bots.producer import ProductSourceRetired
 from app.telegram_bots.questions import answerable
 from app.telegram_bots.task_relations import waits_for_reader
@@ -105,9 +106,9 @@ def acknowledged_comment(link, parent):
         if (parent.instance_id, parent.work_id, parent.request_id) != (link.agent_ref, source.work["id"], source.request["id"]):
             raise ValueError()
         parts, keyboard, _ = materialize_comment(link, basis["context"], basis["comment"], locale=basis["locale"])
-        if not same_body(parts, basis["parts"]) or not same_body(keyboard, basis["keyboard"]) or not same_body(keyboard, parent.payload["product_keyboard_basis"]):
+        if not same_parts(basis["parts"], parts) or not same_buttons(basis["keyboard"], keyboard) or not same_body(basis["keyboard"], parent.payload["product_keyboard_basis"]):
             raise ValueError()
-        acknowledged_parts(parent, parts)
+        acknowledged_parts(parent, basis["parts"])
         return source
     except (KeyError, TypeError, ValueError):
         raise ProductSourceRetired() from None

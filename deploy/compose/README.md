@@ -3412,7 +3412,8 @@ The same happens after a change to the sandbox mounts or network settings. From
 until the container was removed.
 On startup the host contains workspaces associated with orphaned runs and settles
 their attempts as failed. Work can then be explicitly resumed. Nothing restarts
-a synth's task automatically; one that comes again runs at its next set time.
+a synth's task that was running; one that comes again runs at its next set time.
+A set time that was still waiting in the queue starts after the restart.
 An idle workspace expires after 1800 seconds in this profile. Restart when people and synths are not working.
 
 ### Commands

@@ -102,7 +102,7 @@ async def test_not_now_clears_only_the_acknowledged_keyboard_without_changing_wo
     if protected:
         show = await control("reveal")
         assert show.kind == "reveal"
-        assert [call for call in e.channel.bot.request.calls if call.endpoint == "sendMessage"][-1].parameters["text"] == "A new assignment is proposed."
+        assert [call for call in e.channel.bot.request.calls if call.endpoint == "sendMessage"][-1].parameters["text"] == "A new task is proposed."
         await press_work(e, show, message_id=2611)
         message(e.channel.bot.request, "editMessageText", identity=2611)
         clock.advance(2)

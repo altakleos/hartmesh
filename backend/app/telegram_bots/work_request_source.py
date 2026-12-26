@@ -12,6 +12,7 @@ from sqlalchemy.orm import aliased
 from app.telegram_bots.attention_authority import current_attention
 from app.telegram_bots.authority import AccessOff, CeilingRefused
 from app.telegram_bots.callbacks import CallbackRefused, _validate_rows
+from app.telegram_bots.card_shape import same_buttons, same_parts
 from app.telegram_bots.notifications import aware, preference_skip
 from app.telegram_bots.producer import DeliveryClaimRetired, DeliveryRetry, PermanentDeliveryError, ProductSourceRetired
 from app.telegram_bots.questions import answerable
@@ -182,7 +183,7 @@ def frozen(captured, *, acknowledged=False, pending=False, replay=False):
             )
         else:
             presentation = present_request(source, locale=basis["locale"], concealed=basis["concealed"], outbox_id=captured.item.id)
-        if reveal is not None and (len(presentation.parts) > 1 or "result_files" in basis) and cleanup_id is None:
+        if reveal is not None and (len(basis["parts"]) > 1 or "result_files" in basis) and cleanup_id is None:
             raise ValueError()
         expected = []
         for index, part in enumerate(presentation.parts):
@@ -192,8 +193,9 @@ def frozen(captured, *, acknowledged=False, pending=False, replay=False):
             if basis["version"] == 3 and basis["interaction"]["view"] == "prompt" and index == len(presentation.parts) - 1:
                 recipe["force_reply"] = True
             expected.append(recipe)
-        if basis["parts"] != expected or basis["keyboard"] != [list(line) for line in presentation.keyboard] or captured.item.payload.get("product_keyboard_basis") != basis["keyboard"]:
+        if not same_parts(basis["parts"], expected) or not same_buttons(basis["keyboard"], presentation.keyboard) or captured.item.payload.get("product_keyboard_basis") != basis["keyboard"]:
             raise ValueError()
+        expected = basis["parts"]
         if "result_files" in basis:
             from app.telegram_bots.work_result_history import qualified_history
             from app.telegram_bots.work_result_identity import qualify_identity

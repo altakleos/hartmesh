@@ -70,7 +70,7 @@ async def test_role_requires_access_valid_definition_suffix_and_current_catalog(
         assert "Private" not in str(result)
 
 
-MEMORY = "remembers what it learns in every conversation and assignment, and may use it with anyone it is shared with, now or later."
+MEMORY = "remembers what it learns in every conversation and task, and may use it with anyone it is shared with, now or later."
 
 
 async def shown(e, key):
@@ -154,7 +154,7 @@ async def test_help_privacy_and_pages_use_current_instance_grants(presentation):
     assert not any("tab=access" in url for url in pages)
 
 
-@pytest.mark.parametrize(("locale", "terms"), [("en-US", ("memory", "files", "assignments")), ("zh-CN", ("记忆", "文件", "任务"))])
+@pytest.mark.parametrize(("locale", "terms"), [("en-US", ("memory", "files", "tasks")), ("zh-CN", ("记忆", "文件", "任务"))])
 async def test_new_conversation_explains_retained_agent_data(presentation, monkeypatch, locale, terms):
     from types import SimpleNamespace
     from unittest.mock import AsyncMock

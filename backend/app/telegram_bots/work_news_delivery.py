@@ -13,6 +13,7 @@ from sqlalchemy.orm import aliased
 from app.telegram_bots.attempt_text import ATTEMPT_KEYS
 from app.telegram_bots.attention_authority import _SCOPE, current_attention, prepare_attention
 from app.telegram_bots.callbacks import CallbackRefused, _validate_rows, canonical_keyboard
+from app.telegram_bots.card_shape import same_buttons, same_parts
 from app.telegram_bots.notifications import aware, preference_skip
 from app.telegram_bots.pages import page_address
 from app.telegram_bots.producer import DeliveryClaimRetired, DeliveryRetry, PermanentDeliveryError, ProductSourceRetired, _item, _safe_json
@@ -226,9 +227,10 @@ def frozen_news(captured, *, acknowledged=False, pending=False, _history=None, r
         expected, keyboard = recipes(source, basis, item.id, captured.link)
         from app.telegram_bots.callbacks import start_refresh_keyboard
 
-        matches = start_refresh_keyboard(basis["keyboard"], keyboard) if readonly_start_refresh else same_body(keyboard, basis["keyboard"])
-        if not same_body(expected, basis["parts"]) or not matches or not same_body(basis["keyboard"], item.payload["product_keyboard_basis"]) or len(parts) != len(expected):
+        matches = start_refresh_keyboard(basis["keyboard"], keyboard) if readonly_start_refresh else same_buttons(basis["keyboard"], keyboard)
+        if not same_parts(basis["parts"], expected) or not matches or not same_body(basis["keyboard"], item.payload["product_keyboard_basis"]) or len(parts) != len(basis["parts"]):
             raise ValueError()
+        expected = basis["parts"]
         if version:
             cleanup = basis["cleanup_id"]
             if cleanup is not None and (type(cleanup) is not str or len(cleanup) != 32 or any(char not in "0123456789abcdef" for char in cleanup)):
