@@ -38,7 +38,7 @@ async def _pool(*owners):
     pool = MCPSessionPool()
     connection = MagicMock()
     connection.__aenter__, connection.__aexit__ = AsyncMock(return_value=AsyncMock()), AsyncMock(return_value=False)
-    with patch("langchain_mcp_adapters.sessions.create_session", return_value=connection):
+    with patch("deerflow.mcp.session_pool.open_local_session", return_value=connection):
         for owner in owners:
             for scope in (mcp_session_scope_key(user_id=owner, thread_id="t", thread_incarnation="0" * 32), f"{owner}:t"):
                 await pool.get_session("files", scope, {"transport": "stdio", "command": "x", "args": []})

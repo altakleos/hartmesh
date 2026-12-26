@@ -6,7 +6,6 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 from langchain_core.tools import ToolException
-from langchain_mcp_adapters.interceptors import MCPToolCallRequest
 
 from deerflow.config.extensions_config import (
     ExtensionsConfig,
@@ -14,6 +13,7 @@ from deerflow.config.extensions_config import (
     McpUserScopedAuthConfig,
 )
 from deerflow.mcp.interceptors import build_mcp_tool_interceptors
+from deerflow.mcp.tool_call import ToolCall
 from deerflow.mcp.user_scoped_auth import build_user_scoped_auth_interceptor
 
 
@@ -33,8 +33,8 @@ def _config(**user_auth_kwargs) -> ExtensionsConfig:
     )
 
 
-def _request(server_name: str = "shared-http", headers: dict | None = None, runtime: object | None = None) -> MCPToolCallRequest:
-    return MCPToolCallRequest(
+def _request(server_name: str = "shared-http", headers: dict | None = None, runtime: object | None = None) -> ToolCall:
+    return ToolCall(
         name="act",
         args={},
         server_name=server_name,
@@ -47,7 +47,7 @@ def _runtime_for_user(user_id: str) -> object:
     return SimpleNamespace(server_info=None, context={"user_id": user_id})
 
 
-async def _echo_handler(request: MCPToolCallRequest) -> MCPToolCallRequest:
+async def _echo_handler(request: ToolCall) -> ToolCall:
     return request
 
 

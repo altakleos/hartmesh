@@ -2,17 +2,15 @@
 
 from __future__ import annotations
 
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from langchain_core.tools import StructuredTool
 from pydantic import BaseModel, Field
-from support.mcp_fake_client import remote_discovery_through_fake_client  # noqa: F401 - fixture
+from support.mcp_fake_client import listing_of
 
 from deerflow.config.extensions_config import ExtensionsConfig
 from deerflow.tools.mcp_metadata import MCP_TOOL_METADATA_KEY, MCP_TOOL_ROUTING_METADATA_KEY, get_mcp_routing, tag_mcp_routing, tag_mcp_tool
-
-pytestmark = pytest.mark.usefixtures("remote_discovery_through_fake_client")
 
 
 class _Args(BaseModel):
@@ -106,6 +104,7 @@ async def test_get_mcp_tools_tags_effective_routing_metadata(transport: str):
         }
     )
 
+    client = MagicMock(get_tools=AsyncMock(return_value=[tool]))
     with (
         patch("deerflow.mcp.tools.ExtensionsConfig.from_file", return_value=extensions_config),
         patch(
@@ -114,9 +113,8 @@ async def test_get_mcp_tools_tags_effective_routing_metadata(transport: str):
         ),
         patch("deerflow.mcp.tools.get_initial_oauth_headers", return_value={}),
         patch("deerflow.mcp.tools.build_oauth_tool_interceptor", return_value=None),
-        patch("langchain_mcp_adapters.client.MultiServerMCPClient") as MockClient,
+        patch("deerflow.mcp.tools._list_server_tools", listing_of(lambda *_args, **_kwargs: client)),
     ):
-        MockClient.return_value.get_tools = AsyncMock(return_value=[tool])
         tools = await get_mcp_tools()
 
     routing = get_mcp_routing(tools[0])

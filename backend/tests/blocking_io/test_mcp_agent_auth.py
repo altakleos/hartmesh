@@ -5,7 +5,6 @@ import json
 
 import pytest
 from langchain_core.tools import ToolException
-from langchain_mcp_adapters.interceptors import MCPToolCallRequest
 from langgraph.runtime import Runtime
 from support.mcp_agent_auth import agent_auth_env as agent_auth_env
 from support.mcp_agent_auth import agent_mcp_transport as agent_mcp_transport
@@ -13,6 +12,7 @@ from support.mcp_agent_auth import agent_mcp_transport as agent_mcp_transport
 from deerflow.config.app_config import get_app_config, reset_app_config
 from deerflow.config.extensions_config import reset_extensions_config
 from deerflow.mcp.agent_auth import AGENT_AUTH_CONTEXT_KEY, build_agent_auth_interceptor, capture_agent_authority, validate_task_agent_reference
+from deerflow.mcp.tool_call import ToolCall
 from deerflow.utils.assembly_io import run_assembly
 
 
@@ -31,7 +31,7 @@ async def test_cold_admission_and_live_policy_reload(agent_auth_env, agent_mcp_t
     config = await run_assembly(get_app_config)
     authority = await run_assembly(capture_agent_authority, config, user_id="alice", agent_config=env.agent)
     interceptor = build_agent_auth_interceptor(config.extensions)
-    request = MCPToolCallRequest(name="search", args={}, server_name="tickets", runtime=Runtime(context={"user_id": "alice", AGENT_AUTH_CONTEXT_KEY: authority}))
+    request = ToolCall(name="search", args={}, server_name="tickets", runtime=Runtime(context={"user_id": "alice", AGENT_AUTH_CONTEXT_KEY: authority}))
     headers = []
 
     async def handler(request):
@@ -64,7 +64,7 @@ async def test_existing_standalone_tool_observes_enabled_protection_off_loop(age
     reset_app_config()  # MCP-only embeddings need no config.yaml.
     reset_extensions_config()
     interceptor = build_agent_auth_interceptor(config)
-    request = MCPToolCallRequest(name="search", args={}, server_name="tickets")
+    request = ToolCall(name="search", args={}, server_name="tickets")
     calls = []
 
     async def handler(request):

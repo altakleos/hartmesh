@@ -8,7 +8,7 @@ from langchain_core.tools import StructuredTool
 from langgraph.graph import END, START, MessagesState, StateGraph
 from langgraph.prebuilt import ToolNode
 from pydantic import BaseModel
-from support.mcp_fake_client import remote_discovery_through_fake_client  # noqa: F401 - fixture
+from support.mcp_fake_client import listing_of
 
 from deerflow.config.extensions_config import ExtensionsConfig, McpServerConfig
 from deerflow.mcp.tasks.runtime import (
@@ -17,8 +17,6 @@ from deerflow.mcp.tasks.runtime import (
     set_mcp_task_submitter,
 )
 from deerflow.mcp.tools import _configure_task_tools_for_server, get_mcp_tools
-
-pytestmark = pytest.mark.usefixtures("remote_discovery_through_fake_client")
 
 
 class _SubmitArgs(BaseModel):
@@ -305,7 +303,7 @@ async def _reports_hangs():
 async def test_failed_task_server_discovery_keeps_healthy_server_tools(reports_discovery, reports_init_timeout) -> None:
     # A task server that never answered has not shown its task_toolsets to be
     # wrong; it is skipped like any other failed server instead of raising.
-    with patch("langchain_mcp_adapters.client.MultiServerMCPClient", _discovery_client(reports_discovery)):
+    with patch("deerflow.mcp.tools._list_server_tools", listing_of(_discovery_client(reports_discovery))):
         tools = await asyncio.wait_for(get_mcp_tools(_discovery_config(reports_init_timeout=reports_init_timeout)), timeout=5)
 
     assert [tool.name for tool in tools] == ["healthy_search"]
@@ -319,7 +317,7 @@ async def test_task_server_answering_with_no_tools_still_fails() -> None:
         return []
 
     with (
-        patch("langchain_mcp_adapters.client.MultiServerMCPClient", _discovery_client(reports_without_tools)),
+        patch("deerflow.mcp.tools._list_server_tools", listing_of(_discovery_client(reports_without_tools))),
         pytest.raises(McpTaskConfigurationError, match="cancel_report, get_report_status, submit_report"),
     ):
         await get_mcp_tools(_discovery_config())

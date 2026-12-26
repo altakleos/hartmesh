@@ -804,26 +804,16 @@ def test_ordinary_tool_failure_retains_the_traceback(caplog):
     assert "RuntimeError: sample local failure" in caplog.text
 
 
-def _adapter_image_error(payload: str) -> ToolException:
-    """The ToolException langchain-mcp-adapters raises for an image-only error.
-
-    The ``sse``/``http`` path keeps the adapter's conversion, which falls back
-    to ``str(content)`` when an error result has no text block; that string
-    embeds the inline base64 payload.
-    """
-    from langchain_mcp_adapters.tools import _convert_call_tool_result
-    from mcp.types import CallToolResult, ImageContent
-
-    with pytest.raises(ToolException) as excinfo:
-        _convert_call_tool_result(CallToolResult(content=[ImageContent(type="image", data=payload, mimeType="image/png")], isError=True))
-    return excinfo.value
+def _printed_image_error(payload: str) -> ToolException:
+    """An error text that is a printed image block, with the inline base64 payload in it."""
+    return ToolException(str([{"type": "image", "base64": payload, "mime_type": "image/png"}]))
 
 
 def test_error_message_redacts_inline_base64_before_truncation():
     """A ~100 KB image-only MCP error becomes a short message without the payload."""
     payload = base64.b64encode(b"deerflow-inline-payload-" + bytes(range(256)) * 400).decode("ascii")
     assert len(payload) > 100_000
-    exc = _adapter_image_error(payload)
+    exc = _printed_image_error(payload)
     middleware = ToolErrorHandlingMiddleware()
     req = _request(name="mcp_tool", tool_call_id="tc-img")
 

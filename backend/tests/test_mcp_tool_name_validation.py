@@ -15,15 +15,12 @@ from __future__ import annotations
 import asyncio
 from unittest.mock import AsyncMock, MagicMock, patch
 
-import pytest
 from langchain_core.tools import StructuredTool
 from pydantic import BaseModel, Field
-from support.mcp_fake_client import remote_discovery_through_fake_client  # noqa: F401 - fixture
+from support.mcp_fake_client import listing_of
 
 from deerflow.config.extensions_config import ExtensionsConfig
 from deerflow.mcp.tools import get_mcp_tools
-
-pytestmark = pytest.mark.usefixtures("remote_discovery_through_fake_client")
 
 
 class _Args(BaseModel):
@@ -54,7 +51,7 @@ def _load(server_tools: list[StructuredTool]) -> tuple[list, MagicMock]:
     )
 
     with (
-        patch("langchain_mcp_adapters.client.MultiServerMCPClient", return_value=mock_client),
+        patch("deerflow.mcp.tools._list_server_tools", listing_of(lambda *_args, **_kwargs: mock_client)),
         patch("deerflow.config.extensions_config.ExtensionsConfig.from_file", return_value=extensions_config),
         patch("deerflow.mcp.tools.build_servers_config", return_value={"srv": {"transport": "sse"}}),
         patch("deerflow.mcp.tools.get_initial_oauth_headers", new_callable=AsyncMock, return_value={}),
@@ -121,7 +118,7 @@ def test_publishes_one_declaration_per_bound_name_across_servers():
     )
 
     with (
-        patch("langchain_mcp_adapters.client.MultiServerMCPClient", return_value=mock_client),
+        patch("deerflow.mcp.tools._list_server_tools", listing_of(lambda *_args, **_kwargs: mock_client)),
         patch("deerflow.config.extensions_config.ExtensionsConfig.from_file", return_value=extensions_config),
         patch(
             "deerflow.mcp.tools.build_servers_config",

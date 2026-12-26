@@ -36,11 +36,11 @@ from deerflow.agent_instances.conversations import AGENT_EXECUTION_CONTEXT_KEY
 from deerflow.agents.middlewares.service_question_middleware import ASKER_KEY, ServiceQuestionMiddleware
 from deerflow.agents.middlewares.tool_error_handling_middleware import ToolErrorHandlingMiddleware
 from deerflow.config import synth_start
-from deerflow.mcp import remote_calls
+from deerflow.mcp import remote_calls, wire
 from deerflow.mcp import service_questions as words
-from deerflow.mcp.remote_calls import replaying
 from deerflow.mcp.service_connections import set_connection_store
 from deerflow.mcp.service_questions import Choice, ServiceAsksFirst, ServiceForm
+from deerflow.mcp.wire import replaying
 from deerflow.persistence import engine as persistence_engine
 from deerflow.persistence.agent_instances.model import AgentConversationRow
 from deerflow.persistence.run.model import RunRow
@@ -569,7 +569,7 @@ async def test_a_synths_call_tells_whether_its_answer_went_out(garden, change):
     with pytest.raises(ServiceAsksFirst) as asked:
         await call(tools[CRITICAL])
     garden.env.stub.tool_answers[CRITICAL] = {"error": {"code": -32000, "message": "It broke"}}
-    replay = remote_calls.Replay(CRITICAL, "opaque", {}, asked.value.connection_binding, 1)
+    replay = wire.Replay(CRITICAL, "opaque", {}, asked.value.connection_binding, 1)
     if change == "without":
         choose(garden, "without")
     token = replaying.set(replay)
@@ -602,15 +602,15 @@ async def test_an_answer_counts_as_sent_once_it_is_handed_over_unless_the_servic
         yield SimpleNamespace(call=handed_over, protocol="a", stateless=False)
 
     monkeypatch.setattr(remote_calls, "_session", session)
-    binding = "elsewhere" if failure == "moved" else remote_calls._binding(connection, "records", "company", stateless=False)
-    replay = remote_calls.Replay("echo", "opaque", {}, binding, 1)
-    token = remote_calls.replaying.set(replay)
+    binding = "elsewhere" if failure == "moved" else wire._binding(connection, "records", "company", stateless=False)
+    replay = wire.Replay("echo", "opaque", {}, binding, 1)
+    token = wire.replaying.set(replay)
     try:
-        await remote_calls.call_remote_tool(connection, "echo", {}, server="records")
+        await wire.call_remote_tool(connection, "echo", {}, server="records")
     except Exception:
         assert failure is not None
     finally:
-        remote_calls.replaying.reset(token)
+        wire.replaying.reset(token)
     assert bool(replay.sent) == sent
 
 

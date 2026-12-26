@@ -7,13 +7,11 @@ from langchain_core.messages import AIMessage
 from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import InjectedToolArg, StructuredTool
 from pydantic import BaseModel, Field
-from support.mcp_fake_client import remote_discovery_through_fake_client  # noqa: F401 - fixture
+from support.mcp_fake_client import listing_of
 
 from deerflow.config.extensions_config import ExtensionsConfig
 from deerflow.mcp.tools import get_mcp_tools
 from deerflow.tools.sync import make_sync_tool_wrapper
-
-pytestmark = pytest.mark.usefixtures("remote_discovery_through_fake_client")
 
 
 class MockArgs(BaseModel):
@@ -49,7 +47,7 @@ def test_mcp_tool_sync_wrapper_generation():
     )
 
     with (
-        patch("langchain_mcp_adapters.client.MultiServerMCPClient", return_value=mock_client_instance),
+        patch("deerflow.mcp.tools._list_server_tools", listing_of(lambda *_args, **_kwargs: mock_client_instance)),
         patch("deerflow.config.extensions_config.ExtensionsConfig.from_file", return_value=extensions_config),
         patch(
             "deerflow.mcp.tools.build_servers_config",
@@ -115,7 +113,7 @@ def test_mcp_tool_loading_skips_failed_server():
     )
 
     with (
-        patch("langchain_mcp_adapters.client.MultiServerMCPClient", return_value=mock_client_instance),
+        patch("deerflow.mcp.tools._list_server_tools", listing_of(lambda *_args, **_kwargs: mock_client_instance)),
         patch("deerflow.config.extensions_config.ExtensionsConfig.from_file", return_value=extensions_config),
         patch(
             "deerflow.mcp.tools.build_servers_config",
@@ -157,7 +155,7 @@ def test_mcp_discovery_failure_log_redacts_resolved_credentials(caplog):
     config.get_enabled_mcp_servers.return_value = {"A": MagicMock()}
 
     with (
-        patch("langchain_mcp_adapters.client.MultiServerMCPClient", return_value=mock_client_instance),
+        patch("deerflow.mcp.tools._list_server_tools", listing_of(lambda *_args, **_kwargs: mock_client_instance)),
         patch("deerflow.config.extensions_config.ExtensionsConfig.from_file", return_value=config),
         patch("deerflow.mcp.tools.build_servers_config", return_value={"A": {}}),
         patch("deerflow.mcp.tools.get_initial_oauth_headers", new_callable=AsyncMock, return_value={}),
@@ -281,8 +279,8 @@ def test_func_patched_mcp_tool_keeps_toolnode_runtime_injection(tmp_path):
 
     from deerflow.mcp.tools import get_mcp_tools
 
-    # Adapter-shaped coroutine: same signature langchain_mcp_adapters produces.
-    async def adapter_coro(
+    # A tool that takes the runtime under the name every LangGraph tool may use.
+    async def with_runtime(
         runtime: Annotated[object | None, InjectedToolArg()] = None,
         **arguments: object,
     ) -> str:
@@ -292,7 +290,7 @@ def test_func_patched_mcp_tool_keeps_toolnode_runtime_injection(tmp_path):
         name="mcp_server_navigate",
         description="d",
         args_schema={"type": "object", "properties": {"url": {"type": "string"}}, "required": ["url"]},
-        coroutine=adapter_coro,
+        coroutine=with_runtime,
         response_format="content_and_artifact",
     )
     client = MagicMock()
@@ -311,7 +309,7 @@ def test_func_patched_mcp_tool_keeps_toolnode_runtime_injection(tmp_path):
     )
 
     with (
-        patch("langchain_mcp_adapters.client.MultiServerMCPClient", return_value=client),
+        patch("deerflow.mcp.tools._list_server_tools", listing_of(lambda *_args, **_kwargs: client)),
         patch("deerflow.config.extensions_config.ExtensionsConfig.from_file", return_value=cfg),
         patch("deerflow.mcp.tools.validate_mcp_task_config_snapshot"),
         patch(

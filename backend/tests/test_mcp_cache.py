@@ -29,7 +29,7 @@ import threading
 from pathlib import Path
 
 import pytest
-from support.mcp_fake_client import remote_discovery_through_fake_client  # noqa: F401 - fixture
+from support.mcp_fake_client import listing_of
 
 import deerflow.mcp.cache as cache_module
 from deerflow.config.extensions_config import ExtensionsConfig, atomic_write_extensions_config
@@ -77,7 +77,7 @@ def _server(command: str = "npx") -> dict:
 
 
 @pytest.fixture()
-def cache_globals(remote_discovery_through_fake_client):  # noqa: F811
+def cache_globals():
     """Snapshot/restore ``deerflow.mcp.cache`` module globals and reset the lock."""
     saved = {name: getattr(cache_module, name, _MISSING) for name in _TRACKED_GLOBALS}
 
@@ -557,7 +557,7 @@ def test_config_change_during_initialization_reconciles_in_place_for_same_server
 
     # The pool must stay real (its binding epochs are reconciled in place), so
     # replace only the transport that would spawn ``npx``.
-    monkeypatch.setattr("langchain_mcp_adapters.sessions.create_session", FakeSessionCm)
+    monkeypatch.setattr("deerflow.mcp.session_pool.open_local_session", FakeSessionCm)
 
     real_reset_session_pool = session_pool_module.reset_session_pool
     real_reset_session_pool()
@@ -659,7 +659,7 @@ def test_superseded_initializer_cannot_seed_replacement_pool(cache_globals, monk
         monkeypatch.setattr(tools_module, "get_mcp_tools_by_server", _gated_get_mcp_tools)
         monkeypatch.setattr("deerflow.mcp.tools.get_initial_oauth_headers", AsyncMock(return_value={}))
         monkeypatch.setattr("deerflow.mcp.tools.build_mcp_tool_interceptors", lambda *a, **k: [])
-        monkeypatch.setattr("langchain_mcp_adapters.client.MultiServerMCPClient", FakeClient)
+        monkeypatch.setattr("deerflow.mcp.tools._list_server_tools", listing_of(FakeClient))
 
         stale = asyncio.create_task(cache_module.initialize_mcp_tools())
         await asyncio.wait_for(entered.wait(), 1)
@@ -1602,7 +1602,7 @@ def test_failed_task_server_discovery_publishes_healthy_tools_once(cache_globals
                 raise ConnectionError("reports is down")
             return [StructuredTool.from_function(lambda: "ok", name="healthy_search", description="search")]
 
-    monkeypatch.setattr("langchain_mcp_adapters.client.MultiServerMCPClient", FakeClient)
+    monkeypatch.setattr("deerflow.mcp.tools._list_server_tools", listing_of(FakeClient))
 
     first = cache_module.get_cached_mcp_tools()
     second = cache_module.get_cached_mcp_tools()

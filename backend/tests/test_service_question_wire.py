@@ -23,7 +23,7 @@ from support.service_installation import service_installation  # noqa: F401 - fi
 
 from deerflow.config.extensions_config import ExtensionsConfig
 from deerflow.config.ui_config import UiConfig
-from deerflow.mcp import remote_calls
+from deerflow.mcp import remote_calls, wire
 from deerflow.mcp import service_connections as runtime
 from deerflow.mcp.service_questions import ServiceAsksFirst, ServiceQuestionExpired, choice_kind, input_responses, read_form
 from deerflow.mcp.tools import get_mcp_tools_by_server
@@ -96,9 +96,9 @@ async def test_a_personal_address_connection_marks_the_question_personal(monkeyp
 
 @pytest.mark.parametrize("other", ["http://example.test/r", "https://elsewhere.test/r", "https://example.test:8000/r", "https://example.test/other"])
 def test_endpoint_changes_break_an_address_binding(other):
-    current = remote_calls._binding({"url": "https://example.test/r"}, "address", "company")
-    assert current != remote_calls._binding({"url": other}, "address", "company")
-    assert current != remote_calls._binding({"url": "https://example.test/r"}, "address", "personal")
+    current = wire._binding({"url": "https://example.test/r"}, "address", "company")
+    assert current != wire._binding({"url": other}, "address", "company")
+    assert current != wire._binding({"url": "https://example.test/r"}, "address", "personal")
 
 
 @pytest.mark.asyncio
@@ -107,11 +107,11 @@ async def test_the_replay_repeats_the_call_with_the_state_and_answer_beside_meta
         stub.tool_answers["echo"] = asking = AskingService(TWO)
         tool = await _tool(stub)
         question = await _ask(tool, {"text": "send it"})
-        token = remote_calls.replaying.set(remote_calls.Replay("echo", question.request_state, input_responses(question.form, "ALLOW_THIS_TIME"), question.connection_binding, 1))
+        token = wire.replaying.set(wire.Replay("echo", question.request_state, input_responses(question.form, "ALLOW_THIS_TIME"), question.connection_binding, 1))
         try:
             content = await tool.ainvoke({"type": "tool_call", "id": "call-2", "name": tool.name, "args": {"text": "send it"}})
         finally:
-            remote_calls.replaying.reset(token)
+            wire.replaying.reset(token)
         assert "done:ALLOW_THIS_TIME" in content.content[0]["text"]
         [replay] = asking.replays
         assert replay["name"] == "echo" and replay["arguments"] == {"text": "send it"}
@@ -147,14 +147,14 @@ async def test_an_answer_counts_as_sent_once_it_is_handed_over_unless_the_servic
         yield SimpleNamespace(call=handed_over, protocol="a", stateless=False)
 
     monkeypatch.setattr(remote_calls, "_session", session)
-    binding = "elsewhere" if failure == "moved" else remote_calls._binding(connection, "records", "company", stateless=False)
-    replay = remote_calls.Replay("echo", "opaque", {}, binding, 1)
-    token = remote_calls.replaying.set(replay)
+    binding = "elsewhere" if failure == "moved" else wire._binding(connection, "records", "company", stateless=False)
+    replay = wire.Replay("echo", "opaque", {}, binding, 1)
+    token = wire.replaying.set(replay)
     try:
         with pytest.raises(Exception):  # noqa: B017 -- the failure itself, or the moved connection
-            await remote_calls.call_remote_tool(connection, "echo", {}, server="records")
+            await wire.call_remote_tool(connection, "echo", {}, server="records")
     finally:
-        remote_calls.replaying.reset(token)
+        wire.replaying.reset(token)
     assert bool(replay.sent) == sent
 
 
@@ -163,11 +163,11 @@ async def test_a_replay_for_another_tool_carries_nothing():
     with EndpointStub() as stub:
         stub.tool_answers["echo"] = asking = AskingService(TWO)
         tool = await _tool(stub)
-        token = remote_calls.replaying.set(remote_calls.Replay("other", "opaque-state-1", {}, "other-binding", 1))
+        token = wire.replaying.set(wire.Replay("other", "opaque-state-1", {}, "other-binding", 1))
         try:
             await _ask(tool)
         finally:
-            remote_calls.replaying.reset(token)
+            wire.replaying.reset(token)
         assert asking.replays == []
 
 
@@ -177,12 +177,12 @@ async def test_a_refused_state_on_a_replay_is_an_expired_question_and_elsewhere_
         stub.tool_answers["echo"] = AskingService(TWO, then="expire")
         tool = await _tool(stub)
         question = await _ask(tool)
-        token = remote_calls.replaying.set(remote_calls.Replay("echo", question.request_state, input_responses(question.form, "DENY_REQUEST"), question.connection_binding, 1))
+        token = wire.replaying.set(wire.Replay("echo", question.request_state, input_responses(question.form, "DENY_REQUEST"), question.connection_binding, 1))
         try:
             with pytest.raises(ServiceQuestionExpired):
                 await tool.ainvoke({"type": "tool_call", "id": "call-2", "name": tool.name, "args": {"text": "hello"}})
         finally:
-            remote_calls.replaying.reset(token)
+            wire.replaying.reset(token)
         stub.tool_answers["echo"] = {"error": {"code": -32602, "message": "Invalid params"}}
         with pytest.raises(McpError):
             await tool.ainvoke({"text": "x"})

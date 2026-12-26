@@ -10,7 +10,6 @@ from pathlib import Path
 import httpx
 import pytest
 from langchain_core.tools import ToolException
-from langchain_mcp_adapters.interceptors import MCPToolCallRequest
 from langgraph.runtime import Runtime
 from pydantic import ValidationError
 from support.mcp_agent_auth import agent_auth_env as agent_auth_env
@@ -19,6 +18,7 @@ from support.mcp_agent_auth import agent_mcp_transport as agent_mcp_transport
 from deerflow.config.agents_config import AgentConfig
 from deerflow.config.app_config import AppConfig, pop_current_app_config, push_current_app_config, reset_app_config, set_app_config
 from deerflow.config.extensions_config import McpServerConfig
+from deerflow.mcp.tool_call import ToolCall
 
 
 @pytest.mark.parametrize(
@@ -97,7 +97,7 @@ async def test_agent_auth_uses_oauth_and_rechecks_revocation_with_a_cached_token
         calls.append(request)
         return "ok"
 
-    request = MCPToolCallRequest(name="search", args={}, server_name="tickets", runtime=runtime)
+    request = ToolCall(name="search", args={}, server_name="tickets", runtime=runtime)
     assert await interceptor(request, handler) == "ok"
     assert await interceptor(request, handler) == "ok"
     assert len(token_requests) == 1
@@ -127,7 +127,7 @@ async def test_context_data_never_grants_an_agent_credential(agent_auth_env, for
 
     runtime = Runtime(context={"user_id": "alice", "agent_name": "research-bot", AGENT_AUTH_CONTEXT_KEY: forged})
     with pytest.raises(ToolException):
-        await interceptor(MCPToolCallRequest(name="search", args={}, server_name="tickets", runtime=runtime), handler)
+        await interceptor(ToolCall(name="search", args={}, server_name="tickets", runtime=runtime), handler)
 
 
 @pytest.mark.parametrize(
@@ -302,7 +302,7 @@ async def test_token_failure_and_concurrent_revocation_never_fall_back(agent_aut
     async def handler(request):
         pytest.fail("Credential failure must not fall back to discovery auth")
 
-    request = MCPToolCallRequest(name="search", args={}, server_name="tickets", runtime=Runtime(context={"user_id": "alice", AGENT_AUTH_CONTEXT_KEY: authority}))
+    request = ToolCall(name="search", args={}, server_name="tickets", runtime=Runtime(context={"user_id": "alice", AGENT_AUTH_CONTEXT_KEY: authority}))
     pending = asyncio.create_task(interceptor(request, handler))
     try:
         await asyncio.wait_for(started.wait(), timeout=5)

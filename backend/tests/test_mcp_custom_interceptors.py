@@ -1,10 +1,21 @@
 """Tests for custom MCP tool interceptors loaded via extensions_config.json."""
 
 import asyncio
+from contextlib import contextmanager
 from unittest.mock import AsyncMock, MagicMock, patch
+
+from support.mcp_fake_client import listing_of
 
 from deerflow.config.extensions_config import ExtensionsConfig
 from deerflow.mcp.tools import get_mcp_tools
+
+
+@contextmanager
+def _listing(client):
+    """Discover the servers through *client*; yields the mock that was asked for one."""
+    made = MagicMock(return_value=client)
+    with patch("deerflow.mcp.tools._list_server_tools", listing_of(made)):
+        yield made
 
 
 def _make_patches(*, interceptor_paths=None):
@@ -28,10 +39,7 @@ def _make_patches(*, interceptor_paths=None):
     extensions_config = ExtensionsConfig.model_validate(config_payload)
 
     return {
-        "client_cls": patch(
-            "langchain_mcp_adapters.client.MultiServerMCPClient",
-            return_value=mock_client,
-        ),
+        "client_cls": _listing(mock_client),
         "from_file": patch(
             "deerflow.config.extensions_config.ExtensionsConfig.from_file",
             return_value=extensions_config,
@@ -53,7 +61,7 @@ def _make_patches(*, interceptor_paths=None):
 
 
 def _get_interceptors(mock_cls):
-    """Extract the tool_interceptors list passed to MultiServerMCPClient."""
+    """The interceptors that the server's tools were discovered with."""
     kw = mock_cls.call_args
     return kw.kwargs.get("tool_interceptors") or kw[1].get("tool_interceptors", [])
 
@@ -318,7 +326,7 @@ def test_custom_interceptor_builder_runs_once_per_enabled_server():
 
     with (
         patch("deerflow.config.extensions_config.ExtensionsConfig.from_file", return_value=config),
-        patch("langchain_mcp_adapters.client.MultiServerMCPClient", side_effect=make_client),
+        patch("deerflow.mcp.tools._list_server_tools", listing_of(make_client)),
         patch("deerflow.mcp.tools.get_initial_oauth_headers", new_callable=AsyncMock, return_value={}),
         patch("deerflow.mcp.tools.build_oauth_tool_interceptor", return_value=None),
         patch("deerflow.mcp.tools.resolve_variable", return_value=fake_builder),

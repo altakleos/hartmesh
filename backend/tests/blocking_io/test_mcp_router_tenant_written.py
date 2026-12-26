@@ -19,7 +19,6 @@ import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
-import langchain_mcp_adapters.client  # noqa: F401 - imported before the gate is active
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient

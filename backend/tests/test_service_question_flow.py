@@ -572,7 +572,7 @@ async def test_a_removed_connection_leaves_no_replay_set(store, service):
     from langgraph.prebuilt.tool_node import ToolCallRequest
 
     from deerflow.agents.middlewares.service_question_middleware import _REPLAY
-    from deerflow.mcp.remote_calls import replaying
+    from deerflow.mcp.wire import replaying
 
     service.tool_answers["echo"] = AskingService(TWO)
     tool = await _tool(service)

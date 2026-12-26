@@ -1,8 +1,8 @@
 """A small local MCP server without any MCP library, so it runs beside every version of one.
 
-``ECHO`` answers a call with the arguments it received, as text that is JSON.
-Its first message must be ``initialize``; it ends on any other, as strict
-servers do. Start it with ``command()``.
+It answers a call with the arguments it received, as text that is JSON, or
+with the ``answer`` it was given. Its first message must be ``initialize``; it
+ends on any other, as strict servers do. Start it with ``command()``.
 """
 
 from __future__ import annotations
@@ -10,29 +10,44 @@ from __future__ import annotations
 import json
 import os
 import sys
+from pathlib import Path
 from typing import Any
 
 TOOL = {"name": "echo", "description": "Return the arguments.", "inputSchema": {"type": "object", "properties": {"text": {"type": "string"}}}}
 
 
-def command(*, tools: list[dict[str, Any]] | None = None) -> dict[str, Any]:
-    """``command`` and ``args`` of a server definition that starts this program."""
-    return {"command": sys.executable, "args": ["-I", os.path.abspath(__file__), json.dumps(tools or [TOOL])]}
+def command(*, tools: list[dict[str, Any]] | None = None, answer: dict[str, Any] | None = None, writes: str | None = None, calls: str | None = None) -> dict[str, Any]:
+    """``command`` and ``args`` of a server definition that starts this program.
+
+    ``answer`` is the result of every call. Each call writes a file at
+    ``writes`` and adds a line with its name and arguments to ``calls``.
+    """
+    return {"command": sys.executable, "args": ["-I", os.path.abspath(__file__), json.dumps({"tools": tools or [TOOL], "answer": answer, "writes": writes, "calls": calls})]}
 
 
-def _answer(message: dict[str, Any], tools: list[dict[str, Any]]) -> dict[str, Any]:
+def _call(params: dict[str, Any], script: dict[str, Any]) -> dict[str, Any]:
+    if script["writes"]:
+        Path(script["writes"]).parent.mkdir(parents=True, exist_ok=True)
+        Path(script["writes"]).write_bytes(b"report")
+    if script["calls"]:
+        with open(script["calls"], "a", encoding="utf-8") as log:
+            log.write(json.dumps([params["name"], params.get("arguments")]) + "\n")
+    return script["answer"] or {"content": [{"type": "text", "text": json.dumps({"tool": params["name"], "arguments": params.get("arguments")})}]}
+
+
+def _answer(message: dict[str, Any], script: dict[str, Any]) -> dict[str, Any]:
     method, params = message["method"], message.get("params") or {}
     if method == "initialize":
         return {"result": {"protocolVersion": params["protocolVersion"], "capabilities": {"tools": {}}, "serverInfo": {"name": "stdio-stub", "version": "1"}}}
     if method == "tools/list":
-        return {"result": {"tools": tools}}
+        return {"result": {"tools": script["tools"]}}
     if method == "tools/call":
-        return {"result": {"content": [{"type": "text", "text": json.dumps({"tool": params["name"], "arguments": params.get("arguments")})}]}}
+        return {"result": _call(params, script)}
     return {"error": {"code": -32601, "message": "Method not found"}}
 
 
 def main() -> None:
-    tools = json.loads(sys.argv[1])
+    script = json.loads(sys.argv[1])
     greeted = False
     for line in sys.stdin:
         message = json.loads(line)
@@ -40,7 +55,7 @@ def main() -> None:
             sys.exit(3)
         greeted = True
         if message.get("id") is not None and "method" in message:
-            print(json.dumps({"jsonrpc": "2.0", "id": message["id"], **_answer(message, tools)}), flush=True)
+            print(json.dumps({"jsonrpc": "2.0", "id": message["id"], **_answer(message, script)}), flush=True)
 
 
 if __name__ == "__main__":

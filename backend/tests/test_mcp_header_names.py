@@ -11,7 +11,6 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
-from langchain_mcp_adapters.interceptors import MCPToolCallRequest
 from pydantic import ValidationError
 
 from deerflow.config.extensions_config import ExtensionsConfig, McpServerConfig, McpUserScopedAuthConfig
@@ -21,16 +20,17 @@ from deerflow.mcp.headers import (
     illegal_header_value_reason,
 )
 from deerflow.mcp.oauth import build_oauth_tool_interceptor
+from deerflow.mcp.tool_call import ToolCall
 from deerflow.mcp.user_scoped_auth import build_user_scoped_auth_interceptor
 
 DISCOVERY = "Bearer discovery-token"
 
 
-def _request(headers: dict | None = None, runtime: object | None = None, server_name: str = "shared-http") -> MCPToolCallRequest:
-    return MCPToolCallRequest(name="act", args={}, server_name=server_name, headers=headers, runtime=runtime)
+def _request(headers: dict | None = None, runtime: object | None = None, server_name: str = "shared-http") -> ToolCall:
+    return ToolCall(name="act", args={}, server_name=server_name, headers=headers, runtime=runtime)
 
 
-async def _echo_handler(request: MCPToolCallRequest) -> MCPToolCallRequest:
+async def _echo_handler(request: ToolCall) -> ToolCall:
     return request
 
 
@@ -269,7 +269,7 @@ async def test_durable_task_call_sends_one_authorization_header():
         oauth_token_manager=SimpleNamespace(has_oauth_servers=lambda: False, get_authorization_header=AsyncMock(return_value="Bearer oauth-token")),
     )
 
-    with patch("langchain_mcp_adapters.sessions.create_session", _SessionContext):
+    with patch("deerflow.mcp.wire.open_remote_session", _SessionContext):
         await caller.call_tool(
             server_name="reports",
             tool_name="status",
