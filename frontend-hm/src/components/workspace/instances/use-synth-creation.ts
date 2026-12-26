@@ -69,8 +69,7 @@ export function useSynthCreation({
       const body = request();
       if (!body) return;
       // A reload forgets the press, not the request that was remembered.
-      const creation_id =
-        earlierCreationID(user.id, body) ?? api.operationID();
+      const creation_id = earlierCreationID(user.id, body) ?? api.operationID();
       pending.current = { creation_id, ...body };
       setSentName(body.name);
       rememberCreation(user.id, pending.current);

@@ -187,6 +187,7 @@ const live = () =>
 
 beforeEach(() => {
   localStorage.clear();
+  sessionStorage.clear();
   state.visited.splice(0, Infinity, FIRST);
   Object.values(state.router).forEach((spy) => spy.mockClear());
   rs.mocked(synths.listSynthJobs).mockReset();
