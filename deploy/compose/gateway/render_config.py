@@ -1304,7 +1304,7 @@ def bundle_report(document: Mapping[str, Any]) -> tuple[str, tuple[str, ...]]:
     if not bundle.present:
         return f"tenant bundle at {path}: unusable", bundle.problems
     starters = import_module("deerflow.config.starter_catalog").read_file(path, "customer")
-    count = "none" if starters is None or starters.unreadable else len(starters.entries)
+    count = "none" if starters is None or starters.unreadable else len(starters.rows)
     summary = f"tenant bundle at {path}: company_name {'set' if bundle.company_name else 'unset'}; logo {'present' if bundle.logo else 'absent'}; starters {count}"
     faults = starters.problems if starters is not None else ()
     return summary, (*bundle.problems, *faults)
@@ -1321,7 +1321,7 @@ def pack_report(document: Mapping[str, Any]) -> tuple[str, str, list[str], tuple
     lines = apps.lines()
     starters = import_module("deerflow.config.starter_catalog").read_file(path, "pack")
     if starters is not None and not starters.unreadable:
-        lines = [*lines, f"starters in the pack: {len(starters.entries)}"]
+        lines = [*lines, f"starters in the pack: {len(starters.rows)}"]
     faults = starters.problems if starters is not None else ()
     if import_module("deerflow.config.synth_start").SYNTH_START_READY:
         tenant = document.get("tenant_bundle")
