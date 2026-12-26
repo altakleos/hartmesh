@@ -95,6 +95,8 @@ export default tseslint.config(
       "src/core/i18n/locales/index.ts",
       "src/core/i18n/locales/zh-CN.ts",
       "src/core/i18n/locales/*-zh.ts",
+      // Both languages of the task pages, which New chat does not link.
+      "src/core/i18n/locales/scheduled-task-overview.ts",
       // Parts of Settings that load on their own.
       "src/components/workspace/settings/people/copy.ts",
       "src/components/workspace/settings/ai-models/copy.ts",

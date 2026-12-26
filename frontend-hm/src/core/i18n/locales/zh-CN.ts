@@ -7,7 +7,7 @@ import { chineseWords } from "./chinese-words";
 import { companySetupZh } from "./company-setup-zh";
 import { connectionsZh } from "./connections-zh";
 import type { synthSettingsEnUS, workspaceFilesEnUS } from "./en-US";
-import { interruptedReplyZh } from "./interrupted-reply";
+import { interruptedReplyZh } from "./interrupted-reply-zh";
 import { jobServicesZh } from "./job-services-zh";
 import { modelSummaryZh } from "./model-summary-zh";
 import { synthStartZh } from "./synth-start-zh";

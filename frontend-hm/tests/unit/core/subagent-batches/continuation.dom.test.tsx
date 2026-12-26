@@ -5,10 +5,8 @@ import { createElement, type ReactNode } from "react";
 import { toast } from "sonner";
 
 import { GatewayApiError } from "@/core/api/errors";
-import {
-  interruptedReplyEn,
-  interruptedReplyZh,
-} from "@/core/i18n/locales/interrupted-reply";
+import { interruptedReplyEn } from "@/core/i18n/locales/interrupted-reply";
+import { interruptedReplyZh } from "@/core/i18n/locales/interrupted-reply-zh";
 import {
   fetchSubagentBatchItems,
   retrySubagentBatchItem,

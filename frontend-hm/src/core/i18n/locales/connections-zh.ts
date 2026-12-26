@@ -1,7 +1,7 @@
 import {
   connectionRefusalsZh,
   signInAgainRefusalsZh,
-} from "./connection-refusals";
+} from "./connection-refusals-zh";
 
 const companyActs =
   "所有者为其开启此连接的每个 Synth 都会以此账号行事，即使无人在场也是如此。";
