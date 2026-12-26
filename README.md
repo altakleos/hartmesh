@@ -165,9 +165,13 @@ The pause notice in Settings clears when the synth resumes.
 In synth Settings, heavier labels distinguish rows from their values.
 A synth card opens the synth from anywhere on the card. Open **Share several**
 under **Mine** to add or remove people on several shared synths at once.
-Open **New synth** from the Synths list to choose a name, who can use it, and
-optional instructions. The form keeps what you entered if creation fails and opens the
-first conversation when it succeeds. The first finished reply in an ordinary
+Open **New synth** from the Synths list and describe what it should do, pick a job
+from the list, or write its instructions yourself. Then choose its name and who
+can use it. The form keeps what you entered if creation fails and opens the
+first conversation when it succeeds. That conversation says what the synth needs,
+such as a file or a service. The owner of a private synth can make a shared copy
+of it: a new synth with the instructions, and nothing of what the private one knows.
+Where a service offers it, choose what a synth may do with that service. The first finished reply in an ordinary
 chat can also offer to create a synth. Either answer is saved with the person's
 preferences.
 A synth's page opens on its conversations. Its name and sharing details stay above
@@ -1503,7 +1507,7 @@ retain their identity and files. Default activation remains staged separately.
 The management API supports synth lists filtered by ownership, role starting
 points, activity and execution status, and paginated conversations. Access
 permits running-work details; a conversation is read by the people in it. Role templates
-come from the tenant bundle's optional `roles.json`, falling back to `ui.roles`;
+come from the tenant bundle's optional `roles.json`, then the product pack's, then `ui.roles`;
 an empty list deliberately removes the templates. Only enabled public skills are
 offered. Templates carry no permissions.
 

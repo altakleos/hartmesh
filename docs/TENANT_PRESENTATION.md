@@ -17,7 +17,7 @@ tenant_bundle:
 | `brand.json` | `company_name` is a plain line of up to 80 characters. `logo` is the name of a PNG or JPEG file in the directory. `colors.primary` and `colors.secondary` are hex colors such as `#123456` and `#abcdef`. |
 | `provider.json` | Optional legacy support metadata for installations without a configured product identity. `display_name` is an optional plain line of up to 80 characters. `support_url` is an absolute HTTPS URL without credentials, whitespace or backslashes, at most 2048 characters. The link appears in About. With a configured product identity, set support in its public provider payload. |
 | `starters.json` | The rows of a new chat: `{"format": 1, "starters": [...]}`, at most 6 (the older plain list of `id`, `title`, `prompt` is read too). It wins over the product pack's list; an empty list shows none. Entries with a fault are skipped. `ui.starters` in `config.yaml` is not read. |
-| `roles.json` | A list using the same rules as `ui.roles`. |
+| `roles.json` | The jobs a new synth may begin with: `{"format": 1, "roles": [...]}`, at most 8, or a list using the same rules as `ui.roles`. It wins over the product pack's list, and an empty list offers none. Entries with a fault are skipped. See the [Compose guide](../deploy/compose/README.md#roles-and-the-providers-name) for the fields. |
 
 The files are optional. The Gateway names the field and rule for malformed
 inputs and degrades each field independently. For example, a missing logo still

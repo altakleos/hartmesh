@@ -93,7 +93,10 @@ and `loaded_at`, the server's time before the list was read, which
 `brief` (its instructions) of at most 65536 characters and optional `settings` (the fields of
 `AgentConfig` an owner chooses). The requester becomes the owner. The same
 `creation_id` with the same name, `sharing` and `brief` answers as the first
-request; with another one it gets 409.
+request; with another one it gets 409. It may also carry a `job` (`id` and `digest` from
+the list; `job-changed` when the job is another one now) or the `needs` of a
+description in one's own words, or, for a shared synth alone, `copy_of`, the private synth
+whose instructions it takes over.
 
 The host stores the instructions exactly as sent and every setting not sent at its
 default, under the configuration name `synth-<creation id>`, as a SHA-256
@@ -405,7 +408,8 @@ execution mounts no ambient requester or Project directory.
 `include_provisioning=true`. `DELETE /api/agent-instances/{id}` abandons an
 unfinished creation and requires its captured `creation_id`. The conversations
 list is `GET /api/agent-instances/{id}/conversations`. `GET /api/agent-instances/roles`
-reads role starting points from `ui.roles` or the live tenant `roles.json`; changing
+reads role starting points from the live tenant `roles.json`, the product pack or
+`ui.roles`, as `roles` in English and as `jobs` in both languages with a `digest`; changing
 one never changes instructions a synth already has.
 
 `POST /api/agent-instances/{id}/lifecycle` accepts captured `generation`, UUID-hex

@@ -1690,6 +1690,14 @@ input_polish:
   # For best UX, set this to your lowest-latency inexpensive model.
   model_name: null
 
+# Let the page that creates a synth write its instructions from a short description.
+synth_instructions:
+  enabled: true
+  # Maximum number of characters of the description.
+  max_chars: 2000
+  # Optional model. Leave null to use the default chat model.
+  model_name: null
+
 
 # ============================================================================
 # Optional Voice Input (Speech-to-Text)
