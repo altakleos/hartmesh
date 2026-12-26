@@ -2218,6 +2218,7 @@ PUT    /api/synth-tasks/{task_id}/open-to-everyone
 GET    /api/tasks/scheduled
 GET    /api/agent-instances/{instance_id}/tasks?state=&limit=&cursor=
 POST   /api/agent-instances/{instance_id}/work/start
+POST   /api/agent-instances/{instance_id}/work/{work_id}/opened
 PUT    /api/agent-instances/{instance_id}/work/{work_id}/open-to-everyone
 GET    /api/agent-instances/{instance_id}/others-tasks
 POST   /api/agent-instances/{instance_id}/others-tasks/{work_id}/stop
@@ -2290,6 +2291,11 @@ owner can now open the task and stops it there).
 `time_id`, `work_id`, `state`, `detail`, `result` and `waits`; `pending` holds
 at most one for each task. When the owner's page has shown it, send `POST
 /api/synth-tasks/{task_id}/opened` with `{"key"}`; it answers `{"id", "waits"}`.
+A task without a set time has such an entry for whoever has it in hand, with
+`task.id` null, and one of kind `stopped`, with `by`, when somebody else stopped
+it. Send its key to `POST
+/api/agent-instances/{instance_id}/work/{work_id}/opened`, which answers the
+same; a reader who does not have the task in hand gets `403 not-giver`.
 `/api/human-input` goes on listing the questions alone.
 
 **Answers.** Whoever reads a task may answer its question for information
