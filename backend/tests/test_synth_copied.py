@@ -75,7 +75,8 @@ async def test_it_takes_along_the_brief_that_is_sent_the_needs_and_the_provider_
         copy = answer.json()
         assert (copy["name"], copy["sharing"], copy["status"], copy["owner_id"]) == ("Shared helper", "shared", "active", "alice")
         # What is not offered here stays with the copy, too, and is not shown.
-        assert (await client.get(f"{PATH}/{copy['id']}")).json()["job"] == {"needs": FULL["needs"][:2], "first": None}
+        # A copy takes what the job asks for, and nothing of the other's first conversation.
+        assert (await client.get(f"{PATH}/{copy['id']}")).json()["job"] == {"needs": FULL["needs"][:2], "first": None, "conversation": None, "given": {}, "hidden": False}
 
     taken = await agents.definition(actor=ALICE, instance_id=copy["id"])
     assert taken.soul == "Count the trees for everybody."

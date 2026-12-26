@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { useEffect } from "react";
 
 import { Button } from "@/components/ui/button";
 import { StatusBlock } from "@/components/ui/status-block";
@@ -6,6 +7,7 @@ import { buildLoginUrl } from "@/core/auth/types";
 import { useProductName } from "@/core/i18n/context";
 import { useI18n } from "@/core/i18n/hooks";
 import type { ComposerSendFailure } from "@/core/threads/hooks";
+import { forgetKeptDrafts } from "@/core/threads/kept-draft";
 import type { UploadLimitViolation } from "@/core/uploads";
 
 export function composerUploadSize(bytes: number, locale: string) {
@@ -38,12 +40,16 @@ export function ComposerStatus({
   const { t, locale } = useI18n();
   const product = useProductName();
   const copy = t.composer;
-  // The composer's own place says why nothing can be sent with no model.
-  if (failure === "no-model") failure = null;
   const signedOut =
     failure === "signed-out" ||
     failure === "access-off" ||
     failure === "new-link";
+  useEffect(() => {
+    // A way out of the account that no redirect passes.
+    if (signedOut) void forgetKeptDrafts();
+  }, [signedOut]);
+  // The composer's own place says why nothing can be sent with no model.
+  if (failure === "no-model") failure = null;
   if (!failure && !violations.length && !nearlyFull) return null;
 
   const failureDetails =

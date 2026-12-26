@@ -403,6 +403,7 @@ export function MessageList(props: ComponentProps<typeof MessageListContent>) {
 function MessageListContent({
   sentTurn,
   firstSynthOffer,
+  tail,
   showPackageOrigins = false,
   agentTarget,
   synth,
@@ -440,6 +441,8 @@ function MessageListContent({
 }: {
   sentTurn?: SentTurn | null;
   firstSynthOffer?: ReactNode;
+  /** Under the newest answer. */
+  tail?: ReactNode;
   showPackageOrigins?: boolean;
   /** Whose conversation this is; without one no link under an answer is drawn. */
   agentTarget?: AgentTarget;
@@ -2134,6 +2137,7 @@ function MessageListContent({
                 />
               </div>
             )}
+          {tail}
           <div ref={footer} style={{ height: `${paddingBottom}px` }} />
         </ConversationContent>
         {sentTurn ? (
