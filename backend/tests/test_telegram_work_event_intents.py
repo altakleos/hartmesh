@@ -198,7 +198,8 @@ async def test_actual_activation_and_review_settlement_resolve_exact_attempt(act
 
 
 @pytest.mark.asyncio
-async def test_a_review_without_an_owner_tells_the_requester_that_it_waits_and_asks_nobody(actions):
+@pytest.mark.parametrize("gave_it", [True, False])
+async def test_without_an_owner_a_result_waits_for_whoever_gave_the_task_and_else_for_nobody(actions, gave_it):
     from deerflow.agent_instances.work_execution_contract import ReportWork
 
     e = actions
@@ -207,11 +208,11 @@ async def test_a_review_without_an_owner_tells_the_requester_that_it_waits_and_a
     current = await e.human.work.get(actor=e.actor, instance_id=e.instance.id, work_id=work["id"])
     await scope.report(execution, ReportWork(operation_id=uuid4().hex, expected_revision=current["revision"], action="outcome", statement="Verified findings."))
     async with e.db.sessions.begin() as writer:
-        await e.db.hold(writer, e.instance.id, e.actor.subject_id, "shared")
+        await e.db.hold(writer, e.instance.id, e.actor.subject_id, "shared", with_tasks=not gave_it)
     await scope.finish(execution, run, settled=True)
     assert await worker.tick() == 1
     keys = {row.payload["work_event_intent"]["key"] for row in await intents(e)}
-    assert "result.waiting_review" in keys and "request.unrouted" not in keys
+    assert ("review.ready" in keys) is gave_it and not keys & {"result.waiting_review", "request.unrouted"}
 
 
 @pytest.mark.asyncio
@@ -334,10 +335,10 @@ async def test_review_commands_notify_original_requester_once(actions, action, k
     await worker.tick()
     current = await e.human.work.get(actor=e.actor, instance_id=e.instance.id, work_id=work["id"])
     extra = dict(outcome_id=current["outcome_id"], evidence_revision=current["outcome"]["evidence_revision"], basis="outcome_statement", acknowledge_unchecked_sources=True) if action == "accept" else {"note": "Explain the missing context."}
-    if action == "accept":
-        req = await e.human.get(actor=peer, request_id=current["human_input_request_id"])
-        extra["request_basis"] = {"id": req["id"], "revision": req["revision"], "request_revision": req["request_revision"], "response_ids": []}
     async with previous_owner(e, peer):
+        if action == "accept":
+            req = await e.human.get(actor=peer, request_id=current["human_input_request_id"])
+            extra["request_basis"] = {"id": req["id"], "revision": req["revision"], "request_revision": req["request_revision"], "response_ids": []}
         await e.human.work.command(actor=peer, instance_id=e.instance.id, work_id=work["id"], request=command(current, action, **extra))
     assert await worker.tick() == 1
     rows = [row for row in await intents(e) if row.payload["work_event_intent"]["key"] == key]
@@ -435,19 +436,24 @@ async def test_mismatched_response_receipt_holds_the_pair(actions, damage):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    "purpose,held,expected", [("information", None, None), ("information", "shared", None), ("information", "owner", "ask.info"), ("decision", None, None), ("decision", "shared", None), ("decision", "owner", "ask.decision")]
-)
+@pytest.mark.parametrize("purpose,key", [("information", "ask.info"), ("decision", "ask.decision")])
+@pytest.mark.parametrize("held,asked", [(None, False), ("shared", True), ("owner", True), ("another's", True), ("another's, closed", False)])
 @pytest.mark.parametrize("named", [False, True])
-async def test_a_new_question_is_told_to_whoever_owns_the_synth_now_and_to_nobody_else(actions, purpose, held, expected, named):
+async def test_a_new_question_is_told_to_whoever_reads_the_task_now_and_to_nobody_else(actions, purpose, key, held, asked, named):
+    from sqlalchemy import update
+
     from deerflow.persistence.agent_instances.human_input import HumanInputRequestRow
+    from deerflow.persistence.agent_instances.work import AgentWorkRow
 
     e = actions
     peer, worker = await setup(e)
     _work, req = await request(e, peer, purpose)
     async with e.db.sessions.begin() as writer:
         (await writer.get(HumanInputRequestRow, req["id"])).recipient_id = e.actor.subject_id if named else None
-        await e.db.hold(writer, e.instance.id, e.actor.subject_id, held)
-    assert await worker.tick() == 1
+        others = held in {"another's", "another's, closed"}
+        await e.db.hold(writer, e.instance.id, e.actor.subject_id, "shared" if others else held, with_tasks=others)
+        if held == "another's, closed":
+            await writer.execute(update(AgentWorkRow).values(open_to_everyone=False))
+    await worker.tick()
     keys = [row.payload["work_event_intent"]["key"] for row in await intents(e)]
-    assert keys == ([expected] if expected else [])
+    assert keys == ([key] if asked else [])

@@ -8,9 +8,9 @@ import pytest
 from app.telegram_bots import errors
 from app.telegram_bots.execution_notices import execution_notice
 from app.telegram_bots.texts import en, zh_cn
-from deerflow.agent_instances import chat_tools, timed_tasks, work_tools
+from deerflow.agent_instances import chat_tools, work_tools
 from deerflow.agent_instances.contract import AlreadyAnswered, NotGiver
-from deerflow.agents.runtime_scope import ASSIGNMENT_QUESTION_RULE, RuntimeScope
+from deerflow.agents.runtime_scope import RuntimeScope
 
 EVERYBODY = re.compile(r"\b(everyone|everybody|anyone|anybody|all colleagues|with access)\b|每个人|所有人|任何人|任何共享对象|大家", re.IGNORECASE)
 TASK = re.compile(r"\b(assignment|task|work)s?\b|任务", re.IGNORECASE)
@@ -54,19 +54,17 @@ def test_what_only_the_giver_does_is_refused_for_that_and_not_as_a_failure():
     assert errors.text_key_for("respond", AlreadyAnswered("casey")) == "stale.changed_resend"
     refused = {"state": "refused", "reason": NotGiver().reason, "cancel_requested_at": None}
     assert [execution_notice(SimpleNamespace(kind=kind, **refused)).key for kind in ("activate", "stop")] == ["denied.not_giver", "stop.not_yours"]
+    # Stopping is the one act that the synth's owner has beside the giver.
+    assert [language.TEXTS["stop.not_yours"] for language in (en, zh_cn)] == [
+        "{person} started this. Only the person whose task this is, or {name}'s owner, can stop it.",
+        "这是 {person} 开始的。只有交办此任务的人或 {name} 的所有者可以停止。",
+    ]
 
 
-def test_the_synth_is_told_who_reads_a_task_and_whom_it_asks(monkeypatch):
-    before = descriptions()
-    assert "everyone with access to you can then open them" in before["propose_assignment"]
-    assert "asks the person who owns you" in before["report_work"]
-    assert ASSIGNMENT_QUESTION_RULE in rule()
-
-    monkeypatch.setattr(timed_tasks, "SYNTH_TASKS_READY", True)
+def test_the_synth_is_told_who_reads_a_task_and_whom_it_asks():
     now = descriptions()
-    assert "whoever can read the assignment can then open them" in now["propose_assignment"]
-    assert "asks whoever gave you the assignment" in now["report_work"]
-    assert "in front of whoever gave the assignment" in rule()
+    assert "whoever may open the task can then open them" in now["propose_assignment"]
+    assert "asks the person whose task this is" in now["report_work"]
+    assert "in front of the person whose task this is" in rule()
     assert not any(EVERYBODY.search(part) and TASK.search(part) for text in now.values() for part in text.split(". "))
     assert not any("owner" in text or "owns you" in text for text in now.values()) and "synth's owner" not in rule()
-    assert {name for name in now if now[name] != before[name]} == {"propose_assignment", "report_work"}

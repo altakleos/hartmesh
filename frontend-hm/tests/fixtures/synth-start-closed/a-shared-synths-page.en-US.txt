@@ -10,13 +10,13 @@
     - text: You own this synth ·
     - link "Shared with 1 person":
       - /url: /workspace/instances?instance=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&tab=settings&section=people
-  - paragraph: Researcher remembers what it learns in every conversation and assignment, and may use it with anyone it is shared with, now or later. You can see and change what it remembers.
+  - paragraph: Researcher remembers what it learns in every conversation and task, and may use it with anyone it is shared with, now or later. You can see and change what it remembers.
   - button "New conversation"
   - button "Share"
   - tablist "Researcher":
     - tab "Conversations"
     - tab "Files"
-    - tab "Assignments"
+    - tab "Tasks"
     - tab "Settings" [selected]
   - tabpanel "Settings":
     - button "Name Researcher"
@@ -33,7 +33,7 @@
     - button "Pause… Nobody can talk to it until you resume it"
     - button "Hand over… Make a colleague its owner"
     - button "Delete… Removes it, its memory and all its files"
-    - paragraph: Nothing starts Researcher on a schedule. It works when someone sends a message or starts an assignment.
+    - paragraph: Nothing starts Researcher on a schedule. It works when someone sends a message or starts a task.
     - region "Brief":
       - heading "Brief" [level=2]
       - text: Brief
@@ -41,7 +41,7 @@
       - paragraph: This brief also guides what Researcher remembers. A line that only says not to pass something on does not keep it from remembering it. If you want something not remembered, say so in the brief.
       - paragraph: Researcher follows what this brief says about what to keep to itself. It is an instruction, not a lock.
       - group: Advanced settings
-      - paragraph: Saving the brief stops what Researcher is doing now; the next message starts it again. Open assignments then wait until you confirm them on the Assignments tab.
+      - paragraph: Saving the brief stops what Researcher is doing now; the next message starts it again. After that, unfinished tasks wait until you confirm them on the Tasks tab.
       - button "Save brief"
 
 ## connections
@@ -56,13 +56,13 @@
     - text: You own this synth ·
     - link "Shared with 1 person":
       - /url: /workspace/instances?instance=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&tab=settings&section=people
-  - paragraph: Researcher remembers what it learns in every conversation and assignment, and may use it with anyone it is shared with, now or later. You can see and change what it remembers.
+  - paragraph: Researcher remembers what it learns in every conversation and task, and may use it with anyone it is shared with, now or later. You can see and change what it remembers.
   - button "New conversation"
   - button "Share"
   - tablist "Researcher":
     - tab "Conversations"
     - tab "Files"
-    - tab "Assignments"
+    - tab "Tasks"
     - tab "Settings" [selected]
   - tabpanel "Settings":
     - button "Name Researcher"
@@ -79,11 +79,11 @@
     - button "Pause… Nobody can talk to it until you resume it"
     - button "Hand over… Make a colleague its owner"
     - button "Delete… Removes it, its memory and all its files"
-    - paragraph: Nothing starts Researcher on a schedule. It works when someone sends a message or starts an assignment.
+    - paragraph: Nothing starts Researcher on a schedule. It works when someone sends a message or starts a task.
     - region "Company connections":
       - heading "Company connections" [level=2]
       - 'button "When you send a message here, Researcher can use: Sample Mail, your Sample Mail. What you write or attach can be sent there."'
-      - paragraph: Switch on a company connection to let Researcher use it in every conversation and assignment. It acts with the company's account.
+      - paragraph: Switch on a company connection to let Researcher use it in every conversation and task. It acts with the company's account.
       - paragraph: Researcher uses these connections without asking anyone first. Anything in Researcher's library may be sent through them too.
       - list:
         - listitem:
@@ -103,13 +103,13 @@
     - text: You own this synth ·
     - link "Shared with 1 person":
       - /url: /workspace/instances?instance=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&tab=settings&section=people
-  - paragraph: Researcher remembers what it learns in every conversation and assignment, and may use it with anyone it is shared with, now or later. You can see and change what it remembers.
+  - paragraph: Researcher remembers what it learns in every conversation and task, and may use it with anyone it is shared with, now or later. You can see and change what it remembers.
   - button "New conversation"
   - button "Share"
   - tablist "Researcher":
     - tab "Conversations"
     - tab "Files"
-    - tab "Assignments"
+    - tab "Tasks"
     - tab "Settings" [selected]
   - tabpanel "Settings":
     - button "Name Researcher"
@@ -126,7 +126,7 @@
     - button "Pause… Nobody can talk to it until you resume it"
     - button "Hand over… Make a colleague its owner"
     - button "Delete… Removes it, its memory and all its files"
-    - paragraph: Nothing starts Researcher on a schedule. It works when someone sends a message or starts an assignment.
+    - paragraph: Nothing starts Researcher on a schedule. It works when someone sends a message or starts a task.
     - region "Your connections":
       - heading "Your connections" [level=2]
       - paragraph: Switch on one of your own connections to let Researcher use it when you send a message, and only then. It acts as your account. Nobody else sees or changes your switches.
@@ -144,8 +144,8 @@
   - paragraph: Type the beginning of your colleague's email address.
   - combobox "Add people"
   - listbox "Add people"
-  - paragraph: The people you add can talk to Researcher, open its library and see its assignments. They cannot read your conversations, and you cannot read theirs. Sharing gives Researcher none of their files.
-  - paragraph: Researcher remembers what it learns in every conversation and assignment, and may use it with anyone it is shared with, now or later. You can see and change what it remembers.
+  - paragraph: The people you add can talk to Researcher, open its library and see its tasks. They cannot read your conversations, and you cannot read theirs. Sharing gives Researcher none of their files.
+  - paragraph: Researcher remembers what it learns in every conversation and task, and may use it with anyone it is shared with, now or later. You can see and change what it remembers.
   - button "Cancel"
   - button "Share"
   - button "Close"
@@ -162,13 +162,13 @@
     - text: You own this synth ·
     - link "Shared with 1 person":
       - /url: /workspace/instances?instance=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&tab=settings&section=people
-  - paragraph: Researcher remembers what it learns in every conversation and assignment, and may use it with anyone it is shared with, now or later. You can see and change what it remembers.
+  - paragraph: Researcher remembers what it learns in every conversation and task, and may use it with anyone it is shared with, now or later. You can see and change what it remembers.
   - button "New conversation"
   - button "Share"
   - tablist "Researcher":
     - tab "Conversations"
     - tab "Files"
-    - tab "Assignments"
+    - tab "Tasks"
     - tab "Settings" [selected]
   - tabpanel "Settings":
     - button "Name Researcher"
@@ -185,7 +185,7 @@
     - button "Pause… Nobody can talk to it until you resume it"
     - button "Hand over… Make a colleague its owner"
     - button "Delete… Removes it, its memory and all its files"
-    - paragraph: Nothing starts Researcher on a schedule. It works when someone sends a message or starts an assignment.
+    - paragraph: Nothing starts Researcher on a schedule. It works when someone sends a message or starts a task.
     - region "Shared with":
       - heading "Shared with" [level=2]
       - list:

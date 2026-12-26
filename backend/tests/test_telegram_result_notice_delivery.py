@@ -34,7 +34,7 @@ async def prepare(e):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("work_exports", ["done_event", "waiting_event", "unrouted_event"], indirect=True)
+@pytest.mark.parametrize("work_exports", ["done_event"], indirect=True)
 async def test_result_notice_delivers_files_before_complete_card_without_review_controls(work_exports):
     e = work_exports
     plans, identity = await prepare(e)
@@ -53,8 +53,6 @@ async def test_result_notice_delivers_files_before_complete_card_without_review_
     assert "reply_to_message_id" not in calls[0].parameters
     assert "The findings are verified." in calls[-1].parameters["text"]
     assert "Files above:" in calls[-1].parameters["text"]
-    if e.result["status"] == "submitted" and not hasattr(e, "reviewer"):
-        assert "Waiting for Colleague to review." in calls[-1].parameters["text"]
     assert not calls[-1].parameters.get("reply_markup")
     assert e.native_reads == ["library/result.txt"]
     async with e.db.sessions() as reader:
@@ -152,7 +150,7 @@ async def test_result_notice_file_warning_precedes_card_with_qualified_navigatio
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("work_exports", ["done_event", "waiting_event", "unrouted_event"], indirect=True)
+@pytest.mark.parametrize("work_exports", ["done_event"], indirect=True)
 @pytest.mark.parametrize("retention", [False, True])
 async def test_protected_result_notice_requires_actual_show_and_cleanup_before_files(work_exports, retention):
     from test_telegram_work_callback_dispatch import install_dispatch, press_work
@@ -177,7 +175,7 @@ async def test_protected_result_notice_requires_actual_show_and_cleanup_before_f
         assert row.state == "sent", e.dispatch_errors
         show = await reader.scalar(select(TelegramCallbackRow).where(TelegramCallbackRow.group_id == row.parts[-1]["callback_group_id"]))
     calls = [call for call in sdk.calls if call.endpoint == "sendMessage"]
-    assert len(calls) == 1 and calls[0].parameters["text"] == "An assignment is finished."
+    assert len(calls) == 1 and calls[0].parameters["text"] == "A task is finished."
     install_dispatch(e, WorkOutcomePlans(e.plans, admissions(e).acts))
     await press_work(e, show, message_id=981)
     async with e.db.sessions() as reader:

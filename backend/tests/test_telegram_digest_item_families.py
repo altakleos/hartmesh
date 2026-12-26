@@ -142,7 +142,7 @@ async def test_digest_news_preview_opens_complete_current_notice(work_delivery, 
     async with e.db.sessions() as reader:
         row = await reader.get(TelegramOutboxRow, identity)
         assert row.state == "sent" and row.class_ == "reply", e.dispatch_errors
-        assert "event-peer@example.com changed an assignment" in row.parts[-1]["visible_text"]
+        assert "event-peer@example.com changed a task" in row.parts[-1]["visible_text"]
         assert (await reader.get(TelegramCallbackRow, callback)).consumed_at is None
 
 

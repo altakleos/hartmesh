@@ -64,6 +64,7 @@ def _setup(monkeypatch, *, source=AUTH_SOURCE_SESSION, permissions=_PERMISSIONS,
         get_active_run_status=AsyncMock(return_value=None),
         active_run_status_for=AsyncMock(return_value={}),
         automatic_runs_used_for=AsyncMock(return_value={}),
+        words_beside=AsyncMock(side_effect=lambda tasks: tasks),
     )
 
     async def update(task_id, *, user_id, updates, require_mutable=False, expected_schedule=None):

@@ -12,7 +12,7 @@
   - list:
     - listitem: Attach a file to give it to Researcher.
     - listitem:
-      - link "Give it an assignment on its Assignments tab.":
+      - link "Give it a task on its Tasks tab.":
         - /url: /workspace/instances?instance=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&tab=work
   - group:
     - group

@@ -83,7 +83,7 @@ class ResidentBusy(ResidentUnavailable):
 
 class ResidentWorkLimit(ResidentUnavailable):
     reason = "work-limit"
-    template = "As many assignments are running as this deployment runs at once. Start this one when one of them finishes."
+    template = "As many tasks of synths are running as this deployment runs at once. Start this one when one of them finishes."
 
 
 class ResidentRunLimit(ResidentUnavailable):
@@ -246,7 +246,11 @@ class AgentInstance(InstanceIdentity):
             raise ValueError("Invalid access to a synth")
 
 
-class NotGiver(Refusal):
+class MayNotDecide(Refusal):
+    """Somebody else decides this, or nobody does now. Catch this one, whoever that is: the rule is the act's own."""
+
+
+class NotGiver(MayNotDecide):
     """A person who reads a task asked for what only whoever has it in hand does."""
 
     def __init__(self):
@@ -260,7 +264,7 @@ class AlreadyAnswered(Refusal):
         super().__init__("Somebody has already answered this.", reason="already-answered", answered_by=answered_by)
 
 
-class NotOwner(Refusal):
+class NotOwner(MayNotDecide):
     """A person with access asked for what only the synth's owner does."""
 
     reason = "not-owner"
@@ -277,7 +281,7 @@ class NotOwner(Refusal):
         return self.sentence.format(owner=owner, name=self.name)
 
 
-class Ownerless(Refusal):
+class Ownerless(MayNotDecide):
     """Nothing about a synth without an owner changes until it has one."""
 
     reason = "ownerless"
@@ -383,4 +387,4 @@ class AssignmentConversation(Refusal):
     reason = "assignment-conversation"
 
     def __init__(self, work_id: str):
-        super().__init__("This conversation belongs to an assignment. Use the assignment's actions on the Assignments tab instead.", work_id=work_id)
+        super().__init__("This conversation belongs to a task. Use the task's actions on the Tasks tab instead.", work_id=work_id)

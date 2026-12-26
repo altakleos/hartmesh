@@ -10,6 +10,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import aliased
 
 from app.telegram_bots.callbacks import CallbackRefused, _validate_rows
+from app.telegram_bots.card_shape import same_buttons, same_parts
 from app.telegram_bots.links import prepare_publication_guard
 from app.telegram_bots.notifications import aware
 from app.telegram_bots.pages import page_address
@@ -110,8 +111,9 @@ def frozen_view(captured, *, pending=False, acknowledged=False, _history=True):
             raise ValueError()
         _validate_sections(summary["sections"])
         recipe, keyboard = recipes(basis, link, item.id)
-        if not same_body([recipe], basis["parts"]) or not same_body(keyboard, basis["keyboard"]) or not same_body(keyboard, item.payload["product_keyboard_basis"]):
+        if len(basis["parts"]) != 1 or not same_parts(basis["parts"], [recipe]) or not same_buttons(basis["keyboard"], keyboard) or not same_body(basis["keyboard"], item.payload["product_keyboard_basis"]):
             raise ValueError()
+        recipe = basis["parts"][0]
         if basis["version"] == 2:
             replacement = basis["replacement"]
             if type(basis["history"]) is not list or _history and len(basis["history"]) != version or not _history and basis["history"]:

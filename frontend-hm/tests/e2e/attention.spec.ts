@@ -163,7 +163,7 @@ test("unavailable and failed addresses have distinct ways forward @phone", async
     await page.goto(address);
     await expect(
       page.getByRole("heading", {
-        name: "This assignment is not available to you.",
+        name: "This task is not available to you.",
       }),
     ).toBeFocused();
     await expect(page.getByText(/It may belong to a synth/)).toBeVisible();
@@ -337,10 +337,7 @@ test("history returns to the question and an answered row gives focus back to it
   await expect(
     page.getByRole("heading", { name: "History", exact: true }),
   ).toBeFocused();
-  await touch(
-    page,
-    page.getByRole("button", { name: "Assignment", exact: true }),
-  );
+  await touch(page, page.getByRole("button", { name: "Task", exact: true }));
   await expect(heading).toBeFocused();
   await page.getByRole("textbox", { name: "Your answer" }).fill("Dock nine.");
   await enter(page, page.getByRole("button", { name: "Save only" }));

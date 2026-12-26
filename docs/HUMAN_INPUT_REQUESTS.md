@@ -19,9 +19,9 @@ email, reminder or background activation is implied.
 **Waiting for you** shows the owner's open questions, decisions and results.
 **Answered** shows replies waiting for the synth. Both lists load all pages.
 **All** includes shared and closed requests, with 50 more rows per press of
-**Show older**. A question link opens its assignment and records the read version.
-A link to an assignment resolves through its questions. An assignment without a
-question is available from the synth's Assignments tab. Counts reflect current access and action eligibility
+**Show older**. A question link opens its task and records the read version.
+A link to a task resolves through its questions. A task without a
+question is available from the synth's Tasks tab. Counts reflect current access and action eligibility
 before pagination. The navigation refreshes every 30 seconds while mounted;
 account changes retire queries and in-flight actions. Failed access revalidation
 hides protected cached details and counts.

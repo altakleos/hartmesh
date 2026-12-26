@@ -646,7 +646,7 @@ def test_readme_carries_the_hold_file_lines():
     readme = (PROFILE / "README.md").read_text(encoding="utf-8")
     section = readme.split("### Stopping agents in an emergency", 1)[1].split("###", 1)[0]
     for line in (
-        "printf 'incident 4711: runaway assignment\\n' > /srv/hartmesh/operator/agents-hold",
+        "printf 'incident 4711: runaway task\\n' > /srv/hartmesh/operator/agents-hold",
         "chown 1000:1000 /srv/hartmesh/operator/agents-hold; chmod 0640 /srv/hartmesh/operator/agents-hold",
         "rm /srv/hartmesh/operator/agents-hold",
         "grep 'agents: held'",
@@ -1478,8 +1478,10 @@ def test_the_profile_ships_the_scheduler_on_with_values_chosen_for_two_sandbox_s
     # Wall time: longer than a cold sandbox and a real report build, short enough that a stuck run frees the slot.
     assert scheduler.max_run_seconds == 900
     assert scheduler.max_run_seconds >= 5 * template["sandbox"]["ready_timeout"]
-    # An occurrence queued behind the run ahead of it outlasts several full-length runs before it is failed.
-    assert scheduler.queue_timeout_seconds >= 8 * scheduler.max_run_seconds
+    # A synth's work does more than one question, and still leaves the one place to the others after an hour.
+    assert scheduler.synth_max_run_seconds == 3600
+    # An occurrence queued behind the run ahead of it outlasts several full-length pieces of work before it is failed.
+    assert scheduler.queue_timeout_seconds == 14400 >= 4 * max(scheduler.max_run_seconds, scheduler.synth_max_run_seconds)
     # Model calls: a scheduled run does the work a person would ask for, so it keeps the interactive numbers
     # (the graph's step limit, about 11 steps a model turn on the lead-agent graph, ends a run near 90 turns).
     # The profile changes wall time and concurrency only.
@@ -2044,8 +2046,8 @@ def test_show_web_page_tool_in_template(render_config: ModuleType) -> None:
     assert resolve_variable(entry["use"]).name == "show_web_page"
 
 
-def test_config_version_is_71() -> None:
-    assert yaml.safe_load(TEMPLATE.read_text(encoding="utf-8"))["config_version"] == yaml.safe_load(_example_config())["config_version"] == 71
+def test_config_version_is_72() -> None:
+    assert yaml.safe_load(TEMPLATE.read_text(encoding="utf-8"))["config_version"] == yaml.safe_load(_example_config())["config_version"] == 72
 
 
 def test_rendered_bundle_section_validates(render_config: ModuleType) -> None:

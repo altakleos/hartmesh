@@ -29,7 +29,7 @@ import { MenuAction } from "./menu-action";
 
 /** Two buttons side by side: gaps and icons that do not grow leave the room to large text. */
 export const TASK_FOOT =
-  "bg-background grid shrink-0 grid-cols-2 gap-[8px] border-t px-[16px] py-2 [&>button]:h-auto [&>button]:min-w-0 [&>button]:gap-[8px] [&>button]:px-[12px]! [&>button]:whitespace-normal [&_svg]:size-[16px]! min-[1024px]:flex min-[1024px]:justify-end min-[1024px]:[&>button]:min-w-32";
+  "bg-background grid shrink-0 grid-cols-2 gap-[8px] border-t px-[16px] py-2 [&>button]:h-auto [&>button]:min-w-0 [&>button]:gap-[8px] [&>button]:px-[12px]! [&>button]:whitespace-normal [&_svg]:size-[16px]! min-[768px]:flex min-[768px]:justify-end min-[768px]:[&>button]:min-w-32";
 
 /** What the owner of a synth can do with one of its tasks, at the foot of its page. */
 export function TaskMenu({

@@ -255,11 +255,12 @@ def _start_refresh_payload(kind, actual, expected):
 
 
 def start_refresh_keyboard(actual, expected):
-    """Only an absent Start revision may differ during read-only recovery."""
+    """Only words and an absent Start revision may differ during read-only recovery."""
     if len(actual) != len(expected) or any(len(left) != len(right) for left, right in zip(actual, expected, strict=True)):
         return False
+    apart = {"payload", "label", "label_values"}
     return all(
-        json.dumps({key: value for key, value in left.items() if key != "payload"}, sort_keys=True) == json.dumps({key: value for key, value in right.items() if key != "payload"}, sort_keys=True)
+        json.dumps({key: value for key, value in left.items() if key not in apart}, sort_keys=True) == json.dumps({key: value for key, value in right.items() if key not in apart}, sort_keys=True)
         and _start_refresh_payload(left.get("kind"), left.get("payload"), right.get("payload"))
         for left_line, right_line in zip(actual, expected, strict=True)
         for left, right in zip(left_line, right_line, strict=True)

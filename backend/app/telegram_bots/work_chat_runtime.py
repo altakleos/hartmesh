@@ -36,7 +36,7 @@ from app.telegram_bots.work_view_delivery import WorkViewPlans
 from app.telegram_bots.work_view_reviews import WorkViewReviews
 from app.telegram_bots.work_view_sources import WorkViewReader
 from deerflow.agent_instances import agent_access, task_access
-from deerflow.agent_instances.contract import AgentConflict, AgentDenied, NotOwner, Ownerless
+from deerflow.agent_instances.contract import AgentConflict, AgentDenied, MayNotDecide
 from deerflow.utils.file_io import await_drained
 
 logger = logging.getLogger(__name__)
@@ -151,20 +151,21 @@ class WorkChatRuntime:
 
     async def handle_command(self, channel, update, word):
         link = channel._admission(update).link
-        if link.agent_kind != "instance" or word not in {"work", "status", "assign"}:
+        if link.agent_kind != "instance" or word not in {"work", "status", "task", "assign"}:
             return False
+        gives = word in {"task", "assign"}
 
         async def perform():
             guard = self.guard(channel, link)
             await guard.prepare()
-            if word == "assign":
+            if gives:
                 origin = await self.assignment_commands.accept(update, link)
             else:
                 origin, _created = await self.host.outbox.inbox.accept(link, update, sanitized_input={"command": "work"})
             if origin.route_complete:
                 return True
             try:
-                if word == "assign":
+                if gives:
                     await self.assignment_commands.submit(link, origin, guard=guard)
                 else:
                     await self.views.command(link, origin, guard=guard)
@@ -396,7 +397,7 @@ class WorkChatRuntime:
                 controller = self.assignment_admissions if assignment else self.stops if row.kind == "stop_attempt" else self.starts
                 try:
                     act = await controller.stage(link, row.id, **scope)
-                except (AgentDenied, NotOwner, Ownerless, CeilingRefused):
+                except (AgentDenied, MayNotDecide, CeilingRefused):
                     if await self.denials.offer(link, row, guard=guard, query_id=query_id):
                         return True
                     raise

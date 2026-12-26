@@ -75,6 +75,43 @@ In the task form, switching an hourly, daily, weekly, or monthly schedule to **C
 
 Presets cover minute 0-59, hour 0-23 and day of month 1-31. An expression outside those ranges stays Custom and keeps its original text. Creating or duplicating a task with an invalid expression, or updating its schedule configuration while the expression is invalid, returns `422` from the Gateway. Editing only other fields, such as the title, leaves the schedule configuration out of the update request and does not revalidate the unchanged expression.
 
+## Tasks of your synths
+
+A synth can do a task at times you set, with nobody watching. Choose **New
+scheduled task** on the Scheduled tasks page and, under **Who does it?**, one of
+your synths. Only the owner of a synth sets its times; a colleague can give it a
+task that starts now.
+
+- **When.** **Once**, or **Repeats** at most once a day. A synth has no hourly or
+  interval schedule. Its tasks count toward your limit of active scheduled
+  tasks, together with your own.
+- **Results.** A result of a repeating task needs no review and waits in
+  **Attention** until you open it; so does a time that did not finish. The task's
+  page shows the last answer and lists earlier times under **Earlier**. On a
+  repeating task you can ask for changes to the newest result. Whether you review a one-time
+  task's result follows the synth's review rules.
+- **When it waits.** A repeating task skips a time while its last work is still
+  going on, asks a question, or has an answer or requested changes that nobody
+  has resumed. It also skips while the synth is paused. Missed times are not made
+  up.
+- **What you can do.** Run it once now, pause, resume, edit, or withdraw it. A
+  withdrawn task does not run again; its results stay.
+- **A new owner.** When the synth gets another owner, its tasks are off until
+  that person resumes them. Read what a task does before you do.
+
+**Who can open it.** A task is closed unless whoever has it in hand switches on
+**Open to everyone**. From then on it is open to all of the synth's people, those
+added later included: they read the task, its results and its files, and can
+answer what it asks. The first answer counts. A private synth has no such switch. A task made at set times is
+in the hands of the synth's owner; a task given to start now stays with whoever
+gave it, and passes to the owner if that person's account is turned off or
+deleted.
+
+**Other people's tasks.** The owner of a shared synth sees, for closed tasks of
+others that are not finished, who gave them, when, and how they stand, but no
+word, name, file or conversation of them. The owner can stop one that is being
+worked on. Whoever gave it can resume it.
+
 ## Control proactive IM notifications
 
 Open **Settings → Notifications → IM notifications** to turn scheduled-task

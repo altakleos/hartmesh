@@ -249,9 +249,11 @@ async def test_callback_alert_never_acquires_business_authority(db, data, strang
         await e.channel.stop()
 
 
-async def test_all_fixed_words_are_durable_and_literal_hyphenated_words_remain_unfinished(db):
+async def test_all_fixed_words_are_durable_and_literal_hyphenated_words_remain_unfinished(db, monkeypatch):
+    import app.telegram_bots.adapter as adapter
     from app.telegram_bots.adapter import FIXED_COMMANDS
 
+    monkeypatch.setattr(adapter, "slash_skill_outcome", lambda link, text: None)
     e = await ingress(db)
     try:
         for identity, word in enumerate(FIXED_COMMANDS, start=410):
@@ -363,6 +365,33 @@ async def test_unknown_or_reserved_slash_word_gets_cmd_unknown_and_is_not_publis
         assert await e.channel.handle_update(message(e, 472, content="/no-such-skill words")) is True
         assert accepted == []
         assert _skill_replies(await rows(db, TelegramOutboxRow)) == [("cmd.unknown", {"command": "no-such-skill"})]
+    finally:
+        await e.channel.stop()
+
+
+@pytest.mark.parametrize("kind", ["lead_agent", "custom_agent"])
+@pytest.mark.parametrize(("outcome", "replies"), [("run", []), ("off", ["cmd.skill_off"]), ("unavailable", ["cmd.skill_unavailable"]), ("failed", ["cmd.skill_failed"]), (None, None)])
+async def test_a_skill_named_task_runs_where_no_task_can_be_given(db, monkeypatch, kind, outcome, replies):
+    import app.telegram_bots.adapter as adapter
+
+    looked_up = []
+    monkeypatch.setattr(adapter, "slash_skill_outcome", lambda link, text: looked_up.append(text) or outcome)
+    e = await ingress(db, lead=kind == "lead_agent")
+    assert e.channel.link.agent_kind == kind
+    accepted = []
+
+    async def accept(channel, update, *, separate=False):
+        accepted.append((update.message.text, separate))
+        channel._classified(update)
+
+    e.services.turns = _skill_turns(accept)
+    if replies is None:
+        replies = ["cmd.other_chat" if kind == "lead_agent" else "cmd.unknown"]
+    try:
+        assert await e.channel.handle_update(message(e, 474, content="/task the March figures")) is True
+        assert looked_up == ["/task the March figures"]
+        assert accepted == ([("/task the March figures", True)] if outcome == "run" else [])
+        assert [key for key, _values in _skill_replies(await rows(db, TelegramOutboxRow))] == replies
     finally:
         await e.channel.stop()
 

@@ -466,7 +466,7 @@ TABLES: tuple[Table, ...] = (
     Table(
         "agent_definition_revisions",
         GOES,
-        "What a synth was told to be. One that a synth, an assignment, a proposal or an unfinished change still refers to stays. A private synth and its assignments refer to an empty one before this.",
+        "What a synth was told to be. One that a synth, a task, a proposal or an unfinished change still refers to stays. A private synth and its tasks refer to an empty one before this.",
         found={"owner_id": PERSON},
         people="owner_id config soul",
         plain="revision",
@@ -491,7 +491,7 @@ TABLES: tuple[Table, ...] = (
     Table(
         "agent_work",
         NAME_REMOVED,
-        "The conversation of an assignment points at it and stays, so the row stays; a private synth's assignment loses its words. An assignment of a synth others use keeps everything.",
+        "The conversation of a task points at it and stays, so the row stays; a private synth's task loses its words. A task of a synth others use keeps everything.",
         found={"instance_id": SYNTH},
         people="creator_id giver_id opened_by",
         removed={
@@ -710,7 +710,7 @@ TABLES: tuple[Table, ...] = (
     Table(
         "telegram_acts",
         GOES,
-        _TELEGRAM + " What it did in an assignment stays with the assignment.",
+        _TELEGRAM + " What it did in a task stays with the task.",
         found={"owner_user_id": PERSON},
         people="owner_user_id telegram_user_id chat_id continuation body result",
         plain="""id link_id kind instance_id work_id request_id operation_ids stop_dispatch state reason bot_id binding_generation message_id cancel_requested_at attempts first_attempt_at

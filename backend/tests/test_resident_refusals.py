@@ -13,7 +13,7 @@ from deerflow.agent_instances import contract
     "class_name,reason,detail",
     [
         ("ResidentBusy", "busy", "Too much is running at once, so River could not start. Try again in a minute."),
-        ("ResidentWorkLimit", "work-limit", "As many assignments are running as this deployment runs at once. Start this one when one of them finishes."),
+        ("ResidentWorkLimit", "work-limit", "As many tasks of synths are running as this deployment runs at once. Start this one when one of them finishes."),
         ("ResidentRunLimit", "run-limit", "River is already working in two conversations. Try again when one of them finishes."),
         ("ResidentRestarting", "restarting", "River's workspace restarts once another conversation finishes. Try again in a few minutes."),
         ("ResidentStartingElsewhere", "starting-elsewhere", "Another conversation is starting River. Try again in a moment."),

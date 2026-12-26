@@ -181,7 +181,7 @@ async def test_chat_menu_is_synths_new_stop_settings_help_and_replaces_every_ear
         assert [command["command"] for command in menu] == ["synths", "new", "stop", "settings", "help"]
         assert menu[0]["description"] == "Your synths and those shared with you"
         assert menu[3]["description"] == "Messages, quiet hours, summary, language"
-        assert PROFILE_VERSION == 5 and (await db.links.get(e.link.id)).profile_version == 5
+        assert PROFILE_VERSION == 6 and (await db.links.get(e.link.id)).profile_version == 6
     finally:
         await e.channel.stop()
 

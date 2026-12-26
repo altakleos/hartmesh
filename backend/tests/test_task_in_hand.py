@@ -25,6 +25,7 @@ from deerflow.agent_instances.contract import AgentConflict, AgentDenied, Refusa
 from deerflow.agent_instances.human_input import HumanInput
 from deerflow.agent_instances.human_input_contract import CreateRequest, RequestCommand, Respond
 from deerflow.agent_instances.sharing import change_person
+from deerflow.agent_instances.work import WorkRevisionConflict
 from deerflow.agent_instances.work_contract import RequestBasis, WorkCommand
 from deerflow.agent_instances.work_execution import WorkExecution
 from deerflow.agent_instances.work_execution_contract import ActivateWork
@@ -354,8 +355,26 @@ async def test_only_whoever_has_it_in_hand_changes_an_open_task(opened):
 
 
 async def test_what_the_synths_owner_alone_sets_stays_theirs(opened):
-    for values in ({"priority": "high"}, {"review_required": False}, {"due_at": None}):
+    due, later = datetime(2030, 1, 1, 18, tzinfo=UTC), datetime(2030, 1, 2, 18, tzinfo=UTC)
+
+    async def owner_sets(date):
+        async with opened.company.sf() as session, session.begin():
+            await session.execute(update(AgentWorkRow).where(AgentWorkRow.id == opened.id).values(due_at=date))
+
+    await owner_sets(due)
+    row = await opened.row()
+    for values in ({"priority": "high"}, {"review_required": not row.review_required}, {"due_at": None}, {"due_at": later}):
         assert (await refused(opened.command(BOB, "edit", **values)))[:2] == (403, "not-owner")
+    # Whoever changes the words may send the rest back as it is.
+    sent = {"operation_id": operation(), "expected_revision": row.revision, "expected_assignment_revision": row.assignment_revision, "objective": "Compare three"}
+    sent |= {"priority": row.priority, "review_required": row.review_required, "due_at": due}
+    changed = await opened.command(BOB, "edit", **sent)
+    assert (changed["objective"], changed["due_at"]) == ("Compare three", due.isoformat())
+    # With another date since, what was done is still answered as done, and a change of the older task as one that is too late.
+    await owner_sets(later)
+    assert (await opened.command(BOB, "edit", **sent))["revision"] == changed["revision"]
+    with pytest.raises(WorkRevisionConflict):
+        await opened.command(BOB, "edit", **{**sent, "operation_id": operation()})
 
 
 async def test_the_owner_changes_a_task_while_the_givers_account_is_off(opened):

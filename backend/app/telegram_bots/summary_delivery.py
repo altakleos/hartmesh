@@ -11,6 +11,7 @@ from sqlalchemy import String, cast, select
 from sqlalchemy.orm import aliased
 
 from app.telegram_bots.callbacks import CallbackRefused, _validate_rows
+from app.telegram_bots.card_shape import same_buttons, same_parts
 from app.telegram_bots.notifications import aware, preference_skip
 from app.telegram_bots.pages import page_address
 from app.telegram_bots.producer import DeliveryClaimRetired, DeliveryRetry, PermanentDeliveryError, ProductSourceRetired, _item, _safe_json
@@ -111,8 +112,15 @@ def frozen_summary(captured, *, pending=False, acknowledged=False, _history=True
             raise ValueError()
         _validate_sections(basis["sections"])
         expected, keyboard = recipes(basis, link, item.id)
-        if not same_body(expected, basis["parts"]) or not same_body(keyboard, basis["keyboard"]) or not same_body(keyboard, item.payload["product_keyboard_basis"]) or len(item.parts) != (version if _history else 0) + len(expected):
+        if (
+            len(basis["parts"]) != len(expected)
+            or not same_parts(basis["parts"], expected)
+            or not same_buttons(basis["keyboard"], keyboard)
+            or not same_body(basis["keyboard"], item.payload["product_keyboard_basis"])
+            or len(item.parts) != (version if _history else 0) + len(expected)
+        ):
             raise ValueError()
+        expected = basis["parts"]
         if basis["version"] == 2:
             if type(basis["history"]) is not list or len(basis["history"]) != (version if _history else 0):
                 raise ValueError()

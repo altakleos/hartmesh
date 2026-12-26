@@ -30,6 +30,7 @@ import {
 } from "@/components/ui/dialog-history";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
+import { FootBar } from "@/components/workspace/channels/guide-parts";
 import {
   restoredText,
   storeAssignmentText,
@@ -649,9 +650,11 @@ export function TaskForm({
   // As it stands now, for what saving would end.
   const record =
     opened.editing?.kind === "work" ? opened.editing.record : undefined;
+  // A result that waits for review is asked about, too, but is no question.
   const asks =
-    !!record?.human_input_request_id ||
-    (!!record?.blocker && !record.blocker.resolution);
+    record?.status !== "submitted" &&
+    (!!record?.human_input_request_id ||
+      (!!record?.blocker && !record.blocker.resolution));
   const works =
     !!record?.attempt &&
     ["starting", "running"].includes(record.attempt.status);
@@ -691,7 +694,7 @@ export function TaskForm({
     >
       <fieldset
         disabled={busy || !!lost}
-        className="grid min-w-0 flex-1 auto-rows-max grid-cols-1 gap-5 px-4 py-5 [&_:is(input,select,textarea,button)]:scroll-mb-24"
+        className="grid min-w-0 flex-1 auto-rows-max grid-cols-1 gap-5 px-4 py-5"
       >
         {windowed ? <DialogTitle asChild>{title}</DialogTitle> : title}
         {kept && <p role="status">{pages.restoredText}</p>}
@@ -825,9 +828,9 @@ export function TaskForm({
           {basis ? pages.commandUnconfirmed : pages.unconfirmed}
         </div>
       )}
-      <div
+      <FootBar
         className={cn(
-          "sticky bottom-0 grid grid-cols-2 gap-2 border-t p-3 lg:flex lg:justify-end lg:px-4 lg:[&>button]:min-w-32",
+          "bottom-0 m-0 grid grid-cols-2 p-3 md:mx-0 md:flex md:flex-row md:items-stretch md:justify-end md:px-4 md:[&>button]:min-w-32",
           windowed ? "bg-surface" : "bg-background",
         )}
       >
@@ -851,7 +854,7 @@ export function TaskForm({
                   ? editor.save
                   : editor.schedule}
         </Button>
-      </div>
+      </FootBar>
       {asking && doer && (
         <AskToOpen
           synth={doer}

@@ -21,7 +21,7 @@ REFUSAL = "That page does not exist in this chat."
 OFFER = "A link to this page is shown with your reply where this chat can show one. Say in one sentence what the page is for. Do not write an address."
 DESCRIPTION = (
     "Offer the person a link that opens one page of the web app. Use it when the person asks for something that is done on a page: "
-    "the files, what is remembered, earlier conversations, assignment history, a synth's settings and who it is shared with, creating a synth, "
+    "the files, what is remembered, earlier conversations, a synth's tasks, a synth's settings and who it is shared with, creating a synth, "
     "Telegram bots, scheduled tasks, the account. Answer what you can answer yourself. Name the page; never write an address."
 )
 

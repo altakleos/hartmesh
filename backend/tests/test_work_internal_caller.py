@@ -11,7 +11,7 @@ from fastapi.encoders import jsonable_encoder
 from sqlalchemy import func, select
 from test_agent_instances import instances as instances
 from test_agent_instances import request_app, set_access
-from test_agent_work_records import command, submit_fixture
+from test_agent_work_records import command, in_hand_of, submit_fixture
 from test_agent_work_records import work as work
 from test_resident_registry import registry as registry
 from test_work_execution import activation
@@ -23,7 +23,7 @@ from app.gateway.routers.agent_work import router
 from app.gateway.routers.human_input import router as input_router
 from app.gateway.routers.spaces import _actor
 from app.telegram_bots.work_start_contract import StartWork
-from deerflow.agent_instances.contract import AgentConflict, AgentDenied, NotOwner, Refusal
+from deerflow.agent_instances.contract import AgentConflict, AgentDenied, NotGiver, Refusal
 from deerflow.agent_instances.human_input import HumanInput
 from deerflow.agent_instances.human_input_contract import CreateRequest, Respond
 from deerflow.agent_instances.work import AgentWork
@@ -173,6 +173,7 @@ async def test_a_person_without_access_cannot_decide_or_activate_and_a_shared_on
     app = app_for(execution, monkeypatch)
     _manager, calls = install_launcher(monkeypatch)
     await set_access(sf, admitted.instance.id, PrincipalRef("human", "alice"), None if kind == "activate" else "shared")
+    await in_hand_of(sf, row, PrincipalRef("human", "bob"))
     async with sf() as session:
         before = await session.scalar(select(func.count()).select_from(AgentWorkEventRow))
     body = (
@@ -186,8 +187,8 @@ async def test_a_person_without_access_cannot_decide_or_activate_and_a_shared_on
     )
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
         response = await client.post(f"/api/agent-instances/{admitted.instance.id}/work/{row['id']}/" + ("activate" if kind == "activate" else "commands"), json=body.model_dump(mode="json", exclude_unset=True))
-        assert (response.status_code, response.json()["reason"]) == ((404, "unavailable") if kind == "activate" else (403, "not-owner"))
-    with pytest.raises((AgentDenied, HTTPException, NotOwner)):
+        assert (response.status_code, response.json()["reason"]) == ((404, "unavailable") if kind == "activate" else (403, "not-giver"))
+    with pytest.raises((AgentDenied, HTTPException) if kind == "activate" else NotGiver):
         if kind == "activate":
             await activate_work(internal_request(app, "alice"), instance_id=admitted.instance.id, work_id=row["id"], body=body)
         else:

@@ -376,6 +376,14 @@ class ScheduledTaskRepository:
                 beside[row.task_id] = {**does, "done_when": row.done_when, "sources": row.sources, "responsibility": row.responsibility}
         return [row | beside.get(row["id"], {}) for row in rows]
 
+    async def words_beside(self, tasks: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """The assistant's ``tasks``, each with when it is done and whether a person typed its name."""
+        details = ScheduledTaskDetailsRow
+        async with self._sf() as session:
+            rows = await session.execute(select(details.task_id, details.done_when, details.own_name).where(details.task_id.in_([task["id"] for task in tasks])))
+            beside = {task_id: {"done_when": done_when, "own_name": own_name} for task_id, done_when, own_name in rows}
+        return [{**task, **beside.get(task["id"], {"done_when": None, "own_name": True})} for task in tasks]
+
     async def get_active_run_status(self, task_id: str) -> str | None:
         stmt = (
             select(case((retirement_pending(ScheduledTaskRunRow), "running"), else_=ScheduledTaskRunRow.status))

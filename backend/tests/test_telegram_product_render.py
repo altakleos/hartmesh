@@ -60,7 +60,7 @@ def test_titles_are_clipped_but_canonical_preview_values_are_complete(monkeypatc
     monkeypatch.setattr(module, "FIRST_KEYS", frozenset({"test.first"}))
     full = "long word " * 100
     text = render_plain("test.preview", "en", objective=full, objective_full=full, success_criteria=full, owner="Rosa")
-    assert len(text.split("\n")[0]) <= 60
+    assert len(text.split("\n")[0]) <= 64  # The name of a task, as the web cuts it.
     assert text.split("\n")[1:3] == [full, full]
     assert text.split("\n")[-1] == "Rosa"
     first = render_plain("test.first", "en", person="P" * 100, name="N" * 100, objective=full)

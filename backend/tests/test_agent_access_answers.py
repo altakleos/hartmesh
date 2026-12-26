@@ -194,11 +194,9 @@ ANSWERS = {
     "no-intent": (409, {"detail": "Pending lifecycle intent is unavailable"}),
     "no-facts": (400, {"detail": "memory_data.facts must be a list of facts with non-empty content"}),
     "no-fact": (404, {"detail": "Instance memory fact is unavailable"}),
-    "inactive": (409, {"detail": "Analyst is paused, so its assignments cannot start or change until bob resumes it.", "reason": "agent-not-active"}),
-    "inactive-shared": (409, {"detail": "Analyst is paused, so its assignments cannot start or change until alice resumes it.", "reason": "agent-not-active"}),
-    "work-start": (409, {"detail": "Work changed; reload before activation", "reason": "work-changed"}),
+    "inactive": (409, {"detail": "Analyst is paused, so its tasks cannot start or change until bob resumes it.", "reason": "agent-not-active"}),
+    "inactive-shared": (409, {"detail": "Analyst is paused, so its tasks cannot start or change until alice resumes it.", "reason": "agent-not-active"}),
     "work": (409, {"detail": "Work changed; reload before acting", "reason": "work-changed"}),
-    "work-ask": (409, {"detail": "Work changed; reload before requesting input"}),
     "conflict": (409, {"detail": "This file request conflicts with the current state."}),
     "no-chat": (404, {"detail": "Agent conversation is unavailable"}),
     "no-source": (404, {"detail": "Conversation or file is unavailable"}),
@@ -261,7 +259,8 @@ async def surface(instances, tmp_path, monkeypatch):
         await agents.files.write(actor=agent.principal, space_id=home.id, expected_generation=home.generation, operation_id=operation(), path=path, content=b"note", create=True)
     chat = await authority.create(actor=ALICE, instance_id=agent.id, creation_id=operation())
     removed_chat = await authority.create(actor=ALICE, instance_id=removed.id, creation_id=operation())
-    work = await AgentWork(agents).delegate(actor=ALICE, instance_id=agent.id, request=DelegateWork(operation_id=operation(), objective="Review", success_criteria="Reviewed"))
+    given = DelegateWork(operation_id=operation(), objective="Review", success_criteria="Reviewed")
+    work = await AgentWork(agents).delegate(actor=ALICE, instance_id=agent.id, request=given, open_to_everyone=True)
     async with sf() as session, session.begin():
         (await session.get(AgentInstanceRow, removed.id)).status = "deleted"
         (await session.get(SpaceRow, removed.home_id)).status = "deleted"

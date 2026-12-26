@@ -104,7 +104,7 @@ async def test_protected_colleague_show_edits_actual_teaser_without_starting_wor
     await e.sender.drain()
     assert not e.dispatch_errors, e.dispatch_errors
     calls = [call for call in e.channel.bot.request.calls if call.endpoint == "sendMessage"]
-    assert len(calls) == 1 and calls[0].parameters["text"] == "There is news about an assignment."
+    assert len(calls) == 1 and calls[0].parameters["text"] == "There is news about a task."
     async with e.db.sessions() as reader:
         row = await reader.get(TelegramOutboxRow, identity)
         show = await reader.scalar(select(TelegramCallbackRow).where(TelegramCallbackRow.group_id == row.parts[-1]["callback_group_id"]))

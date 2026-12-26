@@ -8,7 +8,10 @@ no route passes because it was asked wrongly.
 """
 
 import asyncio
+import io
+import json
 import re
+import zipfile
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
@@ -32,6 +35,7 @@ from test_threads_router import _write_checkpoint
 from deerflow.agent_instances import timed_tasks
 from deerflow.agent_instances.work import AgentWork
 from deerflow.config import paths, where_text_goes
+from deerflow.config.account_export_config import AccountExportConfig
 from deerflow.config.scheduler_config import SchedulerConfig
 from deerflow.extensions import EMPTY_EXTENSIONS
 from deerflow.persistence import models as _every_table  # noqa: F401
@@ -545,6 +549,48 @@ async def test_nobody_else_is_told_anything_of_a_closed_one(case, person):
     for given in case.given:
         if person != given.holder:
             await _is_told_nothing(case, given, person)
+
+
+async def _downloaded(case, person):
+    """All data of this person, as they take it out: every file of the archive by its name."""
+    async with case.people.client(person) as client:
+        client.cookies.set("csrf_token", "token")
+        path, headers = "/api/account/export", {"X-CSRF-Token": "token"}
+        begun = await client.post(path, headers=headers)
+        assert begun.status_code == 202, begun.text
+        await asyncio.wait_for(case.app.state.account_export.status(person.subject_id).task, 30)
+        prepared = (await client.get(path)).json()
+        assert prepared["state"] == "ready", prepared
+        files = {}
+        for part in prepared["parts"]:
+            answer = await client.get(f"{path}/parts/{part['number']}")
+            assert answer.status_code == 200, answer.text
+            with zipfile.ZipFile(io.BytesIO(answer.content)) as archive:
+                files |= {name: archive.read(name).decode() for name in archive.namelist()}
+        return files
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("person", [ALICE, BOB, CAROL, ADMIN, DAVE], ids=["owner", "giver", "colleague", "administrator", "stranger"])
+async def test_a_download_of_all_data_holds_nothing_of_somebody_elses_closed_one(case, monkeypatch, person):
+    from app.gateway.account_export import AccountExportService
+
+    if person == ADMIN:
+        await set_access(case.sf, case.agent.id, ADMIN, "shared")
+    monkeypatch.setattr("deerflow.persistence.engine.get_session_factory", lambda: case.sf)
+    exports = AccountExportService(case.app, paths=paths.get_paths(), config=lambda: AccountExportConfig(min_free_bytes=0))
+    monkeypatch.setattr(case.app.state, "account_export", exports, raising=False)
+    try:
+        files = await _downloaded(case, person)
+    finally:
+        await exports.close()
+    for given in case.given:
+        names = {given.word, *(given.values[name] for name in NAMES & given.values.keys())}
+        if person != given.holder:
+            assert [(file, name) for file, text in files.items() for name in names if name in file + text] == []
+    if person == ALICE:
+        (task,) = json.loads(files["scheduled-tasks.json"])
+        assert (task["title"], task["synth"]["name"]) == (case.given[2].says("name"), case.agent.name)
 
 
 @pytest.mark.asyncio

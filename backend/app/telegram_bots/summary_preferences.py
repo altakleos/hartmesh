@@ -63,6 +63,9 @@ def frozen_stop(captured, anchor):
                 raise ValueError()
         expected = SummaryPreferences.recipe(SimpleNamespace(anchor=anchor, locale=basis["locale"]), item.id)
         part = item.parts[0]
+        # The line below the summary keeps the words of the day it was written.
+        if type(part.get("html")) is str and part["html"].startswith(anchor.parts[-1]["html"] + "\n"):
+            expected.update(html=part["html"], visible_text=visible_text(part["html"]))
         metadata = {
             "part_id",
             "ordinal",

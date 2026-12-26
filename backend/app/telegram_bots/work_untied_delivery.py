@@ -94,13 +94,14 @@ def answer_keyboard(data, message_id, *, cleared=False):
     return result
 
 
-def answer_parts(data, message_id):
+def answer_parts(data, message_id, *, saved=None):
+    """The question whether a message is an answer; a ``saved`` one keeps the words it was asked in."""
     if data["version"] == 1:
         return [{"kind": "text", "source_ref": {"key": "ask.is_this_answer", "values": {}}, "reply_to_message_id": message_id}]
-    return [
-        {"kind": "text", "source_ref": {"key": "voice.confirm_answer", "values": {"part": index}}, "html": chunk, "visible_text": visible_text(chunk), "reply_to_message_id": message_id}
-        for index, chunk in enumerate(split_html(render("voice.confirm_answer", data["locale"], text=data["text"])))
-    ]
+    chunks = split_html(render("voice.confirm_answer", data["locale"], text=data["text"])) if saved is None else [part.get("html") for part in saved]
+    if any(type(chunk) is not str for chunk in chunks) or data["text"] not in "".join(visible_text(chunk) for chunk in chunks):
+        raise CallbackRefused()
+    return [{"kind": "text", "source_ref": {"key": "voice.confirm_answer", "values": {"part": index}}, "html": chunk, "visible_text": visible_text(chunk), "reply_to_message_id": message_id} for index, chunk in enumerate(chunks)]
 
 
 def answer_input(mark, data):
@@ -135,7 +136,7 @@ def answer_source_input(parent, mark, data):
 
 
 def notice_recipes(notice, data, message_id):
-    parts = answer_parts(data, message_id)
+    parts = answer_parts(data, message_id, saved=notice.parts)
     if len(parts) != len(notice.parts) or any("protect_content" in part and type(part["protect_content"]) is not bool for part in notice.parts):
         raise CallbackRefused()
     return [{**part, **({"stored_keyboard": True} if index == len(parts) - 1 else {}), **({"protect_content": notice.parts[index]["protect_content"]} if "protect_content" in notice.parts[index] else {})} for index, part in enumerate(parts)]
@@ -226,7 +227,7 @@ class _NoticeProjection:
         if (mark.link_id, mark.chat_id, mark.binding_generation) != (link.id, link.chat_id, link.binding_generation) or not answer_input(mark, data):
             raise ProductSourceRetired()
         basis = notice.payload.get("product_basis", {})
-        recipes = answer_parts(data, mark.message_id)
+        recipes = answer_parts(data, mark.message_id, saved=notice.parts)
         if not same_body(basis.get("parts"), recipes) or basis.get("finish_route") is not False or basis.get("origins") != [[mark.link_id, mark.message_id, mark.chat_id]]:
             raise ProductSourceRetired()
         from app.telegram_bots.work_outcome_delivery import acknowledged_parts

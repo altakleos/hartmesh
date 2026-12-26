@@ -373,6 +373,8 @@ TASK_METHODS = {
     "list_by_user": lambda repo, name: repo.list_by_user(OWNER),
     # The download of a person's data, once synths have tasks.
     "list_by_user_with_synths": None,
+    # It finds no task itself: it adds two words to those its caller has read already.
+    "words_beside": None,
     "pause_with_queue_cancellation": lambda repo, name: repo.pause_with_queue_cancellation(name, user_id=OWNER, error="e", now=NOW),
     "delete_with_queue_cancellation": lambda repo, name: repo.delete_with_queue_cancellation(name, user_id=OWNER, error="e", now=NOW),
     "update": lambda repo, name: repo.update(name, user_id=OWNER, updates={"title": "Mine now"}),

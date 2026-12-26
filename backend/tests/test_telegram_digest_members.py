@@ -85,7 +85,7 @@ async def test_digest_news_title_comes_from_current_canonical_notice(work_delive
     async with e.db.sessions() as reader:
         item = _item(await reader.get(TelegramOutboxRow, identity))
     member = await DigestMembers(requests=e.reader, news=plans.reader).read(e.link, item, locale="en")
-    assert member.entry.kind == "news" and member.entry.first_line == "event-peer@example.com changed an assignment"
+    assert member.entry.kind == "news" and member.entry.first_line == "event-peer@example.com changed a task"
     admission = await prepare_attention(e.reader, e.link)
     await admission(projection=DigestProjection(e.link, [member.projection]))
 

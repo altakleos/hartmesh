@@ -108,7 +108,7 @@ class WorkRequestReader(AttentionReader):
 
             detail = await WorkViewsReader(work=self.work, authority=self.authority, links=self.links, clock=self.clock).detail(link, record["id"])
             if detail.record["revision"] != record["revision"]:
-                raise AgentConflict("Review the current assignment")
+                raise AgentConflict("Review the current task")
             controls = work_buttons(detail.record, owner_id=link.owner_user_id, permissions=detail.permissions, held=detail.held, request=None, lifecycle_pending=detail.lifecycle_pending)
             request = {**request, "can_resume": request["state"] == "pending" and request["purpose"] in {"decision", "information"} and any(item["kind"] == "work_start" for line in controls for item in line)}
         return WorkRequestRead(request, record, tuple(responses), seen_basis(record, request, responses), people, authority[1][1] == "protected")

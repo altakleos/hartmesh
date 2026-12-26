@@ -33,7 +33,7 @@ def test_interruption_wording_and_protected_form(locale, reason, kept, not_start
     assert "Private" not in str(teaser) and "Maya" not in str(teaser)
     assert teaser.keyboard[0][0]["kind"] == "reveal"
     if locale == "en":
-        assert teaser.parts[0]["visible_text"] == ("An assignment did not start." if not_started else "An assignment was interrupted.")
+        assert teaser.parts[0]["visible_text"] == ("A task did not start." if not_started else "A task was interrupted.")
 
 
 @pytest.mark.parametrize("reason", ["busy", "run-limit", "restarting", "starting-elsewhere", "start-failed", "files-full", "storage-busy", "unknown"])

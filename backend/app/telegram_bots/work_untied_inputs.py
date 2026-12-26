@@ -402,7 +402,7 @@ class _AnswerProjection(_RecoveryProjection):
             or basis.get("origins") != [[mark.link_id, mark.message_id, mark.chat_id]]
             or basis.get("finish_route") is not False
             or not basis.get("parts")
-            or not same_body(basis["parts"], answer_parts(data, mark.message_id))
+            or not same_body(basis["parts"], answer_parts(data, mark.message_id, saved=notice.parts))
         ):
             raise CallbackRefused()
         if any(type(part.get("protect_content")) is not bool for part in notice.parts):

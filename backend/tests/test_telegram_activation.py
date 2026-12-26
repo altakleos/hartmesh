@@ -259,7 +259,7 @@ async def test_manager_loss_after_original_read_refuses_physical_stop(actions, m
         reads.append(True)
         if len(reads) == 2:
             async with e.db.sessions.begin() as writer:
-                await e.db.hold(writer, e.instance.id, e.link.owner_user_id, "shared")
+                await e.db.hold(writer, e.instance.id, e.link.owner_user_id, "shared", with_tasks=True)
         return value
 
     monkeypatch.setattr(e.acts.work, "attempt_for_stop", read)

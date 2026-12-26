@@ -9,13 +9,21 @@ def occupant(**values):
     return dict(instance_id="a" * 32, instance_name="Reviewer", work_id="b" * 32, objective="Check the previous guide", started_at="2026-11-13T09:11:00+00:00", requester_id="person-a", **values)
 
 
-@pytest.mark.parametrize("maximum,count,phrase", [(1, 1, "only one"), (2, 2, "2 assignments"), (1, 2, "above the current limit")])
+@pytest.mark.parametrize("maximum,count,phrase", [(1, 1, "only one"), (2, 2, "2 tasks of synths"), (1, 2, "above the current limit")])
 def test_capacity_copy_uses_global_counts_without_inventing_visible_occupants(maximum, count, phrase):
     from app.telegram_bots.work_capacity_text import Capacity, waiting_html
 
     source = Capacity.parse({"max": maximum, "in_use": count, "running": []})
     text = waiting_html(source, objective="Review this guide", locale="en", people={}, time=lambda value: "09:11")
     assert phrase in text and "Reviewer" not in text
+
+
+@pytest.mark.parametrize(("locale", "words"), [("en", "Another task of a synth is running, and only one can run at a time here."), ("zh-CN", "另一项 Synth 任务正在执行，这里一次只能执行一项。")])
+def test_where_one_runs_at_a_time_it_says_so_in_the_words_of_the_browser(locale, words):
+    from app.telegram_bots.work_capacity_text import Capacity, waiting_html
+
+    source = Capacity.parse({"max": 1, "in_use": 1, "running": []})
+    assert words in waiting_html(source, objective="Review this guide", locale=locale, people={}, time=lambda value: "09:11")
 
 
 @pytest.mark.parametrize("ready", [True, False])

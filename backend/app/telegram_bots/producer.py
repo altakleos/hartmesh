@@ -905,7 +905,9 @@ class Outbox:
                     else await writer.scalar(select(TelegramOutboxRow).where(TelegramOutboxRow.link_id == link.id, TelegramOutboxRow.dedupe_key == dedupe).with_for_update().execution_options(populate_existing=True))
                 )
                 if existing is not None:
-                    if _canonical_primary(existing.payload.get("reply_basis")) != _canonical_primary(basis):
+                    from app.telegram_bots.card_shape import same_plan
+
+                    if not same_plan(existing.payload.get("reply_basis"), basis):
                         raise ValueError("human-input-source-conflict") from None
                     identity = existing.id
                 else:
@@ -1229,12 +1231,15 @@ class Outbox:
                     raise ValueError("product-source-conflict")
                 existing = await writer.scalar(select(TelegramOutboxRow).where(TelegramOutboxRow.link_id == link.id, TelegramOutboxRow.dedupe_key == dedupe).with_for_update())
                 if existing is not None:
+                    from app.telegram_bots.card_shape import same_plan
+
                     if (
                         existing.binding_generation != link.binding_generation
                         or existing.owner_user_id != link.owner_user_id
                         or existing.chat_id != link.chat_id
-                        or _canonical_primary(existing.payload.get("product_basis")) != _canonical_primary(basis)
-                        or _canonical_primary({"keyboard": existing.payload.get("product_keyboard_basis")}) != _canonical_primary({"keyboard": controls})
+                        or "product_basis" not in existing.payload
+                        or "product_keyboard_basis" not in existing.payload
+                        or not same_plan({**existing.payload["product_basis"], "keyboard": existing.payload["product_keyboard_basis"]}, {**basis, "keyboard": controls})
                         or any(_canonical_primary({"value": existing.payload.get(key)}) != _canonical_primary({"value": value}) for key, value in extra.items())
                     ):
                         raise ValueError("product-source-conflict")

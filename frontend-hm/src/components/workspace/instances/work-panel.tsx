@@ -5,6 +5,7 @@ import { Check, Info, TriangleAlert } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -110,6 +111,8 @@ export interface AroundWork {
   withdrawn: boolean;
   edit: () => void;
   suggest: (words: string) => void;
+  /** Where its files, its conversation and its history stand, when not right below it. */
+  besides?: HTMLElement | null;
 }
 
 interface Props {
@@ -468,7 +471,7 @@ function WorkControls({
     }
   }, [selected, detail.data, id, question, target]);
   const ofTask = useTaskOf(instance, view || task ? null : detail.data);
-  const repeats = task ? task.repeats && !task.withdrawn : ofTask;
+  const { repeats = false, withdrawn = false } = task ?? ofTask ?? {};
   const edited = useKept(taskForm && editing ? selected : null, detail.data);
   const editingRecord = editing ? (detail.data ?? edited) : undefined;
   const closing =
@@ -766,12 +769,17 @@ function WorkControls({
   } else if (lifecyclePending) {
     creationRefusal = t.agentInstances.pending(instance.name);
   }
+  // The form brings its own margins, and its buttons stand at the foot of the page.
+  const fills = form && taskForm && !attention;
   if (!inspect) return null;
   if (sourceHref) return <p role="status">{t.common.loading}</p>;
   return (
     <section
       ref={container}
-      className="flex flex-col gap-3"
+      className={cn(
+        "flex flex-col gap-3",
+        fills && "grow [&>:not(:last-child)]:mt-4",
+      )}
       aria-label={copy.title}
     >
       {detail.isRefetchError && !detailUnavailable ? (
@@ -817,6 +825,7 @@ function WorkControls({
       <div
         className={cn(
           "grid min-w-0 gap-6",
+          fills && "grow",
           !attention &&
             !form &&
             !narrow &&
@@ -860,7 +869,10 @@ function WorkControls({
             />
           </div>
         )}
-        <div ref={detailPane} className="min-w-0 space-y-3">
+        <div
+          ref={detailPane}
+          className={cn("min-w-0 space-y-3", fills && "-mx-4 sm:-mx-6")}
+        >
           {!form && saved?.id === selected && (
             <p
               role="status"
@@ -1064,7 +1076,8 @@ function WorkControls({
                         ? (record) => create(undefined, record)
                         : undefined
                     }
-                    repeats={repeats}
+                    repeats={repeats && !withdrawn}
+                    withdrawn={withdrawn}
                     stale={detail.isRefetchError}
                     key={`${selected}:${formVersion}`}
                     recovery={
@@ -1587,6 +1600,7 @@ function WorkDetail({
   task,
   copy: makeCopy,
   repeats,
+  withdrawn,
   startFailure,
   recovery,
   actionError,
@@ -1617,6 +1631,8 @@ function WorkDetail({
   copy?: (record: api.WorkRecord) => void;
   /** The newest piece of a task that comes again. */
   repeats: boolean;
+  /** Its task was withdrawn, so nothing is changed any more. */
+  withdrawn: boolean;
   startFailure?: Refusal;
   row?: api.WorkRecord;
   recovery: React.ReactNode;
@@ -1958,7 +1974,10 @@ function WorkDetail({
     manager &&
     (record.mine === "account-off" || record.mine === "account-deleted")
       ? record.mine === "account-off"
-        ? taskCopy.left.accountOff(person(record.giver_id ?? record.creator_id))
+        ? taskCopy.left.accountOff(
+            collaborators.get(record.giver_id ?? record.creator_id, "bare") ??
+              "…",
+          )
         : taskCopy.left.deleted
       : null;
   const asking = legacy
@@ -2029,6 +2048,7 @@ function WorkDetail({
           }
           draftKey={draftKey}
           holds={manager}
+          withdrawn={withdrawn}
           askEveryone={
             manager &&
             liveRecord.open_to_everyone === false &&
@@ -2070,6 +2090,73 @@ function WorkDetail({
           }}
         />
       )}
+    </>
+  );
+  // Beside its other parts, or beside those of the task it was done for.
+  const FilesHeading = task ? "h3" : "h2";
+  const besides = (
+    <>
+      <section aria-label={t.agentInstances.tabs.files} className="space-y-2">
+        <FilesHeading className="font-medium">
+          {t.agentInstances.tabs.files}
+        </FilesHeading>
+        <AreaFiles
+          key={record.id}
+          synth={instance}
+          area={{ kind: "assignment", instance: instance.id, work: record.id }}
+          reader={reader}
+          empty={t.storageSpaces.empty}
+        />
+      </section>
+      <div className="bg-card divide-y rounded-xl border [&>a]:px-4 [&>button]:h-auto [&>button]:w-full [&>button]:rounded-none [&>button]:px-4 [&>button]:py-3 [&>button]:text-left [&>button]:whitespace-normal">
+        {record.attempt?.conversation_readable && record.attempt.thread_id && (
+          <Link
+            className="control-target flex flex-col justify-center py-3"
+            href={pathOfThread({ thread_id: record.attempt.thread_id })}
+          >
+            <span>
+              {task
+                ? taskPageTranslations(locale).itsConversation
+                : pages.conversation}
+            </span>
+            <span className="text-muted-foreground text-sm">
+              {pages.readOnly}
+            </span>
+          </Link>
+        )}
+        <Button variant="ghost" onClick={history} className="justify-start">
+          {copy.history}
+        </Button>
+        {makeCopy && (
+          <Button
+            variant="ghost"
+            className="justify-start"
+            onClick={() => makeCopy(record)}
+          >
+            {scheduledTaskOverviewTranslations(locale).makeCopy}
+          </Button>
+        )}
+        {!task && manager && editable && (!active || canStop) && (
+          <Button
+            variant="ghost"
+            className="justify-start"
+            disabled={disabled}
+            onClick={edit}
+          >
+            {pages.actionEdit}
+          </Button>
+        )}
+        {!task &&
+          manager &&
+          (!active || canStop) &&
+          (editable || record.status === "submitted") &&
+          actionButton("cancel")}
+        {manager &&
+          !task?.withdrawn &&
+          !active &&
+          (record.status === "completed" || record.status === "cancelled") &&
+          actionButton("reopen")}
+      </div>
     </>
   );
   return (
@@ -2522,65 +2609,9 @@ function WorkDetail({
         work={record.id}
         queryKey={queryKey}
       />
-      <section aria-label={t.agentInstances.tabs.files} className="space-y-2">
-        <h5 className="font-medium">{t.agentInstances.tabs.files}</h5>
-        <AreaFiles
-          key={record.id}
-          synth={instance}
-          area={{ kind: "assignment", instance: instance.id, work: record.id }}
-          reader={reader}
-          empty={t.storageSpaces.empty}
-        />
-      </section>
-      <div className="bg-card divide-y rounded-xl border [&>a]:px-4 [&>button]:h-auto [&>button]:w-full [&>button]:rounded-none [&>button]:px-4 [&>button]:py-3 [&>button]:text-left [&>button]:whitespace-normal">
-        {record.attempt?.conversation_readable && record.attempt.thread_id && (
-          <Link
-            className="control-target flex flex-col justify-center py-3"
-            href={pathOfThread({ thread_id: record.attempt.thread_id })}
-          >
-            <span>
-              {task
-                ? taskPageTranslations(locale).itsConversation
-                : pages.conversation}
-            </span>
-            <span className="text-muted-foreground text-sm">
-              {pages.readOnly}
-            </span>
-          </Link>
-        )}
-        <Button variant="ghost" onClick={history} className="justify-start">
-          {copy.history}
-        </Button>
-        {makeCopy && (
-          <Button
-            variant="ghost"
-            className="justify-start"
-            onClick={() => makeCopy(record)}
-          >
-            {scheduledTaskOverviewTranslations(locale).makeCopy}
-          </Button>
-        )}
-        {!task && manager && editable && (!active || canStop) && (
-          <Button
-            variant="ghost"
-            className="justify-start"
-            disabled={disabled}
-            onClick={edit}
-          >
-            {pages.actionEdit}
-          </Button>
-        )}
-        {!task &&
-          manager &&
-          (!active || canStop) &&
-          (editable || record.status === "submitted") &&
-          actionButton("cancel")}
-        {manager &&
-          !task?.withdrawn &&
-          !active &&
-          (record.status === "completed" || record.status === "cancelled") &&
-          actionButton("reopen")}
-      </div>
+      {task?.besides === undefined
+        ? besides
+        : task.besides && createPortal(besides, task.besides)}
     </article>
   );
 }

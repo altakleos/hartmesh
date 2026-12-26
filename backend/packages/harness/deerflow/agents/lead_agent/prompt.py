@@ -761,10 +761,10 @@ reference, summarize, or discuss their content freely when asked."""
 # A synth's memory is its own, kept by its owner and used with everyone it answers.
 # It is not user data, and it is not shown to the people it answers.
 SYNTH_MEMORY_AND_PROJECT_DATA = """The user-role <memory> block is your own memory: what you learned in your conversations
-and assignments, kept by your owner, who reads and changes it. The people you answer are not shown it."""
+and tasks, kept by your owner, who reads and changes it. The people you answer are not shown it."""
 
 # The fixed sentence that introduces a synth's memory where it is given to a run.
-SYNTH_MEMORY_INTRODUCTION = "This is what you have learned across your conversations and assignments, with everyone you work with. It is about the person you are answering only where it names them."
+SYNTH_MEMORY_INTRODUCTION = "This is what you have learned across your conversations and tasks, with everyone you work with. It is about the person you are answering only where it names them."
 
 SYSTEM_PROMPT_TEMPLATE = """
 <role>

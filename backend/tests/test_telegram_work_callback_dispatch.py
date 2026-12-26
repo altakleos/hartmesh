@@ -9,6 +9,7 @@ from test_telegram_work_preview_recovery import dispatch
 from test_telegram_work_source_delivery import work_delivery as work_delivery
 from test_work_attention_pages import work_pages as work_pages
 
+from deerflow.agent_instances.contract import NotGiver, NotOwner, Ownerless
 from deerflow.persistence.telegram_bots.model import TelegramActRow, TelegramCallbackRow, TelegramOutboxRow
 
 
@@ -237,6 +238,30 @@ async def test_actual_confirmation_callback_saves_once_then_plans_its_result(wor
         assert (await reader.get(TelegramCallbackRow, callback.id)).consumed_at is not None
         row = await reader.scalar(select(TelegramOutboxRow).where(TelegramOutboxRow.payload["work_outcome_basis"]["context"]["act"]["id"].as_string() == result.id))
         assert row.state == "pending" and row.payload["work_outcome_basis"]["context"]["act"]["state"] == "done"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("refusal,key", [(NotGiver(), "denied.not_giver"), (NotOwner("Ivy", "casey"), "denied.accept"), (Ownerless("Ivy"), "denied.accept")], ids=["giver", "owner", "ownerless"])
+async def test_a_tap_of_somebody_who_does_not_decide_it_says_so(work_delivery, monkeypatch, refusal, key):
+    from test_telegram_work_control_admission import admissions
+    from test_telegram_work_outcome_reads import review_confirmation
+
+    from app.telegram_bots.render import render
+    from app.telegram_bots.work_outcome_delivery import WorkOutcomePlans
+
+    e = work_delivery
+    _work, _request, _seen, callback = await review_confirmation(e)
+    callbacks = install_dispatch(e, WorkOutcomePlans(e.plans, admissions(e).acts))
+
+    async def stage(*_args, **_kwargs):
+        raise refusal
+
+    monkeypatch.setattr(callbacks.controls, "stage", stage)
+    before = len(e.channel.bot.request.calls)
+    await press_work(e, callback, message_id=802)
+    await dispatch(e, 803)
+    said = [call.parameters.get("text") for call in e.channel.bot.request.calls[before:]]
+    assert render(key, "en-US") in said
 
 
 @pytest.mark.asyncio

@@ -4,6 +4,7 @@ Bob gives the synth of Alice something. Casey can use the synth, too.
 """
 
 from datetime import UTC, datetime, timedelta
+from importlib import import_module
 from types import SimpleNamespace
 
 import pytest
@@ -26,15 +27,18 @@ from test_timed_task_attention import questions
 from test_timed_task_owners import give_to
 from test_work_execution import execution as execution
 
-from deerflow.agent_instances import timed_tasks
+from deerflow.agent_instances import task_access, timed_tasks, work_news
 from deerflow.agent_instances.ownership import accounts_turned_off, accounts_turned_on
 from deerflow.agent_instances.sharing import change_person
 from deerflow.config.auth_config import LOCAL_ACCOUNT_ISSUER
 from deerflow.persistence.agent_instances.model import AgentInstanceRow
 from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkEventRow, AgentWorkRow
+from deerflow.persistence.run.model import RunRow
 from deerflow.persistence.user.access import DisabledIdentityRow
+from deerflow.runtime.runs.manager import GATEWAY_STOP_REASON
 
 pytestmark = pytest.mark.asyncio
+OPENING = import_module("deerflow.persistence.migrations.versions.0097_results_count_from_now")
 PEOPLE = (BOB, ALICE, CASEY)
 
 
@@ -216,6 +220,61 @@ async def test_only_what_began_after_the_update_is_new(news):
     assert await news.waits(BOB) == FAILED
 
 
+async def _result(news):
+    await news.reports()
+
+
+async def _failure(news):
+    await news.ended()
+
+
+async def _stop(news):
+    attempt = await news.work("running")
+    await news.task.command(ALICE, "stop", attempt_id=attempt.id)
+    await news.ends(attempt)
+
+
+async def opens_tasks(news):
+    """The update to the release that shows news."""
+    async with news.company.sf() as session, session.begin():
+        await (await session.connection()).run_sync(OPENING.count_from_now)
+
+
+async def test_work_that_goes_on_across_the_update_is_news_when_it_ends(news):
+    await news.ended()
+    attempt = await news.work("running")
+    await opens_tasks(news)
+    assert await news.entries(BOB, "all") == []
+    await news.ends(attempt, "failed")
+    assert await news.waits(BOB) == FAILED
+
+
+async def test_work_that_the_gateway_cut_as_it_stopped_for_the_update_is_news(news):
+    await news.ended()
+    attempt = await news.work("running", run_id="cut", thread_id="chat")
+    (synth,) = await news.company.rows(AgentInstanceRow, AgentInstanceRow.id == news.company.instance.id)
+    await news.company.write(AgentWorkAttemptRow, AgentWorkAttemptRow.id == attempt.id, instance_generation=synth.generation)
+    async with news.company.sf() as session, session.begin():
+        session.add(RunRow(run_id="cut", thread_id="chat", status="interrupted", stop_reason=GATEWAY_STOP_REASON, created_at=attempt.created_at))
+    await news.ends(attempt)
+    await opens_tasks(news)
+    assert await news.waits(BOB) == [("stopped", "stopped")]
+
+
+@pytest.mark.parametrize("end", [_result, _failure, _stop], ids=lambda end: end.__name__[1:])
+async def test_the_release_that_shows_news_begins_with_none(news, turn, end):
+    """Whatever an assignment came to before, its next end is the first that waits."""
+    await turn(news.task.id, True)
+    await end(news)
+    assert len(await news.waits(BOB)) == 1
+    await opens_tasks(news)
+    assert await news.told() == [[], [], []] and await news.entries(BOB, "all") == []
+    reopened = dict(status="open", review_state="none", outcome_id=None, outcome_assignment_revision=None, outcome=None)
+    await news.company.write(AgentWorkRow, AgentWorkRow.id == news.task.id, **reopened)
+    await news.ended()
+    assert await news.waits(BOB) == FAILED
+
+
 # ── What makes an entry ───────────────────────────────────────────────────
 
 
@@ -321,6 +380,43 @@ async def test_who_opens_it(news, turn):
     await news.opens(attempt.id)
     after = await news.task.row()
     assert (after.revision, after.updated_at) == (before.revision, before.updated_at), "opening changes nothing of the task"
+
+
+@pytest.mark.parametrize("where", ["page", "list"])
+@pytest.mark.parametrize("again", [False, True], ids=["first", "again"])
+async def test_an_end_that_comes_during_a_read_is_named_by_the_next_one(news, monkeypatch, where, again):
+    """The read says what it saw. An end it names without showing it would count as seen."""
+    before = await news.ended() if again else await news.work("running")
+    standing, came = task_access.standing, []
+
+    async def ends_first(*args):
+        if not came:
+            came.append(await news.ended() if again else before)
+            await news.ends(came[0], "failed")
+        return await standing(*args)
+
+    monkeypatch.setattr(task_access, "standing", ends_first)
+    path = news.record if where == "page" else news.record.rsplit("/", 1)[0]
+
+    async def read():
+        answered = await news.ask("GET", path, by=BOB)
+        assert answered.status_code == 200, answered.text
+        record = answered.json()
+        (record,) = [record] if where == "page" else [one for one in record["work"] if one["id"] == news.task.id]
+        return record["attempt"]["id"], record["attempt"]["status"], record["attempt"]["settled_at"] is None, record["news_key"]
+
+    assert await read() == (before.id, *(("failed", False) if again else ("running", True)), None)
+    assert await read() == (came[0].id, "failed", False, came[0].id)
+
+
+async def test_what_ended_is_read_as_it_ended_also_by_who_had_read_it_before(news):
+    attempt = await news.work("running")
+    async with news.company.sf() as session:
+        held = await session.get(AgentWorkAttemptRow, attempt.id)
+        assert held.settled_at is None
+        await news.ends(attempt, "failed")
+        (one,) = await work_news.waiting(session, BOB.subject_id)
+        assert (one.key, one.state, one.at is None) == (attempt.id, "error", False)
 
 
 async def test_closed_nothing_of_it_exists(news, monkeypatch):

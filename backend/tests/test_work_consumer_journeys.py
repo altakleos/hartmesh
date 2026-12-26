@@ -23,7 +23,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from test_agent_instances import instances as instances
 from test_agent_instances import set_access
-from test_agent_work_records import command
+from test_agent_work_records import command, in_hand_of
 from test_agent_work_records import work as work
 from test_work_execution import activation
 from test_work_execution import execution as execution
@@ -191,6 +191,7 @@ async def test_consumer_work_resumes_in_its_conversation_after_the_services_reop
     objective, criteria, question, answer = CASES[case]
     await set_access(sf, admitted.instance.id, BOB, "owner")
     await set_access(sf, admitted.instance.id, ALICE, "shared")
+    await in_hand_of(sf, row, BOB)
     row = await service.work.command(actor=BOB, instance_id=admitted.instance.id, work_id=row["id"], request=command(row, "edit", objective=objective, success_criteria=criteria))
     async with sf.kw["bind"].begin() as conn:
         for model in (RunRow, RunChangeClockRow):
@@ -208,6 +209,8 @@ async def test_consumer_work_resumes_in_its_conversation_after_the_services_reop
 
     async def attempt(resume=False):
         nonlocal admitted
+        # Alice starts it; bob, who owns the synth, has it in hand again when it is done.
+        await in_hand_of(sf, row, ALICE)
         current = await service.work.get(actor=ALICE, instance_id=admitted.instance.id, work_id=row["id"])
         scope = await service.reserve(execution=admitted, work_id=row["id"], request=activation(admitted, current))
         active = replace(admitted, work=scope)
@@ -260,6 +263,7 @@ async def test_consumer_work_resumes_in_its_conversation_after_the_services_reop
             bridge, manager, run, ctx=RunContext(checkpointer=None, event_store=None, agent_execution=active), agent_factory=lambda **_: DeterministicConsumer(), graph_input={}, config={}, thread_incarnation=active.thread_incarnation
         )
         assert run.status == "success", run.error
+        await in_hand_of(sf, row, BOB)
         return await service.work.get(actor=BOB, instance_id=active.instance.id, work_id=row["id"])
 
     first = await attempt()

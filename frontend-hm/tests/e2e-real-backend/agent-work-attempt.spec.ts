@@ -107,7 +107,7 @@ test("a second assignment shows the limit and what is running", async ({
     page.getByRole("button", { name: "Work on this", exact: true }),
   ).toBeDisabled();
   await expect(
-    page.getByText(/Another assignment is running, and only one can run/),
+    page.getByText(/Another task of a synth is running, and only one can run/),
   ).toBeVisible();
   await expect(
     page.getByText(
@@ -170,9 +170,7 @@ test("after a brief was applied, Resume is absent with its sentence until the ow
     page.getByRole("button", { name: "Resume", exact: true }),
   ).toHaveCount(0);
   await expect(
-    page.getByText(
-      /Researcher's brief changed after this assignment was saved/,
-    ),
+    page.getByText(/Researcher's brief changed after this task was saved/),
   ).toBeVisible();
   await page
     .getByRole("button", { name: "Confirm it still fits", exact: true })

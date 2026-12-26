@@ -180,7 +180,7 @@ async def test_activation_mandate_refusal_precedence(execution, changes, reason)
         with pytest.raises(AgentDenied) as caught:
             await service._admit(session, admitted, parent, record)
     assert caught.value.reason == reason
-    paused = "Analyst is paused, so its assignments cannot start or change until alice resumes it."
+    paused = "Analyst is paused, so its tasks cannot start or change until alice resumes it."
     assert str(caught.value) == (paused if reason == "agent-not-active" else "Work requires an active reconciled mandate")
 
 
@@ -262,7 +262,7 @@ async def test_delegation_codes_keep_existing_authority_and_sentences(work):
     await refused(ALICE, body.model_copy(update={"objective": "Another guide"}), AgentConflict, "operation-mismatch", "Operation identity belongs to another actor, Work or request")
     await refused(ALICE, body.model_copy(update={"operation_id": operation(), "responsibility": "missing"}), AgentConflict, "responsibility-unknown", "Responsibility is absent from the adopted mandate")
     await refused(ALICE, body.model_copy(update={"operation_id": operation(), "review_required": False}), AgentConflict, "review-required", "The adopted policy requires review")
-    not_shared = "Only files from Analyst's library, from its assignments or from Company shared can be given to an assignment. Save the file to the library first."
+    not_shared = "Only files from Analyst's library, from its tasks or from Company shared can be given to a task. Save the file to the library first."
     await refused(ALICE, body.model_copy(update={"operation_id": operation(), "sources": [WorkSource(space_id=operation(), path="guide.txt")]}), WorkRefused, "source-not-shared", not_shared)
     await refused(BOB, body.model_copy(update={"operation_id": operation(), "priority": "urgent"}), NotOwner, "not-owner", "Only alice, who owns Analyst, can do this.")
     async with sf() as session, session.begin():
@@ -270,7 +270,7 @@ async def test_delegation_codes_keep_existing_authority_and_sentences(work):
     await refused(BOB, body.model_copy(update={"operation_id": operation()}), AgentDenied, "not-visible", "Work requires current instance visibility")
     async with sf() as session, session.begin():
         (await session.get(AgentInstanceRow, instance.id)).status = "suspended"
-    await refused(ALICE, body.model_copy(update={"operation_id": operation()}), WorkRefused, "agent-not-active", "Analyst is paused, so its assignments cannot start or change until alice resumes it.")
+    await refused(ALICE, body.model_copy(update={"operation_id": operation()}), WorkRefused, "agent-not-active", "Analyst is paused, so its tasks cannot start or change until alice resumes it.")
     assert first["revision"] == 1
 
 

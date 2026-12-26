@@ -31,7 +31,7 @@ async def test_management_press_reports_lost_manage(work_delivery, monkeypatch, 
         await open_detail(e)
         button = await selected(e, kind)
         async with e.db.sessions.begin() as writer:
-            await e.db.hold(writer, e.instance.id, e.link.owner_user_id, "shared" if loss == "manage" else "owner")
+            await e.db.hold(writer, e.instance.id, e.link.owner_user_id, "shared" if loss == "manage" else "owner", with_tasks=loss == "manage")
             revision = (await writer.get(AgentWorkRow, e.work["id"])).revision
         if loss == "capability":
             from deerflow.config.authorization_config import AuthorizationConfig
@@ -78,7 +78,7 @@ async def test_management_denial_preserves_each_real_opening_owner(work_delivery
                 await writer.delete(gesture)
             if surviving != "draft":
                 await writer.delete(draft)
-            await e.db.hold(writer, e.instance.id, e.link.owner_user_id, "shared")
+            await e.db.hold(writer, e.instance.id, e.link.owner_user_id, "shared", with_tasks=True)
         async with e.db.sessions() as reader:
             actual = _row(await reader.get(TelegramCallbackRow, button.id))
         with pytest.raises(ProductSourceRetired):

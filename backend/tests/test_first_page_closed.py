@@ -10,7 +10,7 @@ RELEASED_FIELDS = {
     "FeaturesResponse": """accounts agent_instances agents_api ai_models_attention branding browser_control channel_pictures
         connection_sign_in conversation_references customer_administration file_browser knowledge_base mcp_tasks
         message_search password_links people people_search returned_work run_inputs scheduled_tasks shared_conversations storage_spaces subagent_batches
-        telegram thread_activity ui voice_input""",
+        synth_tasks telegram thread_activity ui voice_input""",
     "ResendInput": "files knowledge_scope text",
     "SignInRequest": "return_to scope",
 }

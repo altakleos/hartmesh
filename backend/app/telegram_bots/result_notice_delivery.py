@@ -11,6 +11,7 @@ from sqlalchemy.orm import aliased
 
 from app.telegram_bots.attention_authority import _SCOPE, current_attention, prepare_attention
 from app.telegram_bots.callbacks import CallbackRefused, _validate_rows
+from app.telegram_bots.card_shape import same_buttons, same_parts
 from app.telegram_bots.notifications import aware, preference_skip
 from app.telegram_bots.producer import DeliveryClaimRetired, DeliveryRetry, PermanentDeliveryError, ProductSourceRetired, _item, _safe_json
 from app.telegram_bots.result_notice_sources import ResultNoticeProjection, ResultNoticeRead
@@ -107,8 +108,9 @@ def frozen_notice(captured, *, acknowledged=False, pending=False):
         qualify_identity(source.identity, source)
         qualify_navigation(source.navigation, captured.link, source)
         parts, controls = recipes(source, basis, item.id)
-        if not same_body(parts, basis["parts"]) or not same_body(controls, basis["keyboard"]) or not same_body(controls, item.payload["product_keyboard_basis"]):
+        if not same_parts(basis["parts"], parts) or not same_buttons(basis["keyboard"], controls) or not same_body(basis["keyboard"], item.payload["product_keyboard_basis"]):
             raise ValueError()
+        parts = basis["parts"]
         carried, hashes = qualified_history(item, source)
         recipe = qualify_result_parts(item, parts, selected=captured.part, acknowledged=acknowledged, pending=pending, carried=carried, known_hashes=hashes)
         return basis, source, recipe

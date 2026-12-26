@@ -322,7 +322,7 @@ class HumanInput:
                 await self._mutable_work(session, parent, work)
                 await self.work.require_active(session, parent)
                 if work.definition_revision != parent.definition_revision:
-                    raise AgentConflict("New requests require a reconciled assignment")
+                    raise AgentConflict("New requests require a reconciled task")
                 if await session.scalar(select(AgentLifecycleRow.operation_id).where(AgentLifecycleRow.instance_id == instance_id, AgentLifecycleRow.phase == "pending")):
                     raise AgentConflict("Resolve the pending lifecycle operation first")
                 if (work.revision, work.assignment_revision) != (request.expected_work_revision, request.expected_assignment_revision):

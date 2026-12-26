@@ -229,6 +229,12 @@ describe("the page of a synth's task", () => {
     expect(follows(heading, first)).toBeTruthy();
     expect(follows(first, result)).toBeTruthy();
     expect(follows(result, task)).toBeTruthy();
+    // The files and the history of that work wait below, so the earlier times follow its result.
+    for (const besides of [
+      await screen.findByRole("heading", { level: 3, name: "Files" }),
+      screen.getByRole("button", { name: "History" }),
+    ])
+      expect(follows(task, besides)).toBeTruthy();
     expect(heading.parentElement!.textContent).toContain(
       "Nova · Given by you, Dec 1",
     );
@@ -662,7 +668,7 @@ describe("the page of a synth's task", () => {
     [
       "too long",
       failure("time_limit", { limit_seconds: 900 }),
-      { piece: unfinished({}) },
+      { piece: unfinished({ contained: { reason: "lifecycle", at: AT } }) },
       /It did not finish .+\. It took too long\. ?Nova was still working after 15 minutes, the longest a scheduled task may take\. Give it less to do, or split it into two tasks\. It runs again/,
     ],
     [
@@ -682,6 +688,12 @@ describe("the page of a synth's task", () => {
       failure("error"),
       { owner: "casey", piece: unfinished({}) },
       /Nova stopped because of an error\. ?What Nova had done is kept in its files\. It runs again .+\.$/,
+    ],
+    [
+      "for a colleague, who can neither edit nor resume it",
+      failure("no_report"),
+      { owner: "casey", piece: unfinished({ status: "succeeded" }) },
+      /It did not finish [^.]+\. ?Nova stopped without reporting a result or asking a question\. It goes on when Casey Hall resumes it\. ?It runs again [^.]+\.(Open the conversation)?$/,
     ],
     [
       "for a colleague, who cannot give it less",
@@ -711,6 +723,11 @@ describe("the page of a synth's task", () => {
         ).toMatch(says),
       );
       expect(box()).toBeUndefined();
+      // As grave as any other failure, also where the synth's room was closed for it.
+      if (_name === "too long")
+        expect(
+          document.querySelector("[data-assignment-status] section")!.className,
+        ).toContain("bg-destructive/10");
       expect(!!screen.queryByRole("button", { name: /^Resume/ })).toBe(
         !_name.startsWith("for a colleague"),
       );
@@ -956,6 +973,198 @@ describe("while it is open", () => {
     expect(server.sent).toHaveLength(seen);
     fireEvent.click(newest);
     expect(await screen.findByText("Now there are 41.")).toBeTruthy();
+  });
+});
+
+describe("a result once its task is withdrawn", () => {
+  const LEFT =
+    "The task was withdrawn, so it does not run any more. You can still copy what you typed.";
+  const withdrawn = () => {
+    server.timed = {
+      ...server.timed!,
+      withdrawn: { by: "toni", at: AT },
+      acts: [],
+    };
+  };
+  const asking = (name = "Request changes") =>
+    screen.queryByRole("button", { name });
+  async function typing(locale?: "zh-CN", name = "Request changes") {
+    await open(undefined, locale);
+    await screen.findByText("All 40 shelves are counted.");
+    press(name);
+    const field = await screen.findByRole<HTMLTextAreaElement>("textbox");
+    fireEvent.change(field, { target: { value: "Count them by hand" } });
+    return field;
+  }
+
+  test("takes no changes from whoever withdrew it on its page", async () => {
+    given();
+    await open();
+    await screen.findByText("All 40 shelves are counted.");
+    expect(asking()).toBeTruthy();
+    withdrawn();
+    press("More");
+    fireEvent.click(await screen.findByRole("button", { name: "Withdraw…" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Withdraw" }));
+    await waitFor(() => expect(box()).toMatch(/^Withdrawn by you, /));
+    await waitFor(() => expect(asking()).toBeNull());
+    expect(screen.getByText("All 40 shelves are counted.")).toBeTruthy();
+  });
+
+  test("closes a window in which nothing was typed, and says it in the box", async () => {
+    given();
+    await open();
+    await screen.findByText("All 40 shelves are counted.");
+    press("Request changes");
+    await screen.findByRole("textbox");
+    withdrawn();
+    await news();
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(asking()).toBeNull();
+    await waitFor(() =>
+      expect(document.activeElement?.textContent).toMatch(/^Withdrawn by you/),
+    );
+  });
+
+  test.each([
+    [undefined, "Request changes", "Cancel", LEFT],
+    [
+      "zh-CN",
+      "要求修改",
+      "取消",
+      "任务已撤回，因此不会再执行。你仍可以复制已输入的内容。",
+    ],
+  ] as const)(
+    "leaves what is being typed there to copy, and says why it cannot be sent, %s",
+    async (locale, name, leave, said) => {
+      given();
+      const field = await typing(locale, name);
+      withdrawn();
+      await news();
+      const dialog = await screen.findByRole("dialog");
+      expect((await within(dialog).findByRole("alert")).textContent).toBe(said);
+      expect(field.isConnected).toBe(true);
+      expect(field.value).toBe("Count them by hand");
+      expect([field.readOnly, field.disabled]).toEqual([true, false]);
+      expect(within(dialog).queryByRole("button", { name })).toBeNull();
+      // Nothing is sent any more, so nothing says what would come of it.
+      expect(dialog.textContent).not.toMatch(
+        /with the task|edit the task|随任务|编辑任务/,
+      );
+      expect(field.getAttribute("aria-describedby")).toBe(
+        within(dialog).getByRole("alert").id,
+      );
+      fireEvent.click(within(dialog).getByRole("button", { name: leave }));
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      expect(asking(name)).toBeNull();
+      await waitFor(() =>
+        expect(document.activeElement?.closest("[data-task-box]")).toBeTruthy(),
+      );
+    },
+  );
+
+  test("says so to whoever sent changes before the page knew", async () => {
+    given();
+    const field = await typing();
+    server.answers = [json({ detail: "x", reason: "task-withdrawn" }, 409)];
+    withdrawn();
+    const dialog = screen.getByRole("dialog");
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "Send and resume" }),
+    );
+    await waitFor(() => expect(acted()).toHaveLength(1));
+    await waitFor(() => expect(field.readOnly).toBe(true));
+    expect(
+      within(dialog)
+        .getAllByRole("alert")
+        .map(({ textContent }) => textContent),
+    ).toEqual([LEFT]);
+    expect(field.value).toBe("Count them by hand");
+    expect(dialog.contains(document.activeElement)).toBe(true);
+  });
+
+  test("leaves the words of a window that was only closed to copy", async () => {
+    given();
+    await typing();
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    withdrawn();
+    await news();
+    const field = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+      name: "What should change?",
+    });
+    expect([field.value, field.readOnly]).toEqual(["Count them by hand", true]);
+    expect(screen.getByText(LEFT)).toBeTruthy();
+    expect(asking()).toBeNull();
+  });
+
+  test("does not bring back what was thrown away", async () => {
+    given();
+    await typing();
+    press("Cancel");
+    withdrawn();
+    await news();
+    await waitFor(() => expect(asking()).toBeNull());
+    expect(screen.queryByRole("textbox")).toBeNull();
+  });
+
+  const reviewed = () =>
+    given(
+      { schedule_type: "once", state: "review", review_required: true },
+      {
+        piece: reported({
+          status: "submitted",
+          review_state: "pending",
+          review_required: true,
+        }),
+      },
+    );
+
+  test("takes the focus from nobody who opens it later", async () => {
+    reviewed();
+    withdrawn();
+    const answer = nav.fetch.getMockImplementation() as (
+      ...call: unknown[]
+    ) => Promise<Response>;
+    let come!: () => void;
+    const comes = new Promise<void>((done) => (come = done));
+    nav.fetch.mockImplementation(async (...call: unknown[]) => {
+      if (/\/work\/\w+$/.test(String(call[0]))) await comes;
+      return answer(...call);
+    });
+    const heading = await open();
+    await waitFor(() => expect(document.activeElement).toBe(heading));
+    act(() => heading.blur());
+    act(come);
+    expect(await screen.findByRole("button", { name: "Accept" })).toBeTruthy();
+    expect(asking()).toBeNull();
+    expect(document.activeElement).toBe(document.body);
+  });
+
+  test("is still accepted where it waits for that", async () => {
+    reviewed();
+    await open();
+    expect(await screen.findByRole("button", { name: "Accept" })).toBeTruthy();
+    expect(asking()).toBeTruthy();
+    withdrawn();
+    await news();
+    await waitFor(() => expect(asking()).toBeNull());
+    let come!: (answer: Response) => void;
+    const answer = nav.fetch.getMockImplementation() as (
+      ...call: unknown[]
+    ) => Promise<Response>;
+    nav.fetch.mockImplementation((...call: unknown[]) =>
+      String(call[0]).endsWith("/commands")
+        ? new Promise<Response>((done) => (come = done))
+        : answer(...call),
+    );
+    fireEvent.click(screen.getByRole("checkbox"));
+    press("Accept");
+    await waitFor(() =>
+      expect(document.querySelector("[aria-busy=true]")).toBeTruthy(),
+    );
+    expect(asking()).toBeNull();
+    await act(async () => come(json({ detail: "x" }, 409)));
   });
 });
 

@@ -75,6 +75,11 @@ class SavedStartProof:
         self.metadata = self.captured = None
         self.silent = self.now = None
 
+    @property
+    def task_id(self):
+        """The assignment that this person's relation is read to."""
+        return self.item.work_id
+
     @classmethod
     async def read(cls, owner, link, item, *, gesture=None):
         if cls is SavedStartProof and "work_management_intent" in item.payload:
@@ -162,7 +167,7 @@ class SavedStartProof:
                 user,
                 disabled,
                 connection,
-                access_to(self.item.work_id, self.link.owner_user_id, grant.c.access),
+                access_to(self.task_id, self.link.owner_user_id, grant.c.access),
                 delivery,
                 select(AgentWorkAttemptRow.id).where(AgentWorkAttemptRow.activation_id.in_(ids)).exists(),
                 select(AgentWorkEventRow.id).where(AgentWorkEventRow.operation_id.in_(ids)).exists(),

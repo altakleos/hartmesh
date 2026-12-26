@@ -36,6 +36,19 @@ def test_edit_preview_keeps_full_fields_and_only_save_edit_discard(locale):
 
 
 @pytest.mark.parametrize("locale", ["en", "zh-CN"])
+@pytest.mark.parametrize("relation,noted", [("in-hand/shared", True), ("in-hand/owner", False), ("owner", False)])
+def test_edit_preview_says_whose_the_due_date_is_to_a_giver_who_wrote_one(locale, relation, noted):
+    from app.telegram_bots.render import render
+    from app.telegram_bots.work_management_cards import present_management
+
+    data = source(criteria="List verified corrections\n\nby the 5th")
+    data.work["draft"]["due_text"] = "by the 5th"
+    data.work["detail"] = {"permissions": relation}
+    html = "".join(part["html"] for part in present_management(data, {"locale": locale}, SimpleNamespace()).parts)
+    assert (render("assign.due_note", locale, name="Maya") in html) is noted
+
+
+@pytest.mark.parametrize("locale", ["en", "zh-CN"])
 @pytest.mark.parametrize("running", [False, True])
 def test_withdrawal_has_a_distinct_second_tap_and_back(locale, running):
     from app.telegram_bots.work_management_cards import present_management

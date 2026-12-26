@@ -60,7 +60,7 @@ def not_your_message() -> Refusal:
 
 
 def assignment_conversation(work_id: str) -> Refusal:
-    return Refusal("This conversation belongs to an assignment. Use the assignment's actions on the Assignments tab instead.", reason="assignment-conversation", work_id=work_id)
+    return Refusal("This conversation belongs to a task. Use the task's actions on the Tasks tab instead.", reason="assignment-conversation", work_id=work_id)
 
 
 _SENTENCES = {

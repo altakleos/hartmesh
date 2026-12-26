@@ -27,12 +27,9 @@ from deerflow.persistence.agent_instances.work import AgentWorkRow
 from deerflow.persistence.user.access import DisabledIdentityRow
 from deerflow.persistence.user.model import UserRow
 
-CLOSED = "the giver closes it"
-BACK = "the giver's account is on again"
-
 
 class Begun:
-    """Bob's task, started by the synth's owner Alice, who has not finished it."""
+    """Bob's task, started by the synth's owner Alice while his account was off, who has not finished it."""
 
     def __init__(self, execution, row) -> None:
         self.service, first, _row, self.sf = execution
@@ -65,24 +62,20 @@ async def given_by_bob(service, instance):
     return await service.work.delegate(actor=BOB, instance_id=instance.id, request=DelegateWork(operation_id=operation(), objective="Write the report", success_criteria="One page"))
 
 
-@pytest_asyncio.fixture(params=[CLOSED, BACK])
-async def lost(execution, request):
-    """What makes Alice lose the task, which she can still read when she starts it."""
+@pytest_asyncio.fixture
+async def lost(execution):
+    """Alice has the task in hand when she starts it, and loses it when Bob's account is on again."""
     service, first, _row, sf = execution
     begun = Begun(execution, await given_by_bob(service, first.instance))
-    if request.param == BACK:
-        async with sf.begin() as session:
-            if await session.get(UserRow, "bob") is None:
-                session.add(UserRow(id="bob", email="bob@example.com", system_role="user"))
-            session.add(DisabledIdentityRow(issuer=LOCAL_ACCOUNT_ISSUER, subject="bob", disabled_at=datetime.now(UTC)))
-        await begun.close()
+    async with sf.begin() as session:
+        if await session.get(UserRow, "bob") is None:
+            session.add(UserRow(id="bob", email="bob@example.com", system_role="user"))
+        session.add(DisabledIdentityRow(issuer=LOCAL_ACCOUNT_ISSUER, subject="bob", disabled_at=datetime.now(UTC)))
+    await begun.close()
 
     async def lose():
-        if request.param == CLOSED:
-            await begun.close()
-        else:
-            async with sf.begin() as session:
-                await session.execute(delete(DisabledIdentityRow))
+        async with sf.begin() as session:
+            await session.execute(delete(DisabledIdentityRow))
         with pytest.raises(AgentDenied):
             await begun.read(ALICE)
 

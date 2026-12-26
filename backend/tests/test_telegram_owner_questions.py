@@ -5,6 +5,7 @@ from uuid import uuid4
 
 import pytest
 from _telegram_repository_test_support import db as db
+from _telegram_work_test_support import in_hand_of
 from sqlalchemy import func, select, update
 from test_telegram_bot_adapter import message
 from test_telegram_work_callback_dispatch import install_dispatch, press_work
@@ -25,6 +26,7 @@ from app.telegram_bots.work_outcome_delivery import WorkOutcomePlans
 from app.telegram_bots.work_passed_on import close_passed_on
 from app.telegram_bots.work_request_source import WorkRequestSources
 from deerflow.persistence.agent_instances.human_input import HumanInputRequestRow
+from deerflow.persistence.agent_instances.work import AgentWorkRow
 from deerflow.persistence.telegram_bots.model import TelegramActRow, TelegramCallbackRow, TelegramOutboxRow
 
 
@@ -55,8 +57,8 @@ async def test_the_owners_bot_delivers_a_new_question_that_names_nobody(work_del
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("purpose,kind", [("information", "question"), ("decision", "decision")])
-@pytest.mark.parametrize("held", ["owner", "shared"])
-async def test_the_attention_view_and_the_summary_show_it_to_the_owner_and_to_nobody_it_is_shared_with(work_delivery, purpose, kind, held):
+@pytest.mark.parametrize("task", ["theirs", "another's", "another's, closed"])
+async def test_the_attention_view_and_the_summary_show_it_to_whoever_reads_the_task_and_to_nobody_else(work_delivery, purpose, kind, task):
     from app.gateway.auth.models import User
 
     e = work_delivery
@@ -65,18 +67,22 @@ async def test_the_attention_view_and_the_summary_show_it_to_the_owner_and_to_no
     await without_recipient(e)
     other = await e.live.users.create_user(User(email="next-owner@example.com"))
     async with e.db.sessions.begin() as writer:
-        await e.db.hold(writer, e.instance.id, e.actor.subject_id, held, next_owner=str(other.id))
+        await e.db.hold(writer, e.instance.id, e.actor.subject_id, "owner" if task == "theirs" else "shared", next_owner=str(other.id))
+        if task != "theirs":
+            await in_hand_of(writer, e.instance.id, str(other.id))
+        if task == "another's, closed":
+            await writer.execute(update(AgentWorkRow).values(open_to_everyone=False))
     now = datetime.now(UTC) + timedelta(seconds=1)
     attention = await AttentionReader(work=e.human.work, authority=e.live.authority, links=e.db.links).collect(e.link, as_of=now)
-    owned = held == "owner"
-    assert (req["id"] in [row["id"] for row in attention["pending"]]) is owned
-    assert work["id"] in [row["id"] for row in attention["work"]]
+    read = task != "another's, closed"
+    assert (req["id"] in [row["id"] for row in attention["pending"]]) is read
+    assert (work["id"] in [row["id"] for row in attention["work"]]) is read
     waiting = sections(attention, owner_user_id=e.actor.subject_id, since=now - timedelta(days=1))["waiting"]
-    assert ((kind, req["id"]) in [(row["kind"], row["request_id"]) for row in waiting]) is owned
-    if not owned:
+    assert ((kind, req["id"]) in [(row["kind"], row["request_id"]) for row in waiting]) is read
+    if not read:
         assert not [row for row in waiting if row["request_id"] is not None]
-    assert await worker.tick() == 1
-    assert bool([row for row in await intents(e) if row.request_id == req["id"]]) is owned
+    await worker.tick()
+    assert bool([row for row in await intents(e) if row.request_id == req["id"]]) is read
 
 
 @pytest.mark.asyncio

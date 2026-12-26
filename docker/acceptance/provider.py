@@ -61,10 +61,14 @@ def tool_result_content(value: object, *, allow_preflight_failure: bool = False)
 
 
 NOTICE_STATEMENT = "Read the updated notice before the connection was taken away."
-WORK_ACTIVATION = (
-    "--- BEGIN USER INPUT ---\nWork on the explicitly activated assignment. Read current Work context, "
+# An upgrade is rehearsed with the release before too, which calls a task an assignment.
+TASK_WORDS = ("a task", "an assignment")
+WORK_ACTIVATIONS = tuple(
+    f"--- BEGIN USER INPUT ---\nWork on the explicitly activated {words.split()[1]}. Read current Work context, "
     "follow the adopted mandate, and report progress, blockers or an outcome.\n--- END USER INPUT ---"
+    for words in TASK_WORDS
 )
+WORK_RULES = tuple(f"- This run works on {words}, and no person is waiting in this conversation." for words in TASK_WORDS)
 
 
 def scripted_tool(assistant, result, call_id):
@@ -271,7 +275,7 @@ def reply(body: dict[str, Any]) -> dict[str, Any]:
     wrap_up = False
     if work_turn and messages and str(messages[latest].get("content", "")).startswith("[LOOP DETECTED] You are repeating the same tool calls. Stop repeating them and wrap up now."):
         previous = next((n for n in range(latest - 1, -1, -1) if messages[n].get("role") == "user"), None)
-        if previous is not None and messages[previous].get("content") == WORK_ACTIVATION:
+        if previous is not None and messages[previous].get("content") in WORK_ACTIVATIONS:
             latest = previous
             wrap_up = True
     user_text = message_text(messages[latest])
@@ -444,7 +448,7 @@ def work_reply(body, turn, *, notice_revoked, notice_report, wrap_up):
     """Stateless script of real Work tools; no application inference bypass."""
     offered = {tool.get("function", {}).get("name") for tool in body["tools"]}
     system = " ".join(str(message.get("content", "")) for message in body.get("messages", []) if message.get("role") == "system")
-    if "ask_clarification" in offered or "- This run works on an assignment, and no person is waiting in this conversation." not in system:
+    if "ask_clarification" in offered or not any(rule in system for rule in WORK_RULES):
         raise ValueError("Work requires its question rule and must not offer ask_clarification")
     results = [message for message in turn if message.get("role") == "tool"]
     if not results:

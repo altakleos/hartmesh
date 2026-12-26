@@ -29,7 +29,6 @@ from app.gateway.scheduled_task_errors import active_occurrence_error, repositor
 from app.gateway.scheduled_task_validation import expected_schedule_for_update, prepare_resume_updates, validate_scheduled_task_create, validate_scheduled_task_update
 from deerflow.agent_instances import timed_tasks
 from deerflow.agents.interaction_policy import RunInteractionMode, RunInteractionPolicy
-from deerflow.persistence.scheduled_task_details import ScheduledTaskDetailsRepository
 from deerflow.persistence.scheduled_tasks import ActiveScheduledTaskMutationConflict
 from deerflow.scheduler import host_notes
 from deerflow.scheduler.runtime import SchedulerCapabilityMode, SchedulerRunCapability, scheduler_tools_enabled
@@ -279,7 +278,7 @@ class _SchedulerCapability:
 
     async def _with_done_when(self, tasks: list[Any]) -> list[Any]:
         """The agent has no field to change it, but must see it, or new words could contradict it."""
-        return await ScheduledTaskDetailsRepository(self._task_repo._sf).words_beside(tasks) if timed_tasks.SYNTH_TASKS_READY else tasks
+        return await self._task_repo.words_beside(tasks) if timed_tasks.SYNTH_TASKS_READY else tasks
 
     async def _view(self, task: Mapping[str, Any], **extra: Any) -> dict[str, Any]:
         task_id = task["id"]

@@ -22,10 +22,8 @@ async def on_owner_loop(execution, operation):
 
 
 def work_tools() -> list:
-    """Tools of an attempt, as the model reads them."""
-    from deerflow.agent_instances.chat_tools import as_tasks_are_read
-
-    return [read_work_context, as_tasks_are_read(report_work, "the person who owns you", "whoever gave you the assignment")]
+    """Tools of an attempt."""
+    return [read_work_context, report_work]
 
 
 def _execution(runtime):
@@ -39,7 +37,8 @@ def _execution(runtime):
 async def read_work_context(runtime: ToolRuntime, response_offset: int = 0) -> str:
     """Read the current assigned Work, exact revisions, blocker and attributed replies.
 
-    Work is shared with authorized collaborators. Source references grant no read
+    Work is a task somebody gave you; with people, call it a task. Whoever may
+    open the task reads what you report on it. Source references grant no read
     access or mounts. Other Work needs separate explicit human activation. Follow
     next_response_offset until null before assessing the exact complete response set.
     """
@@ -54,8 +53,8 @@ async def report_work(report: ReportWork, runtime: ToolRuntime) -> str:
 
     Read current Work first and use its exact row revision. Keep one operation_id
     (32-character UUID hex) and identical body for an uncertain retry. request_input
-    asks the person who owns you; no email or automatic resumption occurs. Sources
-    are files in your library, in an assignment's folder or in Company shared, by
+    asks the person whose task this is; no email or automatic resumption occurs. Sources
+    are files in your library, in a task's folder or in Company shared, by
     their path in that Space, such as assignments/<work id>/outputs/report.md.
     assess_input is only for sufficient factual replies and must name the exact
     request revision and every assessed response ID. For inadequate factual input,

@@ -7,6 +7,7 @@ from types import SimpleNamespace
 from sqlalchemy import and_, false
 from sqlalchemy.orm import aliased
 
+from app.telegram_bots.card_shape import same_buttons, same_parts
 from app.telegram_bots.producer import ProductSourceRetired, _item
 from app.telegram_bots.work_actions import _ACT_SCOPE, same_body
 from app.telegram_bots.work_outcome_delivery import acknowledged_parts, materialize
@@ -52,10 +53,10 @@ def acknowledged_outcome(link, parent, version, *, readonly_start_refresh=False)
         parts, keyboard, _ = materialize(link, data, locale=basis["locale"], timezone=basis["timezone"], product="")
         from app.telegram_bots.callbacks import start_refresh_keyboard
 
-        matches = start_refresh_keyboard(basis["keyboard"], keyboard) if readonly_start_refresh else same_body(keyboard, basis["keyboard"])
-        if not same_body(parts, basis["parts"]) or not matches or not same_body(basis["keyboard"], item.payload["product_keyboard_basis"]):
+        matches = start_refresh_keyboard(basis["keyboard"], keyboard) if readonly_start_refresh else same_buttons(basis["keyboard"], keyboard)
+        if not same_parts(basis["parts"], parts) or not matches or not same_body(basis["keyboard"], item.payload["product_keyboard_basis"]):
             raise ProductSourceRetired()
-        acknowledged_parts(item, parts, edit=basis.get("edit") is not None)
+        acknowledged_parts(item, basis["parts"], edit=basis.get("edit") is not None)
         return item
     except (KeyError, TypeError, ValueError, AttributeError):
         raise ProductSourceRetired() from None

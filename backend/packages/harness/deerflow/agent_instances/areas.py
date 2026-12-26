@@ -224,7 +224,7 @@ class Area:
         if self.kind == ASSIGNMENT:
             here = await session.scalar(select(AgentWorkRow.id).where(AgentWorkRow.id == self.key, AgentWorkRow.instance_id == row.id)) is not None
             if not here or not await task_access.may_read(session, self.key, self.person.subject_id):
-                raise AgentDenied("This assignment is unavailable")
+                raise AgentDenied("This task is unavailable")
         if self.kind == BEFORE_UPGRADE or (self.kind == LIBRARY and change and not self.as_member):
             if not agent_access.manages(held):
                 raise await not_owner(session, row)

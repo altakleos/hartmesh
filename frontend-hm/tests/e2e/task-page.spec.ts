@@ -437,6 +437,24 @@ for (const zh of [false, true])
     }
   });
 
+test("on a tablet both kinds stand in one column with small buttons", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 768, height: 1024 });
+  for (const [id, show] of [
+    ["synth-task-page", open],
+    ["scheduled-task-detail", openOwn],
+  ] as const) {
+    await serve(page, "done");
+    await show(page);
+    const { x, width } = (await page.getByTestId(id).boundingBox())!;
+    expect([x, width]).toEqual([48, 672]);
+    const edit = page.getByRole("button", { name: "Edit", exact: true });
+    expect((await edit.boundingBox())!.width).toBeLessThan(200);
+    await page.unrouteAll({ behavior: "ignoreErrors" });
+  }
+});
+
 const TIME = "?task=count&time=time-17";
 /** Which of a page's text is seen now, and not waiting behind another one. */
 const seen = (page: Page, words: RegExp) =>
@@ -669,6 +687,41 @@ test("@phone it is withdrawn after a question, by the keyboard alone", async ({
   await expect(page.getByText(/^Withdrawn by you, today\.$/)).toBeVisible();
   await expect(more).toHaveCount(0);
   await expect(page.getByText(/All 40 shelves are counted/)).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Request changes" }),
+  ).toHaveCount(0);
+});
+
+test("@phone withdrawn elsewhere, it leaves the changes being typed to copy", async ({
+  page,
+}) => {
+  const server = await serve(page, "done");
+  await open(page);
+  const ask = page.getByRole("button", { name: "Request changes" });
+  await ask.press("Enter");
+  const asks = page.getByRole("dialog", { name: "Request changes" });
+  const field = asks.getByRole("textbox");
+  await field.fill("Count them by hand");
+  server.task = {
+    ...server.task,
+    withdrawn: { by: "default", at: at(24) },
+    acts: [],
+  };
+  const said = asks.getByRole("alert");
+  await expect(said).toHaveText(
+    "The task was withdrawn, so it does not run any more. You can still copy what you typed.",
+    { timeout: 15_000 },
+  );
+  await expect(said).toBeInViewport({ ratio: 1 });
+  await expect(field).toBeFocused();
+  await expect(field).toHaveValue("Count them by hand");
+  await expect(field).toHaveAttribute("readonly");
+  await expect(asks.getByRole("button", { name: /^Send/ })).toHaveCount(0);
+  await asks.getByRole("button", { name: "Cancel" }).press("Enter");
+  await expect(asks).toHaveCount(0);
+  await expect(ask).toHaveCount(0);
+  await expect(page.locator("[data-task-box] [tabindex='-1']")).toBeFocused();
+  expect(server.sent).toEqual([]);
 });
 
 test("@phone it is opened to everyone after a question, by the keyboard alone", async ({
@@ -735,6 +788,7 @@ test("@phone everyone is asked at a question, by the keyboard alone, and what wa
   for (const status of [0, 500, 409]) {
     server.answers = [status ? { status, json: { detail: "x" } } : null];
     await ask.press("Enter");
+    await expect(asks.getByRole("button", { name: "Cancel" })).toBeFocused();
     await page.keyboard.press("Tab");
     await page.keyboard.press("Enter");
     await expect(page.getByText(/^That did not work/)).toBeVisible();
@@ -742,6 +796,7 @@ test("@phone everyone is asked at a question, by the keyboard alone, and what wa
   }
   server.sent.length = 0;
   await ask.press("Enter");
+  await expect(asks.getByRole("button", { name: "Cancel" })).toBeFocused();
   await page.keyboard.press("Tab");
   await page.keyboard.press("Enter");
   await expect(
