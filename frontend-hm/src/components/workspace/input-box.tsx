@@ -2317,9 +2317,34 @@ export function InputBox({
     [],
   );
   const voiceInputSupported = speechRecognitionConstructor !== null;
+  // A page that took long to come alive has shown its heading already. It stays
+  // as it is and where it is, so this visit has neither a greeting nor rows.
+  const [shownEarly, setShownEarly] = useState<{
+    visit: string;
+    top: number;
+  } | null>(null);
+  useLayoutEffect(() => {
+    const content = newChatStarterContent.current;
+    const heading = content?.querySelector("h1");
+    if (!earlyComposer || !offerStarterRows || !content || !heading) return;
+    if (getComputedStyle(heading).visibility !== "visible") return;
+    setShownEarly({
+      visit: threadId,
+      top:
+        heading.getBoundingClientRect().top -
+        content.getBoundingClientRect().top,
+    });
+    // Only as the page comes alive.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  const headingTop = shownEarly?.visit === threadId ? shownEarly.top : null;
   const starters = useStarterRows({
     noModel,
-    offered: offerStarterRows && !!newChatHeading && !earlyComposer,
+    offered:
+      offerStarterRows &&
+      !!newChatHeading &&
+      !earlyComposer &&
+      headingTop === null,
     visit: threadId,
     speak: voiceInputSupported || showRecording,
     // Words kept from before are in the box only once the draft is read.
@@ -3277,9 +3302,18 @@ export function InputBox({
             <div
               ref={newChatStarterContent}
               className={cn(
-                "flex min-h-[calc(100%+var(--starter-notice-space,0px))] flex-col justify-end-safe md:justify-center-safe",
-                !earlyComposer && starters.held && "invisible",
+                "flex min-h-[calc(100%+var(--starter-notice-space,0px))] flex-col",
+                headingTop === null &&
+                  "justify-end-safe md:justify-center-safe",
+                // Before the page is alive nobody knows whether rows will come. It
+                // waits as long as the page does, then shows without scripts too.
+                earlyComposer
+                  ? offerStarterRows && "show-late"
+                  : starters.held && "invisible",
               )}
+              style={
+                headingTop === null ? undefined : { paddingTop: headingTop }
+              }
             >
               <h1
                 id={questionId}

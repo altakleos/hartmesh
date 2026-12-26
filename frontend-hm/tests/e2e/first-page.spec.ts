@@ -444,6 +444,53 @@ test("a row survives its chat app being disabled meanwhile", async ({
   await expect(rows(page).getByRole("button")).toHaveCount(2);
 });
 
+for (const [scripts, wait] of [
+  ["at once", 0],
+  ["later than the page waits", 4_500],
+] as const)
+  test(
+    `a full load whose scripts come ${scripts} shows the heading once, where it stays`,
+    { tag: "@phone" },
+    async ({ page }) => {
+      let release = () => undefined as void;
+      const held = new Promise<void>((resolve) => (release = resolve));
+      // Opened before its scripts are held back, so that the page is warm.
+      await open(page, { answer: () => (wait ? Promise.resolve() : held) });
+      await page.route(/\/_next\/static\/.*\.js/, async (route) => {
+        if (wait) await new Promise((resolve) => setTimeout(resolve, wait));
+        await route.continue().catch(() => undefined);
+      });
+      await page.goto("/workspace/chats/new", { waitUntil: "commit" });
+      // By its tag: a role is not found while it is hidden.
+      const heading = page.locator("main h1");
+      // Where the heading stands whenever it is shown, and when it is not.
+      const places: (number | null)[] = [];
+      const look = async () => {
+        const place = await heading
+          .evaluate((one) =>
+            getComputedStyle(one).visibility === "visible"
+              ? Math.round(one.getBoundingClientRect().y)
+              : null,
+          )
+          .catch(() => null);
+        if (places.at(-1) !== place) places.push(place);
+      };
+      const until = async (time: number) => {
+        for (const end = Date.now() + time; Date.now() < end; ) await look();
+      };
+      if (wait) await until(wait + 500);
+      await expect(box(page)).toBeEditable();
+      await until(500);
+      release();
+      if (!wait) await expect(rows(page)).toHaveCount(1);
+      await until(wait ? 3_500 : 500);
+      await expect(rows(page)).toHaveCount(wait ? 0 : 1);
+      // Not shown at first, then shown, and never again gone or elsewhere.
+      expect(places.filter((place) => place !== null)).toHaveLength(1);
+      expect(places.at(-1)).not.toBeNull();
+    },
+  );
+
 for (const [late, wait] of [
   ["a little later", 1_000],
   ["after the page stopped waiting", 4_000],
