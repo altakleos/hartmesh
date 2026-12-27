@@ -250,8 +250,9 @@ class TelegramAuthority:
         policy/grant read can carry an earlier decision past a newer one.
         Source preparation after preflight runs outside that final reader.
         """
-        from sqlalchemy import and_, select
+        from sqlalchemy import select
 
+        from app.telegram_bots.link_access import access_of
         from app.telegram_bots.policy import POLICIES, pending_discard
         from deerflow.agent_instances import agent_access
         from deerflow.agent_instances.contract import AgentDenied
@@ -287,7 +288,7 @@ class TelegramAuthority:
                 query = (
                     select(bot, instance.status, grant.c.access, policy.policy)
                     .join(instance, instance.id == bot.agent_ref)
-                    .outerjoin(grant, and_(grant.c.instance_id == instance.id, grant.c.user_id == bot.owner_user_id))
+                    .outerjoin(grant, access_of(grant, instance, bot, link))
                     .outerjoin(policy, policy.instance_id == instance.id)
                     .where(bot.id == link.id)
                 )

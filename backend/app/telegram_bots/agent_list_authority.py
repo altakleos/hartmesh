@@ -85,7 +85,7 @@ async def check_targets(host, link, writer, owner, *, basis, captured=None):
         .join(UserRow, UserRow.id == bot.owner_user_id)
         .outerjoin(DisabledIdentityRow, or_(DisabledIdentityRow.subject == UserRow.id, DisabledIdentityRow.subject == UserRow.oauth_id))
         .outerjoin(instance, instance.id.in_(targets) if targets else false())
-        .outerjoin(grant, and_(grant.c.instance_id == instance.id, grant.c.user_id == bot.owner_user_id))
+        .outerjoin(grant, and_(grant.c.instance_id == instance.id, grant.c.user_id == bot.owner_user_id, grant.c.user_id == link.owner_user_id))
         .outerjoin(owned, and_(owned.agent_kind == "instance", owned.agent_ref == instance.id, owned.owner_user_id == bot.owner_user_id))
         .where(bot.id == link.id)
         .execution_options(populate_existing=True)

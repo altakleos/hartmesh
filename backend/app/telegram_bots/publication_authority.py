@@ -93,6 +93,7 @@ class _Admission:
             return
         from sqlalchemy import and_, or_, select
 
+        from app.telegram_bots.link_access import access_of
         from app.telegram_bots.policy import POLICIES, pending_discard
         from deerflow.agent_instances import agent_access
         from deerflow.persistence.agent_instances.model import AgentConversationParticipantRow, AgentConversationRow, AgentInstanceRow
@@ -110,7 +111,7 @@ class _Admission:
                 .join(conversation, and_(conversation.instance_id == instance.id, conversation.thread_id == self.thread_id, conversation.requester_id == bot.owner_user_id))
                 .join(thread, and_(thread.thread_id == conversation.thread_id, thread.user_id == bot.owner_user_id))
                 .join(present, and_(present.thread_id == thread.thread_id, present.user_id == bot.owner_user_id, present.left_at.is_(None)))
-                .join(grant, and_(grant.c.instance_id == instance.id, grant.c.user_id == bot.owner_user_id))
+                .join(grant, access_of(grant, instance, bot, self.link))
                 .join(UserRow, UserRow.id == bot.owner_user_id)
                 .outerjoin(DisabledIdentityRow, or_(DisabledIdentityRow.subject == UserRow.id, DisabledIdentityRow.subject == UserRow.oauth_id))
                 .outerjoin(policy, policy.instance_id == instance.id)

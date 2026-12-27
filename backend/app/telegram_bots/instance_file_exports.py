@@ -3,10 +3,11 @@
 from copy import deepcopy
 from dataclasses import dataclass
 
-from sqlalchemy import and_, or_, select
+from sqlalchemy import or_, select
 
 from app.telegram_bots.authority import AuthorityUnavailable, require
 from app.telegram_bots.instance_file_authority import _SCOPE
+from app.telegram_bots.link_access import access_of
 from app.telegram_bots.links import BotLink
 from app.telegram_bots.policy import POLICIES, pending_discard
 from deerflow.agent_instances import agent_access, upgrade_move
@@ -76,7 +77,7 @@ class _FileExport:
             await writer.execute(
                 select(bot, instance, grant.c.access, policy.policy, SpaceRow.generation, SpaceRow.status, UserRow, DisabledIdentityRow)
                 .join(instance, instance.id == bot.agent_ref)
-                .join(grant, and_(grant.c.instance_id == instance.id, grant.c.user_id == bot.owner_user_id))
+                .join(grant, access_of(grant, instance, bot, self.link))
                 .join(SpaceRow, SpaceRow.id == instance.home_id)
                 .join(UserRow, UserRow.id == bot.owner_user_id)
                 .outerjoin(policy, policy.instance_id == instance.id)

@@ -152,6 +152,10 @@ before it waits for the configuration, the machine, a rights provider or a file.
 The joined snapshot stays the last query; rights, connection and the read rule come
 before it. After the machine admission everything is asked again. Nothing of a check
 is kept for the next one.
+A query that joins `agent_access.people()` to a link's row does so with
+`link_access.access_of`, which also names the captured link's synth and owner;
+PostgreSQL would read every owner and grant otherwise. Its caller must refuse a row
+that no longer has that synth and owner.
 The channel scope carries the instance ID separately from custom-agent names and
 adds the owner's stored time zone to human-message context. Browser setup checks
 current access, the policy and execution readiness before token inspection;

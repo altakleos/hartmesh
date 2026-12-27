@@ -3,6 +3,7 @@
 from sqlalchemy import and_, or_, select
 
 from app.telegram_bots.callbacks import CallbackRefused
+from app.telegram_bots.link_access import access_of
 from app.telegram_bots.policy import POLICIES, pending_discard
 from deerflow.agent_instances import agent_access
 from deerflow.persistence.agent_instances.model import AgentInstanceRow
@@ -37,7 +38,7 @@ async def check_network_manager(host, link, writer, owner, *, captured=None, not
     statement = (
         select(bot, instance.status, grant.c.access, policy.policy, UserRow, DisabledIdentityRow)
         .join(instance, instance.id == bot.agent_ref)
-        .outerjoin(grant, and_(grant.c.instance_id == instance.id, grant.c.user_id == bot.owner_user_id))
+        .outerjoin(grant, access_of(grant, instance, bot, link))
         .outerjoin(policy, policy.instance_id == instance.id)
         .join(UserRow, UserRow.id == bot.owner_user_id)
         .outerjoin(DisabledIdentityRow, or_(DisabledIdentityRow.subject == UserRow.id, DisabledIdentityRow.subject == UserRow.oauth_id))
