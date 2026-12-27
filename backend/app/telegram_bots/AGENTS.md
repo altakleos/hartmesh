@@ -49,6 +49,8 @@ retries an unknown action. Typed decision confirmations own their original input
 until outcome delivery.
 
 Saved comments, unquoted answers and retained drafts: [Work guide](../../docs/TELEGRAM_WORK.md#comment-cards-untied-inputs-and-retained-drafts).
+Their search reads only outbox rows with a message id above the previous message's, or one that is no number.
+Keep a part's Telegram ids in `message_ids`, where the search looks. `parts` may hold a NUL, which PostgreSQL JSON operators cannot open.
 
 The optional `work_callbacks.py` dispatcher composes existing Work owners; the
 runtime installs it. Stale callbacks refresh only
