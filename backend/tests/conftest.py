@@ -168,6 +168,16 @@ def _reset_sandbox_authz_config_state():
 
 
 @pytest.fixture(autouse=True)
+def _reset_product_log_levels():
+    """A Gateway that starts inside a test sets the levels of these loggers for the whole process.
+
+    The reset stands before the test, so a Gateway that outlives a test cannot leak them either.
+    """
+    for name in ("deerflow", "app"):
+        logging.getLogger(name).setLevel(logging.NOTSET)
+
+
+@pytest.fixture(autouse=True)
 def _forget_company_keys():
     """The held company keys, states and choices are process-global: no test sees another's."""
     from deerflow.config import company_keys, key_states, model_choices
