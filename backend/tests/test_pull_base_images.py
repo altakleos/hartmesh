@@ -63,6 +63,8 @@ def test_the_product_images_resolve_to_their_bases(tmp_path):
         ("storage-init-memory.yml", "storage-memory", "docker build --build-arg UV_EXTRAS=postgres"),
         ("docker-acceptance.yml", "acceptance", "python3 scripts/docker_acceptance.py"),
         ("file-browser-qualification.yml", "browse", "python3 scripts/docker_acceptance.py"),
+        ("message-search-measurement.yml", None, "python3 scripts/docker_acceptance.py"),
+        ("title-search-measurement.yml", None, "python3 scripts/docker_acceptance.py"),
     ],
 )
 def test_queue_jobs_pull_the_bases_before_they_build(workflow, job, build):

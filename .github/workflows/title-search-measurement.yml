@@ -42,6 +42,7 @@ jobs:
       - name: Measure source build
         if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
         run: |
+          bash scripts/pull_base_images.sh backend/Dockerfile frontend-hm/Dockerfile
           python3 scripts/docker_acceptance.py --measure-titles --stores postgres-redis \
             --artifacts "$RUNNER_TEMP/title-search"
       - name: Measure release candidate
