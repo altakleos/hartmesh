@@ -167,6 +167,18 @@ export function useConversationAttachments({
   const unsavedPartIds = attachments.files.flatMap((part) =>
     stored.has(mapping.current.parts.get(part.id) ?? "") ? [] : [part.id],
   );
+  /**
+   * The browser files that wait for an answer to end before they go up. Told in
+   * the render that holds them back, before the effect above has seen them.
+   */
+  const heldPartIds =
+    deferUploads && enabled && instanceId
+      ? attachments.files.flatMap((part) =>
+          part.file instanceof File && !mapping.current.parts.get(part.id)
+            ? [part.id]
+            : [],
+        )
+      : [];
   const uploading =
     transfers.rows.some((row) => row.status === "uploading") ||
     (!!instanceId &&
@@ -208,6 +220,7 @@ export function useConversationAttachments({
     uploading,
     pendingPartIds,
     unsavedPartIds,
+    heldPartIds,
     capture,
     restoreFiles,
     remove,

@@ -106,6 +106,21 @@ test("defers browser files while the Queue owns them, and saves an unsent draft 
   );
 });
 
+// Whoever shows the file must not have to wait for something else to redraw.
+test("says that a file is held in the very render that holds it back", () => {
+  state.parts = [];
+  const view = show(undefined, true);
+  expect(view.result.current.heldPartIds).toEqual([]);
+  state.parts = [part()];
+  view.rerender({
+    instanceId: id,
+    threadId: "thread",
+    enabled: true,
+    deferUploads: true,
+  });
+  expect(view.result.current.heldPartIds).toEqual(["input.txt"]);
+});
+
 test("retires a deferred file when the synth Home changes", async () => {
   const view = show("home:3", true);
   view.rerender({

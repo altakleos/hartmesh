@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page, type Route } from "@playwright/test";
 
 import {
   agent,
@@ -400,19 +400,317 @@ test("an oversized library file is reported on its own row", async ({
   expect(saves).not.toContain("PUT files/1");
 });
 
-test("after an oversized attachment the card still wants the file", async ({
-  page,
-}) => {
-  const { state } = await arrange(page);
-  state.uploadRefusal = "file-too-large";
+/** The card stands as before the choice: it asks, and nothing was saved. */
+async function stillAsks(page: Page, saves: string[]) {
+  await expect(add(page, "A seed list")).toBeVisible();
+  await expect(card(page)).toContainText("Gardener gets it with your message.");
+  await expect(card(page)).not.toContainText("seeds.txt");
+  expect(saves).not.toContain("PUT files/0");
+}
+
+for (const [refusal, reason] of [
+  ["file-too-large", "seeds.txt is larger than 64 MiB"],
+  ["file-write-failed", "seeds.txt could not be saved."],
+] as const)
+  test(`a message file refused as ${refusal} leaves its row asking @phone`, async ({
+    page,
+  }) => {
+    const { state, saves } = await arrange(page);
+    state.uploadRefusal = refusal;
+    await page.goto(path + "?welcome=1");
+    await choose(page, "A seed list", "seeds.txt");
+    // Said once, by the message box.
+    const said = page.getByRole("alert").filter({ hasText: reason });
+    await expect(said).toHaveCount(1);
+    await stillAsks(page, saves);
+    await expect(page.getByText(reason)).toHaveCount(1);
+    // On a phone the message box covers the row until it is scrolled up.
+    await add(page, "A seed list").evaluate((button) =>
+      button.closest("li")!.scrollIntoView({ block: "start" }),
+    );
+    await page.screenshot({
+      path: `test-results/card-refused-${refusal}-${test.info().project.name}.png`,
+    });
+  });
+
+test("a second try that the message box takes is noted", async ({ page }) => {
+  const { state, saves } = await arrange(page);
+  state.uploadRefusal = "file-write-failed";
   await page.goto(path + "?welcome=1");
   await choose(page, "A seed list", "seeds.txt");
+  const retry = page.getByRole("button", { name: /try again|retry/i });
+  await expect(retry).toBeVisible();
+  await stillAsks(page, saves);
+  state.uploadRefusal = null;
+  await retry.click();
+  await expect(card(page)).toContainText(
+    "seeds.txt is attached to your message below.",
+  );
+  await expect.poll(() => saves).toContain("PUT files/0");
+});
+
+test("a message that takes no more files leaves the row asking", async ({
+  page,
+}) => {
+  const { saves } = await arrange(page);
+  await page.route("**/api/threads/*/uploads/limits", (route) =>
+    route.fulfill({
+      json: { max_files: 0, max_file_size: 100, max_total_size: 100 },
+    }),
+  );
+  await page.goto(path + "?welcome=1");
+  await choose(page, "A seed list", "seeds.txt");
+  await expect(page.getByText("1 file was not added.")).toBeVisible();
+  await stillAsks(page, saves);
+});
+
+test("an app bundle chosen for a row leaves it asking", async ({ page }) => {
+  const { saves } = await arrange(page);
+  await page.goto(path + "?welcome=1");
+  const chooser = page.waitForEvent("filechooser");
+  await add(page, "A seed list").click();
+  await (
+    await chooser
+  ).setFiles({
+    name: "Seeds.app",
+    mimeType: "",
+    buffer: Buffer.from("x"),
+  });
+  await expect(page.getByText(/\.app bundles can't be uploaded/)).toBeVisible();
+  await stillAsks(page, saves);
+});
+
+test("of several files only one that was taken is noted", async ({ page }) => {
+  const { state, saves } = await arrange(page);
+  await page.route(/\/files\/operations\?/, (route) =>
+    route.request().postDataBuffer()?.includes('filename="bad.txt"')
+      ? route.fulfill({ status: 413, json: { reason: "file-too-large" } })
+      : route.fallback(),
+  );
+  await page.goto(path + "?welcome=1");
+  const chooser = page.waitForEvent("filechooser");
+  await add(page, "A seed list").click();
+  await (await chooser).setFiles([file("bad.txt"), file("good.txt")]);
+  await expect.poll(() => saves).toContain("PUT files/0");
+  expect(state.instance.job!.given["0"]).toBe("good.txt");
+  await expect(card(page)).toContainText(
+    "good.txt is attached to your message below.",
+  );
+});
+
+test("a message file counts once it is there, and not if removed before", async ({
+  page,
+}) => {
+  const { state, saves } = await arrange(page);
+  let done: () => void = () => undefined;
+  state.uploadGate = new Promise<void>((resolve) => (done = resolve));
+  await page.goto(path + "?welcome=1");
+  await choose(page, "A seed list", "seeds.txt");
+  // The upload is at the server, which has not answered.
+  await expect.poll(() => state.writes.length).toBe(1);
+  await stillAsks(page, saves);
+  await page.locator("form").getByRole("button", { name: "Cancel" }).click();
+  done();
+  await expect(page.getByTitle("seeds.txt")).toHaveCount(0);
+  await stillAsks(page, saves);
+});
+
+/** Pastes a file into the message box, as from the clipboard. */
+const paste = (page: Page, name: string) =>
+  box(page).evaluate((element, name) => {
+    const data = new DataTransfer();
+    data.items.add(new File(["Beans"], name, { type: "text/plain" }));
+    element.dispatchEvent(
+      new ClipboardEvent("paste", {
+        clipboardData: data,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+  }, name);
+
+test("a pasted message file is noted once the message box has it @phone", async ({
+  page,
+}) => {
+  const { state, saves } = await arrange(page);
+  await page.goto(path + "?welcome=1");
+  await expect.poll(() => saves).toContain("PUT conversation");
+  await paste(page, "seeds.txt");
+  await expect.poll(() => saves).toContain("PUT files/0");
+  expect(state.instance.job!.given["0"]).toBe("seeds.txt");
+});
+
+for (const refusal of ["file-too-large", "file-write-failed"] as const)
+  test(`a pasted message file refused as ${refusal} is not noted @phone`, async ({
+    page,
+  }) => {
+    const { state, saves } = await arrange(page);
+    state.uploadRefusal = refusal;
+    await page.goto(path + "?welcome=1");
+    await expect.poll(() => saves).toContain("PUT conversation");
+    await paste(page, "seeds.txt");
+    await expect(
+      page.getByRole("alert").filter({ hasText: "seeds.txt" }),
+    ).toBeVisible();
+    await stillAsks(page, saves);
+  });
+
+test("a pasted file removed before it is there is not noted", async ({
+  page,
+}) => {
+  const { state, saves } = await arrange(page);
+  let done: () => void = () => undefined;
+  state.uploadGate = new Promise<void>((resolve) => (done = resolve));
+  await page.goto(path + "?welcome=1");
+  await expect.poll(() => saves).toContain("PUT conversation");
+  await paste(page, "seeds.txt");
+  await expect.poll(() => state.writes.length).toBe(1);
+  await stillAsks(page, saves);
+  await page.locator("form").getByRole("button", { name: "Cancel" }).click();
+  done();
+  await expect(page.getByTitle("seeds.txt")).toHaveCount(0);
+  await stillAsks(page, saves);
+});
+
+/** A conversation whose answer is still being written, until ``finish``. */
+async function answering(page: Page, job: Partial<Job> = {}) {
+  const run = "00000000-0000-0000-0000-000000000093";
+  const asked = { type: "human", id: "q1", content: "What do I sow?" };
+  const { state, saves } = await arrange(page, {
+    job: { conversation: MOCK_THREAD_ID, ...job },
+    messages: [asked],
+  });
+  Object.assign(state.feature, { run_inputs: true });
+  let stream: Route | undefined;
+  let active: string | null = run;
+  let queued = 0;
+  await page.route(`**/api/threads/${MOCK_THREAD_ID}/inputs`, (route) =>
+    route.fulfill({
+      json: { items: [], active_run_id: active, active_run_modes: ["queue"] },
+    }),
+  );
+  await page.route(`**/threads/${MOCK_THREAD_ID}/runs/${run}`, (route) =>
+    route.fulfill({
+      json: {
+        run_id: run,
+        thread_id: MOCK_THREAD_ID,
+        assistant_id: "lead_agent",
+        status: active ? "running" : "success",
+        metadata: {},
+        kwargs: {},
+        created_at: "2026-01-01T00:00:00Z",
+        updated_at: "2026-01-01T00:00:00Z",
+      },
+    }),
+  );
+  await page.route(`**/runs/${run}/stream*`, (route) => {
+    stream = route;
+  });
+  await page.route(
+    `**/api/threads/${MOCK_THREAD_ID}/runs/${run}/inputs`,
+    (route) => {
+      queued++;
+      return route.fulfill({
+        json: {
+          id: "00000000-0000-0000-0000-000000000094",
+          target_run_id: run,
+          message_id: "q2",
+          text: "Here it is.",
+          mode: "queue",
+          status: "pending",
+          created_at: "2026-01-01T00:00:01Z",
+        },
+      });
+    },
+  );
+  await page.goto(path);
+  await expect.poll(() => stream !== undefined).toBe(true);
+  /** Ends the answer; *then* is what stands in the conversation afterwards. */
+  const finish = async (...then: object[]) => {
+    active = null;
+    await stream!.fulfill({
+      contentType: "text/event-stream",
+      body:
+        `event: metadata\ndata: ${JSON.stringify({ run_id: run, thread_id: MOCK_THREAD_ID })}\n\n` +
+        `event: values\ndata: ${JSON.stringify({ messages: [asked, ...then] })}\n\n` +
+        "event: end\ndata: {}\n\n",
+    });
+  };
+  return { state, saves, finish, queued: () => queued };
+}
+
+test("a file held back during an answer is noted once it is saved", async ({
+  page,
+}) => {
+  const { state, saves, finish } = await answering(page);
+  await choose(page, "A seed list", "seeds.txt");
+  await expect(card(page)).toContainText(
+    "seeds.txt is attached to your message below.",
+  );
+  expect(state.writes).toEqual([]);
+  expect(saves).not.toContain("PUT files/0");
+  await finish();
+  await expect.poll(() => saves).toContain("PUT files/0");
+  await expect(card(page)).toContainText(
+    "seeds.txt is attached to your message below.",
+  );
+});
+
+test("a held file refused when the answer ends leaves no record", async ({
+  page,
+}) => {
+  const { state, saves, finish } = await answering(page);
+  state.uploadRefusal = "file-too-large";
+  await choose(page, "A seed list", "seeds.txt");
+  await expect(card(page)).toContainText(
+    "seeds.txt is attached to your message below.",
+  );
+  await finish();
   await expect(
-    page.getByRole("alert").filter({ hasText: "seeds.txt is larger than 64" }),
+    page.getByRole("alert").filter({ hasText: "seeds.txt" }),
   ).toBeVisible();
-  await box(page).press("Enter");
+  await stillAsks(page, saves);
+  expect(state.instance.job!.given).toEqual({});
+});
+
+test("a held file is not recorded when the page is loaded anew", async ({
+  page,
+}) => {
+  const { state, saves } = await answering(page);
+  await choose(page, "A seed list", "seeds.txt");
+  await expect(card(page)).toContainText(
+    "seeds.txt is attached to your message below.",
+  );
+  await page.reload();
   await expect(add(page, "A seed list")).toBeVisible();
-  await expect(card(page)).not.toContainText("seeds.txt");
+  expect(saves).not.toContain("PUT files/0");
+  expect(state.instance.job!.given).toEqual({});
+});
+
+test("a held file that is queued is noted once it stands in the conversation", async ({
+  page,
+}) => {
+  const { saves, finish, queued } = await answering(page);
+  await choose(page, "A seed list", "seeds.txt");
+  await expect(card(page)).toContainText(
+    "seeds.txt is attached to your message below.",
+  );
+  await box(page).fill("Here it is.");
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+  await expect.poll(queued).toBe(1);
+  // Out of the message box, and not yet in the conversation.
+  await expect(add(page, "A seed list")).toBeVisible();
+  expect(saves).not.toContain("PUT files/0");
+  await finish({
+    type: "human",
+    id: "q2",
+    content: "Here it is.",
+    additional_kwargs: { files: [{ filename: "seeds.txt", size: 5 }] },
+  });
+  await expect.poll(() => saves).toContain("PUT files/0");
+  await expect(card(page)).toContainText(
+    "It has seeds.txt for this conversation.",
+  );
 });
 
 /** Two files for a message: nothing but a row's button says which one a file is. */
@@ -879,3 +1177,105 @@ test("where the library can't be read the card stays and the row asks", async ({
   await expect(add(page, "A seed list")).toBeVisible();
   await expect(add(page, "A garden plan")).toBeVisible();
 });
+
+/** Saves a file under the name it came with, unless ``refusing`` is set. */
+async function keepNames(page: Page) {
+  const server = { refusing: false };
+  await page.route(/\/files\/operations\?/, (route) => {
+    if (server.refusing)
+      return route.fulfill({
+        status: 413,
+        json: { reason: "file-too-large" },
+      });
+    const name = /filename="([^"]+)"/.exec(
+      route.request().postDataBuffer()?.toString() ?? "",
+    )![1]!;
+    return route.fulfill({
+      json: {
+        path: `uploads/${name}`,
+        sandbox_path: `/mnt/user-data/uploads/${name}`,
+        size: 5,
+        sha256: "f".repeat(64),
+        deduplicated: false,
+      },
+    });
+  });
+  return server;
+}
+
+const takeOff = (page: Page) =>
+  page
+    .locator("form")
+    .getByRole("button", { name: /^Remove/ })
+    .first()
+    .click();
+
+/** Sends the message, and waits until it stands in the conversation. */
+async function send(page: Page) {
+  await box(page).fill("Here it is.");
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+  await expect(box(page)).toHaveValue("");
+  await expect(card(page)).toContainText(
+    "It has image.jpg for this conversation.",
+  );
+}
+
+test("a refused file that was taken off is not noted when another of its name is sent", async ({
+  page,
+}) => {
+  const { state, saves } = await arrange(page, {
+    job: { needs: TWO, conversation: MOCK_THREAD_ID },
+    messages: [{ type: "human", id: "q1", content: "What do I sow?" }],
+  });
+  const server = await keepNames(page);
+  await page.goto(path);
+  server.refusing = true;
+  await choose(page, "A seed list", "image.jpg");
+  await expect(
+    page.getByRole("alert").filter({ hasText: "image.jpg" }),
+  ).toBeVisible();
+  await takeOff(page);
+  server.refusing = false;
+  await choose(page, "A price list", "image.jpg");
+  await expect.poll(() => saves).toContain("PUT files/1");
+  await send(page);
+  expect(state.instance.job!.given).toEqual({ "1": "image.jpg" });
+});
+
+test("two rows given files of one name are both noted", async ({ page }) => {
+  const { state } = await arrange(page, { job: { needs: TWO } });
+  await keepNames(page);
+  await page.goto(path + "?welcome=1");
+  await choose(page, "A seed list", "image.jpg");
+  await expect(add(page, "A seed list")).toHaveCount(0);
+  await choose(page, "A price list", "image.jpg");
+  await expect
+    .poll(() => state.instance.job!.given)
+    .toEqual({ "0": "image.jpg", "1": "image.jpg" });
+});
+
+for (const left of ["refused when the answer ends", "taken off"] as const)
+  test(`a held file ${left} is not noted when another of its name is sent`, async ({
+    page,
+  }) => {
+    const { state, saves, finish } = await answering(page, { needs: TWO });
+    const server = await keepNames(page);
+    await choose(page, "A seed list", "image.jpg");
+    await expect(add(page, "A seed list")).toHaveCount(0);
+    if (left === "taken off") {
+      await takeOff(page);
+      await finish();
+    } else {
+      server.refusing = true;
+      await finish();
+      await expect(
+        page.getByRole("alert").filter({ hasText: "image.jpg" }),
+      ).toBeVisible();
+      await takeOff(page);
+      server.refusing = false;
+    }
+    await choose(page, "A price list", "image.jpg");
+    await expect.poll(() => saves).toContain("PUT files/1");
+    await send(page);
+    expect(state.instance.job!.given).toEqual({ "1": "image.jpg" });
+  });
