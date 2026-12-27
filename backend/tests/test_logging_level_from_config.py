@@ -95,3 +95,16 @@ class TestApplyLoggingLevel:
 def test_a_test_that_sets_the_levels_leaves_none_for_the_next(turn: str) -> None:
     assert [logging.getLogger(name).level for name in ("deerflow", "app")] == [logging.NOTSET, logging.NOTSET]
     apply_logging_level("error")
+
+
+class TestSharedLevel:
+    """What a whole class shares, such as a running Gateway, keeps the level it set in every test."""
+
+    @pytest.fixture(scope="class", autouse=True)
+    def shared(self) -> None:
+        apply_logging_level("error")
+
+    @pytest.mark.parametrize("turn", ["first", "second"])
+    def test_every_test_that_shares_it_sees_its_level(self, turn: str) -> None:
+        assert [logging.getLogger(name).level for name in ("deerflow", "app")] == [logging.ERROR, logging.ERROR]
+        apply_logging_level("debug")
