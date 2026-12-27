@@ -1,10 +1,10 @@
 """Original request confirmation and primary receipt in child admission SQL."""
 
 from sqlalchemy import and_, false
-from sqlalchemy.orm import aliased
 
 from app.telegram_bots.acts import _snapshot
 from app.telegram_bots.callbacks import _validate_rows
+from app.telegram_bots.statement_aliases import aliased
 from app.telegram_bots.work_actions import same_body
 from app.telegram_bots.work_continuation_state import continuation_state, require_child
 from app.telegram_bots.work_control_admission import command

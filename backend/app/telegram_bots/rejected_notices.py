@@ -4,11 +4,11 @@ from datetime import UTC, datetime
 from types import SimpleNamespace
 
 from sqlalchemy import and_, select, text
-from sqlalchemy.orm import aliased
 
 from app.telegram_bots.links import BotLink
 from app.telegram_bots.pages import page_address
 from app.telegram_bots.producer import DeliveryClaimRetired, DeliveryEligibility, _item
+from app.telegram_bots.statement_aliases import aliased
 from app.telegram_bots.work_actions import same_body
 from app.telegram_bots.work_digest_navigation import _same_item
 from app.telegram_bots.work_result_navigation import NavigationOrigin

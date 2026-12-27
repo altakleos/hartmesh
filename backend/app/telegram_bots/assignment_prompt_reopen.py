@@ -5,7 +5,6 @@ from types import SimpleNamespace
 from uuid import uuid4
 
 from sqlalchemy import JSON, and_, false, func, or_, select
-from sqlalchemy.orm import aliased
 
 from app.telegram_bots.assignment_drafts import origin_facts
 from app.telegram_bots.assignment_typing import shown_prompt
@@ -13,6 +12,7 @@ from app.telegram_bots.attention_authority import prepare_attention
 from app.telegram_bots.callbacks import _validate_rows
 from app.telegram_bots.inbox import InboxRow
 from app.telegram_bots.producer import DeliveryRetry, ProductSourceRetired, _item, keyboard_cleanup_row
+from app.telegram_bots.statement_aliases import aliased
 from app.telegram_bots.work_actions import same_body
 from app.telegram_bots.work_closed_inputs import closed_parts
 from app.telegram_bots.work_outcome_delivery import acknowledged_parts

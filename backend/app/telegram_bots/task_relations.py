@@ -15,6 +15,7 @@ every task of it in hand.
 from sqlalchemy import and_, case, func, inspect, or_, select
 
 from app.telegram_bots.producer import SourceEnded
+from app.telegram_bots.statement_aliases import aliased
 from deerflow.agent_instances import agent_access, task_access, timed_tasks
 from deerflow.agent_instances.contract import AgentDenied
 from deerflow.persistence.agent_instances.human_input import HumanInputRequestRow
@@ -100,7 +101,7 @@ def holder_name(work_id, user_id, owners):
     """The name of whoever the task waits for instead of this reader, as a column. ``owners`` is what the synth's owner is called until scheduled tasks are ready."""
     if not timed_tasks.SYNTH_TASKS_READY:
         return owners
-    name = task_access.who_else(user_id, UserRow.display_name)
+    name = task_access.who_else(user_id, UserRow.display_name, account=aliased(UserRow))
     if work_id is AgentWorkRow.id:
         # As in ``_relation``: the query reads the assignment itself, with its synth.
         return case((AgentWorkRow.instance_id == AgentInstanceRow.id, name))

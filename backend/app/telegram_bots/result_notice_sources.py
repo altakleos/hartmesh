@@ -4,13 +4,13 @@ from dataclasses import dataclass
 from types import SimpleNamespace
 
 from sqlalchemy import and_, null, select
-from sqlalchemy.orm import aliased
 
 from app.telegram_bots.attention import AttentionReader
 from app.telegram_bots.attention_authority import _SCOPE, prepare_attention
 from app.telegram_bots.authority import AccessOff, CeilingRefused
 from app.telegram_bots.producer import ProductSourceRetired, _item
 from app.telegram_bots.scheduled_notices import task_title
+from app.telegram_bots.statement_aliases import aliased
 from app.telegram_bots.task_relations import holder_name, is_told, name_shown, waits_for_reader
 from app.telegram_bots.work_event_source import event_signature
 from app.telegram_bots.work_result_identity import digest, qualify_identity, result_identity

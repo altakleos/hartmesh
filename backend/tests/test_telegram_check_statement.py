@@ -87,9 +87,8 @@ RELATIONS = [
 ]
 
 
-@pytest.mark.parametrize("held,whose,opened,became,says", RELATIONS)
-async def test_what_a_check_says_of_every_relation(work_pages, held, whose, opened, became, says):
-    e = work_pages
+async def relate(e, held, whose, opened, became):
+    """Bring about one of ``RELATIONS``."""
     other = await another(e)
     async with e.db.sessions.begin() as writer:
         if held != "owner":
@@ -110,6 +109,12 @@ async def test_what_a_check_says_of_every_relation(work_pages, held, whose, open
             await at_a_set_time(writer, e)
         elif became == "reader off":
             await turn_off(writer, e.actor.subject_id)
+
+
+@pytest.mark.parametrize("held,whose,opened,became,says", RELATIONS)
+async def test_what_a_check_says_of_every_relation(work_pages, held, whose, opened, became, says):
+    e = work_pages
+    await relate(e, held, whose, opened, became)
     source, reader = ReadsTheTask(e.work["id"]), AttentionReader(work=e.human.work, authority=e.live.authority, links=e.db.links)
     if type(says) is str:
         await current_attention(reader, e.link, projection=source)

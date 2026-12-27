@@ -8,7 +8,6 @@ from uuid import uuid4
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import String, cast, select
-from sqlalchemy.orm import aliased
 
 from app.telegram_bots.callbacks import CallbackRefused, _validate_rows
 from app.telegram_bots.card_shape import same_buttons, same_parts
@@ -16,6 +15,7 @@ from app.telegram_bots.notifications import aware, preference_skip
 from app.telegram_bots.pages import page_address
 from app.telegram_bots.producer import DeliveryClaimRetired, DeliveryRetry, PermanentDeliveryError, ProductSourceRetired, _item, _safe_json
 from app.telegram_bots.settings import SettingsRepository, _snapshot
+from app.telegram_bots.statement_aliases import aliased
 from app.telegram_bots.summary import due_date
 from app.telegram_bots.summary_sources import SummaryRead
 from app.telegram_bots.summary_text import present_summary

@@ -5,11 +5,11 @@ from dataclasses import asdict, dataclass
 from datetime import datetime
 
 from sqlalchemy import and_, case, or_, select
-from sqlalchemy.orm import aliased
 
 from app.telegram_bots.attention import AttentionReader
 from app.telegram_bots.attention_authority import current_attention, prepare_attention
 from app.telegram_bots.authority import AuthorityUnavailable
+from app.telegram_bots.statement_aliases import aliased
 from app.telegram_bots.task_relations import holder_name, name_shown, waits_for_reader
 from app.telegram_bots.work_actions import same_body
 from app.telegram_bots.work_result_identity import digest

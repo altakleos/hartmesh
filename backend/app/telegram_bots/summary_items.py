@@ -4,12 +4,11 @@ from dataclasses import dataclass
 from datetime import datetime
 from types import SimpleNamespace
 
-from sqlalchemy.orm import aliased
-
 from app.telegram_bots.attention_authority import prepare_attention
 from app.telegram_bots.callbacks import CallbackRefused, _validate_rows
 from app.telegram_bots.notifications import aware
 from app.telegram_bots.producer import PermanentDeliveryError, ProductSourceRetired, _item
+from app.telegram_bots.statement_aliases import aliased
 from app.telegram_bots.summary_delivery import frozen_summary
 from app.telegram_bots.summary_sources import SummaryProjection
 from app.telegram_bots.summary_views import frozen_view

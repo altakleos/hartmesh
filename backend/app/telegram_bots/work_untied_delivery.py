@@ -3,7 +3,6 @@
 from datetime import datetime
 
 from sqlalchemy import JSON, and_, func, select
-from sqlalchemy.orm import aliased
 
 from app.telegram_bots.attention_authority import prepare_attention
 from app.telegram_bots.callbacks import CallbackRefused, _aware, _validate_rows, canonical_keyboard
@@ -11,6 +10,7 @@ from app.telegram_bots.inbox import InboxRow
 from app.telegram_bots.producer import DeliveryClaimRetired, ProductSourceRetired, _item
 from app.telegram_bots.render import render, render_plain
 from app.telegram_bots.split import split_html, visible_text
+from app.telegram_bots.statement_aliases import aliased
 from app.telegram_bots.task_relations import waits_for_reader
 from app.telegram_bots.work_actions import same_body
 from app.telegram_bots.work_interaction_delivery import acknowledged_source

@@ -8,7 +8,6 @@ from types import SimpleNamespace
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import false, or_, select
-from sqlalchemy.orm import aliased
 
 from app.telegram_bots.attempt_text import ATTEMPT_KEYS
 from app.telegram_bots.attention_authority import _SCOPE, current_attention, prepare_attention
@@ -19,6 +18,7 @@ from app.telegram_bots.pages import page_address
 from app.telegram_bots.producer import DeliveryClaimRetired, DeliveryRetry, PermanentDeliveryError, ProductSourceRetired, _item, _safe_json
 from app.telegram_bots.render import _clip, render_plain
 from app.telegram_bots.settings import SettingsRepository, _snapshot
+from app.telegram_bots.statement_aliases import aliased
 from app.telegram_bots.work_actions import same_body
 from app.telegram_bots.work_news import news_class, present_news
 from app.telegram_bots.work_news_sources import WorkNewsProjection, WorkNewsRead, same_news_origin

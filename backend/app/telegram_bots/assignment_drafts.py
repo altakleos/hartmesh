@@ -4,7 +4,6 @@ from dataclasses import dataclass
 from datetime import timedelta
 
 from sqlalchemy import and_, false
-from sqlalchemy.orm import aliased
 
 from app.telegram_bots.acts import _snapshot
 from app.telegram_bots.assign import DraftAssignment, prepare_due_date
@@ -15,6 +14,7 @@ from app.telegram_bots.callbacks import CallbackRefused
 from app.telegram_bots.inbox import InboxRow
 from app.telegram_bots.notifications import aware
 from app.telegram_bots.producer import ProductSourceRetired, _safe_json
+from app.telegram_bots.statement_aliases import aliased
 from app.telegram_bots.work_actions import _ACT_SCOPE, same_body, thaw
 from app.telegram_bots.work_result_identity import digest
 from deerflow.agent_instances.contract import DefinitionSnapshot

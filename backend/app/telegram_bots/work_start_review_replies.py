@@ -6,7 +6,6 @@ from datetime import timedelta
 from uuid import uuid4
 
 from sqlalchemy import select
-from sqlalchemy.orm import aliased
 
 from app.telegram_bots.attention_authority import prepare_attention
 from app.telegram_bots.callbacks import CallbackRefused, _validate_rows
@@ -14,6 +13,7 @@ from app.telegram_bots.links import prepare_publication_guard
 from app.telegram_bots.notifications import aware
 from app.telegram_bots.producer import ProductSourceRetired, _item, keyboard_cleanup_row
 from app.telegram_bots.questions import answerable
+from app.telegram_bots.statement_aliases import aliased
 from app.telegram_bots.work_digest_projection import DigestProjection
 from app.telegram_bots.work_navigation_origin import NavigationRead, NavigationTarget, validate_origin
 from app.telegram_bots.work_result_identity import digest

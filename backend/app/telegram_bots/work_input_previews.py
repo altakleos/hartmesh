@@ -6,12 +6,12 @@ from copy import deepcopy
 from datetime import timedelta
 
 from sqlalchemy import and_, or_, select
-from sqlalchemy.orm import aliased
 
 from app.telegram_bots.attention_authority import prepare_attention
 from app.telegram_bots.callbacks import CallbackGroup, CallbackRefused, _aware, _row
 from app.telegram_bots.links import prepare_publication_guard
 from app.telegram_bots.producer import DeliveryRetry, ProductSourceRetired, _item, keyboard_cleanup_row
+from app.telegram_bots.statement_aliases import aliased
 from app.telegram_bots.work_actions import _ACT_SCOPE, same_body
 from app.telegram_bots.work_input_capture import accepted_text
 from app.telegram_bots.work_interaction_delivery import WorkInteractionPlans, acknowledged_source

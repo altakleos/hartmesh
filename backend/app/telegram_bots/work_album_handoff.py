@@ -3,12 +3,12 @@
 from copy import deepcopy
 
 from sqlalchemy import JSON, func, select
-from sqlalchemy.orm import aliased
 
 from app.telegram_bots.callbacks import CallbackRefused
 from app.telegram_bots.file_outcomes import FileOutcomes
 from app.telegram_bots.file_puts import _file_journal, file_act_id, retain_captionless_file
 from app.telegram_bots.inbox import InboxRow, chat_input_parts
+from app.telegram_bots.statement_aliases import aliased
 from app.telegram_bots.work_actions import same_body, thaw
 from app.telegram_bots.work_album_guard import AlbumGuard, normalized
 from app.telegram_bots.work_album_inputs import album_input_digest, input_packet

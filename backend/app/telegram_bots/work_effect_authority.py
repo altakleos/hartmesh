@@ -1,10 +1,10 @@
 """One final authority snapshot inside the canonical Work effect transaction."""
 
 from sqlalchemy import and_, select
-from sqlalchemy.orm import aliased
 
 from app.telegram_bots.attention_authority import prepare_attention
 from app.telegram_bots.authority import AuthorityUnavailable, CeilingRefused
+from app.telegram_bots.statement_aliases import aliased
 from app.telegram_bots.task_relations import waits_for_reader
 from app.telegram_bots.work_actions import _ACT_SCOPE, same_body
 from deerflow.agent_instances.contract import AgentDenied

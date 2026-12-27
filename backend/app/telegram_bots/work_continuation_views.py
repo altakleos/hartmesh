@@ -1,13 +1,13 @@
 """A settled primary receipt owns a separate current assignment preview."""
 
 from sqlalchemy import select
-from sqlalchemy.orm import aliased
 
 from app.telegram_bots.acts import _snapshot
 from app.telegram_bots.attention_authority import prepare_attention
 from app.telegram_bots.authority import AccessOff, CeilingRefused
 from app.telegram_bots.producer import ProductSourceRetired, _item
 from app.telegram_bots.sql_readers import reader_session
+from app.telegram_bots.statement_aliases import aliased
 from app.telegram_bots.work_actions import same_body
 from app.telegram_bots.work_continuation_state import child_namespace_owned, continuation_state
 from app.telegram_bots.work_outcome_delivery import acknowledged_parts, delivery_receipt, phase

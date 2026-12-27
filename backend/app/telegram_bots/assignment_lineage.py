@@ -3,9 +3,9 @@
 from collections.abc import Mapping
 
 from sqlalchemy import and_, select
-from sqlalchemy.orm import aliased
 
 from app.telegram_bots.producer import ProductSourceRetired
+from app.telegram_bots.statement_aliases import aliased
 from deerflow.persistence.telegram_bots.model import TelegramActRow, TelegramCallbackRow
 
 

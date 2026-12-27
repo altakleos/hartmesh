@@ -5,7 +5,6 @@ from dataclasses import asdict, dataclass, field
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import String, and_, cast, select
-from sqlalchemy.orm import aliased
 
 from app.telegram_bots.attention_authority import prepare_attention
 from app.telegram_bots.authority import AccessOff, CeilingRefused
@@ -13,6 +12,7 @@ from app.telegram_bots.notifications import aware
 from app.telegram_bots.producer import ProductSourceRetired, _item
 from app.telegram_bots.result_notice_sources import fields
 from app.telegram_bots.settings import _snapshot, format_time
+from app.telegram_bots.statement_aliases import aliased
 from app.telegram_bots.task_relations import holder_name, name_shown, waits_for_reader
 from app.telegram_bots.work_actions import request_for, same_body
 from app.telegram_bots.work_event_source import event_signature

@@ -5,10 +5,10 @@ import json
 from types import SimpleNamespace
 
 from sqlalchemy import and_, false
-from sqlalchemy.orm import aliased
 
 from app.telegram_bots.card_shape import same_buttons, same_parts
 from app.telegram_bots.producer import ProductSourceRetired, _item
+from app.telegram_bots.statement_aliases import aliased
 from app.telegram_bots.work_actions import _ACT_SCOPE, same_body
 from app.telegram_bots.work_outcome_delivery import acknowledged_parts, materialize
 from app.telegram_bots.work_outcome_proof import native_proof, outcome_key

@@ -3,7 +3,6 @@
 from dataclasses import asdict, dataclass, replace
 
 from sqlalchemy import and_, select
-from sqlalchemy.orm import aliased
 
 from app.telegram_bots.acts import _snapshot
 from app.telegram_bots.attention_authority import prepare_attention
@@ -11,6 +10,7 @@ from app.telegram_bots.producer import ProductSourceRetired, _item
 from app.telegram_bots.render import render
 from app.telegram_bots.settings import format_work_dates
 from app.telegram_bots.split import split_html, visible_text
+from app.telegram_bots.statement_aliases import aliased
 from app.telegram_bots.work_actions import same_body, thaw
 from app.telegram_bots.work_details import WorkDetailProjection
 from app.telegram_bots.work_execution_sources import act_facts, qualify_execution_origin

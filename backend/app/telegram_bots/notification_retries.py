@@ -3,12 +3,12 @@
 import logging
 
 from sqlalchemy import select
-from sqlalchemy.orm import aliased
 
 from app.telegram_bots.attention_scope import attention_proof
 from app.telegram_bots.callbacks import CallbackRefused, _row, _validate_rows, canonical_keyboard
 from app.telegram_bots.links import BotLink, prepare_publication_guard
 from app.telegram_bots.producer import OutboxSender, _item
+from app.telegram_bots.statement_aliases import aliased
 from deerflow.persistence.telegram_bots.model import TelegramBotLinkRow, TelegramCallbackRow, TelegramOutboxRow
 from deerflow.utils.file_io import await_drained
 

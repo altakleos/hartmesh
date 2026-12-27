@@ -119,8 +119,8 @@ class ProposalInputs:
 
     def extend(self, query):
         from sqlalchemy import and_, or_
-        from sqlalchemy.orm import aliased
 
+        from app.telegram_bots.statement_aliases import aliased
         from deerflow.persistence.telegram_bots.model import TelegramActRow, TelegramInboundMarkRow
 
         root = aliased(TelegramActRow)

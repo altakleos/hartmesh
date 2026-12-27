@@ -4,12 +4,12 @@ from dataclasses import replace
 from types import SimpleNamespace
 
 from sqlalchemy import func
-from sqlalchemy.orm import aliased
 
 from app.telegram_bots.assignment_origins import CallbackAssignmentInput
 from app.telegram_bots.callbacks import CallbackRefused, _validate_rows
 from app.telegram_bots.producer import ProductSourceRetired, _item
 from app.telegram_bots.result_notice_delivery import frozen_notice
+from app.telegram_bots.statement_aliases import aliased
 from app.telegram_bots.work_actions import thaw
 from app.telegram_bots.work_outcome_proof import event_facts
 from app.telegram_bots.work_request_source import cleanup_ready, require_show

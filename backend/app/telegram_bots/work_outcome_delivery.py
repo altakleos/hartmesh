@@ -11,7 +11,6 @@ from types import SimpleNamespace
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import and_, false, select
-from sqlalchemy.orm import aliased
 
 from app.telegram_bots.attention_authority import current_attention, prepare_attention
 from app.telegram_bots.authority import AccessOff, CeilingRefused
@@ -23,6 +22,7 @@ from app.telegram_bots.notifications import aware
 from app.telegram_bots.pages import page_address
 from app.telegram_bots.producer import DeliveryClaimRetired, DeliveryRetry, PermanentDeliveryError, ProductSourceRetired, keyboard_cleanup_row
 from app.telegram_bots.settings import _snapshot, format_time, legacy_receipt_time
+from app.telegram_bots.statement_aliases import aliased
 from app.telegram_bots.work_actions import same_body, thaw
 from app.telegram_bots.work_input_previews import input_identity
 from app.telegram_bots.work_outcome_reads import WorkOutcomeReader, _OutcomeProjection

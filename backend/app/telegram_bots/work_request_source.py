@@ -7,7 +7,6 @@ from types import SimpleNamespace
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import JSON, and_, false, func, or_, select
-from sqlalchemy.orm import aliased
 
 from app.telegram_bots.attention_authority import current_attention
 from app.telegram_bots.authority import AccessOff, CeilingRefused
@@ -17,6 +16,7 @@ from app.telegram_bots.notifications import aware, preference_skip
 from app.telegram_bots.producer import DeliveryClaimRetired, DeliveryRetry, PermanentDeliveryError, ProductSourceRetired
 from app.telegram_bots.questions import answerable
 from app.telegram_bots.settings import SettingsRepository, _snapshot
+from app.telegram_bots.statement_aliases import aliased
 from app.telegram_bots.task_relations import waits_for_reader
 from app.telegram_bots.work_event_source import require_event_source, unsolicited_event
 from app.telegram_bots.work_requests import WorkRequestRead, present_request, seen_basis

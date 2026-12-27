@@ -4,9 +4,9 @@ import asyncio
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import and_
-from sqlalchemy.orm import aliased
 
 from app.telegram_bots.producer import ProductSourceRetired
+from app.telegram_bots.statement_aliases import aliased
 from app.telegram_bots.work_request_source import WorkRequestSources, _RequestProjection
 from app.telegram_bots.work_result_identity import result_identity
 from app.telegram_bots.work_result_navigation import NavigationOrigin, require_navigation

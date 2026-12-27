@@ -3,8 +3,6 @@
 from dataclasses import asdict
 from datetime import timedelta
 
-from sqlalchemy.orm import aliased
-
 from app.telegram_bots.acts import _snapshot
 from app.telegram_bots.assignment_drafts import DraftProjection, origin_facts, snapshot_draft
 from app.telegram_bots.assignment_origins import load_assignment_input
@@ -13,6 +11,7 @@ from app.telegram_bots.assignment_sources import private_facts, private_snapshot
 from app.telegram_bots.attention_authority import prepare_attention
 from app.telegram_bots.inbox import InboxRow, _basis
 from app.telegram_bots.producer import ProductSourceRetired, _item
+from app.telegram_bots.statement_aliases import aliased
 from app.telegram_bots.work_actions import same_body, thaw
 from app.telegram_bots.work_news_sources import WorkNewsRead
 from app.telegram_bots.work_result_identity import digest

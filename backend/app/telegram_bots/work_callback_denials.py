@@ -5,7 +5,6 @@ from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import and_, select
-from sqlalchemy.orm import aliased
 
 from app.telegram_bots.assignment_controls import assignment_permissions, displayed_assignment
 from app.telegram_bots.assignment_drafts import draft_scope
@@ -17,6 +16,7 @@ from app.telegram_bots.producer import DeliveryClaimRetired, DeliveryRetry, Outb
 from app.telegram_bots.publication import fixed_source
 from app.telegram_bots.render import render, render_plain
 from app.telegram_bots.settings import _snapshot
+from app.telegram_bots.statement_aliases import aliased
 from app.telegram_bots.task_relations import has_in_hand, may_stop
 from app.telegram_bots.work_actions import same_body, thaw
 from app.telegram_bots.work_details import WorkDetailProjection

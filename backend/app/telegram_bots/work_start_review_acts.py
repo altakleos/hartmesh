@@ -1,10 +1,10 @@
 """Saved Start refusals retain their genuine admission and original SDK proof."""
 
 from sqlalchemy import select
-from sqlalchemy.orm import aliased
 
 from app.telegram_bots.acts import _snapshot
 from app.telegram_bots.producer import ProductSourceRetired, _item
+from app.telegram_bots.statement_aliases import aliased
 from app.telegram_bots.work_continuation_sources import ActivationParentProjection
 from app.telegram_bots.work_digest_projection import DigestProjection
 from app.telegram_bots.work_execution_sources import act_facts, execution_origin_rows, qualify_execution_origin, require_execution_scope

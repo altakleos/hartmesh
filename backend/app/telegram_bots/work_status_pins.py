@@ -5,12 +5,12 @@ from datetime import datetime
 from types import SimpleNamespace
 
 from sqlalchemy import String, cast, or_, select
-from sqlalchemy.orm import aliased
 from telegram.error import BadRequest, Forbidden, InvalidToken, NetworkError, RetryAfter
 
 from app.telegram_bots.attention_authority import prepare_attention
 from app.telegram_bots.links import BotLink
 from app.telegram_bots.producer import DeliveryClaimRetired, DeliveryRetry, PermanentDeliveryError, ProductSourceRetired, _item
+from app.telegram_bots.statement_aliases import aliased
 from app.telegram_bots.work_actions import same_body
 from app.telegram_bots.work_news_delivery import frozen_news
 from app.telegram_bots.work_result_identity import digest

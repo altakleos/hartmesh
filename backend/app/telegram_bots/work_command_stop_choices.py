@@ -4,7 +4,6 @@ from dataclasses import asdict
 from datetime import timedelta
 
 from sqlalchemy import and_
-from sqlalchemy.orm import aliased
 
 from app.telegram_bots.attention_authority import prepare_attention
 from app.telegram_bots.callbacks import canonical_keyboard
@@ -12,6 +11,7 @@ from app.telegram_bots.notifications import aware
 from app.telegram_bots.producer import ProductSourceRetired, _item
 from app.telegram_bots.render import render
 from app.telegram_bots.split import split_html, visible_text
+from app.telegram_bots.statement_aliases import aliased
 from app.telegram_bots.work_actions import same_body, thaw
 from app.telegram_bots.work_command_stop_origins import command_basis
 from app.telegram_bots.work_details import WorkDetailProjection

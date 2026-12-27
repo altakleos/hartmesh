@@ -5,12 +5,12 @@ from datetime import datetime
 from types import SimpleNamespace
 
 from sqlalchemy import literal, select, true, union_all
-from sqlalchemy.orm import aliased
 
 from app.telegram_bots.attention import AttentionReader
 from app.telegram_bots.attention_authority import current_attention, prepare_attention
 from app.telegram_bots.notifications import aware
 from app.telegram_bots.producer import ProductSourceRetired
+from app.telegram_bots.statement_aliases import aliased
 from app.telegram_bots.summary import sections
 from app.telegram_bots.task_relations import has_in_hand, waits_for_reader
 from app.telegram_bots.work_actions import same_body

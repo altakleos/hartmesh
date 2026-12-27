@@ -7,12 +7,12 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import select
-from sqlalchemy.orm import aliased
 
 from app.telegram_bots.notifications import aware
 from app.telegram_bots.producer import ProductSourceRetired
 from app.telegram_bots.result_notice_sources import fields
 from app.telegram_bots.settings import _snapshot, format_time
+from app.telegram_bots.statement_aliases import aliased
 from app.telegram_bots.task_relations import is_told
 from app.telegram_bots.work_actions import same_body
 from app.telegram_bots.work_event_source import event_signature

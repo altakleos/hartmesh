@@ -2,10 +2,9 @@
 
 from collections.abc import Mapping
 
-from sqlalchemy.orm import aliased
-
 from app.telegram_bots.callbacks import CallbackRefused, _validate_rows
 from app.telegram_bots.producer import ProductSourceRetired
+from app.telegram_bots.statement_aliases import aliased
 from app.telegram_bots.work_actions import _ACT_SCOPE, request_for, same_body, thaw
 from app.telegram_bots.work_management_actions import command_source, same_binding
 from app.telegram_bots.work_management_origins import displayed_management, origin_for

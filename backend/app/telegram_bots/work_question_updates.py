@@ -3,11 +3,11 @@
 from datetime import timedelta
 
 from sqlalchemy import String, and_, cast, false
-from sqlalchemy.orm import aliased
 
 from app.telegram_bots.notifications import aware
 from app.telegram_bots.producer import DeliveryRetry, ProductSourceRetired, _item
 from app.telegram_bots.settings import _snapshot, format_time
+from app.telegram_bots.statement_aliases import aliased
 from app.telegram_bots.work_actions import same_body
 from app.telegram_bots.work_answer_news import AnswerNews
 from app.telegram_bots.work_event_source import event_signature

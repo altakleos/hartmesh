@@ -4,10 +4,10 @@ from copy import deepcopy
 from dataclasses import dataclass
 
 from sqlalchemy import JSON, func, select
-from sqlalchemy.orm import aliased
 
 from app.telegram_bots.inbox import InboxRow
 from app.telegram_bots.producer import ProductSourceRetired
+from app.telegram_bots.statement_aliases import aliased
 from app.telegram_bots.work_actions import same_body
 from app.telegram_bots.work_card_inputs import response
 from app.telegram_bots.work_file_inputs import saved_file_text

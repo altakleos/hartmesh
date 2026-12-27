@@ -1,7 +1,6 @@
 """Own-draft observers retain exact custody through receipt settlement."""
 
 from sqlalchemy import false
-from sqlalchemy.orm import aliased
 
 from app.telegram_bots.acts import _snapshot
 from app.telegram_bots.assignment_consent import DelegationConsent
@@ -10,6 +9,7 @@ from app.telegram_bots.assignment_lineage import DelegateFamily
 from app.telegram_bots.assignment_sources import private_facts, private_snapshot
 from app.telegram_bots.attention_authority import prepare_attention
 from app.telegram_bots.producer import ProductSourceRetired
+from app.telegram_bots.statement_aliases import aliased
 from app.telegram_bots.work_actions import _ACT_SCOPE, same_body
 from deerflow.persistence.telegram_bots.model import TelegramActRow
 

@@ -5,13 +5,13 @@ from datetime import datetime
 from types import SimpleNamespace
 
 from sqlalchemy import JSON, func, select
-from sqlalchemy.orm import aliased
 
 from app.telegram_bots.attention_authority import prepare_attention
 from app.telegram_bots.callbacks import CallbackRefused, _validate_rows
 from app.telegram_bots.inbox import InboxRow
 from app.telegram_bots.links import prepare_publication_guard
 from app.telegram_bots.producer import ProductSourceRetired
+from app.telegram_bots.statement_aliases import aliased
 from app.telegram_bots.work_actions import same_body
 from app.telegram_bots.work_album_guard import normalized
 from app.telegram_bots.work_album_handoff import projection_packet

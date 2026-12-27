@@ -4,10 +4,10 @@ from collections.abc import Mapping
 from datetime import timedelta
 
 from sqlalchemy import and_, select
-from sqlalchemy.orm import aliased
 
 from app.telegram_bots.attention_authority import prepare_attention
 from app.telegram_bots.authority import AccessOff, AuthorityUnavailable, CeilingRefused
+from app.telegram_bots.statement_aliases import aliased
 from app.telegram_bots.task_relations import has_in_hand
 from app.telegram_bots.work_result_identity import digest
 from deerflow.agent_instances.contract import AgentConflict, AgentDenied, Refusal

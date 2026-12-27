@@ -67,8 +67,8 @@ class ActivationParentProjection:
 
     def extend(self, query):
         from sqlalchemy import String, and_, cast, func, or_
-        from sqlalchemy.orm import aliased
 
+        from app.telegram_bots.statement_aliases import aliased
         from deerflow.persistence.agent_instances.work import AgentWorkEventRow
 
         parent = aliased(TelegramActRow)

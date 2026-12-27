@@ -3,12 +3,12 @@
 from dataclasses import dataclass
 
 from sqlalchemy import and_, false
-from sqlalchemy.orm import aliased
 
 from app.telegram_bots.attention import AttentionReader
 from app.telegram_bots.attention_authority import current_attention, prepare_attention
 from app.telegram_bots.authority import AuthorityUnavailable
 from app.telegram_bots.gateway_client import ChannelExecutionProtocolError
+from app.telegram_bots.statement_aliases import aliased
 from app.telegram_bots.task_relations import BESIDE
 from app.telegram_bots.work_capacity_text import Capacity
 from app.telegram_bots.work_result_identity import digest

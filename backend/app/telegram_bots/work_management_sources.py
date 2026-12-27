@@ -4,7 +4,6 @@ from dataclasses import asdict
 from datetime import timedelta
 
 from sqlalchemy import and_, false
-from sqlalchemy.orm import aliased
 
 from app.telegram_bots.acts import _snapshot
 from app.telegram_bots.assignment_sources import private_facts, private_snapshot
@@ -12,6 +11,7 @@ from app.telegram_bots.attention_authority import prepare_attention
 from app.telegram_bots.notifications import aware
 from app.telegram_bots.producer import ProductSourceRetired, _item
 from app.telegram_bots.settings import format_work_dates, format_work_due
+from app.telegram_bots.statement_aliases import aliased
 from app.telegram_bots.task_relations import has_in_hand
 from app.telegram_bots.work_actions import same_body, thaw
 from app.telegram_bots.work_details import WorkDetailProjection

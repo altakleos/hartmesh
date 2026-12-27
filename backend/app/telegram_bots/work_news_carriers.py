@@ -278,8 +278,8 @@ class ActivationNewsOrigin:
         if self.projection is None:
             return query
         from sqlalchemy import and_
-        from sqlalchemy.orm import aliased
 
+        from app.telegram_bots.statement_aliases import aliased
         from deerflow.persistence.telegram_bots.model import TelegramCallbackRow, TelegramOutboxRow
 
         callback, parent, control, witness = aliased(TelegramCallbackRow), aliased(TelegramOutboxRow), aliased(TelegramCallbackRow), aliased(TelegramCallbackRow)

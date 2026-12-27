@@ -5,13 +5,13 @@ from datetime import timedelta
 from types import SimpleNamespace
 
 from sqlalchemy import String, and_, cast, false, select
-from sqlalchemy.orm import aliased
 
 from app.telegram_bots.assignment_drafts import origin_facts
 from app.telegram_bots.callbacks import _validate_rows
 from app.telegram_bots.inbox import InboxRow
 from app.telegram_bots.notifications import aware
 from app.telegram_bots.producer import ProductSourceRetired, _item
+from app.telegram_bots.statement_aliases import aliased
 from app.telegram_bots.work_actions import same_body, thaw
 from app.telegram_bots.work_result_identity import digest
 from app.telegram_bots.work_view_origins import anchor_signature

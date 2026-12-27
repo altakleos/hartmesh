@@ -41,7 +41,19 @@ IN_HAND, READS = "in-hand", "reads"
 # the query itself. Telegram asks them many times for one press.
 
 
-@cache
+def _once(write):
+    """``cache``, complete at once: SQLAlchemy marks a sub-query when it first compiles it, and then no longer knows the queries it is in."""
+
+    @cache
+    def written(*args):
+        part = write(*args)
+        part.compile()
+        return part
+
+    return written
+
+
+@_once
 def _of_task(column):
     """A column of the scheduled task this assignment was made for, if it was."""
     piece, details = aliased(ScheduledTaskPieceRow), aliased(ScheduledTaskDetailsRow)
@@ -49,13 +61,13 @@ def _of_task(column):
     return value.correlate_except(piece, details)
 
 
-@cache
+@_once
 def _made_for_a_time():
     piece = aliased(ScheduledTaskPieceRow)
     return select(piece.occurrence_id).where(piece.work_id == AgentWorkRow.id).correlate_except(piece).exists()
 
 
-@cache
+@_once
 def _the_owners():
     return or_(AgentInstanceRow.sharing == "private", _made_for_a_time())
 
@@ -83,12 +95,12 @@ def has_left(person):
     return or_(person.startswith("agent:"), _deleted(person), _turned_off(person))
 
 
-@cache
+@_once
 def _giver_left():
     return has_left(_given_by)
 
 
-@cache
+@_once
 def _opened():
     return or_(AgentWorkRow.open_to_everyone.is_(True), _of_task("open_to_everyone").scalar_subquery().is_(True))
 
@@ -104,12 +116,13 @@ def _in_hand(user_id):
     return or_(and_(~_the_owners(), _given_by == user_id), and_(owner, or_(_the_owners(), _giver_left())))
 
 
-def who_else(user_id, column=UserRow.id):
+def who_else(user_id, column=UserRow.id, *, account=None):
     """The id, or something else the account has, of whoever has an assignment in hand instead of this person; empty if they cannot use the synth now.
 
     None for one this person has in hand. For a query on ``AgentWorkRow`` and ``AgentInstanceRow``.
+    ``account`` is an alias of ``UserRow`` that the query has nowhere else, from a caller that keeps its aliases.
     """
-    account = aliased(UserRow)
+    account = account or aliased(UserRow)
     holder = case((or_(_the_owners(), _giver_left()), AgentInstanceRow.owner_id), else_=_given_by)
     found = select(getattr(account, column.key)).where(account.id == holder, agent_access.has_access(account.id)).correlate_except(account)
     return case((_in_hand(user_id), None), else_=func.coalesce(found.scalar_subquery(), ""))

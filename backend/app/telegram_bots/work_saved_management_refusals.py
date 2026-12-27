@@ -1,13 +1,13 @@
 """Minimal current permission replies retain actual saved management ownership."""
 
 from sqlalchemy import and_, or_, select
-from sqlalchemy.orm import aliased
 
 from app.telegram_bots.acts import _snapshot
 from app.telegram_bots.authority import CeilingRefused
 from app.telegram_bots.callbacks import _validate_rows
 from app.telegram_bots.errors import ACCESS_REASONS
 from app.telegram_bots.producer import ProductSourceRetired
+from app.telegram_bots.statement_aliases import aliased
 from app.telegram_bots.work_actions import same_body, thaw
 from app.telegram_bots.work_execution_readiness import readiness_signature
 from app.telegram_bots.work_execution_sources import act_facts

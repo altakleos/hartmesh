@@ -5,10 +5,10 @@ from dataclasses import replace
 from types import SimpleNamespace
 
 from sqlalchemy import and_
-from sqlalchemy.orm import aliased
 
 from app.telegram_bots.callbacks import CallbackRefused
 from app.telegram_bots.producer import PermanentDeliveryError, ProductSourceRetired, _item
+from app.telegram_bots.statement_aliases import aliased
 from app.telegram_bots.work_request_recovery import WorkRequestRecovery, _RecoveryGuard, _RecoveryProjection
 from app.telegram_bots.work_request_source import frozen
 from app.telegram_bots.work_result_delivery import WorkReviewPlans
