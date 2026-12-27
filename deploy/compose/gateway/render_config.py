@@ -481,6 +481,9 @@ def load_operator_models(environ: Mapping[str, str]) -> Mapping[str, Any] | None
         raise RenderError(
             f"{MODELS_ENV} names {raw}, which cannot be read ({exc.strerror}). The file must be readable by uid 1000 under {OPERATOR_DIRECTORY}, which the profile mounts read-only; unset {MODELS_ENV} for the bundled catalog"
         ) from exc
+    except UnicodeDecodeError:
+        # The error carries the file's bytes; break the chain, as below.
+        raise RenderError(f"operator model file {raw} is not UTF-8 text") from None
     try:
         loaded = yaml.safe_load(text)
     except yaml.YAMLError as exc:

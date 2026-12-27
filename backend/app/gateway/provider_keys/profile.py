@@ -14,7 +14,9 @@ product selects exactly what the same key in the environment would.
 
 from __future__ import annotations
 
+import contextlib
 import importlib.util
+import io
 import re
 import sys
 from collections.abc import Mapping
@@ -131,17 +133,19 @@ class ProfileRenderer:
 
         from deerflow.config.model_provider_catalog import load_providers
 
-        try:
-            self.render(environ)
-            return False
-        except RenderRefused:
-            pass
-        root = (yaml.safe_load(self._template).get("product_pack") or {}).get("path")
-        bundled = (None, None, load_providers(root).providers)
-        try:
-            self._renderer.render_text(self._template, self._catalog, environ, inputs=bundled)
-        except self._renderer.RenderError:
-            return False
+        # A render reports on stderr what a start logs; this question has no use for it.
+        with contextlib.redirect_stderr(io.StringIO()):
+            try:
+                self.render(environ)
+                return False
+            except RenderRefused:
+                pass
+            root = (yaml.safe_load(self._template).get("product_pack") or {}).get("path")
+            bundled = (None, None, load_providers(root).providers)
+            try:
+                self._renderer.render_text(self._template, self._catalog, environ, inputs=bundled)
+            except self._renderer.RenderError:
+                return False
         return True
 
     def render(self, environ: Mapping[str, str]) -> str:

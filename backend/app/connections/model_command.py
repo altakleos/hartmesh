@@ -590,7 +590,7 @@ def _unreadable_lists(profile, running):
         return None
     listed = profile.operator_models_file(env)
     command = f"cn models --check {listed}" if listed else f"cn pack --candidate {(running.get('product_pack') or {}).get('path')}"
-    return f"the model list on disk cannot be read, so a Gateway start would refuse it; `{command}` names the file and field"
+    return f"the model list on disk cannot be used, so a Gateway start would refuse it; `{command}` names the fault"
 
 
 def _in_use(path: Path) -> dict:
