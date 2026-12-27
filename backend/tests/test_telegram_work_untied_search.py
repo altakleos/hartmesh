@@ -162,6 +162,11 @@ async def test_damaged_rows_refuse_only_where_they_could_matter(work_delivery, m
             await replace(e, fields, [copy_of(fields, parts=[old], state="pending")])
             expected = await every_row(e, origin, monkeypatch)
             assert await answer(e, origin) == expected != "refused", (words, message_id)
+    # A newer id behind the message_id column: an empty column, and ids of which only an earlier one is newer.
+    for column, ids, state in ((None, [PREVIOUS + 3], "failed"), (None, [PREVIOUS + 3], "skipped"), (PREVIOUS - 2, [PREVIOUS - 4, PREVIOUS + 3, PREVIOUS - 2], "failed")):
+        await replace(e, fields, [copy_of(fields, parts=[part(fields, ids, before)], message_id=column, state=state)])
+        assert await every_row(e, origin, monkeypatch) is None
+        assert await answer(e, origin) is None, (column, ids, state)
     # With no earlier message there is nothing to compare with.
     await replace(e, fields, [])
     async with e.db.sessions.begin() as writer:
@@ -181,8 +186,9 @@ async def test_old_rows_are_not_read_and_the_database_judges_each_row_once(work_
         loaded.append(row.id)
 
     cost = {}
-    for name, size, parts in (("few old", 20, old), ("many old", 2000, old), ("many newer", 250, newer)):
-        await replace(e, fields, [copy_of(fields, parts=parts) for _ in range(size)])
+    never_sent = {"message_id": None, "state": "skipped"}  # Muted, or gathered into a digest.
+    for name, size, parts, columns in (("few old", 20, old, {}), ("many old", 2000, old, {}), ("never sent", 2000, old[1:], never_sent), ("many newer", 250, newer, {})):
+        await replace(e, fields, [copy_of(fields, parts=parts, **columns) for _ in range(size)])
         event.listen(TelegramOutboxRow, "load", note)
         try:
             async with counted(e.db.engine) as statements:
@@ -192,6 +198,6 @@ async def test_old_rows_are_not_read_and_the_database_judges_each_row_once(work_
         asked = sum("jsonb_path_exists" in statement or "json_each" in statement for statement in statements)
         cost[name] = (len(statements), asked, len(loaded))
         loaded.clear()
-    assert cost["many old"] == cost["few old"], cost
+    assert cost["many old"] == cost["never sent"] == cost["few old"], cost
     assert cost["many newer"][:2] == cost["few old"][:2] and cost["few old"][1] == 1, cost
     assert cost["many newer"][2] >= 250, cost

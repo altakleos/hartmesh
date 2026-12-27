@@ -14,16 +14,17 @@ from deerflow.utils.file_io import await_drained
 
 # The rows that the search has to read, as the database tells them apart: those with a message id that is not a number
 # from 1 to the previous message's. A row that stays behind could not have changed the answer, which needs a newer id.
-# What is no such number comes back and is judged below. Telegram's ids alone decide, no clock. A row whose own
-# message_id column is newer comes back unopened, which spares the parsing; the column never leaves a row behind.
-# PostgreSQL opens no JSON document that holds a NUL (see 0088_stored_nul), and some stored parts may: any with a \u
-# escape come back unopened. There the document is turned into text once (OFFSET 0) for both looks.
+# What is no such number comes back and is judged below. Telegram's ids alone decide, no clock. Two other columns only
+# bring rows back unopened, which spares the parsing, and never leave one behind: a newer message_id, and an empty one
+# unless the row was skipped. Muted and digested rows are skipped without ever being sent and pile up, so their parts
+# are looked at. PostgreSQL opens no JSON document that holds a NUL (see 0088_stored_nul), and some stored parts may:
+# any with a \u escape come back unopened. There the document is turned into text once (OFFSET 0) for both looks.
 _NEWER = {
-    "postgresql": r"""CASE WHEN telegram_outbox.message_id > :previous THEN true ELSE (
+    "postgresql": r"""CASE WHEN telegram_outbox.message_id > :previous OR (telegram_outbox.message_id IS NULL AND telegram_outbox.state <> 'skipped') THEN true ELSE (
         SELECT CASE WHEN strpos(doc.parts, '\u') > 0 THEN true ELSE jsonb_path_exists(CAST(doc.parts AS jsonb),
             '$[*].message_ids[*] ? (!(@.type() == "number" && @ > 0 && @ <= $previous))', jsonb_build_object('previous', CAST(:previous AS bigint))) END
         FROM (SELECT CAST(telegram_outbox.parts AS text) AS parts OFFSET 0) AS doc) END""",
-    "sqlite": """CASE WHEN telegram_outbox.message_id > :previous THEN 1 ELSE EXISTS (
+    "sqlite": """CASE WHEN telegram_outbox.message_id > :previous OR (telegram_outbox.message_id IS NULL AND telegram_outbox.state <> 'skipped') THEN 1 ELSE EXISTS (
         SELECT 1 FROM json_each(telegram_outbox.parts) AS part, json_each(telegram_outbox.parts, part.fullkey || '.message_ids') AS sent
         WHERE NOT (sent.type IN ('integer', 'real') AND sent.value > 0 AND sent.value <= :previous)) END""",
 }
