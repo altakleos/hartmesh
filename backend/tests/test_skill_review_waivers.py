@@ -325,12 +325,14 @@ def test_run_review_keeps_waived_error_visible_and_passes(tmp_path: Path, monkey
     }
     monkeypatch.setattr(runner, "collect_review_facts", lambda *args: facts)
 
-    exit_code = runner.run_review(package, tmp_path, "python", WaiverManifest((_waiver(digest=digest),)))
+    # The runner reads today's date, so this waiver has to be one that is still on.
+    waiver = _waiver(digest=digest, expires_on=date(9999, 12, 31))
+    exit_code = runner.run_review(package, tmp_path, "python", WaiverManifest((waiver,)))
 
     output = capsys.readouterr().out
     assert exit_code == 0
     assert "- error python-subprocess" in output
-    assert "[WAIVED until 2027-02-28:" in output
+    assert "[WAIVED until 9999-12-31:" in output
     assert "Passed: skills/public/demo (1 waived finding(s))" in output
 
 

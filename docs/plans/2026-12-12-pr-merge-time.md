@@ -254,6 +254,15 @@ No discovery pattern, time threshold or PR label can opt a module out.
    promote the affected module and requalify. A malformed list blocks
    selection instead of silently changing the shard inventory.
 
+## Browser job parts
+
+Between the queue runs of #1027 (2026-12-23) and #1121 (2026-12-27) the browser
+tests grew from 5,363 to 6,669 and their summed durations from 323 to 431
+minutes. New tests account for about 96 of the 108 extra minutes. The phone and
+WebKit projects therefore run in three, five and three parts, up from two, four
+and two. Before adding parts again, read per-test durations from the
+`playwright-report-*` artifacts and check whether a suite grew or one part is slow.
+
 ## Test cost and reliability
 
 In [run 48924828848](https://github.com/altakleos/hartmesh/actions/runs/48924828848)

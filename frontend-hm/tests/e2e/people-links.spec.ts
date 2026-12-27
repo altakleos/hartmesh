@@ -65,6 +65,9 @@ const kept = (page: Page) =>
 test("@workspace-smoke adds a person and hands out the link once", async ({
   page,
 }) => {
+  // Two weeks before the new link ends: its day is told with the year only when
+  // it is far.
+  await page.clock.setFixedTime(new Date("2026-12-22T12:00:00Z"));
   const said: string[] = [];
   page.on("console", (line) => said.push(line.text()));
   const asked: string[] = [];

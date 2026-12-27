@@ -12,6 +12,10 @@ import {
 } from "./utils/mock-api";
 import { pressControl } from "./utils/pressable-target";
 
+/** Two weeks after the sample copies were made, so that their day has no year. */
+const weeksAfterTheCopies = (page: Page) =>
+  page.clock.setFixedTime(new Date("2026-10-15T12:00:00Z"));
+
 const publication = "7".repeat(32);
 const member = {
   path: "report.pdf",
@@ -332,6 +336,7 @@ test("retired manifest discloses only its byline", async ({ page }) => {
 test("a current or older shared copy is visible when a chat reloads @phone @workspace-smoke", async ({
   page,
 }) => {
+  await weeksAfterTheCopies(page);
   await setup(page);
   let current = true;
   let hasCopy = true;
@@ -391,6 +396,7 @@ test("a current or older shared copy is visible when a chat reloads @phone @work
 test("stopping a shared conversation keeps the confirmation on the open chat @phone @workspace-smoke", async ({
   page,
 }) => {
+  await weeksAfterTheCopies(page);
   await setup(page);
   let removed = false;
   let deletes = 0;
@@ -471,6 +477,7 @@ test("stopping a shared conversation keeps the confirmation on the open chat @ph
 test("sharing the conversation again replaces the earlier copy without Undo @phone @workspace-smoke", async ({
   page,
 }) => {
+  await weeksAfterTheCopies(page);
   await setup(page);
   let published = false;
   const date = "2026-10-01T16:00:00Z";

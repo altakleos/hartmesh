@@ -191,12 +191,18 @@ const list = async (name = "Earlier") =>
 const rows = async (name?: string) =>
   (await list(name)).getAllByRole("listitem").map((row) => row.textContent);
 
+// After the last sample day below, and in their year, so that no date carries one.
 beforeEach(() => {
+  rs.useFakeTimers({ toFake: ["Date"] });
+  rs.setSystemTime(new Date("2026-12-31T15:00:00Z"));
   serve(nav.fetch);
   nav.push.mockReset();
   nav.replace.mockReset();
 });
-afterEach(cleanSynth);
+afterEach(() => {
+  cleanSynth();
+  rs.useRealTimers();
+});
 
 describe("the times before", () => {
   test("stand between the newest work and the task, and not without one", async () => {

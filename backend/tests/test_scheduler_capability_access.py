@@ -359,11 +359,11 @@ async def test_reused_thread_goal_is_rejected(monkeypatch):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("bounds", [{"goal_objective": "   "}, {"max_runs": True}, {"end_at": "2025-01-01T00:00:00+00:00"}, {"end_at": "2027-01-01T00:00:00"}, {"end_at": "2027-01-01T00:00:00+00:00"}])
+@pytest.mark.parametrize("bounds", [{"goal_objective": "   "}, {"max_runs": True}, {"end_at": "2025-01-01T00:00:00+00:00"}, {"end_at": "2099-01-01T00:00:00"}, {"end_at": "2099-01-01T00:00:00+00:00"}])
 async def test_create_rejects_unusable_goal_and_end_bounds(monkeypatch, bounds):
     prepare, repo, *_ = _setup(monkeypatch)
     capability = await prepare()
-    definition = {"title": "Report", "prompt": "Write report", "schedule_type": "once", "schedule_spec": {"run_at": "2027-01-01T00:00:00+00:00"}, "timezone": "UTC", **bounds}
+    definition = {"title": "Report", "prompt": "Write report", "schedule_type": "once", "schedule_spec": {"run_at": "2099-01-01T00:00:00+00:00"}, "timezone": "UTC", **bounds}
     result = await capability.manage(action="create", request=definition)
     assert result["status_code"] == 422
     repo.create.assert_not_awaited()

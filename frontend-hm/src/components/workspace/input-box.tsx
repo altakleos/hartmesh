@@ -1974,6 +1974,7 @@ export function InputBox({
                 : undefined,
               files,
             );
+            personAttached.reportQueued(files);
             return;
           } finally {
             runInputInFlight.current = false;
@@ -2065,6 +2066,7 @@ export function InputBox({
       abortVoiceInput,
       pick,
       clearSendFailure,
+      personAttached,
       agentFiles?.uploading,
       allowAttachments,
       attachmentsUnavailable,
@@ -2951,7 +2953,7 @@ export function InputBox({
         }
         if (accepted.length > 0) {
           attachments.add(accepted);
-          personAttached.report(accepted.map((file) => file.name));
+          personAttached.report(accepted);
         }
         return;
       }
@@ -4116,7 +4118,7 @@ export function InputBox({
                     }
                     close={() => setOpenPicker(null)}
                     onSaved={(file, sourceTitle) => {
-                      personAttached.report([file.filename]);
+                      personAttached.reportSaved(file.filename);
                       if (agentFiles) {
                         agentFiles.restoreFiles([file]);
                       } else if (sourceTitle !== undefined) {

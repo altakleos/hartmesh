@@ -100,16 +100,32 @@ export type TextInputContext = {
  * a continued conversation puts back into the message is never told here.
  */
 export type PersonAttached = {
-  report: (names: string[]) => void;
-  subscribe: (listener: (names: string[]) => void) => () => void;
+  /**
+   * Files of the browser's, told as themselves so that they can be found among
+   * the message's attachments: any of them may still be refused.
+   */
+  report: (files: File[]) => void;
+  /** Attachments that have left with a queued input, before it is sent. */
+  reportQueued: (files: File[]) => void;
+  /** A file that is saved already, by its name. */
+  reportSaved: (name: string) => void;
+  subscribe: (listener: (told: Attached) => void) => () => void;
 };
 
+export type Attached =
+  | { files: File[] }
+  | { queued: File[] }
+  | { saved: string };
+
 function createPersonAttached(): PersonAttached {
-  const listeners = new Set<(names: string[]) => void>();
+  const listeners = new Set<(told: Attached) => void>();
+  const tell = (told: Attached) => {
+    for (const listener of listeners) listener(told);
+  };
   return {
-    report: (names) => {
-      for (const listener of listeners) listener(names);
-    },
+    report: (files) => tell({ files }),
+    reportQueued: (files) => tell({ queued: files }),
+    reportSaved: (name) => tell({ saved: name }),
     subscribe: (listener) => {
       listeners.add(listener);
       return () => void listeners.delete(listener);
@@ -641,7 +657,7 @@ export const PromptInput = ({
   const personAttached = controller?.personAttached;
   const tell = useCallback(
     (files: readonly File[] | FileList) =>
-      personAttached?.report(Array.from(files, (file) => file.name)),
+      personAttached?.report(Array.from(files)),
     [personAttached],
   );
   const remove = usingProvider ? controller.attachments.remove : removeLocal;
@@ -987,9 +1003,7 @@ export const PromptInputTextarea = ({
         : files;
       if (accepted.length > 0) {
         attachments.add(accepted);
-        controller?.personAttached.report(
-          Array.from(accepted, (file) => file.name),
-        );
+        controller?.personAttached.report(accepted);
       }
     }
   };

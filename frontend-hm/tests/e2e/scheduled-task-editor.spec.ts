@@ -255,6 +255,8 @@ test("schedule editor returns focus to the status after Resume @phone", async ({
   page,
 }) => {
   const created = "2026-11-16T12:00:00Z";
+  // Before the next run below, which the page says only while it is to come.
+  await page.clock.setFixedTime(new Date("2026-12-24T16:00:00Z"));
   mockLangGraphAPI(page, {
     threads: [],
     scheduledTasks: [

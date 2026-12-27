@@ -13,6 +13,7 @@ import type { RefusalReader } from "@/core/agent-instances/refusals";
 import { isOwner, type SynthDetail } from "@/core/agent-instances/synths";
 import { useI18n } from "@/core/i18n/hooks";
 import { useHasRepeating } from "@/core/synth-tasks/hooks";
+import { waitBeforeLeaving } from "@/core/threads/kept-draft";
 
 import {
   CardFrame,
@@ -30,17 +31,31 @@ import {
 import { TimeRow } from "./job-time";
 import { useSynthStartCopy } from "./use-synth-start-copy";
 
-/** The names of the files the person has sent in this conversation. */
+/** The names of the files the person has sent in this conversation, in order. */
 function sentFiles(messages: readonly SentMessage[]) {
-  return new Set(
-    messages.flatMap((message) => {
-      const files = message.additional_kwargs?.files;
-      return message.type === "human" && Array.isArray(files)
-        ? files.map((file) => (file as { filename?: string }).filename)
-        : [];
-    }),
-  );
+  return messages.flatMap((message) => {
+    const files = message.additional_kwargs?.files;
+    return message.type === "human" && Array.isArray(files)
+      ? files.map((file) => (file as { filename?: string }).filename)
+      : [];
+  });
 }
+
+/** The attachments that are still there of what was chosen. */
+function partsOf<Part extends { file?: File | Blob }>(
+  { files }: Chosen,
+  parts: readonly Part[],
+) {
+  return files.flatMap((file) => parts.filter((part) => part.file === file));
+}
+
+/** Files chosen for a row, until one of them is noted. */
+type Chosen = {
+  number: number;
+  files: File[];
+  /** Set when they left with a queued input: how many files had been sent. */
+  queuedAfter?: number;
+};
 
 type SentMessage = {
   type: string;
@@ -55,6 +70,12 @@ interface JobCardProps {
   messages: readonly SentMessage[];
   /** Attached from "My files" or a conversation: saved already, so no upload. */
   saved: readonly { path?: string; filename: string }[];
+  /** The attachments of the message that are not saved in the conversation. */
+  unsaved: readonly string[];
+  /** Those of them that wait for an answer to end. */
+  held: readonly string[];
+  /** Whether any of them is still on its way. */
+  uploading: boolean;
   /** Whether a file can be attached to a message here now. */
   canAttach: boolean;
   refresh: () => void;
@@ -101,6 +122,9 @@ function Card({
   threadId,
   messages,
   saved,
+  unsaved,
+  held,
+  uploading,
   canAttach,
   refresh,
   missingIn,
@@ -116,8 +140,21 @@ function Card({
   const { locale } = useI18n();
   const language = locale === "zh-CN" ? "zh" : "en";
   const { attachments, personAttached } = usePromptInputController();
-  // Both are in the message, however the file came.
-  const inMessage = [...attachments.files, ...saved];
+  // Both are in the message, however the file came: an attachment once it is
+  // saved, or while it is held back.
+  const inMessage = [
+    ...attachments.files.filter(
+      (part) => !unsaved.includes(part.id) || held.includes(part.id),
+    ),
+    ...saved,
+  ];
+  const [chosen, setChosen] = useState<Chosen[]>([]);
+  // A held file is shown for its row, and is not noted yet.
+  const waitingName = (number: number) =>
+    chosen
+      .filter((entry) => entry.number === number)
+      .flatMap((entry) => partsOf(entry, attachments.files))
+      .find((part) => held.includes(part.id))?.filename;
   const files = job.needs.flatMap((need) => ("file" in need ? [need] : []));
   // Read also while the card is not there: they decide whether it is.
   const services = useServiceNeeds(
@@ -135,13 +172,13 @@ function Card({
 
   const sent = sentFiles(messages);
   const states = files.map((need, number) => {
-    const name = job.given[number];
+    const name = waitingName(number) ?? job.given[number];
     if (!name) return { at: "missing" as const };
     if (need.for === "library")
       return there(number) === false
         ? { at: "missing" as const }
         : { at: "kept" as const, name, known: there(number) === true };
-    if (sent.has(name)) return { at: "sent" as const, name };
+    if (sent.includes(name)) return { at: "sent" as const, name };
     return inMessage.some((part) => part.filename === name)
       ? { at: "attached" as const, name }
       : { at: "missing" as const };
@@ -175,35 +212,122 @@ function Card({
       document.removeEventListener("drop", over, true);
     };
   }, []);
+  // How many notes are under way, and whether one was lost.
+  const saving = useRef(0);
+  const lost = useRef(false);
+  const [, ended] = useState(0);
+  const note = (number: number, filename: string) => {
+    setFailed(false);
+    saving.current += 1;
+    // The file is this conversation's, so the card is claimed for it first: a
+    // claim that takes over from a deleted one drops what was attached before.
+    const save = () => noteGivenFile(synth.id, number, filename);
+    void (
+      job.conversation === threadId
+        ? save()
+        : keepFirstConversation(synth.id, threadId).then(save)
+    )
+      .then(
+        () => latest.current(),
+        () => {
+          lost.current = true;
+          setFailed(true);
+        },
+      )
+      .finally(() => {
+        saving.current -= 1;
+        ended((count) => count + 1);
+      });
+  };
+  const noteNow = useRef(note);
+  noteNow.current = note;
+  const sentCount = useRef(sent.length);
+  sentCount.current = sent.length;
   // Only what the person attaches now is noted: never what a returning page,
   // a refused message or anything else puts back into the message.
   useEffect(
     () =>
-      personAttached.subscribe(([filename]) => {
+      personAttached.subscribe((told) => {
+        if ("queued" in told) {
+          const queuedAfter = sentCount.current;
+          return setChosen((all) =>
+            all.map((entry) =>
+              entry.files.some((file) => told.queued.includes(file))
+                ? { ...entry, queuedAfter }
+                : entry,
+            ),
+          );
+        }
         // A choice ends the press, also one of which every file was refused.
         const asked = waiting.current;
         waiting.current = null;
-        if (!filename) return;
+        if ("files" in told && !told.files.length) return;
         const number =
           asked ??
           (openRows.current.length === 1 ? openRows.current[0] : undefined);
         if (number === undefined) return;
         if (asked !== null) rows.current[asked]?.focus();
-        setFailed(false);
-        // The file is this conversation's, so the card is claimed for it first: a
-        // claim that takes over from a deleted one drops what was attached before.
-        const note = () => noteGivenFile(synth.id, number, filename);
-        void (
-          job.conversation === threadId
-            ? note()
-            : keepFirstConversation(synth.id, threadId).then(note)
-        ).then(
-          () => latest.current(),
-          () => setFailed(true),
-        );
+        if ("saved" in told) return noteNow.current(number, told.saved);
+        setChosen((all) => [...all, { number, files: told.files }]);
       }),
-    [personAttached, synth.id, threadId, job.conversation],
+    [personAttached],
   );
+  // The card follows the attachment, never the choice: a chosen file is noted
+  // once it is saved in the conversation, the first of several that got there,
+  // when none is on its way. One that leaves the message unsaved is forgotten,
+  // unless it left with a queued input. That one can only be known again by its
+  // name: the sent message carries a name and a path the server gave it, and
+  // nothing of the attachment it came from.
+  useEffect(() => {
+    if (!chosen.length || uploading) return;
+    const over = new Set<Chosen>();
+    const noted = new Set<number>();
+    const sentNow = sentFiles(messages);
+    for (const entry of chosen) {
+      const parts = partsOf(entry, attachments.files);
+      let name = parts.find((part) => !unsaved.includes(part.id))?.filename;
+      if (!parts.length) {
+        if (entry.queuedAfter === undefined) over.add(entry);
+        else {
+          const later = sentNow.slice(entry.queuedAfter);
+          name = entry.files.find((file) => later.includes(file.name))?.name;
+        }
+      }
+      if (!name || noted.has(entry.number)) continue;
+      noted.add(entry.number);
+      noteNow.current(entry.number, name);
+    }
+    if (over.size || noted.size)
+      setChosen((all) =>
+        all.filter((entry) => !over.has(entry) && !noted.has(entry.number)),
+      );
+  }, [chosen, uploading, attachments.files, unsaved, messages]);
+  // A sign-in waits for a file on its way and for every note, as for a file
+  // given to the library: the page that is left forgets the row it was for.
+  const busy = useRef(false);
+  const underWay = () =>
+    saving.current > 0 ||
+    (uploading &&
+      chosen.some((entry) => partsOf(entry, attachments.files).length > 0));
+  const waiters = useRef<(() => void)[]>([]);
+  // After the noting above: a note it has just begun is counted here.
+  useEffect(() => {
+    busy.current = underWay();
+    if (!busy.current) for (const go of waiters.current.splice(0)) go();
+  });
+  useEffect(() => {
+    const held = waiters.current;
+    const remove = waitBeforeLeaving(async () => {
+      if (!busy.current) return true;
+      lost.current = false;
+      await new Promise<void>((go) => held.push(go));
+      return !lost.current;
+    });
+    return () => {
+      remove();
+      for (const go of held.splice(0)) go();
+    };
+  }, []);
 
   // As long as no synth can be given a time, it stays missing until the card is
   // put away.
@@ -284,7 +408,12 @@ function Card({
             </FileRow>
           );
         })}
-        <ServiceRows services={services} uploads={uploads} reader={reader} />
+        {/* The question of a sign-in covers the card: it says a lost note, too. */}
+        <ServiceRows
+          services={services}
+          uploads={{ ...uploads, failed: uploads.failed || failed }}
+          reader={reader}
+        />
         {times.map((need) => (
           <TimeRow
             key={need.time}

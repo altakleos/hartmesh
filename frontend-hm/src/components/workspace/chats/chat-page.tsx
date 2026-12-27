@@ -424,6 +424,9 @@ export default function ChatPage() {
         threadId={threadId}
         messages={thread.messages}
         saved={attachedFiles.restored}
+        unsaved={attachedFiles.unsavedPartIds}
+        held={attachedFiles.heldPartIds}
+        uploading={attachedFiles.uploading}
         canAttach={mayAttachToSynth && !agentDisabled}
         refresh={() => void resident.refresh()}
         missingIn={missingIn}

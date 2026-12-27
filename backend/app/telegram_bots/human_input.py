@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from html import escape
 
 from app.telegram_bots.human_input_source import decode_request
+from app.telegram_bots.open_questions import asked
 from app.telegram_bots.render import render, render_plain
 from app.telegram_bots.split import split_html, visible_text
 
@@ -208,6 +209,8 @@ class _InputGuard:
 
 
 class HumanInputs:
+    purposes = frozenset({"form_field", "clarify_other"})
+
     """No worker: the existing turn, callback and sender owners call these leaves."""
 
     def __init__(self, services, *, source=None):
@@ -589,12 +592,12 @@ class HumanInputs:
         if view == "field":
             await self._field_prompt(link, source, form, identity, guard=guard, writer=writer)
 
-    async def handle_text(self, channel, update, *, captured_link=None):
+    async def handle_text(self, channel, update, *, captured_link=None, question=None):
         from deerflow.utils.file_io import await_drained
 
-        return await await_drained(self._handle_text(channel, update, captured_link=captured_link))
+        return await await_drained(self._handle_text(channel, update, captured_link=captured_link, question=question))
 
-    async def _handle_text(self, channel, update, *, captured_link=None):
+    async def _handle_text(self, channel, update, *, captured_link=None, question=None):
         from copy import deepcopy
 
         from app.telegram_bots.callbacks import normalize_callback_topic
@@ -608,9 +611,11 @@ class HumanInputs:
         if message.forward_origin is not None or message.is_automatic_forward is True or any(message.api_kwargs.get(key) is not None for key in ("forward_from", "forward_from_chat", "forward_sender_name", "forward_date")):
             return False
         guard = _InputGuard(self, channel, link)
-        async with self.services.callbacks.writer(link, guard) as writer:
-            mark = await writer.get(TelegramInboundMarkRow, (link.id, message.message_id, message.chat_id))
-            existing = InboxRow.from_row(mark) if mark is not None else None
+        existing = None
+        if question is None:
+            async with self.services.callbacks.writer(link, guard) as writer:
+                mark = await writer.get(TelegramInboundMarkRow, (link.id, message.message_id, message.chat_id))
+                existing = InboxRow.from_row(mark) if mark is not None else None
         if existing is not None:
             if "submission" in existing.route_basis:
                 await self.services.turns.accept_staged(channel, self.services.outbox.inbox.typed_submission_stage(existing))
@@ -623,14 +628,14 @@ class HumanInputs:
                 return False
         topic = normalize_callback_topic(message.message_thread_id)
         quoted = message.reply_to_message.message_id if message.reply_to_message else None
-        target = await self._text_target(link, guard, chat_id=message.chat_id, topic=topic, quoted=quoted, sent_at=None if existing is None else existing.accepted_at)
+        target = await self._text_target(link, guard, chat_id=message.chat_id, topic=topic, quoted=quoted, sent_at=None if existing is None else existing.accepted_at, question=question)
         if target is None:
             return False
         origin, _ = await self.services.outbox.inbox.accept(link, update, sanitized_input={"type": "text", "text": message.text})
         origin = await self.services.outbox.inbox.route(origin, kind="turn", target_id=link.agent_ref, basis={"input_profile": {"version": 1, "kind": "plain_text", "forwarded": False}}, operation_ids=[])
         return await self._apply_text(channel, link, guard, origin, target)
 
-    async def _text_target(self, link, guard, *, chat_id, topic, quoted, sent_at=None):
+    async def _text_target(self, link, guard, *, chat_id, topic, quoted, sent_at=None, question=None):
         """What this text answers as (prompt, retired, rows); None leaves it ordinary.
 
         ``sent_at`` is set for text that arrives late. A prompt that appeared
@@ -649,10 +654,10 @@ class HumanInputs:
                 if prompt is None:
                     return (None, True, rows) if retired else None  # current quoted cards remain ordinary FIFO input
         else:
-            prompt = await self.services.prompts.current(link, chat_id, topic, guard=guard)
+            prompt = asked(await self.services.prompts.current(link, chat_id, topic, guard=guard), question)
             if prompt is not None and sent_at is not None and prompt.created_at > sent_at:
                 return None
-        if prompt is None or not self.services.prompts.is_visible(prompt) or prompt.consumed_at is None and prompt.payload.get("purpose") not in {"form_field", "clarify_other"}:
+        if prompt is None or not self.services.prompts.is_visible(prompt) or prompt.consumed_at is None and prompt.payload.get("purpose") not in self.purposes:
             return None
         return prompt, retired, rows
 
