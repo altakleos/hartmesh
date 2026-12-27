@@ -3,11 +3,12 @@
 from datetime import date, datetime
 from types import SimpleNamespace
 
-from sqlalchemy import JSON, Boolean, Date, DateTime, Float, Integer, String, and_, inspect, literal, select, true
+from sqlalchemy import JSON, Boolean, Date, DateTime, Float, Integer, String, inspect, literal, select, true
 from sqlalchemy.ext.compiler import compiles
 from sqlalchemy.sql.functions import FunctionElement
 from sqlalchemy.types import TypeDecorator
 
+from app.telegram_bots.link_access import access_of
 from app.telegram_bots.producer import ProductSourceRetired
 from app.telegram_bots.task_relations import related, with_relations
 from deerflow.agent_instances import agent_access
@@ -22,7 +23,7 @@ def _member_base(link):
     return (
         select(bot, instance, grant.c.access, policy.policy, *[literal(None) for _ in range(4)])
         .join(instance, instance.id == bot.agent_ref)
-        .join(grant, and_(grant.c.instance_id == instance.id, grant.c.user_id == bot.owner_user_id))
+        .join(grant, access_of(grant, instance, bot, link))
         .outerjoin(policy, policy.instance_id == instance.id)
         .where(bot.id == link.id)
     )

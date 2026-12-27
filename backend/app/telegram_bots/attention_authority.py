@@ -1,9 +1,10 @@
 """Current binding, account, role and instance authority for complete Work reads."""
 
-from sqlalchemy import and_, or_, select
+from sqlalchemy import or_, select
 
 from app.telegram_bots.attention_scope import scoped_projection
 from app.telegram_bots.authority import AuthorityUnavailable, CeilingRefused, _PreparedLiveOwner
+from app.telegram_bots.link_access import access_of
 from app.telegram_bots.policy import POLICIES, pending_discard
 from app.telegram_bots.route_permissions import prepare_routes
 from app.telegram_bots.statement_aliases import one_statement
@@ -44,7 +45,7 @@ async def prepare_attention(host, captured, *, require_inspect=True, work_id=Non
     query = (
         select(bot, instance, grant.c.access, policy.policy, connection, UserRow, DisabledIdentityRow, RoleLimitRow)
         .join(instance, instance.id == bot.agent_ref)
-        .join(grant, and_(grant.c.instance_id == instance.id, grant.c.user_id == bot.owner_user_id))
+        .join(grant, access_of(grant, instance, bot, captured))
         .outerjoin(policy, policy.instance_id == instance.id)
         .join(connection, connection.id == bot.connection_id)
         .join(UserRow, UserRow.id == bot.owner_user_id)

@@ -48,6 +48,7 @@ async def authorize_notification(host, captured, *, silent, now):
         )
         agents = None
         if captured.link.agent_kind == "instance":
+            from app.telegram_bots.link_access import access_of
             from deerflow.agent_instances import agent_access, task_access, timed_tasks
             from deerflow.persistence.agent_instances.model import AgentInstanceRow
             from deerflow.persistence.telegram_bots.model import TelegramInstancePolicyRow
@@ -59,7 +60,7 @@ async def authorize_notification(host, captured, *, silent, now):
             query = (
                 query.add_columns(AgentInstanceRow, person.c.access, TelegramInstancePolicyRow.policy)
                 .join(AgentInstanceRow, AgentInstanceRow.id == bot.agent_ref)
-                .join(person, and_(person.c.instance_id == AgentInstanceRow.id, person.c.user_id == bot.owner_user_id))
+                .join(person, access_of(person, AgentInstanceRow, bot, captured.link))
                 .outerjoin(TelegramInstancePolicyRow, TelegramInstancePolicyRow.instance_id == AgentInstanceRow.id)
             )
             if timed_tasks.SYNTH_TASKS_READY and captured.item.work_id is not None:

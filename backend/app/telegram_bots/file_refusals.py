@@ -1,10 +1,11 @@
 """Close file inputs refused before a Home operation can be admitted."""
 
-from sqlalchemy import and_, or_, select
+from sqlalchemy import or_, select
 
 from app.telegram_bots.authority import AuthorityUnavailable
 from app.telegram_bots.instance_file_authority import _SCOPE
 from app.telegram_bots.instance_refusals import describe_send_refusal
+from app.telegram_bots.link_access import access_of
 from app.telegram_bots.policy import POLICIES, pending_discard
 from app.telegram_bots.publication import fixed_source
 from app.telegram_bots.turns import _Guard
@@ -36,7 +37,7 @@ class _RefusalGuard(_Guard):
             await writer.execute(
                 select(instance, grant.c.access, policy.policy, bot, UserRow, DisabledIdentityRow)
                 .join(bot, bot.agent_ref == instance.id)
-                .join(grant, and_(grant.c.instance_id == instance.id, grant.c.user_id == bot.owner_user_id))
+                .join(grant, access_of(grant, instance, bot, self.captured_link))
                 .join(UserRow, UserRow.id == bot.owner_user_id)
                 .outerjoin(policy, policy.instance_id == instance.id)
                 .outerjoin(DisabledIdentityRow, or_(DisabledIdentityRow.subject == UserRow.id, DisabledIdentityRow.subject == UserRow.oauth_id))
