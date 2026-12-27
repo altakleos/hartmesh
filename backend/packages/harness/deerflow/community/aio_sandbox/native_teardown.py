@@ -58,6 +58,7 @@ def native_cleanup(*, refused=None):
                 return function(provider, candidate, *arguments, **keywords)
             result = []
             if cleanup_unheld_sandbox(provider, sandbox_id, lambda: result.append(function(provider, candidate, *arguments, **keywords)), defer_release=False):
+                provider._hand_on_unfinished_cleanup(sandbox_id)
                 return result[0]
             return refused
 

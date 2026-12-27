@@ -1,5 +1,6 @@
 """In restricted mode only the stop that ends a container waits for Docker's own removal, and shortly."""
 
+import asyncio
 import json
 import threading
 import time
@@ -12,9 +13,11 @@ from test_native_removal_wait import took
 from test_native_resource_set import CID, EGRESS, INTERNAL, PROXY, SLOT
 from test_native_restricted_teardown import Engine
 
+from deerflow.community.aio_sandbox import aio_sandbox_provider as aio
 from deerflow.community.aio_sandbox.aio_sandbox_provider import SandboxBeingDestroyedError
 from deerflow.community.aio_sandbox.local_backend import _native_inspection
 from deerflow.community.aio_sandbox.sandbox_info import SandboxInfo
+from deerflow.sandbox.acquisition_stop import stoppable_acquisition
 from deerflow.sandbox.lease import discard_sandbox_lease_manager
 
 SECOND_SLOT = "b" * 32
@@ -224,3 +227,149 @@ def test_the_census_of_a_start_still_waits_out_a_removal(daemon):
     finally:
         gone.join()
     assert actual.container_id == CID and len(actual.resources) == 3
+
+
+class Person:
+    """Somebody who opens a new chat while every place is taken, in a thread, on an event loop, or for an environment the host owns."""
+
+    def __init__(self, provider, variant, *, chat="new"):
+        self.provider, self.chat, self.stop, self.external = provider, chat, None, variant == "external"
+        self.seconds = self.answer = None
+        self.waiting = threading.Event()
+        self.thread = threading.Thread(target=self.in_a_thread if variant == "thread" else self.on_a_loop, daemon=True)
+        self.thread.start()
+        assert self.waiting.wait(5)
+
+    def in_a_thread(self):
+        stopped = threading.Event()
+
+        def stop():
+            stopped.set()
+            self.provider._wake_stopped_acquisition()
+
+        self.stop = stop
+        aio._ACQUISITION_CANCELLED.set(stopped)
+        self.waiting.set()
+        self.seconds, self.answer = took(lambda: self.told(lambda: self.provider._admit_create(self.chat, allow_eviction=True)))
+
+    def on_a_loop(self):
+        async def ask():
+            with stoppable_acquisition() as stop:
+                loop = asyncio.get_running_loop()
+                self.stop = lambda: loop.call_soon_threadsafe(stop)
+                self.waiting.set()
+                if self.external:
+                    await self.provider.admit_external_async(self.chat, lambda: self.provider._starting.add(self.chat), wait=True)
+                else:
+                    await self.provider._admit_create_async(self.chat)
+
+        self.seconds, self.answer = took(lambda: self.told(lambda: asyncio.run(ask())))
+
+    def told(self, ask):
+        try:
+            ask()
+        except (Exception, asyncio.CancelledError) as error:
+            return type(error).__name__
+        return "place"
+
+    def wait(self):
+        self.thread.join(20)
+        assert not self.thread.is_alive()
+        return self
+
+
+STOPPED = {"_AcquisitionCancelledError", "CancelledError"}
+every_variant = pytest.mark.parametrize("variant", ["thread", "loop", "external"])
+
+
+@pytest.fixture
+def full(daemon):
+    def make(*, budget=5, places=1, **kwargs):
+        engine = daemon(**kwargs)
+        engine.provider._config.update(replicas=places, capacity_wait_timeout=budget)
+        return engine
+
+    return make
+
+
+def until(condition):
+    deadline = time.monotonic() + 5
+    while not condition():
+        assert time.monotonic() < deadline
+        time.sleep(0.01)
+
+
+@every_variant
+def test_a_new_chat_gets_its_place_as_soon_as_a_slow_removal_ends(full, variant):
+    engine = full(seconds=4)
+    person = Person(engine.provider, variant).wait()
+    assert person.answer == "place" and 4 <= person.seconds < 4.8
+    assert not engine.objects and engine.counted() == 1
+
+
+@every_variant
+def test_a_new_chat_gets_the_place_of_a_removal_the_idle_pass_gave_up(full, variant):
+    engine = full(seconds=4)
+    idle = threading.Thread(target=engine.idle, daemon=True)
+    idle.start()
+    until(lambda: engine.stopped)
+    person = Person(engine.provider, variant).wait()
+    idle.join()
+    assert person.answer == "place" and 3.5 <= person.seconds < 4.8
+    assert engine.stopped == [CID, PROXY], "Nothing is stopped twice"
+
+
+@every_variant
+@pytest.mark.parametrize("budget", [0, 1])
+def test_a_short_budget_keeps_the_short_wait(full, variant, budget):
+    engine = full(seconds=1.3, budget=budget)
+    person = Person(engine.provider, variant).wait()
+    assert person.answer == "place" and person.seconds < 2.2
+    assert not engine.objects, "Giving up at once would strand the relay and the networks"
+
+
+@every_variant
+def test_a_new_chat_is_refused_at_the_end_of_its_budget(full, variant):
+    engine = full(seconds=600, budget=3)
+    person = Person(engine.provider, variant).wait()
+    assert person.answer == "SandboxCapacityExceededError" and 3 <= person.seconds < 4
+    assert engine.stopped == [CID] and engine.counted() == 1
+
+
+@every_variant
+@pytest.mark.parametrize("known", [False, True])
+def test_stop_ends_the_wait_and_stops_nobody_else(full, variant, known):
+    engine = full(seconds=600, places=2, neighbour=not known)
+    if known:
+        engine.provider._config["replicas"] = 1
+        engine.provider._evict_oldest_warm()
+    person = Person(engine.provider, variant)
+    until(lambda: CID in engine.stopped)
+    time.sleep(0.5)
+    started = time.monotonic()
+    person.stop()
+    person.wait()
+    assert person.answer in STOPPED and time.monotonic() - started < 0.5
+    assert SECOND[CID] not in engine.stopped and engine.counted() == (1 if known else 2)
+
+
+@every_variant
+def test_somebody_else_gets_another_place_meanwhile(full, variant):
+    engine = full(seconds=600, places=2, neighbour=True, budget=4)
+    first = Person(engine.provider, variant)
+    until(lambda: engine.stopped)
+    second = Person(engine.provider, variant, chat="second").wait()
+    assert second.answer == "place" and second.seconds < 1.0
+    assert first.wait().answer == "SandboxCapacityExceededError"
+
+
+@every_variant
+def test_a_place_that_comes_free_elsewhere_ends_the_wait_for_a_known_removal(full, variant):
+    engine = full(seconds=600)
+    engine.provider._evict_oldest_warm()
+    person = Person(engine.provider, variant)
+    time.sleep(0.5)
+    with engine.provider._lock:
+        engine.provider._config["replicas"] = 2
+        engine.provider._wake_capacity_waiters_locked()
+    assert person.wait().answer == "place" and person.seconds < 1.5

@@ -3,21 +3,23 @@
 import logging
 import subprocess
 import time
+from collections.abc import Callable
 from contextlib import ExitStack, contextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from uuid import uuid4
 
 from deerflow.spaces.docker import StorageHostUnqualified
 from deerflow.spaces.native_teardown_evidence import NativeMountlessTeardownRecord, NativeTeardownRecord
 
 from .backend import DestroyOutcome
-from .native_resource_set import NativeResourceSet
+from .native_resource_set import NativeRemovalRunning, NativeResourceSet
 from .native_teardown import current_native_lease
 
 _RETIREMENT = ContextVar("native_teardown_retirement", default=None)
 _CLEANUP = ContextVar("native_teardown_capability", default=None)
 _REMOVAL_WAIT = ContextVar("native_teardown_removal_wait", default=None)
+_CAPACITY_WAIT = ContextVar("native_teardown_capacity_wait", default=None)
 _DOCKER_STATES = frozenset({"created", "running", "paused", "restarting", "removing", "exited", "dead"})
 logger = logging.getLogger(__name__)
 
@@ -34,6 +36,44 @@ def removal_wait(ended):
         yield
     finally:
         _REMOVAL_WAIT.reset(token)
+
+
+@dataclass(eq=False)
+class CapacityWait:
+    """Somebody waits for a place until `until`: an eviction for them may use that time for Docker's removal.
+
+    `removing` collects the sets a retry found still being removed. Only `finishing`,
+    set once nothing else could be evicted, waits for one of those.
+    """
+
+    until: float
+    stopped: Callable[[], bool]
+    removing: set[str] = field(default_factory=set)
+    finishing: Callable[[], bool] | None = None
+
+
+@contextmanager
+def capacity_wait(wait):
+    token = _CAPACITY_WAIT.set(wait)
+    try:
+        yield wait
+    finally:
+        _CAPACITY_WAIT.reset(token)
+
+
+def current_capacity_wait():
+    return _CAPACITY_WAIT.get()
+
+
+def _after_own_stop():
+    """How long the read after this teardown's own stop waits, and what ends it."""
+    from .local_backend import _OPEN_REMOVAL_SECONDS
+
+    until, wait = time.monotonic() + _OPEN_REMOVAL_SECONDS, _CAPACITY_WAIT.get()
+    if wait is not None:
+        # A short budget keeps the short wait, so a quick removal strands no relay.
+        return {"until": max(until, wait.until), "ended": wait.stopped}
+    return {"until": until, "ended": _REMOVAL_WAIT.get() or (lambda: False)}
 
 
 def removal_finished(backend, guard, sandbox_id, identity, name, created, *, first_stop):
@@ -291,7 +331,14 @@ class _Capability:
             self._admit(self.record.slots)
             with self.provider._lock:
                 self.info.native_slots = self.record.slots
-            survivors = NativeResourceSet(backend, guard=self.assert_current).qualify(self.record)
+            wait = _CAPACITY_WAIT.get()
+            finishing = {"until": wait.until, "ended": wait.finishing} if wait is not None and wait.finishing is not None else {}
+            try:
+                survivors = NativeResourceSet(backend, guard=self.assert_current).qualify(self.record, **finishing)
+            except NativeRemovalRunning:
+                if wait is not None:
+                    wait.removing.add(self.info.sandbox_id)
+                raise
             if all(entry is None for entry in survivors.values()):
                 return
             if self.completed:
@@ -309,8 +356,6 @@ class _Capability:
         self.permits(self.info)
 
     def destroy(self):
-        from .local_backend import _OPEN_REMOVAL_SECONDS
-
         self.prepare()
         backend = self.provider._backend
         if self.record is None:
@@ -333,7 +378,7 @@ class _Capability:
                 backend._stop_container(identity)
                 # Every path waits here, a person's too: Docker's own removal usually ends within
                 # this time, and giving up at once would keep the relay, the networks and the slot.
-                entries = NativeResourceSet(backend, guard=self.assert_current).qualify(self.record, until=time.monotonic() + _OPEN_REMOVAL_SECONDS, ended=_REMOVAL_WAIT.get() or (lambda: False))
+                entries = NativeResourceSet(backend, guard=self.assert_current).qualify(self.record, **_after_own_stop())
                 entry = entries[(kind, identity)]
                 if entry is None:
                     continue

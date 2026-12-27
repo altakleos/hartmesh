@@ -17,6 +17,10 @@ logger = logging.getLogger(__name__)
 REMOVAL_PAUSE_SECONDS = 0.5
 
 
+class NativeRemovalRunning(StorageHostUnqualified):
+    """Docker's own removal of an original container has not ended yet."""
+
+
 @dataclass(frozen=True)
 class PairedResource:
     fact: NativeTeardownResource
@@ -489,7 +493,7 @@ class NativeResourceSet:
         for (kind, _identity), entry in entries.items():
             if kind == "container" and entry is not None and _removing(entry):
                 logger.warning("Native container of %s is still present: removing", record.sandbox_id)
-                raise StorageHostUnqualified("Docker is still removing a container of this native graph")
+                raise NativeRemovalRunning("Docker is still removing a container of this native graph")
         self._graph(record, entries)
         return entries
 

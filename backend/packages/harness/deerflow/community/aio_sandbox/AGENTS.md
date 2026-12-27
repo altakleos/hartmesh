@@ -138,7 +138,10 @@ under the provider's metadata lock: `ready`, which may run there, only tries it,
 another thread's publication as no fault. A stopped `--rm` primary reads `removing` until the
 daemon finishes. In restricted mode the teardown's own stop waits that out for
 `_OPEN_REMOVAL_SECONDS` on every path, since giving up at once strands relay, networks and slot.
-Every later read refuses at once and logs the state. Only the start's census and resident graphs
+An eviction for somebody waiting for a place (`CapacityWait`) waits to the end of their
+`capacity_wait_timeout` if that is later; their Stop ends it. Every later read refuses at once and
+logs the state, except that such a person, with nothing else to evict, waits for a set known to be
+`removing` until any place changes. Only the start's census and resident graphs
 wait to their reader's deadline. `dead` is a state cleanup can still remove. `shutdown()` releases the lease of any set it
 could not confirm absent, so the next Gateway's recovery is not refused for a TTL.
 Only the bridge's typed `_NativeAccountingStale` identifies this snapshot mismatch.

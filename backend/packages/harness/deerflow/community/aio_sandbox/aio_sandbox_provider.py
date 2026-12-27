@@ -95,7 +95,7 @@ from .local_backend import ChatMountMismatch, LocalContainerBackend, NativeSlotC
 from .native_creation import NATIVE_CREATE_RESERVATION, NativeCreateBridge, NativeCreateHandoffs, NativeCreateUnconfirmed
 from .native_retirement import NativeRetirementScope
 from .native_teardown import begin_native_lease, end_native_lease, native_cleanup
-from .native_teardown_execution import destructive_scope, eligible_teardowns, recover_teardowns, removal_wait, retirement_scope
+from .native_teardown_execution import CapacityWait, capacity_wait, current_capacity_wait, destructive_scope, eligible_teardowns, recover_teardowns, removal_wait, retirement_scope
 from .owner_admission import OWNER_ADMISSION, OwnerAdmissions
 from .ownership import (
     OwnershipBackendError,
@@ -891,6 +891,7 @@ class AioSandboxProvider(WarmPoolLifecycleMixin[SandboxInfo], SandboxProvider):
         harmless -- a woken waiter re-reads everything -- so the call sites err
         towards notifying.
         """
+        self._capacity_changes = getattr(self, "_capacity_changes", 0) + 1
         try:
             self._capacity_gate().notify_all()
         except RuntimeError:
@@ -1050,6 +1051,7 @@ class AioSandboxProvider(WarmPoolLifecycleMixin[SandboxInfo], SandboxProvider):
         deadline = started + (self.sandbox_capacity_wait_timeout() if allow_eviction else 0.0)
         waiting = False
         with ExitStack() as measured:
+            removal = measured.enter_context(capacity_wait(CapacityWait(deadline, lambda: _acquisition_cancelled() or self._shutdown_begun())))
             while True:
                 if _acquisition_cancelled():
                     # Checked before reserving, so a stopped caller never
@@ -1060,6 +1062,7 @@ class AioSandboxProvider(WarmPoolLifecycleMixin[SandboxInfo], SandboxProvider):
                         raise RuntimeError("Sandbox provider is shut down")
                     if self._try_reserve_slot_locked(sandbox_id):
                         return
+                    seen = getattr(self, "_capacity_changes", 0)
                 if not allow_eviction:
                     raise SandboxSlotsBusyError(sandbox_id)
                 # Outside the lock: a stop is a container round trip, and the
@@ -1084,6 +1087,8 @@ class AioSandboxProvider(WarmPoolLifecycleMixin[SandboxInfo], SandboxProvider):
                     record_capacity_refusal()
                     raise self._capacity_refusal(sandbox_id, waited=time.monotonic() - started)
                 waiting = waiting or self._open_capacity_wait_span(measured, sandbox_id)
+                if removal.removing and self._evict_when_removed(removal, seen) is not None:
+                    continue
                 with self._lock:
                     # Re-checked here, in the same critical section as the
                     # wait: between the check at the top of the loop and this
@@ -1095,7 +1100,10 @@ class AioSandboxProvider(WarmPoolLifecycleMixin[SandboxInfo], SandboxProvider):
                         raise RuntimeError("Sandbox provider is shut down")
                     if self._try_reserve_slot_locked(sandbox_id):
                         return
-                    self._capacity_gate().wait(remaining)
+                    # A wake during the eviction above reached nobody asleep here.
+                    remaining = deadline - time.monotonic()
+                    if remaining > 0 and seen == getattr(self, "_capacity_changes", 0):
+                        self._capacity_gate().wait(remaining)
 
     async def _admit_create_async(self, sandbox_id: str) -> None:
         """``_admit_create`` for the event loop: same decision, awaited wait.
@@ -1114,20 +1122,23 @@ class AioSandboxProvider(WarmPoolLifecycleMixin[SandboxInfo], SandboxProvider):
         started = time.monotonic()
         deadline = started + self.sandbox_capacity_wait_timeout()
         waiting = False
+        cancelled = threading.Event()
         with ExitStack() as measured:
+            removal = measured.enter_context(capacity_wait(CapacityWait(deadline, lambda: cancelled.is_set() or acquisition_stopped() or self._shutdown_begun())))
             while True:
                 waiter: asyncio.Future[None] | None = None
                 with self._lock:
                     self._check_async_capacity_admission_locked()
                     if self._try_reserve_slot_locked(sandbox_id):
                         return
+                    seen = getattr(self, "_capacity_changes", 0)
                     remaining = deadline - time.monotonic()
                     if remaining > 0:
                         # Registered before the lock is dropped, so a slot
                         # freed while we evict or measure cannot be missed.
                         waiter = self._await_capacity_slot()
                 try:
-                    if await run_sync_lifecycle_operation(self._evict_oldest_warm, exclude=sandbox_id) is not None:
+                    if await run_sync_lifecycle_operation(self._evict_oldest_warm, exclude=sandbox_id, _on_cancel=cancelled.set) is not None:
                         continue
                     with self._lock:
                         self._check_async_capacity_admission_locked()
@@ -1139,6 +1150,8 @@ class AioSandboxProvider(WarmPoolLifecycleMixin[SandboxInfo], SandboxProvider):
                         record_capacity_refusal()
                         raise self._capacity_refusal(sandbox_id, waited=time.monotonic() - started)
                     waiting = waiting or self._open_capacity_wait_span(measured, sandbox_id)
+                    if removal.removing and await run_sync_lifecycle_operation(self._evict_when_removed, removal, seen, _on_cancel=cancelled.set) is not None:
+                        continue
                     remaining = deadline - time.monotonic()
                     if remaining > 0:
                         await wait_unless_stopped(waiter, remaining)
@@ -1178,16 +1191,19 @@ class AioSandboxProvider(WarmPoolLifecycleMixin[SandboxInfo], SandboxProvider):
             reserve()
             return True
 
+        cancelled = threading.Event()
         with ExitStack() as measured:
+            removal = measured.enter_context(capacity_wait(CapacityWait(deadline, lambda: cancelled.is_set() or acquisition_stopped() or self._shutdown_begun())))
             while True:
                 waiter: asyncio.Future[None] | None = None
                 with self._lock:
                     if try_reserve_locked():
                         return
+                    seen = getattr(self, "_capacity_changes", 0)
                     if deadline > time.monotonic():
                         waiter = self._await_capacity_slot()
                 try:
-                    if await run_sync_lifecycle_operation(self._evict_oldest_warm, exclude=key) is not None:
+                    if await run_sync_lifecycle_operation(self._evict_oldest_warm, exclude=key, _on_cancel=cancelled.set) is not None:
                         continue
                     with self._lock:
                         if try_reserve_locked():
@@ -1204,7 +1220,11 @@ class AioSandboxProvider(WarmPoolLifecycleMixin[SandboxInfo], SandboxProvider):
                         record_capacity_refusal()
                         raise self._capacity_refusal(key, waited=time.monotonic() - started)
                     waiting = waiting or self._open_capacity_wait_span(measured, key)
-                    await wait_unless_stopped(waiter, remaining)
+                    if removal.removing and await run_sync_lifecycle_operation(self._evict_when_removed, removal, seen, _on_cancel=cancelled.set) is not None:
+                        continue
+                    remaining = deadline - time.monotonic()
+                    if remaining > 0:
+                        await wait_unless_stopped(waiter, remaining)
                 finally:
                     if waiter is not None:
                         self._forget_capacity_waiter(waiter)
@@ -2495,6 +2515,9 @@ class AioSandboxProvider(WarmPoolLifecycleMixin[SandboxInfo], SandboxProvider):
         failed to reclaim it, so the entry is left alone and another candidate
         pays for the capacity instead.
         """
+        wait = current_capacity_wait()
+        if wait is not None:
+            wait.removing.clear()
         with self._lock:
             if not self._warm_pool:
                 return None
@@ -2516,6 +2539,8 @@ class AioSandboxProvider(WarmPoolLifecycleMixin[SandboxInfo], SandboxProvider):
 
         with phase_span(TurnPhase.SANDBOX_EVICTION):
             for sandbox_id, entry in candidates:
+                if wait is not None and wait.stopped():
+                    return None  # Nobody is left to stop another sandbox for.
                 # "Still in the warm pool?" is the reapable check, and it has to run
                 # in the same critical section as the reservation — checking it here
                 # and reserving afterwards is exactly the window a reclaim slips
@@ -2526,6 +2551,35 @@ class AioSandboxProvider(WarmPoolLifecycleMixin[SandboxInfo], SandboxProvider):
                 return sandbox_id
 
         return None
+
+    def _hand_on_unfinished_cleanup(self, sandbox_id: str) -> None:
+        """A cleanup gave a set up that somebody waiting for a place could still finish; called once it is free to retry.
+
+        A caller that itself goes on waiting tells nobody, or its own wake would keep it spinning.
+        """
+        wait = current_capacity_wait()
+        with self._lock:
+            if sandbox_id in getattr(self, "_cleanup_pending", {}) and (wait is None or wait.stopped() or time.monotonic() >= wait.until):
+                self._wake_capacity_waiters_locked()
+
+    def _evict_when_removed(self, wait: CapacityWait, seen: int) -> str | None:
+        """Finish a set Docker was still removing, as soon as Docker is done and within the caller's budget.
+
+        Only after nothing else could be evicted. A wake since ``seen`` ends it, as it
+        would end the sleep this takes the place of: a place may be free elsewhere.
+        No lock is held; another caller finds the set reserved and goes on without it.
+        """
+        wait.finishing = lambda: wait.stopped() or getattr(self, "_capacity_changes", 0) != seen
+        try:
+            for sandbox_id in sorted(wait.removing):
+                if wait.finishing():
+                    break
+                if self._retry_pending_cleanup(sandbox_id, reason="replica_enforcement") is DestroyOutcome.ABSENT:
+                    record_eviction()
+                    return sandbox_id
+            return None
+        finally:
+            wait.finishing = None
 
     # ── Signal handling ──────────────────────────────────────────────────
 
@@ -4432,6 +4486,7 @@ class AioSandboxProvider(WarmPoolLifecycleMixin[SandboxInfo], SandboxProvider):
 
         if not cleanup_unheld_sandbox(self, sandbox_id, cleanup, defer_release=False):
             raise BackingUnavailable("Conversation container is retained by another execution")
+        self._hand_on_unfinished_cleanup(sandbox_id)
         self._assert_chat_cleanup_absent(sandbox_id)
 
     def _assert_chat_cleanup_absent(self, sandbox_id):
