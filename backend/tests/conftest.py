@@ -167,6 +167,28 @@ def _reset_sandbox_authz_config_state():
     sandbox_authz._authorization_config_loaded = False
 
 
+PRODUCT_LOGGERS = ("deerflow", "app")
+
+
+@pytest.fixture(autouse=True, scope="module")
+def _default_product_log_levels():
+    """A Gateway that starts inside a test sets the levels of these loggers for the whole process.
+
+    Each file starts from the default. This stands before a Gateway that the file shares, whose level then holds.
+    """
+    for name in PRODUCT_LOGGERS:
+        logging.getLogger(name).setLevel(logging.NOTSET)
+
+
+@pytest.fixture(autouse=True)
+def _keep_product_log_levels():
+    """Levels that one test sets do not reach the next."""
+    levels = {name: logging.getLogger(name).level for name in PRODUCT_LOGGERS}
+    yield
+    for name, level in levels.items():
+        logging.getLogger(name).setLevel(level)
+
+
 @pytest.fixture(autouse=True)
 def _forget_company_keys():
     """The held company keys, states and choices are process-global: no test sees another's."""
