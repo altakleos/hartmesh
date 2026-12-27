@@ -1,6 +1,8 @@
 import { createRequire } from "node:module";
+import { resolve } from "node:path";
 
 import { describe, expect, it } from "@rstest/core";
+import tailwindcss from "@tailwindcss/postcss";
 import postcss, { type PluginCreator } from "postcss";
 
 const dropColorMixFallbacks = createRequire(import.meta.url)(
@@ -43,5 +45,27 @@ describe("color-mix fallbacks", () => {
     ]) {
       expect(run(css)).toBe(css);
     }
+  });
+
+  // The plugin knows Tailwind's output by its shape. A Tailwind that writes
+  // another one would leave it doing nothing, in silence.
+  it.each([
+    ["a build", true],
+    ["development", false],
+  ])("still recognises what Tailwind writes for %s", async (_, optimize) => {
+    const { css } = await postcss([
+      tailwindcss({ optimize }),
+      dropColorMixFallbacks(),
+    ]).process(
+      `@theme inline { --color-action: var(--action); }
+       @import "tailwindcss/utilities.css" source(none);
+       @source inline("bg-action/50");`,
+      { from: resolve(__dirname, `tiny-${String(optimize)}.css`) },
+    );
+
+    const values: string[] = [];
+    postcss.parse(css).walkDecls((decl) => void values.push(decl.value));
+    expect(values).toHaveLength(1);
+    expect(values[0]).toContain("color-mix(");
   });
 });
