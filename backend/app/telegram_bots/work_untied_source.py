@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 from datetime import datetime
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 
 from app.telegram_bots.callbacks import CallbackRefused, _aware, _validate_rows
 from app.telegram_bots.inbox import InboxRow
@@ -11,6 +11,22 @@ from app.telegram_bots.work_interaction_delivery import acknowledged_source
 from app.telegram_bots.work_requests import WorkRequestRead
 from deerflow.persistence.telegram_bots.model import TelegramCallbackRow, TelegramInboundMarkRow, TelegramOutboxRow
 from deerflow.utils.file_io import await_drained
+
+# The rows that the search has to read, as the database tells them apart: those with a message id that is not a number
+# from 1 to the previous message's. A row that stays behind could not have changed the answer, which needs a newer id.
+# What is no such number comes back and is judged below. Telegram's ids alone decide, no clock. PostgreSQL opens no JSON
+# document that holds a NUL (see 0088_stored_nul), and some stored parts may: any with a \u escape come back unopened.
+_NEWER = {
+    "postgresql": r"""CASE WHEN strpos(CAST(telegram_outbox.parts AS text), '\u') > 0 THEN true ELSE jsonb_path_exists(CAST(telegram_outbox.parts AS jsonb),
+        '$[*].message_ids[*] ? (!(@.type() == "number" && @ > 0 && @ <= $previous))', jsonb_build_object('previous', CAST(:previous AS bigint))) END""",
+    "sqlite": """EXISTS (SELECT 1 FROM json_each(telegram_outbox.parts) AS part, json_each(telegram_outbox.parts, part.fullkey || '.message_ids') AS sent
+        WHERE NOT (sent.type IN ('integer', 'real') AND sent.value > 0 AND sent.value <= :previous))""",
+}
+
+
+def _newer(dialect, previous):
+    """None reads every row: the chat holds no earlier message to compare with."""
+    return None if previous is None else text(_NEWER[dialect]).bindparams(previous=previous)
 
 
 @dataclass(frozen=True)
@@ -48,6 +64,7 @@ class WorkUntiedSource:
                         TelegramInboundMarkRow.message_id < mark.message_id,
                     )
                 )
+                newer = _newer(writer.get_bind().dialect.name, previous)
                 after, latest, parent, latest_part = None, None, None, None
                 while True:
                     query = select(TelegramOutboxRow).where(
@@ -57,6 +74,8 @@ class WorkUntiedSource:
                         TelegramOutboxRow.chat_id == mark.chat_id,
                         TelegramOutboxRow.message_thread_id == mark.message_thread_id,
                     )
+                    if newer is not None:
+                        query = query.where(newer)
                     if after is not None:
                         query = query.where(TelegramOutboxRow.id > after)
                     page = list(await writer.scalars(query.order_by(TelegramOutboxRow.id).limit(100)))
