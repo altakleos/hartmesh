@@ -387,7 +387,7 @@ async def test_somebody_elses_private_synth_gets_no_switch_and_no_name(real, mon
 
 
 @pytest.mark.parametrize("meanwhile", ["nothing", "deleted", "no-longer-shared"])
-async def test_a_synth_gone_or_taken_away_before_the_return_is_neither_switched_on_nor_named(real, meanwhile, monkeypatch):
+async def test_a_sign_in_ending_after_the_synth_is_out_of_reach_grants_it_nothing(real, meanwhile, monkeypatch):
     owner, peer = real.world.owner, real.world.peer
     synth = await real.world.synth("shared", peer)
     url = await begin(real, synth.id, user=peer)

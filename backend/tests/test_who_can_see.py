@@ -104,7 +104,7 @@ def test_one_company_s_day_stands_for_no_other(pack):  # noqa: F811
 
 
 @pytest.mark.parametrize("administrator", [False, True])
-def test_four_companies(pack, administrator):  # noqa: F811
+def test_the_page_lists_each_of_several_recipients(pack, administrator):  # noqa: F811
     company(pack.root, "larkspur", model_providers=["direct"], runs=["direct:alone"], facts=HERE)
     found = page(pack, administrator=administrator)["models"]
     assert "Whichever model you choose, what you write can reach all 4 companies below: when one model can't answer, another does." in said(found)
@@ -115,7 +115,7 @@ def test_four_companies(pack, administrator):  # noqa: F811
 
 
 @pytest.mark.parametrize("administrator", [False, True])
-def test_no_company_file_at_all(tmp_path, administrator):
+def test_the_page_without_any_company_descriptions(tmp_path, administrator):
     provider(tmp_path, "relay", "own", passes_on=True)
     provider(tmp_path, "direct", "alone")
     pack = Pack(tmp_path)  # noqa: F811

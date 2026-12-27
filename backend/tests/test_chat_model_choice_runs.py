@@ -250,7 +250,7 @@ async def test_a_disabled_choice_survives_until_the_model_returns(lists, opened)
 
 
 @pytest.mark.asyncio
-async def test_a_choice_of_a_model_that_cannot_answer_now_is_kept_before_and_after_the_chat_has_one(lists, opened):  # noqa: F811
+async def test_picking_an_unavailable_model_is_remembered_with_or_without_an_earlier_pick(lists, opened):  # noqa: F811
     config = get_app_config()
     refused = key_states.KeyState(config.key_ref_of("large"), config.model_id_of("large"), "refused", "openai", AT, 60, AT)
     key_states.forget_states()

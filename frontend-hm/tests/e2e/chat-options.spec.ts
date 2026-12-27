@@ -349,7 +349,7 @@ const largeOnce = {
   model_choice: { model_name: "large", chosen: true },
 };
 
-test("a choice that was not sent is gone after leaving and pressing New chat", async ({
+test("leaving an unsent new chat drops what was picked for it", async ({
   page,
 }) => {
   const server = await serve(page, {
@@ -378,7 +378,7 @@ test("a choice that was not sent is gone after leaving and pressing New chat", a
 });
 
 for (const begun of ["a starter", "a file"])
-  test(`a choice before the first message counts for the chat begun from ${begun}`, async ({
+  test(`a model picked up front is still used by a chat opened through ${begun}`, async ({
     page,
   }) => {
     const server = await serve(page, {
@@ -428,7 +428,7 @@ for (const begun of ["a starter", "a file"])
     expect(server.newChats.model_name).toBeNull();
   });
 
-test("an answer written again after another choice uses that choice", async ({
+test("regenerating asks the model picked since the first reply", async ({
   page,
 }) => {
   const answer = { type: "ai", id: "first-answer", content: "Twelve." };

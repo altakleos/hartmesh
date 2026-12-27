@@ -200,7 +200,7 @@ test("a colleague sees no sharing invitation at the start", () => {
   ).toBeNull();
 });
 
-test("the new welcome of a synth whose memory is off says that it keeps files only", async () => {
+test("with memory switched off, the new welcome promises only the files", async () => {
   gate.start = true;
   show({ sharing: "private", memory_enabled: false, ...opened(1) });
   expect(await screen.findByText(/memory is switched off/)).toBeDefined();
@@ -211,7 +211,7 @@ test("the new welcome of a synth whose memory is off says that it keeps files on
   );
   expect(text).not.toContain("It remembers");
 });
-test("the new welcome of a synth from before the upgrade asks for its first work, with an empty box", async () => {
+test("an older synth without a job gets the new welcome and nothing typed for it", async () => {
   gate.start = true;
   // Such a synth has no job: no first message and nothing it needs.
   show({ sharing: "private", job: null, ...opened(1) });

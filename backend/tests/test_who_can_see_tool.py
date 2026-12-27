@@ -243,7 +243,7 @@ def section(told: str, title: str) -> str:
 
 
 @pytest.mark.asyncio
-async def test_a_synth_an_agent_with_a_model_and_several_people_read_the_same_of_the_models(app, bound):  # noqa: F811
+async def test_the_model_facts_do_not_depend_on_who_is_asking_or_who_else_is_there(app, bound):  # noqa: F811
     await app.state.thread_store.create("people", user_id="ben")
     await app.state.thread_store.create("synth", user_id="ann")
     await add(AgentConversationRow(thread_id="synth", instance_id="synth", requester_id="ann", creation_id="c", kind="conversation"))
@@ -255,7 +255,7 @@ async def test_a_synth_an_agent_with_a_model_and_several_people_read_the_same_of
 
 
 @pytest.mark.asyncio
-async def test_where_others_read_the_providers_name_reaches_neither_the_tool_result_nor_memory(app, bound):  # noqa: F811
+async def test_the_provider_stays_unnamed_in_tool_output_and_memory_of_a_shared_chat(app, bound):  # noqa: F811
     """An administrator, in a chat with a synth: what the call leaves in the chat, and what memory is made of."""
     from langgraph.graph import START, MessagesState, StateGraph
     from langgraph.prebuilt import ToolNode

@@ -487,7 +487,7 @@ test.each(
     ),
   ),
 )(
-  "%s, read by a %s on a %s synth, in both languages",
+  "row for %s, %s viewer, %s synth, English and Chinese",
   async (_state, role, sharing, here) => {
     mock.role = role;
     rows = [service(here.changes)];

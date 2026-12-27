@@ -310,7 +310,7 @@ def assert_each_fault_is_named(lines: list[str]) -> None:
     assert not any("marker" in line.lower() or "mar ker" in line for line in lines)
 
 
-def test_both_commands_name_file_and_field_of_every_faulty_company_file(ready, installed, cn, capsys, monkeypatch, tmp_path):  # noqa: F811
+def test_each_broken_company_description_is_pointed_out_by_both_commands(ready, installed, cn, capsys, monkeypatch, tmp_path):  # noqa: F811
     for root in (installed.root / "pack", tmp_path / "next"):
         write_pack(root)
         faulty_companies(root)
@@ -321,7 +321,7 @@ def test_both_commands_name_file_and_field_of_every_faulty_company_file(ready, i
     assert_each_fault_is_named(candidate(tmp_path / "next", capsys, monkeypatch)["companies"])
 
 
-def test_the_server_starts_with_every_faulty_company_file_and_logs_file_and_field(ready, tmp_path, caplog):
+def test_startup_survives_broken_company_descriptions_and_logs_where(ready, tmp_path, caplog):
     from sqlalchemy import create_engine
     from sqlalchemy.orm import sessionmaker
     from support.provider_app import build
@@ -358,7 +358,7 @@ LIST_FAULTS = {
 
 
 @pytest.mark.parametrize("fault", LIST_FAULTS)
-def test_a_candidate_with_each_fault_of_the_list_is_refused_by_name(ready, installed, cn, capsys, monkeypatch, tmp_path, fault):  # noqa: F811
+def test_checking_a_new_pack_refuses_a_broken_model_list_and_says_why(ready, installed, cn, capsys, monkeypatch, tmp_path, fault):  # noqa: F811
     model, shared, field = LIST_FAULTS[fault]
     root = write_pack(tmp_path / "next")
     (root / "models/models.yaml").write_text(yaml.safe_dump({"format": 2, "models": [row("own", **model), row("passed")], **shared}), encoding="utf-8")

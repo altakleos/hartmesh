@@ -72,7 +72,7 @@ def test_a_person_reads_the_companies_their_facts_and_the_models_each_runs(pack)
 
 
 @pytest.mark.parametrize("language", ["en", "zh"])
-def test_a_model_its_provider_runs_is_told_with_an_owner_in_another_country(pack, language):  # noqa: F811
+def test_a_self_hosted_model_reports_a_foreign_owner(pack, language):  # noqa: F811
     company(pack.root, "rillgate-works", model_providers=["relay"], runs=["relay:own"], facts={**HERE, "owner_in": "AQ"})
     pack.off = {"passed", "several", "nobody", "alone"}
     for answer in (person(pack, language=language), administrator(pack, language=language)):
@@ -463,7 +463,7 @@ def test_the_routes_answer_whoever_may_ask_and_follow_each_act(admin, app, remot
     assert running() == before and not any(way["key"] for model in models().values() for way in model["ways"])
 
 
-def test_a_pack_that_says_nothing_new_is_answered_the_same_with_the_pages_open_and_closed(admin, monkeypatch):  # noqa: F811
+def test_an_old_style_pack_reads_alike_whether_or_not_the_new_pages_are_on(admin, monkeypatch):  # noqa: F811
     paths = ("/api/models", ROOT, ROOT + "/summary")
 
     def answers() -> dict:

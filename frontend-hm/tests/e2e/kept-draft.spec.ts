@@ -238,7 +238,7 @@ for (const [ending, returned, told, account] of [
     "other@example.test",
   ],
 ] as const)
-  test(`they are there after a sign-in that was ${ending} @phone`, async ({
+  test(`the unsent message survives a sign-in ${ending} @phone`, async ({
     page,
   }) => {
     await arrange(page);

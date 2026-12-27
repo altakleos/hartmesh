@@ -243,7 +243,7 @@ test("put away, the card is gone for good", async ({ page }) => {
   await expect(card(page)).toHaveCount(0);
 });
 
-test("in the first conversation the card stands under the newest answer", async ({
+test("with messages there, the card sits below the last reply", async ({
   page,
 }) => {
   await arrange(page, {
@@ -388,7 +388,7 @@ test("a removed file added again under its name is found", async ({ page }) => {
   );
 });
 
-test("a file to keep that is too large says so in the row", async ({
+test("an oversized library file is reported on its own row", async ({
   page,
 }) => {
   const { state, saves } = await arrange(page);
@@ -400,7 +400,7 @@ test("a file to keep that is too large says so in the row", async ({
   expect(saves).not.toContain("PUT files/1");
 });
 
-test("a file for the message that is too large is refused, and the row asks again", async ({
+test("after an oversized attachment the card still wants the file", async ({
   page,
 }) => {
   const { state } = await arrange(page);

@@ -264,7 +264,7 @@ def test_a_model_somebody_switched_off_brings_nobody(admin, key_pack, remote):  
     assert not is_on(admin, name)
 
 
-def test_what_everybodys_chats_and_each_switch_say_follows_a_key_that_is_added_replaced_and_removed(admin, app, pack, catalogue, remote):  # noqa: F811
+def test_the_recipients_shown_track_a_company_key_through_its_life(admin, app, pack, catalogue, remote):  # noqa: F811
     """A key that brings a model of a company nobody gets text through yet."""
     model = f"{ADD['provider']}:{IDS[1]}"
     others = {name: replace(found, runs=tuple(run for run in found.runs if run != model)) for name, found in pack.recipients.items()}

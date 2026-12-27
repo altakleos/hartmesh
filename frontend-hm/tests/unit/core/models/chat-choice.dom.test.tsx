@@ -222,7 +222,7 @@ describe("records by chat", () => {
     expect((await there.at("one")).now().choice).toEqual(LARGE);
   });
 
-  test("each device reads what was chosen on the other, also for a chat begun while it was away", async () => {
+  test("two browsers end up with one another's picks, including a chat started while one was closed", async () => {
     server.chats = new Set(["one"]);
     const there = await browser();
     const away = await there.at("one");
@@ -607,8 +607,8 @@ describe("what new chats start with", () => {
   });
 });
 
-describe("a chat that another device has open", () => {
-  test("stays as it is when the tick is taken or taken away elsewhere, and when the default changes", async () => {
+describe("a chat open elsewhere", () => {
+  test("keeps its model while another browser changes the saved default", async () => {
     server.chats = new Set(["one", "two"]);
     server.rows.set("one", SMALL);
     server.rows.set("two", LARGE);
