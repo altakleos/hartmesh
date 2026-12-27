@@ -22,12 +22,16 @@
 #
 # A try is also stopped after four minutes. Of 400 installs, half took under
 # 0.7 minutes and all but four under 2.5; those four had a slow mirror. Three
-# limits add up to 12 minutes, and a calling job has at least 25. A mirror can
+# limits add up to 12 minutes, and a calling job has at least 25; the cleanup
+# after a stopped try has limits of its own and is normally quick. A mirror can
 # turn slow after it was measured, so the one in use is then left too. Stopping a try
 # does not stop apt: it runs as root under sudo, which passes the stop only to
 # its own child, and the runner's user cannot signal root. So whatever still
 # holds apt's locks is stopped as root, and any package setup it interrupted
-# is finished. Packages already downloaded stay for the next try.
+# is finished. A stop while packages were being unpacked can leave some that
+# setup cannot finish, and apt then refuses every later install until they are
+# repaired (seen 2026-12-27), so apt repairs them, from the mirror now in use.
+# Packages already downloaded stay for the next try.
 
 set -euo pipefail
 
@@ -276,6 +280,7 @@ while true; do
     "$@" || status=$?
   fi
   stopped=false
+  cleanup=false
   if [ "$LIMITED" = true ] && { [ "$status" -eq 124 ] || [ "$status" -eq 137 ]; }; then
     stopped=true
   fi
@@ -293,6 +298,9 @@ while true; do
   if [ "$stopped" = true ]; then
     echo "::warning title=Browser install tried again::try $attempt of $ATTEMPTS was stopped after ${LIMIT}s"
     if [ "$RUNNER" = true ] || [ -n "${INSTALL_BROWSER_LOCKS:-}" ]; then
+      cleanup=true
+    fi
+    if [ "$cleanup" = true ]; then
       release_locks
       # apt may have been stopped while it set packages up; the next install refuses until that is finished.
       $SUDO env DEBIAN_FRONTEND=noninteractive timeout 120 "${INSTALL_BROWSER_DPKG:-dpkg}" --configure -a ||
@@ -300,6 +308,11 @@ while true; do
     fi
     if [ -n "$MIRRORS" ]; then
       choose_mirror true
+    fi
+    # After the mirror, since a repair may download.
+    if [ "$cleanup" = true ]; then
+      $SUDO env DEBIAN_FRONTEND=noninteractive timeout -k 30 120 "${INSTALL_BROWSER_APT:-apt-get}" --fix-broken install -y --no-install-recommends ||
+        echo "::warning title=Packages not repaired::apt-get --fix-broken install failed"
     fi
   else
     echo "::warning title=Browser install tried again::try $attempt of $ATTEMPTS ended with exit status $status"

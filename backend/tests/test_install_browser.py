@@ -225,18 +225,29 @@ def _dpkg(tmp_path):
     return str(dpkg)
 
 
+def _apt(tmp_path, body=""):
+    apt = tmp_path / "apt-get"
+    apt.write_text(f"#!/usr/bin/env bash\n{body}", encoding="utf-8")
+    apt.chmod(0o755)
+    return str(apt)
+
+
+def _repair(settings):
+    return f"env DEBIAN_FRONTEND=noninteractive timeout -k 30 120 {settings['INSTALL_BROWSER_APT']} --fix-broken install -y --no-install-recommends"
+
+
 def _recovery(tmp_path, **settings):
     fuser = tmp_path / "fuser"
     fuser.write_text(FAKE_FUSER, encoding="utf-8")
     fuser.chmod(0o755)
-    return {"INSTALL_BROWSER_TIMEOUT": "2", "INSTALL_BROWSER_LOCKS": str(tmp_path / "lock"), "INSTALL_BROWSER_FUSER": str(fuser), "INSTALL_BROWSER_DPKG": _dpkg(tmp_path)} | settings
+    return {"INSTALL_BROWSER_TIMEOUT": "2", "INSTALL_BROWSER_LOCKS": str(tmp_path / "lock"), "INSTALL_BROWSER_FUSER": str(fuser), "INSTALL_BROWSER_DPKG": _dpkg(tmp_path), "INSTALL_BROWSER_APT": _apt(tmp_path)} | settings
 
 
 HOLDS = pytest.mark.skipif(not (shutil.which("flock") and shutil.which("setsid")), reason="the lock holder needs flock and setsid")
 
 
 @HOLDS
-def test_a_stopped_try_stops_what_holds_the_locks_then_finishes_package_setup_then_tries_again(tmp_path):
+def test_a_stopped_try_stops_what_holds_the_locks_then_repairs_the_packages_then_tries_again(tmp_path):
     # On 2026-12-21 a mirror sent 83 kB/s. A stopped try leaves apt running as root, holding its locks.
     settings = _recovery(tmp_path)
     result, tries = _run(tmp_path, stall=True, holder="plain", **settings)
@@ -246,10 +257,10 @@ def test_a_stopped_try_stops_what_holds_the_locks_then_finishes_package_setup_th
     assert "Stopping what still holds apt's locks (SIGTERM)" in result.stdout and "SIGKILL" not in result.stdout
     calls = (tmp_path / "sudo.log").read_text().splitlines()
     fuser, lock, dpkg = settings["INSTALL_BROWSER_FUSER"], settings["INSTALL_BROWSER_LOCKS"], settings["INSTALL_BROWSER_DPKG"]
-    # Asked, stopped, asked until free, then package setup; nothing after it.
+    # Asked, stopped, asked until free, then package setup and the repair; nothing after them.
     assert calls[0] == f"{fuser} -s {lock}" and calls[1] == f"{fuser} -s -k -TERM {lock}"
-    assert calls[-1] == f"env DEBIAN_FRONTEND=noninteractive timeout 120 {dpkg} --configure -a"
-    assert set(calls[2:-1]) == {f"{fuser} -s {lock}"}
+    assert calls[-2:] == [f"env DEBIAN_FRONTEND=noninteractive timeout 120 {dpkg} --configure -a", _repair(settings)]
+    assert set(calls[2:-2]) == {f"{fuser} -s {lock}"}
 
 
 @HOLDS
@@ -264,7 +275,8 @@ def test_without_a_holder_package_setup_is_still_finished(tmp_path):
     result, tries = _run(tmp_path, stall=True, **settings)
     assert result.returncode == 0 and tries == 2, result.stdout + result.stderr
     assert "Stopping" not in result.stdout
-    assert (tmp_path / "sudo.log").read_text().splitlines()[-1].endswith(f"{settings['INSTALL_BROWSER_DPKG']} --configure -a")
+    dpkg_call, repair = (tmp_path / "sudo.log").read_text().splitlines()[-2:]
+    assert dpkg_call.endswith(f"{settings['INSTALL_BROWSER_DPKG']} --configure -a") and repair == _repair(settings)
 
 
 def test_a_runner_without_fuser_says_so_and_still_finishes_package_setup(tmp_path):
@@ -272,7 +284,42 @@ def test_a_runner_without_fuser_says_so_and_still_finishes_package_setup(tmp_pat
     result, tries = _run(tmp_path, stall=True, **settings)
     assert result.returncode == 0 and tries == 2, result.stdout + result.stderr
     assert "::warning title=fuser missing::" in result.stdout
-    assert (tmp_path / "sudo.log").read_text().splitlines()[-1].endswith(f"{settings['INSTALL_BROWSER_DPKG']} --configure -a")
+    dpkg_call, repair = (tmp_path / "sudo.log").read_text().splitlines()[-2:]
+    assert dpkg_call.endswith(f"{settings['INSTALL_BROWSER_DPKG']} --configure -a") and repair == _repair(settings)
+
+
+def test_packages_left_half_unpacked_are_repaired_before_the_next_try(tmp_path):
+    # On 2026-12-27 a try was stopped while packages were being unpacked. dpkg --configure -a could not
+    # finish them, and both later tries ended with "E: Unmet dependencies. Try 'apt --fix-broken install'".
+    repaired, started = tmp_path / "repaired", tmp_path / "started"
+    install = tmp_path / "refusing-install"
+    install.write_text(
+        f'#!/usr/bin/env bash\nif [ ! -e "{started}" ]; then : > "{started}"; exec "{shutil.which("sleep")}" 30; fi\n[ -e "{repaired}" ] || exit 100\n',
+        encoding="utf-8",
+    )
+    install.chmod(0o755)
+    settings = _recovery(tmp_path)
+    _apt(tmp_path, f': > "{repaired}"\n')
+    result, _ = _run(tmp_path, str(install), **settings)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert result.stdout.count("::warning title=Browser install tried again::") == 1
+
+
+def test_a_repair_that_fails_leaves_the_next_try_to_run(tmp_path):
+    settings = _recovery(tmp_path)
+    _apt(tmp_path, "exit 100\n")
+    result, tries = _run(tmp_path, stall=True, **settings)
+    assert result.returncode == 0 and tries == 2, result.stdout + result.stderr
+    assert "::warning title=Packages not repaired::apt-get --fix-broken install failed" in result.stdout
+
+
+def test_the_repair_downloads_from_the_mirror_chosen_after_the_stop(tmp_path):
+    mirrors = _mirrors(tmp_path)
+    settings = _recovery(tmp_path)
+    _apt(tmp_path, f'cp "{mirrors}" "{tmp_path}/mirrors.repair"\n')
+    result, tries = _run(tmp_path, stall=True, INSTALL_BROWSER_APT_MIRRORS=str(mirrors), **settings)
+    assert result.returncode == 0 and tries == 2, result.stdout + result.stderr
+    assert (tmp_path / "mirrors.repair").read_text() == _list(ARCHIVE, SECURITY)
 
 
 def test_the_last_try_stopped_fails_the_job_and_says_so(tmp_path):
