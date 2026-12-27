@@ -1112,8 +1112,10 @@ async def test_http_activation_ceiling_and_lost_launch_receipt_reuse_exact_attem
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("read", ["get", "list"])
+@pytest.mark.parametrize("read", ["get", "list", "unfinished", "page"])
 async def test_a_read_during_settlement_shows_a_row_and_its_attempt_from_one_moment(execution, monkeypatch, read):
+    from sqlalchemy.ext.asyncio import AsyncSession
+
     service, admitted, row, _sf = execution
     scope = await service.reserve(execution=admitted, work_id=row["id"], request=activation(admitted, row))
     admitted = replace(admitted, work=scope)
@@ -1121,20 +1123,30 @@ async def test_a_read_during_settlement_shows_a_row_and_its_attempt_from_one_mom
     await scope.bind(admitted, record, admitted.thread_incarnation)
     current = await service.work.get(actor=ALICE, instance_id=admitted.instance.id, work_id=row["id"])
     await scope.report(admitted, ReportWork(operation_id=operation(), expected_revision=current["revision"], action="outcome", statement="Done."))
-    validate, fired = service.work._validate_snapshot, []
+    execute, fired, reading = AsyncSession.execute, [], []
 
-    async def settled_during_the_read(session, snapshot):
-        if not fired:
+    async def settled_after_the_rows(session, statement, *args, **kwargs):
+        """Whatever a read asks after the rows themselves comes too late to be of their moment."""
+        found = await execute(session, statement, *args, **kwargs)
+        if reading and not fired and "agent_work.objective" in str(statement):
             fired.append(True)
             await scope.finish(admitted, record, settled=True)
-        return await validate(session, snapshot)
+        return found
 
     async def seen():
+        of = {"actor": ALICE, "instance_id": admitted.instance.id}
         if read == "get":
-            return await service.work.get(actor=ALICE, instance_id=admitted.instance.id, work_id=row["id"])
-        return next(item for item in await service.work.list(actor=ALICE, instance_id=admitted.instance.id) if item["id"] == row["id"])
+            return await service.work.get(**of, work_id=row["id"])
+        found = {
+            "list": lambda: service.work.list(**of),
+            "unfinished": lambda: service.work.list_state(**of, state="unfinished"),
+            "page": lambda: service.work.list_page(**of),
+        }[read]
+        items = await found()
+        return next(item for item in (items if read == "list" else items["work" if read == "unfinished" else "items"]) if item["id"] == row["id"])
 
-    monkeypatch.setattr(service.work, "_validate_snapshot", settled_during_the_read)
+    monkeypatch.setattr(AsyncSession, "execute", settled_after_the_rows)
+    reading.append(True)
     during = await seen()
     assert fired and (during["status"], during["attempt"]["status"]) != ("open", "succeeded"), "The row and its attempt come from one moment, and settling moves them together"
     settled = await seen()

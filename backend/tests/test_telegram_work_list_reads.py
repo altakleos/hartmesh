@@ -7,6 +7,7 @@ import pytest
 from _telegram_bot_test_support import make_update
 from _telegram_repository_test_support import db as db
 from sqlalchemy import select, update
+from sqlalchemy.ext.asyncio import AsyncSession
 from test_telegram_callback_commands import press
 from test_telegram_work_chat_runtime import installed_work_runtime
 from test_telegram_work_interaction_delivery import selected
@@ -20,7 +21,7 @@ from app.telegram_bots.work_view_reads import WorkViewsReader
 from deerflow.agent_instances.contract import AgentDenied
 from deerflow.agent_instances.work_contract import DelegateWork
 from deerflow.persistence.agent_instances.human_input import HumanInputRequestRow
-from deerflow.persistence.agent_instances.work import AgentWorkRow
+from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkRow
 from deerflow.persistence.telegram_bots.model import TelegramActRow, TelegramCallbackRow, TelegramOutboxRow
 from deerflow.persistence.user.access import LOCAL_ACCOUNT_ISSUER, DisabledIdentityRow
 
@@ -68,6 +69,54 @@ async def test_a_change_between_two_checks_is_seen_by_the_next(work_pages, monke
     else:
         with pytest.raises((AgentDenied, PermissionError, type(refused.value))):
             await source.read_page(e.link, cursor)
+
+
+async def test_a_task_that_settles_while_its_page_is_read_is_shown_from_one_moment(work_pages, monkeypatch):
+    """Before each statement of the read in turn: the page shows it as it was or as it is, or is refused."""
+    e = work_pages
+    outcome = {"id": uuid4().hex, "attempt_id": uuid4().hex, "assignment_revision": 1, "statement": "Checked", "evidence_revision": 1, "sources": []}
+    running = {"status": "open", "blocker": None, "review_state": "none", "outcome_id": None, "outcome_assignment_revision": None, "outcome": None}
+    settled = {"status": "submitted", "blocker": None, "review_state": "pending", "outcome_id": outcome["id"], "outcome_assignment_revision": 1, "outcome": outcome}
+
+    async def settle(done):
+        async with e.db.sessions.begin() as writer:
+            work, attempt = await writer.get(AgentWorkRow, e.work["id"]), await writer.get(AgentWorkAttemptRow, outcome["attempt_id"])
+            for name, value in (settled if done else running).items():
+                setattr(work, name, value)
+            attempt.status, attempt.settled_at = ("succeeded", NOW) if done else ("running", None)
+
+    async with e.db.sessions.begin() as writer:
+        work = await writer.get(AgentWorkRow, e.work["id"])
+        values = {"activation_id": uuid4().hex, "requester_id": e.actor.subject_id, "assignment_revision": 1, "instance_generation": 1, "definition_revision": work.definition_revision, "request": {}}
+        writer.add(AgentWorkAttemptRow(id=outcome["attempt_id"], work_id=work.id, status="running", created_at=NOW, **values))
+        (await writer.get(HumanInputRequestRow, e.request["id"])).state = "closed"
+        (await writer.get(HumanInputRequestRow, e.request["id"])).closed_reason = "superseded"
+    await settle(False)
+    source = reader(e)
+    cursor = await source.open_list(e.link)
+    execute, asked, before, seen = AsyncSession.execute, [], [], set()
+
+    async def settles(session, *args, **kwargs):
+        asked.append(True)
+        if len(asked) == before[0]:
+            await settle(True)
+        return await execute(session, *args, **kwargs)
+
+    monkeypatch.setattr(AsyncSession, "execute", settles)
+    for number in range(1, 200):
+        before[:] = [-1]
+        await settle(False)
+        asked.clear()
+        before[:] = [number]
+        try:
+            shown = {detail.record["id"]: detail.record for detail in (await source.read_page(e.link, cursor)).details}[e.work["id"]]
+        except AuthorityUnavailable:
+            seen.add("refused")
+        else:
+            seen.add((shown["status"], shown["attempt"]["status"]))
+        if len(asked) < number:
+            break
+    assert {("open", "running"), ("submitted", "succeeded")} <= seen <= {("open", "running"), ("submitted", "succeeded"), "refused"}
 
 
 async def more_items(e, count, *, asked=True):
