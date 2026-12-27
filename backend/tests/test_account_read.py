@@ -91,7 +91,7 @@ async def test_one_query_says_what_two_said(installation):
     assert off == OFF - {"on"}
 
 
-@pytest.mark.parametrize("unknown", [str(uuid4()), "", "default"])
+@pytest.mark.parametrize("unknown", ["0b8f3f0e-6f0f-4f43-9d0f-3f3a1c2b7d11", "", "default"], ids=["an id", "empty", "default"])
 async def test_an_unknown_account_is_nobody(installation, unknown):
     await accounts(installation)
     async with installation.sf() as session, session.begin():
