@@ -36,5 +36,7 @@ export function usePressWaits(waits: boolean, scope: string) {
     if (!inTime)
       throw new Error("The chat was left before its model was known.");
   }, []);
-  return { isPressed, known };
+  /** True from a press that waits until it goes on or is given up. */
+  const waiting = useCallback(() => pressed.current !== null, []);
+  return { isPressed, known, waiting };
 }

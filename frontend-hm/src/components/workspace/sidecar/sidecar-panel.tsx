@@ -574,20 +574,31 @@ export function SidecarPanel({ className }: { className?: string }) {
     thread.isLoading,
   ]);
 
-  // What a press that waited is sent with.
-  const sending = useRef({ modelSubmitError, submitToSidecarThread });
-  sending.current = { modelSubmitError, submitToSidecarThread };
+  // What a press that waited is sent with, and what is still there to send.
+  const attached = sidecar.activeReferences;
+  const sending = useRef({
+    modelSubmitError,
+    submitToSidecarThread,
+    attached,
+  });
+  sending.current = { modelSubmitError, submitToSidecarThread, attached };
   const handleSubmit = useCallback(
     async (message: PromptInputMessage, event: FormEvent<HTMLFormElement>) => {
       const text = message.text.trim();
-      const files = promptMessageFiles(message);
       if (submitting.current || disabled)
         throw new ThreadSendNotAdmittedError();
       if (!text && message.files.length === 0) return;
-      const pendingReferences = [...sidecar.activeReferences];
+      const pressedReferences = [...sidecar.activeReferences];
       const edit = sidecar.artifactEdit;
       const submitter = (event.nativeEvent as SubmitEvent).submitter;
       await choiceKnown();
+      const stillAttached = message.stillAttached?.() ?? message.files;
+      message = { ...message, files: stillAttached };
+      if (!text && message.files.length === 0) return;
+      const files = promptMessageFiles(message);
+      const pendingReferences = pressedReferences.filter((reference) =>
+        sending.current.attached.some((now) => now.id === reference.id),
+      );
       if (sending.current.modelSubmitError) {
         toast.error(sending.current.modelSubmitError);
         return Promise.reject(new Error("No available model"));

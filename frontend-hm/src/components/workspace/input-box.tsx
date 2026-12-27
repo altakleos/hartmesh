@@ -1658,12 +1658,19 @@ export function InputBox({
     threadId,
   ]);
 
-  const { isPressed: pressWaits, known: choiceKnown } = usePressWaits(
-    choiceWaits,
-    draftRenderRef.current.owner,
-  );
-  // A press that waited sends what was there when it was made, with the model
-  // that is known by now.
+  const {
+    isPressed: pressWaits,
+    known: choiceKnown,
+    waiting: aPressWaits,
+  } = usePressWaits(choiceWaits, draftRenderRef.current.owner);
+  // A press that waited sends what was there when it was made and is still
+  // there, with the model that is known by now.
+  const attached = {
+    savedFiles: imports.chips,
+    passages: references.references,
+    quotes: sidecar?.conversationQuotes ?? [],
+    restoredFiles: agentFiles?.restoredCount,
+  };
   const sending = useRef({
     pick,
     selectedModel,
@@ -1671,6 +1678,7 @@ export function InputBox({
     context,
     onSubmit,
     status,
+    attached,
   });
   sending.current = {
     pick,
@@ -1679,16 +1687,43 @@ export function InputBox({
     context,
     onSubmit,
     status,
+    attached,
   };
+  const latestSubmit = useRef<
+    ((message: PromptInputMessage) => Promise<void>) | null
+  >(null);
 
   const submitThreadMessage = useCallback(
     (message: PromptInputMessage, submittedRevision = editRevision.current) => {
-      const { pick, selectedModel, modelSubmitError, context, onSubmit } =
-        sending.current;
+      const {
+        pick,
+        selectedModel,
+        modelSubmitError,
+        context,
+        onSubmit,
+        attached,
+      } = sending.current;
+      const savedFiles = imports.chips.filter((chip) =>
+        attached.savedFiles.some((now) => now.file.path === chip.file.path),
+      );
+      const selectedReferences = references.references.filter((reference) =>
+        attached.passages.some((now) => now.id === reference.id),
+      );
+      const quotes = (sidecar?.conversationQuotes ?? []).filter((quote) =>
+        attached.quotes.some((now) => now.id === quote.id),
+      );
       message = {
         ...message,
         files: refused.eligibleFiles(message.files, attachmentParts),
       };
+      // All there was to send may have been removed while the press waited.
+      if (
+        !message.text.trim() &&
+        !message.files.length &&
+        !savedFiles.length &&
+        !attached.restoredFiles
+      )
+        return Promise.resolve();
       if (modelSubmitError) {
         toast.error(modelSubmitError);
         return Promise.reject(new Error("No available model"));
@@ -1698,13 +1733,14 @@ export function InputBox({
       );
       if (
         !agentAttachments &&
-        imports.chips.length &&
+        savedFiles.length &&
         configuredUploadLimits &&
-        importedBytes > configuredUploadLimits.max_total_size
+        savedFiles.reduce((sum, chip) => sum + chip.file.size, 0) >
+          configuredUploadLimits.max_total_size
       ) {
         toast.error(
           t.uploads.totalSizeTooLarge(
-            imports.chips.length,
+            savedFiles.length,
             formatUploadSize(configuredUploadLimits.max_total_size),
           ),
         );
@@ -1735,7 +1771,6 @@ export function InputBox({
       setInputPolishUndo(null);
       setFollowupResult(null);
       setFollowupsHidden(false);
-      const quotes = sidecar?.conversationQuotes ?? [];
       const quoteIds = quotes.map((quote) => quote.id);
       const quoteContexts = quotes.map((quote) => quote.context);
       pendingDraftSubmissionKeyRef.current = draftKey;
@@ -1745,7 +1780,6 @@ export function InputBox({
       const ownsDraft = () => draftRenderRef.current.owner === draftOwner;
       const ownsSubmittedDraft = () =>
         ownsDraft() && editRevision.current === submittedRevision;
-      const selectedReferences = references.references;
       const written = writtenFrom.current;
       // A row's words count only while they are still in what is sent.
       const rowId =
@@ -1764,8 +1798,8 @@ export function InputBox({
               conversationReferences: selectedReferences.map((item) => item.id),
             }
           : {}),
-        ...(imports.chips.length
-          ? { savedFiles: imports.chips.map((chip) => chip.file) }
+        ...(savedFiles.length
+          ? { savedFiles: savedFiles.map((chip) => chip.file) }
           : {}),
         ...(selectedModel
           ? {
@@ -1824,7 +1858,7 @@ export function InputBox({
           writtenFrom.current = null;
           setAskedRow(null);
           if (selectedReferences.length) references.remove(selectedReferences);
-          if (imports.chips.length) imports.remove(imports.chips);
+          if (savedFiles.length) imports.remove(savedFiles);
           sidecar?.clearConversationQuotes(quoteIds);
         },
       };
@@ -1870,7 +1904,6 @@ export function InputBox({
       invalidateDraftSaveTimer,
       agentAttachments,
       configuredUploadLimits,
-      importedBytes,
       t.uploads,
       imports,
       refused,
@@ -1908,6 +1941,8 @@ export function InputBox({
 
   const handleSubmit = useCallback(
     async (message: PromptInputMessage) => {
+      // Also when a run has started meanwhile, which would queue this one first.
+      if (aPressWaits()) throw new Error("A message is waiting already.");
       if (recording) throw new Error("Recording in progress");
       if (runInputInFlight.current) throw new Error("input-in-flight");
       clearSendFailure?.();
@@ -1985,7 +2020,7 @@ export function InputBox({
         return Promise.reject(new Error("streaming"));
       }
       abortVoiceInput();
-      const messageWithSlashSkill = selectedSlashSkill
+      let messageWithSlashSkill = selectedSlashSkill
         ? {
             ...message,
             text: `/${selectedSlashSkill.name} ${message.text}`,
@@ -2002,11 +2037,12 @@ export function InputBox({
         (submitAction.kind === "goal" && submitAction.command.kind === "set")
       ) {
         await choiceKnown();
-        // A run can have begun meanwhile, for instance in another window.
-        if (sending.current.status === "streaming") {
-          toast.info(t.inputBox.pleaseWaitStreaming);
-          throw new Error("streaming");
-        }
+        const files = message.stillAttached?.() ?? message.files;
+        // A run can have begun meanwhile, for instance in another window: the
+        // message then goes as a press would now.
+        if (sending.current.status === "streaming")
+          return latestSubmit.current?.({ ...message, files });
+        messageWithSlashSkill = { ...messageWithSlashSkill, files };
       }
       if (submitAction.kind === "goal") {
         const { modelSubmitError } = sending.current;
@@ -2079,6 +2115,7 @@ export function InputBox({
       handleGoalCommand,
       handleStopStreaming,
       choiceKnown,
+      aPressWaits,
       onBusySubmit,
       recording,
       reportUploadLimitViolations,
@@ -2095,6 +2132,8 @@ export function InputBox({
       t.inputBox.runInputFilesNotReady,
     ],
   );
+
+  latestSubmit.current = handleSubmit;
 
   const requestFormSubmit = useCallback(() => {
     const form = promptRootRef.current?.querySelector("form");
