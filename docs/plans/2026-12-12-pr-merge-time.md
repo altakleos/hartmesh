@@ -263,6 +263,12 @@ WebKit projects therefore run in three, five and three parts, up from two, four
 and two. Before adding parts again, read per-test durations from the
 `playwright-report-*` artifacts and check whether a suite grew or one part is slow.
 
+Playwright cuts parts by test count. The WebKit phone parts therefore carry
+`weights`, the number of tests each takes, passed as `PWTEST_SHARD_WEIGHTS`.
+`scripts/browser_shard_weights.py` works them out from recent reports; rerun it
+when one part drifts well past the others. A Playwright release that dropped the
+variable would go back to equal counts and still run every test.
+
 ## Test cost and reliability
 
 In [run 48924828848](https://github.com/altakleos/hartmesh/actions/runs/48924828848)
