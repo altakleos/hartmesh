@@ -101,8 +101,17 @@ const conversations = (page: HTMLElement) =>
     .queryAllByRole("link", { name: /^(Open the conversation|打开对话)$/ })
     .map((link) => link.getAttribute("href"));
 
-beforeEach(() => serve(nav.fetch));
-afterEach(cleanSynth);
+// Some days after the last run below, so that each is told by its date and none
+// as "Yesterday" or "Tomorrow".
+beforeEach(() => {
+  rs.useFakeTimers({ toFake: ["Date"] });
+  rs.setSystemTime(new Date("2026-12-31T15:00:00Z"));
+  serve(nav.fetch);
+});
+afterEach(() => {
+  cleanSynth();
+  rs.useRealTimers();
+});
 
 test("a task without a synth says who does it, and shows its last answer before the task", async () => {
   const page = await open([run(21), run(14)], {
