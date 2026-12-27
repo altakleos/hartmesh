@@ -10,6 +10,7 @@ pinning that makes ``images.txt`` and the profile agree byte for byte.
 
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import json
 import os
@@ -448,6 +449,86 @@ def test_search_settings_name_exactly_the_engines_a_query_may_reach() -> None:
     assert settings["search"]["formats"] == ["html", "json"], "the Gateway reads JSON"
     assert settings["search"]["safe_search"] == 1
     assert settings["general"]["enable_metrics"] is False
+
+
+def test_search_starts_without_a_plugin_that_fetches() -> None:
+    """One outside address must not decide whether search, and `hm up`, start.
+
+    The pinned image's ``tracker_url_remover`` downloads its rule list while the
+    worker starts, and a 403 there kills the worker. Every listed plugin is
+    initialised whatever its ``active`` says, and a ``plugins`` table replaces
+    the image's own, so the effective table is exactly the one written here.
+    """
+
+    settings = yaml.safe_load((PROFILE / "searxng" / "settings.yml").read_text(encoding="utf-8"))
+    on = ("calculator", "hash_plugin", "self_info", "unit_converter", "ahmia_filter", "hostnames", "time_zone")
+    off = ("infinite_scroll", "oa_doi_rewrite", "tor_check")
+    expected = {f"searx.plugins.{name}.SXNGPlugin": {"active": name in on} for name in on + off}
+    expected["hartmesh_tracking.SXNGPlugin"] = {"active": True}
+    assert settings.get("plugins") == expected, "the pinned image's plugins, the one that fetches at start replaced by the bundle's own"
+    script = (PROFILE / "searxng" / "run.sh").read_text(encoding="utf-8")
+    assert 'export PYTHONPATH="$BUNDLE"' in script, "or the service does not find the bundle's plugin and does not start"
+
+
+def test_search_is_recreated_when_its_mounted_configuration_changes(compose: dict) -> None:
+    """Compose compares a service's definition, not the files mounted into it."""
+
+    digest = hashlib.sha256()
+    for path in sorted((PROFILE / "searxng").iterdir()):
+        if path.is_file():
+            digest.update(path.name.encode() + b"\0" + path.read_bytes() + b"\0")
+    expected = digest.hexdigest()[:16]
+    labels = compose["services"]["searxng"].get("labels", {})
+    assert labels.get("hartmesh.searxng-config") == expected, f"set the label in compose.yaml to {expected}"
+
+
+@pytest.fixture
+def tracking_plugin(monkeypatch: pytest.MonkeyPatch) -> ModuleType:
+    """The bundle's plugin, with stand-ins for the two names it takes from SearXNG."""
+
+    plugins = ModuleType("searx.plugins")
+    plugins.Plugin = type("Plugin", (), {"__init__": lambda self, cfg: None})
+    plugins.PluginInfo = dict
+    monkeypatch.setitem(sys.modules, "searx", ModuleType("searx"))
+    monkeypatch.setitem(sys.modules, "searx.plugins", plugins)
+    monkeypatch.setattr(sys, "dont_write_bytecode", True)
+    spec = importlib.util.spec_from_file_location("hartmesh_tracking", PROFILE / "searxng" / "hartmesh_tracking.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+@pytest.mark.parametrize(
+    ("address", "cleaned"),
+    [
+        ("https://shop.example/p?srsltid=AfmB", "https://shop.example/p"),
+        ("https://shop.example/p?id=7&srsltid=a&size=9", "https://shop.example/p?id=7&size=9"),
+        ("https://a.example/?utm_source=x&utm_medium=y&q=1&gclid=z", "https://a.example/?q=1"),
+        ("https://a.example/?fbclid=1&msclkid=2&mc_cid=3&_hsenc=4&igshid=5#part", "https://a.example/#part"),
+        ("//img.example/a.png?gbraid=1&w=200", "//img.example/a.png?w=200"),
+        # order, encoding, repeated, empty and valueless parameters stay as written
+        ("https://a.example/s?b=%20x+y&a=&a=2&flag&&c=%2F&utm_id=1#f?utm_source=2", "https://a.example/s?b=%20x+y&a=&a=2&flag&&c=%2F#f?utm_source=2"),
+    ],
+)
+def test_search_result_addresses_lose_their_tracking_parameters(tracking_plugin: ModuleType, address: str, cleaned: str) -> None:
+    assert tracking_plugin.clean_url(address) == cleaned
+
+
+@pytest.mark.parametrize(
+    "address",
+    [
+        "https://a.example/path",
+        "https://a.example/path#utm_source=1",
+        "HTTPS://A.example/p?",
+        "https://a.example/p?#",
+        "https://a.example/w?v=abc&t=10&ref=main&source=web&s=x&si=y&ved=1",
+        "https://a.example/p?q=utm_source%3D1&xgclid=2&utm=3",
+        "https://a.example/?/route",
+        "data:image/svg+xml,<svg>?utm_source=1</svg>",
+    ],
+)
+def test_search_result_addresses_with_nothing_to_remove_are_untouched(tracking_plugin: ModuleType, address: str) -> None:
+    assert tracking_plugin.clean_url(address) == address
 
 
 def test_image_search_defaults_to_the_profile_s_own_searxng() -> None:

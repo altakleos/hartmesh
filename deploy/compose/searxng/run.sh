@@ -24,6 +24,9 @@ if [ -z "${SEARXNG_SECRET:-}" ]; then
 fi
 export SEARXNG_SECRET
 
+# settings.yml names a plugin that lives beside this script.
+export PYTHONPATH="$BUNDLE"
+
 mkdir -p "$CONFIG_DIR"
 cp "$BUNDLE/settings.yml" "$CONFIG_DIR/settings.yml"
 

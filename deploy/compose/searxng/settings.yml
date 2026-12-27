@@ -28,6 +28,25 @@ search:
 outgoing:
   request_timeout: 6.0
   max_request_timeout: 10.0
+# The service's start asks nothing of any outside address. This table replaces
+# SearXNG's own rather than merging with it: it is the pinned image's table
+# with tracker_url_remover, which downloads a rule list at every start and
+# takes the worker down when that address answers with a refusal, replaced by
+# the bundle's own hartmesh_tracking.py, which carries its list. It has to be
+# absent, not `active: false`: every plugin listed here is initialised. Read the
+# image's table again when the pin in images.txt moves.
+plugins:
+  searx.plugins.calculator.SXNGPlugin: {active: true}
+  searx.plugins.infinite_scroll.SXNGPlugin: {active: false}
+  searx.plugins.hash_plugin.SXNGPlugin: {active: true}
+  searx.plugins.self_info.SXNGPlugin: {active: true}
+  searx.plugins.unit_converter.SXNGPlugin: {active: true}
+  searx.plugins.ahmia_filter.SXNGPlugin: {active: true}
+  searx.plugins.hostnames.SXNGPlugin: {active: true}
+  searx.plugins.time_zone.SXNGPlugin: {active: true}
+  searx.plugins.oa_doi_rewrite.SXNGPlugin: {active: false}
+  searx.plugins.tor_check.SXNGPlugin: {active: false}
+  hartmesh_tracking.SXNGPlugin: {active: true}
 engines:
   # Google's search element answered every probe with an authoritative source
   # in its top three, the best of any keyless engine, so it leads the merged

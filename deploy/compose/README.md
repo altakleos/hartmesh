@@ -6449,6 +6449,26 @@ failed` line plus SearXNG's own per-query engine errors. Its start prints an
 ownership warning for the root-owned tmpfs and a missing-`limiter.toml`
 notice, both expected.
 
+The service's start asks nothing of any outside address: it becomes healthy
+with no network, and a search then reports its engines as unreachable.
+SearXNG's own `tracker_url_remover` plugin is replaced for this. It downloads
+the ClearURLs rule list while the worker starts, and a 403 from that address
+killed the worker, which left the container restarting and `hm up -d --wait`
+failing. `searxng/hartmesh_tracking.py` does its work from a short list written
+in the file: `utm_*` and the usual click and campaign identifiers (`srsltid`,
+`gclid`, `fbclid`, `msclkid`, `msockid` and the like). As before, it cleans
+each engine's addresses before the results are merged, so one page reported by
+two engines counts once. Everything else in an address is left exactly as the
+engine wrote it. What is lost: the rarer and site-specific parameters that only
+the ClearURLs list names now stay, and two addresses that differ only in how a
+query is encoded (`%20` and `+`) are no longer rewritten to one. `settings.yml`
+writes the whole `plugins` table, which replaces the image's own.
+
+Compose does not notice a change inside a mounted file, so the service carries
+a `hartmesh.searxng-config` label, the digest of the files in `searxng/`. The
+first `hm up` after they change recreates the search service once, and the next
+one leaves it alone.
+
 ### Web fetch
 
 `web_fetch` without a fetch-provider key is
