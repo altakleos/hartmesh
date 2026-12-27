@@ -222,6 +222,51 @@ describe("records by chat", () => {
     expect((await there.at("one")).now().choice).toEqual(LARGE);
   });
 
+  test("two browsers end up with one another's picks, including a chat started while one was closed", async () => {
+    server.chats = new Set(["one"]);
+    const there = await browser();
+    const away = await there.at("one");
+
+    rs.resetModules();
+    const here = await browser();
+    const begun = await here.at("new-1", { isNew: true });
+    const chat = await here.at("one");
+    /** What a browser says of itself; nothing here asks the client to read. */
+    const happens = (event: string) =>
+      act(async () => {
+        window.dispatchEvent(new Event(event));
+      });
+    const picks = async (choice: Choice) => {
+      act(() => chat.now().choose(choice));
+      await waitFor(() => expect(server.rows.get("one")).toEqual(choice));
+    };
+
+    // Without a network a device keeps what it had, and reads anew once back.
+    // (One window stands for both, so the other's saves still go out.)
+    await happens("offline");
+    act(() => begun.now().choose(SMALL));
+    server.takes("new-1", begun.now().context);
+    await picks(LARGE);
+    expect(away.now().choice).toEqual(NOTHING);
+    await happens("online");
+    await waitFor(() => expect(away.now().choice).toEqual(LARGE));
+    // Coming back to the window.
+    await picks(SMALL);
+    await happens("visibilitychange");
+    await waitFor(() => expect(away.now().choice).toEqual(SMALL));
+    // Opening a chat, one never seen there and then one seen before.
+    await away.go("new-1");
+    await waitFor(() => expect(away.now().choice).toEqual(SMALL));
+    await picks(LARGE);
+    await away.go("one");
+    await waitFor(() => expect(away.now().choice).toEqual(LARGE));
+    rs.resetModules();
+    const reloaded = await (await browser()).at("new-1");
+    expect(reloaded.now().choice).toEqual(SMALL);
+    await reloaded.go("one");
+    expect(reloaded.now().choice).toEqual(LARGE);
+  });
+
   test("the usual thinking time and the default empty it, and the page still says so", async () => {
     server.chats = new Set(["one"]);
     server.rows.set("one", LARGE);
@@ -578,6 +623,43 @@ describe("what new chats start with", () => {
     await waitFor(() => expect(server.setting).toEqual(NOTHING));
     await chat.go("new-2", { isNew: true });
     expect(chat.now().choice).toEqual(NOTHING);
+  });
+});
+
+describe("a chat open elsewhere", () => {
+  test("keeps its model while another browser changes the saved default", async () => {
+    server.chats = new Set(["one", "two"]);
+    server.rows.set("one", SMALL);
+    server.rows.set("two", LARGE);
+    const there = await browser();
+    const open = await there.at("two");
+    rs.resetModules();
+    const here = await browser();
+    const chat = await here.at("one");
+
+    const reread = () =>
+      act(async () => {
+        await there.client.invalidateQueries();
+        await here.client.invalidateQueries();
+      });
+    const unchanged = () => {
+      expect(open.now().context.model_choice).toEqual(LARGE);
+      expect(chat.now().context.model_choice).toEqual(SMALL);
+    };
+    for (const setting of [SMALL, NOTHING]) {
+      act(() => chat.now().setNewChats(setting));
+      await waitFor(() => expect(server.setting).toEqual(setting));
+      await reread();
+      unchanged();
+      server.models = [row("usual"), row("small"), row("large")].map((one) =>
+        one.name === (setting === NOTHING ? "large" : "small")
+          ? { ...one, default: true }
+          : one,
+      );
+      await reread();
+      unchanged();
+    }
+    expect(server.saves(of("two"))).toEqual([]);
   });
 });
 

@@ -243,6 +243,33 @@ test("put away, the card is gone for good", async ({ page }) => {
   await expect(card(page)).toHaveCount(0);
 });
 
+test("with messages there, the card sits below the last reply", async ({
+  page,
+}) => {
+  await arrange(page, {
+    job: { conversation: MOCK_THREAD_ID },
+    messages: [
+      { type: "human", id: "q1", content: "What do I sow?" },
+      { type: "ai", id: "a1", content: "Sow the beans first." },
+      { type: "human", id: "q2", content: "And after that?" },
+      { type: "ai", id: "a2", content: "Then the peas, in April." },
+    ],
+  });
+  await page.goto(path);
+  const newest = page.getByText("Then the peas, in April.");
+  await expect(newest).toBeVisible();
+  await expect(card(page)).toBeVisible();
+  await expect
+    .poll(async () => {
+      const [answer, below] = [
+        await newest.boundingBox(),
+        await card(page).boundingBox(),
+      ];
+      return below!.y - (answer!.y + answer!.height);
+    })
+    .toBeGreaterThanOrEqual(0);
+});
+
 test("the card is in the first conversation alone, under the newest answer", async ({
   page,
 }) => {
@@ -359,6 +386,33 @@ test("a removed file added again under its name is found", async ({ page }) => {
   await expect(card(page)).toContainText(
     "It has plan.txt, in every conversation.",
   );
+});
+
+test("an oversized library file is reported on its own row", async ({
+  page,
+}) => {
+  const { state, saves } = await arrange(page);
+  state.uploadRefusal = "file-too-large";
+  await page.goto(path + "?welcome=1");
+  await choose(page, "A garden plan", "plan.txt");
+  await expect(card(page)).toContainText("plan.txt is larger than 64");
+  await expect(add(page, "A garden plan")).toBeVisible();
+  expect(saves).not.toContain("PUT files/1");
+});
+
+test("after an oversized attachment the card still wants the file", async ({
+  page,
+}) => {
+  const { state } = await arrange(page);
+  state.uploadRefusal = "file-too-large";
+  await page.goto(path + "?welcome=1");
+  await choose(page, "A seed list", "seeds.txt");
+  await expect(
+    page.getByRole("alert").filter({ hasText: "seeds.txt is larger than 64" }),
+  ).toBeVisible();
+  await box(page).press("Enter");
+  await expect(add(page, "A seed list")).toBeVisible();
+  await expect(card(page)).not.toContainText("seeds.txt");
 });
 
 /** Two files for a message: nothing but a row's button says which one a file is. */

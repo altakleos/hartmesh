@@ -71,6 +71,16 @@ def test_a_person_reads_the_companies_their_facts_and_the_models_each_runs(pack)
     assert answer["handling"]["state"] == "anywhere"
 
 
+@pytest.mark.parametrize("language", ["en", "zh"])
+def test_a_self_hosted_model_reports_a_foreign_owner(pack, language):  # noqa: F811
+    company(pack.root, "rillgate-works", model_providers=["relay"], runs=["relay:own"], facts={**HERE, "owner_in": "AQ"})
+    pack.off = {"passed", "several", "nobody", "alone"}
+    for answer in (person(pack, language=language), administrator(pack, language=language)):
+        (entry,) = [found for found in answer["companies"] if found["gets_text"]]
+        assert (entry["name"], entry["gets_it_from"], entry["runs"]) == ("Rillgate Works", [], [{"model": "Own", "one_of": 1}])
+        assert [(entry[fact]["code"], entry[fact]["name"], entry[fact]["in_text"]) for fact in ("based_in", "owner_in")] == [(code, place_name(code, language), place_in_text(code, language)) for code in ("HM", "AQ")]
+
+
 def test_the_same_company_with_other_facts_stands_once_for_each(pack):  # noqa: F811
     company(pack.root, "fallowmere", runs=["relay:passed", "direct:alone"], facts=ELSEWHERE, through={"relay": {"trains": "no"}})
     entries = [entry for entry in person(pack)["companies"] if entry["name"] == "Fallowmere"]
@@ -451,6 +461,20 @@ def test_the_routes_answer_whoever_may_ask_and_follow_each_act(admin, app, remot
     assert any(way["key"] == key for model in models().values() for way in model["ways"])
     assert admin.delete(f"/api/company-model-keys/{key}").status_code == 200
     assert running() == before and not any(way["key"] for model in models().values() for way in model["ways"])
+
+
+def test_an_old_style_pack_reads_alike_whether_or_not_the_new_pages_are_on(admin, monkeypatch):  # noqa: F811
+    paths = ("/api/models", ROOT, ROOT + "/summary")
+
+    def answers() -> dict:
+        found = {path: admin.get(path) for path in paths}
+        assert {response.status_code for response in found.values()} == {200}
+        return {path: response.json() for path, response in found.items()}
+
+    monkeypatch.setattr(where_text_goes, "WHERE_TEXT_GOES_READY", False)
+    closed = answers()
+    monkeypatch.setattr(where_text_goes, "WHERE_TEXT_GOES_READY", True)
+    assert answers() == closed and closed["/api/models"]["models"]
 
 
 @pytest.mark.parametrize("fetches", [False, True])

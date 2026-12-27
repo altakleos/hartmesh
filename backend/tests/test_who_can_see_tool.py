@@ -10,7 +10,7 @@ from types import SimpleNamespace
 
 import pytest
 from _config_singleton_guard import restore_config_singletons  # noqa: F401 -- autouse fixture
-from langchain_core.messages import AIMessage
+from langchain_core.messages import AIMessage, HumanMessage
 from sqlalchemy import text
 from starlette.datastructures import URL
 from test_ai_models_routes import _person, admin, app, gateway, rows  # noqa: F401 - fixtures
@@ -236,6 +236,73 @@ async def test_ones_own_services_are_named_only_where_nobody_else_reads(app, bou
     for kind in ({"alone": False}, {"browser": False, "origin": SLATE}, {"chat": "missing"}):
         told = await bound(role=role, **kind)("Slim", None)
         assert "her-ledger" not in told and "crm" in told, kind
+
+
+def section(told: str, title: str) -> str:
+    return told.partition(f"# {title}\n")[2].partition("\n# ")[0]
+
+
+@pytest.mark.asyncio
+async def test_the_model_facts_do_not_depend_on_who_is_asking_or_who_else_is_there(app, bound):  # noqa: F811
+    await app.state.thread_store.create("people", user_id="ben")
+    await app.state.thread_store.create("synth", user_id="ann")
+    await add(AgentConversationRow(thread_id="synth", instance_id="synth", requester_id="ann", creation_id="c", kind="conversation"))
+    # Alone, in a synth's chat and in a colleague's; "Bold" stands where another model answers.
+    told = [await bound(**kind)(model, None) for kind, model in (({}, "Slim"), ({}, "Bold"), ({"chat": "synth", "alone": False}, "Slim"), ({"chat": "people"}, "Slim"))]
+    models = {section(answer, "The AI models") for answer in told}
+    assert len(models) == 1 and "Trains AI with it" in models.pop()
+    assert [section(answer, "The model in use").strip() for answer in told] == ["Slim", "Bold", "Slim", "Slim"]
+
+
+@pytest.mark.asyncio
+async def test_a_custom_agent_with_its_own_model_reads_the_same_facts(app, bound, model_control_assembly, monkeypatch):  # noqa: F811
+    """The agent is set up on disk and assembled as for a run; the tool it gets is the one called."""
+    from deerflow.config.agents_config import load_agent_config
+    from deerflow.config.paths import get_paths
+
+    home = get_paths().user_agent_dir("ann", "stocktaker")
+    home.mkdir(parents=True)
+    plain = bound()
+    config = who_can_see_here.get_app_config()
+    own = [row.name for row in config.models][-1]
+    (home / "config.yaml").write_text(f"name: stocktaker\nmodel: {own}\n", encoding="utf-8")
+    monkeypatch.setattr(lead_agent_module, "load_agent_config", load_agent_config)
+    compiled = lead_agent_module._make_lead_agent({"context": {"user_id": "ann", "agent_name": "stocktaker", WHO_CAN_SEE_CONTEXT_KEY: plain}}, app_config=config)
+    tool = next(tool for tool in compiled["tools"] if tool.name == NAME)
+    told, _ = await tool.coroutine(runtime=SimpleNamespace(context={}), about="models")
+    ordinary = await plain("Slim", None)
+    assert section(told, "The AI models") == section(ordinary, "The AI models")
+    named = config.get_model_config(own)
+    assert section(told, "The model in use").strip() == (named.display_name or own) != "Slim"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("read_by_others", ["a link to the chat", "a shared synth"])
+async def test_the_provider_stays_unnamed_in_tool_output_and_memory_of_a_shared_chat(app, bound, read_by_others):  # noqa: F811
+    """An administrator asks; what the call leaves in the chat, and what memory is made of."""
+    from langgraph.graph import START, MessagesState, StateGraph
+    from langgraph.prebuilt import ToolNode
+
+    from deerflow.agents.memory.backends.deermem.deermem.core.message_processing import filter_messages_for_memory
+
+    if read_by_others == "a link to the chat":
+        await add(link_of("own"))
+        read = bound(role="admin")
+    else:
+        await app.state.thread_store.create("synth", user_id="ann")
+        await add(AgentConversationRow(thread_id="synth", instance_id="synth", requester_id="ann", creation_id="c", kind="conversation"))
+        read = bound(role="admin", chat="synth", alone=False)
+    graph = StateGraph(MessagesState, context_schema=dict)
+    graph.add_node("tools", ToolNode([who_can_see_tool(read, model="Slim", channel=None)]))
+    graph.add_edge(START, "tools")
+    call = {"type": "tool_call", "name": NAME, "args": {"about": "models"}, "id": "call"}
+    asked_of = [HumanMessage("Who reads this?"), AIMessage("", tool_calls=[call])]
+    messages = (await graph.compile().ainvoke({"messages": asked_of}, context={"run_id": "run-1"}))["messages"]
+    result = messages[-1]
+    assert "The IT company that runs" in result.content and "Hostwell" not in result.content + str(result.artifact)
+    remembered = filter_messages_for_memory([*messages, AIMessage("The IT company that runs your company's server can.")])
+    assert [message.type for message in remembered] == ["human", "ai"]
+    assert "Hostwell" not in str([message.content for message in remembered])
 
 
 @pytest.mark.asyncio

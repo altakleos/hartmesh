@@ -103,6 +103,34 @@ def test_one_company_s_day_stands_for_no_other(pack):  # noqa: F811
     assert note("own", language="zh") == ["依据各公司自行公布的信息，何时查阅尚不清楚。"]
 
 
+@pytest.mark.parametrize("administrator", [False, True])
+def test_the_page_lists_each_of_several_recipients(pack, administrator):  # noqa: F811
+    company(pack.root, "larkspur", model_providers=["direct"], runs=["direct:alone"], facts=HERE)
+    found = page(pack, administrator=administrator)["models"]
+    assert "Whichever model you choose, what you write can reach all 4 companies below: when one model can't answer, another does." in said(found)
+    assert box(found)[0] == "It could be handled in any country"
+    known = facts(found)
+    assert list(known) == ["Rillgate Works", "Fallowmere", "Oakrun", "Larkspur"]
+    assert "Alone" in known["Larkspur"]["Runs"]
+
+
+@pytest.mark.parametrize("administrator", [False, True])
+def test_the_page_without_any_company_descriptions(tmp_path, administrator):
+    provider(tmp_path, "relay", "own", passes_on=True)
+    provider(tmp_path, "direct", "alone")
+    pack = Pack(tmp_path)  # noqa: F811
+    pack.models = [row("own"), row("alone", model_provider="direct", api_key="$DIRECT_KEY")]
+    found = page(pack, administrator=administrator)["models"]
+    # With no company file, each entry carries what its provider is called.
+    known = facts(found)
+    assert list(known) == ["Relay", "Direct"]
+    for company_facts in known.values():
+        assert {company_facts[label] for label in ("Based in", "Trains AI with it")} == {"Not known"}
+        assert company_facts["Handles it in"] == "Not known. It could be any country"
+    assert box(found)[0] == "It could be handled in any country"
+    assert not [block for block in found if block["kind"] == "note"]
+
+
 def test_nothing_steps_in_where_one_model_is_on(pack):  # noqa: F811
     assert not any("when one model can't answer" in text for text in said(page(only(pack, "passed"))["models"]))
 

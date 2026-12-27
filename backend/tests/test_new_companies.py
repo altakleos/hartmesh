@@ -264,6 +264,33 @@ def test_a_model_somebody_switched_off_brings_nobody(admin, key_pack, remote):  
     assert not is_on(admin, name)
 
 
+def test_the_recipients_shown_track_a_company_key_through_its_life(admin, app, pack, catalogue, remote):  # noqa: F811
+    """The added model is run by a company which no other description mentions."""
+    model = f"{ADD['provider']}:{IDS[1]}"
+    others = {name: replace(found, runs=tuple(run for run in found.runs if run != model)) for name, found in pack.recipients.items()}
+    app.state.connection_service.model_providers = replace(pack, recipients={**others, "newcomer": Recipient("newcomer", "Newcomer", runs=(model,))})
+
+    def everybody() -> set[str]:
+        return {entry["name"] for entry in admin.get("/api/where-text-goes").json()["companies"]}
+
+    def switches() -> dict:
+        answer = admin.get(PER_MODEL).json()
+        called = {entry["ref"]: entry["name"] for entry in answer["companies"]}
+        return {found["name"]: ([called[ref] for ref in found["adds"]], [called[ref] for ref in found["drops"]]) for found in answer["models"]}
+
+    before, switched = everybody(), switches()
+    assert "Newcomer" not in before
+    key = last(admin.post(KEYS, json={**ADD, "companies": ["company:newcomer"]}))["id"]
+    added, with_key = everybody(), switches()
+    assert added == before | {"Newcomer"}
+    (brought,) = set(with_key) - set(switched)
+    assert with_key[brought] == ([], ["Newcomer"])
+    assert last(admin.put(f"{KEYS}/{key}", json={"key": "another-stand-in-key-1234"}))["replaced"] is True
+    assert (everybody(), switches()) == (added, with_key)
+    assert admin.delete(f"{KEYS}/{key}").status_code == 200
+    assert (everybody(), switches()) == (before, switched)
+
+
 def test_a_new_key_for_an_address_that_changed_is_checked_too(admin, app, key_pack, catalogue, remote):  # noqa: F811
     """No other provider sees the old key, so its models are off until there is a new one: then the text goes elsewhere."""
     key = last(admin.post(KEYS, json={**ADD, "companies": ["company:newcomer"]}))["id"]

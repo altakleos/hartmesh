@@ -30,7 +30,9 @@ from app.connections import sign_in_routes as routes
 from app.connections.store import ConnectionRefusal
 from app.gateway import first_page
 from deerflow.agent_instances.contract import AgentDenied, PrincipalRef
+from deerflow.agent_instances.sharing import change_person
 from deerflow.config import agents_api_config, app_config, synth_start
+from deerflow.persistence.agent_instances.model import AgentInstanceRow
 from deerflow.persistence.postgres_schema import dsn_with_search_path
 from deerflow.persistence.service_connections.model import ConnectionServiceRow, ServiceConnectionRow, ServiceSignInRow, SynthConnectionGrantRow
 
@@ -382,6 +384,28 @@ async def test_somebody_elses_private_synth_gets_no_switch_and_no_name(real, mon
         assert db.scalars(sa.select(ServiceConnectionRow.owner_user_id)).all() == [peer]
     line = await told(real, user=peer, monkeypatch=monkeypatch)
     assert (line["outcome"], line["switched_on"], line["synth"]) == ("connected", False, None)
+
+
+@pytest.mark.parametrize("meanwhile", ["nothing", "deleted", "no-longer-shared"])
+async def test_a_sign_in_ending_after_the_synth_is_out_of_reach_grants_it_nothing(real, meanwhile, monkeypatch):
+    owner, peer = real.world.owner, real.world.peer
+    synth = await real.world.synth("shared", peer)
+    url = await begin(real, synth.id, user=peer)
+    if meanwhile == "deleted":
+        async with real.world.sf() as session, session.begin():
+            (await session.get(AgentInstanceRow, synth.id)).status = "deleted"
+    elif meanwhile == "no-longer-shared":
+        await change_person(real.agents, actor=PrincipalRef("human", owner), instance_id=synth.id, user_id=peer, share=False)
+    await come_back(real, url, user=peer)
+    with real.sessions() as db:
+        assert db.scalars(sa.select(ServiceConnectionRow.owner_user_id)).all() == [peer]
+    line = await told(real, user=peer, monkeypatch=monkeypatch)
+    if meanwhile == "nothing":
+        # The control: with nothing changed meanwhile, this return grants the synth the service.
+        assert given(real) == ["with"] and line["switched_on"] is True
+    else:
+        assert given(real) == []
+        assert (line["outcome"], line["switched_on"], line["synth"]) == ("connected", False, None)
 
 
 def given(here):

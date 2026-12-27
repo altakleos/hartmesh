@@ -401,39 +401,59 @@ describe("the question at a switch", () => {
       [[RELAY, STEADY]],
       [STEADY],
       "Everyone's chats can then go to Steady Works, based in Farshore,",
+      "之后，所有人的对话都可能发送给 Steady Works（总部位于Farshore），",
     ],
     [
       [[RELAY, OWNED]],
       [OWNED],
       "Everyone's chats can then go to Twofold, based in the Bay, but its owner is in Farshore,",
+      "之后，所有人的对话都可能发送给 Twofold（总部位于the Bay，但其母公司位于Farshore），",
     ],
     [
       [[RELAY, company("Plain")]],
       [company("Plain")],
       "Everyone's chats can then go to Plain,",
+      "之后，所有人的对话都可能发送给 Plain，",
     ],
     [
       [[NEWCOMER, STEADY]],
       [NEWCOMER, STEADY],
       "Everyone's chats can then go to Newcomer and Steady Works, too,",
+      "之后，所有人的对话也都可能发送给 Newcomer 和 Steady Works，",
     ],
     [
       TWO,
       [STEADY, NEWCOMER],
       "Everyone's chats can then go to Steady Works or Newcomer,",
+      "之后，所有人的对话都可能发送给 Steady Works 或 Newcomer，",
     ],
     [
       [[RELAY, ONWARD]],
       [ONWARD],
       "Everyone's chats can then also go to other companies, and it isn't known which ones,",
+      "之后，所有人的对话还可能被转交给其他公司，具体是哪些尚不清楚，",
     ],
     [
       [[RELAY, ONWARD]],
       [RELAY, ONWARD],
       "Everyone's chats can then go to Relayco and other companies that aren't known, too,",
+      "之后，所有人的对话也都可能发送给 Relayco 和尚不清楚的其他公司，",
     ],
-  ])("%#", (ways, added, text) => {
+    [
+      [[company("Plainhost", { kind: "provider" })]],
+      [company("Plainhost", { kind: "provider" })],
+      "Everyone's chats can then go to Plainhost,",
+      "之后，所有人的对话都可能发送给 Plainhost，",
+    ],
+    [
+      [[company("box.test", { kind: "address" })]],
+      [company("box.test", { kind: "address" })],
+      "Everyone's chats can then go to box.test,",
+      "之后，所有人的对话都可能发送给 box.test，",
+    ],
+  ])("%#", (ways, added, text, chinese) => {
     expect(bringsText(of({ ways }).ways, added, en)).toBe(text);
+    expect(bringsText(of({ ways }).ways, added, zh)).toBe(chinese);
   });
   it("says who gets nothing more", () => {
     expect(dropsText([], en)).toBeNull();

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import shutil
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -275,3 +276,106 @@ def test_the_check_of_a_customers_file_says_the_same(ready, installed, cn, capsy
     assert cli.main(["models", "--check", str(proposed)]) == 0
     report = json.loads(capsys.readouterr().out)
     assert report["marks"] == [f"the mark would switch off passed. {COUNTED}"]
+
+
+# Each entry spoils a file of its own, so a message can be traced to it: what is written, and the key to be named.
+FAULTY = {
+    "format": ({"format": 2}, "format"),
+    "identity": ({"id": "marker"}, "id"),
+    "nameless": ({"name": None}, "name"),
+    "providers": ({"model_providers": "marker"}, "model_providers"),
+    "makers": ({"makers": [7]}, "makers"),
+    "runs": ({"runs": ["marker"]}, "runs"),
+    "search": ({"web_search": ["mar ker"]}, "web_search"),
+    "read": ({"read": "marker"}, "read"),
+    "sources": ({"sources": ["http://marker.test"]}, "sources"),
+    "based": ({"facts": {"based_in": "marker"}}, "facts.based_in"),
+    "owner": ({"facts": {"owner_in": "XX"}}, "facts.owner_in"),
+    "handles": ({"facts": {"handles_in": {"places": ["marker"]}}}, "facts.handles_in"),
+    "trains": ({"facts": {"trains": "marker"}}, "facts.trains"),
+    "note": ({"facts": {"trains_note": "marker"}}, "facts.trains_note"),
+    "through": ({"through": {"relay": {"trains": "marker"}}}, "through.relay.trains"),
+}
+
+
+def faulty_companies(root: Path) -> None:
+    for stem, (change, _) in FAULTY.items():
+        record = {"format": 1, "id": stem, "name": stem.title(), **change}
+        put(root, f"companies/{stem}.json", {name: value for name, value in record.items() if value is not None})
+
+
+def assert_each_fault_is_named(lines: list[str]) -> None:
+    for stem, (_, field) in FAULTY.items():
+        assert any(line.startswith(f"models/companies/{stem}.json: {field}") for line in lines), (stem, field)
+    assert not any("marker" in line.lower() or "mar ker" in line for line in lines)
+
+
+def test_each_broken_company_description_is_pointed_out_by_both_commands(ready, installed, cn, capsys, monkeypatch, tmp_path):  # noqa: F811
+    for root in (installed.root / "pack", tmp_path / "next"):
+        write_pack(root)
+        faulty_companies(root)
+    installed.start()
+    code, report = cn()
+    assert code == 0, report
+    assert_each_fault_is_named(report["companies"])
+    assert_each_fault_is_named(candidate(tmp_path / "next", capsys, monkeypatch)["companies"])
+
+
+def test_startup_survives_broken_company_descriptions_and_logs_where(ready, tmp_path, caplog):
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+    from support.provider_app import build
+
+    from deerflow.mcp.service_catalog import reset_configured_service_catalog
+    from deerflow.persistence.base import Base
+
+    root = write_pack(tmp_path / "pack")
+    faulty_companies(root)
+    put(root, "pack.json", {"format": 2, "revision": "r1"})
+    engine = create_engine("sqlite://")
+    Base.metadata.create_all(engine)
+    reset_configured_service_catalog()
+    try:
+        service = build(root, sessionmaker(engine))
+        with caplog.at_level(logging.WARNING):
+            service.startup()
+    finally:
+        reset_configured_service_catalog()
+    assert service.started
+    assert_each_fault_is_named([record.getMessage().removeprefix("connections: ") for record in caplog.records])
+    # Three of the spoilt files are not loaded at all; the rest are, short of what was spoilt.
+    assert set(service.model_providers.recipients) == {"rillgate-works", "fallowmere", *FAULTY} - {"format", "identity", "nameless"}
+
+
+# A list spoilt in one of these ways stops a start, so only the two checks can report it.
+LIST_FAULTS = {
+    "starts_off": ({"starts_off": "marker"}, {}, "starts_off"),
+    "good_for": ({"good_for": "marker"}, {}, "good_for"),
+    "listed": ({"pricing": {"currency": "AAA", "input_per_million": 1, "output_per_million": 1, "listed": "marker"}}, {}, "pricing.listed"),
+    "included": ({}, {"included": "marker"}, "included"),
+    "default marked": ({"starts_off": True}, {"default": "own"}, "default"),
+}
+
+
+@pytest.mark.parametrize("fault", LIST_FAULTS)
+def test_checking_a_new_pack_refuses_a_broken_model_list_and_says_why(ready, installed, cn, capsys, monkeypatch, tmp_path, fault):  # noqa: F811
+    model, shared, field = LIST_FAULTS[fault]
+    root = write_pack(tmp_path / "next")
+    (root / "models/models.yaml").write_text(yaml.safe_dump({"format": 2, "models": [row("own", **model), row("passed")], **shared}), encoding="utf-8")
+    found = candidate(root, capsys, monkeypatch)
+    assert found["verdict"] == "attention"
+    assert field in found["models_refused"] and "marker" not in found["models_refused"]
+
+
+@pytest.mark.parametrize("fault", LIST_FAULTS)
+def test_a_check_against_an_installed_pack_with_a_broken_list_says_why(ready, installed, cn, capsys, tmp_path, fault):  # noqa: F811
+    """``cn models --check`` renders with the installed pack, whose list was broken after the start."""
+    from app.connections import cli
+
+    model, shared, field = LIST_FAULTS[fault]
+    (tmp_path / "pack" / "models/models.yaml").write_text(yaml.safe_dump({"format": 2, "models": [row("own", **model), row("passed")], **shared}), encoding="utf-8")
+    proposed = tmp_path / "proposed.yaml"
+    proposed.write_text(yaml.safe_dump({"format": 2, "models": [row("passed")]}), encoding="utf-8")
+    assert cli.main(["models", "--check", str(proposed)]) == 1
+    error = json.loads(capsys.readouterr().out)["error"]
+    assert field in error and "marker" not in error
