@@ -225,6 +225,20 @@ async def test_retirement_waits_for_docker_to_finish(fixture):
         discard_sandbox_lease_manager(daemon.provider)
 
 
+def test_the_end_of_an_account_waits_for_docker_to_finish(fixture):
+    """The Gateway's own loop asks for this after an account is turned off; no request or command waits for it."""
+    from deerflow.sandbox.lease import discard_sandbox_lease_manager
+
+    daemon = RemovingDaemon(fixture, seconds=0.4)
+    daemon.park()
+    daemon.local.list_running = lambda *, strict: []
+    try:
+        assert daemon.provider.stop_for_user("alice") == 0
+        assert daemon.effects == STOP_ONCE and not daemon.provider._warm_pool
+    finally:
+        discard_sandbox_lease_manager(daemon.provider)
+
+
 def test_deleting_a_conversation_does_not_wait(stuck):
     from deerflow.community.aio_sandbox.aio_sandbox_provider import SandboxCleanupIncompleteError
 
