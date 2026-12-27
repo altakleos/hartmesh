@@ -45,7 +45,8 @@ jobs:
     uses: ./.github/workflows/backend-blocking-io-tests.yml
 
   frontend-unit-tests:
-    needs: scope
+    # Short, so it asks for runners after the long jobs have theirs.
+    needs: [scope, lint]
     if: needs.scope.outputs.frontend != 'false'
     uses: ./.github/workflows/frontend-unit-tests.yml
 
@@ -105,7 +106,8 @@ jobs:
     uses: ./.github/workflows/message-search-measurement.yml
 
   replay-e2e:
-    needs: scope
+    # Short, so it asks for runners after the long jobs have theirs.
+    needs: [scope, lint]
     if: contains(fromJSON(needs.scope.outputs.specialized), 'replay-e2e.yml') || contains(fromJSON(needs.scope.outputs.specialized), '*')
     uses: ./.github/workflows/replay-e2e.yml
 
@@ -125,7 +127,8 @@ jobs:
     uses: ./.github/workflows/skill-script-tests.yml
 
   title-search-measurement:
-    needs: scope
+    # Short, so it asks for runners after the long jobs have theirs.
+    needs: [scope, lint]
     if: contains(fromJSON(needs.scope.outputs.specialized), 'title-search-measurement.yml') || contains(fromJSON(needs.scope.outputs.specialized), '*')
     uses: ./.github/workflows/title-search-measurement.yml
 

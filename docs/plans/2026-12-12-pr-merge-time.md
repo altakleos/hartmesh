@@ -269,6 +269,17 @@ Playwright cuts parts by test count. The WebKit phone parts therefore carry
 when one part drifts well past the others. A Playwright release that dropped the
 variable would go back to equal counts and still run every test.
 
+## Short jobs start later
+
+A full queue run wants about 68 jobs at once and the organisation runs 60. All
+of them ask in the same second, so GitHub picks which wait, and a long job that
+waits ends the run that much later. The browser matrix `e2e-tests` therefore
+runs six jobs at once, and the frontend unit tests, the replay tests and the
+title search measurement start after `lint`. Replaying the job times of eight
+full queue runs from 2026-12-26 and 27, each alone on the runners, this saved a
+median of 0.6 minutes and at most 1.3. It does not make a run alone on the
+runners shorter than its longest job.
+
 ## Test cost and reliability
 
 In [run 48924828848](https://github.com/altakleos/hartmesh/actions/runs/48924828848)
