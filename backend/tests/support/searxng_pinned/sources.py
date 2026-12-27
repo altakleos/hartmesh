@@ -1,7 +1,7 @@
 """Stand-in sources for the pinned SearXNG, run inside its container on 127.0.0.1.
 
 The path names the source; ``modes.json`` beside this file says how each one
-answers: ``results``, ``empty`` or ``refuse``. It is read on every request, so
+answers: ``results``, ``empty``, ``refuse``, or the address of its one result. It is read on every request, so
 the test changes an answer by rewriting the file.
 """
 
@@ -22,8 +22,9 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             return
         rows = []
-        if mode == "results":
-            row = {"url": f"https://example.org/{name}", "title": f"Result from {name}", "content": "A result."}
+        if mode == "results" or mode.startswith("https://"):
+            url = mode if mode.startswith("https://") else f"https://example.org/{name}"
+            row = {"url": url, "title": f"Result from {name}", "content": "A result."}
             if name.startswith("i"):
                 row.update(img_src=f"https://example.org/{name}.png", template="images.html")
             rows.append(row)

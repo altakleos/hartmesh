@@ -347,6 +347,12 @@ services:
     # its arguments; invoked through `sh` because the bundle carries no exec
     # bits.
     entrypoint: ["sh", "/opt/hartmesh/searxng/run.sh"]
+    # Compose does not see a change inside a mounted file, so an `up` over a
+    # healthy container would leave it on the previous configuration. This is
+    # the digest of the files in searxng/: it changes with them, and Compose
+    # then recreates the service once. The tests give the new value.
+    labels:
+      hartmesh.searxng-config: "e4da9a6e07eafea8"
     # Every query goes to the three engines settings.yml names and nowhere
     # else, from this container's address; the JSON API is the only thing
     # the Gateway calls, and nothing is published.

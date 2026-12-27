@@ -21,6 +21,7 @@ import shutil
 import subprocess
 import time
 import uuid
+from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -179,23 +180,25 @@ async def test_the_four_outcomes_against_the_pinned_image(monkeypatch, caplog, i
     assert not caplog.records
 
 
-def test_the_bundled_instance_starts_with_no_network(tmp_path):
-    """The profile's own settings and script, on a container with no network at all.
-
-    The plugin table is held against the image's own here, so a moved pin that
-    adds or drops a plugin is read again rather than carried over unseen.
-    """
-
+def _bundle_copy(tmp_path) -> Path:
     bundle = tmp_path / "bundle"
-    shutil.copytree(ROOT / "deploy" / "compose" / "searxng", bundle)
+    shutil.copytree(ROOT / "deploy" / "compose" / "searxng", bundle, ignore=shutil.ignore_patterns("__pycache__"))
+    tmp_path.chmod(0o755)
     bundle.chmod(0o755)
     for path in bundle.iterdir():
         path.chmod(0o644)
+    return bundle
+
+
+@contextmanager
+def _bundled(bundle: Path, *extra: str):
+    """The bundle's script and settings, on a container with no network at all."""
+
     name = f"standin-searxng-{uuid.uuid4().hex[:8]}"
     _docker(
         "run", "-d", "--name", name, "--network", "none", "--user", "1000:1000", "--read-only",
         "--tmpfs", "/etc/searxng:mode=1777", "--tmpfs", "/tmp:mode=1777", "--tmpfs", "/var/cache/searxng:mode=1777",
-        "-v", f"{bundle}:/opt/hartmesh/searxng:ro",
+        "-v", f"{bundle}:/opt/hartmesh/searxng:ro", *extra,
         "--entrypoint", "sh", _pinned_image(), "/opt/hartmesh/searxng/run.sh",
     )  # fmt: skip
     try:
@@ -203,11 +206,51 @@ def test_the_bundled_instance_starts_with_no_network(tmp_path):
         while _docker("exec", name, "wget", "-qO-", "http://127.0.0.1:8080/healthz", check=False) != "OK":
             assert time.monotonic() < deadline, "the bundled SearXNG did not start: " + _docker("logs", name, check=False)[-400:]
             time.sleep(0.5)
+        yield name
+    finally:
+        _docker("rm", "-f", name, check=False)
+
+
+def test_the_bundled_plugin_cleans_addresses_before_results_are_merged(tmp_path):
+    """Two engines report one page under different tracking parameters: one result."""
+
+    bundle = _bundle_copy(tmp_path)
+    settings = yaml.safe_load((bundle / "settings.yml").read_text(encoding="utf-8"))
+    standins = _settings()
+    settings["use_default_settings"] = standins["use_default_settings"]
+    settings["engines"] = [engine for engine in standins["engines"] if engine["name"] in ("standin wa", "standin wb")]
+    (bundle / "settings.yml").write_text(yaml.safe_dump(settings), encoding="utf-8")
+    sources = tmp_path / "sources"
+    sources.mkdir()
+    shutil.copy(SUPPORT / "sources.py", sources / "sources.py")
+    modes = {"wa": "https://example.org/page?id=7&srsltid=one", "wb": "https://example.org/page?utm_source=b&id=7"}
+    (sources / "modes.json").write_text(json.dumps(modes), encoding="utf-8")
+    sources.chmod(0o755)
+    for path in sources.iterdir():
+        path.chmod(0o644)
+    engine = f"{SUPPORT / 'standin_engine.py'}:/usr/local/searxng/searx/engines/standin_engine.py:ro"
+    with _bundled(bundle, "-v", engine, "-v", f"{sources}:/standin:ro") as name:
+        _docker("exec", "-d", name, "python3", "/standin/sources.py", str(SOURCE_PORT))
+        time.sleep(1)
+        reply = json.loads(_docker("exec", name, "wget", "-qO-", "http://127.0.0.1:8080/search?q=standin&format=json"))
+        (row,) = reply["results"]
+        assert row["url"] == "https://example.org/page?id=7"
+        assert sorted(row["engines"]) == ["standin wa", "standin wb"]
+
+
+def test_the_bundled_instance_starts_with_no_network(tmp_path):
+    """The profile's own settings and script, on a container with no network at all.
+
+    The plugin table is held against the image's own here, so a moved pin that
+    adds or drops a plugin is read again rather than carried over unseen.
+    """
+
+    bundle = _bundle_copy(tmp_path)
+    with _bundled(bundle) as name:
         done = subprocess.run([DOCKER, "logs", name], capture_output=True, text=True, timeout=60, check=True)
         assert "https://" not in done.stdout + done.stderr, "the start tried an outside address"
         theirs = yaml.safe_load(_docker("exec", name, "cat", "/usr/local/searxng/searx/settings.yml"))["plugins"]
         del theirs["searx.plugins.tracker_url_remover.SXNGPlugin"]
         ours = yaml.safe_load((bundle / "settings.yml").read_text(encoding="utf-8"))["plugins"]
+        assert ours.pop("hartmesh_tracking.SXNGPlugin") == {"active": True}
         assert ours == theirs
-    finally:
-        _docker("rm", "-f", name, check=False)
