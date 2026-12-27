@@ -64,9 +64,9 @@ ordinary length or safety outcome. Match known finish reasons regardless of
 case; an unknown one never confirms a call. A completed Responses reply needs no Chat Completions finish reason.
 Keep finish reasons on null Chat deltas. Drop a repeat of the same Chat reason
 before chunks merge: LangChain joins them and hides the cap. Match supplied completion IDs
-and choice indices before conversion. An empty completion or call ID is not known yet. A Chat tool index must be unique in
-its frame and refer to one call across frames. Only a single call that arrives
-whole may omit it. Null arguments throughout mean none. Each call needs a name and must
+and choice indices before conversion. An empty completion or call ID is not known yet. A Chat tool index refers to one
+call for the whole stream. It may occur several times in a frame (see
+"Streamed Chat tool fragments"). Only a single call that arrives whole may omit it. Null arguments throughout mean none. Each call needs a name and must
 not carry a custom marker beside its function payload. Keep this state per stream. Check Responses envelopes on the
 request-local SDK stream before conversion discards failure events or hides
 a contradiction between the event type and payload. Match streamed function
@@ -75,6 +75,27 @@ Check the actual converted tool indices and require complete argument
 objects before dispatch. Never rely on the SDK repairing partial JSON. Keep
 the argument data request-local and out of terminal metadata. Preserve both header
 modes and keep concurrent calls independent. Test both APIs with bound tools.
+
+#### Streamed Chat tool fragments (`tool_call_fragments.py`)
+
+Do not reject a call for the way its text was split. OpenAI's schema allows an
+index to repeat inside a frame, and some servers use that. LangChain's
+`merge_lists` merges later frames into the opening one but leaves duplicates
+within the opening frame unmerged, which loses arguments. `ToolCallFragments`
+closes that gap: `_normalize_chat_chunk` merges by index ahead of the converter,
+so everything downstream reads the same merged chunks and the guard checks
+finished calls. An adapter with its own converter must run that method exactly
+once per frame.
+
+- The known ID repeated with the whole name so far says the name again. Any
+  other name is a fragment, also a repeated name without the ID. If a fragment
+  with the ID equals the name so far, it counts as said again.
+- Keep only ID and name between frames. Do not rejoin arguments or hold a frame.
+- `StreamRejection` names the first fault. The guard stores it under
+  `stream_rejection_reason` and logs it once, beside the model and completion
+  ID. Never add anything the model or a tool wrote to either place.
+
+Coverage: `tests/test_tool_call_fragments.py`.
 
 Both MiniMax wizard presets use `PatchedChatMiniMax`. Replay assistant
 `reasoning_content` with the shared payload helpers after serialization.
