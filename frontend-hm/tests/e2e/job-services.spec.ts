@@ -572,6 +572,44 @@ test("nobody leaves for a service before the file they gave is there @phone", as
   await expect(page.getByText("Allow it?")).toBeVisible();
 });
 
+test("nobody leaves for a service before a file for the message is noted @phone", async ({
+  page,
+  baseURL,
+}) => {
+  const { state, open } = await arrange(page, baseURL!, shop(), {
+    needs: [LIST, NEED],
+  });
+  let done: () => void = () => undefined;
+  state.uploadGate = new Promise<void>((resolve) => (done = resolve));
+  const noted: string[] = [];
+  await page.route("**/api/agent-instances/*/job/files/0", (route) => {
+    noted.push((route.request().postDataJSON() as { name: string }).name);
+    return route.fulfill({ status: 204 });
+  });
+  await open();
+  const chooser = page.waitForEvent("filechooser");
+  await page.getByRole("button", { name: "Add a file: A seed list" }).click();
+  await (
+    await chooser
+  ).setFiles({
+    name: "seeds.txt",
+    mimeType: "text/plain",
+    buffer: Buffer.from("Beans"),
+  });
+  await page.getByRole("button", { name: words.en.connect }).click();
+  await page
+    .getByRole("dialog", { name: words.en.question })
+    .getByRole("button", { name: words.en.next, exact: true })
+    .click();
+  // Long enough for a page that does not wait.
+  await page.waitForTimeout(500);
+  await expect(page.getByText("Allow it?")).toHaveCount(0);
+  expect(noted).toEqual([]);
+  done();
+  await expect(page.getByText("Allow it?")).toBeVisible();
+  expect(noted).toEqual(["seeds.txt"]);
+});
+
 for (const [language, copy] of Object.entries(words) as ["en" | "zh", Copy][])
   test(`a file refused while the question is open is said there, ${language} @phone`, async ({
     page,

@@ -98,17 +98,19 @@ export type TextInputContext = {
  * What the person attaches by an act of theirs, as they do it: choosing,
  * pasting, dropping or picking a saved file. What a draft, a refused message or
  * a continued conversation puts back into the message is never told here.
+ * A file of the browser's is told as itself, so that it can be found among the
+ * message's attachments; it may still be refused. A saved file is its name.
  */
 export type PersonAttached = {
-  report: (names: string[]) => void;
-  subscribe: (listener: (names: string[]) => void) => () => void;
+  report: (files: (File | string)[]) => void;
+  subscribe: (listener: (files: (File | string)[]) => void) => () => void;
 };
 
 function createPersonAttached(): PersonAttached {
-  const listeners = new Set<(names: string[]) => void>();
+  const listeners = new Set<(files: (File | string)[]) => void>();
   return {
-    report: (names) => {
-      for (const listener of listeners) listener(names);
+    report: (files) => {
+      for (const listener of listeners) listener(files);
     },
     subscribe: (listener) => {
       listeners.add(listener);
@@ -641,7 +643,7 @@ export const PromptInput = ({
   const personAttached = controller?.personAttached;
   const tell = useCallback(
     (files: readonly File[] | FileList) =>
-      personAttached?.report(Array.from(files, (file) => file.name)),
+      personAttached?.report(Array.from(files)),
     [personAttached],
   );
   const remove = usingProvider ? controller.attachments.remove : removeLocal;

@@ -400,19 +400,116 @@ test("an oversized library file is reported on its own row", async ({
   expect(saves).not.toContain("PUT files/1");
 });
 
-test("after an oversized attachment the card still wants the file", async ({
-  page,
-}) => {
-  const { state } = await arrange(page);
-  state.uploadRefusal = "file-too-large";
+/** The card stands as before the choice: it asks, and nothing was saved. */
+async function stillAsks(page: Page, saves: string[]) {
+  await page.waitForTimeout(500);
+  await expect(add(page, "A seed list")).toBeVisible();
+  await expect(card(page)).toContainText("Gardener gets it with your message.");
+  await expect(card(page)).not.toContainText("seeds.txt");
+  expect(saves).not.toContain("PUT files/0");
+}
+
+for (const [refusal, reason] of [
+  ["file-too-large", "seeds.txt is larger than 64 MiB"],
+  ["file-write-failed", "seeds.txt could not be saved."],
+] as const)
+  test(`a message file refused as ${refusal} leaves its row asking @phone`, async ({
+    page,
+  }) => {
+    const { state, saves } = await arrange(page);
+    state.uploadRefusal = refusal;
+    await page.goto(path + "?welcome=1");
+    await choose(page, "A seed list", "seeds.txt");
+    // Said once, by the message box.
+    const said = page.getByRole("alert").filter({ hasText: reason });
+    await expect(said).toHaveCount(1);
+    await stillAsks(page, saves);
+    await expect(page.getByText(reason)).toHaveCount(1);
+    // On a phone the message box covers the row until it is scrolled up.
+    await add(page, "A seed list").evaluate((button) =>
+      button.closest("li")!.scrollIntoView({ block: "start" }),
+    );
+    await page.screenshot({
+      path: `test-results/card-refused-${refusal}-${test.info().project.name}.png`,
+    });
+  });
+
+test("a second try that the message box takes is noted", async ({ page }) => {
+  const { state, saves } = await arrange(page);
+  state.uploadRefusal = "file-write-failed";
   await page.goto(path + "?welcome=1");
   await choose(page, "A seed list", "seeds.txt");
-  await expect(
-    page.getByRole("alert").filter({ hasText: "seeds.txt is larger than 64" }),
-  ).toBeVisible();
-  await box(page).press("Enter");
-  await expect(add(page, "A seed list")).toBeVisible();
-  await expect(card(page)).not.toContainText("seeds.txt");
+  await stillAsks(page, saves);
+  state.uploadRefusal = null;
+  await page.getByRole("button", { name: /try again|retry/i }).click();
+  await expect(card(page)).toContainText(
+    "seeds.txt is attached to your message below.",
+  );
+  await expect.poll(() => saves).toContain("PUT files/0");
+});
+
+test("a message that takes no more files leaves the row asking", async ({
+  page,
+}) => {
+  const { saves } = await arrange(page);
+  await page.route("**/api/threads/*/uploads/limits", (route) =>
+    route.fulfill({
+      json: { max_files: 0, max_file_size: 100, max_total_size: 100 },
+    }),
+  );
+  await page.goto(path + "?welcome=1");
+  await choose(page, "A seed list", "seeds.txt");
+  await expect(page.getByText("1 file was not added.")).toBeVisible();
+  await stillAsks(page, saves);
+});
+
+test("an app bundle chosen for a row leaves it asking", async ({ page }) => {
+  const { saves } = await arrange(page);
+  await page.goto(path + "?welcome=1");
+  const chooser = page.waitForEvent("filechooser");
+  await add(page, "A seed list").click();
+  await (
+    await chooser
+  ).setFiles({
+    name: "Seeds.app",
+    mimeType: "",
+    buffer: Buffer.from("x"),
+  });
+  await stillAsks(page, saves);
+});
+
+test("of several files only one that was taken is noted", async ({ page }) => {
+  const { state, saves } = await arrange(page);
+  await page.route(/\/files\/operations\?/, (route) =>
+    route.request().postDataBuffer()?.includes('filename="bad.txt"')
+      ? route.fulfill({ status: 413, json: { reason: "file-too-large" } })
+      : route.fallback(),
+  );
+  await page.goto(path + "?welcome=1");
+  const chooser = page.waitForEvent("filechooser");
+  await add(page, "A seed list").click();
+  await (await chooser).setFiles([file("bad.txt"), file("good.txt")]);
+  await expect.poll(() => saves).toContain("PUT files/0");
+  expect(state.instance.job!.given["0"]).toBe("good.txt");
+  await expect(card(page)).toContainText(
+    "good.txt is attached to your message below.",
+  );
+});
+
+test("a message file counts once it is there, and not if removed before", async ({
+  page,
+}) => {
+  const { state, saves } = await arrange(page);
+  let done: () => void = () => undefined;
+  state.uploadGate = new Promise<void>((resolve) => (done = resolve));
+  await page.goto(path + "?welcome=1");
+  await choose(page, "A seed list", "seeds.txt");
+  await expect(page.getByTitle("seeds.txt")).toBeVisible();
+  await stillAsks(page, saves);
+  await page.locator("form").getByRole("button", { name: "Cancel" }).click();
+  done();
+  await expect(page.getByTitle("seeds.txt")).toHaveCount(0);
+  await stillAsks(page, saves);
 });
 
 /** Two files for a message: nothing but a row's button says which one a file is. */

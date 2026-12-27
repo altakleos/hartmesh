@@ -2951,7 +2951,7 @@ export function InputBox({
         }
         if (accepted.length > 0) {
           attachments.add(accepted);
-          personAttached.report(accepted.map((file) => file.name));
+          personAttached.report(accepted);
         }
         return;
       }

@@ -167,6 +167,13 @@ export function useConversationAttachments({
   const unsavedPartIds = attachments.files.flatMap((part) =>
     stored.has(mapping.current.parts.get(part.id) ?? "") ? [] : [part.id],
   );
+  /**
+   * The files of the message that are not taken: refused, failed or on their
+   * way. One held back until an answer ends counts as taken.
+   */
+  const untakenPartIds = unsavedPartIds.filter(
+    (id) => mapping.current.parts.get(id) !== null,
+  );
   const uploading =
     transfers.rows.some((row) => row.status === "uploading") ||
     (!!instanceId &&
@@ -208,6 +215,7 @@ export function useConversationAttachments({
     uploading,
     pendingPartIds,
     unsavedPartIds,
+    untakenPartIds,
     capture,
     restoreFiles,
     remove,
