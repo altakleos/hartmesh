@@ -14,7 +14,9 @@ product selects exactly what the same key in the environment would.
 
 from __future__ import annotations
 
+import contextlib
 import importlib.util
+import io
 import re
 import sys
 from collections.abc import Mapping
@@ -121,6 +123,30 @@ class ProfileRenderer:
             raise RenderRefused(str(exc)) from None
         customer, _, _ = self._inputs
         return customer is not None and customer.get("format") == 2
+
+    def lists_refused(self, environ: Mapping[str, str]) -> bool:
+        """Whether a start would be refused for the model lists on disk, and not for something else.
+
+        True when the render is refused as things are and passes on the bundled list alone.
+        """
+        import yaml
+
+        from deerflow.config.model_provider_catalog import load_providers
+
+        # A render reports on stderr what a start logs; this question has no use for it.
+        with contextlib.redirect_stderr(io.StringIO()):
+            try:
+                self.render(environ)
+                return False
+            except RenderRefused:
+                pass
+            root = (yaml.safe_load(self._template).get("product_pack") or {}).get("path")
+            bundled = (None, None, load_providers(root).providers)
+            try:
+                self._renderer.render_text(self._template, self._catalog, environ, inputs=bundled)
+            except self._renderer.RenderError:
+                return False
+        return True
 
     def render(self, environ: Mapping[str, str]) -> str:
         """The rendered config.yaml text for *environ*, exactly as gateway/run.sh would write it."""

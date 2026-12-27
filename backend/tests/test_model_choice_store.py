@@ -12,6 +12,7 @@ import asyncio
 import json
 import logging
 import os
+import shutil
 from datetime import UTC, datetime
 
 import pytest
@@ -22,7 +23,7 @@ from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session
 from test_migration_0059_synths import template as template  # noqa: F401 -- fixture
 from test_model_key_state_store import cn  # noqa: F401 -- fixture
-from test_move_saved_keys import ADMIN, OTHER, OWN_ADDRESS, SAVED, SEED, install, seeded  # noqa: F401 -- fixture
+from test_move_saved_keys import ADMIN, OTHER, OWN_ADDRESS, PROFILE, SAVED, SEED, install, seeded  # noqa: F401 -- fixture
 
 from app.gateway.provider_keys import company
 from app.gateway.provider_keys.cipher import WRAPPING_KEY_ENV
@@ -937,3 +938,61 @@ def test_cn_models_says_a_note_of_a_key_serving_only_rows_switched_off_is_not_in
     (line,) = report["states"]
     assert "refuses, reason unknown" in line and line.endswith("not in use: every model it serves is switched off")
     assert code == 0 and report["failing"] == []
+
+
+DEEPSEEK_ROW = {"name": "deepseek-v4", "display_name": "DeepSeek V4", "model": "deepseek-v4-pro", "model_provider": "deepseek", "api_key": "$DEEPSEEK_API_KEY"}
+LIST_REFUSED = "the model list on disk cannot be used"
+
+
+@pytest.mark.parametrize(
+    ("broken", "named"),
+    [(b"format: 2\nmodels: [", None), (b"format: 2\nmodels:\n- name: deepseek-v4\n", "models[0]"), (b"format: 2\nmodels: []\n# \xff\n", None), (None, None)],
+    ids=["yaml", "field", "encoding", "gone"],
+)
+def test_cn_models_says_the_operators_list_broke_after_the_start(install, cn, capsys, tmp_path, broken, named):  # noqa: F811
+    from app.connections import cli
+
+    listed = tmp_path / "models.yaml"
+    listed.write_text(yaml.safe_dump({"format": 2, "models": [DEEPSEEK_ROW]}), encoding="utf-8")
+    install.monkeypatch.setenv("HARTMESH_MODELS_FILE", str(listed))
+    seeded(install, DEEPSEEK_API_KEY=SEED)
+    install.start()
+    code, before = cn()
+    assert code == 0 and not any(LIST_REFUSED in line for line in before["running"])
+
+    if broken is None:
+        listed.unlink()
+    else:
+        listed.write_bytes(broken)
+    code, report = cn()
+    # The running report is as before, with one line more; the exit status says what it said.
+    assert code == 0 and report["returncode"] == 0 and report["failing"] == []
+    assert report["running"][:-1] == before["running"]
+    assert report["running"][-1].startswith(LIST_REFUSED) and f"`cn models --check {listed}` names the fault" in report["running"][-1]
+    # The command it names does.
+    assert cli.main(["models", "--check", str(listed)]) == 1
+    assert (named or str(listed)) in json.loads(capsys.readouterr().out)["error"]
+
+
+def test_cn_models_says_the_packs_list_broke_after_the_start(install, cn, capsys, tmp_path):  # noqa: F811
+    from app.connections import cli
+
+    pack = tmp_path / "pack"
+    (pack / "models").mkdir(parents=True)
+    # An identity pack, whose report a render writes to stderr.
+    shutil.copytree(PROFILE / "examples/product/identity", pack / "identity")
+    listed = pack / "models/models.yaml"
+    listed.write_text(yaml.safe_dump({"format": 2, "models": [DEEPSEEK_ROW]}), encoding="utf-8")
+    template = yaml.safe_load((install.profile / "config.yaml").read_text(encoding="utf-8"))
+    template["product_pack"] = {"path": str(pack)}
+    (install.profile / "config.yaml").write_text(yaml.safe_dump(template, sort_keys=False), encoding="utf-8")
+    seeded(install, DEEPSEEK_API_KEY=SEED)
+    install.start()
+
+    listed.write_text("format: 2\nmodels: [", encoding="utf-8")
+    capsys.readouterr()
+    assert cli.main(["models"]) == 0
+    said = capsys.readouterr()
+    assert said.err == ""
+    line = json.loads(said.out)["running"][-1]
+    assert line.startswith(LIST_REFUSED) and f"`cn pack --candidate {pack}` names the fault" in line

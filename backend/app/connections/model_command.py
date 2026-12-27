@@ -558,6 +558,8 @@ def inspect_models(options):
     if options.setting:
         raise CommandFault("invalid arguments")
     report = {"running": describe(policy, carried)}
+    if not options.check and (unreadable := _unreadable_lists(profile, running)):
+        report["running"].append(unreadable)
     if options.check:
         try:
             env = dict(os.environ, HARTMESH_MODELS_FILE=str(options.check))
@@ -576,6 +578,19 @@ def inspect_models(options):
         report.update(chosen)
         report.update(_recipients(running))
     return report
+
+
+def _unreadable_lists(profile, running):
+    """The line for model lists on disk that a start would now refuse, naming the command that names the fault; or None.
+
+    The exit status stays as it was: the running models still answer.
+    """
+    env = dict(os.environ)
+    if not profile.lists_refused(env):
+        return None
+    listed = profile.operator_models_file(env)
+    command = f"cn models --check {listed}" if listed else f"cn pack --candidate {(running.get('product_pack') or {}).get('path')}"
+    return f"the model list on disk cannot be used, so a Gateway start would refuse it; `{command}` names the fault"
 
 
 def _in_use(path: Path) -> dict:
