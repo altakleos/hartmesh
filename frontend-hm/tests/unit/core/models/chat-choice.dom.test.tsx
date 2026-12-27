@@ -230,17 +230,36 @@ describe("records by chat", () => {
     rs.resetModules();
     const here = await browser();
     const begun = await here.at("new-1", { isNew: true });
+    const chat = await here.at("one");
+    /** What a browser says of itself; nothing here asks the client to read. */
+    const happens = (event: string) =>
+      act(async () => {
+        window.dispatchEvent(new Event(event));
+      });
+    const picks = async (choice: Choice) => {
+      act(() => chat.now().choose(choice));
+      await waitFor(() => expect(server.rows.get("one")).toEqual(choice));
+    };
+
+    // Without a network a device keeps what it had, and reads anew once back.
+    // (One window stands for both, so the other's saves still go out.)
+    await happens("offline");
     act(() => begun.now().choose(SMALL));
     server.takes("new-1", begun.now().context);
-    await begun.go("one");
-    act(() => begun.now().choose(LARGE));
-    await waitFor(() => expect(server.rows.get("one")).toEqual(LARGE));
-
-    // The other device opens both from its list, and again after a reload.
-    await act(() => there.client.invalidateQueries());
+    await picks(LARGE);
+    expect(away.now().choice).toEqual(NOTHING);
+    await happens("online");
     await waitFor(() => expect(away.now().choice).toEqual(LARGE));
+    // Coming back to the window.
+    await picks(SMALL);
+    await happens("visibilitychange");
+    await waitFor(() => expect(away.now().choice).toEqual(SMALL));
+    // Opening a chat, one never seen there and then one seen before.
     await away.go("new-1");
     await waitFor(() => expect(away.now().choice).toEqual(SMALL));
+    await picks(LARGE);
+    await away.go("one");
+    await waitFor(() => expect(away.now().choice).toEqual(LARGE));
     rs.resetModules();
     const reloaded = await (await browser()).at("new-1");
     expect(reloaded.now().choice).toEqual(SMALL);

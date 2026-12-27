@@ -278,7 +278,7 @@ def test_the_check_of_a_customers_file_says_the_same(ready, installed, cn, capsy
     assert report["marks"] == [f"the mark would switch off passed. {COUNTED}"]
 
 
-# One fault to a file, so that each can be told from the others: the field, and what is written there.
+# Each entry spoils a file of its own, so a message can be traced to it: what is written, and the key to be named.
 FAULTY = {
     "format": ({"format": 2}, "format"),
     "identity": ({"id": "marker"}, "id"),
@@ -343,11 +343,11 @@ def test_startup_survives_broken_company_descriptions_and_logs_where(ready, tmp_
         reset_configured_service_catalog()
     assert service.started
     assert_each_fault_is_named([record.getMessage().removeprefix("connections: ") for record in caplog.records])
-    # A faulty format, id or name leaves the file out; anything else, the one fact.
+    # Three of the spoilt files are not loaded at all; the rest are, short of what was spoilt.
     assert set(service.model_providers.recipients) == {"rillgate-works", "fallowmere", *FAULTY} - {"format", "identity", "nameless"}
 
 
-# A fault of the list keeps the Gateway from starting, so it is the check of a candidate that has to name it.
+# A list spoilt in one of these ways stops a start, so only the two checks can report it.
 LIST_FAULTS = {
     "starts_off": ({"starts_off": "marker"}, {}, "starts_off"),
     "good_for": ({"good_for": "marker"}, {}, "good_for"),
@@ -365,3 +365,17 @@ def test_checking_a_new_pack_refuses_a_broken_model_list_and_says_why(ready, ins
     found = candidate(root, capsys, monkeypatch)
     assert found["verdict"] == "attention"
     assert field in found["models_refused"] and "marker" not in found["models_refused"]
+
+
+@pytest.mark.parametrize("fault", LIST_FAULTS)
+def test_a_check_against_an_installed_pack_with_a_broken_list_says_why(ready, installed, cn, capsys, tmp_path, fault):  # noqa: F811
+    """``cn models --check`` renders with the installed pack, whose list was broken after the start."""
+    from app.connections import cli
+
+    model, shared, field = LIST_FAULTS[fault]
+    (tmp_path / "pack" / "models/models.yaml").write_text(yaml.safe_dump({"format": 2, "models": [row("own", **model), row("passed")], **shared}), encoding="utf-8")
+    proposed = tmp_path / "proposed.yaml"
+    proposed.write_text(yaml.safe_dump({"format": 2, "models": [row("passed")]}), encoding="utf-8")
+    assert cli.main(["models", "--check", str(proposed)]) == 1
+    error = json.loads(capsys.readouterr().out)["error"]
+    assert field in error and "marker" not in error

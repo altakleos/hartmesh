@@ -59,6 +59,7 @@ import {
   tellCard,
   type CardReturn,
   type NeededService,
+  type NeededState,
 } from "@/core/agent-instances/needed-services";
 import type { SynthView } from "@/core/agent-instances/synths";
 
@@ -376,11 +377,11 @@ test("with a shared synth the two rows with a switch, and the question, say what
 const COLLEAGUES_ZH =
   "同事无法使用你的账号，但 Nova 可能会把在其中看到的内容告诉他们。";
 const EITHER = ["user", "admin"];
-/** Each state, who can meet it, and its words and controls in both languages. */
+/** One entry to a case of the row: the server's answer, the roles tried, and what is shown. */
 const everywhere: {
   changes: Partial<NeededService>;
   roles: string[];
-  /** A shared synth says what colleagues hear. */
+  /** Set where sharing adds a second paragraph, about other people. */
   warns?: boolean;
   en: [string, string[]];
   zh: [string, string[]];
@@ -477,7 +478,45 @@ const everywhere: {
       ["设置：Sample Mail"],
     ],
   },
+  // Off for the company, as an administrator reads it: with an account and without.
+  {
+    changes: { state: "switched-off" },
+    roles: ["admin"],
+    en: [
+      "Nothing uses this connection while Sample Mail is switched off. Switch Sample Mail on under Services to use it again.",
+      ["Connect: Sample Mail"],
+    ],
+    zh: [
+      "Sample Mail 关闭期间，不会使用此连接。在「服务」中重新开启 Sample Mail 后即可再次使用。",
+      ["连接：Sample Mail"],
+    ],
+  },
+  {
+    changes: { state: "switched-off", account_label: null },
+    roles: ["admin"],
+    en: [
+      "It reads new orders. Without it, paste them.",
+      ["Connect: Sample Mail"],
+    ],
+    zh: ["它读取新订单。没有它时，请粘贴。", ["连接：Sample Mail"]],
+  },
 ];
+/** A state the server learns to answer needs a line here, or the types fail. */
+const STATES: Record<NeededState, true> = {
+  "in-use": true,
+  "not-in-use": true,
+  "needs-reconnect": true,
+  "not-connected": true,
+  "switched-off": true,
+  "set-up": true,
+  "ask-administrator": true,
+  unavailable: true,
+};
+test("the table has a row for every state", () => {
+  expect(new Set(everywhere.map((here) => here.changes.state))).toEqual(
+    new Set(Object.keys(STATES)),
+  );
+});
 test.each(
   everywhere.flatMap((here) =>
     here.roles.flatMap((role) =>

@@ -121,7 +121,7 @@ def test_the_page_without_any_company_descriptions(tmp_path, administrator):
     pack = Pack(tmp_path)  # noqa: F811
     pack.models = [row("own"), row("alone", model_provider="direct", api_key="$DIRECT_KEY")]
     found = page(pack, administrator=administrator)["models"]
-    # The model providers' own names are all there is.
+    # With no company file, each entry carries what its provider is called.
     known = facts(found)
     assert list(known) == ["Relay", "Direct"]
     for company_facts in known.values():

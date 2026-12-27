@@ -401,7 +401,7 @@ async def test_a_sign_in_ending_after_the_synth_is_out_of_reach_grants_it_nothin
         assert db.scalars(sa.select(ServiceConnectionRow.owner_user_id)).all() == [peer]
     line = await told(real, user=peer, monkeypatch=monkeypatch)
     if meanwhile == "nothing":
-        # The same return with the synth still there switches it on.
+        # The control: with nothing changed meanwhile, this return grants the synth the service.
         assert given(real) == ["with"] and line["switched_on"] is True
     else:
         assert given(real) == []

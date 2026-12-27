@@ -257,7 +257,7 @@ async def test_picking_an_unavailable_model_is_remembered_with_or_without_an_ear
     assert key_states.hold_states([refused], version=1)
     try:
         assert not get_app_config().answers("large") and get_app_config().answers("small")
-        # Before the chat has one: it begins with what new chats start with. After: with its own.
+        # The first run records a row for this chat from the general pick; the second finds that row.
         kept = Kept(new_chats=Choice("large", None), begins=True)
         for _ in range(2):
             assert (await ran(kept, UNKNOWN))["model_name"] == "large"

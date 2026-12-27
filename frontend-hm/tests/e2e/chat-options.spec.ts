@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 
 import { model, serve, usual } from "./utils/chat-options";
-import { MOCK_THREAD_ID } from "./utils/mock-api";
+import { handleRunStream, MOCK_THREAD_ID } from "./utils/mock-api";
 
 const NAMES = {
   6: "Modell",
@@ -368,7 +368,7 @@ test("leaving an unsent new chat drops what was picked for it", async ({
     await page.getByRole("link", { name: "Shelves" }).first().click();
     await expect(page).toHaveURL(new RegExp(MOCK_THREAD_ID));
     await fresh.click();
-    // The second press is on the new chat itself.
+    // In round two the link is used again while already on an empty chat.
     if (round === 2) await fresh.click();
     await expect(page).toHaveURL(/chats\/new$/);
     await expect(button(page)).toHaveText("Usual model");
@@ -381,9 +381,32 @@ for (const begun of ["a starter", "a file"])
   test(`a model picked up front is still used by a chat opened through ${begun}`, async ({
     page,
   }) => {
+    const inputs: unknown[] = [];
     const server = await serve(page, {
       models: [usual, model("large", "Large model")],
+      run: (route) => {
+        const { input } = route.request().postDataJSON() as { input: unknown };
+        inputs.push(input);
+        return handleRunStream(route);
+      },
     });
+    // A starter of the test's own, which writes words into the box.
+    const words = "Count the shelves, please.";
+    await page.route("**/api/first-page?**", (route) =>
+      route.fulfill({
+        json: {
+          rows: [
+            {
+              key: "test:count",
+              id: "count",
+              does: "write",
+              title: { en: "Count something", zh: "" },
+              message: { en: words, zh: "" },
+            },
+          ],
+        },
+      }),
+    );
     await page.route("**/api/threads/*/uploads", (route) =>
       route.fulfill({
         json: {
@@ -408,23 +431,30 @@ for (const begun of ["a starter", "a file"])
       .getByRole("combobox", { name: "Model" })
       .selectOption("large");
     await page.keyboard.press("Escape");
-    if (begun === "a starter")
+    const box = page.locator("textarea").first();
+    if (begun === "a starter") {
       await page
         .getByTestId("new-chat-starters")
-        .getByRole("button", { name: /Type a question/ })
+        .getByRole("button", { name: /Count something/ })
         .click();
-    else
+      await expect(box).toHaveValue(words);
+    } else {
       await page.getByLabel("Upload files").setInputFiles({
         name: "shelves.csv",
         mimeType: "text/csv",
         buffer: Buffer.from("a,b\n"),
       });
+      await expect(page.getByTitle("shelves.csv")).toBeVisible();
+      await box.fill(words);
+    }
     await expect(button(page)).toHaveText("Large model");
-    await page.locator("textarea").first().fill("Count them.");
     await page.getByRole("button", { name: "Send", exact: true }).click();
     await expect.poll(() => server.sent.length).toBe(1);
     expect(server.sent[0]).toMatchObject(largeOnce);
-    // For that chat, and for no other.
+    const message = JSON.stringify(inputs[0]);
+    expect(message).toContain(words);
+    expect(message.includes("shelves.csv")).toBe(begun === "a file");
+    // What new chats start with is left as it was.
     expect(server.newChats.model_name).toBeNull();
   });
 

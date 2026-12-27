@@ -265,7 +265,7 @@ def test_a_model_somebody_switched_off_brings_nobody(admin, key_pack, remote):  
 
 
 def test_the_recipients_shown_track_a_company_key_through_its_life(admin, app, pack, catalogue, remote):  # noqa: F811
-    """A key that brings a model of a company nobody gets text through yet."""
+    """The added model is run by a company which no other description mentions."""
     model = f"{ADD['provider']}:{IDS[1]}"
     others = {name: replace(found, runs=tuple(run for run in found.runs if run != model)) for name, found in pack.recipients.items()}
     app.state.connection_service.model_providers = replace(pack, recipients={**others, "newcomer": Recipient("newcomer", "Newcomer", runs=(model,))})

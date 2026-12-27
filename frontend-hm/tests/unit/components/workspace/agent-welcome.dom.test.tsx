@@ -213,7 +213,7 @@ test("with memory switched off, the new welcome promises only the files", async 
 });
 test("an older synth without a job gets the new welcome and nothing typed for it", async () => {
   gate.start = true;
-  // Such a synth has no job: no first message and nothing it needs.
+  // `job: null` is what the server answers for one that was made before jobs.
   show({ sharing: "private", job: null, ...opened(1) });
   await screen.findByText("Nova is ready");
   const text = screen.getByTestId("welcome").textContent;
