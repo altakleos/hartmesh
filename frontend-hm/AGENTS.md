@@ -484,3 +484,5 @@ Keep recent chats as direct list items in both layouts of `VirtualThreadList`;
 place pagination after the list.
 
 Returned files dock at 1280 px. Keep transient file previews resizable.
+
+CI budgets CSS: `measure-route-assets.mjs`.

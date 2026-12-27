@@ -152,7 +152,7 @@ jobs:
           cd frontend-hm
           BETTER_AUTH_SECRET=local-dev-secret pnpm build
 
-      - name: Check that English New chat links no Chinese dictionary
+      - name: Check New chat's stylesheet size and its English scripts
         working-directory: frontend-hm
         run: node scripts/measure-route-assets.mjs --built
 
