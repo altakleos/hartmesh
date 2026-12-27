@@ -251,8 +251,7 @@ class AgentWork:
         for _parent, snapshot, _attempt in found:
             await self._validate_snapshot(session, snapshot, attempts=reported)
         ids = [snapshot["id"] for _parent, snapshot, _attempt in found]
-        # The files of the records first, then those of what the attempts left.
-        redacted = await self._redact_all(session, actor, [(parent, snapshot) for parent, snapshot, _attempt in found] + [(parent, attempt.candidate if attempt else None) for parent, _snapshot, attempt in found], at_work=at_work)
+        redacted = await self._redact_all(session, actor, [(parent, snapshot) for parent, snapshot, _attempt in found], at_work=at_work)
         live, suggestions = {}, {}
         if current_attempt and ids:
             request, event = HumanInputRequestRow, AgentWorkEventRow
@@ -265,12 +264,14 @@ class AgentWork:
         # An attempt from before assignments had their own conversation ran in a person's.
         threads = {attempt.thread_id for _parent, _snapshot, attempt in found if attempt is not None and attempt.thread_id is not None}
         opened = await AgentConversations(self.agents).readable(session, threads, actor.subject_id) if threads else set()
+        # After the conversations: access that ends in between must not leave a closed conversation with the files it made.
+        candidates = await self._redact_all(session, actor, [(parent, attempt.candidate if attempt else None) for parent, _snapshot, attempt in found], at_work=at_work)
         # Only the run's owner may read the run, and everybody who reads the
         # assignment is told that the steps ran out. No other reason.
         failed = {attempt.run_id for _parent, _snapshot, attempt in found if attempt is not None and attempt.status == "failed" and attempt.run_id is not None and attempt.contained_reason is None}
         capped = set((await session.execute(select(RunRow.run_id, RunRow.thread_id).where(RunRow.run_id.in_(failed), RunRow.stop_reason == "recursion_capped"))).tuples().all()) if failed else set()
         values = []
-        for (parent, snapshot, attempt), value, candidate in zip(found, redacted[: len(found)], redacted[len(found) :], strict=True):
+        for (parent, snapshot, attempt), value, candidate in zip(found, redacted, candidates, strict=True):
             suggestion = suggestions.get(snapshot["id"])
             readable = attempt is not None and attempt.thread_id in opened
             value.update(

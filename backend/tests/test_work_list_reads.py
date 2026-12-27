@@ -6,7 +6,8 @@ from uuid import uuid4
 
 import pytest
 from _telegram_repository_test_support import db as db
-from sqlalchemy import event
+from sqlalchemy import event, select
+from sqlalchemy.ext.asyncio import AsyncSession
 from test_agent_work_records import submit_fixture
 from test_work_attention_pages import work_pages as work_pages
 
@@ -14,7 +15,7 @@ from deerflow.agent_instances.contract import AgentDenied, HumanIdentityUnavaila
 from deerflow.agent_instances.human_input_contract import CreateRequest
 from deerflow.agent_instances.work_contract import DelegateWork
 from deerflow.persistence.agent_instances.human_input import HumanInputRequestRow
-from deerflow.persistence.agent_instances.model import AgentInstanceRow
+from deerflow.persistence.agent_instances.model import AgentConversationParticipantRow, AgentConversationRow, AgentInstanceRow
 from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkEventRow, AgentWorkRow
 from deerflow.persistence.base import Base
 from deerflow.persistence.run.model import RunRow
@@ -22,6 +23,7 @@ from deerflow.persistence.scheduled_task_details.model import ScheduledTaskDetai
 from deerflow.persistence.scheduled_task_runs.model import ScheduledTaskRunRow
 from deerflow.persistence.scheduled_tasks.model import ScheduledTaskRow
 from deerflow.persistence.spaces.model import SpaceGrantRow, SpaceRow
+from deerflow.persistence.thread_meta.model import ThreadMetaRow
 from deerflow.persistence.user.access import LOCAL_ACCOUNT_ISSUER, DisabledIdentityRow
 from deerflow.persistence.user.model import UserRow
 from deerflow.spaces.contract import PrincipalRef
@@ -357,3 +359,111 @@ async def test_the_number_of_items_adds_no_query_to_a_list(work_pages):
     assert all(few == many for few, many in taken.values()), str(taken)
     most = {"unfinished": 25, "finished": 25, "all": 25, "a page of all": 25, "questions": 15, "every question": 15, "questions that wait": 15}
     assert all(few <= most[name] for name, (few, _many) in taken.items()), str(taken)
+
+
+async def answers_around(monkeypatch, read, change, undo):
+    """What ``read`` answers when ``change`` is committed before each of its queries in turn. A refusal is no answer."""
+    asked, state = [], {"at": None, "inside": False}
+
+    def counted(original):
+        async def call(session, *args, **kwargs):
+            if state["inside"] or state["at"] is None:
+                return await original(session, *args, **kwargs)
+            state["inside"] = True
+            try:
+                asked.append(True)
+                if len(asked) == state["at"]:
+                    await change()
+                return await original(session, *args, **kwargs)
+            finally:
+                state["inside"] = False
+
+        return call
+
+    answers = []
+    with monkeypatch.context() as patch:
+        for name in ("execute", "scalars", "scalar", "get"):
+            patch.setattr(AsyncSession, name, counted(getattr(AsyncSession, name)))
+        for at in range(1, 200):
+            asked.clear()
+            state["at"] = at
+            try:
+                answers.append(await read())
+            except AgentDenied:
+                pass
+            state["at"] = None
+            if len(asked) < at:
+                return answers
+            await undo()
+    raise AssertionError("The read never ended")
+
+
+@pytest.mark.parametrize("read", ["get", "list", "unfinished", "page"])
+async def test_the_files_of_a_result_are_not_named_once_the_conversation_is_closed_to_the_reader(work_pages, monkeypatch, read):
+    e = work_pages
+    people, names = await scene(e)
+    work_id = next(work_id for work_id, name in names.items() if name == "bo, open and its steps ran out")
+    tables = [row.__table__ for row in (ThreadMetaRow, AgentConversationRow, AgentConversationParticipantRow)]
+    async with e.db.engine.begin() as connection:
+        await connection.run_sync(lambda sync: Base.metadata.create_all(sync, tables=tables))
+    async with e.db.sessions.begin() as writer:
+        attempt = await writer.scalar(select(AgentWorkAttemptRow).where(AgentWorkAttemptRow.work_id == work_id))
+        attempt.candidate = {"files": [{"kind": "space_file", "space_id": e.instance.home_id, "path": f"assignments/{work_id}/result.txt"}]}
+        writer.add(ThreadMetaRow(thread_id=attempt.thread_id, user_id=people["bo"].subject_id))
+        await writer.flush()
+        writer.add(AgentConversationRow(thread_id=attempt.thread_id, instance_id=e.instance.id, requester_id=people["bo"].subject_id, creation_id=uuid4().hex, kind="assignment", work_id=work_id))
+
+    def opened(everyone):
+        async def write():
+            async with e.db.sessions.begin() as writer:
+                (await writer.get(AgentWorkRow, work_id)).open_to_everyone = everyone
+
+        return write
+
+    async def shown():
+        of, work = {"actor": people["owner"], "instance_id": e.instance.id}, e.human.work
+        if read == "get":
+            return await work.get(**of, work_id=work_id)
+        if read == "list":
+            items = await work.list(**of)
+        elif read == "unfinished":
+            items = (await work.list_state(**of, state="unfinished"))["work"]
+        else:
+            items = (await work.list_page(**of))["items"]
+        return next((item for item in items if item["id"] == work_id), None)
+
+    seen = set()
+    for value in await answers_around(monkeypatch, shown, opened(False), opened(True)):
+        if value is not None:
+            seen.add((value["attempt"]["conversation_readable"], value["attempt"]["candidate"]["files"][0]["kind"]))
+    assert (True, "space_file") in seen
+    assert (False, "space_file") not in seen
+
+
+@pytest.mark.parametrize("read", ["get", "list", "page"])
+async def test_a_question_that_is_the_readers_own_is_in_their_hands(work_pages, monkeypatch, read):
+    """Access that ends during the read never leaves a question that says it is theirs and is not in their hands."""
+    e = work_pages
+    people, names = await scene(e)
+    bo, name = people["bo"], "question of bo, open and its steps ran out"
+    request_id = next(identity for identity, one in names.items() if one == name)
+
+    def access(held):
+        async def write():
+            async with e.db.sessions.begin() as writer:
+                await e.db.hold(writer, e.instance.id, bo.subject_id, held)
+
+        return write
+
+    async def shown():
+        if read == "get":
+            return await e.human.get(actor=bo, request_id=request_id)
+        if read == "list":
+            items = (await e.human.list(actor=bo, view="all", limit=100))["requests"]
+        else:
+            items = (await e.human.list_page(actor=bo, view="all", instance_id=e.instance.id))["items"]
+        return next((item for item in items if item["id"] == request_id), None)
+
+    seen = {(value["mine"], value["can_recover_response"]) for value in await answers_around(monkeypatch, shown, access(None), access("shared")) if value is not None}
+    assert ("giver", True) in seen
+    assert ("giver", False) not in seen

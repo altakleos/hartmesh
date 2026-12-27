@@ -76,9 +76,11 @@ class HumanInput:
         """``_project_all`` before it hides the files that the person may not read: never to be answered like this."""
         if not found:
             return []
-        whose = await self._whose(session, actor, found)
         held = await task_access.held_by(session, {work.id for _row, _parent, work in found}, actor.subject_id) if timed_tasks.SYNTH_TASKS_READY else self._of_the_owner(actor, found)
-        return await self._unredacted(session, actor, found, can_write=can_write, whose=whose, held=held)
+        values = await self._unredacted(session, actor, found, can_write=can_write, whose={}, held=held)
+        # Last: access that ends in between must not leave a question that is the reader's own and not in their hands.
+        whose = await self._whose(session, actor, found)
+        return [value | whose.get(work.id, {}) for value, (_row, _parent, work) in zip(values, found, strict=True)]
 
     def _values(self, actor, parent, work, row, *, can_write, holds, first, read_revision, gone):
         """All of a question, for somebody who reads the task; its sources are still to be redacted.
