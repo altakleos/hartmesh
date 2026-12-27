@@ -34,7 +34,8 @@ for pause in "${PAUSES[@]}"; do
 done
 
 for image in "$@"; do
-  if ! [[ "$image" =~ @sha256:[0-9a-f]{64}$ ]]; then
+  # pull_base_images.sh allows tags: a Dockerfile's bases are what a build would take anyway.
+  if [ -z "${PULL_PINNED_ALLOW_TAGS:-}" ] && ! [[ "$image" =~ @sha256:[0-9a-f]{64}$ ]]; then
     echo "error: $image is not pinned by digest" >&2
     exit 2
   fi

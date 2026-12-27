@@ -170,7 +170,9 @@ jobs:
 
       - name: 6 Build the backend image from this commit
         if: inputs.backend_image == ''
-        run: docker build --build-arg UV_EXTRAS=postgres --tag localhost:80/hartmesh-backend:ci --file backend/Dockerfile --label "org.opencontainers.image.revision=$GITHUB_SHA" --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" .
+        run: |
+          bash scripts/pull_base_images.sh backend/Dockerfile
+          docker build --build-arg UV_EXTRAS=postgres --tag localhost:80/hartmesh-backend:ci --file backend/Dockerfile --label "org.opencontainers.image.revision=$GITHUB_SHA" --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" .
 
       - name: Start the registry for locally built images
         if: inputs.backend_image == ''
@@ -284,6 +286,7 @@ jobs:
       - name: Build the candidate product UI and install its browser rehearsal
         if: github.event_name == 'workflow_dispatch' && (inputs.verify_file_browser || inputs.verify_agent_jobs || inputs.connections != 'skip') && inputs.backend_image == ''
         run: |
+          bash scripts/pull_base_images.sh frontend-hm/Dockerfile
           docker build --target prod --tag localhost:80/hartmesh-frontend:ci --file frontend-hm/Dockerfile --label "org.opencontainers.image.revision=$GITHUB_SHA" --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" .
           docker push localhost:80/hartmesh-frontend:ci
           frontend_ref=$(docker image inspect --format '{{index .RepoDigests 0}}' localhost:80/hartmesh-frontend:ci)
