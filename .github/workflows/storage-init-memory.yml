@@ -52,6 +52,7 @@ jobs:
             PULL_PINNED_TIMEOUT=300 bash scripts/pull_pinned_images.sh "$PUBLISHED_IMAGE"
             echo "BACKEND_IMAGE=$PUBLISHED_IMAGE" >> "$GITHUB_ENV"
           else
+            bash scripts/pull_base_images.sh backend/Dockerfile
             docker build --build-arg UV_EXTRAS=postgres -t localhost:80/hartmesh-backend:memory -f backend/Dockerfile .
             # registry:2, copied from Docker Hub; see .github/ci-image-copies.txt.
             registry=ghcr.io/altakleos/hartmesh-ci-images@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373

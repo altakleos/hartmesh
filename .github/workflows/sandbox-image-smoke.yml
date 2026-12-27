@@ -53,6 +53,9 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
 
+      - name: Fetch the sandbox base image
+        run: bash scripts/pull_pinned_images.sh "$SANDBOX_BASE_IMAGE"
+
       - name: Build the sandbox image
         run: docker build --build-arg "BASE_IMAGE=$SANDBOX_BASE_IMAGE" --tag deer-flow-sandbox-smoke docker/sandbox
 

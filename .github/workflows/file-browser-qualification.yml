@@ -54,7 +54,9 @@ jobs:
         if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
         env:
           STORES: ${{ matrix.stores }}
-        run: python3 scripts/docker_acceptance.py --measure-files current --stores "$STORES" --artifacts "$RUNNER_TEMP/files"
+        run: |
+          bash scripts/pull_base_images.sh backend/Dockerfile frontend-hm/Dockerfile
+          python3 scripts/docker_acceptance.py --measure-files current --stores "$STORES" --artifacts "$RUNNER_TEMP/files"
       - name: Qualify signed application pair
         if: github.event_name == 'workflow_dispatch'
         env:

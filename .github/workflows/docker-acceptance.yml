@@ -142,6 +142,8 @@ jobs:
           args=(--artifacts /tmp/hartmesh-docker-acceptance --stores "$ACCEPTANCE_STORES")
           if [[ -n "$BACKEND_IMAGE" || -n "$FRONTEND_IMAGE" ]]; then
             args+=(--backend-image "$BACKEND_IMAGE" --frontend-image "$FRONTEND_IMAGE")
+          else
+            bash scripts/pull_base_images.sh backend/Dockerfile frontend-hm/Dockerfile
           fi
           python3 scripts/docker_acceptance.py "${args[@]}"
       - name: Upload acceptance evidence
