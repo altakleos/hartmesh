@@ -573,11 +573,11 @@ test("a pasted file removed before it is there is not noted", async ({
 });
 
 /** A conversation whose answer is still being written, until ``finish``. */
-async function answering(page: Page) {
+async function answering(page: Page, job: Partial<Job> = {}) {
   const run = "00000000-0000-0000-0000-000000000093";
   const asked = { type: "human", id: "q1", content: "What do I sow?" };
   const { state, saves } = await arrange(page, {
-    job: { conversation: MOCK_THREAD_ID },
+    job: { conversation: MOCK_THREAD_ID, ...job },
     messages: [asked],
   });
   Object.assign(state.feature, { run_inputs: true });
@@ -1177,3 +1177,105 @@ test("where the library can't be read the card stays and the row asks", async ({
   await expect(add(page, "A seed list")).toBeVisible();
   await expect(add(page, "A garden plan")).toBeVisible();
 });
+
+/** Saves a file under the name it came with, unless ``refusing`` is set. */
+async function keepNames(page: Page) {
+  const server = { refusing: false };
+  await page.route(/\/files\/operations\?/, (route) => {
+    if (server.refusing)
+      return route.fulfill({
+        status: 413,
+        json: { reason: "file-too-large" },
+      });
+    const name = /filename="([^"]+)"/.exec(
+      route.request().postDataBuffer()?.toString() ?? "",
+    )![1]!;
+    return route.fulfill({
+      json: {
+        path: `uploads/${name}`,
+        sandbox_path: `/mnt/user-data/uploads/${name}`,
+        size: 5,
+        sha256: "f".repeat(64),
+        deduplicated: false,
+      },
+    });
+  });
+  return server;
+}
+
+const takeOff = (page: Page) =>
+  page
+    .locator("form")
+    .getByRole("button", { name: /^Remove/ })
+    .first()
+    .click();
+
+/** Sends the message, and waits until it stands in the conversation. */
+async function send(page: Page) {
+  await box(page).fill("Here it is.");
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+  await expect(box(page)).toHaveValue("");
+  await expect(card(page)).toContainText(
+    "It has image.jpg for this conversation.",
+  );
+}
+
+test("a refused file that was taken off is not noted when another of its name is sent", async ({
+  page,
+}) => {
+  const { state, saves } = await arrange(page, {
+    job: { needs: TWO, conversation: MOCK_THREAD_ID },
+    messages: [{ type: "human", id: "q1", content: "What do I sow?" }],
+  });
+  const server = await keepNames(page);
+  await page.goto(path);
+  server.refusing = true;
+  await choose(page, "A seed list", "image.jpg");
+  await expect(
+    page.getByRole("alert").filter({ hasText: "image.jpg" }),
+  ).toBeVisible();
+  await takeOff(page);
+  server.refusing = false;
+  await choose(page, "A price list", "image.jpg");
+  await expect.poll(() => saves).toContain("PUT files/1");
+  await send(page);
+  expect(state.instance.job!.given).toEqual({ "1": "image.jpg" });
+});
+
+test("two rows given files of one name are both noted", async ({ page }) => {
+  const { state } = await arrange(page, { job: { needs: TWO } });
+  await keepNames(page);
+  await page.goto(path + "?welcome=1");
+  await choose(page, "A seed list", "image.jpg");
+  await expect(add(page, "A seed list")).toHaveCount(0);
+  await choose(page, "A price list", "image.jpg");
+  await expect
+    .poll(() => state.instance.job!.given)
+    .toEqual({ "0": "image.jpg", "1": "image.jpg" });
+});
+
+for (const left of ["refused when the answer ends", "taken off"] as const)
+  test(`a held file ${left} is not noted when another of its name is sent`, async ({
+    page,
+  }) => {
+    const { state, saves, finish } = await answering(page, { needs: TWO });
+    const server = await keepNames(page);
+    await choose(page, "A seed list", "image.jpg");
+    await expect(add(page, "A seed list")).toHaveCount(0);
+    if (left === "taken off") {
+      await takeOff(page);
+      await finish();
+    } else {
+      server.refusing = true;
+      await finish();
+      await expect(
+        page.getByRole("alert").filter({ hasText: "image.jpg" }),
+      ).toBeVisible();
+      await takeOff(page);
+      server.refusing = false;
+    }
+    await choose(page, "A price list", "image.jpg");
+    await expect.poll(() => saves).toContain("PUT files/1");
+    await send(page);
+    expect(state.instance.job!.given).toEqual({ "1": "image.jpg" });
+  });

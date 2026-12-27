@@ -647,9 +647,12 @@ for (const [lost, kept] of [
     const { answer } = await leavingWithFiles(page, baseURL!);
     await answer(kept, 204);
     await answer(lost, 500);
-    // Said on the card, behind the question.
+    // Said in the question, which stays.
     await expect(
-      page.getByText("That could not be saved. Try again."),
+      page
+        .getByRole("dialog", { name: words.en.question })
+        .getByRole("alert")
+        .filter({ hasText: "That could not be saved. Try again." }),
     ).toBeVisible();
     await expect(page.getByText("Allow it?")).toHaveCount(0);
   });

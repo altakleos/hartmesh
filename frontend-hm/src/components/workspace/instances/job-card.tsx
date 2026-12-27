@@ -53,8 +53,8 @@ function partsOf<Part extends { file?: File | Blob }>(
 type Chosen = {
   number: number;
   files: File[];
-  /** How many files had been sent when they were chosen. */
-  after: number;
+  /** Set when they left with a queued input: how many files had been sent. */
+  queuedAfter?: number;
 };
 
 type SentMessage = {
@@ -248,6 +248,16 @@ function Card({
   useEffect(
     () =>
       personAttached.subscribe((told) => {
+        if ("queued" in told) {
+          const queuedAfter = sentCount.current;
+          return setChosen((all) =>
+            all.map((entry) =>
+              entry.files.some((file) => told.queued.includes(file))
+                ? { ...entry, queuedAfter }
+                : entry,
+            ),
+          );
+        }
         // A choice ends the press, also one of which every file was refused.
         const asked = waiting.current;
         waiting.current = null;
@@ -258,33 +268,39 @@ function Card({
         if (number === undefined) return;
         if (asked !== null) rows.current[asked]?.focus();
         if ("saved" in told) return noteNow.current(number, told.saved);
-        const after = sentCount.current;
-        setChosen((all) => [...all, { number, files: told.files, after }]);
+        setChosen((all) => [...all, { number, files: told.files }]);
       }),
     [personAttached],
   );
   // The card follows the attachment, never the choice: a chosen file is noted
-  // once it is saved in the conversation, or once it has been sent, as one that
-  // was queued is. Of several, the first that got there, when none is on its
-  // way. What was refused, or removed before, is never noted.
+  // once it is saved in the conversation, the first of several that got there,
+  // when none is on its way. One that leaves the message unsaved is forgotten,
+  // unless it left with a queued input. That one can only be known again by its
+  // name: the sent message carries a name and a path the server gave it, and
+  // nothing of the attachment it came from.
   useEffect(() => {
     if (!chosen.length || uploading) return;
+    const over = new Set<Chosen>();
     const noted = new Set<number>();
     const sentNow = sentFiles(messages);
     for (const entry of chosen) {
-      const name =
-        partsOf(entry, attachments.files).find(
-          (part) => !unsaved.includes(part.id),
-        )?.filename ??
-        entry.files.find((file) =>
-          sentNow.slice(entry.after).includes(file.name),
-        )?.name;
+      const parts = partsOf(entry, attachments.files);
+      let name = parts.find((part) => !unsaved.includes(part.id))?.filename;
+      if (!parts.length) {
+        if (entry.queuedAfter === undefined) over.add(entry);
+        else {
+          const later = sentNow.slice(entry.queuedAfter);
+          name = entry.files.find((file) => later.includes(file.name))?.name;
+        }
+      }
       if (!name || noted.has(entry.number)) continue;
       noted.add(entry.number);
       noteNow.current(entry.number, name);
     }
-    if (noted.size)
-      setChosen((all) => all.filter(({ number }) => !noted.has(number)));
+    if (over.size || noted.size)
+      setChosen((all) =>
+        all.filter((entry) => !over.has(entry) && !noted.has(entry.number)),
+      );
   }, [chosen, uploading, attachments.files, unsaved, messages]);
   // A sign-in waits for a file on its way and for every note, as for a file
   // given to the library: the page that is left forgets the row it was for.
@@ -392,7 +408,12 @@ function Card({
             </FileRow>
           );
         })}
-        <ServiceRows services={services} uploads={uploads} reader={reader} />
+        {/* The question of a sign-in covers the card: it says a lost note, too. */}
+        <ServiceRows
+          services={services}
+          uploads={{ ...uploads, failed: uploads.failed || failed }}
+          reader={reader}
+        />
         {times.map((need) => (
           <TimeRow
             key={need.time}

@@ -1974,6 +1974,7 @@ export function InputBox({
                 : undefined,
               files,
             );
+            personAttached.reportQueued(files);
             return;
           } finally {
             runInputInFlight.current = false;
@@ -2065,6 +2066,7 @@ export function InputBox({
       abortVoiceInput,
       pick,
       clearSendFailure,
+      personAttached,
       agentFiles?.uploading,
       allowAttachments,
       attachmentsUnavailable,

@@ -105,12 +105,17 @@ export type PersonAttached = {
    * the message's attachments: any of them may still be refused.
    */
   report: (files: File[]) => void;
+  /** Attachments that have left with a queued input, before it is sent. */
+  reportQueued: (files: File[]) => void;
   /** A file that is saved already, by its name. */
   reportSaved: (name: string) => void;
   subscribe: (listener: (told: Attached) => void) => () => void;
 };
 
-export type Attached = { files: File[] } | { saved: string };
+export type Attached =
+  | { files: File[] }
+  | { queued: File[] }
+  | { saved: string };
 
 function createPersonAttached(): PersonAttached {
   const listeners = new Set<(told: Attached) => void>();
@@ -119,6 +124,7 @@ function createPersonAttached(): PersonAttached {
   };
   return {
     report: (files) => tell({ files }),
+    reportQueued: (files) => tell({ queued: files }),
     reportSaved: (name) => tell({ saved: name }),
     subscribe: (listener) => {
       listeners.add(listener);
