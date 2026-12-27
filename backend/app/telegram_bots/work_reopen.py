@@ -3,12 +3,12 @@
 from copy import deepcopy
 
 from sqlalchemy import JSON, and_, func, or_, select
-from sqlalchemy.orm import aliased
 
 from app.telegram_bots.attention_authority import prepare_attention
 from app.telegram_bots.callbacks import CallbackRefused, _aware, _validate_rows
 from app.telegram_bots.links import prepare_publication_guard
 from app.telegram_bots.producer import ProductSourceRetired, _item
+from app.telegram_bots.statement_aliases import aliased
 from app.telegram_bots.work_actions import same_body
 from app.telegram_bots.work_interaction_delivery import WorkInteractionPlans
 from app.telegram_bots.work_request_recovery import _RecoveryProjection

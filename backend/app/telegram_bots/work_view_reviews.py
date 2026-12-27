@@ -1,12 +1,12 @@
 """Review previews retain the real Work-detail gesture and fresh request basis."""
 
 from sqlalchemy import select
-from sqlalchemy.orm import aliased
 
 from app.telegram_bots.attention_authority import prepare_attention
 from app.telegram_bots.callbacks import CallbackRefused, _validate_rows
 from app.telegram_bots.links import prepare_publication_guard
 from app.telegram_bots.producer import ProductSourceRetired, _item
+from app.telegram_bots.statement_aliases import aliased
 from app.telegram_bots.work_detail_cards import detail_card_owner, full_detail
 from app.telegram_bots.work_digest_projection import DigestProjection
 from app.telegram_bots.work_news_delivery import prepare_news_projection

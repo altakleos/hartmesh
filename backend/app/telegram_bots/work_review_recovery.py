@@ -3,13 +3,13 @@
 from datetime import timedelta
 
 from sqlalchemy import and_
-from sqlalchemy.orm import aliased
 
 from app.telegram_bots.acts import _snapshot
 from app.telegram_bots.attention_authority import prepare_attention
 from app.telegram_bots.callbacks import CallbackRefused
 from app.telegram_bots.inbox import InboxRow
 from app.telegram_bots.producer import DeliveryRetry, ProductSourceRetired
+from app.telegram_bots.statement_aliases import aliased
 from app.telegram_bots.task_relations import has_in_hand
 from app.telegram_bots.work_actions import same_body
 from app.telegram_bots.work_control_admission import command

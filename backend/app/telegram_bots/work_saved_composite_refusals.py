@@ -3,7 +3,6 @@
 from datetime import timedelta
 
 from sqlalchemy import and_, false
-from sqlalchemy.orm import aliased
 
 from app.telegram_bots.acts import _snapshot
 from app.telegram_bots.assignment_consent import DelegationConsent, delegate_origin
@@ -12,6 +11,7 @@ from app.telegram_bots.assignment_lineage import DelegateFamily, read_family
 from app.telegram_bots.assignment_sources import assignment_intent
 from app.telegram_bots.authority import AccessOff, CeilingRefused
 from app.telegram_bots.producer import DeliveryRetry, ProductSourceRetired
+from app.telegram_bots.statement_aliases import aliased
 from app.telegram_bots.work_actions import _ACT_SCOPE, same_body, thaw
 from app.telegram_bots.work_continuation_state import child_namespace_owned, continuation_state
 from app.telegram_bots.work_delegate_actions import delegate_source, delegation_children, qualify_delegate_receipt, qualify_no_due, require_delegate_scope

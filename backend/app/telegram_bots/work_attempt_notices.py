@@ -1,7 +1,6 @@
 """Terminal Work notices bind settlement, activation and exact run metadata."""
 
 from sqlalchemy import String, and_, cast, exists, select
-from sqlalchemy.orm import aliased
 
 from app.telegram_bots.attempt_output import attempt_output, output_identity
 from app.telegram_bots.attempt_text import FILES_REASONS
@@ -10,6 +9,7 @@ from app.telegram_bots.producer import ProductSourceRetired
 from app.telegram_bots.result_notice_sources import fields
 from app.telegram_bots.scheduled_notices import task_title
 from app.telegram_bots.settings import format_time
+from app.telegram_bots.statement_aliases import aliased
 from app.telegram_bots.task_relations import is_told, owns_the_synth
 from app.telegram_bots.work_actions import same_body
 from app.telegram_bots.work_event_source import event_signature

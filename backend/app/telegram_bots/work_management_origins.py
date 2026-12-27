@@ -2,10 +2,9 @@
 
 from collections.abc import Mapping
 
-from sqlalchemy.orm import aliased
-
 from app.telegram_bots.callbacks import CallbackRefused, _validate_rows
 from app.telegram_bots.producer import ProductSourceRetired
+from app.telegram_bots.statement_aliases import aliased
 from app.telegram_bots.work_actions import same_body
 from app.telegram_bots.work_view_origins import acknowledged_view, anchor_signature
 from deerflow.persistence.telegram_bots.model import TelegramCallbackRow, TelegramOutboxRow

@@ -3,9 +3,9 @@
 from datetime import timedelta
 
 from sqlalchemy import and_, or_, select
-from sqlalchemy.orm import aliased
 
 from app.telegram_bots.authority import AccessOff, AuthorityUnavailable, CeilingRefused, internal_request, require
+from app.telegram_bots.statement_aliases import aliased
 from app.telegram_bots.task_relations import may_stop
 from app.telegram_bots.work_stop_retries import STOP_REPEATS as STOP_REPEATS
 from app.telegram_bots.work_stop_retries import StopRetryMethods, capture_stop_scope

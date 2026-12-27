@@ -3,7 +3,6 @@
 from dataclasses import replace
 
 from sqlalchemy import and_, case
-from sqlalchemy.orm import aliased
 
 from app.telegram_bots.acts import _snapshot
 from app.telegram_bots.assignment_drafts import origin_facts
@@ -12,6 +11,7 @@ from app.telegram_bots.callbacks import CallbackRefused, _validate_rows
 from app.telegram_bots.inbox import InboxRow
 from app.telegram_bots.notifications import aware
 from app.telegram_bots.producer import ProductSourceRetired
+from app.telegram_bots.statement_aliases import aliased
 from app.telegram_bots.work_actions import _ACT_SCOPE, same_body
 from app.telegram_bots.work_edit_drafts import snapshot_edit
 from app.telegram_bots.work_input_capture import accepted_text

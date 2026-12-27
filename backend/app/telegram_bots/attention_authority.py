@@ -6,6 +6,7 @@ from app.telegram_bots.attention_scope import scoped_projection
 from app.telegram_bots.authority import AuthorityUnavailable, CeilingRefused, _PreparedLiveOwner
 from app.telegram_bots.policy import POLICIES, pending_discard
 from app.telegram_bots.route_permissions import prepare_routes
+from app.telegram_bots.statement_aliases import one_statement
 from app.telegram_bots.task_relations import related, with_relations
 from deerflow.agent_instances import agent_access
 from deerflow.agent_instances.contract import AgentDenied
@@ -56,7 +57,8 @@ async def prepare_attention(host, captured, *, require_inspect=True, work_id=Non
 
     async def check(*, projection=None, session=None):
         projection = scoped_projection(projection)
-        source = projection.extend(base_query) if projection is not None else base_query
+        with one_statement():
+            source = projection.extend(base_query) if projection is not None else base_query
         width = len(source.column_descriptions)
         query = with_relations(source, captured.owner_user_id, work_id=work_id)
 

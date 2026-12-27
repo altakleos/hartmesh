@@ -5,9 +5,9 @@ from datetime import datetime, timedelta
 
 from pydantic import ValidationError
 from sqlalchemy import and_, select
-from sqlalchemy.orm import aliased
 
 from app.telegram_bots.authority import AccessOff, AuthorityUnavailable, CeilingRefused, require
+from app.telegram_bots.statement_aliases import aliased
 from app.telegram_bots.task_relations import owns_the_synth
 from deerflow.agent_instances.contract import AgentConflict, AgentDenied, Refusal
 from deerflow.agent_instances.work_contract import DelegateWork

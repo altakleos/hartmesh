@@ -312,7 +312,8 @@ class WorkFileWriteProjection:
 
     def extend(self, query):
         from sqlalchemy import and_
-        from sqlalchemy.orm import aliased
+
+        from app.telegram_bots.statement_aliases import aliased
 
         mark = aliased(TelegramInboundMarkRow)
         return query.add_columns(mark).outerjoin(mark, and_(mark.link_id == self.link.id, mark.chat_id == self.link.chat_id, mark.message_id == self.receipt.message_id))

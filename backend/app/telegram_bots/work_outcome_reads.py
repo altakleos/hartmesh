@@ -7,12 +7,12 @@ from datetime import timedelta
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import and_, false, literal, null, select
-from sqlalchemy.orm import aliased
 
 from app.telegram_bots.attention_authority import current_attention
 from app.telegram_bots.notifications import aware
 from app.telegram_bots.producer import DeliveryRetry, ProductSourceRetired
 from app.telegram_bots.settings import format_work_dates
+from app.telegram_bots.statement_aliases import aliased
 from app.telegram_bots.work_actions import same_body
 from app.telegram_bots.work_details import WorkDetailsReader
 from deerflow.agent_instances import task_access, timed_tasks
@@ -171,7 +171,7 @@ class _OutcomeProjection:
             .outerjoin(supervisor, supervisor.id == AgentInstanceRow.owner_id)
         )
         self.holder_column = len(result.column_descriptions)
-        elsewhere = [task_access.who_else(self.act.owner_user_id, column) for column in (UserRow.id, UserRow.display_name)] if timed_tasks.SYNTH_TASKS_READY else [null(), null().label("name")]
+        elsewhere = [task_access.who_else(self.act.owner_user_id, column, account=aliased(UserRow)) for column in (UserRow.id, UserRow.display_name)] if timed_tasks.SYNTH_TASKS_READY else [null(), null().label("name")]
         result = result.add_columns(*elsewhere)
         if self.native:
             answer = aliased(HumanInputResponseRow)

@@ -1,11 +1,10 @@
 """Original acknowledged Save consent remains qualified at domain commit."""
 
-from sqlalchemy.orm import aliased
-
 from app.telegram_bots.assignment_controls import consent_origin, displayed_assignment
 from app.telegram_bots.assignment_journals import exact_delegation
 from app.telegram_bots.callbacks import CallbackRefused, _validate_rows
 from app.telegram_bots.producer import ProductSourceRetired
+from app.telegram_bots.statement_aliases import aliased
 from app.telegram_bots.work_actions import same_body, thaw
 from app.telegram_bots.work_delegate_actions import delegate_source
 from deerflow.persistence.telegram_bots.model import TelegramCallbackRow, TelegramOutboxRow

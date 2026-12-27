@@ -4,13 +4,13 @@ from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 
 from sqlalchemy import and_, select
-from sqlalchemy.orm import aliased
 
 from app.telegram_bots.attempt_text import ATTEMPT_KEYS
 from app.telegram_bots.attention_authority import _SCOPE, prepare_attention
 from app.telegram_bots.authority import AccessOff, CeilingRefused
 from app.telegram_bots.producer import ProductSourceRetired, _item
 from app.telegram_bots.result_notice_sources import fields
+from app.telegram_bots.statement_aliases import aliased
 from app.telegram_bots.task_relations import is_told
 from app.telegram_bots.work_actions import same_body, thaw
 from app.telegram_bots.work_answer_news import AnswerNews

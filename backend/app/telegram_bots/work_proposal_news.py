@@ -1,10 +1,10 @@
 """A derived Work event names its source attempt without activating the child."""
 
 from sqlalchemy import exists, select
-from sqlalchemy.orm import aliased
 
 from app.telegram_bots.producer import ProductSourceRetired
 from app.telegram_bots.result_notice_sources import fields
+from app.telegram_bots.statement_aliases import aliased
 from app.telegram_bots.task_relations import is_told
 from app.telegram_bots.work_actions import same_body
 from app.telegram_bots.work_event_source import event_signature

@@ -5,13 +5,13 @@ from dataclasses import asdict, fields, replace
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import and_, false, select, true
-from sqlalchemy.orm import aliased
 
 from app.telegram_bots.attention_authority import prepare_attention
 from app.telegram_bots.producer import ProductSourceRetired, _item
 from app.telegram_bots.render import render
 from app.telegram_bots.settings import SettingsRepository, format_work_dates
 from app.telegram_bots.split import split_html, visible_text
+from app.telegram_bots.statement_aliases import aliased
 from app.telegram_bots.work_actions import same_body, thaw
 from app.telegram_bots.work_details import WorkDetailProjection, WorkDetailRead
 from app.telegram_bots.work_news_sources import WorkNewsRead

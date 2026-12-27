@@ -2,11 +2,10 @@
 
 from dataclasses import dataclass
 
-from sqlalchemy.orm import aliased
-
 from app.telegram_bots.callbacks import CallbackRefused, _validate_rows
 from app.telegram_bots.producer import ProductSourceRetired
 from app.telegram_bots.questions import answerable
+from app.telegram_bots.statement_aliases import aliased
 from app.telegram_bots.work_actions import same_body
 from app.telegram_bots.work_detail_cards import full_detail
 from app.telegram_bots.work_digest_members import claim_of

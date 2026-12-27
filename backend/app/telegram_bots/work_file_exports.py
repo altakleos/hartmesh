@@ -4,11 +4,11 @@ from copy import deepcopy
 from dataclasses import dataclass
 
 from sqlalchemy import and_
-from sqlalchemy.orm import aliased
 
 from app.telegram_bots.attention_authority import prepare_attention
 from app.telegram_bots.instance_file_exports import require_moved
 from app.telegram_bots.producer import DeliveryClaimRetired, ProductSourceRetired
+from app.telegram_bots.statement_aliases import aliased
 from app.telegram_bots.work_actions import same_body
 from deerflow.agent_instances import agent_access, task_access, timed_tasks
 from deerflow.agent_instances.earlier_files import for_everyone, task_of

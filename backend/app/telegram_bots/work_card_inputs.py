@@ -5,7 +5,6 @@ from datetime import datetime
 from uuid import uuid4
 
 from sqlalchemy import and_, select
-from sqlalchemy.orm import aliased
 
 from app.telegram_bots.attention_authority import prepare_attention
 from app.telegram_bots.callbacks import CallbackGroup, CallbackRefused, _aware, _row, _validate_rows
@@ -13,6 +12,7 @@ from app.telegram_bots.errors import text_key_for
 from app.telegram_bots.inbox import InboxRow, validate_chat_file
 from app.telegram_bots.links import prepare_publication_guard
 from app.telegram_bots.producer import keyboard_cleanup_row
+from app.telegram_bots.statement_aliases import aliased
 from app.telegram_bots.work_actions import _ACT_SCOPE, same_body
 from app.telegram_bots.work_input_capture import _TEXT
 from app.telegram_bots.work_interaction_delivery import acknowledged_source

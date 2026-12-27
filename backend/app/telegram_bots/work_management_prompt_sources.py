@@ -3,11 +3,11 @@
 from dataclasses import asdict
 
 from sqlalchemy import false
-from sqlalchemy.orm import aliased
 
 from app.telegram_bots.assignment_sources import private_facts
 from app.telegram_bots.attention_authority import prepare_attention
 from app.telegram_bots.producer import DeliveryRetry, ProductSourceRetired, _item
+from app.telegram_bots.statement_aliases import aliased
 from app.telegram_bots.work_actions import same_body, thaw
 from app.telegram_bots.work_management_edit_sources import ManagementEditFrame
 from app.telegram_bots.work_news_sources import WorkNewsRead

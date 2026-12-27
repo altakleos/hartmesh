@@ -4,11 +4,10 @@ from copy import deepcopy
 from dataclasses import dataclass
 from types import SimpleNamespace
 
-from sqlalchemy.orm import aliased
-
 from app.telegram_bots.attention_authority import prepare_attention
 from app.telegram_bots.callbacks import CallbackRefused, _validate_rows
 from app.telegram_bots.producer import PermanentDeliveryError, ProductSourceRetired, _item
+from app.telegram_bots.statement_aliases import aliased
 from app.telegram_bots.work_actions import same_body
 from app.telegram_bots.work_digest_delivery import frozen_digest
 from app.telegram_bots.work_digest_members import claim_of

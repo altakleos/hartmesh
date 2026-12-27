@@ -3,9 +3,9 @@
 from datetime import timedelta
 
 from sqlalchemy import and_
-from sqlalchemy.orm import aliased
 
 from app.telegram_bots.producer import DeliveryRetry, ProductSourceRetired
+from app.telegram_bots.statement_aliases import aliased
 from app.telegram_bots.work_detail_cards import full_detail
 from app.telegram_bots.work_saved_refusals import SavedStartProof
 from app.telegram_bots.work_status_control_origins import carrier_source, status_record

@@ -3,11 +3,10 @@
 from copy import deepcopy
 from dataclasses import asdict, dataclass
 
-from sqlalchemy.orm import aliased
-
 from app.telegram_bots.attention_authority import current_attention, prepare_attention
 from app.telegram_bots.authority import AuthorityUnavailable
 from app.telegram_bots.questions import answerable
+from app.telegram_bots.statement_aliases import aliased
 from app.telegram_bots.work_actions import same_body
 from app.telegram_bots.work_details import WorkDetailProjection, WorkDetailsReader
 from app.telegram_bots.work_lists import _snapshot

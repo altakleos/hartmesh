@@ -4,12 +4,12 @@ from copy import deepcopy
 from datetime import UTC, datetime
 
 from sqlalchemy import JSON, Boolean, DateTime, func, literal, select
-from sqlalchemy.orm import aliased
 
 from app.telegram_bots.attention_authority import prepare_attention
 from app.telegram_bots.callbacks import CallbackRefused
 from app.telegram_bots.inbox import InboxRepository, InboxRow
 from app.telegram_bots.links import prepare_publication_guard
+from app.telegram_bots.statement_aliases import aliased
 from app.telegram_bots.work_actions import same_body
 from app.telegram_bots.work_album_inputs import input_packet, inputs_digest
 from deerflow.persistence.telegram_bots.model import TelegramActRow, TelegramCallbackRow, TelegramInboundMarkRow, TelegramOutboxRow

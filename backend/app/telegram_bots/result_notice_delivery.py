@@ -7,7 +7,6 @@ from types import SimpleNamespace
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import false, or_, select
-from sqlalchemy.orm import aliased
 
 from app.telegram_bots.attention_authority import _SCOPE, current_attention, prepare_attention
 from app.telegram_bots.callbacks import CallbackRefused, _validate_rows
@@ -17,6 +16,7 @@ from app.telegram_bots.producer import DeliveryClaimRetired, DeliveryRetry, Perm
 from app.telegram_bots.result_notice_sources import ResultNoticeProjection, ResultNoticeRead
 from app.telegram_bots.result_notices import present_result
 from app.telegram_bots.settings import SettingsRepository, _snapshot
+from app.telegram_bots.statement_aliases import aliased
 from app.telegram_bots.work_actions import same_body
 from app.telegram_bots.work_request_source import cleanup_ready, require_show
 from app.telegram_bots.work_result_files import result_options

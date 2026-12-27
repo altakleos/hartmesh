@@ -4,7 +4,6 @@ from collections.abc import Mapping
 from dataclasses import asdict
 
 from sqlalchemy import and_, case, func, or_, select
-from sqlalchemy.orm import aliased
 
 from app.telegram_bots.acts import _snapshot
 from app.telegram_bots.attention_authority import prepare_attention
@@ -13,6 +12,7 @@ from app.telegram_bots.execution_notices import execution_notice
 from app.telegram_bots.notifications import aware
 from app.telegram_bots.producer import ProductSourceRetired, _item
 from app.telegram_bots.settings import format_time, format_work_dates
+from app.telegram_bots.statement_aliases import aliased
 from app.telegram_bots.task_relations import may_stop
 from app.telegram_bots.work_actions import _ACT_SCOPE, request_for, same_body, thaw
 from app.telegram_bots.work_command_stop_origins import CommandStopProof, source_marker

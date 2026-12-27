@@ -14,8 +14,8 @@ def activation_child_id(identity):
 def child_namespace_owned(parent_id, child_id):
     """Reprove global child custody without trusting a parent's phase marker."""
     from sqlalchemy import or_, select
-    from sqlalchemy.orm import aliased
 
+    from app.telegram_bots.statement_aliases import aliased
     from app.telegram_bots.work_start_conversations import context_child_id
     from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkEventRow
     from deerflow.persistence.telegram_bots.model import TelegramActRow

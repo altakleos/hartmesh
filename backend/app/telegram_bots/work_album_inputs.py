@@ -7,10 +7,10 @@ from copy import deepcopy
 from dataclasses import dataclass
 
 from sqlalchemy import JSON, and_, func, select
-from sqlalchemy.orm import aliased
 
 from app.telegram_bots.callbacks import CallbackRefused
 from app.telegram_bots.inbox import InboxRow, chat_input_parts
+from app.telegram_bots.statement_aliases import aliased
 from app.telegram_bots.work_actions import same_body, thaw
 from deerflow.persistence.telegram_bots.model import TelegramInboundMarkRow
 

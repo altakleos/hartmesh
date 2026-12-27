@@ -6,12 +6,12 @@ from datetime import UTC, datetime
 from types import SimpleNamespace
 
 from sqlalchemy import JSON, func, select
-from sqlalchemy.orm import aliased
 
 from app.telegram_bots.acts import ActRow
 from app.telegram_bots.callbacks import CallbackRefused
 from app.telegram_bots.file_puts import _file_journal, answer_path, file_act_id
 from app.telegram_bots.inbox import InboxRow, chat_input_parts, validate_chat_file
+from app.telegram_bots.statement_aliases import aliased
 from app.telegram_bots.work_actions import same_body
 from app.telegram_bots.work_album_inputs import AlbumInputProof, album_context, album_input_digest, input_packet, inputs_digest
 from app.telegram_bots.work_input_capture import _TEXT

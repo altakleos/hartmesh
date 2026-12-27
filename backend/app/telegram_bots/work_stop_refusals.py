@@ -1,10 +1,10 @@
 """Conclusive Stop permission refusals retain every original command owner."""
 
 from sqlalchemy import or_, select
-from sqlalchemy.orm import aliased
 
 from app.telegram_bots.errors import ACCESS_REASONS
 from app.telegram_bots.producer import ProductSourceRetired
+from app.telegram_bots.statement_aliases import aliased
 from app.telegram_bots.work_actions import thaw
 from app.telegram_bots.work_execution_sources import act_facts
 from app.telegram_bots.work_result_identity import digest

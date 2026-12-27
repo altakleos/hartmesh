@@ -4,7 +4,6 @@ from copy import deepcopy
 from dataclasses import replace
 
 from sqlalchemy import and_, or_, select
-from sqlalchemy.orm import aliased
 
 from app.telegram_bots.attention_authority import prepare_attention
 from app.telegram_bots.authority import CeilingRefused
@@ -13,6 +12,7 @@ from app.telegram_bots.inbox import InboxRow
 from app.telegram_bots.links import prepare_publication_guard
 from app.telegram_bots.press_permissions import resume_refusal
 from app.telegram_bots.producer import ProductSourceRetired
+from app.telegram_bots.statement_aliases import aliased
 from app.telegram_bots.work_actions import _ACT_SCOPE, same_body
 from app.telegram_bots.work_input_capture import _TEXT
 from app.telegram_bots.work_interaction_delivery import acknowledged_source

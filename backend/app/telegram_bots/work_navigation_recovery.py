@@ -3,13 +3,13 @@
 from types import SimpleNamespace
 
 from sqlalchemy import select
-from sqlalchemy.orm import aliased
 
 from app.telegram_bots.attention_authority import prepare_attention
 from app.telegram_bots.callbacks import CallbackRefused, _validate_rows
 from app.telegram_bots.links import prepare_publication_guard
 from app.telegram_bots.notifications import aware
 from app.telegram_bots.producer import DeliveryClaimRetired, ProductSourceRetired, _item
+from app.telegram_bots.statement_aliases import aliased
 from app.telegram_bots.work_digest_members import claim_of, require_request_origin
 from app.telegram_bots.work_digest_navigation import _same_item
 from app.telegram_bots.work_digest_projection import DigestProjection

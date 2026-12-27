@@ -1,11 +1,10 @@
 """Back and Discard retire only their actual saved-work preview."""
 
-from sqlalchemy.orm import aliased
-
 from app.telegram_bots.assignment_sources import private_snapshot
 from app.telegram_bots.attention_authority import prepare_attention
 from app.telegram_bots.callbacks import CallbackRefused, _validate_rows
 from app.telegram_bots.producer import ProductSourceRetired, _item
+from app.telegram_bots.statement_aliases import aliased
 from app.telegram_bots.work_actions import same_body
 from app.telegram_bots.work_edit_drafts import snapshot_edit
 from app.telegram_bots.work_management_origins import displayed_management, origin_for

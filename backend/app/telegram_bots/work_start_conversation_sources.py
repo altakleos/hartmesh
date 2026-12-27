@@ -3,9 +3,9 @@
 from collections.abc import Mapping
 
 from sqlalchemy import String, cast, or_
-from sqlalchemy.orm import aliased
 
 from app.telegram_bots.acts import _snapshot
+from app.telegram_bots.statement_aliases import aliased
 from app.telegram_bots.work_actions import same_body
 from app.telegram_bots.work_continuation_sources import ActivationParentProjection
 from app.telegram_bots.work_start_conversations import require_context_child

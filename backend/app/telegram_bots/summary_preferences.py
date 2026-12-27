@@ -7,7 +7,6 @@ from types import SimpleNamespace
 from uuid import uuid4
 
 from sqlalchemy import select, text
-from sqlalchemy.orm import aliased
 
 from app.telegram_bots.attention_authority import prepare_attention
 from app.telegram_bots.callbacks import CallbackRefused, StoredButton, _validate_rows
@@ -17,6 +16,7 @@ from app.telegram_bots.notifications import aware
 from app.telegram_bots.producer import DeliveryClaimRetired, ProductSourceRetired, _item
 from app.telegram_bots.render import render
 from app.telegram_bots.split import visible_text
+from app.telegram_bots.statement_aliases import aliased
 from app.telegram_bots.summary_delivery import frozen_summary
 from app.telegram_bots.summary_views import frozen_view
 from app.telegram_bots.work_actions import same_body
