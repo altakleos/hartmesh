@@ -46,7 +46,7 @@ h/agent_instances/human_input.py: HumanInput._lookup HumanInput._receipt HumanIn
 h/agent_instances/others_tasks.py: OthersTasks.list OthersTasks.stop OthersTasks.under_way _found
 h/agent_instances/task_switch.py: TaskSwitch.of_task
 h/agent_instances/timed_task_views.py: TimedTaskViews._visible TimedTaskViews.earlier TimedTaskViews.get TimedTaskViews.of_synth of_person
-h/agent_instances/work.py: AgentWork._can_read_source AgentWork._command AgentWork._count_active AgentWork._can_be_given AgentWork._receipt AgentWork.attempt_for_stop AgentWork.command AgentWork.delegate AgentWork.get AgentWork.history AgentWork.list AgentWork.list_page AgentWork.list_state AgentWork.parent_of_task
+h/agent_instances/work.py: AgentWork._command AgentWork._count_active AgentWork._can_be_given AgentWork._receipt AgentWork._sources_read AgentWork.attempt_for_stop AgentWork.command AgentWork.delegate AgentWork.get AgentWork.history AgentWork.list AgentWork.list_page AgentWork.list_state AgentWork.parent_of_task
 h/agent_instances/work_execution.py: WorkExecution.activation_receipt WorkExecution.reserve
 h/agent_instances/work_news.py: _ended all_of waiting
 h/agent_instances/work_states.py: read_state
@@ -124,7 +124,7 @@ h/agent_instances/timed_acts.py: TimedTasks._new_files TimedTasks._started Timed
 h/agent_instances/timed_pieces.py: TimedPieces._allowed TimedPieces._locked TimedPieces._outcome TimedPieces._run_is_over TimedPieces.goes_on TimedPieces.next_start TimedPieces.paused_first TimedPieces.run_of TimedPieces.start_admission _attempt_of starts_again
 h/agent_instances/timed_task_views.py: _Piece _Piece.state _at _came_last _came_to_something _newest _pieces _rows _started _what_decides
 h/agent_instances/timed_tasks.py: _in_an_act _naming _not_begun _of_synths _stands end_what_waits forget_person goes_without_review gone_on holds_back last_made listed made_by made_for_a_time note_end owner_away owner_back pass_on require_newest started_by_schedule use_up_date
-h/agent_instances/work.py: AgentWork._apply AgentWork._event AgentWork._is_its_own AgentWork._parent AgentWork._project AgentWork._require_may_stop AgentWork._row AgentWork._validate_snapshot AgentWork._with_attempt
+h/agent_instances/work.py: AgentWork._apply AgentWork._event AgentWork._is_its_own AgentWork._parent AgentWork._project AgentWork._project_all AgentWork._reported_by AgentWork._require_may_stop AgentWork._row AgentWork._validate_snapshot AgentWork._whose AgentWork._with_attempt
 h/agent_instances/work_execution.py: WorkExecution._assess WorkExecution._current WorkExecution._event WorkExecution._followup WorkExecution._locked WorkExecution._request WorkExecution._sources WorkExecution.activation_exists WorkExecution.observe_run WorkExecution.settle_contained
 h/agent_instances/work_files.py: copy_conversation_files
 h/agent_instances/work_news.py: News _ended_by _read pass_on
@@ -415,10 +415,10 @@ app/telegram_bots/work_actions.py: WorkActionMethods._work_outcome
 app/telegram_bots/work_event_intents.py: _Projection.write
 app/telegram_bots/work_start_actions.py: ActivationActionMethods._attempt_activation ActivationActionMethods.cancel_activation
 h/agent_instances/earlier_files.py: of_conversation
-h/agent_instances/human_input.py: HumanInput._project HumanInput.without_sources
+h/agent_instances/human_input.py: HumanInput._unredacted
 h/agent_instances/others_tasks.py: OthersTasks._owned
 h/agent_instances/ownership.py: accounts_turned_off seat_released set_owner
 h/agent_instances/timed_pieces.py: TimedPieces._bring TimedPieces._claimed TimedPieces.goes_on_admission
 h/agent_instances/timed_task_views.py: _time state_of
-h/agent_instances/work.py: AgentWork._admit_sources AgentWork._redact
+h/agent_instances/work.py: AgentWork._admit_sources AgentWork._redact_all
 h/agent_instances/work_execution.py: WorkAttempt.observe_run WorkExecution.bind WorkExecution.validate WorkExecution.workspace_ready

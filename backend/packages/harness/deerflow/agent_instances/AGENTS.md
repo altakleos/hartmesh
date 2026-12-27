@@ -501,6 +501,9 @@ the owner for the Telegram cards. Routes return `HumanInput.public`. History rem
 cursors with a fixed aware horizon and current authority on every page. Request
 views filter before page counting and scan hidden batches through exhaustion.
 Existing list routes retain their contracts; cursors never grant access.
+Every list projects its rows with `_project_all`, and `_project` is the same for one:
+a fact that a row needs is read there for all rows in one statement, never per row.
+`tests/test_work_list_reads.py` pins the number of statements.
 `AgentWork.delegate`/`command`, `HumanInput.respond` and `HumanInput.command` accept an optional trusted
 `admission(session)` condition. It borrows the domain writer after exact receipt
 lookup and source/parent locking, then repeats after projection before commit.

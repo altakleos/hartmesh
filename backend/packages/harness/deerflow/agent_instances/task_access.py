@@ -18,6 +18,7 @@ scheduled tasks yet is not asked here: a closed task stays closed.
 """
 
 from dataclasses import dataclass
+from functools import cache
 
 from sqlalchemy import and_, case, func, or_, select
 from sqlalchemy.orm import aliased
@@ -35,6 +36,12 @@ GIVER, ACCOUNT_OFF, ACCOUNT_DELETED = "giver", "account-off", "account-deleted"
 IN_HAND, READS = "in-hand", "reads"
 
 
+# The parts of the rule that name no person are the same in every query. Each is
+# written once: they are SQL and hold no answer, and writing them is slow beside
+# the query itself. Telegram asks them many times for one press.
+
+
+@cache
 def _of_task(column):
     """A column of the scheduled task this assignment was made for, if it was."""
     piece, details = aliased(ScheduledTaskPieceRow), aliased(ScheduledTaskDetailsRow)
@@ -42,11 +49,13 @@ def _of_task(column):
     return value.correlate_except(piece, details)
 
 
+@cache
 def _made_for_a_time():
     piece = aliased(ScheduledTaskPieceRow)
     return select(piece.occurrence_id).where(piece.work_id == AgentWorkRow.id).correlate_except(piece).exists()
 
 
+@cache
 def _the_owners():
     return or_(AgentInstanceRow.sharing == "private", _made_for_a_time())
 
@@ -74,16 +83,25 @@ def has_left(person):
     return or_(person.startswith("agent:"), _deleted(person), _turned_off(person))
 
 
+@cache
+def _giver_left():
+    return has_left(_given_by)
+
+
+@cache
+def _opened():
+    return or_(AgentWorkRow.open_to_everyone.is_(True), _of_task("open_to_everyone").scalar_subquery().is_(True))
+
+
 def reads(user_id):
     """Who reads an assignment and everything of it, for a query on ``AgentWorkRow`` and ``AgentInstanceRow``."""
-    opened = or_(AgentWorkRow.open_to_everyone.is_(True), _of_task("open_to_everyone").scalar_subquery().is_(True))
-    return and_(agent_access.has_access(user_id), or_(opened, _in_hand(user_id)))
+    return and_(agent_access.has_access(user_id), or_(_opened(), _in_hand(user_id)))
 
 
 def _in_hand(user_id):
     """``Standing.holder_id`` of one who has access to the synth, in SQL."""
     owner = AgentInstanceRow.owner_id == user_id
-    return or_(and_(~_the_owners(), _given_by == user_id), and_(owner, or_(_the_owners(), has_left(_given_by))))
+    return or_(and_(~_the_owners(), _given_by == user_id), and_(owner, or_(_the_owners(), _giver_left())))
 
 
 def who_else(user_id, column=UserRow.id):
@@ -92,7 +110,7 @@ def who_else(user_id, column=UserRow.id):
     None for one this person has in hand. For a query on ``AgentWorkRow`` and ``AgentInstanceRow``.
     """
     account = aliased(UserRow)
-    holder = case((or_(_the_owners(), has_left(_given_by)), AgentInstanceRow.owner_id), else_=_given_by)
+    holder = case((or_(_the_owners(), _giver_left()), AgentInstanceRow.owner_id), else_=_given_by)
     found = select(getattr(account, column.key)).where(account.id == holder, agent_access.has_access(account.id)).correlate_except(account)
     return case((_in_hand(user_id), None), else_=func.coalesce(found.scalar_subquery(), ""))
 
@@ -142,6 +160,14 @@ async def may_read(session, work_id, user_id) -> bool:
     return await session.scalar(query.where(AgentWorkRow.id == work_id, reads(user_id))) is not None
 
 
+async def read_of(session, work_ids, user_id) -> set[str]:
+    """Those of these assignments that this person may read, in one query for all."""
+    if not work_ids:
+        return set()
+    query = select(AgentWorkRow.id).join(AgentInstanceRow, AgentInstanceRow.id == AgentWorkRow.instance_id)
+    return set(await session.scalars(query.where(AgentWorkRow.id.in_(work_ids), reads(user_id))))
+
+
 async def may_read_task(session, task_id, user_id) -> bool:
     query = select(ScheduledTaskDetailsRow.task_id).join(AgentInstanceRow, AgentInstanceRow.id == ScheduledTaskDetailsRow.instance_id)
     return await session.scalar(query.where(ScheduledTaskDetailsRow.task_id == task_id, reads_task(user_id))) is not None
@@ -178,9 +204,15 @@ class Standing:
 
 
 async def standing(session, work_id) -> Standing | None:
+    return (await standings(session, [work_id])).get(work_id)
+
+
+async def standings(session, work_ids) -> dict[str, Standing]:
+    """``Standing`` of each of these assignments, in one query for all."""
     owners = _the_owners()
     query = (
         select(
+            AgentWorkRow.id,
             AgentInstanceRow.sharing,
             AgentInstanceRow.owner_id,
             case((owners, True), else_=False),
@@ -189,15 +221,15 @@ async def standing(session, work_id) -> Standing | None:
             _of_task("open_to_everyone").scalar_subquery(),
             _of_task("task_id").scalar_subquery(),
             case((_deleted(_given_by), ACCOUNT_DELETED), (has_left(_given_by), ACCOUNT_OFF), else_=None),
-            AgentInstanceRow.id,
+            case((agent_access.has_access(_given_by), True), else_=False),
         )
         .join(AgentInstanceRow, AgentInstanceRow.id == AgentWorkRow.instance_id)
-        .where(AgentWorkRow.id == work_id)
+        .where(AgentWorkRow.id.in_(work_ids))
     )
-    found = (await session.execute(query)).one_or_none()
-    if found is None:
-        return None
-    sharing, owner_id, of_owner, giver_id, own, of_task, task_id, left, instance_id = found
+    return {work_id: _standing(*facts) for work_id, *facts in await session.execute(query)}
+
+
+def _standing(sharing, owner_id, of_owner, giver_id, own, of_task, task_id, left, here) -> Standing:
     opened = None if sharing == "private" else bool(own or of_task)
     if of_owner:
         return Standing(opened, owner_id, owner_id, GIVER if owner_id else None, task_id)
@@ -206,7 +238,6 @@ async def standing(session, work_id) -> Standing | None:
         return Standing(opened, None, owner_id, GIVER if owner_id else None)
     if left is not None:
         return Standing(opened, giver_id, owner_id, left if owner_id else None)
-    here = await agent_access.access(session, instance_id, giver_id) is not None
     return Standing(opened, giver_id, giver_id if here else None, GIVER if here else None)
 
 
@@ -215,7 +246,8 @@ async def whose(session, work_ids, user_id) -> dict[str, dict]:
     nobody = _given_by.startswith("agent:")
     giver = case((_the_owners(), AgentInstanceRow.owner_id), (nobody, None), else_=_given_by)
     held = and_(agent_access.has_access(user_id), _in_hand(user_id))
-    why = case((~held, None), (or_(_the_owners(), nobody), GIVER), (_deleted(_given_by), ACCOUNT_DELETED), (has_left(_given_by), ACCOUNT_OFF), else_=GIVER)
+    # Asked for with ``held`` itself: without an owner it is unknown, and so is ``~held``.
+    why = case((held, case((or_(_the_owners(), nobody), GIVER), (_deleted(_given_by), ACCOUNT_DELETED), (has_left(_given_by), ACCOUNT_OFF), else_=GIVER)), else_=None)
     query = select(AgentWorkRow.id, giver, why).join(AgentInstanceRow, AgentInstanceRow.id == AgentWorkRow.instance_id).where(AgentWorkRow.id.in_(work_ids))
     return {work_id: {"giver_id": giver_id, "mine": mine} for work_id, giver_id, mine in await session.execute(query)}
 

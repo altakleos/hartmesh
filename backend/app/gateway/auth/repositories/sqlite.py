@@ -30,7 +30,7 @@ from app.gateway.auth.repositories.base import UserNotFoundError, UserRepository
 from deerflow.config.auth_config import LOCAL_ACCOUNT_ISSUER
 from deerflow.persistence.channel_connections.sql import forget_unused_codes, retire_personal_binding_attempts
 from deerflow.persistence.readers import reader_session
-from deerflow.persistence.user.access import LIMIT_ROLES, ROLES, DisabledIdentityRow, IdentityHoldRow, RoleLimitRow, disabled_at, identity_lock_key, issuer_key, limited_role, local_account
+from deerflow.persistence.user.access import LIMIT_ROLES, ROLES, DisabledIdentityRow, IdentityHoldRow, RoleLimitRow, disabled_at, identity_lock_key, issuer_key, limited_role, local_account, turned_off
 from deerflow.persistence.user.directory import normalize_display_name
 from deerflow.persistence.user.model import OAUTH_IDENTITY_INDEX_NAME, UserRow
 from deerflow.utils.file_io import await_drained
@@ -504,9 +504,23 @@ class SQLiteUserRepository(UserRepository):
         if session is not None:
             if not session.in_transaction() or not session.is_active:
                 raise ValueError("Borrowed account lookup requires an active transaction")
-            return await self._load(session, await session.get(UserRow, user_id, populate_existing=True))
+            return await self._read(session, user_id)
         async with reader_session(self._sf) as session:
-            return await self._load(session, await session.get(UserRow, user_id))
+            return await self._read(session, user_id)
+
+    async def _read(self, session: AsyncSession, user_id: str) -> User | None:
+        """The account and whether it is turned off, in one query: every request and every check of Telegram asks for them.
+
+        Not for a read that holds the account. It may wait for whoever turns the
+        account off, and only a query after the wait sees that.
+        """
+        off = DisabledIdentityRow
+        query = select(UserRow, off.issuer, off.subject, off.disabled_at).outerjoin(off, or_(off.subject == UserRow.id, off.subject == UserRow.oauth_id)).where(UserRow.id == user_id)
+        found = (await session.execute(query.execution_options(populate_existing=True))).all()
+        if not found:
+            return None
+        row = found[0][0]
+        return self._row_to_user(row, turned_off(row, found), await self._role_limit(session, row))
 
     async def get_user_by_email(self, email: str) -> User | None:
         # Case-insensitive match: an account is keyed by its email regardless of

@@ -104,6 +104,18 @@ async def disabled_at(session: AsyncSession, row: UserRow) -> datetime | None:
     return await session.scalar(stmt.limit(1))
 
 
+def turned_off(user, facts) -> datetime | None:
+    """``disabled_at`` from rows that one query read with the account: all whose subject is its ``id`` or ``oauth_id``."""
+    for fact in facts:
+        if local_account(user):
+            its = fact.issuer == LOCAL_ACCOUNT_ISSUER and fact.subject == user.id
+        else:
+            its = fact.issuer != LOCAL_ACCOUNT_ISSUER and fact.subject == user.oauth_id and (not user.oauth_issuer or fact.issuer == issuer_key(user.oauth_issuer))
+        if its:
+            return fact.disabled_at
+    return None
+
+
 class AccountIsOff(Exception):
     """Nothing begins for this account: it was turned off or deleted, also a moment after the request was let in."""
 

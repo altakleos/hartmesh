@@ -136,10 +136,6 @@ class WorkListMethods:
         async def perform():
             await self._current(link)
             identity, captured, horizon, expires = await self._list_snapshot(link, cursor)
-            # Reuse the complete service scan for current visibility. Rank is
-            # fixed by the original snapshot; current state only changes rows.
-            collected = await self.collect(link, as_of=self.clock())
-            current = {record["id"]: record for record in collected["work"]}
             position = captured["cursors"][cursor]
             pages = len(captured["cursors"])
             if position >= pages:
@@ -147,6 +143,10 @@ class WorkListMethods:
             # Fixed original slots prevent a deletion on another page from
             # moving unseen rows across a cursor boundary.
             slots = captured["work_ids"][position * WORK_LIST_LINES : (position + 1) * WORK_LIST_LINES]
+            # The service scan of these decides current visibility. Rank is
+            # fixed by the original snapshot; current state only changes rows.
+            collected = await self.collect(link, as_of=self.clock(), work_ids=slots)
+            current = {record["id"]: record for record in collected["work"]}
             records = [current[identity] for identity in slots if identity in current]
             ids = {record["id"] for record in records}
             tokens = {value: key for key, value in captured["cursors"].items()}

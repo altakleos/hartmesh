@@ -27,6 +27,9 @@ Local disablement uses a private reserved issuer plus immutable account ID in
 from provider subject-only fallback. Issuer normalization is Python `issuer_key`;
 SQL trim does not implement its whitespace rules. Identity-wide enablement must
 check every covered account for seat release before changing disablement or holds.
+`get_user_by_id` reads the account and these rows in one query and matches them with
+`turned_off`; a read that locks the account asks `disabled_at` after the lock instead,
+or it would miss a disablement it waited for.
 
 
 `im_notifications.py` stores shared proactive-IM choices in the separate
