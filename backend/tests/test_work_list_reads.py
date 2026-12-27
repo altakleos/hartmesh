@@ -357,7 +357,8 @@ async def test_the_number_of_items_adds_no_query_to_a_list(work_pages):
     ran_out = [one for one in found["unfinished"]["work"] if one["attempt"] and one["attempt"].get("stop_reason") == "recursion_capped" and one["suggestion"]]
     assert len(ran_out) >= 49 and all([file["kind"] for file in one["sources"]] == ["space_file", "space_file", "unavailable"] for one in [*news, *ran_out])
     assert all(few == many for few, many in taken.values()), str(taken)
-    most = {"unfinished": 25, "finished": 25, "all": 25, "a page of all": 25, "questions": 15, "every question": 15, "questions that wait": 15}
+    # The unfinished ones ask for the files of the results in statements of their own, after the conversations.
+    most = {"unfinished": 26, "finished": 25, "all": 25, "a page of all": 25, "questions": 15, "every question": 15, "questions that wait": 15}
     assert all(few <= most[name] for name, (few, _many) in taken.items()), str(taken)
 
 
