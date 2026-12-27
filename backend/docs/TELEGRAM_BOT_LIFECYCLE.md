@@ -149,10 +149,9 @@ The HTTP binding projection must agree; metadata is never an instance identity.
 The run is checked before every effect and after every wait. One check lends one
 session to all its queries and asks each fact once. It gives its connection back
 before it waits for the configuration, the machine, a rights provider or a file.
-Opening a new connection to a database addressed by name still waits for a thread
-of the default executor, and counts against the pool meanwhile. The joined snapshot
-stays the last query; rights, connection and the read rule come before it. After the
-machine admission everything is asked again. Nothing of a check is kept for the next one.
+The joined snapshot stays the last query; rights, connection and the read rule come
+before it. After the machine admission everything is asked again. Nothing of a check
+is kept for the next one.
 A query that joins `agent_access.people()` to a link's row does so with
 `link_access.access_of`, which also names the captured link's synth and owner;
 PostgreSQL would read every owner and grant otherwise. Its caller must refuse a row
