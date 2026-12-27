@@ -2,12 +2,12 @@
 
 import ast
 import asyncio
-import inspect
 import json
 import threading
 import time
 from copy import deepcopy
 from functools import partial
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -32,6 +32,7 @@ SECOND_SLOT = "b" * 32
 SECOND = {CID: "7" * 64, PROXY: "6" * 64, INTERNAL: "3" * 64, EGRESS: "0" * 64}
 SHORT_WAIT = 0.4  # Two seconds in a Gateway; what counts here is which wait a cleanup gets.
 STATE = "Native container of native is still present: removing"
+LOOK_SECONDS = TeardownFinisher.LOOK_SECONDS  # As shipped: the fixtures below change it.
 
 
 class RestrictedDaemon(Engine):
@@ -501,6 +502,89 @@ def test_a_stuck_set_is_looked_at_less_often_and_shutdown_ends_the_thread(stuck,
     assert not thread.is_alive() and finisher(stuck).thread is None, "Nothing starts after a shutdown"
 
 
+class Scripted:
+    """A finisher of its own, run here, whose clock moves only when it waits."""
+
+    def __init__(self, engine, monkeypatch, *, seconds):
+        self.now, self.seconds, self.on_wait = 0.0, seconds, lambda: None
+        monkeypatch.setattr(native_teardown_execution, "time", SimpleNamespace(monotonic=lambda: self.now))
+        self.finisher = TeardownFinisher(engine.provider)
+        self.finisher.LOOK_SECONDS = LOOK_SECONDS
+        self.finisher.stopping = SimpleNamespace(wait=self.wait, is_set=lambda: False)
+
+    def wait(self, seconds):
+        self.now += seconds
+        self.on_wait()
+        return self.now > self.seconds
+
+    def run(self):
+        self.finisher._run()
+
+
+def gaps(times):
+    return [later - earlier for earlier, later in zip(times, times[1:])]
+
+
+def test_a_set_is_looked_at_ten_times_a_second_until_it_counts_as_stuck(stuck, monkeypatch):
+    """Somebody can be waiting for it: a look is one read, so often for as long as Docker may still be done."""
+    stuck.idle()
+    scripted, looks = Scripted(stuck, monkeypatch, seconds=75), []
+    scripted.finisher._removing = lambda record: looks.append(scripted.now) or True
+    scripted.run()
+    soon, late = [at for at in looks if at < 30.5], [at for at in looks if at > 30.5]
+    assert looks[0] <= 0.2 and max(gaps(soon)) <= 0.15
+    assert len(late) == 4 and gaps([soon[-1], *late]) == pytest.approx([10] * 4, abs=0.2)
+
+
+def test_a_finishing_that_fails_is_tried_again_at_doubling_intervals(stuck, monkeypatch):
+    stuck.idle()
+    scripted, tries = Scripted(stuck, monkeypatch, seconds=240), []
+    scripted.finisher._removing = lambda record: False
+    scripted.finisher._finish = lambda record: tries.append(scripted.now)
+    scripted.run()
+    assert gaps(tries) == pytest.approx([min(LOOK_SECONDS * 2**step, 60) for step in range(len(tries) - 1)], abs=0.15)
+    assert gaps(tries)[-1] == pytest.approx(60, abs=0.15)
+
+
+def test_a_busy_set_is_left_alone_and_finished_as_soon_as_it_is_free(stuck, monkeypatch):
+    stuck.idle()
+    provider = stuck.provider
+    scripted, looks, tries = Scripted(stuck, monkeypatch, seconds=2), [], []
+    scripted.finisher._removing = lambda record: looks.append(scripted.now) or False
+    scripted.finisher._finish = lambda record: tries.append(scripted.now)
+    assert provider._reserve_local_teardown("native", lambda: True)
+    scripted.on_wait = lambda: scripted.now >= 1 and provider._finish_local_teardown("native")
+    scripted.run()
+    assert looks[0] == tries[0] == pytest.approx(1, abs=0.15)
+
+
+def test_a_set_that_is_still_pending_is_finished_by_its_retry(daemon, monkeypatch):
+    engine = daemon(seconds=0.8)
+    engine.idle()
+    engine.finish()
+    provider = engine.provider
+    retry = Mock(wraps=provider._retry_pending_cleanup)
+    monkeypatch.setattr(provider, "_retry_pending_cleanup", retry)
+    Scripted(engine, monkeypatch, seconds=2).run()
+    retry.assert_called_once_with("native", reason="cleanup_retry")
+    assert not engine.objects and not provider._warm_pool and not provider._cleanup_pending
+
+
+@pytest.mark.parametrize("how", ["reset", "shutdown"])
+def test_the_thread_ends_with_a_provider_that_is_detached_or_shut_down(finishing, how):
+    engine = finishing(seconds=600)
+    engine.idle()
+    thread = finisher(engine).thread
+    assert thread.is_alive()
+    if how == "reset":
+        engine.provider.reset()
+    else:
+        with pytest.raises(RuntimeError, match="Failed to destroy 1 sandbox"):
+            engine.provider.shutdown()
+    thread.join(2)
+    assert not thread.is_alive()
+
+
 def test_a_set_that_cannot_be_finished_is_tried_less_and_less(finishing, monkeypatch):
     engine = finishing(seconds=0.8)
     monkeypatch.setattr(TeardownFinisher, "LOOK_SECONDS", 0.05)
@@ -608,6 +692,7 @@ CALLERS = {
     "_release_idle_sandbox": MAIN,
     "destroy": MAIN,
     "_retire_conversation_containers": MAIN,
+    "conversation_cleanup_scope": MAIN,
     "stop_for_user": MAIN,
     "_retire_native_owner_in_scope": MAIN,
     "_retire_absent_quarantine": MAIN,
@@ -637,18 +722,25 @@ CALLERS = {
 }
 
 
+# The names looked for: the steps, and these, which start a teardown themselves.
+STARTS = {"destructive_scope", "destroy", "stop_for_user", "_retire_chat_candidate", "_retire_conversation_containers"}
+
+
 def test_every_caller_of_a_teardown_has_a_rule():
-    steps = {name for name, rule in CALLERS.items() if rule == STEP} | {"destructive_scope"}
+    """Every function in `community/aio_sandbox` that mentions one of the names, so also one that only passes it on.
+
+    It goes by the name alone, on any object. It does not see callers outside that folder.
+    """
+    names = {name for name, rule in CALLERS.items() if rule == STEP} | STARTS
     found = set()
 
     def visit(node, function):
         for child in ast.iter_child_nodes(node):
             name = child.attr if isinstance(child, ast.Attribute) else child.id if isinstance(child, ast.Name) else None
-            stops = name == "destroy" and isinstance(child.value, ast.Attribute) and child.value.attr == "_backend"
-            if function is not None and (name in steps or stops):
+            if function is not None and name in names:
                 found.add(function)
             visit(child, function or (child.name if isinstance(child, ast.FunctionDef | ast.AsyncFunctionDef) else None))
 
-    for module in (aio, native_teardown_execution):
-        visit(ast.parse(inspect.getsource(module)), None)
+    for path in Path(aio.__file__).parent.rglob("*.py"):
+        visit(ast.parse(path.read_text(encoding="utf-8")), None)
     assert found == set(CALLERS)

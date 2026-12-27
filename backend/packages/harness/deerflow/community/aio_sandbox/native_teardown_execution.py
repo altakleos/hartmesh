@@ -135,11 +135,12 @@ def recover_teardowns(provider, *, only=None):
 class TeardownFinisher:
     """Finishes every set a cleanup gave up, soon after Docker is done; until then its owner can use no sandbox.
 
-    One thread, only while such a set exists. It looks at Docker without holding anything
+    One thread, only while such a set exists. A look is one read per container that is
+    gone already and one for the first Docker still removes. It looks without holding anything
     and takes the reservation, lease and guards of any other retry only once Docker is done.
     """
 
-    LOOK_SECONDS = 1.0
+    LOOK_SECONDS = 0.1  # Somebody can be waiting: the pace at which a cleanup itself reads a removal.
     STUCK_AFTER_SECONDS = 30.0
     STUCK_LOOK_SECONDS = 10.0
     FAILED_LOOK_SECONDS = 60.0
