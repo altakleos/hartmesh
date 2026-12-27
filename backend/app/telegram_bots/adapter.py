@@ -31,6 +31,7 @@ from app.channels.execution import ChannelExecutionContext
 from app.channels.inbound_leases import InboundFileLease, saved_file_key
 from app.channels.telegram import TelegramChannel
 from app.telegram_bots.capped_download import ManagedHTTPXRequest
+from app.telegram_bots.open_questions import look, takers
 from app.telegram_bots.render import render, render_plain
 from app.telegram_bots.settings import silent_now
 from app.telegram_bots.skills import slash_skill_outcome
@@ -1181,20 +1182,23 @@ class TelegramBotChannel(TelegramChannel):
             skill = await self._on_other_slash(update, context)
             if not skill:
                 return
+        seen = None if skill else await look(self._services, self, update, captured_link=self._admission(update).link)
+        question = {} if seen is None else {"question": seen.question}
+        ask = () if skill else takers(self._services, seen)
         settings_prompts = getattr(self._services, "settings_prompts", None)
-        if not skill and settings_prompts is not None and await settings_prompts.handle_text(self, update, captured_link=self._admission(update).link):
+        if "settings_prompts" in ask and settings_prompts is not None and await settings_prompts.handle_text(self, update, captured_link=self._admission(update).link, **question):
             self._classified(update)
             return
-        if not skill and await self._task_changes(update):
+        if "task_changes" in ask and await self._task_changes(update, **question):
             return
         work_inputs = getattr(self._services, "work_text_inputs", None)
         if not skill and work_inputs is not None and await work_inputs.files.handle(self, update, captured_link=self._admission(update).link):
             self._classified(update)
             return
         work_chat = getattr(self._services, "work_chat", None)
-        if not skill and work_chat is not None and await work_chat.handle_text(self, update, captured_link=self._admission(update).link):
+        if "work_chat" in ask and work_chat is not None and await work_chat.handle_text(self, update, captured_link=self._admission(update).link, **question):
             return
-        if not skill and work_inputs is not None and await work_inputs.handle_text(self, update, captured_link=self._admission(update).link):
+        if "work_text_inputs" in ask and work_inputs is not None and await work_inputs.handle_text(self, update, captured_link=self._admission(update).link, **question):
             self._classified(update)
             return
         turns = getattr(self._services, "turns", None)
@@ -1203,11 +1207,12 @@ class TelegramBotChannel(TelegramChannel):
             if not media and (type(update.message.text) is not str or not update.message.text.strip()):
                 await self._on_unsupported(update, context)
                 return
+            ordinary = seen is not None and seen.ordinary
             human_inputs = getattr(self._services, "human_inputs", None)
-            if not media and not skill and human_inputs is not None and await human_inputs.handle_text(self, update, captured_link=self._admission(update).link):
+            if not media and "human_inputs" in ask and human_inputs is not None and await human_inputs.handle_text(self, update, captured_link=self._admission(update).link, **question):
                 self._classified(update)
                 return
-            if not media and not skill and work_inputs is not None and await work_inputs.handle_untied(self, update, captured_link=self._admission(update).link):
+            if not media and not skill and not ordinary and work_inputs is not None and await work_inputs.handle_untied(self, update, captured_link=self._admission(update).link):
                 self._classified(update)
                 return
             link = self._admission(update).link
@@ -1221,10 +1226,10 @@ class TelegramBotChannel(TelegramChannel):
                 self._spawn_ingress(self.live_request(link, "send_chat_action", is_current=current, action="typing", message_thread_id=topic))
             await turns.accept(self, update, separate=skill)
 
-    async def _task_changes(self, update) -> bool:
+    async def _task_changes(self, update, **question) -> bool:
         """Whether this message answers the open question of what should change in a task's result."""
         task_changes = getattr(self._services, "task_changes", None)
-        if task_changes is None or not await task_changes.handle(self, update, captured_link=self._admission(update).link):
+        if task_changes is None or not await task_changes.handle(self, update, captured_link=self._admission(update).link, **question):
             return False
         self._classified(update)
         return True

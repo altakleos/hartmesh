@@ -93,7 +93,7 @@ async def _known(session, act) -> bool:
 
 
 class TaskChanges(SettingsPrompts):
-    purpose = KIND
+    purposes = frozenset({KIND})
 
     def __init__(self, services):
         super().__init__(services)
@@ -199,11 +199,11 @@ class TaskChanges(SettingsPrompts):
 
     # ── The answer ────────────────────────────────────────────────────────
 
-    async def handle(self, channel, update, *, captured_link=None) -> bool:
+    async def handle(self, channel, update, *, captured_link=None, question=None) -> bool:
         link, message = deepcopy(captured_link or channel.link), update.message
         if not timed_tasks.SYNTH_TASKS_READY or link.agent_kind != "instance" or message is None:
             return False
-        if await self.handle_text(channel, update, captured_link=link):
+        if await self.handle_text(channel, update, captured_link=link, question=question):
             return True
         if message.text is not None:
             return False

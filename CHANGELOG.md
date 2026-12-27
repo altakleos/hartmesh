@@ -17,6 +17,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Reopening a conversation during submission now shows a retry message if confirmation fails. The link to manage approvals announces that it opens another tab.
 - MCP errors retain distinct JSON details alongside text. The diagnostic log records HTTP status on failed connections without printing the response body.
 
+### Telegram
+
+- A message to a bot shows "typing" sooner, and its work begins sooner. The Gateway looks once for an open question that the message could answer; before, each kind of question was looked for on its own. An answer to a question, a reply and a command do what they did. A message sent before a question was shown is never taken as its answer: it goes to the agent, or waits its turn.
+
 ### Models
 
 - AI models now shows active service problems and lets administrators recheck them. The chat composer links administrators to the affected settings. Dismissing a warning leaves conversations unchanged.

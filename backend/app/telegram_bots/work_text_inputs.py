@@ -7,6 +7,7 @@ from sqlalchemy import select
 
 from app.telegram_bots.callbacks import CallbackRefused, Prompts, normalize_callback_topic
 from app.telegram_bots.inbox import InboxRow
+from app.telegram_bots.open_questions import asked
 from app.telegram_bots.producer import ProductSourceRetired, _item
 from app.telegram_bots.work_card_text import WorkCardText
 from app.telegram_bots.work_input_admission import WorkInputAdmissions
@@ -23,6 +24,8 @@ logger = logging.getLogger(__name__)
 
 
 class WorkTextInputs:
+    purposes = frozenset(PURPOSES.values())
+
     def __init__(self, services, callbacks):
         self.services, self.callbacks = services, callbacks
         self.cards = WorkCardText(services, callbacks, prompt_input=self._capture_prompt)
@@ -37,7 +40,7 @@ class WorkTextInputs:
 
         self.files = WorkFileInputs(self)
 
-    async def handle_text(self, channel, update, *, captured_link=None):
+    async def handle_text(self, channel, update, *, captured_link=None, question=None):
         async def perform():
             link, message = deepcopy(captured_link or channel.link), update.message
             if link.agent_kind != "instance" or message is None or type(message.text) is not str or not message.text.strip() or not channel._callback_current(link):
@@ -46,9 +49,10 @@ class WorkTextInputs:
                 return False
             if message.forward_origin is not None or message.is_automatic_forward is True or any(message.api_kwargs.get(key) is not None for key in ("forward_from", "forward_from_chat", "forward_sender_name", "forward_date")):
                 return False
-            if await self.untied.handle(channel, update, link=link, replay_only=True):
+            # A replay or a reply to a card is what these take. With a question from the look it is neither.
+            if question is None and await self.untied.handle(channel, update, link=link, replay_only=True):
                 return True
-            if await self.cards.handle(channel, update, link=link):
+            if question is None and await self.cards.handle(channel, update, link=link):
                 return True
             guard = self.services.commands._guard(channel, link)
             topic = normalize_callback_topic(message.message_thread_id)
@@ -62,8 +66,8 @@ class WorkTextInputs:
                         return True
                     origin, prompt_id = InboxRow.from_row(mark), mark.route_basis["work_input"]["prompt_id"]
                 else:
-                    prompt = await self.prompts.current(link, message.chat_id, topic, guard=guard, session=writer)
-                    if prompt is None or prompt.payload.get("purpose") not in PURPOSES.values() or not self.prompts.is_visible(prompt):
+                    prompt = asked(await self.prompts.current(link, message.chat_id, topic, guard=guard, session=writer), question)
+                    if prompt is None or prompt.payload.get("purpose") not in self.purposes or not self.prompts.is_visible(prompt):
                         return False
                     parent = await writer.get(TelegramOutboxRow, prompt.payload.get("anchor_outbox_id"))
                     if parent is None or parent.payload.get("work_request_basis", {}).get("prompt_id") != prompt.id:

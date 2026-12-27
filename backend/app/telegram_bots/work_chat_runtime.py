@@ -181,8 +181,12 @@ class WorkChatRuntime:
         channel._classified(update, remember=True)
         return result
 
-    async def handle_text(self, channel, update, *, captured_link):
-        result = await self.assignment_commands.handle_text(channel, update, captured_link, guard=self.guard(channel, captured_link))
+    @property
+    def purposes(self):
+        return self.assignment_commands.purposes
+
+    async def handle_text(self, channel, update, *, captured_link, question=None):
+        result = await self.assignment_commands.handle_text(channel, update, captured_link, guard=self.guard(channel, captured_link), question=question)
         if result:
             channel._classified(update, remember=True)
         return result
