@@ -28,6 +28,7 @@ def fixture(tmp_path):
     try:
         yield provider, owner
     finally:
+        provider._stop_teardown_finisher()
         provider._acquire_serializer.close()
         provider._acquire_worker_executor.shutdown(wait=True)
         owner.close()

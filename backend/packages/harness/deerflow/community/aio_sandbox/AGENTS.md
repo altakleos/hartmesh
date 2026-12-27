@@ -135,8 +135,14 @@ The journal revision closes readiness until the restored set exactly matches.
 qualification and the pending snapshot take it, so a reader waits instead of finding the
 journal ahead of memory, which would close admission for every sandbox. Never wait for it
 under the provider's metadata lock: `ready`, which may run there, only tries it, and reads
-another thread's publication as no fault. `NativeResourceSet._member` waits out `removing` under its
-own deadline, because a stopped `--rm` primary reads so until the daemon finishes, and
+another thread's publication as no fault. A stopped `--rm` primary reads `removing` until the
+daemon finishes. In restricted mode who waits for the cleanup decides how long
+(`native_removal_wait.py`): a person (the default), to the reader's deadline; a person
+who needs a place, their `capacity_wait_timeout`; background work and shutdown,
+`_OPEN_REMOVAL_SECONDS` after their own stop and not at all for a set found `removing`.
+`CALLERS` in `test_native_restricted_removal_wait.py` lists every caller with its rule. The record
+of a given-up set blocks its owner's other chats, so `TeardownFinisher` looks at it every 0.1 s
+(every 10 s once it counts as stuck, after 30 s), on one thread that exists only while a set is left.
 `dead` is a state cleanup can still remove. `shutdown()` releases the lease of any set it
 could not confirm absent, so the next Gateway's recovery is not refused for a TTL.
 Only the bridge's typed `_NativeAccountingStale` identifies this snapshot mismatch.

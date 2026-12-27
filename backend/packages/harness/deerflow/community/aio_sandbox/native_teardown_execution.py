@@ -4,15 +4,17 @@ import logging
 import subprocess
 import time
 from contextlib import ExitStack, contextmanager
-from contextvars import ContextVar
+from contextvars import Context, ContextVar
 from dataclasses import dataclass
+from threading import Event, Thread, current_thread
 from uuid import uuid4
 
 from deerflow.spaces.docker import StorageHostUnqualified
 from deerflow.spaces.native_teardown_evidence import NativeMountlessTeardownRecord, NativeTeardownRecord
 
 from .backend import DestroyOutcome
-from .native_resource_set import NativeResourceSet
+from .native_removal_wait import Background, current_capacity_wait, removal_rule
+from .native_resource_set import NativeRemovalRunning, NativeResourceSet
 from .native_teardown import current_native_lease
 
 _RETIREMENT = ContextVar("native_teardown_retirement", default=None)
@@ -24,7 +26,10 @@ logger = logging.getLogger(__name__)
 
 @contextmanager
 def removal_wait(ended):
-    """Cleanup inside may wait for Docker's own removal until `ended()`. Never open it where a person waits."""
+    """Cleanup of an open set inside may wait for Docker's own removal until `ended()`. Never open it where a person waits.
+
+    A restricted set follows `native_removal_wait` instead.
+    """
     token = _REMOVAL_WAIT.set(ended)
     try:
         yield
@@ -77,7 +82,12 @@ def _cleanup_admission(provider, owner_id, slots):
             OWNER_ADMISSION.reset(context)
 
 
-def recover_teardowns(provider):
+def _ordinary(bridge, records):
+    """A record aimed at one slot belongs to that slot's retirement."""
+    return [record for record in records if record.daemon_id == bridge.evidence.daemon_id and record.target_slot is None]
+
+
+def recover_teardowns(provider, *, only=None):
     """Bounded ordinary recovery; durable correlation never becomes a usable client."""
     from .local_backend import _NATIVE_SLOT_INVENTORY_DEADLINE, LocalContainerBackend, NativeSlotContainer
     from .sandbox_info import SandboxInfo
@@ -90,7 +100,7 @@ def recover_teardowns(provider):
     token = _NATIVE_SLOT_INVENTORY_DEADLINE.set(deadline)
     try:
         bridge.assert_current()
-        records = sorted((record for record in bridge.teardowns.records() if record.daemon_id == bridge.evidence.daemon_id and record.target_slot is None), key=lambda record: record.id)
+        records = sorted((record for record in _ordinary(bridge, bridge.teardowns.records()) if only in (None, record)), key=lambda record: record.id)
         if not records:
             return
         with provider._lock:
@@ -120,6 +130,113 @@ def recover_teardowns(provider):
         logger.warning("Ordinary native teardown reconciliation is unqualified: %s", type(exc).__name__)
     finally:
         _NATIVE_SLOT_INVENTORY_DEADLINE.reset(token)
+
+
+class TeardownFinisher:
+    """Finishes every set a cleanup gave up, soon after Docker is done; until then its owner can use no sandbox.
+
+    One thread, only while such a set exists. A look is one read per container that is
+    gone already and one for the first Docker still removes. It looks without holding anything
+    and takes the reservation, lease and guards of any other retry only once Docker is done.
+    """
+
+    LOOK_SECONDS = 0.1  # Somebody can be waiting: the pace at which a cleanup itself reads a removal.
+    STUCK_AFTER_SECONDS = 30.0
+    STUCK_LOOK_SECONDS = 10.0
+    FAILED_LOOK_SECONDS = 60.0
+
+    def __init__(self, provider):
+        self.provider = provider
+        self.stopping = Event()
+        self.thread = None
+
+    def start(self):
+        """The thread ends in the same critical section in which it finds nothing left, so none is missed."""
+        with self.provider._lock:
+            if (self.thread is not None and self.thread.is_alive()) or self.stopping.is_set() or getattr(self.provider, "_admission_closed", False) or not self._left_locked():
+                return
+            # A copied context would carry this caller's rule, admission and leases.
+            self.thread = Thread(target=Context().run, args=(self._run,), name="sandbox-teardown-finisher", daemon=True)
+            self.thread.start()
+
+    def stop(self, *, timeout=5):
+        self.stopping.set()
+        thread = self.thread
+        if thread is not None and thread is not current_thread():
+            thread.join(timeout=timeout)
+
+    def _left_locked(self):
+        bridge = getattr(self.provider, "_native_creation", None)
+        return [] if bridge is None else _ordinary(bridge, bridge.teardowns.records_locked())
+
+    def _run(self):
+        seen = {}
+        while not self.stopping.wait(self.LOOK_SECONDS):
+            with self.provider._lock:
+                left = self._left_locked()
+                if not left:
+                    self.thread = None
+                    return
+                busy = set(getattr(self.provider, "_local_teardown", ()))
+            seen = {record.id: seen.get(record.id) or _Look(time.monotonic()) for record in left}
+            for record in left:
+                look = seen[record.id]
+                if self.stopping.is_set():
+                    break
+                if record.sandbox_id in busy or time.monotonic() < look.next:
+                    continue
+                try:
+                    done = not self._removing(record)
+                    if done:
+                        self._finish(record)
+                except Exception as exc:
+                    logger.warning("A given-up teardown of %s could not be looked at: %s", record.sandbox_id, type(exc).__name__)
+                    done = True
+                look.pause = min(look.pause * 2 or self.LOOK_SECONDS, self.FAILED_LOOK_SECONDS) if done else 0.0
+                stuck = time.monotonic() - look.since >= self.STUCK_AFTER_SECONDS
+                look.next = time.monotonic() + (look.pause if done else self.STUCK_LOOK_SECONDS if stuck else 0.0)
+        with self.provider._lock:
+            self.thread = None
+
+    def _removing(self, record):
+        reader = NativeResourceSet(self.provider._backend)
+        for identity in (record.container_id, *(item.identity for item in record.resources if item.kind == "container")):
+            entry = reader.inspect("container", identity)
+            if entry is not None and (entry.get("State") or {}).get("Status") == "removing":
+                return True
+        return False
+
+    def _finish(self, record):
+        provider = self.provider
+        with removal_rule(Background(self.stopping.is_set)):
+            with provider._lock:
+                pending = record.sandbox_id in getattr(provider, "_cleanup_pending", {}) and record.sandbox_id in provider._warm_pool
+            if pending:
+                provider._retry_pending_cleanup(record.sandbox_id, reason="cleanup_retry")
+            else:
+                recover_teardowns(provider, only=record)
+
+
+@dataclass
+class _Look:
+    since: float
+    next: float = 0.0
+    pause: float = 0.0
+
+
+def finish_given_up_teardowns(provider):
+    """Start the finisher if a set was left behind; without one there is no thread."""
+    with provider._lock:
+        finisher = getattr(provider, "_teardown_finisher", None)
+        if finisher is None:
+            finisher = provider._teardown_finisher = TeardownFinisher(provider)
+    finisher.start()
+
+
+def _finish_later(provider, record):
+    bridge = getattr(provider, "_native_creation", None)
+    if record is not None and record.target_slot is None and bridge is not None and record in bridge.teardowns.records():
+        finish_given_up_teardowns(provider)
 
 
 def remove_leftovers(reader, items):
@@ -287,7 +404,12 @@ class _Capability:
             self._admit(self.record.slots)
             with self.provider._lock:
                 self.info.native_slots = self.record.slots
-            survivors = NativeResourceSet(backend, guard=self.assert_current).qualify(self.record)
+            try:
+                survivors = NativeResourceSet(backend, guard=self.assert_current).qualify(self.record)
+            except NativeRemovalRunning:
+                if (wait := current_capacity_wait()) is not None:
+                    wait.removing.add(self.info.sandbox_id)
+                raise
             if all(entry is None for entry in survivors.values()):
                 return
             if self.completed:
@@ -325,7 +447,9 @@ class _Capability:
             if first_stop:
                 self.assert_current()
                 backend._stop_container(identity)
-                entries = NativeResourceSet(backend, guard=self.assert_current).qualify(self.record)
+                # Every path waits here: Docker's own removal usually ends soon, and giving up
+                # at once would keep the relay, the networks and the slot.
+                entries = NativeResourceSet(backend, guard=self.assert_current).qualify(self.record, after_stop=True)
                 entry = entries[(kind, identity)]
                 if entry is None:
                     continue
@@ -386,6 +510,7 @@ def destructive_scope(provider, info):
             capability.owned.close()
         finally:
             _CLEANUP.reset(token)
+            _finish_later(provider, capability.record)
 
 
 def current_cleanup(backend, info):

@@ -17,6 +17,10 @@ logger = logging.getLogger(__name__)
 REMOVAL_PAUSE_SECONDS = 0.5
 
 
+class NativeRemovalRunning(StorageHostUnqualified):
+    """Docker's own removal of an original container has not ended yet."""
+
+
 @dataclass(frozen=True)
 class PairedResource:
     fact: NativeTeardownResource
@@ -45,6 +49,10 @@ def _hex(value):
 
 def _name(value):
     return isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,254}", value) is not None
+
+
+def _removing(entry):
+    return (entry.get("State") or {}).get("Status") == "removing"
 
 
 def _resident_snapshot(entry):
@@ -126,7 +134,7 @@ class NativeResourceSet:
                 return None
             if any(value is not None and (value.get("Id") != identity or value.get("Name") != "/" + name or value.get("Created") != created) for value in (entry, named)):
                 raise StorageHostUnqualified("Native graph member identity or original name changed")
-            settled = entry is not None and named is not None and all((value.get("State") or {}).get("Status") != "removing" for value in (entry, named))
+            settled = entry is not None and named is not None and not _removing(entry) and not _removing(named)
             again = time.monotonic() + REMOVAL_PAUSE_SECONDS
             if settled or again > until:
                 return entry or named
@@ -135,7 +143,9 @@ class NativeResourceSet:
                     return entry or named
                 time.sleep(0.02)
 
-    def _member(self, kind, identity, name, created):
+    def _member(self, kind, identity, name, created, *, until=None, ended=lambda: False):
+        """The original as last read; past `until` (this reader's deadline by default) or once `ended()` it can still be `removing`."""
+        until = self.deadline if until is None else min(until, self.deadline)
         expected_name = "/" + name if kind == "container" else name
         crossed = 0
         while True:
@@ -144,10 +154,10 @@ class NativeResourceSet:
                 return None
             if any(value is not None and (value.get("Id") != identity or value.get("Name") != expected_name or value.get("Created") != created) for value in (entry, named)):
                 raise StorageHostUnqualified("Native graph member identity or original name changed")
-            # A stopped --rm container reads `removing` until the daemon finishes. Past
-            # this reader's deadline it stays unqualified, so the record is kept.
-            if kind == "container" and time.monotonic() < self.deadline and any(value is not None and (value.get("State") or {}).get("Status") == "removing" for value in (entry, named)):
-                time.sleep(0.1)
+            # A stopped --rm container reads `removing` until the daemon finishes. One
+            # that stays so is unqualified, so the record is kept.
+            if kind == "container" and any(value is not None and _removing(value) for value in (entry, named)) and time.monotonic() < until and not ended():
+                time.sleep(0.1)  # Somebody can be waiting for the slot of a removal that ends at once.
                 continue
             if entry is not None and named is not None:
                 return entry
@@ -473,12 +483,20 @@ class NativeResourceSet:
         except Exception as exc:
             raise StorageHostUnqualified("Native restricted resource set is incomplete or unqualified") from exc
 
-    def qualify(self, record):
+    def qualify(self, record, *, after_stop=False):
+        """How long a container may still read `removing` is the caller's rule; see `native_removal_wait`."""
+        from .native_removal_wait import allowed_wait
+
         if not isinstance(record, NativeTeardownRecord) or NativeTeardownRecord.parse(record.document(), record.id) != record:
             raise StorageHostUnqualified("Native graph lacks exact original teardown correlation")
-        entries = {("container", record.container_id): self._member("container", record.container_id, record.name, record.created_at)}
+        until, ended = allowed_wait(after_stop=after_stop)
+        entries = {("container", record.container_id): self._member("container", record.container_id, record.name, record.created_at, until=until, ended=ended)}
         for member in record.resources:
-            entries[(member.kind, member.identity)] = self._member(member.kind, member.identity, member.name, member.created_at)
+            entries[(member.kind, member.identity)] = self._member(member.kind, member.identity, member.name, member.created_at, until=until, ended=ended)
+        for (kind, _identity), entry in entries.items():
+            if kind == "container" and entry is not None and _removing(entry):
+                logger.warning("Native container of %s is still present: removing", record.sandbox_id)
+                raise NativeRemovalRunning("Docker is still removing a container of this native graph")
         self._graph(record, entries)
         return entries
 
