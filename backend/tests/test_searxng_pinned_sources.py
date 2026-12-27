@@ -177,3 +177,37 @@ async def test_the_four_outcomes_against_the_pinned_image(monkeypatch, caplog, i
     images = json.loads(await _ask(monkeypatch, instance, "image_search", _all(IMAGES, "refuse", ia="empty")))
     assert images["results"] == [] and images["note"] == searxng_tools.SOME_SOURCES_SILENT_NOTE
     assert not caplog.records
+
+
+def test_the_bundled_instance_starts_with_no_network(tmp_path):
+    """The profile's own settings and script, on a container with no network at all.
+
+    The plugin table is held against the image's own here, so a moved pin that
+    adds or drops a plugin is read again rather than carried over unseen.
+    """
+
+    bundle = tmp_path / "bundle"
+    shutil.copytree(ROOT / "deploy" / "compose" / "searxng", bundle)
+    bundle.chmod(0o755)
+    for path in bundle.iterdir():
+        path.chmod(0o644)
+    name = f"standin-searxng-{uuid.uuid4().hex[:8]}"
+    _docker(
+        "run", "-d", "--name", name, "--network", "none", "--user", "1000:1000", "--read-only",
+        "--tmpfs", "/etc/searxng:mode=1777", "--tmpfs", "/tmp:mode=1777", "--tmpfs", "/var/cache/searxng:mode=1777",
+        "-v", f"{bundle}:/opt/hartmesh/searxng:ro",
+        "--entrypoint", "sh", _pinned_image(), "/opt/hartmesh/searxng/run.sh",
+    )  # fmt: skip
+    try:
+        deadline = time.monotonic() + 90
+        while _docker("exec", name, "wget", "-qO-", "http://127.0.0.1:8080/healthz", check=False) != "OK":
+            assert time.monotonic() < deadline, "the bundled SearXNG did not start: " + _docker("logs", name, check=False)[-400:]
+            time.sleep(0.5)
+        done = subprocess.run([DOCKER, "logs", name], capture_output=True, text=True, timeout=60, check=True)
+        assert "https://" not in done.stdout + done.stderr, "the start tried an outside address"
+        theirs = yaml.safe_load(_docker("exec", name, "cat", "/usr/local/searxng/searx/settings.yml"))["plugins"]
+        del theirs["searx.plugins.tracker_url_remover.SXNGPlugin"]
+        ours = yaml.safe_load((bundle / "settings.yml").read_text(encoding="utf-8"))["plugins"]
+        assert ours == theirs
+    finally:
+        _docker("rm", "-f", name, check=False)

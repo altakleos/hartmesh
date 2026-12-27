@@ -450,6 +450,22 @@ def test_search_settings_name_exactly_the_engines_a_query_may_reach() -> None:
     assert settings["general"]["enable_metrics"] is False
 
 
+def test_search_starts_without_a_plugin_that_fetches() -> None:
+    """One outside address must not decide whether search, and `hm up`, start.
+
+    The pinned image's ``tracker_url_remover`` downloads its rule list while the
+    worker starts, and a 403 there kills the worker. Every listed plugin is
+    initialised whatever its ``active`` says, and a ``plugins`` table replaces
+    the image's own, so the effective table is exactly the one written here.
+    """
+
+    settings = yaml.safe_load((PROFILE / "searxng" / "settings.yml").read_text(encoding="utf-8"))
+    on = ("calculator", "hash_plugin", "self_info", "unit_converter", "ahmia_filter", "hostnames", "time_zone")
+    off = ("infinite_scroll", "oa_doi_rewrite", "tor_check")
+    expected = {f"searx.plugins.{name}.SXNGPlugin": {"active": name in on} for name in on + off}
+    assert settings.get("plugins") == expected, "the pinned image's plugins, less the one that fetches at start"
+
+
 def test_image_search_defaults_to_the_profile_s_own_searxng() -> None:
     """The keyless image tool went the same way as the keyless web tool.
 
