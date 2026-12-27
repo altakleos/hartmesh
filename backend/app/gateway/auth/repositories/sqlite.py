@@ -514,13 +514,26 @@ class SQLiteUserRepository(UserRepository):
         Not for a read that holds the account. It may wait for whoever turns the
         account off, and only a query after the wait sees that.
         """
-        off = DisabledIdentityRow
-        query = select(UserRow, off.issuer, off.subject, off.disabled_at).outerjoin(off, or_(off.subject == UserRow.id, off.subject == UserRow.oauth_id)).where(UserRow.id == user_id)
+        query = self._with_turned_off(select(UserRow)).where(UserRow.id == user_id)
         found = (await session.execute(query.execution_options(populate_existing=True))).all()
         if not found:
             return None
         row = found[0][0]
         return self._row_to_user(row, turned_off(row, found), await self._role_limit(session, row))
+
+    @staticmethod
+    def _with_turned_off(query):
+        off = DisabledIdentityRow
+        return query.add_columns(off.issuer, off.subject, off.disabled_at).outerjoin(off, or_(off.subject == UserRow.id, off.subject == UserRow.oauth_id))
+
+    def beside_account(self, query, user_id: str):
+        """``query`` reading this account too, so that one statement answers both. ``account_in`` takes its rows."""
+        return self._with_turned_off(query.add_columns(UserRow).outerjoin(UserRow, UserRow.id == user_id))
+
+    def account_in(self, rows) -> User | None:
+        """The account as the rows of ``beside_account`` hold it, without its role limit: for whether it is on, not what it may do."""
+        row = rows[0].UserRow
+        return None if row is None else self._row_to_user(row, turned_off(row, rows))
 
     async def get_user_by_email(self, email: str) -> User | None:
         # Case-insensitive match: an account is keyed by its email regardless of

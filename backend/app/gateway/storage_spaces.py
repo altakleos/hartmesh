@@ -1326,6 +1326,10 @@ def supports_storage_credentials(request) -> bool:
 
 
 def human_lookup(repository):
+    def nobody(reference, user, mode) -> bool:
+        """Whether this is no account that something may be done for right now."""
+        return user is None or str(user.id) != reference.subject_id or account_refusal(user, sign_on_only_mode=mode) is not None
+
     async def lookup(reference: PrincipalRef, *, session=None) -> ResolvedPrincipal | None:
         if reference.kind != "human":
             return None
@@ -1335,12 +1339,19 @@ def human_lookup(repository):
             return ResolvedPrincipal(reference, can_provision_company=True)
         mode = await run_file_io(auth_mode.sign_on_only)
         user = await repository.get_user_by_id(reference.subject_id, session=session) if session is not None else await repository.get_user_by_id(reference.subject_id)
-        if user is None or str(user.id) != reference.subject_id or account_refusal(user, sign_on_only_mode=mode) is not None:
+        if nobody(reference, user, mode):
             return None
         return ResolvedPrincipal(reference, can_provision_company=user.system_role == "admin" and getattr(user, "role_limit", None) != "user")
 
     async def in_session(reference, session):
         return await lookup(reference, session=session)
+
+    async def beside(reference):
+        """``lookup`` as part of a caller's statement: what adds the account to it, and whether its rows say the person is one."""
+        if reference.subject_id == AUTH_DISABLED_USER_ID and is_auth_disabled():
+            return (lambda query: query), (lambda rows: True)
+        mode = await run_file_io(auth_mode.sign_on_only)
+        return (lambda query: repository.beside_account(query, reference.subject_id)), (lambda rows: not nobody(reference, repository.account_in(rows), mode))
 
     async def departed(reference, *, session=None) -> bool:
         """Turned off or released. An account that is only inert is neither, nor is the
@@ -1369,6 +1380,7 @@ def human_lookup(repository):
         return user is None or user.released_at is not None
 
     lookup.in_session = in_session
+    lookup.beside = beside
     lookup.departed = departed
     lookup.released = released
     lookup.account_on = account_on
