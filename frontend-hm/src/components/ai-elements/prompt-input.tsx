@@ -488,6 +488,8 @@ export const PromptInputActionAddAttachments = ({
 export type PromptInputMessage = {
   text: string;
   files: PromptInputFilePart[];
+  /** Those of `files` that are still in the box, for a send that had to wait. */
+  stillAttached?: () => PromptInputFilePart[];
 };
 
 export type PromptInputProps = Omit<
@@ -865,7 +867,16 @@ export const PromptInput = ({
     )
       .then((convertedFiles: PromptInputFilePart[]) => {
         try {
-          const result = onSubmit({ text, files: convertedFiles }, event);
+          const stillAttached = () =>
+            convertedFiles.filter((_, index) =>
+              filesRef.current.some(
+                (file) => file.id === submittedFileIds[index],
+              ),
+            );
+          const result = onSubmit(
+            { text, files: convertedFiles, stillAttached },
+            event,
+          );
 
           // Handle both sync and async onSubmit
           if (result instanceof Promise) {

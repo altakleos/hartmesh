@@ -323,3 +323,115 @@ for (const found of [false, true])
     if (found) expect(opened.addresses[0]).toContain(aside);
     await expect(side).toHaveValue("");
   });
+
+for (const width of [390, 1280]) {
+  test(`a file removed while a press waits does not go, at ${width}px`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 800 });
+    const opened = await open(page, "/workspace/chats/new", "setting");
+    let uploads = 0;
+    page.on("request", (request) => {
+      if (
+        request.method() === "POST" &&
+        new URL(request.url()).pathname.endsWith("/uploads")
+      )
+        uploads += 1;
+    });
+    await write(page, true);
+    await expect(send(page)).toBeEnabled();
+    await box(page).press("Enter");
+    await page.getByLabel("Remove list.txt").click();
+    opened.waits.setting.release();
+    await expect.poll(() => opened.runs.length).toBe(1);
+    const message = JSON.stringify(opened.runs[0]!.input.messages.at(-1));
+    expect(message).toContain(TEXT);
+    expect(message).not.toContain("list.txt");
+    expect(uploads).toBe(0);
+    await expect(box(page)).toHaveValue("");
+  });
+
+  test(`what is removed from the side chat while a press waits does not go, at ${width}px`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 800 });
+    const aside = "00000000-0000-0000-0000-0000000005de";
+    const opened = await open(
+      page,
+      `/workspace/chats/${MOCK_THREAD_ID}`,
+      "features",
+      "chat",
+    );
+    await page.route("**/threads/search", async (route) => {
+      if (!route.request().postData()?.includes("deerflow_sidecar"))
+        return route.fallback();
+      await route.fulfill({
+        json: [
+          {
+            thread_id: aside,
+            status: "idle",
+            values: { title: "Aside" },
+            metadata: {
+              deerflow_sidecar: true,
+              parent_thread_id: MOCK_THREAD_ID,
+            },
+          },
+        ],
+      });
+    });
+    let uploads = 0;
+    page.on("request", (request) => {
+      if (
+        request.method() === "POST" &&
+        new URL(request.url()).pathname.endsWith("/uploads")
+      )
+        uploads += 1;
+    });
+    await expect(box(page)).toBeEnabled(LOADED);
+    await page
+      .getByTestId("main-message-list")
+      .getByText("There are twelve.")
+      .evaluate((answer) => {
+        window.getSelection()!.selectAllChildren(answer);
+        answer.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+      });
+    await page.getByRole("button", { name: /ask in side chat/i }).click();
+    const side = page.getByPlaceholder(/deeper follow-up/i);
+    await side
+      .locator("xpath=ancestor::form/preceding-sibling::input[@type='file']")
+      .setInputFiles({
+        name: "list.txt",
+        mimeType: "text/plain",
+        buffer: Buffer.from("lids"),
+      });
+    await side.fill(TEXT);
+    opened.waits.features.release();
+    await expect(
+      page.getByRole("status").filter({ hasText: "Loading models" }).first(),
+    ).toBeVisible();
+    await expect(
+      side.locator("xpath=ancestor::form").locator('button[type="submit"]'),
+    ).toBeEnabled();
+    await side.press("Enter");
+    await side
+      .locator("xpath=ancestor::form")
+      .getByRole("button", { name: "Remove attachment" })
+      .click();
+    const reference = page.getByTestId("sidecar-reference-attachment");
+    await reference.getByRole("button").last().click();
+    await expect(reference).toHaveCount(0);
+    opened.waits.chat.release();
+    await expect.poll(() => opened.runs.length).toBe(1);
+    const sent = JSON.stringify(opened.runs[0]!.input.messages);
+    expect(sent).toContain(TEXT);
+    // The stand-in server calls every upload "list.txt".
+    expect.soft(uploads).toBe(0);
+    expect.soft(sent).not.toContain("list.txt");
+    // The removed passage is not quoted with the question.
+    expect
+      .soft(opened.runs[0]!.input.messages.at(-1)!.additional_kwargs)
+      .toEqual({
+        sidecar_visible_message: true,
+      });
+  });
+}
