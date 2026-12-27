@@ -19,8 +19,9 @@ another person's message. Branching, adding people and leaving follow the conver
 A line about an added person is placed by time and is no message.
 
 A synth's details are one of the reads that lock the message box. A read lost on the way is
-tried again (`core/api/lost-read.ts`), and a lost refresh keeps what was known; an answer from
-the server is never repeated and withdraws it.
+tried again (`core/api/lost-read.ts`; a 502, 503 or 504 counts as lost), and a lost refresh
+keeps what was last answered. Any other answer is not repeated, and a refusal replaces the
+details.
 
 Publish unfinished pages together and retain expanded Done rows on refresh.
 Work routes select list, detail, form or history. All readers may delegate, start

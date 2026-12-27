@@ -39,10 +39,10 @@ function serve(...answers: Array<() => Response>) {
   return reads;
 }
 
-function open(threadId = "thread-a") {
+function open(threadId = "thread-a", initialReadDeadline = true) {
   const client = new QueryClient();
   return renderHook(
-    (id: string) => useThreadHistory(id, { initialReadDeadline: true }),
+    (id: string) => useThreadHistory(id, { initialReadDeadline }),
     {
       initialProps: threadId,
       wrapper: ({ children }: PropsWithChildren) =>
@@ -117,6 +117,13 @@ for (const status of [401, 403, 404, 409, 500]) {
     expect(view.result.current.initialFailure).toBe(true);
   });
 }
+
+test("a read that is not the opening one keeps the library's tries", async () => {
+  const reads = serve(refusal(500));
+  open("thread-a", false);
+  await pass(60_000);
+  expect(reads).toHaveLength(4);
+});
 
 test("leaving the conversation ends the tries", async () => {
   const reads = serve(refusal(503));
