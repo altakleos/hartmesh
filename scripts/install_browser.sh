@@ -31,6 +31,8 @@
 # is finished. A stop while packages were being unpacked can leave some that
 # setup cannot finish, and apt then refuses every later install until they are
 # repaired (seen 2026-12-27), so apt repairs them, from the mirror now in use.
+# Once a try has been stopped, every later failed try is cleaned up the same way,
+# since a cleanup can fail too.
 # Packages already downloaded stay for the next try.
 
 set -euo pipefail
@@ -272,6 +274,8 @@ if [ -n "$MIRRORS" ]; then
 fi
 
 attempt=1
+# Set once a stopped try on a runner may have left apt unfinished.
+cleanup=false
 while true; do
   status=0
   if [ "$LIMITED" = true ]; then
@@ -280,7 +284,6 @@ while true; do
     "$@" || status=$?
   fi
   stopped=false
-  cleanup=false
   if [ "$LIMITED" = true ] && { [ "$status" -eq 124 ] || [ "$status" -eq 137 ]; }; then
     stopped=true
   fi
@@ -300,22 +303,22 @@ while true; do
     if [ "$RUNNER" = true ] || [ -n "${INSTALL_BROWSER_LOCKS:-}" ]; then
       cleanup=true
     fi
-    if [ "$cleanup" = true ]; then
-      release_locks
-      # apt may have been stopped while it set packages up; the next install refuses until that is finished.
-      $SUDO env DEBIAN_FRONTEND=noninteractive timeout 120 "${INSTALL_BROWSER_DPKG:-dpkg}" --configure -a ||
-        echo "::warning title=Package setup not finished::dpkg --configure -a failed"
-    fi
-    if [ -n "$MIRRORS" ]; then
-      choose_mirror true
-    fi
-    # After the mirror, since a repair may download.
-    if [ "$cleanup" = true ]; then
-      $SUDO env DEBIAN_FRONTEND=noninteractive timeout -k 30 120 "${INSTALL_BROWSER_APT:-apt-get}" --fix-broken install -y --no-install-recommends ||
-        echo "::warning title=Packages not repaired::apt-get --fix-broken install failed"
-    fi
   else
     echo "::warning title=Browser install tried again::try $attempt of $ATTEMPTS ended with exit status $status"
+  fi
+  if [ "$cleanup" = true ]; then
+    release_locks
+    # apt may have been stopped while it set packages up; the next install refuses until that is finished.
+    $SUDO env DEBIAN_FRONTEND=noninteractive timeout 120 "${INSTALL_BROWSER_DPKG:-dpkg}" --configure -a ||
+      echo "::warning title=Package setup not finished::dpkg --configure -a failed"
+  fi
+  if [ "$stopped" = true ] && [ -n "$MIRRORS" ]; then
+    choose_mirror true
+  fi
+  # After the mirror, since a repair may download.
+  if [ "$cleanup" = true ]; then
+    $SUDO env DEBIAN_FRONTEND=noninteractive timeout -k 30 120 "${INSTALL_BROWSER_APT:-apt-get}" --fix-broken install -y --no-install-recommends ||
+      echo "::warning title=Packages not repaired::apt-get --fix-broken install failed"
   fi
   attempt=$((attempt + 1))
   sleep "$PAUSE"

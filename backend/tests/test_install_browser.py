@@ -313,6 +313,24 @@ def test_a_repair_that_fails_leaves_the_next_try_to_run(tmp_path):
     assert "::warning title=Packages not repaired::apt-get --fix-broken install failed" in result.stdout
 
 
+def test_a_repair_that_fails_is_made_again_after_the_next_failed_try(tmp_path):
+    # The try after a failed repair ends by itself, on the unmet dependencies, and is not stopped.
+    repaired, started, asked = tmp_path / "repaired", tmp_path / "started", tmp_path / "asked"
+    install = tmp_path / "refusing-install"
+    install.write_text(
+        f'#!/usr/bin/env bash\nif [ ! -e "{started}" ]; then : > "{started}"; exec "{shutil.which("sleep")}" 30; fi\n[ -e "{repaired}" ] || exit 100\n',
+        encoding="utf-8",
+    )
+    install.chmod(0o755)
+    settings = _recovery(tmp_path)
+    # The first repair fails, as a download can.
+    _apt(tmp_path, f'if [ ! -e "{asked}" ]; then : > "{asked}"; exit 100; fi\n: > "{repaired}"\n')
+    result, _ = _run(tmp_path, str(install), **settings)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert result.stdout.count("::warning title=Browser install tried again::") == 2
+    assert (tmp_path / "sudo.log").read_text().splitlines()[-1] == _repair(settings)
+
+
 def test_the_repair_downloads_from_the_mirror_chosen_after_the_stop(tmp_path):
     mirrors = _mirrors(tmp_path)
     settings = _recovery(tmp_path)
