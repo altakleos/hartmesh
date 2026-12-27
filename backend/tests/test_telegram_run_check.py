@@ -5,13 +5,15 @@ next one. These tests take one fact away at every point inside a check, and betw
 """
 
 import asyncio
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 
 import pytest
 from _telegram_repository_test_support import db as db
-from sqlalchemy import event, insert, select, update
+from sqlalchemy import event, insert, select, text, update
 from sqlalchemy.util.concurrency import await_only
 from test_telegram_instance_publication import publication as publication
 from test_telegram_open_questions import chat as chat
@@ -31,14 +33,14 @@ from deerflow.persistence.user.model import UserRow
 
 pytestmark = pytest.mark.asyncio
 
-FACTS = ("account", "conversation right", "synth right", "link", "connection", "synth", "policy", "access", "participant", "conversation")
+FACTS = ("account", "conversation right", "synth right", "link", "connection", "synth", "policy", "access", "participant", "conversation", "sign-on only", "roles")
 # How many statements of the check may follow the last question about a fact: a change that lands among them is for
 # the next check to see. Every other fact is asked by the last statement. A larger number means a later refusal.
 # Before each fact was asked once, 12 or 15 followed the right to the conversation, 5 the right to synths, 9 or 12 the
-# connection.
-AFTER_THE_LAST_QUESTION = {"conversation right": 2, "synth right": 2, "connection": 3}
+# connection, 3 the configuration's sign-on-only mode and 5 its roles.
+AFTER_THE_LAST_QUESTION = {"conversation right": 2, "synth right": 2, "connection": 3, "sign-on only": 2, "roles": 2}
 STATEMENTS = {"thread_read": 4, "run_create": 8}  # Creating asks everything again after the machine.
-TRANSACTIONS = {"thread_read": 1, "run_create": 2}
+TRANSACTIONS = {"thread_read": 2, "run_create": 4}  # The configuration is read between two.
 
 
 @pytest.fixture
@@ -70,7 +72,17 @@ def _changes(e, fact):
 
 
 async def take_away(e, fact):
-    """Commit the change on a connection of its own. Gives what puts it back."""
+    """Commit the change on a connection of its own, or change the configuration. Gives what puts it back."""
+    if fact in ("sign-on only", "roles"):
+        config = peek_loaded_app_config()
+        owner, name, value = (config.auth.local, "enabled", False) if fact == "sign-on only" else (config, "authorization", rights({"allow": "*", "deny": ["agents:read"]}))
+        kept = getattr(owner, name)
+        setattr(owner, name, value)
+
+        async def restored():
+            setattr(owner, name, kept)
+
+        return restored
     table, where, values = _changes(e, fact)
     async with e.db.sessions.begin() as writer:
         before = (await writer.execute(select(*(table.__table__.c[name] for name in values)).where(where))).mappings().one()
@@ -83,11 +95,18 @@ async def take_away(e, fact):
     return restore
 
 
+def rights(user, admin=None):
+    """What the two roles may do."""
+    roles = {"user": {"routes": user}, "admin": {"routes": admin or user}}
+    provider = {"use": "deerflow.authz.rbac:RbacAuthorizationProvider", "config": {"roles": roles}}
+    return AuthorizationConfig.model_validate({"enabled": True, "provider": provider})
+
+
 async def with_rows(e, monkeypatch, denied="threads:read"):
     """Every fact has a row to change, and an administrator lacks one right here."""
-    roles = {"user": {"routes": {"allow": "*"}}, "admin": {"routes": {"allow": "*", "deny": [denied]}}}
-    provider = {"use": "deerflow.authz.rbac:RbacAuthorizationProvider", "config": {"roles": roles}}
-    monkeypatch.setattr(peek_loaded_app_config(), "authorization", AuthorizationConfig.model_validate({"enabled": True, "provider": provider}))
+    config = peek_loaded_app_config()
+    monkeypatch.setattr(config, "authorization", rights({"allow": "*"}, {"allow": "*", "deny": [denied]}))
+    monkeypatch.setattr(config.auth.local, "enabled", True)
     at = datetime.now(UTC)
     async with e.db.sessions.begin() as writer:
         await writer.execute(insert(TelegramInstancePolicyRow).values(instance_id=e.link.agent_ref, policy="allowed", updated_by=e.link.owner_user_id, updated_at=at))
@@ -190,12 +209,12 @@ async def test_a_check_is_this_many_statements_in_this_many_transactions(synth, 
     assert synth.db.engine.pool.checkedout() == 0
 
 
-async def test_an_ordinary_chat_is_checked_in_one_transaction(attempt_environment):
+async def test_an_ordinary_chat_is_checked_in_two_transactions(attempt_environment):
     e = attempt_environment
     attempt = await e.host.capture(e.link, thread_id="original-thread", endpoint_id=e.client.endpoint_id)
     async with watched(e.db.engine) as seen:
         await attempt.admission.authorize("run_create")
-    assert (len(seen.statements), len(seen.transactions)) == (3, 1)
+    assert (len(seen.statements), len(seen.transactions)) == (3, 2)
 
 
 async def test_the_machine_is_asked_without_a_connection_held_and_every_fact_is_read_again_after_it(synth, monkeypatch):
@@ -229,6 +248,57 @@ async def test_a_provider_of_rights_is_asked_without_a_connection_held(synth, mo
     monkeypatch.setattr(authz, "_aget_cached_route_provider", provider)
     await attempt.admission.authorize("run_create")
     assert held and set(held) == {0}
+
+
+@asynccontextmanager
+async def threads_all_busy():
+    """As when commands in sandboxes hold every thread of the default executor. Gives how many calls wait for one."""
+    loop, free, threads = asyncio.get_running_loop(), threading.Event(), ThreadPoolExecutor(1)
+    loop.set_default_executor(threads)
+    held = loop.run_in_executor(None, free.wait)
+    try:
+        yield threads._work_queue.qsize
+    finally:
+        free.set()
+        await held
+
+
+async def many_checks_wait_without_a_connection(engine, attempts):
+    async def says_yes(attempt):
+        await attempt.admission.authorize("run_create")
+
+    async with threads_all_busy() as waiting:
+        checks = [asyncio.create_task(says_yes(attempt)) for attempt in attempts]
+        try:
+            async with asyncio.timeout(10):
+                while waiting() < len(checks):
+                    await asyncio.sleep(0.01)
+        except TimeoutError:
+            pass  # The numbers below say it better.
+        held, reached = engine.pool.checkedout(), waiting()
+        try:
+            async with asyncio.timeout(3), engine.connect() as other:
+                answered = await other.scalar(text("SELECT 1")) == 1
+        except TimeoutError:
+            answered = False
+    done = await asyncio.gather(*checks, return_exceptions=True)
+    assert (held, reached, answered) == (0, len(checks), True)
+    assert done == [None] * len(checks)
+
+
+async def test_checks_that_wait_for_a_thread_keep_no_connection_from_others(synth):
+    """The configuration is read in a thread, and all of them may be busy for minutes."""
+    engine = synth.db.engine
+    many = engine.pool.size() + engine.pool._max_overflow + 5
+    await many_checks_wait_without_a_connection(engine, [await captured(synth) for _ in range(many)])
+
+
+async def test_checks_of_ordinary_chats_that_wait_for_a_thread_keep_none_either(attempt_environment):
+    e = attempt_environment
+    engine = e.db.engine
+    many = engine.pool.size() + engine.pool._max_overflow + 5
+    scope = {"thread_id": "original-thread", "endpoint_id": e.client.endpoint_id}
+    await many_checks_wait_without_a_connection(engine, [await e.host.capture(e.link, **scope) for _ in range(many)])
 
 
 async def test_the_file_of_a_custom_agent_is_read_without_a_connection_held(attempt_environment, monkeypatch):

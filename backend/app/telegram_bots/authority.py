@@ -97,8 +97,8 @@ def get_local_provider():
 async def ceilings(owner_user_id: str, *, prepared_config: AppConfig | None = None, session: AsyncSession | None = None) -> frozenset[str]:
     """Read the live human's route ceilings without a permissive error fallback.
 
-    A lent ``session`` has a transaction open. It gives its connection back while a provider is asked, which may take
-    its time or need one itself.
+    A lent ``session`` has a transaction open. It gives its connection back once the account is read: the configuration
+    waits for a thread, which commands in sandboxes may hold for minutes, and a provider may need a connection itself.
     """
     from app.gateway.auth.mode import account_refusal
     from app.gateway.authz import resolve_route_permissions
@@ -109,16 +109,14 @@ async def ceilings(owner_user_id: str, *, prepared_config: AppConfig | None = No
             user = await get_local_provider().get_user(owner_user_id)
         else:
             user = await get_local_provider().get_user(owner_user_id, session=session)
+            await session.rollback()
         if user is None or str(user.id) != owner_user_id or getattr(user, "disabled_at", None) is not None or getattr(user, "released_at", None) is not None:
             raise AccessOff
         config = prepared_config if prepared_config is not None else await await_drained(asyncio.to_thread(get_app_config))
         if account_refusal(user, sign_on_only_mode=config.auth.local.enabled is False) is not None:
             raise AccessOff
-        asks = session is not None and config.authorization.enabled is not False
-        if asks:
-            await session.rollback()
         permissions = frozenset(await resolve_route_permissions(user, is_internal=False, prepared_config=config.authorization, strict=True))
-        if asks:
+        if session is not None:
             await session.connection()
         return permissions
     except AccessOff:

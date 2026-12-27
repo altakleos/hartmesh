@@ -174,7 +174,7 @@ class _Admission:
             yield session
 
     async def _ask(self, operation) -> None:
-        """One check. It holds one connection for its queries, and none while the machine is asked."""
+        """One check. It holds one connection for its queries, and none while it waits for anything else."""
         look = self._synth if self.link.agent_kind == "instance" else self._chat
         async with self._transaction() as session:
             synth = await look(operation, session)
