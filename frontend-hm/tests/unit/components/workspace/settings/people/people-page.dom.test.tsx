@@ -1398,6 +1398,13 @@ describe("deleting an account", () => {
 });
 
 describe("who was deleted", () => {
+  // Weeks after the days below: a day is told with its year only when it is far.
+  beforeEach(() => {
+    rs.useFakeTimers({
+      now: new Date("2026-12-22T12:00:00Z"),
+      toFake: ["Date"],
+    });
+  });
   const view = (row: Partial<Deleted> = {}, changes: Partial<Accounts> = {}) =>
     accounts([reader()], {
       begin: COMPANY,
