@@ -135,9 +135,11 @@ The journal revision closes readiness until the restored set exactly matches.
 qualification and the pending snapshot take it, so a reader waits instead of finding the
 journal ahead of memory, which would close admission for every sandbox. Never wait for it
 under the provider's metadata lock: `ready`, which may run there, only tries it, and reads
-another thread's publication as no fault. `NativeResourceSet._member` waits out `removing` under its
-own deadline, because a stopped `--rm` primary reads so until the daemon finishes, and
-`dead` is a state cleanup can still remove. `shutdown()` releases the lease of any set it
+another thread's publication as no fault. A stopped `--rm` primary reads `removing` until the
+daemon finishes. In restricted mode the teardown's own stop waits that out for
+`_OPEN_REMOVAL_SECONDS` on every path, since giving up at once strands relay, networks and slot.
+Every later read refuses at once and logs the state. Only the start's census and resident graphs
+wait to their reader's deadline. `dead` is a state cleanup can still remove. `shutdown()` releases the lease of any set it
 could not confirm absent, so the next Gateway's recovery is not refused for a TTL.
 Only the bridge's typed `_NativeAccountingStale` identifies this snapshot mismatch.
 Gateway reconciliation may requalify that same bridge/provider/owner once, after

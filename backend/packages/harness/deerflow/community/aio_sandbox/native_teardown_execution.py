@@ -24,7 +24,11 @@ logger = logging.getLogger(__name__)
 
 @contextmanager
 def removal_wait(ended):
-    """Cleanup inside may wait for Docker's own removal until `ended()`. Never open it where a person waits."""
+    """Cleanup inside may wait for Docker's own removal until `ended()`. Never open it where a person waits.
+
+    A restricted set waits after its own stop without this too, because giving up there
+    strands its relay and networks; inside, `ended()` still cuts that wait.
+    """
     token = _REMOVAL_WAIT.set(ended)
     try:
         yield
@@ -305,6 +309,8 @@ class _Capability:
         self.permits(self.info)
 
     def destroy(self):
+        from .local_backend import _OPEN_REMOVAL_SECONDS
+
         self.prepare()
         backend = self.provider._backend
         if self.record is None:
@@ -325,7 +331,9 @@ class _Capability:
             if first_stop:
                 self.assert_current()
                 backend._stop_container(identity)
-                entries = NativeResourceSet(backend, guard=self.assert_current).qualify(self.record)
+                # Every path waits here, a person's too: Docker's own removal usually ends within
+                # this time, and giving up at once would keep the relay, the networks and the slot.
+                entries = NativeResourceSet(backend, guard=self.assert_current).qualify(self.record, until=time.monotonic() + _OPEN_REMOVAL_SECONDS, ended=_REMOVAL_WAIT.get() or (lambda: False))
                 entry = entries[(kind, identity)]
                 if entry is None:
                     continue
