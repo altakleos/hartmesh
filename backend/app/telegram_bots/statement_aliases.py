@@ -10,6 +10,9 @@ the second always the same other one, and so on. No alias is handed out twice in
 one statement, however its sources are nested or repeated: an inner query would
 silently mean the row of the outer one. An alias is a name for a table. It knows
 no person, task or answer, and is complete before anybody gets it.
+
+Never keep a part written in one ``one_statement`` for another statement: both
+get the same aliases, and two rows would silently become one.
 """
 
 from collections import Counter
