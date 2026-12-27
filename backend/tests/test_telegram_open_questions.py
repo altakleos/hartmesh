@@ -13,6 +13,7 @@ from _telegram_message_path import synth_path
 from _telegram_repository_test_support import db as db
 from sqlalchemy import delete, select, update
 from test_telegram_callback_commands import press
+from test_telegram_task_changes import reported
 from test_telegram_work_preview_recovery import dispatch
 from test_telegram_work_source_delivery import work_delivery as work_delivery
 from test_telegram_work_typing_prompts import clear_old
@@ -325,8 +326,33 @@ async def test_a_question_opened_before_a_saved_message_comes_again(chat, monkey
     await ask(chat, purpose)
     async with chat.e.db.sessions() as reader:
         assert [row.payload["purpose"] for row in await reader.scalars(select(TelegramCallbackRow).where(TelegramCallbackRow.kind == "prompt", TelegramCallbackRow.consumed_at.is_(None)))] == [purpose]
-    await chat.say(8000, "Good morning", admitted=False)
-    assert (await saved(chat, 8000)).route_kind == route
+    await chat.say(8000, "Good morning", admitted=route == "turn")
+    mark = await saved(chat, 8000)
+    assert (mark.route_kind, chat.gateway.posts()) == (route, int(route == "turn"))
+    assert "human_input_ui" not in mark.route_basis
+
+
+@pytest.mark.asyncio
+async def test_a_task_change_question_takes_a_saved_message_and_does_not_send_it(work_delivery, monkeypatch):
+    task = await reported(work_delivery, monkeypatch)
+    await task.deliver()
+    crash = [True]
+
+    async def step():
+        if crash:
+            crash.clear()
+            raise ConnectionError("stopped here")
+
+    between(monkeypatch, step)
+    update = task.update(text="Good morning")
+    with pytest.raises(ConnectionError):
+        await task.e.channel.handle_update(update)
+    await task.asked()
+    assert await task.e.channel.handle_update(update)
+    await task.e.channel._drain_ingress()
+    card = (await task.deliver())[-1]
+    assert "Good morning" in card.parameters["text"] and await task.button("changes_confirm")
+    assert await task.changes() == 0
 
 
 @pytest.mark.asyncio
