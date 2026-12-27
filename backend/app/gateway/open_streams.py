@@ -25,7 +25,8 @@ class OpenStream:
 
     ``session`` is the cookie's token and the account's ``token_version`` it was
     given for. Without one (an access token, an internal call, no sign-in) only
-    the account decides.
+    the account decides. A stream that does not end by itself gives no token: then
+    ``session_replaced`` leaves it to end with the session.
     """
 
     def __init__(self, user_id: object, close: Callable[[], Awaitable[None]] | None = None, *, session: tuple[str | None, int] | None = None) -> None:

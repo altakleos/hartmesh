@@ -139,7 +139,8 @@ browser or a tool session that never closes is only asked again and logged; the 
 statement can't see it, so the row may go while one is still open in its process.
 The same look ends a stream whose session is older than `users.token_version`. A write
 that raises it but gives the browser a new cookie goes inside `open_streams.session_replaced`,
-or that browser loses its open answer (`tests/test_ended_session_ends_stream.py`).
+or that browser loses its open answer. Only an answer is moved there, never the live
+browser view, which has no end of its own (`tests/test_ended_session_ends_stream.py`).
 `account_acts.changed` is false for a request that changed nothing; `last` skips it.
 
 Only `app/gateway/account_data/delete.py` deletes an account; it cannot be undone.

@@ -6,6 +6,7 @@ seconds, and the next frame is sent or not.
 """
 
 import asyncio
+import json
 import uuid
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
@@ -350,6 +351,65 @@ def test_a_browser_shown_to_the_person_closes_as_signed_out(version):
                 while True:
                     websocket.receive_json()
             assert closed.value.code == 4401
+
+
+@asynccontextmanager
+async def viewing(case, token):
+    """The live browser view over its real handshake: what is sent to the page, and a way to press keys in it."""
+    sent, pressed, path = asyncio.Queue(), asyncio.Queue(), f"/api/threads/{case.thread_id}/browser/stream"
+    await pressed.put({"type": "websocket.connect"})
+    scope = {"type": "websocket", "asgi": {"version": "3.0"}, "http_version": "1.1", "scheme": "ws", "path": path, "raw_path": path.encode(), "query_string": b"", "headers": [cookie(token)], "subprotocols": []}
+    task = asyncio.create_task(case.app(scope, pressed.get, sent.put))
+    try:
+        yield SimpleNamespace(sent=sent, press=lambda key: pressed.put({"type": "websocket.receive", "text": json.dumps({"type": "key", "key": key})}), over=task)
+    finally:
+        await pressed.put({"type": "websocket.disconnect", "code": 1000})
+        await asyncio.wait_for(task, 5)
+
+
+async def until(condition):
+    async with asyncio.timeout(5):
+        while not condition():
+            await asyncio.sleep(0.01)
+
+
+@pytest.mark.asyncio
+async def test_a_password_change_takes_the_live_view_from_everybody_who_had_it(instances, monkeypatch):
+    """Whoever has a copy of the cookie steers the browser without end, so this one is not kept for the browser that changed it."""
+    page = MagicMock()
+    for name in ("current_url", "tabs", "start_screencast", "stop_screencast", "dispatch_input"):
+        setattr(page, name, AsyncMock(return_value=None))
+    manager = MagicMock()
+    manager.acquire_session.return_value.__enter__.return_value = page
+    monkeypatch.setattr(browser_router, "_browser_tools_enabled", lambda: True)
+    monkeypatch.setattr("deerflow.community.browser_automation.get_browser_session_manager", lambda: manager)
+    monkeypatch.setattr("deerflow.config.get_app_config", lambda: SimpleNamespace(get_tool_config=lambda _name: None))
+    monkeypatch.setattr(stream_auth, "resolve_route_permissions", AsyncMock(return_value=["threads:write"]))
+    async with signed_in(instances, monkeypatch, "ordinary") as case:
+        case.app.include_router(browser_router.router)
+        async with viewing(case, case.token) as view:
+            assert (await asyncio.wait_for(view.sent.get(), 5))["type"] == "websocket.accept"
+            await view.press("a")
+            await until(lambda: page.dispatch_input.await_count == 1)
+            changed = await change_password(case, token=case.token)
+            assert changed.status_code == 200
+            await case.look()
+            # A page that does not answer the closing can still send.
+            await view.press("b")
+            await asyncio.wait_for(asyncio.shield(view.over), 5)
+            messages = [view.sent.get_nowait() for _ in range(view.sent.qsize())]
+            assert [message["code"] for message in messages if message["type"] == "websocket.close"] == [4401]
+        assert page.dispatch_input.await_count == 1
+        page.stop_screencast.assert_awaited_once()
+        async with viewing(case, case.token) as view:
+            assert await asyncio.wait_for(view.sent.get(), 5) == {"type": "websocket.close", "code": 4401, "reason": ""}
+        # The page of the person connects again by itself, with the new cookie.
+        async with viewing(case, changed.cookies["access_token"]) as view:
+            assert (await asyncio.wait_for(view.sent.get(), 5))["type"] == "websocket.accept"
+            await until(lambda: open_streams.owners() == {case.reader.subject_id})
+            await case.look()
+            await view.press("c")
+            await until(lambda: page.dispatch_input.await_count == 2)
 
 
 @pytest.mark.asyncio
