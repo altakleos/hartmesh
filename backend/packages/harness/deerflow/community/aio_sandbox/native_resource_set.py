@@ -13,6 +13,8 @@ from deerflow.spaces.native_resident_evidence import NativeResidentRecord
 from deerflow.spaces.native_teardown_evidence import NativeMountlessTeardownRecord, NativeTeardownRecord, NativeTeardownResource
 
 logger = logging.getLogger(__name__)
+# Each read asks Docker twice and checks the daemon around both, and a failed check closes creation.
+REMOVAL_PAUSE_SECONDS = 0.5
 
 
 @dataclass(frozen=True)
@@ -112,9 +114,26 @@ class NativeResourceSet:
         except Exception as exc:
             raise StorageHostUnqualified("Native graph inspection is unconfirmed") from exc
 
-    def settled_container(self, identity, name, created):
-        """The original container once Docker is not removing it, or None when its ID and name are gone."""
-        return self._member("container", identity, name, created)
+    def settled_container(self, identity, name, created, *, until, ended):
+        """None when the original ID and name are gone, else the container as last read.
+
+        Reads again only while Docker is removing it or the two reads crossed, and
+        not past `until` or once `ended()`: the answer can still be `removing`.
+        """
+        while True:
+            entry, named = self.inspect("container", identity), self.inspect("container", name)
+            if entry is None and named is None:
+                return None
+            if any(value is not None and (value.get("Id") != identity or value.get("Name") != "/" + name or value.get("Created") != created) for value in (entry, named)):
+                raise StorageHostUnqualified("Native graph member identity or original name changed")
+            settled = entry is not None and named is not None and all((value.get("State") or {}).get("Status") != "removing" for value in (entry, named))
+            again = time.monotonic() + REMOVAL_PAUSE_SECONDS
+            if settled or again > until:
+                return entry or named
+            while time.monotonic() < again:
+                if ended():
+                    return entry or named
+                time.sleep(0.02)
 
     def _member(self, kind, identity, name, created):
         expected_name = "/" + name if kind == "container" else name

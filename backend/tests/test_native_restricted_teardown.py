@@ -849,9 +849,16 @@ def test_teardown_waits_out_a_stopped_primary_the_daemon_is_still_removing(fixtu
         discard_sandbox_lease_manager(provider)
 
 
-@pytest.mark.parametrize("after", ["gone", "exited"])
-def test_a_removal_refused_because_docker_began_its_own_needs_fresh_absence(fixture, after):
-    """The stopped primary reads `exited`, then Docker begins the `--rm` removal before our `docker rm`."""
+@pytest.mark.parametrize(("after", "waits"), [("gone", True), ("exited", True), ("removing", True), ("removing", False)])
+def test_a_removal_refused_because_docker_began_its_own_needs_fresh_absence(fixture, after, waits):
+    """The stopped primary reads `exited`, then Docker begins the `--rm` removal before our `docker rm`.
+
+    Only cleanup nobody waits for asks again, and for about two seconds at most.
+    """
+    from contextlib import nullcontext
+
+    from deerflow.community.aio_sandbox.native_teardown_execution import removal_wait
+
     engine = Engine(fixture)
     provider = engine.provider
     primary = engine.objects[("container", CID)]
@@ -875,14 +882,17 @@ def test_a_removal_refused_because_docker_began_its_own_needs_fresh_absence(fixt
     def refused(command, **kwargs):
         if command == ["docker", "rm", CID]:
             engine.calls.append(command)
-            view["State"]["Status"], reads[0] = "removing", 4
+            view["State"]["Status"], reads[0] = "removing", None if after == "removing" else 2
             return SimpleNamespace(returncode=1, stdout="", stderr="Error response from daemon: removal of container " + CID + " is already in progress")
         return run(command, **kwargs)
 
     engine.inspect, engine.local._runtime_runner = reported, refused
     park(engine)
+    started = time.monotonic()
     try:
-        assert provider._destroy_warm_entry("native", engine.info, reason="idle_timeout", still_reapable=lambda: True) is (after == "gone")
+        with removal_wait(lambda: False) if waits else nullcontext():
+            assert provider._destroy_warm_entry("native", engine.info, reason="idle_timeout", still_reapable=lambda: True) is (after == "gone")
+        assert time.monotonic() - started < (3.0 if waits else 0.4)
         assert engine.calls.count(["docker", "rm", CID]) == 1
         if after == "gone":
             assert not engine.objects and engine.bridge.evidence.snapshot().teardowns == ()
