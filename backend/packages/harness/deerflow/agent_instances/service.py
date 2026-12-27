@@ -33,7 +33,7 @@ from deerflow.agent_instances.contract import (
 from deerflow.agent_instances.directory import InstanceDirectory
 from deerflow.config.agents_api_config import company_synth_limit, per_person_synth_limit
 from deerflow.persistence.agent_instances.model import AgentDefinitionRevisionRow, AgentInstanceGrantRow, AgentInstanceJobRow, AgentInstanceRow, AgentLifecycleRow
-from deerflow.persistence.readers import lent_or_own
+from deerflow.persistence.readers import reader_session
 from deerflow.persistence.spaces.model import SpaceGrantRow, SpaceRow
 from deerflow.spaces.contract import Custody, MutationMode, Permission, PrincipalRef, SpaceConflict, validate_generation, validate_name
 from deerflow.spaces.service import SpaceCapacityExhausted, SpaceFiles
@@ -140,21 +140,20 @@ class AgentInstances:
     def _view(row, held):
         return AgentInstance(**vars(InstanceIdentity.from_row(row)), access=held)
 
-    async def get(self, *, actor, instance_id, owner=False, include_deleted=False, session=None):
+    async def get(self, *, actor, instance_id, owner=False, include_deleted=False):
         """The synth as this person sees it, or AgentDenied without access.
 
         ``owner`` refuses a person with access who does not own it, too: a first
         answer only, which ``owned`` decides again in the transaction that changes it.
         """
-        await self._human(actor, session=session)
+        await self._human(actor)
         person = agent_access.people()
-        async with lent_or_own(session, self._sf) as reader:
+        async with reader_session(self._sf) as session:
             result = (
-                await reader.execute(
+                await session.execute(
                     select(AgentInstanceRow, person.c.access)
                     .join(person, person.c.instance_id == AgentInstanceRow.id)
                     .where(AgentInstanceRow.id == instance_id, True if include_deleted else AgentInstanceRow.status != "deleted", person.c.user_id == actor.subject_id)
-                    .execution_options(populate_existing=True)
                 )
             ).one_or_none()
         if result is None:

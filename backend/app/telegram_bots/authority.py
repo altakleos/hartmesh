@@ -6,7 +6,6 @@ import asyncio
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Protocol
 
-from deerflow.persistence.readers import lent_or_own
 from deerflow.utils.file_io import await_drained
 
 if TYPE_CHECKING:
@@ -15,6 +14,7 @@ if TYPE_CHECKING:
     from app.telegram_bots.adapter import SendContext
     from app.telegram_bots.links import BotLink, BotLinkRepository
     from app.telegram_bots.producer import DeliveryEligibility, OutboxItem
+    from deerflow.agent_instances.contract import InstanceIdentity
     from deerflow.config.app_config import AppConfig
     from deerflow.persistence.channel_connections.sql import ChannelConnectionRepository
 
@@ -163,34 +163,34 @@ class TelegramAuthority:
         self.connections = connections
         self.app = app
 
-    async def _instance_read(self, link: BotLink, session=None):
+    async def _instance_read(self, link: BotLink):
         """The synth's row and what this person holds of it. A deleted synth keeps the relations it had."""
         from deerflow.agent_instances import agent_access
         from deerflow.agent_instances.contract import InstanceIdentity
         from deerflow.persistence.agent_instances.model import AgentInstanceRow
 
-        async with lent_or_own(session, self.links.session_factory) as reader:
-            row = await reader.get(AgentInstanceRow, link.agent_ref, populate_existing=True)
+        async with self.links.session_factory() as session:
+            row = await session.get(AgentInstanceRow, link.agent_ref)
             if row is None:
                 raise AuthorityUnavailable
-            return InstanceIdentity.from_row(row), await agent_access.access(reader, row.id, link.owner_user_id, deleted=True)
+            return InstanceIdentity.from_row(row), await agent_access.access(session, row.id, link.owner_user_id, deleted=True)
 
-    async def instance_identity(self, link: BotLink, *, session=None):
+    async def instance_identity(self, link: BotLink):
         """Host lifecycle metadata. The name is given only to a person who has access to the synth.
 
         What a person without access reads here is as generic as what the bot tells them: the synth's
         current name never reaches a notice, a profile or a list through this.
         """
-        identity, held = await await_drained(self._instance_read(link, session))
+        identity, held = await await_drained(self._instance_read(link))
         return identity if held is not None else replace(identity, name=WITHHELD_NAME)
 
-    async def instance_policy(self, link: BotLink, *, session=None) -> str:
+    async def instance_policy(self, link: BotLink) -> str:
         from app.telegram_bots.policy import InstancePolicy
 
         if link.agent_kind != "instance":
             return "allowed"
-        identity = await self.instance_identity(link, session=session)
-        return await InstancePolicy(self.links.session_factory).get(identity.id, session=session)
+        identity = await self.instance_identity(link)
+        return await InstancePolicy(self.links.session_factory).get(identity.id)
 
     async def instance_lifecycle(self, link: BotLink):
         """Own every lifecycle SQL read through repeated cancellation."""
@@ -222,14 +222,14 @@ class TelegramAuthority:
             raise AuthorityUnavailable
         return {"suspended": "agent.paused"}.get(view.status), view
 
-    async def instance_view(self, link: BotLink, *, session=None):
+    async def instance_view(self, link: BotLink):
         from deerflow.spaces.contract import PrincipalRef
 
-        await require(link.owner_user_id, "agents:read", session=session)
+        await require(link.owner_user_id, "agents:read")
         agents = getattr(getattr(self.app, "state", None), "agent_instances", None)
         if agents is None:
             raise AuthorityUnavailable
-        return await agents.get(actor=PrincipalRef("human", link.owner_user_id), instance_id=link.agent_ref, session=session)
+        return await agents.get(actor=PrincipalRef("human", link.owner_user_id), instance_id=link.agent_ref)
 
     async def instance_send_policy(
         self,
@@ -337,7 +337,7 @@ class TelegramAuthority:
         """The Gateway order: current Use, execution readiness, resident admission, free room."""
         return await self.admit_synth(await self.instance_view(link))
 
-    async def admit_synth(self, view):
+    async def admit_synth(self, view: InstanceIdentity) -> InstanceIdentity:
         """The same for a synth that was just read. The machine reads and may wait on its own: lend it no session."""
         from app.gateway.storage_spaces import require_execution
         from deerflow.agent_instances.contract import AgentDenied
@@ -395,14 +395,12 @@ class TelegramAuthority:
             and connection["bot_user_id"] == str(link.bot_id)
         )
 
-    async def _supported_target(self, link: BotLink, session=None) -> str:
+    async def _supported_target(self, link: BotLink) -> str:
         if link.agent_kind == "lead_agent" and link.agent_ref == "lead_agent":
             return "ok"
         if link.agent_kind == "custom_agent":
             from deerflow.config.agents_config import load_agent_config
 
-            if session is not None:
-                await session.rollback()  # Its connection is not held for the file.
             try:
                 await asyncio.to_thread(load_agent_config, link.agent_ref, user_id=link.owner_user_id)
             except FileNotFoundError:
@@ -411,10 +409,10 @@ class TelegramAuthority:
         if link.agent_kind == "instance":
             from deerflow.agent_instances.contract import AgentDenied
 
-            if await self.instance_policy(link, session=session) == "off":
+            if await self.instance_policy(link) == "off":
                 return "policy_off"
             try:
-                view = await self.instance_view(link, session=session)
+                view = await self.instance_view(link)
             except (AgentDenied, CeilingRefused):
                 return "agent_unavailable"
             from app.telegram_bots.policy import pending_discard
@@ -426,13 +424,15 @@ class TelegramAuthority:
             return "ok" if view.status == "active" else "agent_unavailable"
         return "unsupported"
 
-    async def target(self, link: BotLink, *, session=None) -> str:
-        """Current startup/reconcile target state; uncertainty raises, never holds."""
+    async def target(self, link: BotLink, *, needed: tuple[str, ...] = (), session=None) -> str:
+        """Current startup/reconcile target state; uncertainty raises, never holds. A lent ``session`` is for the person and the connection."""
         try:
-            await require(link.owner_user_id, session=session)
+            await require(link.owner_user_id, *needed, session=session)
             if link.state in {"held", "connected", "blocked"} and not await self._connection_matches(link, states=("held", "connected", "blocked"), session=session):
                 return "held"
-            return await self._supported_target(link, session)
+            if session is not None:
+                await session.rollback()  # Its connection is not held for a file.
+            return await self._supported_target(link)
         except AccessOff:
             return "held"
         except AuthorityUnavailable:

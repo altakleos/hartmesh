@@ -19,6 +19,7 @@ from deerflow.utils.file_io import await_drained
 if TYPE_CHECKING:
     from app.channels.execution import ChannelOperation
     from app.telegram_bots.links import BotLink, PublicationGuard
+    from deerflow.agent_instances.contract import InstanceIdentity
 
 _IDENTITY = ("id", "owner_user_id", "bot_id", "agent_kind", "agent_ref", "connection_id", "telegram_user_id", "chat_id", "binding_generation", "token_revision")
 _PERMISSIONS = {
@@ -138,28 +139,32 @@ class _Admission:
     def _retire(self) -> None:
         self.retired = True
 
-    async def _reached(self, operation, session) -> BotLink:
-        """The person's rights, the link, and that it still reaches its agent."""
-        await live_authority.require(self.link.owner_user_id, *_PERMISSIONS[operation], session=session)
-        self._check(operation)
+    async def _chat(self, operation, session) -> None:
+        """An ordinary chat: the link, the person's rights, and that both still reach the agent."""
         actual = await self.host._links.update_if_current(self.link.id, token_revision=self.link.token_revision, session=session)
         self._check(operation)
         if actual is None or not _same(actual, self.link) or actual.state != "connected" or actual.health != "ok":
             raise ChannelExecutionProtocolError()
-        target = await self.host._authority.target(actual, session=session)
-        self._check(operation)
-        if target != "ok" and not (target == "instance_paused" and self.reads_retained_file(operation)):
+        if await self.host._authority.target(actual, needed=_PERMISSIONS[operation], session=session) != "ok":
             raise ChannelExecutionProtocolError()
-        return actual
 
-    async def _conversation(self, operation, session) -> None:
-        """What the conversation allows; the last statement sees all facts of the synth together."""
-        from deerflow.spaces.contract import PrincipalRef
+    async def _synth(self, operation, session) -> InstanceIdentity:
+        """A synth's conversation. Each fact is asked once.
 
-        if not await self.conversations.allowed(actor=PrincipalRef("human", self.link.owner_user_id), thread_id=self.thread_id, session=session):
+        ``instance_rows`` stays last: one statement sees the link, the account, the synth, its policy, the access and
+        the conversation together. The rights and the connection are not in it and come first.
+        """
+        owner = self.link.owner_user_id
+        # What state the link is in now is for the last statement to say.
+        if not await self.host._authority._connection_matches(self.link, states=(self.link.state,), session=session):
             raise ChannelExecutionProtocolError()
+        await live_authority.require(owner, *_PERMISSIONS[operation], "agents:read", session=session)
         self._check(operation)
+        synth = await self.conversations.synth_read_by(session, self.thread_id, owner)
+        if synth is None:
+            raise ChannelExecutionProtocolError()
         await self.instance_rows(operation, session)
+        return synth
 
     @asynccontextmanager
     async def _transaction(self):
@@ -170,24 +175,23 @@ class _Admission:
 
     async def _ask(self, operation) -> None:
         """One check. It holds one connection for its queries, and none while the machine is asked."""
+        look = self._synth if self.link.agent_kind == "instance" else self._chat
         async with self._transaction() as session:
-            actual = await self._reached(operation, session)
-            if actual.agent_kind != "instance":
-                return
-            if operation != "run_create":
-                return await self._conversation(operation, session)
-            synth = await self._admitted(self.host._authority.instance_view(actual, session=session))
+            synth = await look(operation, session)
+        if synth is None or operation != "run_create":
+            return
         self._check(operation)
-        await self._admitted(self.host._authority.admit_synth(synth))
+        await self._admitted(synth)
         self._check(operation)
+        # The machine took its time: everything is asked again, and nothing of the first look is used.
         async with self._transaction() as session:
-            await self._conversation(operation, session)
+            await look(operation, session)
 
-    async def _admitted(self, admission):
+    async def _admitted(self, synth) -> None:
         from deerflow.agent_instances.contract import Refusal
 
         try:
-            return await admission
+            await self.host._authority.admit_synth(synth)
         except Refusal as error:
             # Preserve only this actual admission result for the pre-reservation
             # caller. The generic guard still fails closed and retires this

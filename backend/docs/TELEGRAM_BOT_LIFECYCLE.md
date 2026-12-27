@@ -147,9 +147,10 @@ retain only fixed status delivery; generic web Inspect reads are broader. The bo
 joined link, binding, owner, Use/Inspect provenance and policy/discard snapshot.
 The HTTP binding projection must agree; metadata is never an instance identity.
 The run is checked before every effect and after every wait. One check lends one
-session to all its queries, reads what is committed by each of them, and holds no
-connection while the machine, a rights provider or a file is asked. The joined
-snapshot stays the last query. Nothing of a check is kept for the next one.
+session to all its queries, asks each fact once, and holds no connection while the
+machine, a rights provider or a file is asked. The joined snapshot stays the last
+query; only rights and connection come before it. After the machine admission
+everything is asked again. Nothing of a check is kept for the next one.
 The channel scope carries the instance ID separately from custom-agent names and
 adds the owner's stored time zone to human-message context. Browser setup checks
 current access, the policy and execution readiness before token inspection;

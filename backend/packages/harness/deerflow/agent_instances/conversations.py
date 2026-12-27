@@ -14,7 +14,6 @@ from sqlalchemy.exc import IntegrityError
 from deerflow.agent_instances import agent_access, task_access
 from deerflow.agent_instances.contract import AgentConflict, AgentDenied, DefinitionSnapshot, InstanceIdentity, LeftConversation
 from deerflow.persistence.agent_instances.model import AgentConversationParticipantRow, AgentConversationRow, AgentInstanceRow
-from deerflow.persistence.readers import lent_or_own
 from deerflow.persistence.thread_meta.model import ThreadMetaRow
 from deerflow.spaces.contract import Permission, PrincipalRef
 
@@ -257,7 +256,7 @@ class AgentConversations:
             ).one_or_none()
         return BoundConversation(*found) if found is not None else None
 
-    async def allowed(self, *, actor, thread_id, work=None, session=None):
+    async def allowed(self, *, actor, thread_id, work=None):
         """The read rule, for one thread, or for the attempt ``work`` what ``_may_go_on`` asks. A synth whose record is damaged is nobody's."""
         rule = self._read_rule(actor.subject_id)
         if work is not None:
@@ -265,21 +264,28 @@ class AgentConversations:
         if self.instances is None:
             return False
         try:
-            await self.instances._human(actor, session=session)
+            await self.instances._human(actor)
         except AgentDenied:
             return False
-        async with lent_or_own(session, self._sf) as reader:
-            row = await reader.scalar(
-                select(AgentInstanceRow)
-                .join(AgentConversationRow, AgentConversationRow.instance_id == AgentInstanceRow.id)
-                .join(ThreadMetaRow, ThreadMetaRow.thread_id == AgentConversationRow.thread_id)
-                .where(AgentConversationRow.thread_id == thread_id, rule)
-                .execution_options(populate_existing=True)
-            )
+        async with self._sf() as session:
+            return await self._synth_by(session, thread_id, rule) is not None
+
+    @staticmethod
+    async def _synth_by(session, thread_id, rule):
+        row = await session.scalar(
+            select(AgentInstanceRow)
+            .join(AgentConversationRow, AgentConversationRow.instance_id == AgentInstanceRow.id)
+            .join(ThreadMetaRow, ThreadMetaRow.thread_id == AgentConversationRow.thread_id)
+            .where(AgentConversationRow.thread_id == thread_id, rule)
+        )
         try:
-            return row is not None and InstanceIdentity.from_row(row) is not None
+            return InstanceIdentity.from_row(row) if row is not None else None
         except (TypeError, ValueError):
-            return False
+            return None
+
+    async def synth_read_by(self, session, thread_id, user_id) -> InstanceIdentity | None:
+        """The synth of this thread if this person reads it, as ``allowed`` says; callers check that their account is on."""
+        return await self._synth_by(session, thread_id, self._read_rule(user_id)) if self.instances is not None else None
 
     @classmethod
     def readable_threads(cls, user_id):

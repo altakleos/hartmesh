@@ -6,7 +6,7 @@ next one. These tests take one fact away at every point inside a check, and betw
 
 import asyncio
 from contextlib import asynccontextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 
 import pytest
@@ -34,12 +34,11 @@ pytestmark = pytest.mark.asyncio
 FACTS = ("account", "conversation right", "synth right", "link", "connection", "synth", "policy", "access", "participant", "conversation")
 # How many statements of the check may follow the last question about a fact: a change that lands among them is for
 # the next check to see. Every other fact is asked by the last statement. A larger number means a later refusal.
-AFTER_THE_LAST_QUESTION = {
-    "thread_read": {"conversation right": 12, "synth right": 5, "connection": 9},
-    "run_create": {"conversation right": 15, "synth right": 5, "connection": 12},
-}
-STATEMENTS = {"thread_read": 13, "run_create": 16}
-TRANSACTIONS = {"thread_read": 1, "run_create": 2}  # The machine is asked between the two.
+# Before each fact was asked once, 12 or 15 followed the right to the conversation, 5 the right to synths, 9 or 12 the
+# connection.
+AFTER_THE_LAST_QUESTION = {"conversation right": 2, "synth right": 2, "connection": 3}
+STATEMENTS = {"thread_read": 4, "run_create": 8}  # Creating asks everything again after the machine.
+TRANSACTIONS = {"thread_read": 1, "run_create": 2}
 
 
 @pytest.fixture
@@ -165,11 +164,20 @@ async def test_a_fact_taken_away_inside_a_check_is_seen_as_late_as_ever(synth, m
 
         async with watched(e.db.engine, change):
             answers.append(await refused(attempt, operation))
-        # Nothing of a check that allowed it helps the next one.
-        assert await refused(attempt, operation)
         await put_back[0]()
-    seen = length - AFTER_THE_LAST_QUESTION[operation].get(fact, 0)
+    seen = length - AFTER_THE_LAST_QUESTION.get(fact, 0)
     assert answers == [True] * seen + [False] * (length - seen)
+
+
+@pytest.mark.parametrize("fact", FACTS)
+@pytest.mark.parametrize("operation", ["thread_read", "run_create"])
+async def test_a_fact_taken_away_between_two_checks_stops_the_next_one(synth, monkeypatch, operation, fact):
+    """Nothing of a check that allowed it helps the next one."""
+    await with_rows(synth, monkeypatch, "agents:read" if fact == "synth right" else "threads:read")
+    attempt = await captured(synth)
+    assert not await refused(attempt, operation)
+    await take_away(synth, fact)
+    assert await refused(attempt, operation)
 
 
 @pytest.mark.parametrize("operation", ["thread_read", "run_create"])
@@ -187,7 +195,7 @@ async def test_an_ordinary_chat_is_checked_in_one_transaction(attempt_environmen
     attempt = await e.host.capture(e.link, thread_id="original-thread", endpoint_id=e.client.endpoint_id)
     async with watched(e.db.engine) as seen:
         await attempt.admission.authorize("run_create")
-    assert (len(seen.statements), len(seen.transactions)) == (4, 1)
+    assert (len(seen.statements), len(seen.transactions)) == (3, 1)
 
 
 async def test_the_machine_is_asked_without_a_connection_held_and_every_fact_is_read_again_after_it(synth, monkeypatch):
@@ -221,6 +229,18 @@ async def test_a_provider_of_rights_is_asked_without_a_connection_held(synth, mo
     monkeypatch.setattr(authz, "_aget_cached_route_provider", provider)
     await attempt.admission.authorize("run_create")
     assert held and set(held) == {0}
+
+
+async def test_the_file_of_a_custom_agent_is_read_without_a_connection_held(attempt_environment, monkeypatch):
+    e, held = attempt_environment, []
+    async with e.db.sessions.begin() as writer:
+        await writer.execute(update(TelegramBotLinkRow).where(TelegramBotLinkRow.id == e.link.id).values(agent_kind="custom_agent", agent_ref="helper"))
+    e.channel.link = link = replace(e.link, agent_kind="custom_agent", agent_ref="helper")
+    monkeypatch.setattr("deerflow.config.agents_config.load_agent_config", lambda *_, **__: held.append(e.db.engine.pool.checkedout()))
+    attempt = await e.host.capture(link, thread_id="original-thread", endpoint_id=e.client.endpoint_id)
+    held.clear()
+    await attempt.admission.authorize("run_create")
+    assert held == [0]
 
 
 async def test_the_way_to_the_run_is_checked_sixteen_times(chat, monkeypatch):

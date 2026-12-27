@@ -9,7 +9,6 @@ from sqlalchemy.dialects.postgresql import insert as postgres_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
 from deerflow.agent_instances import agent_access
-from deerflow.persistence.readers import lent_or_own
 from deerflow.persistence.telegram_bots.model import TelegramBotLinkRow, TelegramInstancePolicyRow
 from deerflow.utils.file_io import await_drained
 
@@ -36,10 +35,10 @@ class InstancePolicy:
     def __init__(self, session_factory):
         self.session_factory = session_factory
 
-    async def get(self, instance_id: str, *, session=None) -> str:
+    async def get(self, instance_id: str) -> str:
         async def read():
-            async with lent_or_own(session, self.session_factory) as reader:
-                row = await reader.get(TelegramInstancePolicyRow, instance_id, populate_existing=True)
+            async with self.session_factory() as session:
+                row = await session.get(TelegramInstancePolicyRow, instance_id)
                 value = row.policy if row is not None else "allowed"
                 if value not in POLICIES:
                     raise ValueError("Invalid persisted Telegram policy")
