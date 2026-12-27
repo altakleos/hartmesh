@@ -222,6 +222,32 @@ describe("records by chat", () => {
     expect((await there.at("one")).now().choice).toEqual(LARGE);
   });
 
+  test("each device reads what was chosen on the other, also for a chat begun while it was away", async () => {
+    server.chats = new Set(["one"]);
+    const there = await browser();
+    const away = await there.at("one");
+
+    rs.resetModules();
+    const here = await browser();
+    const begun = await here.at("new-1", { isNew: true });
+    act(() => begun.now().choose(SMALL));
+    server.takes("new-1", begun.now().context);
+    await begun.go("one");
+    act(() => begun.now().choose(LARGE));
+    await waitFor(() => expect(server.rows.get("one")).toEqual(LARGE));
+
+    // The other device opens both from its list, and again after a reload.
+    await act(() => there.client.invalidateQueries());
+    await waitFor(() => expect(away.now().choice).toEqual(LARGE));
+    await away.go("new-1");
+    await waitFor(() => expect(away.now().choice).toEqual(SMALL));
+    rs.resetModules();
+    const reloaded = await (await browser()).at("new-1");
+    expect(reloaded.now().choice).toEqual(SMALL);
+    await reloaded.go("one");
+    expect(reloaded.now().choice).toEqual(LARGE);
+  });
+
   test("the usual thinking time and the default empty it, and the page still says so", async () => {
     server.chats = new Set(["one"]);
     server.rows.set("one", LARGE);
@@ -578,6 +604,43 @@ describe("what new chats start with", () => {
     await waitFor(() => expect(server.setting).toEqual(NOTHING));
     await chat.go("new-2", { isNew: true });
     expect(chat.now().choice).toEqual(NOTHING);
+  });
+});
+
+describe("a chat that another device has open", () => {
+  test("stays as it is when the tick is taken or taken away elsewhere, and when the default changes", async () => {
+    server.chats = new Set(["one", "two"]);
+    server.rows.set("one", SMALL);
+    server.rows.set("two", LARGE);
+    const there = await browser();
+    const open = await there.at("two");
+    rs.resetModules();
+    const here = await browser();
+    const chat = await here.at("one");
+
+    const reread = () =>
+      act(async () => {
+        await there.client.invalidateQueries();
+        await here.client.invalidateQueries();
+      });
+    const unchanged = () => {
+      expect(open.now().context.model_choice).toEqual(LARGE);
+      expect(chat.now().context.model_choice).toEqual(SMALL);
+    };
+    for (const setting of [SMALL, NOTHING]) {
+      act(() => chat.now().setNewChats(setting));
+      await waitFor(() => expect(server.setting).toEqual(setting));
+      await reread();
+      unchanged();
+      server.models = [row("usual"), row("small"), row("large")].map((one) =>
+        one.name === (setting === NOTHING ? "large" : "small")
+          ? { ...one, default: true }
+          : one,
+      );
+      await reread();
+      unchanged();
+    }
+    expect(server.saves(of("two"))).toEqual([]);
   });
 });
 

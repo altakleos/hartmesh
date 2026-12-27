@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import shutil
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -275,3 +276,92 @@ def test_the_check_of_a_customers_file_says_the_same(ready, installed, cn, capsy
     assert cli.main(["models", "--check", str(proposed)]) == 0
     report = json.loads(capsys.readouterr().out)
     assert report["marks"] == [f"the mark would switch off passed. {COUNTED}"]
+
+
+# One fault to a file, so that each can be told from the others: the field, and what is written there.
+FAULTY = {
+    "format": ({"format": 2}, "format"),
+    "identity": ({"id": "marker"}, "id"),
+    "nameless": ({"name": None}, "name"),
+    "providers": ({"model_providers": "marker"}, "model_providers"),
+    "makers": ({"makers": [7]}, "makers"),
+    "runs": ({"runs": ["marker"]}, "runs"),
+    "search": ({"web_search": ["mar ker"]}, "web_search"),
+    "read": ({"read": "marker"}, "read"),
+    "sources": ({"sources": ["http://marker.test"]}, "sources"),
+    "based": ({"facts": {"based_in": "marker"}}, "facts.based_in"),
+    "owner": ({"facts": {"owner_in": "XX"}}, "facts.owner_in"),
+    "handles": ({"facts": {"handles_in": {"places": ["marker"]}}}, "facts.handles_in"),
+    "trains": ({"facts": {"trains": "marker"}}, "facts.trains"),
+    "note": ({"facts": {"trains_note": "marker"}}, "facts.trains_note"),
+    "through": ({"through": {"relay": {"trains": "marker"}}}, "through.relay.trains"),
+}
+
+
+def faulty_companies(root: Path) -> None:
+    for stem, (change, _) in FAULTY.items():
+        record = {"format": 1, "id": stem, "name": stem.title(), **change}
+        put(root, f"companies/{stem}.json", {name: value for name, value in record.items() if value is not None})
+
+
+def assert_each_fault_is_named(lines: list[str]) -> None:
+    for stem, (_, field) in FAULTY.items():
+        assert any(line.startswith(f"models/companies/{stem}.json: {field}") for line in lines), (stem, field)
+    assert not any("marker" in line.lower() or "mar ker" in line for line in lines)
+
+
+def test_both_commands_name_file_and_field_of_every_faulty_company_file(ready, installed, cn, capsys, monkeypatch, tmp_path):  # noqa: F811
+    for root in (installed.root / "pack", tmp_path / "next"):
+        write_pack(root)
+        faulty_companies(root)
+    installed.start()
+    code, report = cn()
+    assert code == 0, report
+    assert_each_fault_is_named(report["companies"])
+    assert_each_fault_is_named(candidate(tmp_path / "next", capsys, monkeypatch)["companies"])
+
+
+def test_the_server_starts_with_every_faulty_company_file_and_logs_file_and_field(ready, tmp_path, caplog):
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+    from support.provider_app import build
+
+    from deerflow.mcp.service_catalog import reset_configured_service_catalog
+    from deerflow.persistence.base import Base
+
+    root = write_pack(tmp_path / "pack")
+    faulty_companies(root)
+    put(root, "pack.json", {"format": 2, "revision": "r1"})
+    engine = create_engine("sqlite://")
+    Base.metadata.create_all(engine)
+    reset_configured_service_catalog()
+    try:
+        service = build(root, sessionmaker(engine))
+        with caplog.at_level(logging.WARNING):
+            service.startup()
+    finally:
+        reset_configured_service_catalog()
+    assert service.started
+    assert_each_fault_is_named([record.getMessage().removeprefix("connections: ") for record in caplog.records])
+    # A faulty format, id or name leaves the file out; anything else, the one fact.
+    assert set(service.model_providers.recipients) == {"rillgate-works", "fallowmere", *FAULTY} - {"format", "identity", "nameless"}
+
+
+# A fault of the list keeps the Gateway from starting, so it is the check of a candidate that has to name it.
+LIST_FAULTS = {
+    "starts_off": ({"starts_off": "marker"}, {}, "starts_off"),
+    "good_for": ({"good_for": "marker"}, {}, "good_for"),
+    "listed": ({"pricing": {"currency": "AAA", "input_per_million": 1, "output_per_million": 1, "listed": "marker"}}, {}, "pricing.listed"),
+    "included": ({}, {"included": "marker"}, "included"),
+    "default marked": ({"starts_off": True}, {"default": "own"}, "default"),
+}
+
+
+@pytest.mark.parametrize("fault", LIST_FAULTS)
+def test_a_candidate_with_each_fault_of_the_list_is_refused_by_name(ready, installed, cn, capsys, monkeypatch, tmp_path, fault):  # noqa: F811
+    model, shared, field = LIST_FAULTS[fault]
+    root = write_pack(tmp_path / "next")
+    (root / "models/models.yaml").write_text(yaml.safe_dump({"format": 2, "models": [row("own", **model), row("passed")], **shared}), encoding="utf-8")
+    found = candidate(root, capsys, monkeypatch)
+    assert found["verdict"] == "attention"
+    assert field in found["models_refused"] and "marker" not in found["models_refused"]

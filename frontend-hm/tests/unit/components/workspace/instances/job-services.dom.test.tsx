@@ -373,6 +373,141 @@ test("with a shared synth the two rows with a switch, and the question, say what
   within(await screen.findByRole("dialog")).getByText(COLLEAGUES);
 });
 
+const COLLEAGUES_ZH =
+  "同事无法使用你的账号，但 Nova 可能会把在其中看到的内容告诉他们。";
+const EITHER = ["user", "admin"];
+/** Each state, who can meet it, and its words and controls in both languages. */
+const everywhere: {
+  changes: Partial<NeededService>;
+  roles: string[];
+  /** A shared synth says what colleagues hear. */
+  warns?: boolean;
+  en: [string, string[]];
+  zh: [string, string[]];
+}[] = [
+  {
+    changes: { state: "in-use" },
+    roles: EITHER,
+    warns: true,
+    en: [
+      "It reads new orders. It uses kim@example.test, and only when you send it a message.",
+      ["Let Nova use your Sample Mail"],
+    ],
+    zh: [
+      "它读取新订单。它使用 kim@example.test，而且仅在你给它发消息时使用。",
+      ["允许 Nova 使用你的 Sample Mail"],
+    ],
+  },
+  {
+    changes: { state: "not-in-use" },
+    roles: EITHER,
+    warns: true,
+    en: [
+      "Your account kim@example.test is connected. Switch it on here to let Nova use it. It can do everything Sample Mail offers. Without it, paste them.",
+      ["Let Nova use your Sample Mail"],
+    ],
+    zh: [
+      "你的账号 kim@example.test 已连接。在这里开启后，Nova 才能使用它。它可以使用 Sample Mail 提供的所有功能。没有它时，请粘贴。",
+      ["允许 Nova 使用你的 Sample Mail"],
+    ],
+  },
+  {
+    changes: { state: "needs-reconnect" },
+    roles: EITHER,
+    en: [
+      "Sample Mail stopped accepting this connection. Nothing uses it until you reconnect. Press Reconnect and sign in again.",
+      ["Reconnect: Sample Mail"],
+    ],
+    zh: [
+      "Sample Mail 不再接受此连接。在你重新连接之前，不会使用它。请点击“重新连接”并重新登录。",
+      ["重新连接：Sample Mail"],
+    ],
+  },
+  {
+    changes: { state: "not-connected", account_label: null },
+    roles: EITHER,
+    en: [
+      "It reads new orders. Without it, paste them.",
+      ["Connect: Sample Mail"],
+    ],
+    zh: ["它读取新订单。没有它时，请粘贴。", ["连接：Sample Mail"]],
+  },
+  {
+    changes: { state: "unavailable", reason: "app-unavailable" },
+    roles: ["user"],
+    en: [
+      "Sample Mail isn't available right now, so nothing uses this connection. It is kept. Ask an administrator. Without it, paste them.",
+      [],
+    ],
+    zh: [
+      "Sample Mail 目前不可用，因此不会使用此连接。连接会保留。请联系管理员。没有它时，请粘贴。",
+      [],
+    ],
+  },
+  {
+    changes: { state: "unavailable", reason: "app-unavailable" },
+    roles: ["admin"],
+    en: [
+      "Sample Mail isn't available right now, so nothing uses this connection. It is kept. Ask Example Hosting, or use your own Sample Works app: under Services, open Details. Without it, paste them.",
+      [],
+    ],
+    zh: [
+      "Sample Mail 目前不可用，因此不会使用此连接。连接会保留。请联系 Example Hosting，或使用自己的 Sample Works 应用：在“服务”中打开“详情”。没有它时，请粘贴。",
+      [],
+    ],
+  },
+  {
+    changes: { state: "ask-administrator", account_label: null },
+    roles: ["user"],
+    en: [
+      "Not switched on at your company. Ask an administrator. Without it, paste them.",
+      [],
+    ],
+    zh: ["你的公司尚未开启此服务。请联系管理员。没有它时，请粘贴。", []],
+  },
+  {
+    changes: { state: "set-up", account_label: null },
+    roles: ["admin"],
+    en: [
+      "Not set up at your company yet. You do that once, for everybody. Without it, paste them.",
+      ["Set up: Sample Mail"],
+    ],
+    zh: [
+      "你的公司尚未设置此服务。只需为所有人设置一次。没有它时，请粘贴。",
+      ["设置：Sample Mail"],
+    ],
+  },
+];
+test.each(
+  everywhere.flatMap((here) =>
+    here.roles.flatMap((role) =>
+      (["private", "shared"] as const).map(
+        (sharing) => [here.changes.state!, role, sharing, here] as const,
+      ),
+    ),
+  ),
+)(
+  "%s, read by a %s on a %s synth, in both languages",
+  async (_state, role, sharing, here) => {
+    mock.role = role;
+    rows = [service(here.changes)];
+    for (const [locale, warning] of [
+      ["en-US", COLLEAGUES],
+      ["zh-CN", COLLEAGUES_ZH],
+    ] as const) {
+      const [words, buttons] = locale === "en-US" ? here.en : here.zh;
+      await act(async () => {
+        show(sharing, locale);
+      });
+      expect(await said()).toBe(
+        sharing === "shared" && here.warns ? `${words} | ${warning}` : words,
+      );
+      expect(await controls()).toEqual(buttons);
+      cleanSynth();
+    }
+  },
+);
+
 test("each state has its Chinese words", async () => {
   const seen: string[] = [];
   for (const here of [

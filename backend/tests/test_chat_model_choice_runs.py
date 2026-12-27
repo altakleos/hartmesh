@@ -14,13 +14,13 @@ from test_company_keys import key, lists  # noqa: F401 - fixture
 from test_gateway_channel_execution_admission import body as publication_body
 from test_gateway_channel_execution_admission import launched
 from test_gateway_services import _make_start_run_request
-from test_model_choices import ROWS, hold
+from test_model_choices import AT, ROWS, hold
 from test_move_saved_keys import install  # noqa: F401 - fixture
 
 from app.gateway import chat_model_choice, services
 from app.gateway.internal_auth import INTERNAL_OWNER_USER_ID_HEADER_NAME, get_internal_user
 from app.gateway.run_models import RunCreateRequest
-from deerflow.config import where_text_goes
+from deerflow.config import key_states, where_text_goes
 from deerflow.config.app_config import get_app_config
 from deerflow.persistence.thread_model_choices import NOTHING, Choice, Holding
 from deerflow.runtime import RunManager
@@ -247,6 +247,23 @@ async def test_a_disabled_choice_survives_until_the_model_returns(lists, opened)
     assert (name, _resolve_model_name(name)) == ("large", get_app_config().models[0].name) != ("large", "large")
     hold()
     assert _resolve_model_name((await ran(kept))["model_name"]) == "large"
+
+
+@pytest.mark.asyncio
+async def test_a_choice_of_a_model_that_cannot_answer_now_is_kept_before_and_after_the_chat_has_one(lists, opened):  # noqa: F811
+    config = get_app_config()
+    refused = key_states.KeyState(config.key_ref_of("large"), config.model_id_of("large"), "refused", "openai", AT, 60, AT)
+    key_states.forget_states()
+    assert key_states.hold_states([refused], version=1)
+    try:
+        assert not get_app_config().answers("large") and get_app_config().answers("small")
+        # Before the chat has one: it begins with what new chats start with. After: with its own.
+        kept = Kept(new_chats=Choice("large", None), begins=True)
+        for _ in range(2):
+            assert (await ran(kept, UNKNOWN))["model_name"] == "large"
+            assert kept.rows == {(CHAT, "ann"): Choice("large", None)}
+    finally:
+        key_states.forget_states()
 
 
 @pytest.mark.asyncio

@@ -218,6 +218,72 @@ test("typed text and attached files are there after the sign-in, once @phone", a
   await expectNoFiles(page);
 });
 
+for (const [ending, returned, told, account] of [
+  [
+    "cancelled",
+    { outcome: "declined" },
+    "Sample Mail was not connected. You did not allow",
+    null,
+  ],
+  [
+    "refused",
+    { outcome: "private-account" },
+    "Sample Mail was not connected. This is a private",
+    null,
+  ],
+  [
+    "made with another account",
+    { outcome: "connected" },
+    "Sample Mail is connected as other@example.test.",
+    "other@example.test",
+  ],
+] as const)
+  test(`they are there after a sign-in that was ${ending} @phone`, async ({
+    page,
+  }) => {
+    await arrange(page);
+    const mail = exampleService("sample-mail");
+    await page.route(/\/api\/connections\?returned=1$/, (route) =>
+      route.fulfill({
+        json: {
+          administrator: false,
+          reason: null,
+          sign_in: true,
+          return_address: null,
+          returned: {
+            service_id: "sample-mail",
+            scope: "personal",
+            detail: null,
+            ...returned,
+          },
+          services: [
+            account
+              ? {
+                  ...mail,
+                  personal: {
+                    state: "connected",
+                    reason: null,
+                    account_label: account,
+                    connected_by: null,
+                    connected_at: null,
+                    method: "sign-in",
+                    can_cancel_at_service: false,
+                    agent_count: 0,
+                  },
+                }
+              : mail,
+          ],
+          catalogue: "ready",
+          categories: sampleCategories,
+        },
+      }),
+    );
+    await leave(page);
+    await page.goto(path + "?connection_return=1");
+    await expect(page.getByText(told)).toBeVisible();
+    await expectAllThere(page);
+  });
+
 test("they are there after going back instead of signing in @phone", async ({
   page,
 }) => {

@@ -199,3 +199,30 @@ test("a colleague sees no sharing invitation at the start", () => {
     screen.queryByRole("button", { name: enUS.synths.people.shareThis }),
   ).toBeNull();
 });
+
+test("the new welcome of a synth whose memory is off says that it keeps files only", async () => {
+  gate.start = true;
+  show({ sharing: "private", memory_enabled: false, ...opened(1) });
+  expect(await screen.findByText(/memory is switched off/)).toBeDefined();
+  const text = screen.getByTestId("welcome").textContent;
+  expect(text).toContain("Nova is ready");
+  expect(text).toContain(
+    "It keeps files from one conversation to the next, but its memory is switched off. Only you can use it.",
+  );
+  expect(text).not.toContain("It remembers");
+});
+test("the new welcome of a synth from before the upgrade asks for its first work, with an empty box", async () => {
+  gate.start = true;
+  // Such a synth has no job: no first message and nothing it needs.
+  show({ sharing: "private", job: null, ...opened(1) });
+  await screen.findByText("Nova is ready");
+  const text = screen.getByTestId("welcome").textContent;
+  expect(text).toContain(
+    "It remembers from one conversation to the next. Only you can use it.",
+  );
+  expect(text).toContain(
+    "Give it its first piece of work. You can attach files.",
+  );
+  expect(state.setInput).not.toHaveBeenCalled();
+  expect(location.search).toBe("");
+});
