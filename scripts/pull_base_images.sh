@@ -36,5 +36,7 @@ images=$(awk '
   $1 == "COPY" && $2 ~ /^--from=/ { take(substr($2, 8)) }
 ' "$@" | sort -u)
 
+SCRIPT_DIR=$(dirname "$0")
+export PULL_PINNED_ALLOW_TAGS=1
 # shellcheck disable=SC2086 # image references hold no spaces
-PULL_PINNED_ALLOW_TAGS=1 bash "$(dirname "$0")/pull_pinned_images.sh" $images
+bash "$SCRIPT_DIR/pull_pinned_images.sh" $images
