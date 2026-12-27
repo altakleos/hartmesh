@@ -6855,6 +6855,9 @@ Run `cn models` for the current order, setting availability, default,
 provider capabilities and timing sources. Run
 `cn models --check /srv/hartmesh/operator/proposed.yaml` to see a
 candidate beside that snapshot. The command does not apply the candidate.
+If a list on disk has broken since the Gateway started, `running` ends with a
+line saying that it cannot be read and which command names the file and field.
+The exit status does not change for this.
 Use `cn models reach HARBOR_ACCESS_KEY` to list remote model identifiers
 with an environment setting used by the installation. This contacts the
 configured provider directly, through the same checks as an administrator's

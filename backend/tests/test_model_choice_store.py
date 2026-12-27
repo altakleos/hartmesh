@@ -937,3 +937,50 @@ def test_cn_models_says_a_note_of_a_key_serving_only_rows_switched_off_is_not_in
     (line,) = report["states"]
     assert "refuses, reason unknown" in line and line.endswith("not in use: every model it serves is switched off")
     assert code == 0 and report["failing"] == []
+
+
+DEEPSEEK_ROW = {"name": "deepseek-v4", "display_name": "DeepSeek V4", "model": "deepseek-v4-pro", "model_provider": "deepseek", "api_key": "$DEEPSEEK_API_KEY"}
+LIST_UNREADABLE = "the model list on disk cannot be read"
+
+
+@pytest.mark.parametrize("broken", ["format: 2\nmodels: [", "format: 2\nmodels:\n- name: deepseek-v4\n", None], ids=["yaml", "field", "gone"])
+def test_cn_models_says_the_operators_list_broke_after_the_start(install, cn, capsys, tmp_path, broken):  # noqa: F811
+    from app.connections import cli
+
+    listed = tmp_path / "models.yaml"
+    listed.write_text(yaml.safe_dump({"format": 2, "models": [DEEPSEEK_ROW]}), encoding="utf-8")
+    install.monkeypatch.setenv("HARTMESH_MODELS_FILE", str(listed))
+    seeded(install, DEEPSEEK_API_KEY=SEED)
+    install.start()
+    code, before = cn()
+    assert code == 0 and not any(LIST_UNREADABLE in line for line in before["running"])
+
+    if broken is None:
+        listed.unlink()
+    else:
+        listed.write_text(broken, encoding="utf-8")
+    code, report = cn()
+    # The running report is as before, with one line more; the exit status says what it said.
+    assert code == 0 and report["returncode"] == 0 and report["failing"] == []
+    assert report["running"][:-1] == before["running"]
+    assert report["running"][-1].startswith(LIST_UNREADABLE) and f"`cn models --check {listed}` names the file and field" in report["running"][-1]
+    # The command it names does.
+    assert cli.main(["models", "--check", str(listed)]) == 1
+    assert str(listed if broken != "format: 2\nmodels:\n- name: deepseek-v4\n" else "models[0]") in json.loads(capsys.readouterr().out)["error"]
+
+
+def test_cn_models_says_the_packs_list_broke_after_the_start(install, cn, tmp_path):  # noqa: F811
+    pack = tmp_path / "pack"
+    (pack / "models").mkdir(parents=True)
+    listed = pack / "models/models.yaml"
+    listed.write_text(yaml.safe_dump({"format": 2, "models": [DEEPSEEK_ROW]}), encoding="utf-8")
+    template = yaml.safe_load((install.profile / "config.yaml").read_text(encoding="utf-8"))
+    template["product_pack"] = {"path": str(pack)}
+    (install.profile / "config.yaml").write_text(yaml.safe_dump(template, sort_keys=False), encoding="utf-8")
+    seeded(install, DEEPSEEK_API_KEY=SEED)
+    install.start()
+
+    listed.write_text("format: 2\nmodels: [", encoding="utf-8")
+    code, report = cn()
+    assert code == 0
+    assert report["running"][-1].startswith(LIST_UNREADABLE) and f"`cn pack --candidate {pack}` names the file and field" in report["running"][-1]
