@@ -24,6 +24,7 @@ jobs:
     # --version), so a regression must fail here, not on install.
     if: github.event_name == 'pull_request' || startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: read
     steps:
@@ -47,6 +48,7 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/v') && github.repository == 'bytedance/deer-flow'
     needs: [verify-versions, validate-chart]
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: read
       packages: write
