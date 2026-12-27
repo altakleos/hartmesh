@@ -14,13 +14,18 @@ from deerflow.utils.file_io import await_drained
 
 # The rows that the search has to read, as the database tells them apart: those with a message id that is not a number
 # from 1 to the previous message's. A row that stays behind could not have changed the answer, which needs a newer id.
-# What is no such number comes back and is judged below. Telegram's ids alone decide, no clock. PostgreSQL opens no JSON
-# document that holds a NUL (see 0088_stored_nul), and some stored parts may: any with a \u escape come back unopened.
+# What is no such number comes back and is judged below. Telegram's ids alone decide, no clock. A row whose own
+# message_id column is newer comes back unopened, which spares the parsing; the column never leaves a row behind.
+# PostgreSQL opens no JSON document that holds a NUL (see 0088_stored_nul), and some stored parts may: any with a \u
+# escape come back unopened. There the document is turned into text once (OFFSET 0) for both looks.
 _NEWER = {
-    "postgresql": r"""CASE WHEN strpos(CAST(telegram_outbox.parts AS text), '\u') > 0 THEN true ELSE jsonb_path_exists(CAST(telegram_outbox.parts AS jsonb),
-        '$[*].message_ids[*] ? (!(@.type() == "number" && @ > 0 && @ <= $previous))', jsonb_build_object('previous', CAST(:previous AS bigint))) END""",
-    "sqlite": """EXISTS (SELECT 1 FROM json_each(telegram_outbox.parts) AS part, json_each(telegram_outbox.parts, part.fullkey || '.message_ids') AS sent
-        WHERE NOT (sent.type IN ('integer', 'real') AND sent.value > 0 AND sent.value <= :previous))""",
+    "postgresql": r"""CASE WHEN telegram_outbox.message_id > :previous THEN true ELSE (
+        SELECT CASE WHEN strpos(doc.parts, '\u') > 0 THEN true ELSE jsonb_path_exists(CAST(doc.parts AS jsonb),
+            '$[*].message_ids[*] ? (!(@.type() == "number" && @ > 0 && @ <= $previous))', jsonb_build_object('previous', CAST(:previous AS bigint))) END
+        FROM (SELECT CAST(telegram_outbox.parts AS text) AS parts OFFSET 0) AS doc) END""",
+    "sqlite": """CASE WHEN telegram_outbox.message_id > :previous THEN 1 ELSE EXISTS (
+        SELECT 1 FROM json_each(telegram_outbox.parts) AS part, json_each(telegram_outbox.parts, part.fullkey || '.message_ids') AS sent
+        WHERE NOT (sent.type IN ('integer', 'real') AND sent.value > 0 AND sent.value <= :previous)) END""",
 }
 
 
@@ -65,45 +70,44 @@ class WorkUntiedSource:
                     )
                 )
                 newer = _newer(writer.get_bind().dialect.name, previous)
-                after, latest, parent, latest_part = None, None, None, None
-                while True:
-                    query = select(TelegramOutboxRow).where(
-                        TelegramOutboxRow.link_id == link.id,
-                        TelegramOutboxRow.owner_user_id == link.owner_user_id,
-                        TelegramOutboxRow.binding_generation == link.binding_generation,
-                        TelegramOutboxRow.chat_id == mark.chat_id,
-                        TelegramOutboxRow.message_thread_id == mark.message_thread_id,
-                    )
-                    if newer is not None:
-                        query = query.where(newer)
-                    if after is not None:
-                        query = query.where(TelegramOutboxRow.id > after)
-                    page = list(await writer.scalars(query.order_by(TelegramOutboxRow.id).limit(100)))
-                    for row in page:
-                        if row.payload.get("kind") == "keyboard_cleanup":
-                            continue
-                        for part in row.parts:
-                            # Removing only markup does not replace the question.
-                            if part.get("kind") == "keyboard" or part.get("state") != "sent":
+                latest, parent, latest_part = None, None, None
+                query = select(TelegramOutboxRow).where(
+                    TelegramOutboxRow.link_id == link.id,
+                    TelegramOutboxRow.owner_user_id == link.owner_user_id,
+                    TelegramOutboxRow.binding_generation == link.binding_generation,
+                    TelegramOutboxRow.chat_id == mark.chat_id,
+                    TelegramOutboxRow.message_thread_id == mark.message_thread_id,
+                )
+                if newer is not None:
+                    query = query.where(newer)
+                # One statement, so the database judges each row once; the rows arrive 100 at a time.
+                rows = await writer.stream_scalars(query.order_by(TelegramOutboxRow.id).execution_options(yield_per=100))
+                try:
+                    async for page in rows.partitions():
+                        for row in page:
+                            if row.payload.get("kind") == "keyboard_cleanup":
                                 continue
-                            for message_id in part.get("message_ids", []):
-                                if type(message_id) is not int or message_id <= 0:
-                                    raise CallbackRefused()
-                                if message_id >= mark.message_id:
+                            for part in row.parts:
+                                # Removing only markup does not replace the question.
+                                if part.get("kind") == "keyboard" or part.get("state") != "sent":
                                     continue
-                                stamp = datetime.fromisoformat(part["sent_at"])
-                                if stamp.utcoffset() is None:
-                                    raise CallbackRefused()
-                                if stamp > _aware(mark.accepted_at):
-                                    continue
-                                position = (message_id, stamp)
-                                if latest is None or position > latest:
-                                    latest, parent, latest_part = position, row, part
-                                elif position == latest and parent.id != row.id:
-                                    raise CallbackRefused()
-                    if len(page) < 100:
-                        break
-                    after = page[-1].id
+                                for message_id in part.get("message_ids", []):
+                                    if type(message_id) is not int or message_id <= 0:
+                                        raise CallbackRefused()
+                                    if message_id >= mark.message_id:
+                                        continue
+                                    stamp = datetime.fromisoformat(part["sent_at"])
+                                    if stamp.utcoffset() is None:
+                                        raise CallbackRefused()
+                                    if stamp > _aware(mark.accepted_at):
+                                        continue
+                                    position = (message_id, stamp)
+                                    if latest is None or position > latest:
+                                        latest, parent, latest_part = position, row, part
+                                    elif position == latest and parent.id != row.id:
+                                        raise CallbackRefused()
+                finally:
+                    await rows.close()
                 if parent is None or previous is not None and previous >= latest[0]:
                     return None
                 basis = parent.payload.get("work_request_basis", {})

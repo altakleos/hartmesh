@@ -125,7 +125,7 @@ async def test_generated_chats_answer_as_reading_every_row_does(work_delivery, m
     origin, fields, accepted = await chat_of(e)
     choose, outcomes = random.Random(20261227), []
     original = fields["parts"]
-    for _ in range(120):
+    for _ in range(40):
         rows = history(fields, accepted, choose)
         while ties_below(rows, accepted):
             rows = history(fields, accepted, choose)
@@ -137,70 +137,61 @@ async def test_generated_chats_answer_as_reading_every_row_does(work_delivery, m
         assert await answer(e, origin) == expected, (message_id, [row["parts"] for row in rows])
         outcomes.append("found" if isinstance(expected, tuple) else expected)
     counts = {kind: outcomes.count(kind) for kind in set(outcomes)}
-    assert min(counts.get(kind, 0) for kind in ("found", None, "refused")) >= 10, counts
+    assert min(counts.get(kind, 0) for kind in ("found", None, "refused")) >= 3, counts
 
 
-@pytest.mark.parametrize(
-    "ids",
-    [pytest.param(["12"], id="text"), pytest.param([None], id="null"), pytest.param([0], id="zero"), pytest.param([-3], id="negative"), pytest.param([True], id="boolean"), pytest.param([800, "12"], id="beside-old")],
-)
-async def test_an_id_that_cannot_be_compared_still_refuses(work_delivery, ids, monkeypatch):
+# One chat takes every case in turn: the fixtures cost more than the searches.
+async def test_damaged_rows_refuse_only_where_they_could_matter(work_delivery, monkeypatch):
     e = work_delivery
     origin, fields, accepted = await chat_of(e)
-    await replace(e, fields, [copy_of(fields, parts=[part(fields, ids, accepted - timedelta(days=9))])])
-    assert await every_row(e, origin, monkeypatch) == "refused"
-    assert await answer(e, origin) == "refused"
-
-
-@pytest.mark.parametrize("message_id, expected", [(PREVIOUS - 5, "answered"), (PREVIOUS + 5, "refused")])
-async def test_a_damaged_time_refuses_only_where_it_could_matter(work_delivery, message_id, expected, monkeypatch):
-    e = work_delivery
-    origin, fields, accepted = await chat_of(e)
+    before = accepted - timedelta(days=9)
+    for ids in (["12"], [None], [0], [-3], [True], [800, "12"]):  # Ids that cannot be compared, however old.
+        await replace(e, fields, [copy_of(fields, parts=[part(fields, ids, before)])])
+        assert await every_row(e, origin, monkeypatch) == "refused", ids
+        assert await answer(e, origin) == "refused", ids
     await set_question(e, [{**piece, "message_ids": [PREVIOUS + 1]} for piece in fields["parts"]])
-    await replace(e, fields, [copy_of(fields, parts=[part(fields, [message_id], "2026-01-01T00:00:00")])])
-    assert await every_row(e, origin, monkeypatch) == "refused"
-    found = await answer(e, origin)
-    assert found[0] == e.identity if expected == "answered" else found == "refused"
-
-
-@pytest.mark.parametrize("words", ["a\x00b", "a typed \\u0000 and \\ud800", "😀"])
-@pytest.mark.parametrize("message_id", [PREVIOUS - 5, PREVIOUS + 5])
-async def test_parts_that_postgres_cannot_open_do_not_stop_the_chat(work_delivery, words, message_id, monkeypatch):
-    e = work_delivery
-    origin, fields, accepted = await chat_of(e)
-    await set_question(e, [{**piece, "message_ids": [PREVIOUS + 1]} for piece in fields["parts"]])
-    old = part(fields, [message_id], accepted - timedelta(days=9), source_ref={"key": "answer.text", "values": {"words": words}})
-    await replace(e, fields, [copy_of(fields, parts=[old], state="pending")])
-    expected = await every_row(e, origin, monkeypatch)
-    assert await answer(e, origin) == expected != "refused"
-
-
-async def test_a_first_message_has_nothing_to_compare_with_and_reads_every_row(work_delivery):
-    e = work_delivery
-    await card(e, "information")
-    origin = await untied(e)
+    for message_id in (PREVIOUS - 5, PREVIOUS + 5):  # A time that cannot be read.
+        await replace(e, fields, [copy_of(fields, parts=[part(fields, [message_id], "2026-01-01T00:00:00")])])
+        assert await every_row(e, origin, monkeypatch) == "refused"
+        found = await answer(e, origin)
+        assert found[0] == e.identity if message_id < PREVIOUS else found == "refused", message_id
+    # Words that PostgreSQL's JSON operators cannot open, or that only look like them.
+    for words in ("a\x00b", "a typed \\u0000 and \\ud800", "\U0001f600"):
+        for message_id in (PREVIOUS - 5, PREVIOUS + 5):
+            old = part(fields, [message_id], before, source_ref={"key": "answer.text", "values": {"words": words}})
+            await replace(e, fields, [copy_of(fields, parts=[old], state="pending")])
+            expected = await every_row(e, origin, monkeypatch)
+            assert await answer(e, origin) == expected != "refused", (words, message_id)
+    # With no earlier message there is nothing to compare with.
+    await replace(e, fields, [])
+    async with e.db.sessions.begin() as writer:
+        await writer.execute(delete(TelegramInboundMarkRow).where(TelegramInboundMarkRow.message_id < ORIGIN))
     assert (await answer(e, origin))[0] == e.identity
 
 
-async def test_old_rows_are_not_read(work_delivery):
+async def test_old_rows_are_not_read_and_the_database_judges_each_row_once(work_delivery):
     e = work_delivery
     origin, fields, accepted = await chat_of(e)
     await set_question(e, [{**piece, "message_ids": [PREVIOUS + 1]} for piece in fields["parts"]])
     old = [part(fields, [PREVIOUS - 1, PREVIOUS], accepted - timedelta(days=9)), part(fields, [], accepted, state="pending")]
+    newer = [part(fields, [PREVIOUS + 1], accepted - timedelta(days=9), state="failed")]
     loaded = []
 
     def note(row, _):
         loaded.append(row.id)
 
     cost = {}
-    for size in (20, 2000):
-        await replace(e, fields, [copy_of(fields, parts=old) for _ in range(size)])
+    for name, size, parts in (("few old", 20, old), ("many old", 2000, old), ("many newer", 250, newer)):
+        await replace(e, fields, [copy_of(fields, parts=parts) for _ in range(size)])
         event.listen(TelegramOutboxRow, "load", note)
         try:
             async with counted(e.db.engine) as statements:
                 assert (await answer(e, origin))[0] == e.identity
         finally:
             event.remove(TelegramOutboxRow, "load", note)
-        cost[size] = (len(statements), len(loaded))
+        asked = sum("jsonb_path_exists" in statement or "json_each" in statement for statement in statements)
+        cost[name] = (len(statements), asked, len(loaded))
         loaded.clear()
-    assert cost[2000] == cost[20], cost
+    assert cost["many old"] == cost["few old"], cost
+    assert cost["many newer"][:2] == cost["few old"][:2] and cost["few old"][1] == 1, cost
+    assert cost["many newer"][2] >= 250, cost

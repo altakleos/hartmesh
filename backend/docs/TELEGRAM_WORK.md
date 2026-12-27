@@ -884,9 +884,11 @@ read or prior successful read substitutes for that last dispatch check. A failed
 multipart replacement preserves its ACK history and rebuilds from the original
 response receipt; it never repeats the comment command.
 
-`work_untied_source.py` scans the complete chat/topic/binding history for the last
+`work_untied_source.py` looks in the chat/topic/binding history for the last
 acknowledged Work question before an unquoted plain-text input. A later received
-message or bot message prevents the fallback. `work_untied_inputs.py` runs after
+message or bot message prevents the fallback, so the database returns only outbox
+rows with a message id above the previous received message's, or one it cannot
+compare; with no previous message it returns all. `work_untied_inputs.py` runs after
 ordinary clarification routing, retaining the actual input until Save as answer
 or It's a new message is pressed. It never fabricates a quote or typing prompt.
 Save captures a Respond operation owned by that callback; review and decision
