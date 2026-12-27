@@ -28,17 +28,18 @@ from deerflow.config.authorization_config import AuthorizationConfig
 from deerflow.persistence.agent_instances.model import AgentConversationParticipantRow, AgentConversationRow, AgentInstanceRow
 from deerflow.persistence.channel_connections.model import ChannelConnectionRow
 from deerflow.persistence.telegram_bots.model import TelegramBotLinkRow, TelegramInstancePolicyRow
+from deerflow.persistence.thread_meta.model import ThreadMetaRow
 from deerflow.persistence.user.access import DisabledIdentityRow
 from deerflow.persistence.user.model import UserRow
 
 pytestmark = pytest.mark.asyncio
 
-FACTS = ("account", "conversation right", "synth right", "link", "connection", "synth", "policy", "access", "participant", "conversation", "sign-on only", "roles")
+FACTS = ("account", "conversation right", "synth right", "link", "connection", "synth", "policy", "access", "participant", "conversation", "sign-on only", "roles", "thread owner", "link state", "link health", "record")
 # How many statements of the check may follow the last question about a fact: a change that lands among them is for
 # the next check to see. Every other fact is asked by the last statement. A larger number means a later refusal.
 # Before each fact was asked once, 12 or 15 followed the right to the conversation, 5 the right to synths, 9 or 12 the
-# connection, 3 the configuration's sign-on-only mode and 5 its roles.
-AFTER_THE_LAST_QUESTION = {"conversation right": 2, "synth right": 2, "connection": 3, "sign-on only": 2, "roles": 2}
+# connection, 3 the configuration's sign-on-only mode and 5 its roles. A damaged record of a synth had 1 as well.
+AFTER_THE_LAST_QUESTION = {"conversation right": 2, "synth right": 2, "connection": 3, "sign-on only": 2, "roles": 2, "record": 1}
 STATEMENTS = {"thread_read": 4, "run_create": 8}  # Creating asks everything again after the machine.
 TRANSACTIONS = {"thread_read": 2, "run_create": 4}  # The configuration is read between two.
 
@@ -61,12 +62,16 @@ def _changes(e, fact):
         "conversation right": (UserRow, UserRow.id == link.owner_user_id, {"system_role": "admin"}),
         "synth right": (UserRow, UserRow.id == link.owner_user_id, {"system_role": "admin"}),
         "link": (TelegramBotLinkRow, TelegramBotLinkRow.id == link.id, {"token_revision": link.token_revision + 1}),
+        "link state": (TelegramBotLinkRow, TelegramBotLinkRow.id == link.id, {"state": "held"}),
+        "link health": (TelegramBotLinkRow, TelegramBotLinkRow.id == link.id, {"health": "conflict"}),
         "connection": (ChannelConnectionRow, ChannelConnectionRow.id == link.connection_id, {"status": "revoked"}),
         "synth": (AgentInstanceRow, synth, {"status": "suspended"}),
+        "record": (AgentInstanceRow, synth, {"name": ""}),
         "policy": (TelegramInstancePolicyRow, TelegramInstancePolicyRow.instance_id == link.agent_ref, {"policy": "off"}),
         "access": (AgentInstanceRow, synth, gone),
         "participant": (AgentConversationParticipantRow, AgentConversationParticipantRow.thread_id == e.thread_id, {"left_at": datetime.now(UTC)}),
         "conversation": (AgentConversationRow, AgentConversationRow.thread_id == e.thread_id, {"requester_id": "somebody-else"}),
+        "thread owner": (ThreadMetaRow, ThreadMetaRow.thread_id == e.thread_id, {"user_id": "somebody-else"}),
         "account": (DisabledIdentityRow, DisabledIdentityRow.subject == link.owner_user_id, {"issuer": LOCAL_ACCOUNT_ISSUER}),
     }[fact]
 
@@ -233,6 +238,51 @@ async def test_the_machine_is_asked_without_a_connection_held_and_every_fact_is_
     assert held == [0]
 
 
+async def test_a_run_closed_after_the_first_look_does_not_ask_the_machine(synth, monkeypatch):
+    e, asked, returned = synth, [], []
+
+    async def machine(view):
+        asked.append(view)
+
+    def given_back(*_):
+        returned.append(True)
+        if len(returned) == 2:  # First for the configuration, then after the look.
+            e.host.close_creation()
+
+    monkeypatch.setattr(e.live.authority, "admit_synth", machine)
+    attempt = await captured(e)
+    event.listen(e.db.engine.sync_engine, "checkin", given_back)
+    try:
+        assert await refused(attempt, "run_create")
+    finally:
+        event.remove(e.db.engine.sync_engine, "checkin", given_back)
+    assert len(returned) == 2 and asked == []
+
+
+async def test_a_run_closed_while_the_machine_is_asked_asks_nothing_more(synth, monkeypatch):
+    e, before = synth, []
+
+    async def machine(view):
+        before.append(len(seen.statements))
+        e.host.close_creation()
+
+    monkeypatch.setattr(e.live.authority, "admit_synth", machine)
+    attempt = await captured(e)
+    async with watched(e.db.engine) as seen:
+        assert await refused(attempt, "run_create")
+    assert before == [len(seen.statements)]
+
+
+@pytest.mark.parametrize("change", [{"state": "held"}, {"state": "blocked"}, {"health": "conflict"}, {"health": "token_rejected"}])
+async def test_an_ordinary_chat_needs_its_link_connected_and_sound(attempt_environment, change):
+    e = attempt_environment
+    attempt = await e.host.capture(e.link, thread_id="original-thread", endpoint_id=e.client.endpoint_id)
+    await attempt.admission.authorize("run_create")
+    async with e.db.sessions.begin() as writer:
+        await writer.execute(update(TelegramBotLinkRow).where(TelegramBotLinkRow.id == e.link.id).values(**change))
+    assert await refused(attempt, "run_create")
+
+
 async def test_a_provider_of_rights_is_asked_without_a_connection_held(synth, monkeypatch):
     from app.gateway import authz
 
@@ -268,13 +318,14 @@ async def many_checks_wait_without_a_connection(engine, attempts):
         await attempt.admission.authorize("run_create")
 
     async with threads_all_busy() as waiting:
-        checks = [asyncio.create_task(says_yes(attempt)) for attempt in attempts]
-        try:
-            async with asyncio.timeout(10):
-                while waiting() < len(checks):
-                    await asyncio.sleep(0.01)
-        except TimeoutError:
-            pass  # The numbers below say it better.
+        # One after the other, until all wait at once: each finds the connection that the one before gave back. A new
+        # one would wait for a thread itself, to look up the name of the database's host.
+        checks, until = [], asyncio.get_running_loop().time() + 10
+        for attempt in attempts:
+            checks.append(asyncio.create_task(says_yes(attempt)))
+            while waiting() < len(checks) and asyncio.get_running_loop().time() < until:
+                await asyncio.sleep(0.01)
+        await asyncio.sleep(0.1)
         held, reached = engine.pool.checkedout(), waiting()
         try:
             async with asyncio.timeout(3), engine.connect() as other:
