@@ -57,10 +57,12 @@ def native_cleanup(*, refused=None):
             if not provider._managed_pool_required() or not isinstance(provider._backend, LocalContainerBackend) or current_cleanup_reservation(provider, sandbox_id) is not None:
                 return function(provider, candidate, *arguments, **keywords)
             result = []
-            if cleanup_unheld_sandbox(provider, sandbox_id, lambda: result.append(function(provider, candidate, *arguments, **keywords)), defer_release=False):
+            try:
+                if cleanup_unheld_sandbox(provider, sandbox_id, lambda: result.append(function(provider, candidate, *arguments, **keywords)), defer_release=False):
+                    return result[0]
+                return refused
+            finally:
                 provider._hand_on_unfinished_cleanup(sandbox_id)
-                return result[0]
-            return refused
 
         return call
 
@@ -171,7 +173,10 @@ class NativeTeardownIndex:
 
     def records(self):
         with self.lock:
-            return tuple(self._items.values())
+            return self.records_locked()
+
+    def records_locked(self):
+        return tuple(self._items.values())
 
     def blocks(self, *, owner_id=None, name=None, container_id=None, slots=()):
         with self.lock:

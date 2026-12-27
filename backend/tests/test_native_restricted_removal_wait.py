@@ -1,11 +1,15 @@
-"""In restricted mode only the stop that ends a container waits for Docker's own removal, and shortly."""
+"""How long a cleanup in restricted mode waits for Docker's own removal, by who waits for it, and who finishes the rest."""
 
+import ast
 import asyncio
+import inspect
 import json
 import threading
 import time
 from copy import deepcopy
+from functools import partial
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 from test_native_create_provider import fixture as fixture
@@ -14,14 +18,19 @@ from test_native_resource_set import CID, EGRESS, INTERNAL, PROXY, SLOT
 from test_native_restricted_teardown import Engine
 
 from deerflow.community.aio_sandbox import aio_sandbox_provider as aio
+from deerflow.community.aio_sandbox import local_backend, native_removal_wait, native_teardown_execution
 from deerflow.community.aio_sandbox.aio_sandbox_provider import SandboxBeingDestroyedError
 from deerflow.community.aio_sandbox.local_backend import _native_inspection
+from deerflow.community.aio_sandbox.native_removal_wait import Background, CapacityWait, removal_rule
+from deerflow.community.aio_sandbox.native_teardown_execution import TeardownFinisher
 from deerflow.community.aio_sandbox.sandbox_info import SandboxInfo
 from deerflow.sandbox.acquisition_stop import stoppable_acquisition
 from deerflow.sandbox.lease import discard_sandbox_lease_manager
+from deerflow.spaces.docker import StorageHostUnqualified
 
 SECOND_SLOT = "b" * 32
 SECOND = {CID: "7" * 64, PROXY: "6" * 64, INTERNAL: "3" * 64, EGRESS: "0" * 64}
+SHORT_WAIT = 0.4  # Two seconds in a Gateway; what counts here is which wait a cleanup gets.
 STATE = "Native container of native is still present: removing"
 
 
@@ -75,8 +84,22 @@ class RestrictedDaemon(Engine):
         self.provider._reconcile_orphans = lambda: None
         self.provider._cleanup_idle_resources(0.001)
 
+    def evict(self):
+        """An eviction for somebody who does not wait for a place."""
+        with removal_rule(CapacityWait(time.monotonic())):
+            return self.provider._evict_oldest_warm()
+
     def finish(self):
         self.until = 0.0
+
+    def other_chat_refused(self):
+        """Whether the same person's other chat may use its sandbox now."""
+        other = SandboxInfo("elsewhere", "", container_id="9" * 64, container_name="foreign-prefix-elsewhere", owner=(self.info.owner[0], "elsewhere"), native_slots=(SLOT,), chat_storage_enabled=True)
+        try:
+            self.bridge.assert_candidate_current(other)
+        except StorageHostUnqualified:
+            return True
+        return False
 
     def counted(self):
         with self.provider._lock:
@@ -90,6 +113,8 @@ class RestrictedDaemon(Engine):
 @pytest.fixture
 def daemon(fixture, monkeypatch):
     monkeypatch.setattr("os.fsync", lambda _fd: None)  # The times below are about waiting, not about this disk.
+    monkeypatch.setattr(local_backend, "_OPEN_REMOVAL_SECONDS", SHORT_WAIT)
+    monkeypatch.setattr(TeardownFinisher, "LOOK_SECONDS", 600)  # Tests of a retry make it themselves; `finishing` turns this on.
     made = []
 
     def make(**kwargs):
@@ -98,7 +123,15 @@ def daemon(fixture, monkeypatch):
 
     yield make
     for engine in made:
+        engine.provider._stop_teardown_finisher()
         discard_sandbox_lease_manager(engine.provider)
+
+
+@pytest.fixture
+def finishing(daemon, monkeypatch):
+    """What a cleanup gives up is finished in the background, as in a Gateway."""
+    monkeypatch.setattr(TeardownFinisher, "LOOK_SECONDS", 0.3)
+    return daemon
 
 
 @pytest.fixture
@@ -108,42 +141,42 @@ def stuck(daemon):
 
 
 def test_an_eviction_waits_shortly_once_and_its_retry_does_not(stuck):
-    seconds, evicted = took(stuck.provider._evict_oldest_warm)
-    assert evicted == "neighbour" and seconds < 3.0
+    seconds, evicted = took(stuck.evict)
+    assert evicted == "neighbour" and seconds < 1.6
     assert set(stuck.provider._warm_pool) == {"native"} and stuck.counted() == 1
-    seconds, evicted = took(stuck.provider._evict_oldest_warm)
+    seconds, evicted = took(stuck.evict)
     assert evicted is None and seconds < 1.0, "It is known to be stuck"
     stuck.finish()
-    seconds, evicted = took(stuck.provider._evict_oldest_warm)
+    seconds, evicted = took(stuck.evict)
     assert evicted == "native" and seconds < 1.0
     assert not stuck.objects and stuck.counted() == 0 and stuck.bridge.evidence.snapshot().teardowns == ()
 
 
 @pytest.mark.parametrize("slow", [CID, PROXY])
 def test_a_normal_removal_still_finishes_the_whole_set_in_one_pass(daemon, slow):
-    engine = daemon(seconds=1.6, slow=slow)
-    seconds, evicted = took(engine.provider._evict_oldest_warm)
-    assert evicted == "native" and 1.6 <= seconds < 2.6
+    engine = daemon(seconds=0.25, slow=slow)
+    seconds, evicted = took(engine.evict)
+    assert evicted == "native" and 0.25 <= seconds < 1.4
     assert not engine.objects and engine.counted() == 0
     assert engine.stopped == [CID, PROXY], "The relay goes only after its primary is gone"
 
 
 def test_a_quick_removal_is_noticed_quickly(daemon):
-    seconds, evicted = took(daemon(seconds=0.05).provider._evict_oldest_warm)
+    seconds, evicted = took(daemon(seconds=0.05).evict)
     assert evicted == "native" and seconds < 0.45, "Somebody waits for this slot"
 
 
 def test_a_stuck_removal_says_its_state_right_after_the_stop_and_on_a_retry(stuck, caplog):
-    stuck.provider._evict_oldest_warm()
+    stuck.evict()
     assert caplog.text.count(STATE) == 1
     assert ("container", PROXY) in stuck.objects and len(stuck.bridge.evidence.snapshot().teardowns) == 1
     caplog.clear()
-    stuck.provider._evict_oldest_warm()
+    stuck.evict()
     assert caplog.text.count(STATE) == 1
 
 
 def test_shutdown_does_not_wait_for_a_container_known_to_be_stuck(stuck):
-    stuck.provider._destroy_warm_entry("native", stuck.info, reason="replica_enforcement", still_reapable=lambda: True)
+    stuck.idle()
 
     def stop():
         with pytest.raises(RuntimeError, match="Failed to destroy 1 sandbox"):
@@ -159,7 +192,7 @@ def test_shutdown_gives_its_own_stop_a_short_time(stuck):
         with pytest.raises(RuntimeError, match="Failed to destroy 1 sandbox"):
             stuck.provider.shutdown()
 
-    assert took(stop)[0] < 3.0 and set(stuck.provider._warm_pool) == {"native"}
+    assert took(stop)[0] < 1.6 and set(stuck.provider._warm_pool) == {"native"}
 
 
 def test_shutdown_ends_the_wait_of_the_idle_checker_and_still_removes_the_others(stuck):
@@ -181,7 +214,7 @@ def test_shutdown_ends_the_wait_of_the_idle_checker_and_still_removes_the_others
 
 def test_the_idle_pass_waits_once_and_its_retry_does_not(stuck):
     seconds, _ = took(stuck.idle)
-    assert 1.5 <= seconds < 3.0 and set(stuck.provider._warm_pool) == {"native"}
+    assert SHORT_WAIT <= seconds < 1.6 and set(stuck.provider._warm_pool) == {"native"}
     assert took(stuck.idle)[0] < 1.0 and stuck.counted() == 1
     stuck.finish()
     stuck.idle()
@@ -189,7 +222,7 @@ def test_the_idle_pass_waits_once_and_its_retry_does_not(stuck):
 
 
 def test_opening_the_chat_again_does_not_wait(stuck):
-    stuck.provider._evict_oldest_warm()
+    stuck.evict()
 
     def reopen():
         with pytest.raises(SandboxBeingDestroyedError):
@@ -202,13 +235,11 @@ def test_opening_the_chat_again_does_not_wait(stuck):
 
 
 def test_the_inventory_of_a_slot_does_not_wait_for_a_stuck_container(stuck):
-    from deerflow.spaces.docker import StorageHostUnqualified
-
-    stuck.provider._evict_oldest_warm()
+    stuck.evict()
     stuck.objects[("container", CID)] = stuck.view
 
     def look():
-        with pytest.raises(StorageHostUnqualified):
+        with pytest.raises(StorageHostUnqualified), removal_rule(Background()):
             stuck.local._slot_containers(SLOT)
 
     assert took(look)[0] < 1.0
@@ -217,10 +248,10 @@ def test_the_inventory_of_a_slot_does_not_wait_for_a_stuck_container(stuck):
 def test_the_census_of_a_start_still_waits_out_a_removal(daemon):
     """Nobody is admitted before it is complete, and only the next maintenance pass repeats a refused one."""
     engine = daemon(seconds=600)
-    engine.provider._evict_oldest_warm()
+    engine.evict()
     engine.objects[("container", CID)] = engine.view
     engine.finish()
-    gone = threading.Timer(0.5, lambda: engine.objects.pop(("container", CID)))
+    gone = threading.Timer(0.3, lambda: engine.objects.pop(("container", CID)))
     gone.start()
     try:
         (actual,) = engine.local._bootstrap_primary_inventory(known_slots=(SLOT,))
@@ -257,6 +288,7 @@ class Person:
             with stoppable_acquisition() as stop:
                 loop = asyncio.get_running_loop()
                 self.stop = lambda: loop.call_soon_threadsafe(stop)
+                self.cancel = partial(loop.call_soon_threadsafe, asyncio.current_task().cancel)
                 self.waiting.set()
                 if self.external:
                     await self.provider.admit_external_async(self.chat, lambda: self.provider._starting.add(self.chat), wait=True)
@@ -292,8 +324,8 @@ def full(daemon):
     return make
 
 
-def until(condition):
-    deadline = time.monotonic() + 5
+def until(condition, seconds=5):
+    deadline = time.monotonic() + seconds
     while not condition():
         assert time.monotonic() < deadline
         time.sleep(0.01)
@@ -301,75 +333,322 @@ def until(condition):
 
 @every_variant
 def test_a_new_chat_gets_its_place_as_soon_as_a_slow_removal_ends(full, variant):
-    engine = full(seconds=4)
+    engine = full(seconds=0.8)
     person = Person(engine.provider, variant).wait()
-    assert person.answer == "place" and 4 <= person.seconds < 4.8
+    assert person.answer == "place" and 0.8 <= person.seconds < 1.8
     assert not engine.objects and engine.counted() == 1
 
 
 @every_variant
 def test_a_new_chat_gets_the_place_of_a_removal_the_idle_pass_gave_up(full, variant):
-    engine = full(seconds=4)
+    engine = full(seconds=0.9)
     idle = threading.Thread(target=engine.idle, daemon=True)
     idle.start()
     until(lambda: engine.stopped)
     person = Person(engine.provider, variant).wait()
     idle.join()
-    assert person.answer == "place" and 3.5 <= person.seconds < 4.8
+    assert person.answer == "place" and 0.5 <= person.seconds < 1.9
     assert engine.stopped == [CID, PROXY], "Nothing is stopped twice"
 
 
-@every_variant
-@pytest.mark.parametrize("budget", [0, 1])
+@pytest.mark.parametrize(("variant", "budget"), [("thread", 0), ("loop", 0), ("external", 0), ("thread", 0.1)])
 def test_a_short_budget_keeps_the_short_wait(full, variant, budget):
-    engine = full(seconds=1.3, budget=budget)
+    engine = full(seconds=0.25, budget=budget)
     person = Person(engine.provider, variant).wait()
-    assert person.answer == "place" and person.seconds < 2.2
+    assert person.answer == "place" and person.seconds < 1.4
     assert not engine.objects, "Giving up at once would strand the relay and the networks"
 
 
 @every_variant
 def test_a_new_chat_is_refused_at_the_end_of_its_budget(full, variant):
-    engine = full(seconds=600, budget=3)
+    engine = full(seconds=600, budget=0.8)
     person = Person(engine.provider, variant).wait()
-    assert person.answer == "SandboxCapacityExceededError" and 3 <= person.seconds < 4
+    assert person.answer == "SandboxCapacityExceededError" and 0.8 <= person.seconds < 1.8
     assert engine.stopped == [CID] and engine.counted() == 1
 
 
-@every_variant
+@pytest.mark.parametrize(("variant", "how"), [("thread", "stop"), ("loop", "stop"), ("external", "stop"), ("loop", "cancel"), ("external", "cancel")])
 @pytest.mark.parametrize("known", [False, True])
-def test_stop_ends_the_wait_and_stops_nobody_else(full, variant, known):
+def test_stop_ends_the_wait_and_stops_nobody_else(full, variant, how, known):
     engine = full(seconds=600, places=2, neighbour=not known)
     if known:
         engine.provider._config["replicas"] = 1
-        engine.provider._evict_oldest_warm()
+        engine.evict()
     person = Person(engine.provider, variant)
     until(lambda: CID in engine.stopped)
-    time.sleep(0.5)
-    started = time.monotonic()
-    person.stop()
-    person.wait()
-    assert person.answer in STOPPED and time.monotonic() - started < 0.5
+    time.sleep(0.2)
+    seconds, _ = took(lambda: (getattr(person, how)(), person.wait()))
+    assert person.answer in STOPPED and seconds < 1.0
     assert SECOND[CID] not in engine.stopped and engine.counted() == (1 if known else 2)
 
 
 @every_variant
 def test_somebody_else_gets_another_place_meanwhile(full, variant):
-    engine = full(seconds=600, places=2, neighbour=True, budget=4)
+    engine = full(seconds=600, places=2, neighbour=True, budget=1.2)
     first = Person(engine.provider, variant)
     until(lambda: engine.stopped)
     second = Person(engine.provider, variant, chat="second").wait()
-    assert second.answer == "place" and second.seconds < 1.0
+    assert second.answer == "place" and second.seconds < 0.9
     assert first.wait().answer == "SandboxCapacityExceededError"
 
 
 @every_variant
 def test_a_place_that_comes_free_elsewhere_ends_the_wait_for_a_known_removal(full, variant):
     engine = full(seconds=600)
-    engine.provider._evict_oldest_warm()
+    engine.evict()
     person = Person(engine.provider, variant)
-    time.sleep(0.5)
+    time.sleep(0.2)
     with engine.provider._lock:
         engine.provider._config["replicas"] = 2
         engine.provider._wake_capacity_waiters_locked()
     assert person.wait().answer == "place" and person.seconds < 1.5
+
+
+@every_variant
+def test_a_sandbox_parked_meanwhile_is_taken_at_once(full, variant):
+    """It frees no place by itself; the person has to look again."""
+    engine = full(seconds=600, places=2, neighbour=True)
+    provider = engine.provider
+    parked, identity = provider._warm_pool.pop("neighbour"), provider._warm_pool_identity.pop("neighbour")
+    provider._starting.add("neighbour")
+    engine.evict()
+    person = Person(provider, variant)
+    time.sleep(0.2)
+    with provider._lock:
+        provider._starting.discard("neighbour")
+        provider._warm_pool["neighbour"], provider._warm_pool_identity["neighbour"] = parked, identity
+        provider._wake_capacity_waiters_locked()
+    assert person.wait().answer == "place" and person.seconds < 1.5 and SECOND[CID] in engine.stopped
+
+
+@every_variant
+def test_waiting_for_a_known_removal_asks_docker_at_a_steady_pace(full, variant):
+    """A person's own failed attempt must not wake that person again."""
+    engine = full(seconds=600, budget=0.6)
+    engine.evict()
+    before = len(engine.calls)
+    assert Person(engine.provider, variant).wait().answer == "SandboxCapacityExceededError"
+    assert len(engine.calls) - before < 45
+
+
+def finisher(engine):
+    return engine.provider._teardown_finisher
+
+
+def give_up(engine, how):
+    if how == "stop":
+        engine.provider._config.update(replicas=1, capacity_wait_timeout=5)
+        person = Person(engine.provider, "loop")
+        until(lambda: engine.stopped)
+        time.sleep(0.2)
+        person.stop()
+        assert person.wait().answer in STOPPED
+    elif how == "shutdown before":
+        # A new Gateway knows an earlier one's set only by its record, and has no idle pass to finish it.
+        engine.idle()
+        provider = engine.provider
+        provider._stop_teardown_finisher()
+        del provider._teardown_finisher
+        provider._warm_pool.clear(), provider._warm_pool_identity.clear(), provider._cleanup_pending.clear()
+        permit = object()
+        provider._bootstrap_accounting = (permit, SimpleNamespace(has_opened=lambda: True), None, None, 0)
+        provider._end_bootstrap_accounting(permit)
+    else:
+        getattr(engine, how)()
+
+
+@pytest.mark.parametrize("how", ["idle", "evict", "stop", "shutdown before"])
+def test_the_owners_other_chat_works_soon_after_docker_is_done(finishing, how):
+    engine = finishing(seconds=1.0)
+    engine.provider._config["idle_timeout"] = 0
+    give_up(engine, how)
+    assert engine.other_chat_refused() and time.monotonic() < engine.until
+    until(lambda: not engine.other_chat_refused())
+    assert 0 <= time.monotonic() - engine.until < 1.0
+    until(lambda: finisher(engine).thread is None)
+    assert not engine.objects and engine.counted() == 0 and engine.bridge.evidence.snapshot().teardowns == ()
+    assert engine.stopped == [CID, PROXY] and not engine.provider._cleanup_pending
+
+
+def test_a_cleanup_that_ends_in_one_pass_needs_no_thread(finishing):
+    engine = finishing(seconds=0.3)
+    assert engine.evict() == "native" and getattr(engine.provider, "_teardown_finisher", None) is None
+
+
+def test_a_stuck_set_is_looked_at_less_often_and_shutdown_ends_the_thread(stuck, monkeypatch, caplog):
+    monkeypatch.setattr(TeardownFinisher, "LOOK_SECONDS", 0.1)
+    monkeypatch.setattr(TeardownFinisher, "STUCK_AFTER_SECONDS", 0.8)
+    stuck.idle()
+    caplog.clear()
+    thread, before = finisher(stuck).thread, len(stuck.calls)
+    time.sleep(0.6)
+    soon = len(stuck.calls) - before
+    assert 3 <= soon <= 6, "One quick look each time"
+    time.sleep(0.6)
+    before = len(stuck.calls)
+    time.sleep(1.0)
+    assert len(stuck.calls) == before and thread.is_alive()
+    assert STATE not in caplog.text, "Looking does not repeat the message of a retry"
+    stuck.evict()
+    assert finisher(stuck).thread is thread, "One thread for all of them"
+
+    def stop():
+        with pytest.raises(RuntimeError, match="Failed to destroy 1 sandbox"):
+            stuck.provider.shutdown()
+
+    assert took(stop)[0] < 1.0 and not thread.is_alive()
+    stuck.idle()
+    assert not thread.is_alive() and finisher(stuck).thread is None, "Nothing starts after a shutdown"
+
+
+def test_a_set_that_cannot_be_finished_is_tried_less_and_less(finishing, monkeypatch):
+    engine = finishing(seconds=0.8)
+    monkeypatch.setattr(TeardownFinisher, "LOOK_SECONDS", 0.05)
+    engine.fail_proxy = True
+    engine.idle()
+    time.sleep(1)
+    tries = engine.stopped.count(PROXY)
+    assert 2 <= tries <= 6
+    engine.fail_proxy = False
+    until(lambda: finisher(engine).thread is None)
+    assert not engine.objects
+
+
+def test_deleting_a_conversation_waits_as_long_as_docker_needs(daemon):
+    engine = daemon(seconds=0.8)
+    engine.local.list_running = lambda *, strict: []
+    seconds, _ = took(lambda: engine.provider._retire_conversation_containers(engine.info.owner))
+    assert 0.8 <= seconds < 1.8 and not engine.objects and engine.counted() == 0
+
+
+def test_deleting_a_conversation_whose_set_was_given_up_waits_too(daemon):
+    engine = daemon(seconds=0.8)
+    engine.local.list_running = lambda *, strict: []
+    engine.idle()
+    engine.provider._retire_conversation_containers(engine.info.owner)
+    assert not engine.objects and engine.counted() == 0
+
+
+def test_a_chat_whose_sandbox_must_be_replaced_waits_as_long_as_docker_needs(daemon):
+    engine = daemon(seconds=0.8)
+    engine.info.requires_replacement = True
+    seconds, found = took(lambda: engine.provider._reclaim_warm_pool_sandbox("chat", "native", user_id="alice"))
+    assert found is None and 0.8 <= seconds < 1.8 and not engine.objects
+
+
+def test_a_cleanup_that_raises_still_tells_who_waits_for_a_place(stuck):
+    before = stuck.provider._capacity_changes = 0
+    stuck.provider._remove_tracked_sandbox = Mock(side_effect=RuntimeError("injected"))
+    stuck.provider._cleanup_pending = {"native": aio.DestroyOutcome.UNKNOWN}
+    with pytest.raises(RuntimeError, match="injected"):
+        stuck.provider._destroy_tracked("native", still_reapable=lambda: True)
+    between = stuck.provider._capacity_changes
+    with pytest.raises(RuntimeError, match="injected"):
+        stuck.provider._retire_unheld_container("native", None, stuck.info.owner)
+    assert before < between < stuck.provider._capacity_changes
+
+
+@every_variant
+@pytest.mark.parametrize("known", [False, True])
+def test_a_shutdown_ends_the_wait_of_somebody_and_keeps_no_lease(full, variant, known):
+    """It fails for the set in use and clears its own flag again, for a retry."""
+    engine = full(seconds=600)
+    if known:
+        engine.evict()
+    person = Person(engine.provider, variant)
+    until(lambda: engine.stopped)
+    time.sleep(0.2)
+
+    def stop():
+        with pytest.raises(RuntimeError, match="Failed to destroy 1 sandbox"):
+            engine.provider.shutdown()
+        person.wait()
+
+    assert took(stop)[0] < 1.5 and person.answer == "RuntimeError"
+    assert engine.provider._ownership.owner("native") is None, "It would refuse the next Gateway's recovery"
+    assert not any(thread.name == "sandbox-teardown-finisher" for thread in threading.enumerate())
+
+
+def test_the_reaper_of_unclaimed_prewarms_is_background_work(daemon):
+    provider = daemon(seconds=0).provider
+    provider._prewarm_reaper_stop = Mock(wait=Mock(side_effect=[False, True]))
+    rules = []
+    provider._reap_unclaimed_prewarms = lambda: rules.append(native_removal_wait._RULE.get())
+    provider._prewarm_reaper_loop()
+    assert [type(rule) for rule in rules] == [Background]
+
+
+# Everything that starts a teardown, and the rule of `native_removal_wait` it runs under. A
+# step runs under its caller's rule. A new caller needs a decision here.
+MAIN, BUDGET, SHORT, STEP = "a person waits: to the reader's deadline", "a person's capacity budget", "background: 2 s", "step"
+CALLERS = {
+    "_admit_create": BUDGET,
+    "_admit_create_async": BUDGET,
+    "admit_external_async": BUDGET,
+    "_cleanup_idle_sandboxes": SHORT,
+    "_reconcile_orphans": SHORT,
+    "_prewarm_reaper_loop": SHORT,
+    "_finish": SHORT,
+    "shutdown": SHORT,
+    "_reclaim_warm_pool_sandbox_in_owner": MAIN + "; a set already pending is refused at once",
+    "_reuse_in_process_sandbox_in_owner": MAIN,
+    "_recycle_fenced_tracked_sandbox": MAIN,
+    "_recheck_remote_thread_data": MAIN,
+    "_retire_missing_local_warm_entry": MAIN,
+    "_recover_local_client": MAIN,
+    "_retire_chat_candidate": MAIN,
+    "_rollback_chat_admission": MAIN,
+    "_discover_or_create_with_lock": MAIN,
+    "_discover_or_create_with_lock_async": MAIN,
+    "_cleanup_failed_creation": MAIN,
+    "_create_sandbox_in_owner": MAIN,
+    "_create_sandbox_async_in_owner": MAIN,
+    "_rollback_unready_after_cancellation": MAIN,
+    "_prewarm_in_scope": MAIN,
+    "_release_idle_sandbox": MAIN,
+    "destroy": MAIN,
+    "_retire_conversation_containers": MAIN,
+    "stop_for_user": MAIN,
+    "_retire_native_owner_in_scope": MAIN,
+    "_retire_absent_quarantine": MAIN,
+    **dict.fromkeys(
+        (
+            "_backend_destroy",
+            "_complete_quarantined_teardown",
+            "_destroy_reserved",
+            "_destroy_tracked",
+            "_destroy_unready_sandbox",
+            "_destroy_warm_entry",
+            "_drop_unhealthy_reserved",
+            "_drop_unhealthy_sandbox",
+            "_evict_oldest_warm",
+            "_evict_when_removed",
+            "_reap_expired_warm",
+            "_reap_unclaimed_prewarms",
+            "_replace_incompatible_sandbox",
+            "_replace_incompatible_sandbox_in_owner",
+            "_retire_unheld_container",
+            "_retry_all_pending_cleanup",
+            "_retry_pending_cleanup",
+            "recover_teardowns",
+        ),
+        STEP,
+    ),
+}
+
+
+def test_every_caller_of_a_teardown_has_a_rule():
+    steps = {name for name, rule in CALLERS.items() if rule == STEP} | {"destructive_scope"}
+    found = set()
+
+    def visit(node, function):
+        for child in ast.iter_child_nodes(node):
+            name = child.attr if isinstance(child, ast.Attribute) else child.id if isinstance(child, ast.Name) else None
+            stops = name == "destroy" and isinstance(child.value, ast.Attribute) and child.value.attr == "_backend"
+            if function is not None and (name in steps or stops):
+                found.add(function)
+            visit(child, function or (child.name if isinstance(child, ast.FunctionDef | ast.AsyncFunctionDef) else None))
+
+    for module in (aio, native_teardown_execution):
+        visit(ast.parse(inspect.getsource(module)), None)
+    assert found == set(CALLERS)

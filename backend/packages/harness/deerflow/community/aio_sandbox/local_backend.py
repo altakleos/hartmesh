@@ -1046,9 +1046,7 @@ class LocalContainerBackend(SandboxBackend):
                     raise ValueError("Bootstrap census has conflicting primary incarnations")
                 names.add(actual.container_name)
                 sandbox_ids.add(actual.sandbox_id)
-                # Admission is closed for everybody until this census is complete, and a
-                # refused one is tried again only by maintenance, so it waits out a removal.
-                result.append(self._native_resource_facts(payload[0], actual, until=_NATIVE_SLOT_INVENTORY_DEADLINE.get()))
+                result.append(self._native_resource_facts(payload[0], actual))
                 bridge.assert_current()
                 if time.monotonic() >= _NATIVE_SLOT_INVENTORY_DEADLINE.get():
                     raise ValueError("Bootstrap census exceeded its overall deadline")
@@ -1090,7 +1088,7 @@ class LocalContainerBackend(SandboxBackend):
         finally:
             _NATIVE_SLOT_INVENTORY_DEADLINE.reset(deadline)
 
-    def _native_resource_facts(self, entry, actual, *, until=0.0):
+    def _native_resource_facts(self, entry, actual):
         from .native_resource_set import NativeResourceSet
 
         bridge = self._native_creation
@@ -1110,7 +1108,7 @@ class LocalContainerBackend(SandboxBackend):
                 actual.network_mode,
             ):
                 raise StorageHostUnqualified("Native candidate differs from original teardown correlation")
-            reader.qualify(record, until=until)
+            reader.qualify(record)
             return dataclasses.replace(actual, policy_digest=record.policy_digest, resources=record.resources)
         if actual.network_mode == "open":
             return actual

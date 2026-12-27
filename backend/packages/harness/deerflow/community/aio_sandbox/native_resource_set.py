@@ -483,10 +483,13 @@ class NativeResourceSet:
         except Exception as exc:
             raise StorageHostUnqualified("Native restricted resource set is incomplete or unqualified") from exc
 
-    def qualify(self, record, *, until=0.0, ended=lambda: False):
-        """Only the read right after a stop and the start's census pass `until`; any other finds Docker's removal done or refuses at once."""
+    def qualify(self, record, *, after_stop=False):
+        """How long a container may still read `removing` is the caller's rule; see `native_removal_wait`."""
+        from .native_removal_wait import allowed_wait
+
         if not isinstance(record, NativeTeardownRecord) or NativeTeardownRecord.parse(record.document(), record.id) != record:
             raise StorageHostUnqualified("Native graph lacks exact original teardown correlation")
+        until, ended = allowed_wait(after_stop=after_stop)
         entries = {("container", record.container_id): self._member("container", record.container_id, record.name, record.created_at, until=until, ended=ended)}
         for member in record.resources:
             entries[(member.kind, member.identity)] = self._member(member.kind, member.identity, member.name, member.created_at, until=until, ended=ended)
