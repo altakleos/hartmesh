@@ -16,6 +16,9 @@ function getInternalServiceURL(envKey, fallbackURL) {
 
 /** @type {import("next").NextConfig} */
 const config = {
+  // `next dev` would otherwise write its own block into AGENTS.md when a coding
+  // agent runs it, which leaves the tree changed and uses the guide's budget.
+  agentRules: false,
   distDir: process.env.NEXT_DIST_DIR || ".next",
   typescript: {
     tsconfigPath: process.env.NEXT_TSCONFIG_PATH || "tsconfig.build.json",

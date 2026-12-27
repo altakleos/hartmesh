@@ -34,7 +34,9 @@ no customer-facing storage notice exposes byte capacities or pool terminology.
    full-file action; do not mount CodeMirror for that artifact until the user
    requests and receives the complete content. The Gateway retains range
    ownership and returns 206/416 through `FileResponse`.
-3. `useThreadHistory` loads persisted conversation pages from `GET /api/threads/{id}/messages/page`, preserving the backend's thread-global event `seq`; rendering overlays checkpoint/live copies at their matching canonical identities (a summarized checkpoint may contain a protected early input plus a recent tail). Context-compaction rescue diffs every retained visible identity rather than slicing at the first anchor, and keeps a run-scoped ledger of committed visible messages so replacement updates and repeated rolling checkpoint windows cannot erase an already displayed step. A checkpoint/transient prefix whose canonical position is still behind an unloaded cursor page is woven in before the first shared anchor, not discarded: both the checkpoint and seq-sorted history place it earlier, so that position is known even when the pages between are not. It must never be appended to the tail (#4065) — the tail is provably wrong — but suppressing it entirely is how a user's own question vanished from a long thread once the first 50-row history page no longer reached back to it (#4666). A collapsed unloaded gap is recoverable by paging; a dropped message is not. Weaving alone restores the message but not its exact position — after compaction the live window carries too few anchors — so both sides now carry the backend's thread-global `additional_kwargs.deerflow_seq`: `buildVisibleHistoryMessages` copies each row's `seq`, and the Gateway stamps it onto `values` frame messages it has already persisted. A live message whose seq is below the loaded window's lower bound is placed ahead of everything on screen instead of before the nearest anchor, which is what puts a compaction-rescued first user turn back at the head rather than mid-transcript. That split happens _before_ the anchor walk, not inside it: a compacted checkpoint can share no identity at all with the loaded page — it keeps only the current run's recent tail, while the page on screen was fetched turns earlier — and the anchor walk then never runs at all, which is precisely when a rescued turn most needs its seq. Doing the split inside the walk left that case appending the message after the whole window (#4666), the one arrangement #4065 proved wrong. A message without a seq (still streaming, so not in the feed yet) keeps the weaving path — the tail is already its correct position. Optimistic messages are then added without timestamp re-sorting. History invalidation preserves already-loaded pages so their established ordering positions are not discarded. Dynamic context re-keys the submitted user message from `X` to `X__user`; UI identity matching normalizes that reserved suffix only for human messages so the submitted frame and checkpoint replacement remain one visible turn. A locally submitted turn also records its pre-submit identity baseline: if `messages-tuple` publishes new AI/tool steps before canonical history (or replay-gap recovery) publishes that turn's human message, render ordering moves only those non-baseline visible steps behind the new human while leaving history, hidden controls, and reconnected runs untouched. Keep that local order anchor through finish, stop, and stream error because the SDK's settled frame can retain transient event order; replace it on the next local submit and clear it on thread switch or replay-gap recovery.
+3. `useThreadHistory` loads persisted conversation pages. Before changing history
+   loading, message order, compaction rescue, optimistic messages or message
+   identity, read [core/threads/AGENTS.md](core/threads/AGENTS.md).
 4. Stop retires and normalizes abort before admission. Once admitted, await reconnect cancellation (`wait=1`) before SDK Stop. Keep the composer busy until drain. On failure keep the stream, show the error and refetch once. Account-key Queue/Steer. Keep uncertain IDs until 409. Join runs fetched since view open and save reconnect pointers. [Queued files](../../backend/docs/API.md#submit-an-input-while-a-web-run-is-active).
 5. TanStack Query owns server state. Each mounted provider owns its QueryClient.
    Keep settings in localStorage. Save only explicit model picks (`core/models/pick.ts`).
@@ -191,7 +193,8 @@ controls retain their localized explanation. Only the latest network card in the
 
 The `/` skill list stays reachable after a skill is selected: typing `/` in the editable text beside the chip reopens it, and picking an entry swaps the chip rather than adding a second one, because the wire format carries exactly one leading `/skill`. That list offers skills only while a chip is selected — a builtin command owns the whole composer line, so `/goal` behind a selected skill would submit as chat text instead of running the command. The trigger itself is unchanged: a slash only opens the list at the start of the input (`getLeadingSlashSkillQuery`), pinned by `tests/e2e/chat.spec.ts`.
 
-Chat history stores structured human input requests in `ToolMessage.artifact.human_input`, `src/core/messages/human-input.ts` owns the runtime validators/types, and `src/components/workspace/messages/human-input-card.tsx` renders the reusable card. The protocol is versioned on the request side only: v1 covers `free_text` / `choice_with_other`, and v2 adds `form` (typed fields — text/textarea/number/select/multi_select/checkbox/date — with required-field validation in the card). Replies deliberately stay on the v1 response protocol: the form card submits a `response_kind: "text"` reply whose value is the human-readable summary plus one JSON block keyed by stable field names (`buildHumanInputFormSubmissionValue` — the readable part alone is ambiguous because labels/values may contain the separators), so the model can reconstruct the submitted mapping without a structured response kind. The validators reject unknown versions/modes (and field names colliding with JS `Object.prototype` members) so future protocol bumps degrade to the plain-text ToolMessage fallback rather than rendering a broken card. Form values are read through own-property access only (`readHumanInputFormValue`); select fields stay controlled from their empty-string placeholder state through selection; checkbox fields are native `<input type="checkbox">` controls seeded to an explicit `false` (`buildInitialHumanInputFormValues`) so an untouched checkbox submits as "no" while a `required` checkbox keeps must-agree semantics (no HTML `required` attribute — native constraint validation would intercept the custom submit path), and form controls carry label/`htmlFor`, `aria-required` plus a visually-hidden localized "required" marker, and `aria-invalid`/error associations whose error node stays mounted while any field is still invalid. Composer-bypass closure: `deriveHumanInputThreadState` treats a visible plain human message as answering the latest unanswered request opened before it (only the latest — nothing guarantees a single outstanding request across runs, and closing all would silently swallow older decisions; an older request left open simply becomes the active card again). This lets current users bypass a structured form through the normal composer and preserves compatibility with old v1-only frontends that degrade a v2 request to plain text. `MessageList` owns answered/latest/pending state for visible cards, but derives answered responses from raw `thread.messages` because replies are hidden; pending cards clear when the hidden reply appears, when dispatch is dropped, or when a new `thread.error` reports an async stream failure. Page-level card submit callbacks must send a normal human message and put `hide_from_ui: true` plus the response payload in the fourth `sendMessage(..., options)` argument as `options.additionalKwargs`; the third argument remains run context such as `{ agent_name }`. Composer entry points remain enabled while a human-input request is open; a normal visible message intentionally bypasses the card and starts the next run without structured response metadata.
+Before changing human-input cards, their validators, replies or submit wiring,
+read [core/messages/AGENTS.md](core/messages/AGENTS.md).
 
 Tool-calling AI messages can contain visible text, such as an error explanation. `core/messages/utils.ts` keeps these turns in an `assistant:processing` group, and `components/workspace/messages/message-group.tsx` must render the text as a step. Read `tool_calls` through `core/messages/tool-calls.ts`: saved lists and arguments can be JSON text, and a decoded call (`isDecodedToolCall`) is never evidence of its outcome.
 While the current turn is still loading, a content-only AI message after the latest visible human input also stays in that processing group until the turn settles: a provider may append tool-call chunks to the same message later, and classifying it as a final assistant bubble too early makes the text jump into the steps panel. `MessageGroup` therefore renders processing text even before the first tool call arrives.
@@ -235,50 +238,9 @@ Edit-and-rerun is deliberately latest-turn-only. `core/messages/utils.ts::getLat
 
 ### Synths
 
-`core/agent-instances/synths.ts` holds the views and requests. Only `isOwner` decides what a
-reader may change; only `sharing`, fixed at creation, decides between the private and the
-shared form of a text, never `shared_count`; `owner_id === null` is a synth without an owner.
-`useRefusalReader` and `refusals.ts` turn a refusal code into the sentence for that reader;
-server prose is never shown. A code the table does not hold reads as the general error.
-Mark notices as seen with the `loaded_at` of the list the page first showed, once per visit.
-Only Settings' Memory section reads memory, and only for the owner.
-Synth Settings addresses restore the opening row and scroll on Back.
-What is typed for a new synth or a shared copy stays in this tab (`kept-synth.ts`), since the
-browser's Back and Forward ask nothing. A confirmed creation, "Leave" in the question, or
-signing out drops it. A press whose answer was lost is sent again under its remembered id
-(`unfinished.ts`).
-
-The conversation routes answer who may read: a 404 from `GET …/participants` withdraws the
-conversation. Senders come from the Gateway's stamp (`senderOf`), so nobody edits or repeats
-another person's message. Branching, adding people and leaving follow the conversation's kind.
-A line about an added person is placed by time and is no message.
-
-Publish unfinished pages together and retain expanded Done rows on refresh.
-Work routes select list, detail, form or history. All readers may delegate, start
-or resume. Only owners edit, answer and review exact statements. Owner or requester
-can stop. Keep file references, strip projection metadata, pick library files by
-name and confirm unavailable replacements. Work and Attention use their own area
-routes for exact paths. Link only readable chats (`conversation_readable`).
-Retire actions on account or permission changes. Preserve draft and review
-revisions across polls. Retry uncertain operations with identical IDs and bodies.
-Brief policy changes require adoption. Date confirmations only from `brief_changed_at`.
-
-Queue answer uploads through the library and await confirmed paths. Never persist
-chips or delete files on removal. Keep forms editable on read errors. On question
-replacement, warn, reset choice and await the new question before saving. Preserve
-questions and replies during holds. Store only draft text and question ID per tab,
-account and assignment. Decisions and acceptance cite all response IDs. Start only
-on explicit combined actions after save confirmation. Activation checks access
-and run/agent limits without naming a chat. Recovery keeps chat binding. Never
-replace unresolved attempts. Bind Stop and retries to the same attempt and
-revisions. Distinguish candidate and submitted reports. Advanced recovery of
-stopping or uncertain attempts requires the owner and exact completed containment
-receipts.
-
-`area-files.tsx` shows one conversation's, one assignment's or the earlier files;
-`library-files.tsx` the library. Each shows only the unfinished changes of its own place.
-`storage-busy` replaces the list, for the owner too. A save to the library of a shared synth
-asks first; repeat an unanswered one with its operation.
+Before changing synth, assignment, synth-file or assignment-proposal code, here
+or under `components/` and `app/`, read
+[core/agent-instances/AGENTS.md](core/agent-instances/AGENTS.md).
 
 Agent defaults can replace mode presets. A thread effort selection is explicit. The SDK sends session and live CSRF credentials only on same-origin requests.
 
@@ -332,9 +294,3 @@ aborts exact list and task-detail reads without interrupting siblings.
 Artifact quotations carry selected file and line provenance. Rewrites require an
 exact canonical range and a writable personal output. Review updates only the
 matching local draft; Save compares the captured SHA with the server version.
-
-Synth chats only: validate assignment proposal version, tool identity and
-bounded draft fields. Keep the result in steps and end with an
-`assistant:assignment-card` group. Web opens the form with the draft.
-Telegram shows plain text and an Assignments link without mutation or
-draft state. See the [Work guide](../../backend/docs/TELEGRAM_WORK.md).
