@@ -23,9 +23,9 @@ async def test_stdio_cwd_from_config_reaches_discovery_and_tool_calls(tmp_path, 
     server_path.write_text(
         """
 from pathlib import Path
-from mcp.server.fastmcp import FastMCP
+from mcp.server.mcpserver import MCPServer
 
-mcp = FastMCP("cwd-test")
+mcp = MCPServer("cwd-test")
 
 @mcp.tool()
 def read_marker() -> str:
@@ -82,9 +82,9 @@ async def test_empty_stdio_cwd_preserves_default_working_directories(tmp_path, m
     server_path.write_text(
         """
 from pathlib import Path
-from mcp.server.fastmcp import FastMCP
+from mcp.server.mcpserver import MCPServer
 
-mcp = FastMCP("cwd-defaults-test")
+mcp = MCPServer("cwd-defaults-test")
 
 @mcp.tool(description=str(Path.cwd()))
 def read_cwd() -> str:

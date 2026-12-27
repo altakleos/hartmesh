@@ -11,20 +11,16 @@ from __future__ import annotations
 from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass
 from functools import wraps
-from typing import Any
 
 import httpx
-from mcp.shared._httpx_utils import create_mcp_http_client
-from mcp.shared.exceptions import McpError
+import httpx2
 
 from deerflow.mcp.discovery_errors import EndpointAddressRefused, InvalidCredentialHeader
 from deerflow.mcp.service_questions import ConnectionChangedError, ServiceAsksFirst, ServiceQuestionExpired
+from deerflow.mcp.tool_call import McpError
 
-_NOT_SENT = (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout, httpx.ProxyError, httpx.UnsupportedProtocol, httpx.LocalProtocolError, EndpointAddressRefused, InvalidCredentialHeader)
-# What the protocol library says itself, in the service's name: the session is gone, or no answer came in time.
-_LIBRARY_CODES = (32600, 408)
+_NOT_SENT = (httpx2.ConnectError, httpx2.ConnectTimeout, httpx2.PoolTimeout, httpx2.ProxyError, httpx2.UnsupportedProtocol, httpx2.LocalProtocolError, EndpointAddressRefused, InvalidCredentialHeader)
 
 
 class CallOutcomeUnknown(RuntimeError):
@@ -40,38 +36,6 @@ class CallTimedOut(CallOutcomeUnknown, TimeoutError):
     """The same, because no answer came in time."""
 
     guidance = "The outside service took too long. Check whether the action completed before repeating it."
-
-
-@dataclass
-class Requests:
-    """What the HTTP clients of one attempt were given to send."""
-
-    any: bool = False
-    calls: int = 0  # Above one, a redirect was followed: the call had arrived before.
-
-    async def _note(self, request: httpx.Request) -> None:
-        self.any = True
-        try:
-            self.calls += b'"tools/call"' in request.content
-        except Exception:  # Not to be read, as after a redirect. It may have been the call, and noting must not stop it.
-            self.calls += 1
-
-    def watched(self, connection: dict[str, Any]) -> dict[str, Any]:
-        factory = connection.get("httpx_client_factory") or create_mcp_http_client
-
-        def build(*args: Any, **options: Any) -> httpx.AsyncClient:
-            client = factory(*args, **options)
-            client.event_hooks["request"].append(self._note)
-            return client
-
-        return {**connection, "httpx_client_factory": build}
-
-    def outcome(self, failure: BaseException) -> Exception | None:
-        """What to raise for this failure of a call that was handed over, or ``None`` if the failure itself says what happened."""
-        unknown = unknown_outcome(failure)
-        if unknown is not None:
-            return httpx.ConnectError("The connection was lost before the call left") if self.any and not self.calls else unknown
-        return CallOutcomeUnknown() if self.calls > 1 and any(_not_sent(part) for part in _parts(failure)) else None
 
 
 # One call by the model, or by a durable task. An operator's interceptor may send it more than once.
@@ -93,7 +57,7 @@ async def one_tool_call():
         yield
     except Exception as exc:
         # Also a connection of an interceptor's own, to another place.
-        if _open(earlier, exc) and not isinstance(exc, CallOutcomeUnknown) and all(isinstance(part, httpx.HTTPError | OSError) for part in _parts(exc)):
+        if _open(earlier, exc) and not isinstance(exc, CallOutcomeUnknown) and all(isinstance(part, httpx.HTTPError | httpx2.HTTPError | OSError) for part in _parts(exc)):
             raise CallOutcomeUnknown from None
         raise
     finally:
@@ -134,15 +98,17 @@ def _parts(failure: BaseException) -> list[BaseException]:
 
 
 def _not_sent(failure: BaseException) -> bool:
-    from deerflow.mcp.stateless_http import HeaderAnnotationError
+    from deerflow.mcp.wire import HeaderAnnotationError
 
     return isinstance(failure, (*_NOT_SENT, HeaderAnnotationError))
 
 
 def _refused(failure: BaseException) -> bool:
-    if isinstance(failure, httpx.HTTPStatusError):
-        return 400 <= failure.response.status_code < 500 and failure.response.status_code != 408
-    return isinstance(failure, McpError) and failure.error.code not in _LIBRARY_CODES and failure.error.message != "Connection closed"
+    if isinstance(failure, httpx2.HTTPStatusError):
+        status = failure.response.status_code
+        # 404 to a request of a session: the service no longer knows the session.
+        return 400 <= status < 500 and status != 408 and not (status == 404 and "mcp-session-id" in failure.request.headers)
+    return isinstance(failure, McpError)
 
 
 def unknown_outcome(failure: BaseException) -> CallOutcomeUnknown | None:
@@ -150,5 +116,21 @@ def unknown_outcome(failure: BaseException) -> CallOutcomeUnknown | None:
     parts = _parts(failure)
     if all(_not_sent(part) or _refused(part) for part in parts):
         return None
-    late = any(isinstance(part, TimeoutError | httpx.TimeoutException) or (isinstance(part, McpError) and part.error.code == 408) for part in parts)
+    late = any(isinstance(part, TimeoutError | httpx2.TimeoutException) for part in parts)
     return CallTimedOut() if late else CallOutcomeUnknown()
+
+
+def nothing_left(failure: BaseException) -> bool:
+    """Whether no connection came about for this one request."""
+    return all(_not_sent(part) for part in _parts(failure))
+
+
+def outcome(failure: BaseException, calls_sent: int) -> Exception | None:
+    """What to raise for this failure of a call that was handed over, or ``None`` if the failure itself says what happened.
+
+    ``calls_sent`` is how often the HTTP client was given the call.
+    """
+    unknown = unknown_outcome(failure)
+    if unknown is not None and not calls_sent:
+        return httpx2.ConnectError("The connection was lost before the call left")
+    return unknown

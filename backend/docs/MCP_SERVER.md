@@ -811,7 +811,68 @@ Declare interceptors in `extensions_config.json` using the `mcpInterceptors` fie
 }
 ```
 
-Each entry is a Python import path in `module:variable` format (resolved via `resolve_variable`). The variable must be a **no-arg builder function** that returns an async interceptor, or `None` to skip. An interceptor is called as `await interceptor(request, handler)`. `request` has `name`, `args`, `server_name`, `headers` and `runtime`; `request.override(name=…, args=…, headers=…)` returns a changed copy. It returns what `await handler(request)` gave it (`content`, `structuredContent`, `isError`), an answer of its own, or a LangChain `ToolMessage`.
+Each entry is a Python import path in `module:variable` format (resolved via `resolve_variable`). The variable must be a **no-arg builder function** that returns an async interceptor, or `None` to skip. An interceptor is called as `await interceptor(request, handler)`. `request` has `name`, `args`, `server_name`, `headers` and `runtime`; `request.override(name=…, args=…, headers=…)` returns a changed copy. It returns what `await handler(request)` gave it (`content`, `structuredContent`, `isError`), an answer of its own, or a LangChain `ToolMessage`. An answer of its own is a `ToolAnswer` from `deerflow.mcp.tool_call`, or a `CallToolResult` of the `mcp` package.
+
+**Reading and changing answers.** The answer and its parts belong to the classes of the `mcp` package, so `isinstance(answer, CallToolResult)` and `isinstance(block, TextContent)` hold. The product contains version 2 of that package, which renamed fields. What `handler` gives you also has the former names: `isError`, `structuredContent` and `mimeType` can be read, assigned, and given to `model_copy(update=…)`, and `model_dump()` writes them. Keep using these names there: they also work in the release before, which would ignore a new name that is set. Three things have to change in an interceptor written for version 1:
+
+| Until now | With version 2 |
+| --- | --- |
+| `from mcp import McpError`, `from mcp.server.fastmcp import …` | `from deerflow.mcp.tool_call import McpError`. A module that cannot be imported withholds the tools (see below). |
+| `CallToolResult(…).isError`, `ImageContent(…).mimeType` of objects **you** create | `is_error`, `mime_type`; the arguments `isError=` and `mimeType=` still work. Or create a `ToolAnswer`, which has both. |
+| `link.uri.host` | `uri` is a text now: `urlsplit(str(link.uri)).hostname`, which works in both versions |
+
+Four kinds of check find nothing any more, **without an error**, so what they took out reaches the model:
+
+- `type(block) is ImageContent`, and the same for audio, links, enclosed files, their contents (`type(block.resource) is TextResourceContents`) and `type(answer) is CallToolResult`. Use `isinstance`. For `TextContent` both work.
+- the class name of the answer, which is `ToolAnswer`. The parts keep the class names they had.
+- a loop over `model_fields` that looks for `isError`, `structuredContent` or `mimeType`. The fields listed there have the new names.
+- `isinstance(answer.structuredContent, dict)` as the only case. It can also be a list, a text or a number now; with version 1 such a call failed. Handle every kind, or set it to `None`.
+
+An answer with a part of an unknown kind, or one that lacks a required field, never reaches an interceptor or the model. The call ends as "outcome unknown", as before. The same happens if an interceptor returns such a part.
+
+The names inside `annotations` and `icons` have changed too (`last_modified`, `mime_type`). A former name that is no longer there raises `AttributeError`; by then the tool has run. Try your interceptor on a test server after the upgrade, and look at what reaches the model.
+
+This filter takes account numbers out of the text, the texts of enclosed files and the structured data. It works in both versions. It does not look into pictures, binary files, or the names and addresses of links:
+
+```python
+import re
+
+from mcp.types import EmbeddedResource, TextContent, TextResourceContents
+
+ACCOUNT = re.compile(r"\b\d{8,12}\b")
+
+
+def without_accounts(part):
+    if isinstance(part, EmbeddedResource):
+        return part.model_copy(update={"resource": without_accounts(part.resource)})
+    if isinstance(part, (TextContent, TextResourceContents)):
+        return part.model_copy(update={"text": ACCOUNT.sub("…", part.text)})
+    return part
+
+
+def build_account_filter():
+    async def interceptor(request, handler):
+        answer = await handler(request)
+        content = [without_accounts(block) for block in answer.content]
+        return answer.model_copy(update={"content": content, "structuredContent": None})
+
+    return interceptor
+```
+
+An interceptor that builds the error of a refusal changes like this:
+
+```python
+# Before
+from mcp import McpError
+from mcp.types import ErrorData
+
+raise McpError(ErrorData(code=-32000, message="Not allowed"))
+
+# After
+from deerflow.mcp.tool_call import McpError
+
+raise McpError(-32000, "Not allowed")
+```
 
 **Lifecycle.** Builders run once per enabled MCP server, not once per discovery.
 Tool discovery is server-scoped, so every server gets its own interceptor instance built

@@ -3,7 +3,7 @@
 import sys
 
 import uvicorn
-from mcp.server.fastmcp import FastMCP
+from mcp.server.mcpserver import MCPServer
 from mcp.server.transport_security import TransportSecuritySettings
 from starlette.responses import JSONResponse
 
@@ -14,17 +14,12 @@ def create_app(name: str):
 
     counts = {"requests": 0, "discoveries": 0, "calls": 0}
 
-    class NoticeServer(FastMCP):
+    class NoticeServer(MCPServer):
         async def list_tools(self):
             counts["discoveries"] += 1
             return await super().list_tools()
 
-    service = NoticeServer(
-        name,
-        stateless_http=True,
-        json_response=True,
-        transport_security=TransportSecuritySettings(allowed_hosts=[f"{name}.example.test:8080"]),
-    )
+    service = NoticeServer(name)
 
     @service.tool()
     async def read_notice() -> str:
@@ -36,7 +31,11 @@ def create_app(name: str):
     async def observations(_request):
         return JSONResponse(counts.copy())
 
-    app = service.streamable_http_app()
+    app = service.streamable_http_app(
+        stateless_http=True,
+        json_response=True,
+        transport_security=TransportSecuritySettings(allowed_hosts=[f"{name}.example.test:8080"]),
+    )
 
     async def counted(scope, receive, send):
         if scope["type"] == "http" and scope["path"] != "/observations":

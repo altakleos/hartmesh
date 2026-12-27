@@ -26,7 +26,7 @@ def _public_log(record):
     return not _private_call.get()
 
 
-for _name in ("httpx", "httpcore.connection", "httpcore.http11", "httpcore.http2"):
+for _name in ("httpx", "httpx2", *(f"{core}.{part}" for core in ("httpcore", "httpcore2") for part in ("connection", "http11", "http2"))):
     logging.getLogger(_name).addFilter(_public_log)
 
 

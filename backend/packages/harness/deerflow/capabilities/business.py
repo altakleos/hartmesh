@@ -19,8 +19,8 @@ from contextlib import contextmanager
 from typing import Annotated, Any, Literal
 
 import httpx
-from mcp.server.fastmcp import FastMCP
-from mcp.server.fastmcp.exceptions import ToolError
+from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
 from pydantic import Field
 
@@ -160,7 +160,7 @@ def _failures_shown() -> Iterator[None]:
     """Pass a failure's text on to the caller.
 
     "Delivery may be unknown, check before retrying" keeps a message from
-    being sent twice. The library promises only ``ToolError`` to be shown.
+    being sent twice. The library shows the text of ``ToolError`` only.
     """
     try:
         yield
@@ -168,23 +168,23 @@ def _failures_shown() -> Iterator[None]:
         raise ToolError(str(exc)) from None
 
 
-def build_server(provider: str) -> FastMCP:
+def build_server(provider: str) -> MCPServer:
     if provider not in CREDENTIALS:
         raise ValueError("Unknown business provider")
-    server = FastMCP(f"deerflow-{provider}", log_level="WARNING")
+    server = MCPServer(f"deerflow-{provider}", log_level="WARNING")
 
     def client() -> BusinessClient:
         return BusinessClient(provider, {field: os.environ.get(variable, "") for field, variable in CREDENTIALS[provider].items()})
 
     if provider == "hubspot":
 
-        @server.tool(annotations=ToolAnnotations(readOnlyHint=True, destructiveHint=False, openWorldHint=True))
+        @server.tool(annotations=ToolAnnotations(read_only_hint=True, destructive_hint=False, open_world_hint=True))
         async def get_companies(limit: Annotated[int, Field(ge=1, le=100)] = 10, after: str | None = None) -> dict[str, Any]:
             """Read a page of HubSpot companies; pass next_after to retrieve the next page."""
             with _failures_shown():
                 return await client().get_companies(limit, after)
 
-        @server.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=True))
+        @server.tool(annotations=ToolAnnotations(read_only_hint=False, destructive_hint=False, idempotent_hint=False, open_world_hint=True))
         async def create_contact(email: str, firstname: str = "", lastname: str = "", phone: str = "", company: str = "", jobtitle: str = "") -> dict[str, Any]:
             """Create a real HubSpot contact when requested. Do not retry an uncertain write without checking for duplicates."""
             with _failures_shown():
@@ -192,7 +192,7 @@ def build_server(provider: str) -> FastMCP:
 
     else:
 
-        @server.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=True))
+        @server.tool(annotations=ToolAnnotations(read_only_hint=False, destructive_hint=False, idempotent_hint=False, open_world_hint=True))
         async def send_message(content: str, message_type: Literal["text", "markdown"] = "text", title: str = "Notification") -> dict[str, Any]:
             """Send a real notification to the configured group robot when requested. Does not read chats. Do not automatically retry uncertain delivery."""
             with _failures_shown():

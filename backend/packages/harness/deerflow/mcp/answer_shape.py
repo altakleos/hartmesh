@@ -10,10 +10,8 @@ import logging
 import re
 from typing import Any
 
-from mcp.shared.exceptions import McpError
-
 from deerflow.mcp.service_questions import read_form
-from deerflow.mcp.tool_call import texts_of
+from deerflow.mcp.tool_call import McpError, ToolAnswer, texts_of
 
 shape_logger = logging.getLogger("deerflow.mcp.answer_shape")
 
@@ -61,22 +59,40 @@ def _shape(value: Any, schema: Any = None, depth: int = 0) -> str:
     return type(value).__name__
 
 
-def answer_shape(*, server: str, tool: str, protocol: str | None, answer: Any | None = None, failure: BaseException | None = None, omitted=None, tools: int | None = None, output_schema: Any = None, replay_round: int = 0) -> None:
-    """Log what an answer looked like, never what it said."""
+def answer_shape(
+    *,
+    server: str,
+    tool: str,
+    protocol: str | None,
+    sent: int | None = None,
+    answer: ToolAnswer | None = None,
+    raw: dict[str, Any] | None = None,
+    failure: BaseException | None = None,
+    omitted=None,
+    tools: int | None = None,
+    output_schema: Any = None,
+    replay_round: int = 0,
+) -> None:
+    """Log what an answer looked like, never what it said.
+
+    ``answer`` was read from ``raw``. ``sent`` counts the ``tools/call`` requests that left.
+    """
     from deerflow.mcp.service_answers import left_out_counts
 
     fields = {"server": server, "tool": tool if _TOKEN.fullmatch(tool or "") else "<other>", "protocol": protocol if protocol and _TOKEN.fullmatch(protocol) else "-"}
+    if sent is not None:
+        fields["sent"] = str(sent)
     if replay_round:
         fields["replay"] = "true"
         fields["round"] = str(replay_round)
     if tools is not None:
         fields["tools"] = str(tools)
     if answer is not None:
-        result_type = (answer.model_extra or {}).get("resultType")
+        result_type = (raw or {}).get("resultType")
         fields["result_type"] = result_type if isinstance(result_type, str) and _SAFE_KEY.fullmatch(result_type) else "-"
         if result_type == "input_required":
             fields["round"] = str(replay_round + 1)
-            form = read_form(answer.model_extra or {})
+            form = read_form(raw or {})
             fields["question"] = f"choices:{len(form.choices)}" if form is not None else "other"
         fields["is_error"] = str(answer.isError).lower()
         kinds: dict[str, int] = {}
@@ -92,7 +108,7 @@ def answer_shape(*, server: str, tool: str, protocol: str | None, answer: Any | 
                 counted[name] = counted.get(name, 0) + count
             fields["omitted"] = ",".join(f"{name}:{count}" for name, count in counted.items()) or "none"
     if isinstance(failure, McpError):
-        fields["rpc_error"] = str(failure.error.code)
+        fields["rpc_error"] = str(failure.code)
     elif failure is not None:
         from deerflow.mcp.service_connections import http_status_of
 

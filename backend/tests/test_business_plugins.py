@@ -76,8 +76,8 @@ async def test_mcp_discovery_does_not_need_or_expose_credentials():
     tools = await server.list_tools()
     assert {tool.name for tool in tools} == {"get_companies", "create_contact"}
     for tool in tools:
-        assert "access_token" not in json.dumps(tool.inputSchema)
-        assert tool.annotations.readOnlyHint == (tool.name == "get_companies")
+        assert "access_token" not in json.dumps(tool.input_schema)
+        assert tool.annotations.read_only_hint == (tool.name == "get_companies")
 
 
 @pytest.mark.parametrize("provider,values", [("wecom", {}), ("dingtalk", {"access_token": "x"}), ("hubspot", {"access_token": "x", "url": "http://localhost"}), ("hubspot", {"access_token": "***"})])
@@ -106,7 +106,7 @@ async def test_exact_installed_launcher_discovers_and_rejects_invalid_calls(prov
         discovered = await session.list_tools()
         assert tool in {item.name for item in discovered.tools}
         result = await session.call_tool(tool, arguments)
-        assert result.isError
+        assert result.is_error
         for secret in credentials.values():
             assert secret not in result.model_dump_json()
 
@@ -149,7 +149,7 @@ build_server(sys.argv[1]).run()
     async with stdio_client(params) as (read, write), ClientSession(read, write) as session:
         await session.initialize()
         result = await session.call_tool(tool, arguments)
-        assert not result.isError, result
+        assert not result.is_error, result
         assert expected in result.model_dump_json()
 
 

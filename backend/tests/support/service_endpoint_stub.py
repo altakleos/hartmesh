@@ -14,13 +14,15 @@ import json
 import threading
 import time
 from dataclasses import dataclass, field
+from types import SimpleNamespace
 from typing import Any, NamedTuple
 from urllib.parse import parse_qs, urlencode, urlsplit
 from uuid import uuid4
 
 import httpx
+import httpx2
 
-from deerflow.mcp import personal_network
+from deerflow.mcp import personal_network, remote_http
 from support.mcp_endpoint_stubs import EndpointStub
 from support.service_examples import example_entry
 
@@ -272,15 +274,19 @@ def route_service_stubs(monkeypatch, *services: ServiceEndpointStub):
     public_ip = ipaddress.ip_address("8.8.8.8")
     addresses = dict.fromkeys(ports, public_ip)
     monkeypatch.setattr(personal_network, "resolve_host_addresses", lambda host: [addresses[host]] if host in addresses else [])
-    native = httpx.AsyncHTTPTransport
 
-    class LoopbackTransport(native):
-        async def handle_async_request(self, request):
-            host = request.extensions.get("sni_hostname")
-            if request.url.scheme != "https" or request.url.host != str(public_ip) or host not in ports:
-                raise AssertionError("Only this test's pinned provider names may reach a socket")
-            request.url = request.url.copy_with(scheme="http", host="127.0.0.1", port=ports[host])
-            return await super().handle_async_request(request)
+    def loopback(native):
+        class LoopbackTransport(native):
+            async def handle_async_request(self, request):
+                host = request.extensions.get("sni_hostname")
+                if request.url.scheme != "https" or request.url.host != str(public_ip) or host not in ports:
+                    raise AssertionError("Only this test's pinned provider names may reach a socket")
+                request.url = request.url.copy_with(scheme="http", host="127.0.0.1", port=ports[host])
+                return await super().handle_async_request(request)
 
-    monkeypatch.setattr(personal_network.httpx, "AsyncHTTPTransport", LoopbackTransport)
+        return LoopbackTransport
+
+    # Sign-ins are sent with ``httpx``, MCP requests with ``httpx2``.
+    monkeypatch.setattr(personal_network.httpx, "AsyncHTTPTransport", loopback(httpx.AsyncHTTPTransport))
+    monkeypatch.setattr(remote_http.PublicTransport, "http", SimpleNamespace(**{**vars(httpx2), "AsyncHTTPTransport": loopback(httpx2.AsyncHTTPTransport)}))
     return addresses

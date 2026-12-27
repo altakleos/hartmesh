@@ -337,28 +337,6 @@ async def test_plain_http_response_is_reported_on_the_original_initialization_re
 
 
 @pytest.mark.asyncio
-async def test_media_diagnostic_preserves_original_client_factory_after_discovery():
-    from deerflow.mcp.discovery_errors import check_discovery_media
-
-    calls = []
-
-    def original(*args, **kwargs):
-        calls.append(kwargs)
-        return httpx.AsyncClient(transport=httpx.MockTransport(lambda request: httpx.Response(200, text="Example page")))
-
-    connection = {"transport": "http", "httpx_client_factory": original}
-    with check_discovery_media({"docs": connection}):
-        snapshot = connection.copy()
-        async with snapshot["httpx_client_factory"](headers={"X-Test": "sample"}) as client:
-            with pytest.raises(ValueError, match="not an MCP message"):
-                await client.post("https://docs.example/", json={"id": 1, "method": "tools/list"})
-    assert connection["httpx_client_factory"] is original
-    async with snapshot["httpx_client_factory"]() as client:
-        response = await client.post("https://docs.example/", json={"id": 1, "method": "tools/list"})
-    assert response.text == "Example page" and calls == [{"headers": {"X-Test": "sample"}}, {}]
-
-
-@pytest.mark.asyncio
 async def test_retargeted_config_link_does_not_replace_previous_roots_ordinary_tools(connections, monkeypatch, tmp_path, adapter):
     _, save = connections
     expected = save()

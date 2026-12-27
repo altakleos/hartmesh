@@ -17,7 +17,7 @@ from contextlib import asynccontextmanager
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
-import httpx
+import httpx2
 import pytest
 from support.mcp_endpoint_stubs import EndpointStub
 from support.service_installation import service_installation  # noqa: F401 - fixture
@@ -25,6 +25,7 @@ from support.service_installation import service_installation  # noqa: F401 - fi
 from deerflow.config.extensions_config import ExtensionsConfig
 from deerflow.mcp import service_connections as runtime
 from deerflow.mcp.call_outcome import CallOutcomeUnknown
+from deerflow.mcp.remote_http import RemoteFailure
 from deerflow.mcp.tools import get_mcp_tools_by_server
 from deerflow.mcp.wire import call_remote_tool, list_remote_tools
 
@@ -41,30 +42,28 @@ def _lines(caplog, kind="answer"):
 async def test_remote_session_failure_has_one_shape_and_no_body(caplog, monkeypatch, phase, tool):
     caplog.set_level(logging.INFO, logger="deerflow.mcp.answer_shape")
     url = "https://stub-host.invalid/mcp"
-    request = httpx.Request("POST", url)
-    response = httpx.Response(503, request=request, text=SECRETS[0])
-    failure = ExceptionGroup("transport", [httpx.HTTPStatusError(SECRETS[1], request=request, response=response)])
+    request = httpx2.Request("POST", url)
+    response = httpx2.Response(503, request=request, text=SECRETS[0])
+    failure = httpx2.HTTPStatusError(SECRETS[1], request=request, response=response)
+    group = ExceptionGroup("transport", [RemoteFailure(failure)])
 
     @asynccontextmanager
-    async def session(connection, identity):
-        client = AsyncMock()
-        client.initialize.return_value = SimpleNamespace(protocolVersion="2025-06-18")
-        if phase == "initialize":
-            client.initialize.side_effect = failure
-        client.list_tools.return_value = SimpleNamespace(nextCursor=None, tools=[])
-        yield client
-        raise failure
+    async def connected(connection, identity, exchange):
+        client = AsyncMock(protocol_version="2025-06-18")
+        (client.initialize if phase == "initialize" else client.list_tools if tool == "tools/list" else client.call_tool).side_effect = group
+        yield client, SimpleNamespace(calls_sent=1)
 
-    monkeypatch.setattr("deerflow.mcp.wire.open_remote_session", session)
+    monkeypatch.setattr("deerflow.mcp.wire._connected", connected)
     lost = phase == "shutdown" and tool == "echo"  # The call was sent.
-    with pytest.raises(CallOutcomeUnknown if lost else ExceptionGroup) as caught:
+    with pytest.raises(CallOutcomeUnknown if lost else httpx2.HTTPStatusError) as caught:
         if tool == "tools/list":
             await list_remote_tools({"url": url}, server="address")
         else:
             await call_remote_tool({"url": url}, tool, {}, server="address")
-    assert lost or caught.value is failure
+    assert lost or (str(caught.value), caught.value.response) == ("The service answered HTTP 503", response)
     protocol = "-" if phase == "initialize" else "2025-06-18"
-    assert _lines(caplog) == [f"mcp answer server=address tool={tool} protocol={protocol} failure=ExceptionGroup http_status=503"]
+    sent = " sent=1" if tool != "tools/list" and phase != "initialize" else ""
+    assert _lines(caplog) == [f"mcp answer server=address tool={tool} protocol={protocol}{sent} failure=HTTPStatusError http_status=503"]
 
 
 async def _address_call(stub, answer):
@@ -92,7 +91,7 @@ async def test_a_structured_answer_logs_its_shape_and_none_of_its_values(caplog)
     [asked] = _lines(caplog, "form")
     assert re.fullmatch(r"mcp form server=address form=handshake reason=rpc:-32601 ms=\d+", asked)
     assert listing == "mcp answer server=address tool=tools/list protocol=2025-06-18 tools=1"
-    assert answer == ("mcp answer server=address tool=echo protocol=2025-06-18 result_type=complete is_error=false content=text:2 structured={3 keys}")
+    assert answer == ("mcp answer server=address tool=echo protocol=2025-06-18 sent=1 result_type=complete is_error=false content=text:2 structured={3 keys}")
     written = "\n".join(_lines(caplog))
     assert not any(secret in written for secret in SECRETS)
 
@@ -150,7 +149,7 @@ async def test_an_error_logs_its_code_never_its_message(caplog):
         await _address_call(stub, {"error": {"code": -32010, "message": "No mailbox for pat@example.com at stub-host"}})
         await _address_call(stub, {"result": {"content": [{"type": "text", "text": "dee@example.org cannot be reached"}], "isError": True}})
     answers = [line for line in _lines(caplog) if "tools/list" not in line]
-    assert answers[0].endswith("tool=echo protocol=2025-11-25 rpc_error=-32010")
+    assert answers[0].endswith("tool=echo protocol=2025-11-25 sent=1 rpc_error=-32010")
     assert answers[1].endswith("is_error=true content=text:1 structured=none")
     written = "\n".join(_lines(caplog))
     assert not any(secret in written for secret in SECRETS)

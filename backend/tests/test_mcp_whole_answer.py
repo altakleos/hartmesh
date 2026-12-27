@@ -18,6 +18,7 @@ from mcp.types import CallToolResult, TextContent
 from support.mcp_endpoint_stubs import EndpointStub
 
 from deerflow.config.extensions_config import ExtensionsConfig
+from deerflow.mcp.tool_call import ToolAnswer
 from deerflow.mcp.tools import _convert_call_tool_result, get_mcp_tools_by_server
 
 STRUCTURE = {"total": 2, "rows": [{"id": "a", "state": "open"}, {"id": "b", "state": "closed"}]}
@@ -115,22 +116,23 @@ async def test_a_plain_value_the_server_wrapped_is_read_once(answer, repeated, r
         (list[dict[str, str]], STRUCTURE["rows"], False),
         (list[str], ["First.", "Second."], True),
         (str | None, None, True),
-        (list[str], [], True),
+        (list[str], [], False),
     ],
     ids=str,
 )
 async def test_answers_the_python_library_really_sends(declared, value, repeated):
-    from mcp.server.fastmcp import FastMCP
+    from mcp.server.mcpserver import MCPServer
 
     def read():
         return value
 
     read.__annotations__["return"] = declared
-    server = FastMCP("rows")
+    server = MCPServer("rows")
     server.add_tool(read)
-    content, structured = await server.call_tool("read", {})
-    converted, _ = _convert_call_tool_result(CallToolResult(content=content, structuredContent=structured))
-    assert _texts(converted) == [block.text for block in content] + ([json.dumps(structured)] if repeated else [])
+    answer = await server.call_tool("read", {})
+    converted, _ = _convert_call_tool_result(ToolAnswer.from_library(answer))
+    structured = answer.structured_content
+    assert _texts(converted) == [block.text for block in answer.content] + ([json.dumps(structured)] if repeated else [])
 
 
 @pytest.mark.asyncio

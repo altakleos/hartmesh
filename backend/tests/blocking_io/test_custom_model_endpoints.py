@@ -44,7 +44,7 @@ def deployment(tmp_path, monkeypatch):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setattr(managed_models, "_cache", None)
     # Start from no loaded trust, so the first request has to load it.
-    monkeypatch.setattr(personal_network, "_model_trust", None)
+    monkeypatch.setattr(personal_network, "_trust", None)
     reset_app_config()
     yield ManagedModelStore()
     reset_app_config()

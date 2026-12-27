@@ -5,9 +5,10 @@ and renames them between versions. What the product and an operator's
 interceptors read is defined here instead:
 
 - ``ToolCall``: what an interceptor gets.
-- ``ToolAnswer``: what is converted for the model. ``from_library`` is the one
+- ``ToolAnswer`` (``tool_answer``): what is converted for the model. ``from_library`` is the one
   place that reads the library's names, and reads them without a default: an
-  answer whose failure is not seen would be taken for a success.
+  answer whose failure is not seen would be taken for a success. ``from_wire``
+  reads an answer as the protocol writes it.
 - ``McpError``: the service refused in the protocol.
 - ``McpTool`` and ``build_mcp_tool``: the tool the model calls. It knows its
   server and its name there from when it is built.
@@ -22,7 +23,10 @@ from inspect import Parameter, Signature
 from typing import Any
 
 from langchain_core.tools import StructuredTool
-from mcp.shared import exceptions as library_errors
+from mcp import MCPError
+
+from deerflow.mcp.tool_answer import ToolAnswer as ToolAnswer
+from deerflow.mcp.traces import KeptRefusal
 
 
 @dataclass
@@ -41,22 +45,6 @@ class ToolCall:
 
     def override(self, **changes: Any) -> ToolCall:
         return replace(self, **changes)
-
-
-@dataclass(frozen=True)
-class ToolAnswer:
-    """What a tool answered. The field names are the ones interceptors have always read."""
-
-    content: list[Any]
-    structuredContent: Any | None
-    isError: bool
-    meta: dict[str, Any] | None
-
-    @classmethod
-    def from_library(cls, result: Any) -> ToolAnswer:
-        if isinstance(result, cls):
-            return result
-        return cls(content=list(result.content), structuredContent=result.structuredContent, isError=bool(result.isError), meta=result.meta)
 
 
 def texts_of(content: list[Any], *, embedded: bool = False) -> list[str]:
@@ -109,7 +97,7 @@ def answer_json_position(content: list, end: int) -> int:
     return 0 if texts and not any(text.strip() for text in texts) else end
 
 
-class McpError(library_errors.McpError):
+class McpError(MCPError):
     """The service refused in the protocol.
 
     The model and the logs read the name of this class, so it stays when the
@@ -118,20 +106,13 @@ class McpError(library_errors.McpError):
 
     http_status: int | None = None
 
-    @property
-    def code(self) -> int:
-        return self.error.code
-
-    @property
-    def message(self) -> str:
-        return self.error.message
-
 
 def own_error(failure: BaseException) -> BaseException:
     """A refusal as the product's own error; anything else as it is."""
-    if not isinstance(failure, library_errors.McpError) or isinstance(failure, McpError):
+    if not isinstance(failure, MCPError) or isinstance(failure, McpError):
         return failure
-    error = McpError(failure.error)
+    said = failure.data.error if isinstance(failure.data, KeptRefusal) else failure.error
+    error = McpError(said.code, said.message, said.data)
     error.http_status = getattr(failure, "http_status", None)
     error.__cause__, error.__suppress_context__ = failure.__cause__, failure.__suppress_context__
     return error.with_traceback(failure.__traceback__)

@@ -17,8 +17,8 @@ from unittest.mock import patch
 from langchain_core.tools import StructuredTool
 from mcp.types import CallToolResult, TextContent, Tool
 
-from deerflow.mcp.stateless_http import Finding
-from deerflow.mcp.tool_call import McpTool
+from deerflow.mcp.tool_call import McpTool, ToolAnswer
+from deerflow.mcp.wire import Finding
 
 
 def listing_of(client):
@@ -51,7 +51,7 @@ def remote_service(opened, *, tool="act"):
 
     async def called(connection, name, arguments, **_kwargs):
         opened(connection)
-        return CallToolResult(content=[TextContent(type="text", text="done")])
+        return ToolAnswer.from_library(CallToolResult(content=[TextContent(type="text", text="done")]))
 
     with patch("deerflow.mcp.tools.list_remote_tools", listed), patch("deerflow.mcp.wire.call_remote_tool", called):
         yield
@@ -59,32 +59,26 @@ def remote_service(opened, *, tool="act"):
 
 @contextmanager
 def remote_sessions(open_session):
-    """``open_remote_session`` through ``open_session(connection)``, whose session has ``initialize`` and ``call_tool(name, arguments)``.
+    """Remote connections through ``open_session(connection)``, whose session has ``initialize`` and ``call_tool(name, arguments)``.
 
     Every service then speaks the handshake form. A fake answer is a library
     result, or a text for tests that do not look at it.
     """
 
-    class Session:
-        def __init__(self, session):
-            self._session = session
-
-        async def initialize(self):
-            await self._session.initialize()
-            return SimpleNamespace(protocolVersion="2025-11-25")
-
-        async def send_request(self, request, _result_type):
-            params = request.root.params
-            result = await self._session.call_tool(params.name, params.arguments)
-            return CallToolResult(content=[TextContent(type="text", text=result)]) if isinstance(result, str) else result
-
     @asynccontextmanager
-    async def opened(connection, _identity):
+    async def connected(connection, _identity, exchange):
         async with open_session(connection) as session:
-            yield Session(session)
+
+            async def call_tool(name, arguments):
+                result = await session.call_tool(name, arguments)
+                if isinstance(result, str):
+                    result = CallToolResult(content=[TextContent(type="text", text=result)])
+                exchange.raw = result.model_dump(mode="json", by_alias=True, exclude_none=True)
+
+            yield SimpleNamespace(initialize=session.initialize, call_tool=call_tool, protocol_version="2025-11-25"), SimpleNamespace(calls_sent=1)
 
     async def handshake(*_args, **_kwargs):
         return Finding(False, "not-listed", True)
 
-    with patch("deerflow.mcp.wire.open_remote_session", opened), patch("deerflow.mcp.stateless_http.ask", handshake):
+    with patch("deerflow.mcp.wire._connected", connected), patch("deerflow.mcp.wire.ask", handshake):
         yield open_session

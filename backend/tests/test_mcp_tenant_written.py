@@ -76,18 +76,18 @@ async def _discover() -> list:
 @pytest.mark.asyncio
 @pytest.mark.parametrize("transport", ["http", "sse"])
 async def test_all_connection_requests_use_the_supplied_client(transport, stubs, company_file, monkeypatch):
-    from deerflow.mcp.personal_network import _PersonalTransport
+    from deerflow.mcp.remote_http import PublicTransport
 
     listed, unlisted = stubs(), stubs()
     _tenant_written(monkeypatch, listed)
     counted: list[tuple[str, str]] = []
-    send = _PersonalTransport.handle_async_request
+    send = PublicTransport.handle_async_request
 
     async def counting(self, request):
         counted.append((request.method, request.url.raw_path.decode("ascii")))
         return await send(self, request)
 
-    monkeypatch.setattr(_PersonalTransport, "handle_async_request", counting)
+    monkeypatch.setattr(PublicTransport, "handle_async_request", counting)
     company_file({"records": {"type": transport, "url": listed.url("/mcp" if transport == "http" else "/sse"), "session_init_timeout": 2}})
 
     # A refusal that points at an authorization document on another origin.

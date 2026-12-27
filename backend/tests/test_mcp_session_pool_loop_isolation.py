@@ -365,7 +365,7 @@ def test_close_gives_up_on_a_loop_that_was_stopped_under_its_owner(loop_pool, mo
 def test_parallel_sync_wrappers_complete_real_stdio_calls(tmp_path):
     server = tmp_path / "echo_server.py"
     server.write_text(
-        'from mcp.server.fastmcp import FastMCP\nmcp = FastMCP("echo")\n@mcp.tool()\ndef echo(text: str) -> str:\n    return text\nmcp.run(transport="stdio")\n',
+        'from mcp.server.mcpserver import MCPServer\nmcp = MCPServer("echo")\n@mcp.tool()\ndef echo(text: str) -> str:\n    return text\nmcp.run(transport="stdio")\n',
         encoding="utf-8",
     )
     pool = MCPSessionPool()

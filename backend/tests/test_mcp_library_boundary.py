@@ -19,10 +19,27 @@ def _imports(path: Path) -> set[str]:
     return found
 
 
+def _library_names(path: Path) -> list[str]:
+    nodes = [node for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))) if isinstance(node, ast.ImportFrom) and node.module and node.module.split(".")[0] in ("mcp", "mcp_types")]
+    return [f"{node.module}.{alias.name}" for node in nodes for alias in node.names]
+
+
 def test_the_archived_client_package_is_neither_imported_nor_installed():
     assert [str(path) for path in SOURCES if "langchain_mcp_adapters" in _imports(path)] == []
     for name in ("pyproject.toml", "packages/harness/pyproject.toml", "uv.lock"):
         assert "langchain-mcp-adapters" not in (BACKEND / name).read_text(encoding="utf-8")
+
+
+def test_the_library_is_used_in_these_modules_and_by_its_public_names():
+    """The next change of the library then touches these files and no other."""
+    used = {path.name: _library_names(path) for path in SOURCES if {"mcp", "mcp_types"} & _imports(path)}
+    assert set(used) == {"wire.py", "remote_http.py", "local_session.py", "session_pool.py", "tool_call.py", "tool_answer.py", "traces.py", "business.py"}
+    assert [name for names in used.values() for name in names if any(part.startswith("_") for part in name.split("."))] == []
+
+
+def test_the_newer_http_library_is_used_for_mcp_only():
+    used = {path.name for path in SOURCES if "httpx2" in _imports(path)}
+    assert used == {"wire.py", "remote_http.py", "service_connections.py", "discovery_errors.py", "call_outcome.py"}
 
 
 def test_only_these_modules_start_servers_or_open_connections():

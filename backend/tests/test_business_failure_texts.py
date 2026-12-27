@@ -83,7 +83,7 @@ async def test_every_failure_reaches_the_caller_with_its_text(tmp_path, provider
         await session.initialize()
         for tool, arguments, expected in CASES[provider]:
             answer = await session.call_tool(tool, arguments)
-            assert answer.isError
+            assert answer.is_error
             assert [block.text for block in answer.content] == [f"Error executing tool {tool}: {expected.format(provider)}"]
             assert "fixture-" not in answer.model_dump_json()
 

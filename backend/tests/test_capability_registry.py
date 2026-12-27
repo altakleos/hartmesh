@@ -62,7 +62,7 @@ async def test_selected_mcp_executes_real_stdio_tool_without_mutating_shared_cat
     from deerflow.tools.mcp_metadata import is_mcp_tool
 
     server = tmp_path / "server.py"
-    server.write_text('from mcp.server.fastmcp import FastMCP\nmcp = FastMCP("fixture")\n@mcp.tool()\ndef add(a: int, b: int) -> int:\n    """Add two numbers."""\n    return a + b\nmcp.run()\n')
+    server.write_text('from mcp.server.mcpserver import MCPServer\nmcp = MCPServer("fixture")\n@mcp.tool()\ndef add(a: int, b: int) -> int:\n    """Add two numbers."""\n    return a + b\nmcp.run()\n')
     config = ExtensionsConfig.model_validate({"mcpServers": {"fixture": {"enabled": True, "command": sys.executable, "args": [str(server)]}}})
     monkeypatch.setattr(ExtensionsConfig, "from_file", lambda *args: config)
     discovered = await get_mcp_tools()

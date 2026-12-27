@@ -32,6 +32,8 @@ class Resetting:
     cut: str | int | None = "at once"
     then: str | int | None = "the same"  # What ``cut`` is after the first call.
     streams = False  # An answer over ``http`` begins as an event stream.
+    goes = ""  # That stream can be resumed, but the service is gone by then: "reset" or "ended" is how the stream ends.
+    session = ""  # An id for the session, sent with every answer.
 
     def _handler(self):
         stub = self
@@ -65,11 +67,16 @@ class Resetting:
                     self._begin()
                     time.sleep(0.2)  # So that the other side has read it. Only this loopback request thread waits.
                 self.close_connection = True
-                if not isinstance(cut, int):
+                if not isinstance(cut, int) and stub.goes != "ended":
                     reset(self.connection)
                     for stream in open_streams:
                         reset(stream)
                 raise ConnectionResetError
+
+            def end_headers(self):
+                if stub.session:
+                    self.send_header("Mcp-Session-Id", stub.session)
+                super().end_headers()
 
             def _begin(self):
                 if self.path.startswith("/messages"):
@@ -78,6 +85,9 @@ class Resetting:
                     self.send_response(200)
                     self.send_header("Content-Type", "text/event-stream")
                     self.end_headers()
+                    if stub.goes:
+                        stub._server.socket.close()
+                        self.wfile.write(b"id: 1\nretry: 10\ndata:\n\n")
                     self._event("message", '{"jsonrpc": "2.0", "method": "notifications/message", "params": {"level": "info", "data": "working"}}')
                 else:
                     self.send_response(200)

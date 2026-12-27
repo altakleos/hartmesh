@@ -9,7 +9,6 @@ import logging
 import re
 from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass, field
-from datetime import timedelta
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
@@ -543,7 +542,7 @@ def _convert_call_tool_result(
 
     if _is_own_message(call_tool_result):
         return call_tool_result, None
-    answer = ToolAnswer.from_library(call_tool_result)
+    answer = ToolAnswer.from_library(call_tool_result)  # Also reads the blocks that an interceptor added.
 
     if changed_files is not None:
         changed_files = tuple(changed_files)
@@ -664,7 +663,7 @@ def _convert_call_tool_result(
             else:
                 lc_content.append(create_text_block(text=str(res)))
         else:
-            lc_content.append(create_text_block(text=str(item)))
+            raise NotImplementedError("A new kind of part needs a conversion")
 
     artifact = None
     if answer.structuredContent is not None:
@@ -844,7 +843,7 @@ def _make_session_pool_tool(
         # existing call-sites that assert on exact arguments are not affected.
         call_kwargs: dict[str, Any] = {}
         if tool_call_timeout:
-            call_kwargs["read_timeout_seconds"] = timedelta(seconds=tool_call_timeout)
+            call_kwargs["read_timeout_seconds"] = tool_call_timeout
 
         if tool_interceptors:
 
@@ -857,7 +856,7 @@ def _make_session_pool_tool(
                         kwargs["meta"] = {"headers": dict(request.headers)}
                     else:
                         logger.warning("Ignoring MCP interceptor headers with unsupported type: %s", type(request.headers).__name__)
-                return await call_pooled_session_tool(
+                answer = await call_pooled_session_tool(
                     session,
                     pool,
                     server_name=server_name,
@@ -867,6 +866,7 @@ def _make_session_pool_tool(
                     call_kwargs=kwargs,
                     **domain_kwargs,
                 )
+                return ToolAnswer.from_library(answer)
 
             handler = compose_tool_interceptors(tool_interceptors, base_handler)
 
@@ -1206,7 +1206,7 @@ async def _needs_a_session(runtime: Any, arguments: dict[str, Any]) -> Any:
 
 def _remote_tool(prepared_client: _PreparedServerClient, listed: Any) -> BaseTool:
     server_name = prepared_client.server_name
-    send = functools.partial(prepared_client.remote_send, output_schema=listed.outputSchema, input_schema=listed.inputSchema)
+    send = functools.partial(prepared_client.remote_send, output_schema=listed.output_schema, input_schema=listed.input_schema)
     # ``send`` is innermost and asks no handler further in.
     handler = compose_tool_interceptors([*prepared_client.tool_interceptors, send], None)
 
@@ -1225,9 +1225,9 @@ def _listed_tool(prepared_client: _PreparedServerClient, listed: Any, call: Call
         call,
         name=f"{server_name}_{listed.name}" if prepared_client.tool_name_prefix else listed.name,
         description=listed.description or "",
-        args_schema=listed.inputSchema,
+        args_schema=listed.input_schema,
         metadata={
-            **(listed.annotations.model_dump() if listed.annotations is not None else {}),
+            **(listed.annotations.model_dump(by_alias=True) if listed.annotations is not None else {}),
             **({"_meta": listed.meta} if listed.meta is not None else {}),
             **metadata,
         }
@@ -1594,10 +1594,7 @@ async def get_mcp_tools_by_server(
     if prepared is None:
         return {}
     if raise_on_error:
-        from deerflow.mcp.discovery_errors import check_discovery_media
-
-        with check_discovery_media(prepared.connections):
-            return await _discover_and_wrap_prepared(prepared, raise_on_error=True, deployment_path=deployment_path)
+        return await _discover_and_wrap_prepared(prepared, raise_on_error=True, deployment_path=deployment_path)
     return await _discover_and_wrap_prepared(prepared)
 
 

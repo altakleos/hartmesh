@@ -101,7 +101,7 @@ async def _use(mode: str, port: int) -> None:
         [tool] = await wire.list_remote_tools(connection, server="address")
 
         async def act(text):
-            return await wire.call_remote_tool(connection, tool.name, {"text": text}, server="address", input_schema=tool.inputSchema)
+            return await wire.call_remote_tool(connection, tool.name, {"text": text}, server="address", input_schema=tool.input_schema)
 
         good, bad = await act("one"), await act("fail")
     # Many libraries send a plain value twice, as text and wrapped in ``result``; the model reads it once.

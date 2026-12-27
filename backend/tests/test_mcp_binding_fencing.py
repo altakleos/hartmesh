@@ -319,7 +319,7 @@ async def test_durable_stdio_call_binds_base_connection_before_workspace_augment
             }
         }
     )
-    result = SimpleNamespace(structuredContent={"status": "running"}, isError=False)
+    result = SimpleNamespace(content=[], structured_content={"status": "running"}, is_error=False, meta=None)
     session = SimpleNamespace(call_tool=AsyncMock(return_value=result))
     cm = _GatedSessionCm()
     cm.session = session
@@ -350,7 +350,7 @@ async def test_durable_stdio_call_binds_base_connection_before_workspace_augment
                 thread_id="t1",
             )
 
-        assert actual is result
+        assert (actual.structuredContent, actual.isError) == ({"status": "running"}, False)
         binding = pool._bindings[("deployment", "reports")]
         assert binding.fingerprint == normalized_connection_fingerprint({"transport": "stdio", "command": "report-mcp", "args": []})
         pool.get_session.assert_awaited_once_with(

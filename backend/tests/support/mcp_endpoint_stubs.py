@@ -297,10 +297,9 @@ class EndpointStub:
                     if session is None:
                         self._send(404)
                         return
-                    answer = stub._respond(json.loads(body or b"null"))
-                    if answer is not None:
+                    self._send(202)  # The message is accepted; its answer comes on the stream.
+                    if (answer := stub._respond(json.loads(body or b"null"))) is not None:
                         session.put(answer)
-                    self._send(202)
                 else:
                     self._send(404)
 

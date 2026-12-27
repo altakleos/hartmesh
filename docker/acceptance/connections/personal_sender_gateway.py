@@ -7,16 +7,18 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import httpx
+import httpx2
 from personal_sender_provider import Mail
 from support import service_endpoint_stub
 from support.service_examples import example_entry
 
-from deerflow.mcp import personal_network
+from deerflow.mcp import personal_network, remote_http
 from deerflow.mcp.service_catalog import ServiceCatalog
 
 
-def offline_client(mail):
-    # Give the personal-connection client a private copy of its transport dependencies.
+def offline_clients(mail):
+    """The client of sign-ins and the one of MCP requests, both for the offline provider only."""
+    # Give the personal-connection clients a private copy of their transport dependencies.
     # The model, PostgreSQL, external auth and every other Gateway dependency keep their normal clients.
     spec = importlib.util.spec_from_file_location(
         "candidate_personal_network", personal_network.__file__
@@ -24,11 +26,31 @@ def offline_client(mail):
     local = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(local)
     local.httpx = SimpleNamespace(**vars(httpx))
-    with patch.object(service_endpoint_stub, "personal_network", local):
+
+    class MailTransport(local.PublicEndpoints, httpx2.AsyncBaseTransport):
+        http = httpx2
+
+    def mcp_client(headers=None, timeout=None, auth=None):
+        return remote_http.RemoteClient(
+            transport=MailTransport(),
+            trust_env=False,
+            headers=headers,
+            timeout=timeout,
+            auth=auth,
+        )
+
+    with (
+        patch.object(service_endpoint_stub, "personal_network", local),
+        patch.object(
+            service_endpoint_stub,
+            "remote_http",
+            SimpleNamespace(PublicTransport=MailTransport),
+        ),
+    ):
         service_endpoint_stub.route_service_stubs(
             SimpleNamespace(setattr=setattr), mail
         )
-    return local.personal_httpx_client_factory
+    return local.personal_httpx_client_factory, mcp_client
 
 
 def catalogue(mail, *, verification=False):
@@ -59,7 +81,7 @@ def create_app():
     mail.__enter__()
     atexit.register(mail.__exit__, None, None, None)
     Path("/tmp/personal-sender-provider.port").write_text(str(mail.port))
-    client = offline_client(mail)
+    client, remote_http.personal_client = offline_clients(mail)
     service.configured_service_catalog = lambda _config, *, verification=False: catalogue(
         mail, verification=verification
     )

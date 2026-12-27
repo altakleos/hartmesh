@@ -14,21 +14,21 @@ from contextlib import asynccontextmanager
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
-import httpx
+import httpx2
 import pytest
-from mcp.shared.exceptions import McpError
 from support.asking_service import FOUR, MARKER, TWO, AskingService, form
 from support.mcp_endpoint_stubs import EndpointStub
 from support.service_installation import service_installation  # noqa: F401 - fixture
 
 from deerflow.config.extensions_config import ExtensionsConfig
 from deerflow.config.ui_config import UiConfig
-from deerflow.mcp import remote_calls, wire
 from deerflow.mcp import service_connections as runtime
+from deerflow.mcp import wire
 from deerflow.mcp.service_questions import ServiceAsksFirst, ServiceQuestionExpired, choice_kind, input_responses, read_form
+from deerflow.mcp.tool_call import McpError
 from deerflow.mcp.tools import get_mcp_tools_by_server
 
-CAPABILITIES = {remote_calls.CLIENT_CAPABILITIES_KEY: {"elicitation": {"form": {}}}}
+CAPABILITIES = {wire.CLIENT_CAPABILITIES_KEY: {"elicitation": {"form": {}}}}
 
 
 @pytest.fixture(autouse=True)
@@ -51,7 +51,7 @@ async def _ask(tool, args=None):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("transport", ["http", "sse"])
 async def test_list_and_call_requests_carry_the_elicitation_capability(transport):
-    assert remote_calls.CLIENT_CAPABILITIES_KEY == "io.modelcontextprotocol/clientCapabilities"
+    assert wire.CLIENT_CAPABILITIES_KEY == "io.modelcontextprotocol/clientCapabilities"
     with EndpointStub() as stub:
         tool = await _tool(stub, transport)
         await tool.ainvoke({"text": "x"})
@@ -94,6 +94,12 @@ async def test_a_personal_address_connection_marks_the_question_personal(monkeyp
         assert (await _ask(grouped["records"].tools[0])).scope == "personal"
 
 
+def test_the_mark_of_an_address_is_the_one_that_stored_questions_carry():
+    """Another release may have stored it, and an older one may have to read it."""
+    marks = [wire._binding({"url": "https://example.test/r"}, "address", "company", stateless=stateless) for stateless in (False, True)]
+    assert marks == ["bf45dbc21d71ec52c4fbdc1e8c542a3700a5b52124366aa912825e0839a0dbfd", "d70df065ca04195771f1dbd946a121123377a93220a8faf4fd0e80eb591b2a63"]
+
+
 @pytest.mark.parametrize("other", ["http://example.test/r", "https://elsewhere.test/r", "https://example.test:8000/r", "https://example.test/other"])
 def test_endpoint_changes_break_an_address_binding(other):
     current = wire._binding({"url": "https://example.test/r"}, "address", "company")
@@ -123,14 +129,14 @@ async def test_the_replay_repeats_the_call_with_the_state_and_answer_beside_meta
 
 
 def _status(code):
-    request = httpx.Request("POST", "https://example.test/r")
-    return httpx.HTTPStatusError(str(code), request=request, response=httpx.Response(code, request=request))
+    request = httpx2.Request("POST", "https://example.test/r")
+    return httpx2.HTTPStatusError(str(code), request=request, response=httpx2.Response(code, request=request))
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("failure", "sent"),
-    [(httpx.ReadTimeout("late"), True), (_status(503), True), (_status(401), False), (ExceptionGroup("in the transport", [_status(401)]), False), ("moved", False), ("no session", False)],
+    [(httpx2.ReadTimeout("late"), True), (_status(503), True), (_status(401), False), (ExceptionGroup("in the transport", [_status(401)]), False), ("moved", False), ("no session", False)],
     ids=["no reply", "503", "401", "401 in a group", "the connection moved", "no session"],
 )
 async def test_an_answer_counts_as_sent_once_it_is_handed_over_unless_the_service_refused_the_sign_in(monkeypatch, failure, sent):
@@ -143,10 +149,10 @@ async def test_an_answer_counts_as_sent_once_it_is_handed_over_unless_the_servic
     @asynccontextmanager
     async def session(*_args, **_options):
         if failure == "no session":
-            raise httpx.ConnectError("nobody there")
+            raise httpx2.ConnectError("nobody there")
         yield SimpleNamespace(call=handed_over, protocol="a", stateless=False)
 
-    monkeypatch.setattr(remote_calls, "_session", session)
+    monkeypatch.setattr(wire, "_opened", session)
     binding = "elsewhere" if failure == "moved" else wire._binding(connection, "records", "company", stateless=False)
     replay = wire.Replay("echo", "opaque", {}, binding, 1)
     token = wire.replaying.set(replay)
@@ -190,13 +196,13 @@ async def test_a_refused_state_on_a_replay_is_an_expired_question_and_elsewhere_
 
 @pytest.mark.asyncio
 async def test_without_the_declaration_the_service_refuses_with_its_code(monkeypatch):
-    monkeypatch.setattr(remote_calls, "_declares_questions", False)
+    monkeypatch.setattr(wire, "_declares_questions", False)
     with EndpointStub() as stub:
         stub.tool_answers["echo"] = AskingService(TWO)
         tool = await _tool(stub)
         with pytest.raises(McpError) as caught:
             await tool.ainvoke({"text": "x"})
-        assert caught.value.error.code == -32021
+        assert caught.value.code == -32021
         assert all("io.modelcontextprotocol/clientCapabilities" not in message["params"]["_meta"] for message in stub.requests_of("tools/list"))
 
 

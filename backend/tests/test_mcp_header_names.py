@@ -123,25 +123,25 @@ def test_reason_never_repeats_the_value():
 def test_validator_mirrors_the_mcp_http_client_encoding_boundary():
     """Pin the boundary against the real client the headers are handed to.
 
-    ``build_server_params`` passes ``dict[str, str]`` headers through the MCP
-    SDK's ``create_mcp_http_client`` into ``httpx.AsyncClient``, which encodes
+    ``configured_client`` passes ``dict[str, str]`` headers on to
+    ``httpx2.AsyncClient``, which encodes
     ``str`` header values as ASCII at construction time. A value the validator
     accepts must construct that client; the canonical counter-example — a
     Latin-1 high byte h11 itself would happily send — must be flagged by the
-    validator, because httpx raises ``UnicodeEncodeError`` before h11 runs.
+    validator, because it raises ``UnicodeEncodeError`` before h11 runs.
     That exception names the offending character rather than the credential, so
     what the denial buys here is an actionable error instead of an encode
     failure raised from inside the client.
     """
-    from mcp.shared._httpx_utils import create_mcp_http_client
+    from deerflow.mcp.remote_http import configured_client
 
     assert illegal_header_value_reason("Bearer caf\xe9") is not None
     with pytest.raises(UnicodeEncodeError):
-        create_mcp_http_client(headers={"Authorization": "Bearer caf\xe9"})
+        configured_client(headers={"Authorization": "Bearer caf\xe9"})
 
     for value in ("Bearer sk-token", "Bearer abc\tdef ghi", "a\x7fb"):
         assert illegal_header_value_reason(value) is None
-        client = create_mcp_http_client(headers={"X-Tenant-Token": value})
+        client = configured_client(headers={"X-Tenant-Token": value})
         assert client.headers["X-Tenant-Token"] == value
 
 

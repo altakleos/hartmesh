@@ -31,6 +31,7 @@ from deerflow.agents.middlewares.tool_error_handling_middleware import ToolError
 from deerflow.config.extensions_config import ExtensionsConfig
 from deerflow.config.ui_config import UiConfig
 from deerflow.mcp import service_questions as words
+from deerflow.mcp import wire
 from deerflow.mcp.service_answers import ServiceBlocked
 from deerflow.mcp.tools import get_mcp_tools_by_server
 from deerflow.persistence import engine as persistence_engine
@@ -172,6 +173,26 @@ async def test_the_answer_replays_the_stored_call_once_and_the_model_reads_its_r
 
     await chat.turn(HumanMessage("Thanks."), "run-3")
     assert len(asking.replays) == 1, "a later run sends nothing"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("serves", ["handshake", "stateless"])
+async def test_another_process_answers_in_the_form_the_question_came_in(store, service, serves, monkeypatch):
+    service.serves = serves
+    service.tool_answers["echo"] = asking = AskingService(FOUR)
+    tool = await _tool(service)
+    chat = Conversation([tool], [_call(tool, args={"text": "stored"}), AIMessage(content="Sent.")])
+    _, request_id = _card(await chat.turn(HumanMessage("Send the reply."), "run-1"))
+
+    other = wire.FormMemory()
+    other.remember({"url": service.url("/mcp")}, serves == "handshake", 60)
+    monkeypatch.setattr(wire, "forms", other)
+    service.requests.clear()
+    await _answer(store, request_id, "ALLOW_THIS_TIME", "run-2")
+    messages = await chat.turn(_answer_message(request_id), "run-2")
+
+    assert "done:ALLOW_THIS_TIME" in messages[-2].text and len(asking.replays) == 1
+    assert len(service.requests_of("tools/call")) == 1 and len(service.requests_of("initialize")) == (serves == "handshake")
 
 
 @pytest.mark.asyncio

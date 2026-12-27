@@ -56,10 +56,12 @@ from typing import Any, Literal
 
 import anyio
 from mcp import ClientSession
-from mcp.shared.exceptions import McpError
-from mcp.types import CONNECTION_CLOSED, ErrorData
+from mcp.shared.exceptions import ConnectionClosedError
+from mcp.types import CONNECTION_CLOSED
 
 from deerflow.mcp.local_session import open_local_session, with_environment
+from deerflow.mcp.tool_call import own_error
+from deerflow.mcp.traces import outside_traces
 from deerflow.mcp_scope import mcp_scope_belongs_to_thread, mcp_scope_owner, mcp_scope_thread
 
 logger = logging.getLogger(__name__)
@@ -125,7 +127,7 @@ _MCP_DISCONNECT_CLEANUP_TIMEOUT_SECONDS = 5.0
 def _is_mcp_transport_disconnect(error: Exception) -> bool:
     if isinstance(error, _MCP_CLOSED_STREAM_ERRORS):
         return True
-    return isinstance(error, McpError) and error.error.code == CONNECTION_CLOSED and error.error.message == "Connection closed"
+    return isinstance(error, ConnectionClosedError)
 
 
 async def _finish_session_cleanup(
@@ -201,7 +203,7 @@ async def _until_session_ends(call: Coroutine[Any, Any, Any], owner: Any) -> Any
         if not running.done():
             running.cancel()
             await asyncio.gather(running, return_exceptions=True)
-    raise McpError(ErrorData(code=CONNECTION_CLOSED, message="Connection closed"))
+    raise ConnectionClosedError(CONNECTION_CLOSED, "Connection closed")
 
 
 async def call_pooled_session_tool(
@@ -218,7 +220,8 @@ async def call_pooled_session_tool(
     """Protect a pooled tool call from LRU eviction and retire on disconnect."""
     with pool._session_call(server_name, scope_key, session, domain=domain) as owner:
         try:
-            return await _until_session_ends(session.call_tool(tool_name, arguments, **call_kwargs), owner)
+            with outside_traces():
+                return await _until_session_ends(session.call_tool(tool_name, arguments, **call_kwargs), owner)
         except Exception as error:
             if _is_mcp_transport_disconnect(error):
                 cleanup_call = pool.close_session_if_current(server_name, scope_key, session) if domain == "deployment" else pool.close_session_if_current(server_name, scope_key, session, domain=domain)
@@ -229,6 +232,8 @@ async def call_pooled_session_tool(
                     timeout_seconds = _MCP_DISCONNECT_CLEANUP_TIMEOUT_SECONDS
                 if await _finish_session_cleanup(cleanup, server_name, timeout_seconds=float(timeout_seconds)):
                     raise asyncio.CancelledError
+            if (own := own_error(error)) is not error:
+                raise own from None
             raise
 
 
@@ -561,7 +566,7 @@ class MCPSessionPool:
         except BaseException as error:
             if not ready.done():
                 if self._binding_is_current(expected_binding):
-                    ready.set_exception(error)
+                    ready.set_exception(own_error(error))
                 else:
                     logger.debug(
                         "Suppressing MCP session error for superseded binding '%s'",

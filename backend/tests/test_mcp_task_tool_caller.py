@@ -5,12 +5,12 @@ from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
-from unittest.mock import ANY, AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import anyio
 import pytest
-from mcp.shared.exceptions import McpError
-from mcp.types import CONNECTION_CLOSED, CallToolResult, ErrorData
+from mcp.shared.exceptions import ConnectionClosedError, MCPError
+from mcp.types import CONNECTION_CLOSED, REQUEST_TIMEOUT, CallToolResult, TextContent
 from support.mcp_fake_client import remote_sessions
 
 from deerflow.config.extensions_config import ExtensionsConfig, McpUserScopedAuthConfig
@@ -19,6 +19,7 @@ from deerflow.mcp.call_outcome import CallOutcomeUnknown, CallTimedOut
 from deerflow.mcp.session_pool import MCPSessionPool
 from deerflow.mcp.task_tool_caller import McpTaskToolCaller
 from deerflow.mcp.tasks.ordinary import McpTaskConnectionUnavailableError
+from deerflow.mcp.tool_call import McpError, ToolAnswer
 from deerflow.mcp.user_config import PersonalMcpConfigSnapshot
 from deerflow.mcp_scope import mcp_session_scope_key
 from deerflow.runtime.user_context import get_current_user, reset_current_user, set_current_user
@@ -138,7 +139,7 @@ async def test_stdio_task_call_reuses_exact_scope_and_raw_tool_name() -> None:
             thread_incarnation=None,
         )
 
-    assert actual is result
+    assert actual == ToolAnswer.from_library(result)
     pool.get_session.assert_awaited_once_with(
         "reports",
         "user-1:thread-1",
@@ -176,7 +177,7 @@ async def test_personal_stdio_task_call_uses_personal_pool_domain() -> None:
             connection_scope="personal",
         )
 
-    assert actual is result
+    assert actual == ToolAnswer.from_library(result)
     pool.get_session.assert_awaited_once_with(
         "reports",
         "user-1:thread-1",
@@ -244,7 +245,7 @@ async def test_task_without_applicable_user_auth_preserves_interceptor_context(t
         return await handler(request)
 
     caller._interceptors.append(inspect_context)
-    session = SimpleNamespace(initialize=AsyncMock(), call_tool=AsyncMock(return_value="result"))
+    session = SimpleNamespace(initialize=AsyncMock(), call_tool=AsyncMock(return_value=CallToolResult(content=[TextContent(type="text", text="result")])))
     pool = MCPSessionPool()
     user_token = set_current_user(ambient_user) if ambient_user is not None else None
     try:
@@ -261,7 +262,7 @@ async def test_task_without_applicable_user_auth_preserves_interceptor_context(t
                 user_id="user-1",
                 thread_id="thread-1",
             )
-        assert (result if transport == "stdio" else result.content[0].text) == "result"
+        assert result.content[0].text == "result"
         assert observed_users == [ambient_user]
         assert get_current_user() is ambient_user
     finally:
@@ -277,7 +278,7 @@ async def test_task_without_applicable_user_auth_preserves_interceptor_context(t
         anyio.ClosedResourceError(),
         anyio.BrokenResourceError(),
         anyio.EndOfStream(),
-        McpError(ErrorData(code=CONNECTION_CLOSED, message="Connection closed")),
+        ConnectionClosedError(CONNECTION_CLOSED, "Connection closed"),
     ],
 )
 async def test_broken_stdio_task_session_is_evicted_for_next_poll_reconnect(disconnect_error: Exception) -> None:
@@ -294,7 +295,7 @@ async def test_broken_stdio_task_session_is_evicted_for_next_poll_reconnect(disc
             "deerflow.mcp.task_tool_caller._prepare_stdio_connection",
             return_value={"transport": "stdio", "command": "report-mcp"},
         ),
-        pytest.raises(type(disconnect_error)),
+        pytest.raises(McpError if isinstance(disconnect_error, MCPError) else type(disconnect_error)),
     ):
         await caller.call_tool(
             server_name="reports",
@@ -315,7 +316,7 @@ async def test_broken_stdio_task_session_is_evicted_for_next_poll_reconnect(disc
 
 @pytest.mark.asyncio
 async def test_stdio_task_timeout_keeps_healthy_stateful_session() -> None:
-    timeout_error = McpError(ErrorData(code=408, message="request timed out"))
+    timeout_error = MCPError(408, "request timed out")
     session = SimpleNamespace(call_tool=AsyncMock(side_effect=timeout_error))
     pool = MagicMock()
     pool.get_session = AsyncMock(return_value=session)
@@ -386,9 +387,9 @@ async def test_stdio_task_timeout_preserves_real_stateful_session(tmp_path) -> N
 import asyncio
 import os
 
-from mcp.server.fastmcp import FastMCP
+from mcp.server.mcpserver import MCPServer
 
-mcp = FastMCP("slow-status")
+mcp = MCPServer("slow-status")
 tasks = {}
 
 
@@ -438,7 +439,7 @@ mcp.run(transport="stdio")
             )
 
             server_config.tool_call_timeout = 0.05
-            with pytest.raises(McpError, match="Timed out while waiting") as exc_info:
+            with pytest.raises(McpError, match="timed out") as exc_info:
                 await caller.call_tool(
                     server_name="reports",
                     tool_name="status_report",
@@ -447,7 +448,7 @@ mcp.run(transport="stdio")
                     thread_id="thread-1",
                     thread_incarnation=None,
                 )
-            assert exc_info.value.error.code == 408
+            assert exc_info.value.code == REQUEST_TIMEOUT
 
             await asyncio.sleep(0.25)
             server_config.tool_call_timeout = 1.0
@@ -529,7 +530,7 @@ async def test_http_task_call_authenticates_session_initialization() -> None:
             thread_incarnation=None,
         )
 
-    assert actual.structuredContent == result.structuredContent
+    assert actual.structuredContent == result.structured_content
     create_session.assert_called_once_with(
         {
             "transport": "http",
@@ -538,7 +539,6 @@ async def test_http_task_call_authenticates_session_initialization() -> None:
                 "X-Static": "configured",
                 "Authorization": "Bearer task-token",
             },
-            "httpx_client_factory": ANY,  # Notes what the call sends.
         }
     )
     session.initialize.assert_awaited_once_with()
@@ -585,7 +585,6 @@ async def test_remote_task_uses_persisted_user_for_user_scoped_auth(transport: s
                 "X-Static": "configured",
                 "Authorization": "Bearer user-token",
             },
-            "httpx_client_factory": ANY,  # Notes what the call sends.
         }
     )
     session.initialize.assert_awaited_once_with()
@@ -688,7 +687,10 @@ async def test_task_user_context_restored_after_remote_error(transport: str, pha
         with pytest.raises(RuntimeError) as error:
             await _remote_status_call(config)
 
-    assert error.value is original_error if phase == "initialize" else type(error.value) is CallOutcomeUnknown
+    if phase == "initialize":
+        assert str(error.value) == "The request to the service failed (RuntimeError)"
+    else:
+        assert type(error.value) is CallOutcomeUnknown
     assert get_current_user() is previous_user
 
 
@@ -883,7 +885,7 @@ async def test_remote_task_unrelated_timeout_is_not_relabelled(transport: str, p
     if phase in ("call", "cleanup"):  # The call was sent.
         assert type(error.value) is CallTimedOut
     else:
-        assert error.value is original
+        assert str(error.value) == "The service did not answer in time"
 
 
 @pytest.mark.asyncio
@@ -962,7 +964,7 @@ async def test_remote_task_initialization_timeout_does_not_limit_tool_call(trans
                 closed.set()
 
     with remote_sessions(task_group_session):
-        assert (await _remote_status_call(config)).structuredContent == result.structuredContent
+        assert (await _remote_status_call(config)).structuredContent == result.structured_content
 
     assert closed.is_set()
     session.call_tool.assert_awaited_once_with("status_report", {"task_id": "remote-1"})
