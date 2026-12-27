@@ -39,7 +39,7 @@ ISSUER = "https://sign-on.example"
 
 
 @asynccontextmanager
-async def synth_chat(instances, monkeypatch, *, account="local"):
+async def synth_chat(instances, monkeypatch, *, account="local", other_synth=False):
     """A conversation that the reader is in, of a synth that somebody else owns and shares with them."""
     from app.gateway import storage_spaces
 
@@ -60,6 +60,8 @@ async def synth_chat(instances, monkeypatch, *, account="local"):
         if account != "auth-disabled":
             provider = {"oauth_provider": "oidc", "oauth_id": "subject-1", "oauth_issuer": ISSUER} if account == "provider" else {}
             session.add(UserRow(id=reader.subject_id, email="reader@example.com", system_role="user", **provider))
+    if other_synth:
+        await create(agents, actor=owner, shared_with=reader, name="Other")
     agent = await create(agents, actor=owner, shared_with=reader)
     chat = await authority.create(actor=reader, instance_id=agent.id, creation_id=operation())
     app = app_for(agents, authority, threads, monkeypatch, actor=reader)
@@ -210,6 +212,8 @@ ENDS = {
     "access-removed": ("local", lambda case, _: _change(case, delete(AgentInstanceGrantRow).where(AgentInstanceGrantRow.user_id == case.reader.subject_id))),
     "left": ("local", lambda case, _: _change(case, update(AgentConversationParticipantRow).values(left_at=datetime.now(UTC)))),
     "synth-deleted": ("local", lambda case, _: _change(case, _synth(case, status="deleted"))),
+    # No step of the product takes a synth back there; the read rule refuses it all the same.
+    "synth-provisioning": ("local", lambda case, _: _change(case, _synth(case, status="provisioning"))),
     "synth-record-damaged": ("local", lambda case, _: _change(case, _synth(case, name=""))),
     "thread-deleted": ("local", lambda case, _: _change(case, delete(ThreadMetaRow).where(ThreadMetaRow.thread_id == case.thread_id))),
     "now-an-assignment-closed-to-them": ("local", lambda case, _: _an_assignment(case, open_to_everyone=False)),
@@ -232,6 +236,31 @@ async def test_every_streaming_route_ends_when_access_is_removed(instances, monk
     async with synth_chat(instances, monkeypatch) as case, opened(case, route) as sent:
         assert "first" in await frame(case, sent, "first")
         await ENDS["access-removed"][1](case, monkeypatch)
+        assert await frame(case, sent, "second") is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("leaver", ["the-reader", "the-other"])
+async def test_leaving_ends_the_stream_of_the_person_who_left_only(instances, monkeypatch, leaver):
+    async with synth_chat(instances, monkeypatch) as case, opened(case, "join") as sent:
+        other = case.agent.owner_id
+        await _add(case, AgentConversationParticipantRow(thread_id=case.thread_id, user_id=other))
+        assert "first" in await frame(case, sent, "first")
+        gone = case.reader.subject_id if leaver == "the-reader" else other
+        await _change(case, update(AgentConversationParticipantRow).where(AgentConversationParticipantRow.user_id == gone).values(left_at=datetime.now(UTC)))
+        if leaver == "the-reader":
+            assert await frame(case, sent, "second") is None
+        else:
+            assert "second" in await frame(case, sent, "second")
+            await case.bridge.publish_end(case.run_id)
+
+
+@pytest.mark.asyncio
+async def test_access_to_another_synth_does_not_keep_the_stream(instances, monkeypatch):
+    """The read rule is asked of the conversation's own synth. The other one is older, so a check of any synth would find it first."""
+    async with synth_chat(instances, monkeypatch, other_synth=True) as case, opened(case, "join") as sent:
+        assert "first" in await frame(case, sent, "first")
+        await _change(case, delete(AgentInstanceGrantRow).where(AgentInstanceGrantRow.instance_id == case.agent.id))
         assert await frame(case, sent, "second") is None
 
 
