@@ -1,0 +1,272 @@
+"""One permission check of a run is one short look: what it asks, how late it still sees a change, what it costs.
+
+The run's path checks sixteen times, before every effect and after every wait. Nothing of a check is kept for the
+next one. These tests take one fact away at every point inside a check, and between two checks.
+"""
+
+import asyncio
+from contextlib import asynccontextmanager
+from dataclasses import dataclass
+from datetime import UTC, datetime
+
+import pytest
+from _telegram_repository_test_support import db as db
+from sqlalchemy import event, insert, select, update
+from sqlalchemy.util.concurrency import await_only
+from test_telegram_instance_publication import publication as publication
+from test_telegram_open_questions import chat as chat
+from test_telegram_publication_authority import attempt_environment as attempt_environment
+from test_telegram_work_source_delivery import work_delivery as work_delivery
+from test_work_attention_pages import work_pages as work_pages
+
+from app.channels.execution import ChannelExecutionProtocolError
+from deerflow.config.app_config import peek_loaded_app_config
+from deerflow.config.auth_config import LOCAL_ACCOUNT_ISSUER
+from deerflow.config.authorization_config import AuthorizationConfig
+from deerflow.persistence.agent_instances.model import AgentConversationParticipantRow, AgentConversationRow, AgentInstanceRow
+from deerflow.persistence.channel_connections.model import ChannelConnectionRow
+from deerflow.persistence.telegram_bots.model import TelegramBotLinkRow, TelegramInstancePolicyRow
+from deerflow.persistence.user.access import DisabledIdentityRow
+from deerflow.persistence.user.model import UserRow
+
+pytestmark = pytest.mark.asyncio
+
+FACTS = ("account", "conversation right", "synth right", "link", "connection", "synth", "policy", "access", "participant", "conversation")
+# How many statements of the check may follow the last question about a fact: a change that lands among them is for
+# the next check to see. Every other fact is asked by the last statement. A larger number means a later refusal.
+AFTER_THE_LAST_QUESTION = {
+    "thread_read": {"conversation right": 12, "synth right": 5, "connection": 9},
+    "run_create": {"conversation right": 15, "synth right": 5, "connection": 12},
+}
+STATEMENTS = {"thread_read": 13, "run_create": 16}
+TRANSACTIONS = {"thread_read": 1, "run_create": 2}  # The machine is asked between the two.
+
+
+@pytest.fixture
+def synth(publication):
+    """A synth's conversation, with accounts looked up as at the Gateway: in the session of who asks."""
+    from app.gateway.storage_spaces import human_lookup
+
+    publication.http_app.state.agent_instances.directory.human = human_lookup(publication.live.users)
+    return publication
+
+
+def _changes(e, fact):
+    """The rows that take this fact away, and what they say then."""
+    link = e.link
+    synth = AgentInstanceRow.id == link.agent_ref
+    gone = {"owner_id": None, "previous_owner_id": link.owner_user_id, "ownerless_since": datetime.now(UTC), "ownerless_reason": "account-off", "sharing": "shared"}
+    return {
+        "conversation right": (UserRow, UserRow.id == link.owner_user_id, {"system_role": "admin"}),
+        "synth right": (UserRow, UserRow.id == link.owner_user_id, {"system_role": "admin"}),
+        "link": (TelegramBotLinkRow, TelegramBotLinkRow.id == link.id, {"token_revision": link.token_revision + 1}),
+        "connection": (ChannelConnectionRow, ChannelConnectionRow.id == link.connection_id, {"status": "revoked"}),
+        "synth": (AgentInstanceRow, synth, {"status": "suspended"}),
+        "policy": (TelegramInstancePolicyRow, TelegramInstancePolicyRow.instance_id == link.agent_ref, {"policy": "off"}),
+        "access": (AgentInstanceRow, synth, gone),
+        "participant": (AgentConversationParticipantRow, AgentConversationParticipantRow.thread_id == e.thread_id, {"left_at": datetime.now(UTC)}),
+        "conversation": (AgentConversationRow, AgentConversationRow.thread_id == e.thread_id, {"requester_id": "somebody-else"}),
+        "account": (DisabledIdentityRow, DisabledIdentityRow.subject == link.owner_user_id, {"issuer": LOCAL_ACCOUNT_ISSUER}),
+    }[fact]
+
+
+async def take_away(e, fact):
+    """Commit the change on a connection of its own. Gives what puts it back."""
+    table, where, values = _changes(e, fact)
+    async with e.db.sessions.begin() as writer:
+        before = (await writer.execute(select(*(table.__table__.c[name] for name in values)).where(where))).mappings().one()
+        assert (await writer.execute(update(table).where(where).values(**values))).rowcount == 1
+
+    async def restore():
+        async with e.db.sessions.begin() as writer:
+            await writer.execute(update(table).where(where).values(**before))
+
+    return restore
+
+
+async def with_rows(e, monkeypatch, denied="threads:read"):
+    """Every fact has a row to change, and an administrator lacks one right here."""
+    roles = {"user": {"routes": {"allow": "*"}}, "admin": {"routes": {"allow": "*", "deny": [denied]}}}
+    provider = {"use": "deerflow.authz.rbac:RbacAuthorizationProvider", "config": {"roles": roles}}
+    monkeypatch.setattr(peek_loaded_app_config(), "authorization", AuthorizationConfig.model_validate({"enabled": True, "provider": provider}))
+    at = datetime.now(UTC)
+    async with e.db.sessions.begin() as writer:
+        await writer.execute(insert(TelegramInstancePolicyRow).values(instance_id=e.link.agent_ref, policy="allowed", updated_by=e.link.owner_user_id, updated_at=at))
+        # An unrelated issuer turns nobody off.
+        await writer.execute(insert(DisabledIdentityRow).values(issuer="https://elsewhere.example", subject=e.link.owner_user_id, disabled_at=at))
+
+
+async def captured(e):
+    return await e.host.capture(e.link, thread_id=e.thread_id, endpoint_id=e.http_client.endpoint_id)
+
+
+@dataclass
+class Seen:
+    statements: list
+    transactions: set
+    connections: int = 0  # The most that were out of the pool at once.
+
+
+@asynccontextmanager
+async def watched(engine, before=None):
+    """The statements and the transactions of the block. ``before(n)`` runs just before statement n goes out."""
+    seen, asleep, begun = Seen([], set()), [False], [0]
+
+    def begin(connection):
+        begun[0] += 1
+        connection.info["begun"] = begun[0]
+
+    def statement(connection, _cursor, words, *_):
+        if asleep[0]:
+            return
+        seen.statements.append(words)
+        seen.transactions.add(connection.info["begun"])
+        if before is not None:
+            asleep[0] = True
+            try:
+                await_only(before(len(seen.statements)))
+            finally:
+                asleep[0] = False
+
+    def checkout(*_):
+        seen.connections = max(seen.connections, engine.pool.checkedout())
+
+    event.listen(engine.sync_engine, "checkout", checkout)
+    event.listen(engine.sync_engine, "begin", begin)
+    event.listen(engine.sync_engine, "before_cursor_execute", statement)
+    try:
+        yield seen
+    finally:
+        event.remove(engine.sync_engine, "checkout", checkout)
+        event.remove(engine.sync_engine, "begin", begin)
+        event.remove(engine.sync_engine, "before_cursor_execute", statement)
+
+
+async def refused(attempt, operation):
+    try:
+        await attempt.admission.authorize(operation)
+    except ChannelExecutionProtocolError:
+        return True
+    return False
+
+
+@pytest.mark.parametrize("fact", FACTS)
+@pytest.mark.parametrize("operation", ["thread_read", "run_create"])
+async def test_a_fact_taken_away_inside_a_check_is_seen_as_late_as_ever(synth, monkeypatch, operation, fact):
+    e, length = synth, STATEMENTS[operation]
+    await with_rows(e, monkeypatch, "agents:read" if fact == "synth right" else "threads:read")
+    answers = []
+    for point in range(1, length + 1):
+        attempt, put_back = await captured(e), []
+
+        async def change(number, point=point, put_back=put_back):
+            if number == point:
+                put_back.append(await take_away(e, fact))
+
+        async with watched(e.db.engine, change):
+            answers.append(await refused(attempt, operation))
+        # Nothing of a check that allowed it helps the next one.
+        assert await refused(attempt, operation)
+        await put_back[0]()
+    seen = length - AFTER_THE_LAST_QUESTION[operation].get(fact, 0)
+    assert answers == [True] * seen + [False] * (length - seen)
+
+
+@pytest.mark.parametrize("operation", ["thread_read", "run_create"])
+async def test_a_check_is_this_many_statements_in_this_many_transactions(synth, operation):
+    attempt = await captured(synth)
+    for _again in range(2):
+        async with watched(synth.db.engine) as seen:
+            await attempt.admission.authorize(operation)
+        assert (len(seen.statements), len(seen.transactions), seen.connections) == (STATEMENTS[operation], TRANSACTIONS[operation], 1)
+    assert synth.db.engine.pool.checkedout() == 0
+
+
+async def test_an_ordinary_chat_is_checked_in_one_transaction(attempt_environment):
+    e = attempt_environment
+    attempt = await e.host.capture(e.link, thread_id="original-thread", endpoint_id=e.client.endpoint_id)
+    async with watched(e.db.engine) as seen:
+        await attempt.admission.authorize("run_create")
+    assert (len(seen.statements), len(seen.transactions)) == (4, 1)
+
+
+async def test_the_machine_is_asked_without_a_connection_held_and_every_fact_is_read_again_after_it(synth, monkeypatch):
+    """The machine reads on its own and may take a while: what the person may do is asked again then."""
+    e, held = synth, []
+    machine = e.live.authority.admit_synth
+
+    async def asked(view):
+        held.append(e.db.engine.pool.checkedout())
+        await machine(view)
+        put_back.append(await take_away(e, "access"))
+
+    monkeypatch.setattr(e.live.authority, "admit_synth", asked)
+    put_back = []
+    assert await refused(await captured(e), "run_create")
+    assert held == [0]
+
+
+async def test_a_provider_of_rights_is_asked_without_a_connection_held(synth, monkeypatch):
+    from app.gateway import authz
+
+    e, held = synth, []
+    await with_rows(e, monkeypatch)
+    attempt = await captured(e)
+    asked = authz._aget_cached_route_provider
+
+    async def provider(config):
+        held.append(e.db.engine.pool.checkedout())
+        return await asked(config)
+
+    monkeypatch.setattr(authz, "_aget_cached_route_provider", provider)
+    await attempt.admission.authorize("run_create")
+    assert held and set(held) == {0}
+
+
+async def test_the_way_to_the_run_is_checked_sixteen_times(chat, monkeypatch):
+    """Before each effect and after each wait. Fewer needs a reason in the pull request, not only a smaller number."""
+    from app.telegram_bots.publication_authority import _Admission
+
+    await chat.say(8000, "The first makes the conversation")
+    await chat.finish()
+    checks, check, started, start = [], _Admission.authorize, [], chat.gateway.start
+
+    async def counted(self, operation):
+        if not started:
+            checks.append(operation)
+        await check(self, operation)
+
+    monkeypatch.setattr(_Admission, "authorize", counted)
+    monkeypatch.setattr(chat.gateway, "start", lambda *args: (started.append(True), start(*args)))
+    await chat.say(8001, "Good morning")
+    assert (len(checks), checks.count("run_create"), checks.count("thread_read"), checks.count("run_read")) == (16, 8, 6, 2)
+
+
+@pytest.mark.parametrize("number", range(1, 9))
+async def test_access_lost_between_two_checks_stops_the_message_at_the_next_one(chat, monkeypatch, number):
+    """``number`` counts the checks that lead to the run: from the reservation to the request itself."""
+    from app.telegram_bots.publication_authority import _Admission
+
+    await chat.say(8000, "The first makes the conversation")
+    await chat.finish()
+    checks, check, sent = [], _Admission.authorize, asyncio.Event()
+
+    async def before(self, operation):
+        if operation == "run_create" and not sent.is_set():
+            checks.append(operation)
+            if len(checks) == number:
+                async with chat.e.db.sessions.begin() as writer:
+                    await writer.execute(chat.e.db.access_lost())
+                sent.set()
+                with pytest.raises(ChannelExecutionProtocolError):
+                    await check(self, operation)
+                raise ChannelExecutionProtocolError()
+        await check(self, operation)
+
+    monkeypatch.setattr(_Admission, "authorize", before)
+    runs = len(chat.gateway.runs)
+    await chat.say(8001, "Good morning", admitted=False)
+    async with asyncio.timeout(20):
+        await sent.wait()
+    await asyncio.sleep(0.2)
+    assert len(checks) == number and len(chat.gateway.runs) == runs

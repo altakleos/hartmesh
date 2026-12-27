@@ -36,6 +36,7 @@ from app.telegram_bots.token_pattern import TOKEN_BODY
 from deerflow.agent_instances import agent_access
 from deerflow.persistence.channel_connections.model import ChannelConnectionRow, ChannelConversationRow, ChannelCredentialRow, ChannelOAuthStateRow
 from deerflow.persistence.channel_connections.sql import ChannelConnectionRepository
+from deerflow.persistence.readers import lent_or_own
 from deerflow.persistence.telegram_bots.model import (
     TelegramAccountRow,
     TelegramAssistantAddRow,
@@ -857,8 +858,8 @@ class BotLinkRepository:
             await session.flush()
             return _snapshot(row)
 
-    async def update_if_current(self, link_id: str, *, token_revision: int, **facts) -> BotLink | None:
-        """Publish only captured transport status, or guard a result without a write."""
+    async def update_if_current(self, link_id: str, *, token_revision: int, session: AsyncSession | None = None, **facts) -> BotLink | None:
+        """Publish only captured transport status, or guard a result without a write. A lent ``session`` is for the guard."""
         if type(token_revision) is not int or token_revision < 0:
             raise ValueError("invalid-token-revision")
         dates = {"last_ok_at", "last_update_at", "last_error_at"}
@@ -877,9 +878,11 @@ class BotLinkRepository:
                 raise ValueError("invalid-error-classification")
         if not facts:
             # A guard writes nothing, and a poll cycle guards six times, so it waits for no writer.
-            async with reader_session(self.session_factory) as session:
-                row = await session.get(TelegramBotLinkRow, link_id)
+            async with lent_or_own(session, self.session_factory) as reader:
+                row = await reader.get(TelegramBotLinkRow, link_id, populate_existing=True)
                 return _snapshot(row) if row is not None and row.token_revision == token_revision else None
+        if session is not None:
+            raise ValueError("a status write opens its own transaction")
         from deerflow.utils.file_io import await_drained
 
         # A cancelled native SELECT inside the SQLite writer can retain its lock

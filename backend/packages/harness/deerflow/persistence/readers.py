@@ -21,6 +21,19 @@ async def reader_session(sessions: async_sessionmaker[AsyncSession]) -> AsyncIte
 
 
 @asynccontextmanager
+async def lent_or_own(session: AsyncSession | None, sessions: async_sessionmaker[AsyncSession]) -> AsyncIterator[AsyncSession]:
+    """The session that the caller lends, which stays open, or a reader of our own.
+
+    A query on a lent session names ``populate_existing``: the caller may hold the row from an earlier query.
+    """
+    if session is not None:
+        yield session
+        return
+    async with reader_session(sessions) as own:
+        yield own
+
+
+@asynccontextmanager
 async def one_moment(sessions: async_sessionmaker[AsyncSession]) -> AsyncIterator[AsyncSession]:
     """A session whose queries all see the database as it was at the first of them. For reading only.
 
