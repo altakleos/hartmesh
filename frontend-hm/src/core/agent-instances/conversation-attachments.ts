@@ -168,12 +168,17 @@ export function useConversationAttachments({
     stored.has(mapping.current.parts.get(part.id) ?? "") ? [] : [part.id],
   );
   /**
-   * The files of the message that are not taken: refused, failed or on their
-   * way. One held back until an answer ends counts as taken.
+   * The browser files that wait for an answer to end before they go up. Told in
+   * the render that holds them back, before the effect above has seen them.
    */
-  const untakenPartIds = unsavedPartIds.filter(
-    (id) => mapping.current.parts.get(id) !== null,
-  );
+  const heldPartIds =
+    deferUploads && enabled && instanceId
+      ? attachments.files.flatMap((part) =>
+          part.file instanceof File && !mapping.current.parts.get(part.id)
+            ? [part.id]
+            : [],
+        )
+      : [];
   const uploading =
     transfers.rows.some((row) => row.status === "uploading") ||
     (!!instanceId &&
@@ -215,7 +220,7 @@ export function useConversationAttachments({
     uploading,
     pendingPartIds,
     unsavedPartIds,
-    untakenPartIds,
+    heldPartIds,
     capture,
     restoreFiles,
     remove,

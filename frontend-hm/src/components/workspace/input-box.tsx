@@ -4116,7 +4116,7 @@ export function InputBox({
                     }
                     close={() => setOpenPicker(null)}
                     onSaved={(file, sourceTitle) => {
-                      personAttached.report([file.filename]);
+                      personAttached.reportSaved(file.filename);
                       if (agentFiles) {
                         agentFiles.restoreFiles([file]);
                       } else if (sourceTitle !== undefined) {

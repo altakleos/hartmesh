@@ -1,6 +1,12 @@
 import { mkdirSync } from "node:fs";
 
-import { expect, test, type Locator, type Page } from "@playwright/test";
+import {
+  expect,
+  test,
+  type Locator,
+  type Page,
+  type Route,
+} from "@playwright/test";
 
 import { synthURL } from "../../src/core/agent-instances/addresses";
 import type { NeededService } from "../../src/core/agent-instances/needed-services";
@@ -572,43 +578,81 @@ test("nobody leaves for a service before the file they gave is there @phone", as
   await expect(page.getByText("Allow it?")).toBeVisible();
 });
 
-test("nobody leaves for a service before a file for the message is noted @phone", async ({
-  page,
-  baseURL,
-}) => {
-  const { state, open } = await arrange(page, baseURL!, shop(), {
-    needs: [LIST, NEED],
+/**
+ * Two message files chosen while the upload is held, and the person on the way
+ * to a service. Each save of a note waits for the test's answer.
+ */
+async function leavingWithFiles(page: Page, baseURL: string) {
+  const PRICES: SynthNeed = {
+    file: { en: "A price list", zh: "价目表" },
+    for: "message",
+  };
+  const { state, open } = await arrange(page, baseURL, shop(), {
+    needs: [LIST, PRICES, NEED],
   });
-  let done: () => void = () => undefined;
-  state.uploadGate = new Promise<void>((resolve) => (done = resolve));
-  const noted: string[] = [];
-  await page.route("**/api/agent-instances/*/job/files/0", (route) => {
-    noted.push((route.request().postDataJSON() as { name: string }).name);
-    return route.fulfill({ status: 204 });
+  let upload: () => void = () => undefined;
+  state.uploadGate = new Promise<void>((resolve) => (upload = resolve));
+  const notes = new Map<string, Route>();
+  await page.route("**/api/agent-instances/*/job/files/*", (route) => {
+    notes.set((route.request().postDataJSON() as { name: string }).name, route);
   });
   await open();
-  const chooser = page.waitForEvent("filechooser");
-  await page.getByRole("button", { name: "Add a file: A seed list" }).click();
-  await (
-    await chooser
-  ).setFiles({
-    name: "seeds.txt",
-    mimeType: "text/plain",
-    buffer: Buffer.from("Beans"),
-  });
+  for (const [need, name] of [
+    ["A seed list", "seeds.txt"],
+    ["A price list", "prices.txt"],
+  ] as const) {
+    const chooser = page.waitForEvent("filechooser");
+    await page.getByRole("button", { name: `Add a file: ${need}` }).click();
+    await (
+      await chooser
+    ).setFiles({ name, mimeType: "text/plain", buffer: Buffer.from("Beans") });
+  }
   await page.getByRole("button", { name: words.en.connect }).click();
+  const asked = page.waitForResponse("**/sign-in");
   await page
     .getByRole("dialog", { name: words.en.question })
     .getByRole("button", { name: words.en.next, exact: true })
     .click();
-  // Long enough for a page that does not wait.
-  await page.waitForTimeout(500);
+  await asked;
+  upload();
+  // Both are saved in the conversation, and both notes are under way: a page
+  // that had not waited for the files would be gone before it noted them.
+  await expect.poll(() => [...notes.keys()].sort()).toHaveLength(2);
+  const answer = (name: string, status: number) =>
+    notes
+      .get(name)!
+      .fulfill(status === 204 ? { status } : { status, json: {} });
+  return { answer };
+}
+
+test("nobody leaves for a service before the files for the message are noted @phone", async ({
+  page,
+  baseURL,
+}) => {
+  const { answer } = await leavingWithFiles(page, baseURL!);
   await expect(page.getByText("Allow it?")).toHaveCount(0);
-  expect(noted).toEqual([]);
-  done();
+  await answer("prices.txt", 204);
+  await answer("seeds.txt", 204);
   await expect(page.getByText("Allow it?")).toBeVisible();
-  expect(noted).toEqual(["seeds.txt"]);
 });
+
+for (const [lost, kept] of [
+  ["seeds.txt", "prices.txt"],
+  ["prices.txt", "seeds.txt"],
+] as const)
+  test(`the page stays when the note of ${lost} cannot be saved`, async ({
+    page,
+    baseURL,
+  }) => {
+    const { answer } = await leavingWithFiles(page, baseURL!);
+    await answer(kept, 204);
+    await answer(lost, 500);
+    // Said on the card, behind the question.
+    await expect(
+      page.getByText("That could not be saved. Try again."),
+    ).toBeVisible();
+    await expect(page.getByText("Allow it?")).toHaveCount(0);
+  });
 
 for (const [language, copy] of Object.entries(words) as ["en" | "zh", Copy][])
   test(`a file refused while the question is open is said there, ${language} @phone`, async ({

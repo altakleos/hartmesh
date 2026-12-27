@@ -98,20 +98,28 @@ export type TextInputContext = {
  * What the person attaches by an act of theirs, as they do it: choosing,
  * pasting, dropping or picking a saved file. What a draft, a refused message or
  * a continued conversation puts back into the message is never told here.
- * A file of the browser's is told as itself, so that it can be found among the
- * message's attachments; it may still be refused. A saved file is its name.
  */
 export type PersonAttached = {
-  report: (files: (File | string)[]) => void;
-  subscribe: (listener: (files: (File | string)[]) => void) => () => void;
+  /**
+   * Files of the browser's, told as themselves so that they can be found among
+   * the message's attachments: any of them may still be refused.
+   */
+  report: (files: File[]) => void;
+  /** A file that is saved already, by its name. */
+  reportSaved: (name: string) => void;
+  subscribe: (listener: (told: Attached) => void) => () => void;
 };
 
+export type Attached = { files: File[] } | { saved: string };
+
 function createPersonAttached(): PersonAttached {
-  const listeners = new Set<(files: (File | string)[]) => void>();
+  const listeners = new Set<(told: Attached) => void>();
+  const tell = (told: Attached) => {
+    for (const listener of listeners) listener(told);
+  };
   return {
-    report: (files) => {
-      for (const listener of listeners) listener(files);
-    },
+    report: (files) => tell({ files }),
+    reportSaved: (name) => tell({ saved: name }),
     subscribe: (listener) => {
       listeners.add(listener);
       return () => void listeners.delete(listener);
@@ -989,9 +997,7 @@ export const PromptInputTextarea = ({
         : files;
       if (accepted.length > 0) {
         attachments.add(accepted);
-        controller?.personAttached.report(
-          Array.from(accepted, (file) => file.name),
-        );
+        controller?.personAttached.report(accepted);
       }
     }
   };
