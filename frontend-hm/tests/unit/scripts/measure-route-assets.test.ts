@@ -5,6 +5,7 @@ import {
   createBuildEnvironment,
   evaluateBudgets,
   evaluateDictionary,
+  evaluateStylesheet,
   extractAssetPaths,
   formatMeasurementSummary,
   ROUTES,
@@ -66,6 +67,19 @@ describe("route asset measurement", () => {
     expect(result).toEqual([
       "/ css: 101 bytes exceeds 100 bytes by 1 byte",
       "/en/docs js: 301 bytes exceeds 300 bytes by 1 byte",
+    ]);
+  });
+
+  it("holds New chat's stylesheet to its budget and leaves its scripts", () => {
+    const budgets = { "/workspace/chats/new": { css: 100, js: 200 } };
+
+    expect(
+      evaluateStylesheet(
+        { "/workspace/chats/new": { css: 101, js: 999 } },
+        budgets,
+      ),
+    ).toEqual([
+      "/workspace/chats/new css: 101 bytes exceeds 100 bytes by 1 byte",
     ]);
   });
 

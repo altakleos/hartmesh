@@ -5,6 +5,8 @@
 @source not "../../tests";
 /* The demo's files draw in their own frames and use none of these styles. */
 @source not "../../public/demo";
+/* Prose names classes that no element has. */
+@source not "../../**/*.md";
 @source "../../node_modules/streamdown/dist/*.js";
 @source "../../node_modules/@streamdown/code/dist/*.js";
 @source "../../node_modules/@streamdown/mermaid/dist/*.js";
@@ -288,22 +290,6 @@ html.dark .shiki span {
   }
   body {
     @apply bg-background text-foreground;
-  }
-
-  .container-md {
-    width: 100%;
-    @media (width >= 40rem) {
-      max-width: 40rem;
-    }
-    @media (width >= 48rem) {
-      max-width: 48rem;
-    }
-    @media (width >= 64rem) {
-      max-width: 64rem;
-    }
-    @media (width >= 80rem) {
-      max-width: 80rem;
-    }
   }
 
   .ambilight {

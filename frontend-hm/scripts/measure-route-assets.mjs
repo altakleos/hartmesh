@@ -77,6 +77,15 @@ export function evaluateBudgets(measurements, budgets) {
   return failures;
 }
 
+// CI measures the build it already has and leaves the script budgets to
+// `--check`. The stylesheet is one file for every page, so New chat's is the one
+// each page waits for.
+export function evaluateStylesheet(measurements, budgets) {
+  return evaluateBudgets(measurements, {
+    [NEW_CHAT_ROUTE]: { css: budgets[NEW_CHAT_ROUTE].css, js: Infinity },
+  });
+}
+
 export function evaluateDictionary(measurements) {
   return Object.entries(measurements).flatMap(
     ([route, { chinese, markBuilt }]) => [
@@ -337,13 +346,13 @@ async function main() {
     ...evaluateDictionary(measurements),
     ...evaluateTracingClient(measurements),
   ];
+  const budgets = JSON.parse(
+    await readFile(path.join(frontendDir, "performance-budgets.json"), "utf8"),
+  );
+  if (!check && built) {
+    failures.push(...evaluateStylesheet(measurements, budgets));
+  }
   if (check) {
-    const budgets = JSON.parse(
-      await readFile(
-        path.join(frontendDir, "performance-budgets.json"),
-        "utf8",
-      ),
-    );
     const expected = built
       ? { [NEW_CHAT_ROUTE]: budgets[NEW_CHAT_ROUTE] }
       : budgets;

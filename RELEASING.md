@@ -223,13 +223,9 @@ pnpm perf:check
 
 The browser test verifies typing, the caret and successful submission across
 three cold loads. The asset check limits the scripts the initial document links.
-CI runs only its Chinese dictionary part, on each frontend build; the size
-budgets and the browser test run nowhere but here.
-
-`pnpm perf:check` fails today, and has since v2.2.0+hartmesh.134. Every route
-links the same single Tailwind stylesheet, which is over each stylesheet budget.
-The scripts of `/login` and `/workspace/chats` are over theirs too; New chat's
-are within. The browser test passes with little room on its 25 s to Send.
+CI runs its Chinese dictionary part and New chat's stylesheet budget on each
+frontend build; the other size budgets and the browser test run nowhere but here.
+The browser test passes with little room on its 25 s to Send.
 
 ### Docker acceptance
 
