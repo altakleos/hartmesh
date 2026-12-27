@@ -1,6 +1,10 @@
 """The browser parts are cut by measured time, and every test stays in one of them."""
 
+import base64
 import importlib.util
+import io
+import json
+import zipfile
 from pathlib import Path
 
 import yaml
@@ -14,6 +18,15 @@ spec.loader.exec_module(weights)
 def test_parts_are_consecutive_cuts_of_even_time():
     assert weights.counts_for([10, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1], 2) == [1, 10]
     assert weights.counts_for([1, 1, 1], 5) == [1, 1, 1, 0, 0]
+
+
+def test_a_skipped_test_takes_no_time_rather_than_the_average(tmp_path):
+    archive = io.BytesIO()
+    with zipfile.ZipFile(archive, "w") as bundle:
+        tests = [{"path": [], "title": "runs", "outcome": "expected", "results": [{"duration": 2000}]}, {"path": [], "title": "waits", "outcome": "skipped", "results": []}]
+        bundle.writestr("a.json", json.dumps({"fileName": "a.spec.ts", "tests": tests}))
+    (tmp_path / "index.html").write_text("data:application/zip;base64," + base64.b64encode(archive.getvalue()).decode())
+    assert weights.report_durations(tmp_path) == {("a.spec.ts", "runs"): 2.0, ("a.spec.ts", "waits"): 0.0}
 
 
 def test_the_listing_is_read_in_the_order_playwright_runs_it():

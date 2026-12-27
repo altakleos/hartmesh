@@ -205,35 +205,35 @@ jobs:
           # take about as long: scripts/browser_shard_weights.py works them out.
           - name: webkit-phone-1
             project: webkit-phone
-            weights: '373:381:291:323:435'
+            weights: '378:384:293:313:435'
             shard: 1/5
             browser: webkit
             workers: 2
             minutes: 40
           - name: webkit-phone-2
             project: webkit-phone
-            weights: '373:381:291:323:435'
+            weights: '378:384:293:313:435'
             shard: 2/5
             browser: webkit
             workers: 2
             minutes: 40
           - name: webkit-phone-3
             project: webkit-phone
-            weights: '373:381:291:323:435'
+            weights: '378:384:293:313:435'
             shard: 3/5
             browser: webkit
             workers: 2
             minutes: 40
           - name: webkit-phone-4
             project: webkit-phone
-            weights: '373:381:291:323:435'
+            weights: '378:384:293:313:435'
             shard: 4/5
             browser: webkit
             workers: 2
             minutes: 40
           - name: webkit-phone-5
             project: webkit-phone
-            weights: '373:381:291:323:435'
+            weights: '378:384:293:313:435'
             shard: 5/5
             browser: webkit
             workers: 2

@@ -35,7 +35,7 @@ def listed_tests(text):
 
 
 def report_durations(folder):
-    """Seconds of each test that ran, from the HTML reports below a folder."""
+    """Seconds of each test in the HTML reports below a folder; a skipped test takes none."""
     found = {}
     for index in Path(folder).rglob("index.html"):
         data = re.search(
@@ -50,10 +50,12 @@ def report_durations(folder):
                 continue
             file = json.loads(archive.read(name))
             for test in file["tests"]:
-                if test["outcome"] != "skipped":
-                    found[
-                        (file["fileName"], " › ".join([*test["path"], test["title"]]))
-                    ] = sum(result["duration"] for result in test["results"]) / 1000
+                key = (file["fileName"], " › ".join([*test["path"], test["title"]]))
+                found[key] = (
+                    0.0
+                    if test["outcome"] == "skipped"
+                    else sum(result["duration"] for result in test["results"]) / 1000
+                )
     return found
 
 
