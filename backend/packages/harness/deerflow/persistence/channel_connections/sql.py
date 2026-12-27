@@ -30,7 +30,7 @@ from deerflow.persistence.channel_connections.model import (
     ChannelOAuthStateRow,
 )
 from deerflow.persistence.channel_runtime_configs.sql import lock_runtime_provider
-from deerflow.persistence.readers import reader_session
+from deerflow.persistence.readers import lent_or_own, reader_session
 from deerflow.persistence.user.access import disabled_at
 from deerflow.persistence.user.model import UserRow
 from deerflow.utils.time import coerce_iso
@@ -938,9 +938,10 @@ class ChannelConnectionRepository:
         external_account_id: str,
         workspace_id: str | None = None,
         status: str = "connected",
+        session: AsyncSession | None = None,
     ) -> dict[str, Any] | None:
-        async with reader_session(self.session_factory) as session:
-            result = await session.execute(
+        async with lent_or_own(session, self.session_factory) as reader:
+            result = await reader.execute(
                 select(ChannelConnectionRow)
                 .where(
                     ChannelConnectionRow.provider == provider,
@@ -950,6 +951,7 @@ class ChannelConnectionRepository:
                 )
                 .order_by(ChannelConnectionRow.updated_at.desc(), ChannelConnectionRow.id.desc())
                 .limit(1)
+                .execution_options(populate_existing=True)
             )
             row = result.scalar_one_or_none()
             return self._connection_to_dict(row) if row is not None else None

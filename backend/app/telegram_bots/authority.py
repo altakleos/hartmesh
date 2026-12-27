@@ -14,6 +14,7 @@ if TYPE_CHECKING:
     from app.telegram_bots.adapter import SendContext
     from app.telegram_bots.links import BotLink, BotLinkRepository
     from app.telegram_bots.producer import DeliveryEligibility, OutboxItem
+    from deerflow.agent_instances.contract import InstanceIdentity
     from deerflow.config.app_config import AppConfig
     from deerflow.persistence.channel_connections.sql import ChannelConnectionRepository
 
@@ -93,28 +94,39 @@ def get_local_provider():
     return provider()
 
 
-async def ceilings(owner_user_id: str, *, prepared_config: AppConfig | None = None) -> frozenset[str]:
-    """Read the live human's route ceilings without a permissive error fallback."""
+async def ceilings(owner_user_id: str, *, prepared_config: AppConfig | None = None, session: AsyncSession | None = None) -> frozenset[str]:
+    """Read the live human's route ceilings without a permissive error fallback.
+
+    A lent ``session`` has a transaction open. It gives its connection back once the account is read: the configuration
+    waits for a thread, which commands in sandboxes may hold for minutes, and a provider may need a connection itself.
+    """
     from app.gateway.auth.mode import account_refusal
     from app.gateway.authz import resolve_route_permissions
     from deerflow.config.app_config import get_app_config
 
     try:
-        user = await get_local_provider().get_user(owner_user_id)
+        if session is None:
+            user = await get_local_provider().get_user(owner_user_id)
+        else:
+            user = await get_local_provider().get_user(owner_user_id, session=session)
+            await session.rollback()
         if user is None or str(user.id) != owner_user_id or getattr(user, "disabled_at", None) is not None or getattr(user, "released_at", None) is not None:
             raise AccessOff
         config = prepared_config if prepared_config is not None else await await_drained(asyncio.to_thread(get_app_config))
         if account_refusal(user, sign_on_only_mode=config.auth.local.enabled is False) is not None:
             raise AccessOff
-        return frozenset(await resolve_route_permissions(user, is_internal=False, prepared_config=config.authorization, strict=True))
+        permissions = frozenset(await resolve_route_permissions(user, is_internal=False, prepared_config=config.authorization, strict=True))
+        if session is not None:
+            await session.connection()
+        return permissions
     except AccessOff:
         raise
     except Exception:
         raise AuthorityUnavailable from None
 
 
-async def require(owner_user_id: str, *needed: str, prepared_config: AppConfig | None = None) -> frozenset[str]:
-    permissions = await ceilings(owner_user_id, prepared_config=prepared_config)
+async def require(owner_user_id: str, *needed: str, prepared_config: AppConfig | None = None, session: AsyncSession | None = None) -> frozenset[str]:
+    permissions = await ceilings(owner_user_id, prepared_config=prepared_config, session=session)
     if not set(needed).issubset(permissions):
         raise CeilingRefused
     return permissions
@@ -321,14 +333,17 @@ class TelegramAuthority:
 
     async def admit_instance(self, link: BotLink):
         """The Gateway order: current Use, execution readiness, resident admission, free room."""
+        return await self.admit_synth(await self.instance_view(link))
+
+    async def admit_synth(self, view: InstanceIdentity) -> InstanceIdentity:
+        """The same for a synth that was just read. The machine reads and may wait on its own: lend it no session."""
         from app.gateway.storage_spaces import require_execution
         from deerflow.agent_instances.contract import AgentDenied
         from deerflow.agent_instances.resident_preparation import require_free_room
 
-        view = await self.instance_view(link)
         if view.status != "active":
             raise AgentDenied("The agent is not active")
-        await require_execution(self.app, link.agent_ref)
+        await require_execution(self.app, view.id)
         residents = getattr(self.app.state.agent_instances, "residents", None)
         if residents is not None:
             await residents.admit(view, work=False)
@@ -363,10 +378,10 @@ class TelegramAuthority:
         except Exception:
             raise AuthorityUnavailable from None
 
-    async def _connection_matches(self, link: BotLink, *, states=("connected",)) -> bool:
+    async def _connection_matches(self, link: BotLink, *, states=("connected",), session=None) -> bool:
         if self.connections is None or link.state not in states or link.chat_id is None or link.telegram_user_id is None or link.connection_id is None:
             return False
-        connection = await self.connections.find_connection_by_external_identity(provider="telegram", external_account_id=str(link.telegram_user_id), workspace_id=str(link.bot_id))
+        connection = await self.connections.find_connection_by_external_identity(provider="telegram", external_account_id=str(link.telegram_user_id), workspace_id=str(link.bot_id), session=session)
         return bool(
             connection
             and connection["id"] == link.connection_id
@@ -407,12 +422,14 @@ class TelegramAuthority:
             return "ok" if view.status == "active" else "agent_unavailable"
         return "unsupported"
 
-    async def target(self, link: BotLink) -> str:
-        """Current startup/reconcile target state; uncertainty raises, never holds."""
+    async def target(self, link: BotLink, *, needed: tuple[str, ...] = (), session=None) -> str:
+        """Current startup/reconcile target state; uncertainty raises, never holds. A lent ``session`` is for the person and the connection."""
         try:
-            await require(link.owner_user_id)
-            if link.state in {"held", "connected", "blocked"} and not await self._connection_matches(link, states=("held", "connected", "blocked")):
+            await require(link.owner_user_id, *needed, session=session)
+            if link.state in {"held", "connected", "blocked"} and not await self._connection_matches(link, states=("held", "connected", "blocked"), session=session):
                 return "held"
+            if session is not None:
+                await session.rollback()  # Its connection is not held for a file.
             return await self._supported_target(link)
         except AccessOff:
             return "held"

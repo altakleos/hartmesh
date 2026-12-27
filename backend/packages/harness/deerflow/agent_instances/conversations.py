@@ -269,13 +269,20 @@ class AgentConversations:
         except AgentDenied:
             return False
         async with self._sf() as session:
-            row = await session.scalar(
-                select(AgentInstanceRow)
-                .join(AgentConversationRow, AgentConversationRow.instance_id == AgentInstanceRow.id)
-                .join(ThreadMetaRow, ThreadMetaRow.thread_id == AgentConversationRow.thread_id)
-                .where(AgentConversationRow.thread_id == thread_id, rule)
-            )
-        return self._sound(row)
+            return await self._synth_by(session, thread_id, rule) is not None
+
+    async def _synth_by(self, session, thread_id, rule) -> InstanceIdentity | None:
+        row = await session.scalar(
+            select(AgentInstanceRow)
+            .join(AgentConversationRow, AgentConversationRow.instance_id == AgentInstanceRow.id)
+            .join(ThreadMetaRow, ThreadMetaRow.thread_id == AgentConversationRow.thread_id)
+            .where(AgentConversationRow.thread_id == thread_id, rule)
+        )
+        return InstanceIdentity.from_row(row) if self._sound(row) else None
+
+    async def synth_read_by(self, session, thread_id, user_id) -> InstanceIdentity | None:
+        """The synth of this thread if this person reads it, as ``allowed`` says; callers check that their account is on."""
+        return await self._synth_by(session, thread_id, self._read_rule(user_id)) if self.instances is not None else None
 
     async def still_allowed(self, *, actor, thread_id) -> bool | None:
         """``binding`` and ``allowed`` for a person, in one statement: a stream asks before every frame.

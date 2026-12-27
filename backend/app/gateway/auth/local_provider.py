@@ -5,6 +5,8 @@ from collections.abc import Awaitable, Callable, Collection
 from datetime import UTC, datetime
 from typing import Any
 
+from sqlalchemy.ext.asyncio import AsyncSession
+
 from app.gateway.auth.account_acts import Actor
 from app.gateway.auth.models import User
 from app.gateway.auth.password import equalize_password_timing, hash_password_async, needs_rehash, verify_password_async
@@ -71,9 +73,9 @@ class LocalAuthProvider(AuthProvider):
 
         return user
 
-    async def get_user(self, user_id: str) -> User | None:
-        """Get user by ID."""
-        return await self._repo.get_user_by_id(user_id)
+    async def get_user(self, user_id: str, *, session: AsyncSession | None = None) -> User | None:
+        """Get user by ID, in the caller's transaction if it lends one."""
+        return await (self._repo.get_user_by_id(user_id) if session is None else self._repo.get_user_by_id(user_id, session=session))
 
     async def create_user(
         self,

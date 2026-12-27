@@ -14,7 +14,7 @@ from test_work_attention_pages import work_pages as work_pages
 pytestmark = pytest.mark.asyncio
 
 TO_THE_SIGN = {"postgresql": 43, "sqlite": 50}
-TO_THE_RUN = {"postgresql": 568, "sqlite": 611}
+TO_THE_RUN = {"postgresql": 432, "sqlite": 475}
 
 
 async def test_an_ordinary_message_to_a_synth_costs_no_more_statements(chat, monkeypatch):
