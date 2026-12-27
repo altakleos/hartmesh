@@ -1,6 +1,9 @@
+import contextlib
 import threading
 import time
 from unittest.mock import MagicMock, call, patch
+
+import pytest
 
 from deerflow.agents.memory.backends.deermem.deermem.config import DeerMemConfig
 from deerflow.agents.memory.backends.deermem.deermem.core.queue import ConversationContext, MemoryUpdateQueue
@@ -355,19 +358,18 @@ def test_flush_sync_returns_false_when_flush_exceeds_timeout() -> None:
 def _run_inflight_worker(queue: MemoryUpdateQueue, release: threading.Event) -> threading.Thread:
     """Start a thread that mimics _process_queue's "pulled contexts, mid-LLM" state.
 
-    It claims ``_processing`` / ``_processing_thread`` (so the queue looks idle
-    by ``pending_count`` but a worker is in flight), blocks on ``release``,
-    then clears the flags on the way out.
+    It claims ``_processing`` (so the queue looks idle by ``pending_count`` but
+    a worker is in flight), blocks on ``release``, then clears the flag and
+    notifies waiters on the way out.
     """
 
     def _inflight() -> None:
         with queue._lock:
             queue._processing = True
-            queue._processing_thread = threading.current_thread()
         release.wait(timeout=5.0)
-        with queue._lock:
+        with queue._changed:
             queue._processing = False
-            queue._processing_thread = None
+            queue._changed.notify_all()
 
     thread = threading.Thread(target=_inflight, name="fake-inflight-worker", daemon=True)
     thread.start()
@@ -380,7 +382,7 @@ def _run_inflight_worker(queue: MemoryUpdateQueue, release: threading.Event) -> 
 def test_flush_sync_waits_for_inflight_worker_and_returns_false_if_unfinished() -> None:
     """flush_sync must not report success while an in-flight _process_queue is
     still mid-LLM-call — the contexts it already pulled out would be lost on
-    exit. It joins the in-flight worker (bounded) and returns False when the
+    exit. It waits for the in-flight worker (bounded) and returns False when the
     worker does not finish within the budget (review comment #1)."""
     queue = _queue()
     release = threading.Event()
@@ -396,8 +398,8 @@ def test_flush_sync_waits_for_inflight_worker_and_returns_false_if_unfinished() 
 
 
 def test_flush_sync_returns_true_when_inflight_worker_finishes_in_budget() -> None:
-    """When the in-flight worker finishes within the budget, flush_sync joins it
-    and reports success (review comment #1, positive case)."""
+    """When the in-flight worker finishes within the budget, flush_sync waits
+    for it and reports success (review comment #1, positive case)."""
     queue = _queue()
     release = threading.Event()
     inflight = _run_inflight_worker(queue, release)
@@ -410,7 +412,6 @@ def test_flush_sync_returns_true_when_inflight_worker_finishes_in_budget() -> No
 
     assert completed is True
     assert queue.is_processing is False
-    assert queue._processing_thread is None
 
 
 def test_flush_sync_returns_false_when_flush_raises() -> None:
@@ -544,3 +545,174 @@ def test_cancel_by_agent_does_not_touch_in_flight_batch() -> None:
         judge=True,
     )
     mock_updater.update_memory.assert_called_once()
+
+
+# ---------------------------------------------------------------------------
+# flush_sync beside other workers. Events force each order; the short joins only
+# assert that a caller is still waiting.
+# ---------------------------------------------------------------------------
+
+
+class _HeldUpdater:
+    """Holds every save until ``release``; ``saved`` lists the threads written."""
+
+    def __init__(self, *, result: bool = True) -> None:
+        self.saving = threading.Event()
+        self.release = threading.Event()
+        self.saved: list[str] = []
+        self._result = result
+
+    def update_memory(self, *, thread_id: str, **_kwargs) -> bool:
+        self.saving.set()
+        assert self.release.wait(timeout=10)
+        if self._result:
+            self.saved.append(thread_id)
+        return self._result
+
+
+def _flush_in_thread(queue: MemoryUpdateQueue, timeout: float = 30.0) -> tuple[threading.Thread, list]:
+    """Call flush_sync on a thread; record what it returned and what was saved by then."""
+    returned: list = []
+    caller = threading.Thread(target=lambda: returned.append((queue.flush_sync(timeout), list(queue._updater.saved))), daemon=True)
+    caller.start()
+    return caller, returned
+
+
+def _start(target) -> threading.Thread:
+    thread = threading.Thread(target=target, daemon=True)
+    thread.start()
+    return thread
+
+
+def test_flush_sync_waits_for_a_timer_that_takes_the_work_before_the_drain() -> None:
+    updater = _HeldUpdater()
+    queue = _queue(updater)
+    drained = threading.Event()
+    real_flush = queue.flush
+    timers = []
+
+    def _timer_first(**kwargs) -> None:
+        # flush_sync has seen no worker; the debounce timer now gets there first.
+        timers.append(_start(lambda: queue._process_queue(due_only=False)))
+        assert updater.saving.wait(timeout=10)
+        real_flush(**kwargs)
+        drained.set()
+
+    with patch.object(queue, "_schedule_timer"), patch.object(queue, "flush", _timer_first):
+        queue.add("t", ["m"])
+        caller, returned = _flush_in_thread(queue)
+        assert drained.wait(timeout=10)
+        caller.join(timeout=0.5)
+        waiting = caller.is_alive()
+        updater.release.set()
+        caller.join(timeout=10)
+        timers[0].join(timeout=10)
+
+    assert waiting
+    assert returned == [(True, ["t"])]
+
+
+def test_two_flush_sync_calls_both_wait_for_the_save() -> None:
+    updater = _HeldUpdater()
+    queue = _queue(updater)
+    with patch.object(queue, "_schedule_timer"):
+        queue.add("t", ["m"])
+        first, first_returned = _flush_in_thread(queue)
+        assert updater.saving.wait(timeout=10)
+        second, second_returned = _flush_in_thread(queue)
+        second.join(timeout=0.5)
+        waiting = first.is_alive() and second.is_alive()
+        updater.release.set()
+        first.join(timeout=10)
+        second.join(timeout=10)
+
+    assert waiting
+    assert first_returned == second_returned == [(True, ["t"])]
+
+
+def test_flush_sync_does_not_wait_for_the_thread_that_saved_to_exit() -> None:
+    updater = _HeldUpdater()
+    queue = _queue(updater)
+    leave = threading.Event()
+
+    def _long_lived() -> None:
+        # A pool thread: it outlives the flush it ran.
+        queue.flush()
+        leave.wait(timeout=60)
+
+    with patch.object(queue, "_schedule_timer"):
+        queue.add("t", ["m"])
+        worker = _start(_long_lived)
+        assert updater.saving.wait(timeout=10)
+        caller, returned = _flush_in_thread(queue)
+        updater.release.set()
+        caller.join(timeout=10)
+        returned_in_time = not caller.is_alive()
+        leave.set()
+        worker.join(timeout=10)
+
+    assert returned_in_time
+    assert returned == [(True, ["t"])]
+
+
+def test_flush_sync_also_saves_what_is_added_while_it_drains() -> None:
+    queue = _queue()
+
+    def _update(*, thread_id: str, **_kwargs) -> bool:
+        if thread_id == "first":
+            queue.add("second", ["m"])
+        return True
+
+    queue._updater.update_memory.side_effect = _update
+    with patch.object(queue, "_schedule_timer"):
+        queue.add("first", ["m"])
+        assert queue.flush_sync(10) is True
+
+    assert [c.kwargs["thread_id"] for c in queue._updater.update_memory.call_args_list] == ["first", "second"]
+
+
+@pytest.mark.parametrize(
+    ("outcome", "taken_by"),
+    [
+        (False, "drain"),
+        (False, "earlier worker"),
+        (RuntimeError("boom"), "drain"),
+        (RuntimeError("boom"), "earlier worker"),
+        # Only from the other worker: in flush_sync's own thread it would end the run.
+        (SystemExit(), "earlier worker"),
+    ],
+    ids=["refused-drain", "refused-worker", "raised-drain", "raised-worker", "killed-worker"],
+)
+def test_flush_sync_returns_false_when_a_save_fails(outcome, taken_by) -> None:
+    saving, release = threading.Event(), threading.Event()
+    queue = _queue()
+
+    def _update(**_kwargs):
+        saving.set()
+        assert release.wait(timeout=10)
+        if isinstance(outcome, BaseException):
+            raise outcome
+        return outcome
+
+    def _worker() -> None:
+        with contextlib.suppress(SystemExit):
+            queue._process_queue(due_only=False)
+
+    queue._updater.update_memory.side_effect = _update
+    returned: list[bool] = []
+    with patch.object(queue, "_schedule_timer"):
+        queue.add("t", ["m"])
+        if taken_by == "earlier worker":
+            worker = _start(_worker)
+            assert saving.wait(timeout=10)
+        caller = _start(lambda: returned.append(queue.flush_sync(30)))
+        assert saving.wait(timeout=10)
+        caller.join(timeout=0.5)
+        release.set()
+        caller.join(timeout=10)
+        if taken_by == "earlier worker":
+            worker.join(timeout=10)
+
+    assert returned == [False]
+    # The failed update is gone; a later flush has nothing left to lose.
+    assert queue.flush_sync(10) is True

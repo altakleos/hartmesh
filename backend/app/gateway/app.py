@@ -494,7 +494,7 @@ async def _shutdown_memory_backend(*, retrieval_warm_finished: bool, instance_me
                 logger.info("Memory queue flush completed within %.1fs", flush_timeout)
             else:
                 logger.warning(
-                    "Memory queue flush did not finish within %.1fs; remaining updates may be lost",
+                    "Memory queue flush did not finish saving everything within %.1fs; remaining updates may be lost",
                     flush_timeout,
                 )
     except Exception as exc:

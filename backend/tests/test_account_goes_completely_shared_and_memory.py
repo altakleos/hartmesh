@@ -424,7 +424,9 @@ def test_a_memory_update_that_waited_elsewhere_writes_nothing_afterwards(copies,
             await made.space_is_reclaimed()
             await made.finish()
             left = _folder(made)
-            assert await asyncio.to_thread(memory._queue.flush_sync, 20)
+            # The update was refused, so the flush does not call it saved.
+            assert not await asyncio.to_thread(memory._queue.flush_sync, 20)
+            assert memory._queue.pending_count == 0 and not memory._queue.is_processing
             assert model.asked == 0 and _folder(made) == left
             # For everybody else it goes on.
             shutil.rmtree(made.home / "users/ben")
