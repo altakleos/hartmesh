@@ -1,5 +1,10 @@
 import { afterEach, beforeEach, expect, test, rs } from "@rstest/core";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  focusManager,
+  onlineManager,
+  QueryClient,
+  QueryClientProvider,
+} from "@tanstack/react-query";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 
 const state = rs.hoisted(() => ({
@@ -32,6 +37,7 @@ import {
   useConversationPeople,
 } from "@/core/agent-instances/conversation-details";
 import * as synths from "@/core/agent-instances/synths";
+import { UnauthorizedError } from "@/core/api/errors";
 
 import { synthDetail } from "../../../fixtures/synth";
 
@@ -154,9 +160,13 @@ test.each([
       new api.InstanceApiError(status, "private"),
     );
     const view = show();
-    await waitFor(() => expect(view.result.current.status).toBe(expected));
+    // A 503 is tried again first.
+    await waitFor(() => expect(view.result.current.status).toBe(expected), {
+      timeout: 6_000,
+    });
     expect(view.result.current.detail).toBeNull();
   },
+  10_000,
 );
 test("reads lifecycle only for the owner of a paused synth", async () => {
   rs.mocked(synths.getSynth).mockResolvedValue({
@@ -260,4 +270,169 @@ test("a late prior binding cannot supply current details", async () => {
   finish({ ...detail, name: "Old identity" });
   await new Promise((resolve) => setTimeout(resolve, 20));
   expect(view.result.current.detail?.name).toBe("Researcher");
+});
+const lost = () => new TypeError("Failed to fetch");
+const slowly = { timeout: 6_000 };
+
+test("a lost first read is repeated by itself and shows only loading meanwhile", async () => {
+  rs.mocked(synths.getSynth).mockRejectedValueOnce(lost());
+  const view = show();
+  const seen = new Set<string>();
+  await waitFor(() => {
+    seen.add(view.result.current.status);
+    expect(view.result.current.status).toBe("ready");
+  }, slowly);
+  expect([...seen]).toEqual(["loading", "ready"]);
+  expect(synths.getSynth).toHaveBeenCalledTimes(2);
+});
+
+test.each([401, 403, 404, 409, 500])(
+  "an answer of %s is shown at once and not repeated",
+  async (status) => {
+    rs.mocked(synths.getSynth).mockRejectedValue(
+      new api.InstanceApiError(status, "private"),
+    );
+    const view = show();
+    await waitFor(
+      () => expect(view.result.current.status).not.toBe("loading"),
+      {
+        timeout: 400,
+      },
+    );
+    expect(synths.getSynth).toHaveBeenCalledTimes(1);
+  },
+);
+
+test("after the last try it says so, and returning to the page or the network reads again", async () => {
+  rs.mocked(synths.getSynth).mockRejectedValue(lost());
+  const view = show();
+  await waitFor(() => expect(view.result.current.status).toBe("error"), slowly);
+  expect(synths.getSynth).toHaveBeenCalledTimes(4);
+  rs.mocked(synths.getSynth).mockResolvedValue(detail);
+  act(() => {
+    focusManager.setFocused(false);
+    focusManager.setFocused(true);
+  });
+  await waitFor(() => expect(view.result.current.status).toBe("ready"));
+  focusManager.setFocused(undefined);
+
+  rs.mocked(synths.getSynth).mockRejectedValue(
+    new api.InstanceApiError(500, "broken"),
+  );
+  await act(async () => {
+    await view.result.current.refresh();
+  });
+  await waitFor(() => expect(view.result.current.status).toBe("error"));
+  rs.mocked(synths.getSynth).mockResolvedValue(detail);
+  act(() => {
+    onlineManager.setOnline(false);
+    onlineManager.setOnline(true);
+  });
+  await waitFor(() => expect(view.result.current.status).toBe("ready"));
+});
+
+/** A shown conversation, and a refresh that waits for the page to follow it. */
+async function refreshable() {
+  const view = show();
+  await waitFor(() => expect(view.result.current.status).toBe("ready"));
+  return { view, refresh: () => readAgain(view) };
+}
+const readAgain = (view: ReturnType<typeof show>) =>
+  act(async () => {
+    await view.result.current.refresh();
+    // The query client hands its result to React a moment later.
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  });
+
+test.each([
+  ["without an answer", lost()],
+  ["answered 503", new api.InstanceApiError(503, "down")],
+])(
+  "a refresh %s is tried again and then keeps the details",
+  async (_, error) => {
+    const { view, refresh } = await refreshable();
+    rs.mocked(synths.getSynth).mockRejectedValue(error);
+    await refresh();
+    expect(synths.getSynth).toHaveBeenCalledTimes(5);
+    expect(view.result.current.status).toBe("ready");
+    expect(view.result.current.detail).toEqual(detail);
+  },
+  10_000,
+);
+
+test("a refresh that ran out of its own time locks the box as before", async () => {
+  const { view, refresh } = await refreshable();
+  rs.mocked(synths.getSynth).mockRejectedValue(
+    new DOMException("slow", "TimeoutError"),
+  );
+  await refresh();
+  expect(view.result.current.status).toBe("error");
+  expect(view.result.current.detail).toBeNull();
+});
+
+const refusals = [
+  [new UnauthorizedError(), "error"],
+  [new api.InstanceApiError(403, "private"), "forbidden"],
+  [new api.InstanceApiError(404, "gone"), "not-found"],
+  [new api.InstanceApiError(409, "conflict"), "error"],
+  [new api.InstanceApiError(500, "broken"), "error"],
+] as const;
+
+test.each(refusals)(
+  "%s after known details stays when the next read is lost",
+  async (error, status) => {
+    const { view, refresh } = await refreshable();
+    rs.mocked(synths.getSynth).mockRejectedValue(error);
+    await refresh();
+    expect(view.result.current.status).toBe(status);
+    expect(view.result.current.detail).toBeNull();
+    rs.mocked(synths.getSynth).mockRejectedValue(lost());
+    await refresh();
+    expect(view.result.current.status).toBe(status);
+    expect(view.result.current.detail).toBeNull();
+  },
+  10_000,
+);
+
+test.each(refusals)(
+  "%s on the first read stays when the next read is lost",
+  async (error, status) => {
+    rs.mocked(synths.getSynth).mockRejectedValue(error);
+    const view = show();
+    await waitFor(() => expect(view.result.current.status).toBe(status));
+    rs.mocked(synths.getSynth).mockRejectedValue(lost());
+    await readAgain(view);
+    expect(view.result.current.status).toBe(status);
+  },
+  10_000,
+);
+
+test("known details are hidden once they may not be read", async () => {
+  const view = show();
+  await waitFor(() => expect(view.result.current.detail).toEqual(detail));
+  view.rerender({ instance: id, enabled: false, refreshKey: "idle" });
+  expect(view.result.current.detail).toBeNull();
+  expect(view.result.current.status).toBe("forbidden");
+});
+
+test("a lost lifecycle read is tried again", async () => {
+  rs.mocked(synths.getSynth).mockResolvedValue({
+    ...detail,
+    status: "suspended",
+  });
+  rs.mocked(api.getInstanceLifecycle)
+    .mockRejectedValueOnce(lost())
+    .mockResolvedValue({
+      operations: [
+        {
+          operation_id: "resuming",
+          generation: 1,
+          action: "adopt",
+          complete: false,
+        },
+      ],
+    });
+  const view = show();
+  await waitFor(() => expect(view.result.current.pending).toBe(true), slowly);
+  expect(api.getInstanceLifecycle).toHaveBeenCalledTimes(2);
 });

@@ -24,6 +24,7 @@ import {
 } from "../agent-instances/errors";
 import { cancelActiveThreadRun, getAPIClient } from "../api";
 import { fetch } from "../api/fetcher";
+import { lostReadRetry } from "../api/lost-read";
 import {
   readReconnectRun,
   rememberReconnectRun,
@@ -4327,20 +4328,6 @@ class ThreadHistoryReadError extends Error {
   }
 }
 
-/**
- * An opening conversation says within ten seconds that it could not be loaded,
- * so it does not take the query library's tries (any refusal, 7 s of pauses).
- * Only a lost request or a gateway answer is read again, after 0.5, 1 and 2 s.
- * A read that ran out of its own time is not.
- */
-function retryOpeningRead(failures: number, error: Error) {
-  const passing =
-    error instanceof TypeError ||
-    (error instanceof ThreadHistoryReadError &&
-      [502, 503, 504].includes(error.status));
-  return passing && failures < 3;
-}
-
 export function useThreadHistory(
   threadId: string,
   {
@@ -4361,10 +4348,11 @@ export function useThreadHistory(
     queryKey: threadHistoryQueryKey(threadId),
     enabled: enabled && Boolean(threadId),
     initialPageParam: null,
-    retry: initialReadDeadline ? retryOpeningRead : undefined,
-    retryDelay: initialReadDeadline
-      ? (failures) => 500 * 2 ** failures
-      : undefined,
+    // An opening conversation says within ten seconds that it could not be
+    // loaded, so it does not take the query library's tries (any refusal, 7 s
+    // of pauses).
+    retry: initialReadDeadline ? lostReadRetry.retry : undefined,
+    retryDelay: initialReadDeadline ? lostReadRetry.retryDelay : undefined,
     queryFn: async ({ pageParam, signal }) => {
       const url = buildThreadMessagesPageUrl(
         getBackendBaseURL(),

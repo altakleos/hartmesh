@@ -1,12 +1,14 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
 
+import { UnauthorizedError } from "@/core/api/errors";
+import { isLostRead, lostReadRetry } from "@/core/api/lost-read";
 import { useAuth } from "@/core/auth/AuthProvider";
 
 import { getInstanceLifecycle, InstanceApiError } from "./api";
 import type { ConversationDetailStatus } from "./conversation-presentation";
 import { hasCeiling } from "./presentation";
-import { getParticipants, getSynth, isOwner } from "./synths";
+import { getParticipants, getSynth, isOwner, type SynthDetail } from "./synths";
 
 export const CONVERSATION_PEOPLE = "conversation-people";
 
@@ -74,26 +76,49 @@ export function useConversationDetails(
   ];
   const client = useQueryClient();
   const detailKey = [...scope, "detail", fullRefusal];
+  type Read = {
+    synth: SynthDetail | null;
+    refusal: Error | null;
+    filesFull: boolean;
+  };
   const detail = useQuery({
     queryKey: detailKey,
-    queryFn: async ({ signal }) => {
-      const synth = await getSynth(instance!, signal);
-      const previous = client.getQueryData<{ filesFull: boolean }>(detailKey);
+    queryFn: async ({ signal }): Promise<Read> => {
+      // An answer that refuses is kept as what was read, so that a later lost
+      // read leaves it standing.
+      const answer = await getSynth(instance!, signal).then(
+        (synth) => ({ synth, refusal: null }),
+        (error: unknown) => {
+          if (
+            error instanceof UnauthorizedError ||
+            (error instanceof InstanceApiError && !isLostRead(error))
+          )
+            return { synth: null, refusal: error };
+          throw error;
+        },
+      );
+      const previous = client.getQueryData<Read>(detailKey);
       return {
-        synth,
+        ...answer,
         filesFull:
-          synth.home?.files_full ?? previous?.filesFull ?? fullRefusal !== null,
+          answer.synth?.home?.files_full ??
+          previous?.filesFull ??
+          fullRefusal !== null,
       };
     },
     refetchInterval: (query) =>
       (query.state.data?.filesFull ?? fullRefusal !== null) ? 30_000 : false,
     enabled: readable,
-    retry: false,
+    ...lostReadRetry,
     staleTime: 0,
     gcTime: 0,
   });
-  const current =
-    readable && !detail.isError ? (detail.data?.synth ?? null) : null;
+  // A lost refresh leaves the last answer standing, a refusal included.
+  const failure =
+    detail.isError && !(detail.data && isLostRead(detail.error))
+      ? detail.error
+      : (detail.data?.refusal ?? null);
+  const current = readable && !failure ? (detail.data?.synth ?? null) : null;
   const previous = useRef<{ scope: string; key: string } | null>(null);
   const identity = JSON.stringify([scope, readable, fullRefusal]);
   const refetch = detail.refetch;
@@ -111,7 +136,7 @@ export function useConversationDetails(
       current !== null &&
       current.status === "suspended" &&
       isOwner(current),
-    retry: false,
+    ...lostReadRetry,
     staleTime: 0,
     gcTime: 0,
     refetchInterval: (query) =>
@@ -145,11 +170,10 @@ export function useConversationDetails(
   }, [identity, lifecycle.data, lifecycle.isError, readable, refetch]);
   const status: ConversationDetailStatus = !readable
     ? "forbidden"
-    : detail.isError
-      ? detail.error instanceof InstanceApiError && detail.error.status === 404
+    : failure
+      ? failure instanceof InstanceApiError && failure.status === 404
         ? "not-found"
-        : detail.error instanceof InstanceApiError &&
-            detail.error.status === 403
+        : failure instanceof InstanceApiError && failure.status === 403
           ? "forbidden"
           : "error"
       : detail.isPending
