@@ -18,6 +18,7 @@ import shutil
 import stat
 import struct
 import subprocess
+import time
 import uuid
 from contextlib import contextmanager
 from pathlib import Path
@@ -1778,9 +1779,17 @@ def test_gateway_uid_1000_submits_and_acknowledges_actual_managed_primary(typed_
         finally:
             if handoff is not None and handoff.verified is not None and adapter is not None:
                 try:
-                    if adapter._inspect(handoff.verified.container_id) is not None:
-                        backend._run(["docker", "rm", "-f", handoff.verified.container_id], check=True, capture_output=True, text=True, timeout=30)
-                    assert adapter._inspect(handoff.verified.container_id) is None
+                    left = adapter._inspect(handoff.verified.container_id)
+                    if left is not None:
+                        os.write(2, f"Left behind in state {left['State'].get('Status')}\n".encode())
+                        removed = backend._run(["docker", "rm", "-f", handoff.verified.container_id], capture_output=True, text=True, timeout=30)
+                        if removed.returncode:
+                            os.write(2, f"docker rm -f exited {removed.returncode}: {removed.stderr.strip()}\n".encode())
+                        # Docker refuses it while its own --rm removal runs; that must still end.
+                        limit = time.monotonic() + 30
+                        while (left := adapter._inspect(handoff.verified.container_id)) is not None and left["State"].get("Status") == "removing" and time.monotonic() < limit:
+                            time.sleep(0.2)
+                    assert left is None, f"The primary stays in state {left['State'].get('Status')}"
                 except BaseException:
                     os.write(2, traceback.format_exc().encode("utf-8"))
                     exit_code = 2

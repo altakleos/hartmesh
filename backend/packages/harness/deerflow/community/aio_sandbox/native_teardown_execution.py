@@ -17,7 +17,42 @@ from .native_teardown import current_native_lease
 
 _RETIREMENT = ContextVar("native_teardown_retirement", default=None)
 _CLEANUP = ContextVar("native_teardown_capability", default=None)
+_REMOVAL_WAIT = ContextVar("native_teardown_removal_wait", default=None)
+_DOCKER_STATES = frozenset({"created", "running", "paused", "restarting", "removing", "exited", "dead"})
 logger = logging.getLogger(__name__)
+
+
+@contextmanager
+def removal_wait(ended):
+    """Cleanup inside may wait for Docker's own removal until `ended()`. Never open it where a person waits."""
+    token = _REMOVAL_WAIT.set(ended)
+    try:
+        yield
+    finally:
+        _REMOVAL_WAIT.reset(token)
+
+
+def removal_finished(backend, guard, sandbox_id, identity, name, created, *, first_stop):
+    """Whether the original ID AND name are gone, waiting shortly for a removal Docker is still doing.
+
+    Only the stop that ended the container waits; a retry of a stuck one reads once.
+    `removing` is never absence. What stays is logged with its state.
+    """
+    from .local_backend import _NATIVE_SLOT_INVENTORY_DEADLINE, _OPEN_REMOVAL_SECONDS
+
+    ended = _REMOVAL_WAIT.get()
+    if ended is None:
+        return False
+    until = time.monotonic() + (_OPEN_REMOVAL_SECONDS if first_stop else 0.0)
+    reader = NativeResourceSet(backend, guard=guard)
+    # The last read may start at `until`; it gets a second to answer.
+    reader.deadline = min(until + 1.0, _NATIVE_SLOT_INVENTORY_DEADLINE.get() or reader.deadline)
+    entry = reader.settled_container(identity, name, created, until=min(until, reader.deadline), ended=ended)
+    if entry is None:
+        return True
+    status = (entry.get("State") or {}).get("Status")
+    logger.warning("Native container of %s is still present after its stop: %s", sandbox_id, status if status in _DOCKER_STATES else "unrecognized")
+    return False
 
 
 @contextmanager
@@ -286,7 +321,8 @@ class _Capability:
             entry = entries[(kind, identity)]
             if entry is None:
                 continue
-            if kind == "container" and entry["State"]["Running"]:
+            first_stop = kind == "container" and entry["State"]["Running"]
+            if first_stop:
                 self.assert_current()
                 backend._stop_container(identity)
                 entries = NativeResourceSet(backend, guard=self.assert_current).qualify(self.record)
@@ -300,7 +336,10 @@ class _Capability:
             self.assert_current()
             result = backend._run(["docker", *(["network"] if kind == "network" else []), "rm", identity], capture_output=True, text=True, timeout=15)
             if result.returncode:
-                raise StorageHostUnqualified("Native immutable member removal is unconfirmed")
+                # Docker refuses this while its own --rm removal runs, which can begin after
+                # the read above. The refusal proves nothing: ask again, and never remove again.
+                if kind != "container" or not removal_finished(backend, self.assert_current, self.info.sandbox_id, identity, entry["Name"].removeprefix("/"), entry["Created"], first_stop=first_stop):
+                    raise StorageHostUnqualified("Native immutable member removal is unconfirmed")
         if not NativeResourceSet(backend, guard=self.assert_current).prove_absent(self.record):
             raise StorageHostUnqualified("Original native resource set remains present")
         self.assert_current()

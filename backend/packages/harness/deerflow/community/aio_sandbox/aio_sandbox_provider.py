@@ -95,7 +95,7 @@ from .local_backend import ChatMountMismatch, LocalContainerBackend, NativeSlotC
 from .native_creation import NATIVE_CREATE_RESERVATION, NativeCreateBridge, NativeCreateHandoffs, NativeCreateUnconfirmed
 from .native_retirement import NativeRetirementScope
 from .native_teardown import begin_native_lease, end_native_lease, native_cleanup
-from .native_teardown_execution import destructive_scope, eligible_teardowns, recover_teardowns, retirement_scope
+from .native_teardown_execution import destructive_scope, eligible_teardowns, recover_teardowns, removal_wait, retirement_scope
 from .owner_admission import OWNER_ADMISSION, OwnerAdmissions
 from .ownership import (
     OwnershipBackendError,
@@ -2249,9 +2249,14 @@ class AioSandboxProvider(WarmPoolLifecycleMixin[SandboxInfo], SandboxProvider):
 
     def _cleanup_idle_resources(self, idle_timeout: float) -> None:
         """Clean AIO resources idle longer than ``idle_timeout`` seconds."""
-        # Pick up containers whose peer leases expired since startup (crash path).
-        self._reconcile_orphans()
-        self._cleanup_idle_sandboxes(idle_timeout)
+        with removal_wait(self._shutdown_begun):
+            # Pick up containers whose peer leases expired since startup (crash path).
+            self._reconcile_orphans()
+            self._cleanup_idle_sandboxes(idle_timeout)
+
+    def _shutdown_begun(self) -> bool:
+        """Ends a wait for Docker's own removal: shutdown joins the idle checker for five seconds only."""
+        return self._shutdown_called
 
     # ── Ownership lease renewal ──────────────────────────────────────────
 
@@ -3803,7 +3808,7 @@ class AioSandboxProvider(WarmPoolLifecycleMixin[SandboxInfo], SandboxProvider):
         return actual
 
     def _retire_native_owner(self, scope):
-        with retirement_scope(scope):
+        with retirement_scope(scope), removal_wait(self._shutdown_begun):
             self._retire_native_owner_in_scope(scope)
 
     def _retire_native_owner_in_scope(self, scope):
@@ -4382,7 +4387,8 @@ class AioSandboxProvider(WarmPoolLifecycleMixin[SandboxInfo], SandboxProvider):
             try:
                 if actual is not None:
                     self._assert_managed_container(actual, teardown=True)
-                self._retire_unheld_container(sandbox_id, actual, actual.owner if actual is not None else known[sandbox_id])
+                with removal_wait(self._shutdown_begun):
+                    self._retire_unheld_container(sandbox_id, actual, actual.owner if actual is not None else known[sandbox_id])
             except Exception as error:  # noqa: BLE001 - one that stays must not keep the others from ending; it is counted below
                 logger.info("Sandbox %s of an account that is off is not stopped yet: %s", sandbox_id, error)
         return len(running())

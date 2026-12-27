@@ -47,6 +47,7 @@ logger = logging.getLogger(__name__)
 _AIO_DEFAULT_MAX_SHELL_SESSIONS = 10
 _START_TOKEN_LABEL = "deerflow.start_token"
 _NATIVE_SLOT_INVENTORY_DEADLINE = ContextVar("native_slot_inventory_deadline", default=None)
+# How long a stop waits for Docker to finish its own --rm removal, managed or not.
 _OPEN_REMOVAL_SECONDS = 2.0
 _PARTIAL_SET_PASSES = 3
 _PARTIAL_SET_SECONDS = 60
@@ -2343,6 +2344,16 @@ class LocalContainerBackend(SandboxBackend):
                 raise StorageHostUnqualified("Native cleanup lacks the same inspected immutable resource set")
             # Never derive restricted resources from this process's prefix or
             # configured network mode. Strict inventory qualified an open set.
+            first_stop = matches[0].running
+
+            def gone():
+                from .native_teardown_execution import removal_finished
+
+                # Docker may still be removing its --rm container, and then refuses our `rm`.
+                return self._native_primary_absent(expected, bridge) or removal_finished(
+                    self, lambda: bridge.assert_current(teardown=True), expected.sandbox_id, expected.container_id, expected.container_name, expected.created_at, first_stop=first_stop
+                )
+
             self._stop_container(expected.container_id)
             absent = self._container_absent(expected.container_id)
             if absent is False:
@@ -2355,7 +2366,7 @@ class LocalContainerBackend(SandboxBackend):
                     # this inventory. It permits no further destructive
                     # command; only fresh terminal ID AND name absence can
                     # establish completion under the retained host proof.
-                    if self._native_primary_absent(expected, bridge):
+                    if gone():
                         return DestroyOutcome.ABSENT
                     raise
                 try:
@@ -2368,7 +2379,7 @@ class LocalContainerBackend(SandboxBackend):
             elif absent is not True:
                 raise StorageHostUnqualified("Native stop has no qualified absence result")
             # A reused name is never removed or counted as the old set's absence.
-            if self._native_primary_absent(expected, bridge):
+            if gone():
                 return DestroyOutcome.ABSENT
             return DestroyOutcome.UNKNOWN
         except Exception:
