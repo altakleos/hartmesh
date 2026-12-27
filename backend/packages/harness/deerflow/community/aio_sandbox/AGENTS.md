@@ -20,6 +20,9 @@ reads, require fresh CID AND name absence with current host proof and the same
 deadline; send no additional destructive command from an ambiguous inventory.
 If auto-removal wins after stopped inventory, a failed `rm` still requires that
 same fresh absence proof; the command's error alone never settles teardown.
+Docker may still be removing then: both open and restricted cleanup wait while the
+original reads `removing`, for up to 30 s and never past the cleanup deadline.
+`removing` is not absence; past the wait the set stays tracked, counted and retried.
 Restricted sets use `native_resource_set.py` to inspect original primary, relay
 and networks, labels and exact membership. Persist the complete set before any
 effect; survivor recovery never derives identities from current names or policy.

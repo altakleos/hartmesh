@@ -112,6 +112,10 @@ class NativeResourceSet:
         except Exception as exc:
             raise StorageHostUnqualified("Native graph inspection is unconfirmed") from exc
 
+    def settled_container(self, identity, name, created):
+        """The original container once Docker is not removing it, or None when its ID and name are gone."""
+        return self._member("container", identity, name, created)
+
     def _member(self, kind, identity, name, created):
         expected_name = "/" + name if kind == "container" else name
         crossed = 0

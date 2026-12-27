@@ -300,7 +300,10 @@ class _Capability:
             self.assert_current()
             result = backend._run(["docker", *(["network"] if kind == "network" else []), "rm", identity], capture_output=True, text=True, timeout=15)
             if result.returncode:
-                raise StorageHostUnqualified("Native immutable member removal is unconfirmed")
+                # Docker refuses this while its own --rm removal runs, which can begin after
+                # the read above. The refusal proves nothing: ask again, and never remove again.
+                if kind != "container" or NativeResourceSet(backend, guard=self.assert_current).qualify(self.record)[(kind, identity)] is not None:
+                    raise StorageHostUnqualified("Native immutable member removal is unconfirmed")
         if not NativeResourceSet(backend, guard=self.assert_current).prove_absent(self.record):
             raise StorageHostUnqualified("Original native resource set remains present")
         self.assert_current()
