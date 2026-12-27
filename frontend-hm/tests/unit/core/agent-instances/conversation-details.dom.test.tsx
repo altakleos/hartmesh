@@ -1,5 +1,10 @@
 import { afterEach, beforeEach, expect, test, rs } from "@rstest/core";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  focusManager,
+  onlineManager,
+  QueryClient,
+  QueryClientProvider,
+} from "@tanstack/react-query";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 
 const state = rs.hoisted(() => ({
@@ -154,9 +159,13 @@ test.each([
       new api.InstanceApiError(status, "private"),
     );
     const view = show();
-    await waitFor(() => expect(view.result.current.status).toBe(expected));
+    // A 503 is tried again first.
+    await waitFor(() => expect(view.result.current.status).toBe(expected), {
+      timeout: 6_000,
+    });
     expect(view.result.current.detail).toBeNull();
   },
+  10_000,
 );
 test("reads lifecycle only for the owner of a paused synth", async () => {
   rs.mocked(synths.getSynth).mockResolvedValue({
@@ -261,3 +270,88 @@ test("a late prior binding cannot supply current details", async () => {
   await new Promise((resolve) => setTimeout(resolve, 20));
   expect(view.result.current.detail?.name).toBe("Researcher");
 });
+const lost = () => new TypeError("Failed to fetch");
+const slowly = { timeout: 6_000 };
+
+test("a lost first read is repeated by itself and shows only loading meanwhile", async () => {
+  rs.mocked(synths.getSynth).mockRejectedValueOnce(lost());
+  const view = show();
+  const seen = new Set<string>();
+  await waitFor(() => {
+    seen.add(view.result.current.status);
+    expect(view.result.current.status).toBe("ready");
+  }, slowly);
+  expect([...seen]).toEqual(["loading", "ready"]);
+  expect(synths.getSynth).toHaveBeenCalledTimes(2);
+});
+
+test.each([401, 403, 404, 409, 500])(
+  "an answer of %s is shown at once and not repeated",
+  async (status) => {
+    rs.mocked(synths.getSynth).mockRejectedValue(
+      new api.InstanceApiError(status, "private"),
+    );
+    const view = show();
+    await waitFor(
+      () => expect(view.result.current.status).not.toBe("loading"),
+      {
+        timeout: 400,
+      },
+    );
+    expect(synths.getSynth).toHaveBeenCalledTimes(1);
+  },
+);
+
+test("after the last try it says so, and returning to the page or the network reads again", async () => {
+  rs.mocked(synths.getSynth).mockRejectedValue(lost());
+  const view = show();
+  await waitFor(() => expect(view.result.current.status).toBe("error"), slowly);
+  expect(synths.getSynth).toHaveBeenCalledTimes(4);
+  rs.mocked(synths.getSynth).mockResolvedValue(detail);
+  act(() => {
+    focusManager.setFocused(false);
+    focusManager.setFocused(true);
+  });
+  await waitFor(() => expect(view.result.current.status).toBe("ready"));
+  focusManager.setFocused(undefined);
+
+  rs.mocked(synths.getSynth).mockRejectedValue(
+    new api.InstanceApiError(500, "broken"),
+  );
+  await act(async () => {
+    await view.result.current.refresh();
+  });
+  await waitFor(() => expect(view.result.current.status).toBe("error"));
+  rs.mocked(synths.getSynth).mockResolvedValue(detail);
+  act(() => {
+    onlineManager.setOnline(false);
+    onlineManager.setOnline(true);
+  });
+  await waitFor(() => expect(view.result.current.status).toBe("ready"));
+});
+
+test("a lost refresh keeps what was known, and a refusal never comes back by a lost one", async () => {
+  const view = show();
+  await waitFor(() => expect(view.result.current.status).toBe("ready"));
+  const refresh = () =>
+    act(async () => {
+      await view.result.current.refresh();
+    });
+
+  rs.mocked(synths.getSynth).mockRejectedValue(lost());
+  await refresh();
+  expect(synths.getSynth).toHaveBeenCalledTimes(5);
+  expect(view.result.current.status).toBe("ready");
+  expect(view.result.current.detail).toEqual(detail);
+
+  rs.mocked(synths.getSynth).mockRejectedValue(
+    new api.InstanceApiError(403, "private"),
+  );
+  await refresh();
+  await waitFor(() => expect(view.result.current.status).toBe("forbidden"));
+  expect(view.result.current.detail).toBeNull();
+  rs.mocked(synths.getSynth).mockRejectedValue(lost());
+  await refresh();
+  expect(view.result.current.status).not.toBe("ready");
+  expect(view.result.current.detail).toBeNull();
+}, 15_000);

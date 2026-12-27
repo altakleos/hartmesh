@@ -1,6 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
 
+import { isLostRead, lostReadRetry } from "@/core/api/lost-read";
 import { useAuth } from "@/core/auth/AuthProvider";
 
 import { getInstanceLifecycle, InstanceApiError } from "./api";
@@ -74,11 +75,18 @@ export function useConversationDetails(
   ];
   const client = useQueryClient();
   const detailKey = [...scope, "detail", fullRefusal];
+  type Read = { filesFull: boolean; refused?: boolean };
   const detail = useQuery({
     queryKey: detailKey,
     queryFn: async ({ signal }) => {
-      const synth = await getSynth(instance!, signal);
-      const previous = client.getQueryData<{ filesFull: boolean }>(detailKey);
+      const synth = await getSynth(instance!, signal).catch((error) => {
+        // A real answer withdraws what was known: no later lost read restores it.
+        const known = client.getQueryData<Read>(detailKey);
+        if (known && error instanceof InstanceApiError && !isLostRead(error))
+          known.refused = true;
+        throw error;
+      });
+      const previous = client.getQueryData<Read>(detailKey);
       return {
         synth,
         filesFull:
@@ -88,12 +96,19 @@ export function useConversationDetails(
     refetchInterval: (query) =>
       (query.state.data?.filesFull ?? fullRefusal !== null) ? 30_000 : false,
     enabled: readable,
-    retry: false,
+    ...lostReadRetry,
     staleTime: 0,
     gcTime: 0,
   });
-  const current =
-    readable && !detail.isError ? (detail.data?.synth ?? null) : null;
+  // A lost refresh leaves a box that worked as it was.
+  const failed =
+    detail.isError &&
+    !(
+      isLostRead(detail.error) &&
+      detail.data &&
+      !(detail.data as Read).refused
+    );
+  const current = readable && !failed ? (detail.data?.synth ?? null) : null;
   const previous = useRef<{ scope: string; key: string } | null>(null);
   const identity = JSON.stringify([scope, readable, fullRefusal]);
   const refetch = detail.refetch;
@@ -111,7 +126,7 @@ export function useConversationDetails(
       current !== null &&
       current.status === "suspended" &&
       isOwner(current),
-    retry: false,
+    ...lostReadRetry,
     staleTime: 0,
     gcTime: 0,
     refetchInterval: (query) =>
@@ -145,7 +160,7 @@ export function useConversationDetails(
   }, [identity, lifecycle.data, lifecycle.isError, readable, refetch]);
   const status: ConversationDetailStatus = !readable
     ? "forbidden"
-    : detail.isError
+    : failed
       ? detail.error instanceof InstanceApiError && detail.error.status === 404
         ? "not-found"
         : detail.error instanceof InstanceApiError &&

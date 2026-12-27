@@ -18,6 +18,10 @@ conversation. Senders come from the Gateway's stamp (`senderOf`), so nobody edit
 another person's message. Branching, adding people and leaving follow the conversation's kind.
 A line about an added person is placed by time and is no message.
 
+A synth's details are one of the reads that lock the message box. A read lost on the way is
+tried again (`core/api/lost-read.ts`), and a lost refresh keeps what was known; an answer from
+the server is never repeated and withdraws it.
+
 Publish unfinished pages together and retain expanded Done rows on refresh.
 Work routes select list, detail, form or history. All readers may delegate, start
 or resume. Only owners edit, answer and review exact statements. Owner or requester
