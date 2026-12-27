@@ -8,10 +8,14 @@ from types import SimpleNamespace
 
 import pytest
 import pytest_asyncio
+from _telegram_bot_test_support import make_update
 from _telegram_message_path import synth_path
 from _telegram_repository_test_support import db as db
 from sqlalchemy import delete, select, update
+from test_telegram_callback_commands import press
+from test_telegram_work_preview_recovery import dispatch
 from test_telegram_work_source_delivery import work_delivery as work_delivery
+from test_telegram_work_typing_prompts import clear_old
 from test_work_attention_pages import work_pages as work_pages
 
 import app.telegram_bots
@@ -102,13 +106,29 @@ def trees():
 
 
 def test_every_handler_of_typed_text_is_asked_through_the_look():
+    """What this cannot see: typed text taken inside one of these calls, taken by an entry other than
+    ``_on_text``, or run without being awaited there."""
     entry = next(node for node in ast.walk(trees()["adapter"]) if isinstance(node, ast.AsyncFunctionDef) and node.name == "_on_text")
-    names = {
-        node.targets[0].id: node.value.args[1].value for node in ast.walk(entry) if isinstance(node, ast.Assign) and isinstance(node.value, ast.Call) and ast.unparse(node.value.func) == "getattr" and isinstance(node.targets[0], ast.Name)
+    services = {
+        node.targets[0].id: node.value.args[1].value
+        for node in ast.walk(entry)
+        if isinstance(node, ast.Assign) and isinstance(node.value, ast.Call) and ast.unparse(node.value.func) == "getattr" and ast.unparse(node.value.args[0]) == "self._services"
     }
-    called = {names[node.func.value.id] for node in ast.walk(entry) if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr in {"handle", "handle_text"} and isinstance(node.func.value, ast.Name)}
-    # `_task_changes` is a method of the channel, because voice notes and files use it too.
-    assert called | {"task_changes"} == set(TAKERS) == set(ENTRY)
+    assert services == {"settings_prompts": "settings_prompts", "work_inputs": "work_text_inputs", "work_chat": "work_chat", "turns": "turns", "human_inputs": "human_inputs"}
+    awaited = {ast.unparse(node.value.func if isinstance(node.value, ast.Call) else node.value) for node in ast.walk(entry) if isinstance(node, ast.Await)}
+    assert awaited == {
+        "self._on_other_slash",
+        "look",
+        "settings_prompts.handle_text",
+        "self._task_changes",  # A method of the channel, because voice notes and files use it too.
+        "work_inputs.files.handle",  # Files, not typed text.
+        "work_chat.handle_text",
+        "work_inputs.handle_text",
+        "self._on_unsupported",
+        "human_inputs.handle_text",
+        "work_inputs.handle_untied",  # Words for a request, without a question for typing.
+        "turns.accept",
+    }, "a new handler of typed text must be one of open_questions.TAKERS"
     assert tuple(ENTRY) == TAKERS
     # A class with a text entry of its own is one of the five, or stands behind one of them.
     behind = {"AssignmentCommands"}
@@ -117,13 +137,27 @@ def test_every_handler_of_typed_text_is_asked_through_the_look():
 
 
 def test_every_place_that_opens_a_question_opens_a_known_kind():
-    places = {
-        name
-        for name, tree in trees().items()
-        for node in ast.walk(tree)
-        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "open" and ast.unparse(node.func.value).endswith("prompts") and len(node.args) == 3
-    }
-    assert places == OPENED.keys(), "a new place opens questions: name its kinds, and the handler that takes them"
+    """``Prompts.open`` is known by its receiver's name, or else by the arguments that it requires.
+
+    What this cannot see: a call that spreads those arguments from ``**`` or goes through another name for the
+    method; a kind that is passed in a variable, which ``OPENED`` states by hand; and a written kind outside
+    the call and a ``"purpose"`` entry of a dict in the module that opens it.
+    """
+    calls, parsed = [], trees()
+    for name, tree in parsed.items():
+        for node in ast.walk(tree):
+            if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "open"):
+                continue
+            keywords = {keyword.arg: keyword.value for keyword in node.keywords}
+            purpose = node.args[1] if len(node.args) > 1 else keywords.get("purpose")
+            required = {"chat_id", "message_thread_id", "message_id"} <= keywords.keys()
+            if ast.unparse(node.func.value).endswith("prompts") or (required and purpose is not None):
+                calls.append((name, purpose))
+    assert {name for name, _ in calls} == OPENED.keys(), "a new place opens questions: name its kinds, and the handler that takes them"
+    for name, kinds in OPENED.items():
+        entries = [value for node in ast.walk(parsed[name]) if isinstance(node, ast.Dict) for key, value in zip(node.keys, node.values) if isinstance(key, ast.Constant) and key.value == "purpose"]
+        written = {node.value for node in [*entries, *(purpose for module, purpose in calls if module == name)] if isinstance(node, ast.Constant)}
+        assert written <= kinds, f"{name} writes a kind of question that OPENED does not name"
     assert set().union(*OPENED.values()) == set().union(*KINDS.values())
 
 
@@ -174,8 +208,6 @@ async def test_words_for_an_assignment_reach_it_and_not_the_agent(chat, monkeypa
         return DraftAssignment(objective="Review the handbook", success_criteria="Record the corrections")
 
     monkeypatch.setattr("app.telegram_bots.assignment_requests.draft_assignment", draft)
-    from test_telegram_work_preview_recovery import dispatch
-
     await chat.say(8000, "/assign", admitted=False)
     await dispatch(chat.e, 8001)
     await chat.say(8002, "Review the handbook", admitted=False)
@@ -222,8 +254,6 @@ async def test_a_message_saved_before_a_crash_goes_the_whole_way_again(chat, mon
             raise ConnectionError("stopped here")
 
     between(monkeypatch, step)
-    from _telegram_bot_test_support import make_update
-
     first = make_update(8000, account=chat.e.link.chat_id, text="Good morning")
     with pytest.raises(ConnectionError):
         await chat.e.channel.handle_update(first)
@@ -232,6 +262,71 @@ async def test_a_message_saved_before_a_crash_goes_the_whole_way_again(chat, mon
     await chat.say(8000, "Good morning")
     assert [name for name, _ in asked] == list(TAKERS)
     assert (await saved(chat, 8000)).route_kind == "turn" and chat.gateway.posts() == 1
+
+
+async def pressed(chat, identity, kind, field=None):
+    """A press on the newest button of this kind."""
+    async with chat.e.db.sessions() as reader:
+        buttons = [row for row in await reader.scalars(select(TelegramCallbackRow).where(TelegramCallbackRow.kind == kind)) if field is None or row.payload.get("field") == field]
+    chat.request.enqueue("answerCallbackQuery", result=True)
+    await chat.e.channel.handle_update(press(chat.e, identity, buttons[-1].id, message_id=buttons[-1].message_id))
+    await chat.e.channel._drain_ingress()
+
+
+async def ask(chat, purpose):
+    """A question of this kind, shown in the chat. Those that compare times are asked as a person meets them."""
+    chat.e.clock.advance(5)
+    if purpose == "quiet_times":
+        await chat.say(8001, "/settings", admitted=False)
+        await dispatch(chat.e, 8002)
+        await pressed(chat, 8003, "settings_open", "quiet")
+        chat.request.enqueue("editMessageText", result=True)
+        chat.request.enqueue("editMessageReplyMarkup", result=True)
+        chat.e.clock.advance(5)
+        await chat.e.sender.tick()
+        await chat.e.sender.drain()
+        await pressed(chat, 8004, "settings_prompt")
+        await dispatch(chat.e, 8005)
+    elif purpose == "assign_words":
+        await chat.say(8001, "/assign", admitted=False)
+        await dispatch(chat.e, 8002)
+    elif purpose == "answer":
+        await chat.e.plans.plan(chat.e.link, request_id=chat.e.request["id"], dedupe_key="ev:" + "a" * 32)
+        await dispatch(chat.e, 8001)
+        await pressed(chat, 8002, "hi_answer")
+        await clear_old(chat.e)
+        await dispatch(chat.e, 8003)
+    else:
+        await opened(chat, purpose, 700)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("purpose", "route"),
+    [
+        ("quiet_times", "settings_input"),  # Taken as the answer.
+        ("assign_words", "work_card_hold"),  # Held, and the person is told that the question is closed.
+        ("answer", "work_card_hold"),
+        ("clarify_other", "turn"),
+        ("form_field", "turn"),
+    ],
+)
+async def test_a_question_opened_before_a_saved_message_comes_again(chat, monkeypatch, purpose, route):
+    crash = [True]
+
+    async def step():
+        if crash:
+            crash.clear()
+            raise ConnectionError("stopped here")
+
+    between(monkeypatch, step)
+    with pytest.raises(ConnectionError):
+        await chat.e.channel.handle_update(make_update(8000, account=chat.e.link.chat_id, text="Good morning"))
+    await ask(chat, purpose)
+    async with chat.e.db.sessions() as reader:
+        assert [row.payload["purpose"] for row in await reader.scalars(select(TelegramCallbackRow).where(TelegramCallbackRow.kind == "prompt", TelegramCallbackRow.consumed_at.is_(None)))] == [purpose]
+    await chat.say(8000, "Good morning", admitted=False)
+    assert (await saved(chat, 8000)).route_kind == route
 
 
 @pytest.mark.asyncio
@@ -358,8 +453,6 @@ async def test_access_that_ends_after_the_look_starts_no_run(chat, monkeypatch, 
                 await writer.execute(chat.e.db.access_lost())
             else:
                 await writer.execute(update(AgentInstanceRow).where(AgentInstanceRow.id == chat.e.link.agent_ref).values(status="suspended"))
-
-    from _telegram_bot_test_support import make_update
 
     between(monkeypatch, end)
     chat.request.enqueue("sendChatAction", result=True)
