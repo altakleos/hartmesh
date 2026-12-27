@@ -284,13 +284,14 @@ class AgentConversations:
         """The synth of this thread if this person reads it, as ``allowed`` says; callers check that their account is on."""
         return await self._synth_by(session, thread_id, self._read_rule(user_id)) if self.instances is not None else None
 
-    async def still_allowed(self, *, actor, thread_id) -> bool | None:
+    async def still_allowed(self, *, actor, thread_id, session_over=None) -> bool | None:
         """``binding`` and ``allowed`` for a person, in one statement: a stream asks before every frame.
 
         None for a thread no synth has. The host's human lookup puts the account
-        into the statement (``beside``).
+        into the statement (``beside``), and asks ``session_over`` whether that
+        account has ended the session the person reads with.
         """
-        beside_account, account_allows = await self.instances.directory.human.beside(actor)
+        beside_account, account_allows = await self.instances.directory.human.beside(actor, session_over=session_over)
         query = (
             select(and_(ThreadMetaRow.thread_id.is_not(None), self._read_rule(actor.subject_id)).label("read"), AgentInstanceRow)
             .select_from(AgentConversationRow)

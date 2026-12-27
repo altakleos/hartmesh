@@ -271,7 +271,7 @@ async def browser_stream(websocket: WebSocket, thread_id: ThreadId) -> None:
         reset_current_user(token)
         return
 
-    open_stream = OpenStream(user.id, lambda: websocket.close(code=4401))
+    open_stream = OpenStream(user.id, lambda: websocket.close(code=4401), session=(websocket.cookies.get("access_token"), getattr(user, "token_version", None)))
 
     async def _pump_frames() -> None:
         while True:

@@ -1346,12 +1346,20 @@ def human_lookup(repository):
     async def in_session(reference, session):
         return await lookup(reference, session=session)
 
-    async def beside(reference):
-        """``lookup`` as part of a caller's statement: what adds the account to it, and whether its rows say the person is one."""
+    async def beside(reference, *, session_over=None):
+        """``lookup`` as part of a caller's statement: what adds the account to it, and whether its rows say the person is one.
+
+        ``session_over`` tells of the account's ``token_version`` whether the session the person came with has ended.
+        """
         if reference.subject_id == AUTH_DISABLED_USER_ID and is_auth_disabled():
             return (lambda query: query), (lambda rows: True)
         mode = await run_file_io(auth_mode.sign_on_only)
-        return (lambda query: repository.beside_account(query, reference.subject_id)), (lambda rows: not nobody(reference, repository.account_in(rows), mode))
+
+        def allows(rows) -> bool:
+            user = repository.account_in(rows)
+            return not nobody(reference, user, mode) and not (session_over is not None and session_over(user.token_version))
+
+        return (lambda query: repository.beside_account(query, reference.subject_id)), allows
 
     async def departed(reference, *, session=None) -> bool:
         """Turned off or released. An account that is only inert is neither, nor is the

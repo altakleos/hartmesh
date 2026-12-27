@@ -604,7 +604,8 @@ docker compose --project-directory /opt/hartmesh --env-file /srv/hartmesh/.env \
   again any that is still off.
 - `end-sessions` signs one account out everywhere without turning it off and
   without touching its tokens: every open session is refused at its next
-  request and the next sign-in re-reads the claim. A run already executing
+  request and the next sign-in re-reads the claim. Answers being streamed to
+  such a session and its browser WebSocket end within seconds. A run already executing
   keeps going, because demoting someone is not removing them and their work
   is still theirs; `--end-running-work` cancels it too, reporting the same
   run counts `disable` does. Until the person signs in again, their stored

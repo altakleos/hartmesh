@@ -87,7 +87,7 @@ ROUTES = {
 
 
 @asynccontextmanager
-async def opened(case, route):
+async def opened(case, route, *, signed_in_with=(b"cookie", b"access_token=fixture")):
     """The response as it is sent: one queue item for each body chunk, None when it is over."""
     method, path = ROUTES[route]
     path = path.format(thread=case.thread_id, run=case.run_id)
@@ -111,7 +111,7 @@ async def opened(case, route):
         if message["type"] == "http.response.body" and not message.get("more_body"):
             await sent.put(None)
 
-    headers = [(b"cookie", b"access_token=fixture"), (b"content-type", b"application/json")]
+    headers = [signed_in_with, (b"content-type", b"application/json")]
     scope = {"type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1", "method": method, "scheme": "http", "path": path, "raw_path": path.encode(), "query_string": b"", "headers": headers}
     task = asyncio.create_task(case.app(scope, receive, send))
     try:
@@ -264,10 +264,9 @@ async def test_access_to_another_synth_does_not_keep_the_stream(instances, monke
         assert await frame(case, sent, "second") is None
 
 
-# What the check of a frame does not decide. The session is read when the stream
-# opens; the thread's row and the account's role say nothing about who reads a synth.
+# What the check of a frame does not decide: the thread's row and the account's role say
+# nothing about who reads a synth. An ended session: ``test_ended_session_ends_stream.py``.
 GOES_ON = {
-    "session-ended": lambda case: _change(case, _reader(case, token_version=7)),
     "thread-row-handed-over": lambda case: _change(case, update(ThreadMetaRow).where(ThreadMetaRow.thread_id == case.thread_id).values(user_id="somebody-else")),
     "role-limited": lambda case: _add(case, RoleLimitRow(issuer=ISSUER, subject="subject-1", role="user", limited_at=datetime.now(UTC))),
     "now-an-assignment-open-to-them": lambda case: _an_assignment(case, open_to_everyone=True),
