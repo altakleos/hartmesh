@@ -5,10 +5,12 @@ from sqlalchemy import select
 from app.telegram_bots.assignment_drafts import AssignmentDraft, origin_facts
 from app.telegram_bots.assignment_input_ownership import capture_basis, release_hold, require_owner, typed_basis
 from app.telegram_bots.assignment_prompt_owners import quoted_assignment_sources
+from app.telegram_bots.assignment_prompt_sources import PURPOSES
 from app.telegram_bots.assignment_typing import shown_prompt
 from app.telegram_bots.callbacks import CallbackRefused, normalize_callback_topic
 from app.telegram_bots.inbox import InboxRow
 from app.telegram_bots.links import prepare_publication_guard
+from app.telegram_bots.open_questions import asked
 from app.telegram_bots.producer import PermanentDeliveryError, ProductSourceRetired, _item
 from app.telegram_bots.work_actions import same_body
 from app.telegram_bots.work_input_capture import accepted_text
@@ -35,6 +37,7 @@ class AssignmentCommands:
         self.inputs, self.management = inputs, management
         self.closed = closed
         self.outbox, self.callbacks = inputs.outbox, inputs.callbacks
+        self.purposes = frozenset(PURPOSES) | ({"work_edit"} if management is not None else set())
 
     async def accept(self, update, link):
         command = update.message.text.lstrip().split(maxsplit=1)
@@ -104,7 +107,7 @@ class AssignmentCommands:
                 session=writer,
             )
 
-    async def handle_text(self, channel, update, link, *, guard):
+    async def handle_text(self, channel, update, link, *, guard, question=None):
         message = update.message
         if (
             link.agent_kind != "instance"
@@ -149,7 +152,7 @@ class AssignmentCommands:
                     intent = candidates[0] if len(candidates) == 1 else {}
                     prompt = await writer.get(TelegramCallbackRow, intent["prompt_id"]) if type(intent.get("prompt_id")) is str else None
                 elif quoted is None:
-                    prompt = await self.inputs.prompts.prompts.current(link, origin.chat_id, origin.message_thread_id, guard=guard, session=writer)
+                    prompt = asked(await self.inputs.prompts.prompts.current(link, origin.chat_id, origin.message_thread_id, guard=guard, session=writer), question)
                 else:
                     matches = list(
                         await writer.scalars(
@@ -164,8 +167,7 @@ class AssignmentCommands:
                         )
                     )
                     prompt = matches[0] if len(matches) == 1 else None
-                purposes = {"assign_words", "assign_done", "assign_edit"} | ({"work_edit"} if self.management is not None else set())
-                if not sources and (prompt is None or prompt.payload.get("purpose") not in purposes):
+                if not sources and (prompt is None or prompt.payload.get("purpose") not in self.purposes):
                     return await self.close_legacy_capture(link, origin, guard=guard, session=writer)
                 if parent is None and prompt is not None:
                     parent = await writer.get(TelegramOutboxRow, prompt.payload.get("anchor_outbox_id"))

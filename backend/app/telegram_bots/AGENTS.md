@@ -111,6 +111,14 @@ Work navigation, result drafts, reviews and refusals: Work guide. Read before ch
 `commands.py` handles fixed navigation and language settings only. A command closes
 only a typing prompt; `/new` and `/stop` also end the forms and cards in scope.
 
+`open_questions.look` saves typed text and reads the chat's open question once, in one
+guarded transaction, before the handlers that take answers. An ordinary message then
+skips them all. A new handler of typed text belongs in `TAKERS` and names its kinds in
+`purposes`; a kind that nobody names is put to every handler. The look carries no
+permission: a handler checks again in the transaction that acts. A question that opened
+after the look never takes the message. Replies, forwards, files and saved messages
+still go to every handler.
+
 `acts.py` atomically commits settings, exact old/new values, completed Act,
 consumed group and replacement controls. Assignment and continuation custody:
 Work guide.

@@ -137,18 +137,22 @@ async def test_changed_question_retains_untied_text_for_fresh_explicit_choice(wo
 
 @pytest.mark.asyncio
 async def test_ordinary_clarification_has_priority_over_untied_work_question(work_delivery):
+    from app.telegram_bots.callbacks import Prompts
+    from app.telegram_bots.human_input import HumanInputs
+
     e = work_delivery
     await card(e, "information")
     install_inputs(e)
     turns = SimpleNamespace(accept=AsyncMock(), retire=AsyncMock(), message_sent=Mock())
     e.channel._services.turns = turns
-    e.channel._services.human_inputs = SimpleNamespace(handle_text=AsyncMock(return_value=True))
+    e.channel._services.human_inputs = SimpleNamespace(handle_text=AsyncMock(return_value=True), purposes=HumanInputs.purposes)
+    await Prompts(e.channel._services.callbacks).open(e.link, "clarify_other", {}, chat_id=e.link.chat_id, message_thread_id=None, message_id=899)
     assert await e.channel.handle_update(incoming(message=900, update_id=2900, account=e.link.chat_id))
     await e.channel._drain_ingress()
     assert e.channel._services.human_inputs.handle_text.await_count == 1
     assert turns.accept.await_count == 0
     async with e.db.sessions() as reader:
-        assert await reader.get(TelegramInboundMarkRow, (e.link.id, 900, e.link.chat_id)) is None
+        assert (await reader.get(TelegramInboundMarkRow, (e.link.id, 900, e.link.chat_id))).route_kind is None
 
 
 @pytest.mark.asyncio

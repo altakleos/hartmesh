@@ -235,7 +235,7 @@ class ClosedSettingsProjection:
 
 
 class SettingsPrompts:
-    purpose = "quiet_times"
+    purposes = frozenset({"quiet_times"})
 
     def __init__(self, services):
         self.services = services
@@ -314,9 +314,9 @@ class SettingsPrompts:
         return self._mine(prompt)
 
     def _mine(self, prompt):
-        return prompt if prompt is not None and prompt.payload.get("purpose") == self.purpose and self.prompts.is_visible(prompt) else None
+        return prompt if prompt is not None and prompt.payload.get("purpose") in self.purposes and self.prompts.is_visible(prompt) else None
 
-    async def handle_text(self, channel, update, *, captured_link=None):
+    async def handle_text(self, channel, update, *, captured_link=None, question=None):
         link, message = deepcopy(captured_link or channel.link), update.message
         if (
             message is None
@@ -336,7 +336,7 @@ class SettingsPrompts:
             return False
         guard = self.services.commands._guard(channel, link)
 
-        async def perform():
+        async def locate():
             async with self.services.callbacks.writer(link, guard) as writer:
                 mark = await writer.get(TelegramInboundMarkRow, (link.id, message.message_id, message.chat_id))
                 if mark is not None and mark.route_kind is not None:
@@ -345,14 +345,21 @@ class SettingsPrompts:
                     prompt = self._mine(await self.prompts.get(link, mark.route_basis["settings_prompt_id"], guard=guard, session=writer))
                 else:
                     prompt = await self._addressed(writer, link, message, guard)
-                if prompt is None:
-                    return False
+                return prompt or False
+
+        async def perform():
+            prompt = await locate() if question is None else self._mine(question) or False
+            if type(prompt) is bool:
+                return prompt
             value = {"type": "text", "text": message.text}
             if message.reply_to_message is not None:
                 value["reply_to_message_id"] = message.reply_to_message.message_id
             async with self.services.callbacks.writer(link, guard) as writer:
-                origin, _ = await self.inbox.accept(link, update, sanitized_input=value, session=writer)
-                mark = (await self.inbox._rows(writer, [origin]))[0]
+                if question is None:
+                    origin, _ = await self.inbox.accept(link, update, sanitized_input=value, session=writer)
+                    mark = (await self.inbox._rows(writer, [origin]))[0]
+                else:  # The look saved this message.
+                    mark = await writer.get(TelegramInboundMarkRow, (link.id, message.message_id, message.chat_id), with_for_update=True)
                 if mark.route_kind is not None:
                     return mark.route_kind == "settings_input" or mark.route_basis.get("human_input_ui") is not None
                 if mark.route_basis.get("settings_prompt_id", prompt.id) != prompt.id:
@@ -379,7 +386,7 @@ class SettingsPrompts:
         current = await self.prompts.current(link, origin.chat_id, origin.message_thread_id, guard=guard, session=writer)
         if (
             prompt is None
-            or prompt.payload.get("purpose") != self.purpose
+            or prompt.payload.get("purpose") not in self.purposes
             or (prompt.link_id, prompt.chat_id, prompt.binding_generation, prompt.message_thread_id) != (link.id, origin.chat_id, link.binding_generation, origin.message_thread_id)
         ):
             raise CallbackRefused()
@@ -451,7 +458,7 @@ class SettingsPrompts:
             return False
         guard = self.services.commands._guard(channel, channel.link)
         prompt = await self.prompts.get(channel.link, row.payload.get("prompt_id"), guard=guard)
-        if prompt.payload.get("purpose") != self.purpose:
+        if prompt.payload.get("purpose") not in self.purposes:
             return False
         link = deepcopy(channel.link)
         guard = ClosedSettingsGuard(guard, self.services.callbacks)
@@ -522,7 +529,7 @@ class SettingsPrompts:
             return False
         async with self.services.callbacks.writer(link, guard) as writer:
             prompt = await writer.get(TelegramCallbackRow, identity, with_for_update=True, populate_existing=True)
-            if prompt is None or prompt.payload.get("purpose") != self.purpose:
+            if prompt is None or prompt.payload.get("purpose") not in self.purposes:
                 return False
             if (prompt.link_id, prompt.chat_id, prompt.binding_generation, prompt.message_thread_id) != (link.id, origin.chat_id, link.binding_generation, origin.message_thread_id):
                 raise CallbackRefused()
