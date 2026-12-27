@@ -14,6 +14,7 @@ from sqlalchemy.exc import IntegrityError
 from deerflow.agent_instances import agent_access, task_access
 from deerflow.agent_instances.contract import AgentConflict, AgentDenied, DefinitionSnapshot, InstanceIdentity, LeftConversation
 from deerflow.persistence.agent_instances.model import AgentConversationParticipantRow, AgentConversationRow, AgentInstanceRow
+from deerflow.persistence.readers import reader_session
 from deerflow.persistence.thread_meta.model import ThreadMetaRow
 from deerflow.spaces.contract import Permission, PrincipalRef
 
@@ -270,22 +271,46 @@ class AgentConversations:
         async with self._sf() as session:
             return await self._synth_by(session, thread_id, rule) is not None
 
-    @staticmethod
-    async def _synth_by(session, thread_id, rule):
+    async def _synth_by(self, session, thread_id, rule) -> InstanceIdentity | None:
         row = await session.scalar(
             select(AgentInstanceRow)
             .join(AgentConversationRow, AgentConversationRow.instance_id == AgentInstanceRow.id)
             .join(ThreadMetaRow, ThreadMetaRow.thread_id == AgentConversationRow.thread_id)
             .where(AgentConversationRow.thread_id == thread_id, rule)
         )
-        try:
-            return InstanceIdentity.from_row(row) if row is not None else None
-        except (TypeError, ValueError):
-            return None
+        return InstanceIdentity.from_row(row) if self._sound(row) else None
 
     async def synth_read_by(self, session, thread_id, user_id) -> InstanceIdentity | None:
         """The synth of this thread if this person reads it, as ``allowed`` says; callers check that their account is on."""
         return await self._synth_by(session, thread_id, self._read_rule(user_id)) if self.instances is not None else None
+
+    async def still_allowed(self, *, actor, thread_id) -> bool | None:
+        """``binding`` and ``allowed`` for a person, in one statement: a stream asks before every frame.
+
+        None for a thread no synth has. The host's human lookup puts the account
+        into the statement (``beside``).
+        """
+        beside_account, account_allows = await self.instances.directory.human.beside(actor)
+        query = (
+            select(and_(ThreadMetaRow.thread_id.is_not(None), self._read_rule(actor.subject_id)).label("read"), AgentInstanceRow)
+            .select_from(AgentConversationRow)
+            .outerjoin(AgentInstanceRow, AgentInstanceRow.id == AgentConversationRow.instance_id)
+            .outerjoin(ThreadMetaRow, ThreadMetaRow.thread_id == AgentConversationRow.thread_id)
+            .where(AgentConversationRow.thread_id == thread_id)
+        )
+        async with reader_session(self._sf) as session:
+            rows = (await session.execute(beside_account(query))).all()
+        if not rows:
+            return None
+        return bool(rows[0].read) and account_allows(rows) and self._sound(rows[0].AgentInstanceRow)
+
+    @staticmethod
+    def _sound(row) -> bool:
+        """A synth whose record is damaged is nobody's."""
+        try:
+            return row is not None and InstanceIdentity.from_row(row) is not None
+        except (TypeError, ValueError):
+            return False
 
     @classmethod
     def readable_threads(cls, user_id):

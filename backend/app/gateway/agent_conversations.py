@@ -188,6 +188,22 @@ def _chunk_without_context(chunk):
     return cleaned.encode("utf-8") if isinstance(chunk, bytes) else cleaned
 
 
+async def _require_still(request, thread_id):
+    """``require_conversation`` before one frame of a stream it admitted, with all it reads in one statement."""
+    authority = _authority(request)
+    instances = authority.instances if isinstance(authority, AgentConversations) else None
+    if instances is not None and callable(getattr(instances.directory.human, "beside", None)):
+        try:
+            actor = await _actor(request)
+        except HTTPException:
+            pass  # What this means depends on the thread, which ``require_conversation`` asks first.
+        else:
+            if await authority.still_allowed(actor=actor, thread_id=thread_id) is False:
+                raise SynthUnavailable()
+            return
+    await require_conversation(request, thread_id)
+
+
 def guard_response(request, response):
     thread_id = getattr(request.state, "agent_conversation_thread_id", None)
     iterator = getattr(response, "body_iterator", None)
@@ -198,7 +214,7 @@ def guard_response(request, response):
         try:
             async for chunk in iterator:
                 try:
-                    await require_conversation(request, thread_id)
+                    await _require_still(request, thread_id)
                 except HTTPException:
                     return
                 if (cleaned := _chunk_without_context(chunk)) is not None:

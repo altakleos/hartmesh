@@ -7,9 +7,11 @@ holds no row and there is no level. `agent_access.py` alone reads those rows:
 `access` (`owner`, `shared` or None), `owner` (who may change it), `people`,
 `has_access` and `file_rights` for SQL, `everyone`. Unknown synths and synths the
 person has no access to answer alike. `AgentConversations` (`clause`, `allowed`,
-`locked_permission`) decides who reads a conversation: a person with access who is
+`still_allowed`, `locked_permission`) decides who reads a conversation: a person with access who is
 in it (`agent_conversation_participants`, not left), or whoever reads the assignment
-when its kind is `assignment`. `task_access.py` alone decides who reads a task; ask
+when its kind is `assignment`. A stream of such a thread asks again before every
+frame, with `still_allowed`: the same rule and the account in one statement, so
+keep it one (`tests/test_stream_frame_check.py`). `task_access.py` alone decides who reads a task; ask
 it, never only `agent_access`, and list new readers in `tests/support/task_ways.txt`
 (`test_nobody_reads_anothers_task.py` asks every route). `others_tasks.py` tells the
 synth's owner only whose tasks they cannot read and how each stands, and stops the
