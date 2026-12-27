@@ -53,12 +53,14 @@ const chips = rs.hoisted(() => ({
   passages: [] as { id: string; title: string }[],
   quotes: [] as { id: string; context: unknown }[],
 }));
+const removedSaved = rs.hoisted(() => [] as string[][]);
 rs.mock("@/core/threads/composer-imports", () => ({
   useComposerImports: () => ({
     owner: {},
     chips: chips.saved,
     add: () => undefined,
-    remove: () => undefined,
+    remove: (sent: { file: { path: string } }[]) =>
+      removedSaved.push(sent.map((chip) => chip.file.path)),
   }),
 }));
 rs.mock("@/core/threads/composer-references", () => ({
@@ -85,6 +87,9 @@ type Props = {
   isLoading?: boolean;
   status?: "ready" | "streaming";
   queues?: boolean;
+  threadId?: string;
+  /** Files of a synth that are back in the box. */
+  restored?: number;
 };
 
 function compose(first: Props = { isLoading: true }) {
@@ -93,6 +98,8 @@ function compose(first: Props = { isLoading: true }) {
     isLoading = false,
     status = "ready",
     queues = false,
+    threadId = "thread-1",
+    restored,
   }: Props) => {
     const chatChoice: ChatChoice = {
       isLoading,
@@ -124,7 +131,21 @@ function compose(first: Props = { isLoading: true }) {
             >
               <PromptInputProvider>
                 <InputBox
-                  threadId="thread-1"
+                  threadId={threadId}
+                  agentFiles={
+                    restored === undefined
+                      ? undefined
+                      : {
+                          id: "letters",
+                          homeScope: "home",
+                          name: "Letters",
+                          content: null,
+                          uploading: false,
+                          restoredCount: restored,
+                          pendingPartIds: [],
+                          restoreFiles: () => undefined,
+                        }
+                  }
                   status={status}
                   context={chatChoice.context as never}
                   chatChoice={chatChoice}
@@ -173,6 +194,7 @@ beforeEach(() => {
   localStorage.clear();
   sessionStorage.clear();
   submitted.mockReset();
+  removedSaved.length = 0;
   busy.mockClear();
   // jsdom's files are not Node's blobs.
   let made = 0;
@@ -187,6 +209,16 @@ afterEach(() => {
   cleanup();
   rs.unstubAllGlobals();
 });
+
+const saved = (path: string, size = 1) => ({
+  file: { path, filename: path, size },
+  sourceTitle: "Shelves",
+});
+const sent = (call = 0) =>
+  submitted.mock.calls[call] as unknown as [
+    { text: string; files: { filename: string }[] },
+    { savedFiles?: { path: string }[]; onSent: () => void },
+  ];
 
 test("a file removed while the press waits does not go; text and added files stay as they were at the press", async () => {
   const change = compose();
@@ -216,10 +248,6 @@ test("nothing goes when all that was to be sent is removed", async () => {
 });
 
 test("a saved file, a passage and a quote removed while the press waits do not go", async () => {
-  const saved = (path: string) => ({
-    file: { path, filename: path, size: 1 },
-    sourceTitle: "Shelves",
-  });
   const passage = (id: string) => ({ id, title: id });
   const quote = (id: string) => ({
     id,
@@ -277,4 +305,157 @@ test("where a running chat takes no message, one that waited stays in the box", 
   expect(submitted).not.toHaveBeenCalled();
   expect(busy).not.toHaveBeenCalled();
   expect(box().value).toBe("Count them.");
+});
+
+test("a second press while one waits does nothing, also once a run has started", async () => {
+  const change = compose({ isLoading: true, queues: true });
+  write("Count them.");
+  await press();
+  change({ isLoading: true, queues: true, status: "streaming" });
+  await press();
+  expect(busy).not.toHaveBeenCalled();
+  change({ queues: true, status: "streaming" });
+  await act(async () => undefined);
+  expect(busy).toHaveBeenCalledTimes(1);
+  expect(submitted).not.toHaveBeenCalled();
+});
+
+test.each([
+  ["was sent", async () => undefined, {}],
+  [
+    "failed to send",
+    async () => {
+      submitted.mockRejectedValueOnce(new Error("lost"));
+    },
+    {},
+  ],
+  [
+    "was refused for a running chat",
+    async () => undefined,
+    { status: "streaming" },
+  ],
+  [
+    "was left in another chat",
+    async () => undefined,
+    { isLoading: true, threadId: "thread-2" },
+  ],
+] as const)(
+  "the box takes a press again after one that waited %s",
+  async (_, arrange, during) => {
+    await arrange();
+    const change = compose();
+    write("Count them.");
+    await press();
+    change(during);
+    await act(async () => undefined);
+    const threadId = "threadId" in during ? during.threadId : "thread-1";
+    change({ threadId });
+    await act(async () => undefined);
+    submitted.mockClear();
+    write("Again.");
+    await press();
+    expect(submitted).toHaveBeenCalledTimes(1);
+    expect(sent()[0].text).toBe("Again.");
+  },
+);
+
+test("the box takes a press again after one that had nothing left to send", async () => {
+  const change = compose();
+  attach("removed.txt");
+  await press();
+  remove("removed.txt");
+  change({});
+  await act(async () => undefined);
+  write("Again.");
+  await press();
+  expect(submitted).toHaveBeenCalledTimes(1);
+});
+
+test("a send that fails after the wait leaves what was not removed", async () => {
+  submitted.mockRejectedValueOnce(new Error("lost"));
+  const change = compose();
+  write("Count them.");
+  attach("kept.txt", "removed.txt");
+  await press();
+  remove("removed.txt");
+  change({});
+  await waitFor(() => expect(submitted).toHaveBeenCalledTimes(1));
+  await act(async () => undefined);
+  expect(box().value).toBe("Count them.");
+  expect(screen.getByLabelText("Remove kept.txt")).toBeTruthy();
+  expect(screen.queryByLabelText("Remove removed.txt")).toBeNull();
+  await press();
+  expect(sent(1)[0].files.map((file) => file.filename)).toEqual(["kept.txt"]);
+});
+
+test("nothing goes into another chat that is opened while the press waits", async () => {
+  const change = compose();
+  write("Count them.");
+  attach("kept.txt");
+  await press();
+  change({ isLoading: true, threadId: "thread-2" });
+  change({ threadId: "thread-2" });
+  await act(async () => undefined);
+  expect(submitted).not.toHaveBeenCalled();
+});
+
+test("a saved file is enough to send, and so is a synth's file that is back", async () => {
+  chips.saved = [saved("kept")];
+  let change = compose();
+  await press();
+  change({});
+  await waitFor(() => expect(submitted).toHaveBeenCalledTimes(1));
+  cleanup();
+  chips.saved = [];
+  submitted.mockClear();
+  change = compose({ isLoading: true, restored: 1 });
+  await press();
+  change({ restored: 1 });
+  await waitFor(() => expect(submitted).toHaveBeenCalledTimes(1));
+});
+
+test("a synth's file that was back and is removed while the press waits sends nothing", async () => {
+  const change = compose({ isLoading: true, restored: 1 });
+  await press();
+  change({ isLoading: true, restored: 0 });
+  change({ restored: 0 });
+  await act(async () => undefined);
+  expect(submitted).not.toHaveBeenCalled();
+});
+
+test("a removed saved file does not count toward the size limit", async () => {
+  rs.stubGlobal(
+    "fetch",
+    rs.fn(async (input: RequestInfo | URL) =>
+      (input instanceof Request ? input.url : input.toString()).endsWith(
+        "/uploads/limits",
+      )
+        ? Response.json({
+            max_files: 10,
+            max_file_size: 100,
+            max_total_size: 5,
+          })
+        : Response.json({}, { status: 404 }),
+    ),
+  );
+  chips.saved = [saved("kept", 4), saved("removed", 4)];
+  const change = compose();
+  write("Count them.");
+  await act(async () => undefined);
+  await press();
+  chips.saved = [saved("kept", 4)];
+  change({});
+  await waitFor(() => expect(submitted).toHaveBeenCalledTimes(1));
+});
+
+test("once sent, only the saved files that went are taken out of the box", async () => {
+  chips.saved = [saved("kept"), saved("removed")];
+  const change = compose();
+  write("Count them.");
+  await press();
+  chips.saved = [saved("kept"), saved("later")];
+  change({});
+  await waitFor(() => expect(submitted).toHaveBeenCalledTimes(1));
+  act(() => sent()[1].onSent());
+  expect(removedSaved).toEqual([["kept"]]);
 });

@@ -1658,16 +1658,18 @@ export function InputBox({
     threadId,
   ]);
 
-  const { isPressed: pressWaits, known: choiceKnown } = usePressWaits(
-    choiceWaits,
-    draftRenderRef.current.owner,
-  );
+  const {
+    isPressed: pressWaits,
+    known: choiceKnown,
+    waiting: aPressWaits,
+  } = usePressWaits(choiceWaits, draftRenderRef.current.owner);
   // A press that waited sends what was there when it was made and is still
   // there, with the model that is known by now.
   const attached = {
     savedFiles: imports.chips,
     passages: references.references,
     quotes: sidecar?.conversationQuotes ?? [],
+    restoredFiles: agentFiles?.restoredCount,
   };
   const sending = useRef({
     pick,
@@ -1719,7 +1721,7 @@ export function InputBox({
         !message.text.trim() &&
         !message.files.length &&
         !savedFiles.length &&
-        !agentFiles?.restoredCount
+        !attached.restoredFiles
       )
         return Promise.resolve();
       if (modelSubmitError) {
@@ -1901,7 +1903,6 @@ export function InputBox({
       draftThreadId,
       invalidateDraftSaveTimer,
       agentAttachments,
-      agentFiles?.restoredCount,
       configuredUploadLimits,
       t.uploads,
       imports,
@@ -1940,6 +1941,8 @@ export function InputBox({
 
   const handleSubmit = useCallback(
     async (message: PromptInputMessage) => {
+      // Also when a run has started meanwhile, which would queue this one first.
+      if (aPressWaits()) throw new Error("A message is waiting already.");
       if (recording) throw new Error("Recording in progress");
       if (runInputInFlight.current) throw new Error("input-in-flight");
       clearSendFailure?.();
@@ -2039,7 +2042,6 @@ export function InputBox({
         // message then goes as a press would now.
         if (sending.current.status === "streaming")
           return latestSubmit.current?.({ ...message, files });
-        message = { ...message, files };
         messageWithSlashSkill = { ...messageWithSlashSkill, files };
       }
       if (submitAction.kind === "goal") {
@@ -2113,6 +2115,7 @@ export function InputBox({
       handleGoalCommand,
       handleStopStreaming,
       choiceKnown,
+      aPressWaits,
       onBusySubmit,
       recording,
       reportUploadLimitViolations,
