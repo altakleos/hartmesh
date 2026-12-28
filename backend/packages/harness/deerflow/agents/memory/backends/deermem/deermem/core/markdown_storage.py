@@ -8,18 +8,19 @@ JSON, and a partially written summary historically raised
 ``MarkdownMemoryStorage`` keeps the same on-disk JSON as the default for full
 backward compatibility, but its loader is *tolerant*:
 
-* a corrupt or partially written summary no longer crashes the agent;
+* a corrupt or partially written summary can be rebuilt after quarantine;
 * a Markdown summary is accepted only through its fenced ```` ```memory-json ````
   block, which is parsed losslessly;
 * invalid UTF-8 bytes, or text that is neither valid JSON nor a Markdown
-  summary with a usable fenced block, trigger best-effort quarantine as
+  summary with a usable fenced block, trigger quarantine as
   ``memory.json.corrupt-<timestamp>`` before the loader returns ``None``.
   Quarantining keeps the content recoverable: returning ``None`` alone would
   make the next :meth:`save` rebuild the manifest from scratch (revision
   reset, no journal backup) and silently erase the unreadable state;
 * file-access and I/O read failures raise ``MemoryStorageCorruption``, matching
   the default storage error contract. The original file stays in place, and
-  reads and writes can be retried after access recovers.
+  reads and writes can be retried after access recovers. Quarantine failures
+  also raise rather than allowing a rebuild without preserving the original.
 
 Writes still persist JSON (the write path is untouched). Hand-edited
 Markdown files are therefore a *read-time* convenience: the next write
@@ -40,6 +41,8 @@ from typing import Any
 from .markdown_format import _parse_markdown_memory
 from .storage import FileMemoryStorage, MemoryStorageCorruption, logger
 
+_LOOKS = 3
+
 
 class MarkdownMemoryStorage(FileMemoryStorage):
     """File-backed storage whose summary loader tolerates corrupt/Markdown.
@@ -52,6 +55,17 @@ class MarkdownMemoryStorage(FileMemoryStorage):
     """
 
     def _load_memory_file(self, path: Path) -> dict[str, Any] | None:
+        # Another reader may move an unreadable summary aside under this one. Look
+        # again then: a new summary may already have been saved in its place.
+        for _ in range(_LOOKS):
+            try:
+                return self._read_summary(path)
+            except FileNotFoundError:
+                continue
+        raise MemoryStorageCorruption("Memory summary kept disappearing while being read")
+
+    def _read_summary(self, path: Path) -> dict[str, Any] | None:
+        """One look at the summary; ``FileNotFoundError`` when it was moved away meanwhile."""
         if not path.exists():
             return None
         try:
@@ -64,6 +78,8 @@ class MarkdownMemoryStorage(FileMemoryStorage):
             # summary below: preserve its bytes before allowing a rebuild.
             self._quarantine_unreadable(path)
             return None
+        except FileNotFoundError:
+            raise
         except OSError as exc:
             # A failed read does not establish that the bytes are corrupt.
             # Match the default storage error contract, preserving the file
@@ -106,6 +122,10 @@ class MarkdownMemoryStorage(FileMemoryStorage):
         try:
             path.replace(target)
             logger.warning("Quarantined unreadable memory summary")
+        except FileNotFoundError:
+            raise
         except OSError as exc:
-            # Quarantine is best-effort: keep the tolerant-read guarantee.
+            # Treating a failed quarantine as absence would let the next
+            # commit overwrite the only recoverable copy without a backup.
             logger.error("Could not quarantine unreadable memory summary (%s)", type(exc).__name__)
+            raise MemoryStorageCorruption(f"Failed to quarantine memory summary ({type(exc).__name__})") from exc

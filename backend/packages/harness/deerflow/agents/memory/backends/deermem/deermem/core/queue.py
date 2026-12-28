@@ -165,7 +165,11 @@ class MemoryUpdateQueue:
                 signals=frozenset(signals) if signals else frozenset(),
                 bypass_watermark=True,
             )
-            self._schedule_timer(0)
+            if self._processing:
+                # The worker re-arms as it ends; a timer now would only find it busy.
+                self._reprocess_pending = True
+            else:
+                self._schedule_timer(0)
 
         logger.info("Memory update queued for immediate processing on thread %s, queue size: %d", thread_id, len(self._items))
 
@@ -462,6 +466,9 @@ class MemoryUpdateQueue:
                 context.due_at = min(context.due_at, now)
             # Daemon thread: queued messages may be lost if the process exits
             # before _process_queue completes. Acceptable for best-effort memory updates.
+            if self._processing:
+                self._reprocess_pending = True
+                return
             self._schedule_timer(0)
 
     def cancel_by_agent(

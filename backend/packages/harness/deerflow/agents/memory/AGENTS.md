@@ -132,6 +132,7 @@ clear reset the threshold naturally. Retention remains unbounded and process-loc
 Regression coverage: `tests/test_memory_emergency_backlog.py`.
 `flush`, `flush_nowait`, and `flush_sync` make all pending items eligible.
 Only `flush_sync` waits: `flush` returns at once beside a busy worker.
+Beside one, `add_nowait` and `flush_nowait` start no timer: it re-arms as it ends.
 `flush_sync` returns `True` once the queue is idle, within its timeout, with no failed update
 in any batch that ran during the wait.
 Tests in `tests/test_memory_queue_deadlines.py` use a fake monotonic clock and
@@ -183,7 +184,8 @@ storage regressions belong in `tests/test_memory_storage.py`; configure a data
 root directory, not the existing manifest file. Legacy v1 reads still migrate
 and advance the revision. Invalid UTF-8 bytes and unparseable summary text are
 quarantined before rebuild. Summary read `OSError`s raise `MemoryStorageCorruption`
-and preserve the file; `save()` returns false until access recovers.
+and preserve the file; `save()` returns false until access recovers. A failed
+quarantine raises the same way (`tests/test_memory_unreadable_summary.py`).
 Summary and canonical fact reads strip a leading UTF-8 BOM; writes use UTF-8.
 Fact BOM regressions use public save/reload and preserve content and scope.
 
