@@ -380,6 +380,7 @@ jobs:
 
       - name: Install backend dependencies
         working-directory: backend
+        timeout-minutes: 5
         run: uv sync --group dev
 
       - name: Run the live real-image smoke tests

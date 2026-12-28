@@ -55,6 +55,7 @@ jobs:
           version: "0.11.1"
       - name: Install backend dependencies
         working-directory: backend
+        timeout-minutes: 5
         run: uv sync --group dev
       - name: Replay golden (backend SSE contract)
         working-directory: backend
@@ -79,6 +80,7 @@ jobs:
           version: "0.11.1"
       - name: Install backend dependencies (replay gateway)
         working-directory: backend
+        timeout-minutes: 5
         run: uv sync --group dev
       - name: Verify backend Python libraries
         working-directory: backend
@@ -93,6 +95,7 @@ jobs:
         run: corepack prepare pnpm@10.26.2 --activate
       - name: Install frontend dependencies
         working-directory: frontend-hm
+        timeout-minutes: 5
         run: pnpm install --frozen-lockfile
       - name: Install Playwright Chromium
         working-directory: frontend-hm

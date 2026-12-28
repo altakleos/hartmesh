@@ -152,6 +152,7 @@ jobs:
 
       - name: 4 Prepare the backend test environment
         working-directory: backend
+        timeout-minutes: 5
         run: uv sync --group dev
 
       - name: 5 Start the scripted model

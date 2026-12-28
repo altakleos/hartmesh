@@ -33,6 +33,7 @@ jobs:
           version: '0.11.1'
       - name: Install host dependencies
         working-directory: backend
+        timeout-minutes: 5
         run: uv sync --locked
       - name: Build and install the independent wheel
         run: |

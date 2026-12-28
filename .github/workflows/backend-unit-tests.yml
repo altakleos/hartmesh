@@ -65,6 +65,7 @@ jobs:
 
       - name: Install backend dependencies (documented default)
         working-directory: backend
+        timeout-minutes: 5
         run: uv sync --group dev
 
       - name: Collect backend tests
@@ -148,6 +149,7 @@ jobs:
 
       - name: Install backend dependencies
         working-directory: backend
+        timeout-minutes: 5
         run: uv sync --group dev --extra postgres
 
       # Only the trusted base policy can qualify a queue entry. A manual
