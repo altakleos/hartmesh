@@ -775,7 +775,12 @@ def _readme(manifest: dict[str, Any], *, own_files: int, own_bytes: int, has: di
         "- `my-files/`: the files you kept across conversations.",
         "- `my-skills/`: the skills you made.",
     ]
-    lines.append("- `memory.json`: what the assistant remembers about you." if has["memory"] else "- There is no `memory.json`: this deployment keeps no memory document to download.")
+    if has["memory"]:
+        lines.append("- `memory.json`: what the assistant remembers about you.")
+    elif has["memory_unreadable"]:
+        lines.append('- There is no `memory.json`: what the assistant remembers about you could not be read. It is listed under "Left out".')
+    else:
+        lines.append("- There is no `memory.json`: this deployment keeps no memory document to download.")
     lines.append("- `scheduled-tasks.json`: your scheduled tasks." if has["schedules"] else "- There is no `scheduled-tasks.json`: scheduled tasks are not kept on this deployment.")
     lines.append("- `agents.json` and `agents/<name>/memory.json`: your custom agents and what each remembers." if has["agents"] else "- There is no `agents.json`: custom agents are turned off on this deployment.")
     lines.append(
@@ -1303,13 +1308,16 @@ class AccountExportService:
         return [{key: row.get(key) for key in SCHEDULE_FIELDS if key in row} for row in rows]
 
     @staticmethod
-    async def _memory(user_id: str, agent_name: str | None, skipped: list[dict[str, str]]) -> dict[str, Any] | None:
-        """A memory document, or ``None``; one that cannot be read is named, and the rest still exports."""
+    async def _memory(user_id: str, agent_name: str | None, skipped: list[dict[str, str]]) -> tuple[dict[str, Any] | None, bool]:
+        """A memory document and whether reading it failed; one that cannot be read is named, and the rest still exports.
+
+        No document and no failure: the memory backend keeps none.
+        """
         try:
-            return await memory_export_document(user_id, agent_name=agent_name)
+            return await memory_export_document(user_id, agent_name=agent_name), False
         except Exception:  # noqa: BLE001 - a corrupt memory must not keep the person's other work from them
             skipped.append({"path": f"agents/{agent_name}/memory.json" if agent_name else "memory.json", "reason": "unreadable"})
-            return None
+            return None, True
 
     async def _conversation(self, job: ExportJob, parts: _Parts, record: dict[str, Any], exported_at: datetime, written: list[dict[str, Any]], skipped: list[dict[str, str]]) -> dict[str, Any] | None:
         """Write one conversation's transcripts; its manifest entry, or ``None`` when its id cannot name a folder."""
@@ -1464,7 +1472,7 @@ class AccountExportService:
             choices = await model_choices_export_document(user_id)
             if choices is not None:
                 written.append(await self._off_loop(job, parts.add_bytes, "model-choices.json", _json(choices)))
-            memory = await self._memory(user_id, None, skipped)
+            memory, memory_unreadable = await self._memory(user_id, None, skipped)
             if memory is not None:
                 written.append(await self._off_loop(job, parts.add_bytes, "memory.json", _json(memory)))
             schedules = await self._schedules(user_id)
@@ -1477,7 +1485,7 @@ class AccountExportService:
                     name = str(agent.get("name") or "")
                     if not name or _unsafe_segment(name):
                         continue
-                    remembered = await self._memory(user_id, name, skipped)
+                    remembered, _ = await self._memory(user_id, name, skipped)
                     if remembered is not None:
                         written.append(await self._off_loop(job, parts.add_bytes, f"agents/{name}/memory.json", _json(remembered)))
 
@@ -1506,6 +1514,7 @@ class AccountExportService:
                 own_bytes=own_bytes,
                 has={
                     "memory": memory is not None,
+                    "memory_unreadable": memory_unreadable,
                     "schedules": schedules is not None,
                     "agents": agents is not None,
                     "projects": projects is not None,

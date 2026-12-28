@@ -43,6 +43,7 @@ from app.gateway.artifact_archive import ArtifactArchiveError, copy_file
 from app.gateway.auth.models import User
 from app.gateway.routers import account_export as account_export_router
 from app.gateway.routers import memory as memory_router
+from deerflow.agents.memory.backends.deermem.deer_mem import DeerMem
 from deerflow.config.account_export_config import AccountExportConfig
 from deerflow.config.paths import Paths
 from deerflow.constants import BROWSER_FRAMES_DIRNAME, MCP_INTERNAL_DIRNAME, TOOL_RESULTS_DIRNAME
@@ -1229,6 +1230,96 @@ async def test_a_memory_that_cannot_be_read_is_named_and_the_rest_exports(tmp_pa
     assert job.state == "ready"
     assert _skipped(job) == {"memory.json": "unreadable", "agents/analyst/memory.json": "unreadable"}
     assert "agents.json" in _archive(job)
+
+
+MEMORY_READ = "- `memory.json`: what the assistant remembers about you."
+MEMORY_UNREADABLE = '- There is no `memory.json`: what the assistant remembers about you could not be read. It is listed under "Left out".'
+MEMORY_NOT_KEPT = "- There is no `memory.json`: this deployment keeps no memory document to download."
+
+
+def _memory_lines(entries: dict[str, bytes]) -> list[str]:
+    """What the archive's README says about ``memory.json``: the line under "What is where", then any under "Left out"."""
+    return [line for line in entries["README.md"].decode().splitlines() if line.startswith(("- `memory.json`", "- There is no `memory.json`", "- memory.json:"))]
+
+
+@pytest.mark.anyio
+async def test_the_readme_says_a_failed_memory_read_could_not_be_read(tmp_path, monkeypatch) -> None:
+    deployment = _Deployment(tmp_path, monkeypatch)
+    await _two_people(deployment)
+
+    async def _fails(user_id, *, agent_name=None):
+        raise RuntimeError("the memory service is not answering")
+
+    monkeypatch.setattr(account_export, "memory_export_document", _fails)
+
+    job = await deployment.export(PERSON_A)
+
+    entries = _archive(job)
+    assert _memory_lines(entries) == [MEMORY_UNREADABLE, "- memory.json: it could not be read"]
+    assert _skipped(job)["memory.json"] == "unreadable"
+    assert "memory.json" not in entries
+    assert "conversations/a-thread-1/transcript.md" in entries and "scheduled-tasks.json" in entries
+
+
+@pytest.mark.anyio
+async def test_the_readme_says_a_damaged_memory_file_could_not_be_read(tmp_path, monkeypatch) -> None:
+    deployment = _Deployment(tmp_path / "gateway", monkeypatch)
+    await deployment.conversation(PERSON_A, "a-thread-1", "One", [("human", "hi")])
+    manager = DeerMem(backend_config={"storage_path": str(tmp_path / "memory"), "token_counting": "char"})
+    try:
+        manager.create_fact("The ferry leaves from berth seven", user_id=A_ID)
+        document = next((tmp_path / "memory").rglob("memory.json"))
+        document.write_bytes(b'{"version": "1.0", "user": ')
+        monkeypatch.setattr(account_export, "memory_export_document", _REAL_MEMORY_EXPORT_DOCUMENT)
+        monkeypatch.setattr(memory_router, "get_memory_manager", lambda: manager)
+
+        job = await deployment.export(PERSON_A)
+    finally:
+        manager.close()
+
+    entries = _archive(job)
+    assert _memory_lines(entries) == [MEMORY_UNREADABLE, "- memory.json: it could not be read"]
+    assert _skipped(job) == {"memory.json": "unreadable"}
+    assert "memory.json" not in entries and "conversations/a-thread-1/transcript.md" in entries
+
+
+@pytest.mark.anyio
+async def test_the_readme_says_a_memory_service_without_a_document_keeps_none(tmp_path, monkeypatch) -> None:
+    class _Minimal:
+        def get_memory(self, *, user_id, agent_name=None):
+            raise NotImplementedError
+
+    deployment = _Deployment(tmp_path, monkeypatch)
+    await deployment.conversation(PERSON_A, "a-thread-1", "One", [("human", "hi")])
+    monkeypatch.setattr(account_export, "memory_export_document", _REAL_MEMORY_EXPORT_DOCUMENT)
+    monkeypatch.setattr(memory_router, "get_memory_manager", lambda: _Minimal())
+
+    job = await deployment.export(PERSON_A)
+
+    assert _memory_lines(_archive(job)) == [MEMORY_NOT_KEPT]
+    assert _skipped(job) == {}
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("agent_memory_fails", [False, True])
+async def test_the_readme_line_about_memory_follows_the_person_s_own_memory(tmp_path, monkeypatch, agent_memory_fails: bool) -> None:
+    deployment = _Deployment(tmp_path, monkeypatch)
+    await _two_people(deployment)
+
+    async def _read(user_id, *, agent_name=None):
+        if agent_name and agent_memory_fails:
+            raise RuntimeError("the agent's memory document is corrupt")
+        return deployment.memory.get((user_id, agent_name))
+
+    monkeypatch.setattr(account_export, "memory_export_document", _read)
+
+    job = await deployment.export(PERSON_A)
+
+    entries = _archive(job)
+    assert _memory_lines(entries) == [MEMORY_READ]
+    assert json.loads(entries["memory.json"]) == deployment.memory[(A_ID, None)]
+    assert _skipped(job) == ({"agents/analyst/memory.json": "unreadable"} if agent_memory_fails else {})
+    assert ("- agents/analyst/memory.json: it could not be read" in entries["README.md"].decode().splitlines()) is agent_memory_fails
 
 
 @pytest.mark.anyio
