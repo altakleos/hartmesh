@@ -71,9 +71,10 @@ prove, or one whose synth still has a run, stays pending and holds every synth.
 
 Saving, pausing or deleting a synth closes its workspace in the Gateway itself.
 `SpaceAttachments.closing` lists each such closing while it runs. A pass skips a
-listed workspace: its place stays counted, and readiness stays as it was, never
-granted. When the closing ends, the next pass follows at once; if it ended
-without proof, every synth is held from that moment.
+listed workspace: its place stays counted, and the pass grants no readiness
+unless the container was proved gone before it publishes. When the closing ends,
+the next pass follows at once; if it ended without proof, every synth is held
+from that moment.
 The existing maintenance loop also wakes after expired-run recovery. A consumed
 failed initializer starts one fresh owned pass in that invocation; an unfinished
 initializer remains owned. Successful completion wakes that same loop to consume

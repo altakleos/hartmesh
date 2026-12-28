@@ -868,7 +868,7 @@ class ResidentRuntime:
         def pass_over(claim):
             # A person's save, pause or deletion closes this workspace in this process now.
             # That closing holds the reservation a second one needs, and answers for the
-            # container itself: its place stays counted, and readiness stays as it was.
+            # container itself: its place stays counted, and only its proof lets this check grant readiness.
             closing = self.attachments.closing.get(claim.id)
             if closing is None:
                 return False

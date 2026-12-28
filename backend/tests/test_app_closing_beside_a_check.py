@@ -158,10 +158,48 @@ async def test_a_closing_under_way_never_makes_an_unready_gateway_ready(instance
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("gap", ["container_state", "confirm_resident"])
+@pytest.mark.parametrize("ended", ["shutdown", "replaced"])
+async def test_a_gateway_that_no_longer_answers_ignores_the_closing(instances, fixture, tmp_path, monkeypatch, caplog, ended):
+    async with gateway(instances, fixture, tmp_path, monkeypatch) as case:
+        saving = await case.change("suspend")
+        assert await case.host.reconcile() is True
+        with monkeypatch.context() as context:
+            if ended == "shutdown":
+                context.setattr(case.host, "_closing", True)
+            else:
+                context.setattr(case.app.state, "resident_runtime", object())
+            case.faults.append("Daemon unavailable")
+            case.stop.set()
+            assert (await asyncio.wait_for(saving, 20))["complete"] is False
+        assert "workspace unqualified" not in caplog.text and not case.wake.is_set()
+
+
+@pytest.mark.asyncio
+async def test_a_closing_that_fails_as_the_check_publishes_grants_nothing(instances, fixture, tmp_path, monkeypatch):
+    """The check can go on before the loop reports the failed closing to the Gateway."""
+    async with gateway(instances, fixture, tmp_path, monkeypatch) as case:
+        closing = case.attachments.closing[case.record.attachment_id] = asyncio.get_running_loop().create_future()
+        case.host._invalidate_workspace()
+
+        async def last_read(_app):
+            # Nothing is awaited from here to the publication.
+            del case.attachments.closing[case.record.attachment_id]
+            closing.set_result(False)
+            return case.ss.StorageState("ready")
+
+        with monkeypatch.context() as context:
+            context.setattr(case.ss, "storage_state", last_read)
+            assert await case.host.reconcile() is False and not case.host.workspace_qualified
+        await asyncio.wait_for(case.wake.wait(), 5)
+        assert not await case.ready() and case.host.registry.external_slots() == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("gap", ["container_state", "confirm_resident", "unreadable"])
 async def test_a_closing_that_begins_while_the_check_looks_at_the_workspace(instances, fixture, tmp_path, monkeypatch, caplog, gap):
     async with gateway(instances, fixture, tmp_path, monkeypatch) as case:
-        original, saving = getattr(case.attachments, gap), []
+        call = "container_state" if gap == "unreadable" else gap
+        original, saving = getattr(case.attachments, call), []
 
         async def looking(*args, **kwargs):
             if not saving:
@@ -169,9 +207,11 @@ async def test_a_closing_that_begins_while_the_check_looks_at_the_workspace(inst
                 if gap == "confirm_resident":
                     # The confirmation waits for the closing's own transaction.
                     case.stop.set()
+                if gap == "unreadable":
+                    raise RuntimeError("Docker did not answer for a container it is stopping")
             return await original(*args, **kwargs)
 
-        monkeypatch.setattr(case.attachments, gap, looking)
+        monkeypatch.setattr(case.attachments, call, looking)
         assert await case.host.reconcile() is True and await case.ready()
         assert saving and "workspace unqualified" not in caplog.text
         case.stop.set()
