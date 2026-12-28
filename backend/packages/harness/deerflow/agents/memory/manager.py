@@ -92,6 +92,18 @@ def context_query_kwargs(get_context: Callable[..., str], query: str | None) -> 
     return {}
 
 
+def takes_argument(operation: Callable[..., Any], name: str) -> bool:
+    """Whether a backend's operation names this optional argument itself.
+
+    ``**kwargs`` is not enough: such a backend may pass on, or refuse, what it does not know.
+    """
+    try:
+        parameter = inspect.signature(operation).parameters.get(name)
+    except (TypeError, ValueError):
+        return False
+    return parameter is not None and parameter.kind in (inspect.Parameter.POSITIONAL_OR_KEYWORD, inspect.Parameter.KEYWORD_ONLY)
+
+
 class MemoryCallbacks:
     """Observability hooks for memory backends. Default implementations are
     no-ops; override the ones you need. The pre-LLM-call hook
@@ -410,6 +422,11 @@ class MemoryManager(BaseModel):
         content is captured instead of lost. Default: delegate to :meth:`add`
         (backends without a debounce queue override to enqueue with nowait
         priority).
+
+        A backend that remembers how far it learned a conversation may name one more
+        argument, ``conversation: list[Any] | None = None``, and only then gets it: the
+        messages that go and those that stay, in the conversation's own order and
+        redacted like ``messages``. It is ``None`` when that order is not known.
         """
         self.add(thread_id, messages, agent_name=agent_name, user_id=user_id)
 

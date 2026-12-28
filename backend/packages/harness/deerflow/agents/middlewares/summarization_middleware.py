@@ -8,7 +8,7 @@ import html
 import logging
 import threading
 from collections import OrderedDict
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from functools import partial
 from time import monotonic
@@ -137,6 +137,9 @@ class SummarizationEvent:
     # The thread's ``imported_history`` state channel: the summarized messages
     # may no longer carry their own import marks.
     imported_history: str | None = None
+    # Both parts in the conversation's own order. ``preserved_messages`` has not got it:
+    # what is rescued from the older part stands in front there. Empty: not known.
+    conversation: tuple[AnyMessage, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -1081,7 +1084,7 @@ class DeerFlowSummarizationMiddleware(SummarizationMiddleware):
         # duplicate that work on the next attempt. Messages are still removed after
         # this returns (in _maybe_summarize), so hooks run before they are gone.
         source = imported_history_source(state)
-        self._fire_hooks(messages_to_summarize, preserved_messages, runtime, imported_history=source)
+        self._fire_hooks(messages_to_summarize, preserved_messages, runtime, imported_history=source, conversation=state["messages"])
         self._record_compaction(
             source_content_hashes,
             summary=summary,
@@ -1133,7 +1136,7 @@ class DeerFlowSummarizationMiddleware(SummarizationMiddleware):
         self._record_summary_telemetry(runtime, previous_summary, summary, len(messages_to_summarize), llm_call_skipped=llm_call_skipped)
         # Fire hooks only once a replacement summary exists (see compact_state).
         source = imported_history_source(state)
-        await self._afire_hooks(messages_to_summarize, preserved_messages, runtime, imported_history=source)
+        await self._afire_hooks(messages_to_summarize, preserved_messages, runtime, imported_history=source, conversation=state["messages"])
         self._record_compaction(
             source_content_hashes,
             summary=summary,
@@ -1225,6 +1228,7 @@ class DeerFlowSummarizationMiddleware(SummarizationMiddleware):
         runtime: Runtime,
         *,
         imported_history: str | None = None,
+        conversation: Sequence[AnyMessage] = (),
     ) -> None:
         if not self._before_summarization_hooks:
             return
@@ -1236,6 +1240,7 @@ class DeerFlowSummarizationMiddleware(SummarizationMiddleware):
             agent_name=_resolve_agent_name(runtime),
             runtime=runtime,
             imported_history=imported_history,
+            conversation=tuple(conversation),
         )
 
         for hook in self._before_summarization_hooks:
@@ -1252,6 +1257,7 @@ class DeerFlowSummarizationMiddleware(SummarizationMiddleware):
         runtime: Runtime,
         *,
         imported_history: str | None = None,
+        conversation: Sequence[AnyMessage] = (),
     ) -> None:
         """Async counterpart of :meth:`_fire_hooks`, run in a worker thread.
 
@@ -1263,7 +1269,7 @@ class DeerFlowSummarizationMiddleware(SummarizationMiddleware):
         """
         if not self._before_summarization_hooks:
             return
-        await asyncio.to_thread(partial(self._fire_hooks, imported_history=imported_history), messages_to_summarize, preserved_messages, runtime)
+        await asyncio.to_thread(partial(self._fire_hooks, imported_history=imported_history, conversation=conversation), messages_to_summarize, preserved_messages, runtime)
 
 
 def _summary_model_thinking_enabled(name: str | None, app_config: Any) -> bool:

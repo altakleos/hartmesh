@@ -11,6 +11,7 @@ import json
 import logging
 import math
 import re
+import threading
 import time
 import traceback
 import uuid
@@ -1066,6 +1067,8 @@ class MemoryUpdater:
         # storage root continues from it. A key missing from both re-extracts
         # one batch on that thread's next turn.
         self._watermarks: OrderedDict[tuple[str | None, str | None, str | None], tuple[str, ...] | None] = OrderedDict()
+        # A compaction reads it in the run's thread while the queue's worker writes it.
+        self._watermarks_lock = threading.Lock()
 
     # ── Data access + fact CRUD (formerly module-level functions; use self._storage) ──
 
@@ -1956,15 +1959,18 @@ class MemoryUpdater:
         Uses key presence (not value truthiness) so a stored ``None`` identity
         still counts as a live entry for LRU ordering.
         """
-        if key not in self._watermarks:
-            return None
-        self._watermarks.move_to_end(key)
-        return self._watermarks[key]
+        with self._watermarks_lock:
+            if key not in self._watermarks:
+                return None
+            self._watermarks.move_to_end(key)
+            return self._watermarks[key]
 
     def _watermark_set(
         self,
         key: tuple[str | None, str | None, str | None],
         value: tuple[str, ...] | None,
+        *,
+        in_background: bool = False,
     ) -> None:
         """Store ``value`` for ``key``, evicting the least-recently-used entry
         when the bounded LRU cache exceeds ``config.watermark_max_keys``, and
@@ -1972,13 +1978,19 @@ class MemoryUpdater:
 
         A dropped key is safe: the next turn for that thread finds no watermark
         and re-extracts one batch. ``0`` = unbounded (no eviction).
+
+        ``in_background`` does not wait for the sidecar, for a caller somebody waits for.
         """
-        self._watermarks[key] = value
-        self._watermarks.move_to_end(key)
         cap = self._config.watermark_max_keys
-        if cap > 0 and len(self._watermarks) > cap:
-            self._watermarks.popitem(last=False)
-        self._store_persisted_watermark(key, value)
+        with self._watermarks_lock:
+            self._watermarks[key] = value
+            self._watermarks.move_to_end(key)
+            if cap > 0 and len(self._watermarks) > cap:
+                self._watermarks.popitem(last=False)
+        if in_background:
+            _SYNC_MEMORY_UPDATER_EXECUTOR.submit(self._store_persisted_watermark, key, value)
+        else:
+            self._store_persisted_watermark(key, value)
 
     @staticmethod
     def _persisted_watermark_scope(key: tuple[str | None, str | None, str | None]) -> tuple[str, str | None, str] | None:
@@ -2060,6 +2072,34 @@ class MemoryUpdater:
             if last_id in identities:
                 start = max(start, identities.index(last_id) + 1)
         return messages[start:]
+
+    def learned_before_compaction(
+        self,
+        going: set[str],
+        conversation: list[Any],
+        *,
+        thread_id: str,
+        agent_name: str,
+        user_id: str | None,
+    ) -> set[str]:
+        """Return the ids of what was extracted of ``conversation``, of which ``going`` is about to be removed.
+
+        ``conversation`` is filtered like a normal feed and in its own order. Asked when the
+        messages are handed over, not when they are extracted: by then a save of a later run,
+        made in another process and without these messages, may have moved the watermark past
+        them. An unknown position returns nothing, so that everything is extracted.
+
+        If the marked message goes, a later feed could not find it, and would extract once
+        more what stays from before it. The watermark then moves back to the last of those,
+        and the compaction does not wait until that is stored.
+        """
+        key = (thread_id, user_id, agent_name)
+        learned = conversation[: len(conversation) - len(self._feed_after_watermark(key, conversation))]
+        if learned and learned[-1].id in going:
+            stays = next((message for message in reversed(learned) if message.id not in going), None)
+            if stays is not None:
+                self._watermark_set(key, _message_identity(stays), in_background=True)
+        return {message.id for message in learned if message.id}
 
     def _do_update_memory_sync_impl(
         self,

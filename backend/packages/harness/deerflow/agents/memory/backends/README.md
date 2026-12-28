@@ -58,6 +58,7 @@ Then **restart deer-flow** - the memory manager is a process-level singleton; a 
 
 - **Tier 1 (abstract)** -- `add` + `get_context`: every backend MUST implement (write + read-inject are the backend's fundamental duties; missing one is caught at instantiation).
 - **Tier 2 (management, with defaults)** -- `add_nowait` (delegates to `add`), `search` / `search_memories` / `get_memory` / `clear_memory` / `import_memory` / `export_memory` / `delete_memory` (default `raise NotImplementedError`), `shutdown_flush` (default `True`). Override the ones your backend supports. `bind` and `remove` also belong here, and go together ([7](#7-memories-by-name-optional)).
+  - `add_nowait` gets the messages a compaction is about to remove. A backend that remembers how far it learned a conversation may add `conversation: list[Any] | None = None` to its signature: the whole conversation in its own order, redacted, to look that position up in. It is only passed to a backend that names it (`**kwargs` is not enough), and is `None` when the order is not known. Learn everything unless the position is found.
 - **Tier 3 (optional hooks, with defaults)** -- `warm` (default `True`), `reload_memory` / `create_fact` / `delete_fact` / `update_fact` (default raise), `on_pre_compress` / `on_turn_start` (default no-op).
 
 A new backend implements `from_config` + `add` + `get_context` and overrides only what it supports; the rest inherits defaults. Signatures must match (parameter names, keyword-only args). `noop` is the minimal reference.
