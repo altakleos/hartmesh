@@ -26,7 +26,8 @@ timeouts; these modes must not change journal settings. Dispose a partially
 initialized engine on failure or cancellation. A multi-query status snapshot
 still needs a real SQLite transaction or PostgreSQL REPEATABLE READ READ ONLY.
 
-`memory_clearings.py` keeps when a person's memory was cleared and
+`memory_clearings.py` keeps when a person's memory was cleared and how its name is
+numbered, and the names of private instances deleted with an account;
 `agent_instances/memory_marks.py` how far a synth learned a conversation. Their
 times only go up, decided in the upsert. A
 column that is compared as a time uses `clock.UtcDateTime`.

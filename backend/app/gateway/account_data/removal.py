@@ -34,7 +34,7 @@ from deerflow.agents.memory.manager import get_memory_manager, resolve_deermem_s
 from deerflow.config.memory_config import get_memory_config
 from deerflow.config.paths import get_paths
 from deerflow.persistence.agent_instances.model import AgentConversationParticipantRow, AgentConversationRow, AgentInstanceRow
-from deerflow.persistence.memory_clearings import MemoryClearingPendingRow, MemoryClearingRow
+from deerflow.persistence.memory_clearings import InstanceMemoryNameLeftRow, MemoryClearingPendingRow, MemoryClearingRow
 from deerflow.persistence.service_connections.model import ServiceConnectionRow
 from deerflow.persistence.spaces.files import SpaceBackingRow
 from deerflow.persistence.spaces.model import SpaceRow
@@ -317,7 +317,7 @@ class Removal:
         held = (leads_to_chats() if "chats" in waiting else set()) | (leads_to_rowless_chats() if rowless else set()) | (with_what_hangs_on([TelegramBotLinkRow.__tablename__]) if "chat_apps" in waiting else set())
         held |= with_what_hangs_on([ServiceConnectionRow.__tablename__]) if "connections" in waiting else set()
         # While the memory is there, so is what says that its earlier content was forgotten.
-        held |= {MemoryClearingRow.__tablename__, MemoryClearingPendingRow.__tablename__} if "memory" in waiting else set()
+        held |= {MemoryClearingRow.__tablename__, MemoryClearingPendingRow.__tablename__, InstanceMemoryNameLeftRow.__tablename__} if "memory" in waiting else set()
         theirs = list(named) if "chats" not in waiting else []
         found: set[str] = set()
         async with self._sf() as session:

@@ -3385,7 +3385,7 @@ secret to return to the earlier bundle.
 
 Returning to a release before tasks of synths needs the data-disk snapshot taken
 before that upgrade; there is no other way. An earlier Gateway refuses to start
-on the database head `0100_memory_clearings`. Restore the snapshot with
+on the database head `0101_memory_numbers`. Restore the snapshot with
 the stack stopped (§ "Backup and restore") and start the matching bundle.
 Everything done since the snapshot is lost. A scheduled task whose next time has
 passed by then runs once at that start, even if it already ran after the

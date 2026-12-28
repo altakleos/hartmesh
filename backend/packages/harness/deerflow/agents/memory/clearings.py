@@ -164,7 +164,8 @@ def still_to_learn(user_id: str | None, agent_name: str | None, messages: list[A
         return messages
 
     async def ask() -> Clearing | None:
-        async with sf() as session:
+        # A read can confirm what was left unanswered, which has to be committed.
+        async with sf() as session, session.begin():
             return await read_in(session, user_id, agent_name, of_account=True)
 
     clearing = run_on_engine_loop(ask, timeout=_READ_SECONDS)

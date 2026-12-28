@@ -139,6 +139,9 @@ class Company:
                 sharing="shared" if synth == "s-team" else "private",
                 owner_set_how="created",
             )
+            # Noted for a private synth only, under the account that had it.
+            if synth != "s-team":
+                add("instance_memory_names_left", users, instance_id=synth, account_id=own)
             work = {"instance_id": synth, "creator_id": own, "definition_revision": revision, "assignment_revision": 1, "revision": 1, "priority": "normal", "responsibility": WORDS, "sources": [WORDS]}
             texts = dict.fromkeys(("objective", "success_criteria", "progress", "next_action"), WORDS)
             done = {"outcome_id": "o", "outcome_assignment_revision": 1, "outcome": {"text": WORDS}}

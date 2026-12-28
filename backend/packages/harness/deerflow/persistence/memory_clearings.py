@@ -1,15 +1,24 @@
-"""When a person's memory was last cleared, whatever backend holds it.
+"""When a person's memory was last cleared, and what it is called since.
 
-``agent_name`` ``""`` is the whole memory, which covers the main chat and every
-custom agent; a custom agent's own row covers that agent alone. A row without a
-time records no clearing. ``user_id`` is kept as the person's folder is named
-(``make_safe_user_id``), whichever form a caller has. The time of a row never goes
-back. Every process reads the rows; nobody caches them.
+``agent_name`` ``""`` is the main chat, whose time counts for the whole memory,
+the main chat and every custom agent; a custom agent's own row covers that agent
+alone. A row without a time records no clearing. ``number`` is how often that
+memory got a new name; all earlier names follow from it. A custom agent has a row
+from before its first name is used. ``user_id`` is kept as the person's folder is named
+(``make_safe_user_id``), whichever form a caller has. The time of a row never goes back. Every process reads
+the rows; nobody caches them.
 
-``record`` is for a memory that is cleared now. ``begin``, then ``confirm`` or
-``withdraw``, is for a change that may clear it, where the change and its record
-must be one step for whoever saves meanwhile. ``read`` says what a memory may
-still learn, ``read_in`` the same in a session the caller has open.
+``record`` is for a memory that is cleared now, ``renew`` for one that also gets
+a new name. ``begin``, then ``confirm`` or ``withdraw``, is for a change that may
+clear it, where the change and its record must be one step for whoever saves
+meanwhile; with ``renews`` it gets a new name too. ``read`` says what a memory may
+still learn, ``read_in`` the same in a session the caller has open, ``names`` that
+and what it is called. ``keep_instance_names`` is for
+the private instances an account's deletion takes.
+
+The ``_in`` forms take part in the caller's transaction. A transaction that adds
+an agent's row or renews everything takes the main chat's row first, so none of
+them misses the other's rows.
 
 The rows go with their account (``app/gateway/account_data/register.py``). A
 synth's clearing is a column of its memory row instead
@@ -19,19 +28,25 @@ synth's clearing is a column of its memory row instead
 from __future__ import annotations
 
 import uuid
+from collections.abc import Collection, Sequence
 from datetime import UTC, datetime, timedelta
-from typing import NamedTuple
+from typing import TYPE_CHECKING, NamedTuple
 
-from sqlalchemy import Index, PrimaryKeyConstraint, String, delete, literal, or_, select, type_coerce, union_all
+from sqlalchemy import Boolean, Index, Integer, PrimaryKeyConstraint, String, case, delete, false, literal, or_, select, type_coerce, union_all, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
+from sqlalchemy.engine import Row
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import Mapped, mapped_column
 
 from deerflow.config.paths import make_safe_user_id
+from deerflow.persistence.agent_instances.model import AgentMemoryRow
 from deerflow.persistence.base import Base
 from deerflow.persistence.clock import UtcDateTime
 from deerflow.persistence.user.model import UserRow
+
+if TYPE_CHECKING:
+    from deerflow.agents.memory.manager import InstanceMemoryName, PersonMemoryName
 
 WHOLE = ""
 # DeerMem's name for the memory of the main chat, which a caller may give instead of none.
@@ -47,6 +62,7 @@ class MemoryClearingRow(Base):
     user_id: Mapped[str] = mapped_column(String(255))
     agent_name: Mapped[str] = mapped_column(String(255))
     cleared_at: Mapped[datetime | None] = mapped_column(UtcDateTime, nullable=True)
+    number: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
 
 
 class MemoryClearingPendingRow(Base):
@@ -59,6 +75,20 @@ class MemoryClearingPendingRow(Base):
     user_id: Mapped[str] = mapped_column(String(255))
     agent_name: Mapped[str] = mapped_column(String(255))
     started_at: Mapped[datetime] = mapped_column(UtcDateTime)
+    # Whether the memory gets a new name when this is confirmed.
+    renews: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+
+
+class InstanceMemoryNameLeftRow(Base):
+    """The memory of a private instance that was deleted with its account, until it is removed."""
+
+    __tablename__ = "instance_memory_names_left"
+    __table_args__ = (Index("ix_instance_memory_names_left_account", "account_id"),)
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=lambda: uuid.uuid4().hex)
+    account_id: Mapped[str] = mapped_column(String(255))
+    instance_id: Mapped[str] = mapped_column(String(32))
+    epoch: Mapped[int] = mapped_column(Integer)
 
 
 class Clearing(NamedTuple):
@@ -71,6 +101,19 @@ class Clearing(NamedTuple):
     under_way: bool
 
 
+class MemoryState(NamedTuple):
+    """``Clearing`` and, from the same read, the memory's names.
+
+    *write*: the name to hand over to. *read*: the names to read; for the main
+    chat that is *write* and then each custom agent's.
+    """
+
+    cleared_at: datetime | None
+    under_way: bool
+    write: PersonMemoryName
+    read: tuple[PersonMemoryName, ...]
+
+
 def memory_name(agent_name: str | None) -> str:
     """The one spelling of a memory in these tables, whatever a request's spelling."""
     name = (agent_name or WHOLE).lower()
@@ -81,36 +124,133 @@ def _now() -> datetime:
     return datetime.now(UTC)
 
 
-async def _keep_latest(session: AsyncSession, user_id: str, agent_name: str, not_before: datetime | None = None) -> None:
-    insert = pg_insert if session.get_bind().dialect.name == "postgresql" else sqlite_insert
-    statement = insert(MemoryClearingRow).values(user_id=user_id, agent_name=agent_name, cleared_at=max(_now(), not_before) if not_before else _now())
-    await session.execute(
-        statement.on_conflict_do_update(
-            index_elements=["user_id", "agent_name"],
-            set_={"cleared_at": statement.excluded.cleared_at},
-            where=or_(MemoryClearingRow.cleared_at.is_(None), MemoryClearingRow.cleared_at < statement.excluded.cleared_at),
-        )
-    )
+def _insert(session: AsyncSession):
+    return pg_insert if session.get_bind().dialect.name == "postgresql" else sqlite_insert
 
 
-async def read_in(session: AsyncSession, user_id: str, agent_name: str | None = None, *, of_account: bool = False) -> Clearing | None:
-    """What holds for one memory, read in *session*; with *of_account*, ``None`` once the account was deleted."""
-    done, pending, names = MemoryClearingRow, MemoryClearingPendingRow, {WHOLE, memory_name(agent_name)}
+async def _keep_latest(session: AsyncSession, user_id: str, agent_name: str, not_before: datetime | None = None, *, renew: bool = False) -> None:
+    row = MemoryClearingRow
+    at = max(_now(), not_before) if not_before else _now()
+    statement = _insert(session)(row).values(user_id=user_id, agent_name=agent_name, cleared_at=at, number=1 if renew else 0)
+    time = statement.excluded.cleared_at
+    later = or_(row.cleared_at.is_(None), row.cleared_at < time)
+    # A new name is given also when the time on record is the later one.
+    values = {"cleared_at": case((later, time), else_=row.cleared_at), "number": row.number + 1} if renew else {"cleared_at": time}
+    await session.execute(statement.on_conflict_do_update(index_elements=["user_id", "agent_name"], set_=values, where=None if renew else later))
+
+
+async def _hold_main_chat(session: AsyncSession, user_id: str) -> None:
+    """Make the main chat's row if need be and keep it locked until the transaction ends."""
+    statement = _insert(session)(MemoryClearingRow).values(user_id=user_id, agent_name=WHOLE)
+    await session.execute(statement.on_conflict_do_update(index_elements=["user_id", "agent_name"], set_={"number": MemoryClearingRow.number}))
+
+
+async def record_in(session: AsyncSession, user_id: str, agent_name: str | None = None, *, not_before: datetime | None = None) -> None:
+    """The memory is cleared now; without *agent_name*, the whole of it."""
+    user_id, name = make_safe_user_id(user_id), memory_name(agent_name)
+    if name:
+        await _hold_main_chat(session, user_id)
+    await _keep_latest(session, user_id, name, not_before)
+
+
+async def renew_in(session: AsyncSession, user_id: str, agent_name: str | None = None, *, not_before: datetime | None = None) -> None:
+    """``record_in``, and the memory gets a new name; of the whole memory, each of its names."""
+    row = MemoryClearingRow
+    user_id, name = make_safe_user_id(user_id), memory_name(agent_name)
+    if name:
+        await _hold_main_chat(session, user_id)
+    await _keep_latest(session, user_id, name, not_before, renew=True)
+    if not name:
+        await session.execute(update(row).where(row.user_id == user_id, row.agent_name != WHOLE).values(number=row.number + 1))
+
+
+async def begin_in(session: AsyncSession, user_id: str, agent_name: str | None = None, *, renews: bool = False) -> str:
+    """A change starts that may clear the memory; the token answers for it."""
+    token = uuid.uuid4().hex
+    session.add(MemoryClearingPendingRow(token=token, user_id=make_safe_user_id(user_id), agent_name=memory_name(agent_name), started_at=_now(), renews=renews))
+    await session.flush()
+    return token
+
+
+async def confirm_in(session: AsyncSession, token: str) -> None:
+    """The change was made: the memory counts as cleared now, and never from before it began. A token answered before changes nothing."""
+    pending = MemoryClearingPendingRow
+    found = (await session.execute(delete(pending).where(pending.token == token).returning(pending.user_id, pending.agent_name, pending.started_at, pending.renews))).one_or_none()
+    if found is not None:
+        await (renew_in if found.renews else record_in)(session, found.user_id, found.agent_name, not_before=found.started_at)
+
+
+async def withdraw_in(session: AsyncSession, token: str) -> None:
+    """The change was not made."""
+    await session.execute(delete(MemoryClearingPendingRow).where(MemoryClearingPendingRow.token == token))
+
+
+async def keep_instance_names(session: AsyncSession, account_id: str, instance_ids: Collection[str]) -> None:
+    """Note what the memories of these instances are called, before their rows go."""
+    memory = AgentMemoryRow
+    if not instance_ids:
+        return
+    for instance_id, epoch in (await session.execute(select(memory.instance_id, memory.epoch).where(memory.instance_id.in_(instance_ids)))).all():
+        session.add(InstanceMemoryNameLeftRow(account_id=account_id, instance_id=instance_id, epoch=epoch))
+    await session.flush()
+
+
+async def instance_names_left(session: AsyncSession, account_id: str) -> tuple[InstanceMemoryName, ...]:
+    """What ``keep_instance_names`` noted for this account."""
+    from deerflow.agents.memory.manager import InstanceMemoryName
+
+    left = InstanceMemoryNameLeftRow
+    rows = await session.execute(select(left.instance_id, left.epoch).where(left.account_id == account_id).order_by(left.instance_id, left.epoch))
+    return tuple(InstanceMemoryName(instance_id, epoch) for instance_id, epoch in rows)
+
+
+async def _rows_in(session: AsyncSession, user_id: str, names: set[str] | None, *, of_account: bool = False) -> Sequence[Row] | None:
+    """The person's rows of both tables, or those of *names*.
+
+    With *of_account*, ``None`` once the account was deleted. A change that gives a
+    new name and was left unanswered is confirmed here, by whoever reads it first,
+    and everything is read again.
+    """
+    done, pending = MemoryClearingRow, MemoryClearingPendingRow
     person = make_safe_user_id(user_id)
+    of_done, of_pending = [done.user_id == person], [pending.user_id == person]
+    if names is not None:
+        of_done.append(done.agent_name.in_(names))
+        of_pending.append(pending.agent_name.in_(names))
     # One statement, so that a confirmation cannot fall between the two tables.
     parts = [
-        select(literal("done").label("kind"), done.cleared_at.label("at")).where(done.user_id == person, done.agent_name.in_(names)),
-        select(literal("pending"), pending.started_at).where(pending.user_id == person, pending.agent_name.in_(names)),
+        select(literal("done").label("kind"), done.cleared_at.label("at"), done.agent_name, done.number, literal(None, String).label("token"), false().label("renews")).where(*of_done),
+        select(literal("pending"), pending.started_at, pending.agent_name, literal(0), pending.token, pending.renews).where(*of_pending),
     ]
     if of_account:
-        parts.append(select(literal("deleted"), type_coerce(UserRow.released_at, UtcDateTime)).where(UserRow.id == user_id, UserRow.released_at.is_not(None)))
+        deleted = select(literal("deleted"), type_coerce(UserRow.released_at, UtcDateTime), literal(WHOLE), literal(0), literal(None, String), false())
+        parts.append(deleted.where(UserRow.id == user_id, UserRow.released_at.is_not(None)))
     rows = (await session.execute(union_all(*parts))).all()
     if any(row.kind == "deleted" for row in rows):
         return None
     abandoned = _now() - UNDER_WAY_FOR
+    left = [row.token for row in rows if row.kind == "pending" and row.renews and row.at <= abandoned]
+    if not left:
+        return rows
+    for token in left:
+        await confirm_in(session, token)
+    return await _rows_in(session, user_id, names, of_account=of_account)
+
+
+def _clearing(rows: Sequence[Row], names: set[str]) -> Clearing:
+    """What the rows of *names* say."""
+    rows = [row for row in rows if row.agent_name in names]
+    abandoned = _now() - UNDER_WAY_FOR
     under_way = any(row.kind == "pending" and row.at > abandoned for row in rows)
     counted = [row.at for row in rows if row.at is not None and (row.kind == "done" or row.at <= abandoned)]
     return Clearing(max(counted, default=None), under_way)
+
+
+async def read_in(session: AsyncSession, user_id: str, agent_name: str | None = None, *, of_account: bool = False) -> Clearing | None:
+    """What holds for one memory, read in *session*; with *of_account*, ``None`` once the account was deleted."""
+    names = {WHOLE, memory_name(agent_name)}
+    rows = await _rows_in(session, user_id, names, of_account=of_account)
+    return None if rows is None else _clearing(rows, names)
 
 
 class MemoryClearings:
@@ -118,31 +258,54 @@ class MemoryClearings:
         self._sf = session_factory
 
     async def record(self, user_id: str, agent_name: str | None = None) -> None:
-        """The memory is cleared now; without *agent_name*, the whole of it."""
         async with self._sf() as session, session.begin():
-            await _keep_latest(session, make_safe_user_id(user_id), memory_name(agent_name))
+            await record_in(session, user_id, agent_name)
 
-    async def begin(self, user_id: str, agent_name: str | None = None) -> str:
-        """A change starts that may clear the memory; the token answers for it."""
-        token = uuid.uuid4().hex
+    async def renew(self, user_id: str, agent_name: str | None = None) -> None:
         async with self._sf() as session, session.begin():
-            session.add(MemoryClearingPendingRow(token=token, user_id=make_safe_user_id(user_id), agent_name=memory_name(agent_name), started_at=_now()))
-        return token
+            await renew_in(session, user_id, agent_name)
+
+    async def begin(self, user_id: str, agent_name: str | None = None, *, renews: bool = False) -> str:
+        async with self._sf() as session, session.begin():
+            return await begin_in(session, user_id, agent_name, renews=renews)
 
     async def confirm(self, token: str) -> None:
-        """The change was made: the memory counts as cleared now, and never from before it began. A token answered before changes nothing."""
-        pending = MemoryClearingPendingRow
         async with self._sf() as session, session.begin():
-            found = (await session.execute(delete(pending).where(pending.token == token).returning(pending.user_id, pending.agent_name, pending.started_at))).one_or_none()
-            if found is not None:
-                await _keep_latest(session, found.user_id, found.agent_name, found.started_at)
+            await confirm_in(session, token)
 
     async def withdraw(self, token: str) -> None:
-        """The change was not made."""
         async with self._sf() as session, session.begin():
-            await session.execute(delete(MemoryClearingPendingRow).where(MemoryClearingPendingRow.token == token))
+            await withdraw_in(session, token)
 
     async def read(self, user_id: str, agent_name: str | None = None) -> Clearing:
         """What holds for the memory of *agent_name*, or of the main chat without one."""
-        async with self._sf() as session:
+        async with self._sf() as session, session.begin():
             return await read_in(session, user_id, agent_name)
+
+    async def names(self, user_id: str, agent_name: str | None = None) -> MemoryState:
+        """``read``, and what the memory is called.
+
+        The first time for a custom agent, it gets its row and everything is read
+        again: a clearing of the whole memory may have come in between, and only
+        the second answer shows it.
+        """
+        from deerflow.agents.memory.manager import PersonMemoryName
+
+        user_id, name = make_safe_user_id(user_id), memory_name(agent_name)
+        # The main chat reads what every agent is called.
+        asked = {WHOLE, name} if name else None
+        rows = await self._rows(user_id, asked)
+        if name and not any(row.kind == "done" and row.agent_name == name for row in rows):
+            async with self._sf() as session, session.begin():
+                await _hold_main_chat(session, user_id)
+                statement = _insert(session)(MemoryClearingRow).values(user_id=user_id, agent_name=name)
+                await session.execute(statement.on_conflict_do_nothing(index_elements=["user_id", "agent_name"]))
+            rows = await self._rows(user_id, asked)
+        numbers = {row.agent_name: row.number for row in rows if row.kind == "done"}
+        write = PersonMemoryName(user_id, name or None, numbers.get(name, 0))
+        others = () if name else tuple(PersonMemoryName(user_id, agent, numbers[agent]) for agent in sorted(numbers) if agent)
+        return MemoryState(*_clearing(rows, {WHOLE, name}), write, (write, *others))
+
+    async def _rows(self, user_id: str, names: set[str] | None) -> Sequence[Row]:
+        async with self._sf() as session, session.begin():
+            return await _rows_in(session, user_id, names)
