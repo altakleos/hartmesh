@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from typing import Any
 
 from app.channels.message_bus import InboundMessage, InboundMessageType, MessageBus
@@ -214,6 +215,9 @@ async def fanout_event(
         "fired_agents": [...], "skipped": [{"agent": "...", "reason": "..."}]}``.
         Useful for operator visibility when redelivering events via smee.
     """
+    # Every agent gets the time of the delivery, however long the others take.
+    taken_in = time.time()
+
     # 1. Extract (repo, number).
     target = extract_target(event, payload)
     if target is None:
@@ -435,6 +439,7 @@ async def fanout_event(
             text=prompt,
             msg_type=InboundMessageType.CHAT,
             topic_id=topic_id,
+            created_at=taken_in,
             # owner_user_id drives which user bucket the run executes in
             # (custom agent lookup, sandbox, memory).
             owner_user_id=match.user_id,

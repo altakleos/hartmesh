@@ -17,6 +17,7 @@ from urllib.parse import quote
 
 from app.channels.execution import ChannelExecutionBusyError, ChannelExecutionProtocolError, ChannelExecutionScope, ChannelHttpError, ChannelHttpOwner, ChannelOwnedStream, ChannelRunAdmission, ChannelUploadRefused, JsonValue
 from app.gateway.channel_execution import CHANNEL_EXECUTION_BUSY_CODE, CHANNEL_EXECUTION_REQUEST_HEADER, CHANNEL_EXECUTION_RESPONSE_HEADER, CHANNEL_TURN_ID_KEY, ChannelExecutionReceipt, ChannelExecutionRequest, receipt_from_run_kwargs
+from app.gateway.internal_auth import ACCEPTED_AT_HEADER_NAME
 from app.gateway.run_output import OUTPUT_INVENTORY_REQUIRE_HEADER, OUTPUT_INVENTORY_VERSION_HEADER, RunOutputProjection, RunOutputProjectionV2
 from deerflow.runtime.runs.output import OUTPUT_CAPTURE_KEY, capture_intent_to_dict
 from deerflow.utils.file_io import await_drained
@@ -373,10 +374,10 @@ class ChannelExecutionFacade:
         if headers is not None and not isinstance(headers, Mapping):
             _refuse()
         result = dict(headers or {})
-        allowed = {"idempotency-key"} if creating else {"x-deerflow-require-thread-binding", CHANNEL_EXECUTION_REQUEST_HEADER.lower()}
+        allowed = {"idempotency-key", ACCEPTED_AT_HEADER_NAME.lower()} if creating else {"x-deerflow-require-thread-binding", CHANNEL_EXECUTION_REQUEST_HEADER.lower()}
         if any(type(k) is not str or k.lower() not in allowed or type(v) is not str for k, v in result.items()) or len({k.lower() for k in result}) != len(result):
             _refuse()
-        if creating and {key.lower(): value for key, value in result.items()} != {"idempotency-key": self.scope.publication_id}:
+        if creating and {key.lower(): value for key, value in result.items()}.get("idempotency-key") != self.scope.publication_id:
             _refuse()
         return result
 

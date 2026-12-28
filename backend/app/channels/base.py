@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import threading
+import time
 from abc import ABC, abstractmethod
 from collections.abc import Awaitable, Callable, Coroutine
 from concurrent.futures import CancelledError as FutureCancelledError
@@ -631,11 +632,13 @@ class Channel(ABC):
         files: list[dict[str, Any]] | None = None,
         metadata: dict[str, Any] | None = None,
         sent: Any = None,
+        taken_in: float | None = None,
     ) -> InboundMessage:
         """Convenience factory for creating InboundMessage instances.
 
         *sent* is the provider's time of the message; its arrival counts when
-        there is none.
+        there is none. Pass *taken_in*, the time of that arrival, when a
+        download, a lookup or another message can lie between it and this call.
         """
         if self._follows_switch:
             metadata = {**(metadata or {}), _WRITTEN_KEY: (_written_time(sent) or datetime.now(UTC)).isoformat()}
@@ -648,6 +651,7 @@ class Channel(ABC):
             thread_ts=thread_ts,
             files=files or [],
             metadata=metadata or {},
+            created_at=time.time() if taken_in is None else taken_in,
         )
 
     def _reserve_inbound(self, msg: InboundMessage) -> InboundReservation | None:

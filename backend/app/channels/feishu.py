@@ -114,6 +114,8 @@ class _ParsedMessage:
     post_file_count: int = 0
     msg_type: InboundMessageType = InboundMessageType.CHAT
     sent: Any = None
+    # An event is parsed as soon as it arrives; its routing can wait for the store.
+    taken_in: float = field(default_factory=time.time)
 
 
 @dataclass(frozen=True, slots=True)
@@ -1941,6 +1943,7 @@ class FeishuChannel(Channel):
                 files=parsed.files,
                 metadata=metadata,
                 sent=parsed.sent,
+                taken_in=parsed.taken_in,
             )
             inbound.topic_id = routing.topic_id
             inbound.connection_id = routing.connection_id

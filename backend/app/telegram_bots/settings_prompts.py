@@ -8,6 +8,7 @@ from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import select, text
 
+from app.telegram_bots.arrivals import without_arrival
 from app.telegram_bots.callbacks import CALLBACK_METADATA_KEYS, CallbackRefused, _arm_visible_prompt
 from app.telegram_bots.inbox import InboxRow
 from app.telegram_bots.message_settings import choose, parse_quiet, setting_changes
@@ -171,7 +172,7 @@ class PromptAnswerProjection:
             or any(not same_body(getattr(current_mark, key), getattr(self.mark, key)) if key == "sanitized_input" else getattr(current_mark, key) != getattr(self.mark, key) for key in frozen_input)
         ):
             raise CallbackRefused()
-        if (mark.route_kind, mark.route_target_id, mark.route_complete) != ("settings_input", self.prompt_id, True) or mark.route_basis != {"prompt_id": self.prompt_id} or self.outcome not in mark.delivery_ids:
+        if (mark.route_kind, mark.route_target_id, mark.route_complete) != ("settings_input", self.prompt_id, True) or without_arrival(mark.route_basis) != {"prompt_id": self.prompt_id} or self.outcome not in mark.delivery_ids:
             raise CallbackRefused()
         validate_prompt(_item(parent), prompt, acknowledged=True)
 

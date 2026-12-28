@@ -6,6 +6,7 @@ from uuid import uuid4
 
 from sqlalchemy import and_, select
 
+from app.telegram_bots.arrivals import kept_arrival
 from app.telegram_bots.attention_authority import prepare_attention
 from app.telegram_bots.callbacks import CallbackGroup, CallbackRefused, _aware, _row, _validate_rows
 from app.telegram_bots.errors import text_key_for
@@ -152,7 +153,7 @@ class WorkCardInputs:
                         snapshots, locked = members
                         capsule = capture_context(snapshots, origin, data, operation)
                         basis = {**origin.route_basis, **basis, "work_album": capsule}
-                    composed.captured = replace(InboxRow.from_row(mark), route_kind="work_input", route_target_id=data["request_id"], route_basis=basis, operation_ids=[operation], state="reply_pending")
+                    composed.captured = replace(InboxRow.from_row(mark), route_kind="work_input", route_target_id=data["request_id"], route_basis={**kept_arrival(mark.route_basis), **basis}, operation_ids=[operation], state="reply_pending")
                     if members is None:
                         await self.inbox.route(InboxRow.from_row(mark), kind="work_input", target_id=data["request_id"], basis=basis, operation_ids=[operation], session=writer)
                     else:

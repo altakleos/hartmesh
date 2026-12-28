@@ -1527,6 +1527,7 @@ class BuzzChannel(Channel):
 
     async def _handle_chat_event(self, ev: dict) -> None:
         assert self._keys is not None
+        taken_in = time.time()
         author = str(ev.get("pubkey", ""))
         channel_id_values = buzz_nostr.tag_values(ev, "h")
         if not channel_id_values or author == self._keys.pubkey_hex:
@@ -1588,7 +1589,7 @@ class BuzzChannel(Channel):
             text = self._strip_own_mention(text)
 
         msg_type = InboundMessageType.COMMAND if is_known_channel_command(text) else InboundMessageType.CHAT
-        inbound: InboundMessage = self._make_inbound(chat_id=channel_id, user_id=author, text=text, msg_type=msg_type, thread_ts=thread_root, metadata={"event_id": str(ev.get("id", ""))})
+        inbound: InboundMessage = self._make_inbound(chat_id=channel_id, user_id=author, text=text, msg_type=msg_type, thread_ts=thread_root, metadata={"event_id": str(ev.get("id", ""))}, taken_in=taken_in)
         inbound.topic_id = thread_root
         inbound.workspace_id = self._workspace_id
         # Resolved before the mention gate, not after: the manager maps a bound

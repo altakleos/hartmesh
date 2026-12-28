@@ -1,5 +1,7 @@
 """Actual dispatch/notice Retry keeps later publication and original consent distinct."""
 
+from datetime import UTC, datetime
+
 import pytest
 from sqlalchemy import select
 from test_telegram_assignment_proposal_cards import db as db
@@ -11,6 +13,7 @@ from test_telegram_work_interaction_delivery import selected
 from test_telegram_work_preview_recovery import dispatch
 
 from app.channels.message_bus import MessageBus
+from app.telegram_bots.arrivals import handling
 from app.telegram_bots.assignment_answers import AssignmentAnswers
 from app.telegram_bots.publication import PublicationCoordinator
 from deerflow.persistence.telegram_bots.model import TelegramCallbackRow
@@ -23,7 +26,9 @@ async def test_explicit_retry_after_answer_publication_keeps_original_consent(pr
     await dispatch(e, 7671)
     assert not e.dispatch_errors, e.dispatch_errors
     original = await selected(e, "assign_answer")
-    stage = await AssignmentAnswers(e.assignments).stage(e.link, original.id, update_id=8671, chat_id=e.link.chat_id, message_id=7671, message_thread_id=None, guard=e.proposal_guard)
+    arrived = datetime.now(UTC)
+    with handling(e.link.id, 8671, arrived):
+        stage = await AssignmentAnswers(e.assignments).stage(e.link, original.id, update_id=8671, chat_id=e.link.chat_id, message_id=7671, message_thread_id=None, guard=e.proposal_guard)
     e.clock.advance(10)
     message(e.channel.bot.request, endpoint="editMessageText", identity=7671)
     assert await e.sender.tick() == 1
@@ -38,6 +43,10 @@ async def test_explicit_retry_after_answer_publication_keeps_original_consent(pr
         handed_off = bus.get_inbound_nowait()
         bus.inbound_task_done()
         assert entered.dispatch_started and handed_off.text == stage.text
+        async with e.db.sessions() as reader:
+            owner = (await reader.get(TelegramCallbackRow, original.id)).payload["publication_owner"]
+        assert datetime.fromisoformat(owner["pressed_at"]) > arrived
+        assert handed_off.created_at == arrived.timestamp() > datetime.fromisoformat(owner["inputs"][0]["accepted_at"]).timestamp()
         # A controlled definite no-run outcome exercises the real sealed-publication path.
         outcome = await box.plan_publication_outcome(
             entered,
@@ -57,6 +66,9 @@ async def test_explicit_retry_after_answer_publication_keeps_original_consent(pr
         assert retried.text == stage.text and retried.human_message_kwargs == stage.human_message_kwargs
         assert retried.thread_id == stage.thread_id and retried.callback_id == retry_id
         assert await box.inbox.read_callback_input(e.link, retry_id, guard=e.proposal_guard) == retried
+        async with e.db.sessions() as reader:
+            press = await reader.get(TelegramCallbackRow, retry_id)
+            assert (await box.inbox._said_at(press, retried.origins, reader)) == arrived
     finally:
         await coordinator.stop()
         bus.discard_pending_inbound()
