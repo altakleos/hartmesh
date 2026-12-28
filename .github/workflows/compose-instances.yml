@@ -52,6 +52,7 @@ jobs:
       C: docker compose --project-directory /opt/hartmesh --env-file /srv/hartmesh/.env
       EVIDENCE: ${{ github.workspace }}/bundle-evidence
       EXPECTED_RECHECK_SECONDS: ${{ matrix.lane == 'full' && '60' || '15' }}
+      EXPECTED_LEASE_SECONDS: ${{ matrix.lane == 'shared-recovery' && '20' || '120' }}
     steps:
       - uses: actions/checkout@v6
 
@@ -305,6 +306,8 @@ jobs:
           # The recovery lanes spend most of their time waiting for the Gateway's maintenance pass. A pull request or queue run (the runs that split them) lets the Gateway
           # run it every 15 s; a push or scheduled run keeps the production 60 s. The tests derive every wait from this key, so the proofs are the same passes.
           RECHECK_SECONDS: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && '15' || '' }}
+          # The Shared recovery lane also waits out a crashed Gateway's claim on a sandbox, 120 s as shipped. Its case reads that wait from the Gateway.
+          SHORT_CLAIM: ${{ matrix.lane == 'shared-recovery' && 'yes' || '' }}
         run: |
           sudo install -d -o 1000 -g 1000 -m 0750 /srv/hartmesh/postgres /srv/hartmesh/redis /srv/hartmesh/home /srv/hartmesh/uploads /srv/hartmesh/artifacts
           sudo install -d -m 0755 /srv/hartmesh/operator /srv/hartmesh/operator/tenant
@@ -346,6 +349,9 @@ jobs:
             echo "HARTMESH_STORAGE_RECHECK_SECONDS=$RECHECK_SECONDS" | sudo tee -a /srv/hartmesh/.env >/dev/null
           fi
           sudo chmod 0644 /srv/hartmesh/.env /srv/hartmesh/operator/models.yaml
+          if [ -n "$SHORT_CLAIM" ]; then
+            sudo backend/.venv/bin/python docker/acceptance/short_sandbox_claim.py /opt/hartmesh/config.yaml
+          fi
 
       - name: Install the connection qualification fixture
         if: github.event_name == 'workflow_dispatch' && (inputs.connections != 'skip' || inputs.verify_agent_jobs)
@@ -586,7 +592,8 @@ jobs:
           sudo python3 ../docker/acceptance/mounted_devices.py before-gateway > "$EVIDENCE/mounted-devices-before.json"
           PYTHONPATH="$PWD" PYTHON_DOTENV_DISABLED=1 .venv/bin/python -m pytest tests/test_compose_shared_settlement.py \
             -q --tb=short --maxfail=1 --junitxml="$EVIDENCE/shared-settlement.xml"
-          jq -e --arg image "$BACKEND_REF" --argjson expected "$EXPECTED_RECHECK_SECONDS" '.settlement_bound_seconds as $bound |
+          jq -e --arg image "$BACKEND_REF" --argjson expected "$EXPECTED_RECHECK_SECONDS" --argjson lease "$EXPECTED_LEASE_SECONDS" '.settlement_bound_seconds as $bound |
+            .reader_retirement.policy.lease_seconds == $lease and
             .recheck_seconds == $expected and $bound == (2 * $expected + 30) and
             .backend == $image and .pending_after == 0 and (.operations | length) == 2 and
             .operations[0].settled == "complete|host-reconciled" and .operations[1].settled == "failed|host-settled" and

@@ -12,6 +12,9 @@ from pathlib import Path
 import pytest
 import yaml
 
+from deerflow.community.aio_sandbox.ownership.factory import compute_lease_ttl
+from deerflow.config.sandbox_config import SandboxOwnershipConfig
+
 ROOT = Path(__file__).resolve().parents[2]
 STORAGE_TESTS = (
     "test_pool_verifies_inside_the_gateway_container_without_host_image_path",
@@ -446,6 +449,29 @@ def test_only_the_runs_that_split_the_recovery_lanes_shorten_the_storage_interva
     assert run.index("\nENV\n") < run.index("HARTMESH_STORAGE_RECHECK_SECONDS") < run.index("sudo chmod 0644 /srv/hartmesh/.env")
 
 
+def test_only_the_shared_recovery_lane_shortens_the_sandbox_claim():
+    job = yaml.safe_load((ROOT / ".github/workflows/compose-instances.yml").read_text(encoding="utf-8"))["jobs"]["bundle-instances"]
+    step = next(step for step in job["steps"] if step.get("name") == "9 Write the data directory, the model file and the .env contract")
+    # That lane exists only where the lanes are split, so a full push or scheduled run keeps the shipped 120 s.
+    assert step["env"]["SHORT_CLAIM"] == "${{ matrix.lane == 'shared-recovery' && 'yes' || '' }}"
+    assert 'if [ -n "$SHORT_CLAIM" ]; then\n  sudo backend/.venv/bin/python docker/acceptance/short_sandbox_claim.py /opt/hartmesh/config.yaml\n' in step["run"]
+    assert job["env"]["EXPECTED_LEASE_SECONDS"] == "${{ matrix.lane == 'shared-recovery' && '20' || '120' }}"
+
+
+def test_the_short_sandbox_claim_changes_only_the_claims_timing(tmp_path):
+    shipped = (ROOT / "deploy/compose/config.yaml").read_text(encoding="utf-8")
+    config = tmp_path / "config.yaml"
+    config.write_text(shipped, encoding="utf-8")
+    subprocess.run([sys.executable, str(ROOT / "docker/acceptance/short_sandbox_claim.py"), str(config)], check=True)
+    before, after = yaml.safe_load(shipped), yaml.safe_load(config.read_text(encoding="utf-8"))
+    # The store the Gateway infers from the Redis stream bridge today, named so that the timing can be given.
+    assert before["stream_bridge"]["type"] == "redis"
+    ownership = SandboxOwnershipConfig(**after["sandbox"].pop("ownership"))
+    assert (ownership.type, ownership.redis_url, compute_lease_ttl(ownership)) == ("redis", None, 20)
+    assert after == before
+    assert compute_lease_ttl(SandboxOwnershipConfig()) == 120
+
+
 def test_settlement_bounds_come_from_the_interval_not_from_a_number_of_seconds():
     steps = {step.get("name"): step["run"] for step in yaml.safe_load((ROOT / ".github/workflows/compose-instances.yml").read_text(encoding="utf-8"))["jobs"]["bundle-instances"]["steps"] if "run" in step}
     home, shared = steps["Measure Home settlement and the first fresh answer"], steps["Qualify interrupted Shared operations"]
@@ -465,7 +491,7 @@ def test_settlement_receipts_must_match_the_lane_and_its_deadline(interval, shar
     name = "Qualify interrupted Shared operations" if shared else "Measure Home settlement and the first fresh answer"
     script = next(step["run"] for step in job["steps"] if step.get("name") == name)
     command = shlex.split(re.search(r"jq -e --arg image .*? '\S.*?' \"\$EVIDENCE/[^\n]+", script, re.S).group(0))
-    params = {"$BACKEND_REF": "image", "$workload": "restart", "$EXPECTED_RECHECK_SECONDS": str(interval)}
+    params = {"$BACKEND_REF": "image", "$workload": "restart", "$EXPECTED_RECHECK_SECONDS": str(interval), "$EXPECTED_LEASE_SECONDS": "20"}
     args = [params.get(token, token) for token in command[:-1]]
     bound = 2 * interval + 30
     receipt = {"backend": "image", "recheck_seconds": interval, "settlement_bound_seconds": bound}
@@ -476,7 +502,14 @@ def test_settlement_receipts_must_match_the_lane_and_its_deadline(interval, shar
         ]
         for op in operations:
             op.update(reader_release_to_terminal_seconds=bound - 1, restart_to_terminal_seconds=bound)
-        receipt.update(pending_after=0, operations=operations, subsequent_remove_seconds=1, subsequent_publish_seconds=2, subsequent_publication="next", reader_retirement={"container_absent": True, "execution_after": "ready"})
+        receipt.update(
+            pending_after=0,
+            operations=operations,
+            subsequent_remove_seconds=1,
+            subsequent_publish_seconds=2,
+            subsequent_publication="next",
+            reader_retirement={"policy": {"lease_seconds": 20}, "container_absent": True, "execution_after": "ready"},
+        )
     else:
         receipt.update(workload="restart", eligible_to_settlement_seconds=bound - 1, cutoff_to_settlement_seconds=bound - 1)
 
@@ -494,6 +527,8 @@ def test_settlement_receipts_must_match_the_lane_and_its_deadline(interval, shar
         for field in ("reader_release_to_terminal_seconds", "restart_to_terminal_seconds"):
             assert not accepted(operations=[operations[0], operations[1] | {field: "1"}])
         assert not accepted(operations=[operations[0], operations[1] | {"reader_release_to_terminal_seconds": bound}])
+        # The lane's claim lifetime has to have reached the running Gateway.
+        assert not accepted(reader_retirement=receipt["reader_retirement"] | {"policy": {"lease_seconds": 120}})
     else:
         assert accepted(cutoff_to_settlement_seconds=bound) is (interval == 15)
         assert not accepted(cutoff_to_settlement_seconds="1")
