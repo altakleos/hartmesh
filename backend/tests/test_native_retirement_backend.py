@@ -210,4 +210,4 @@ def test_auto_remove_wins_after_stopped_inventory_before_remove(fixture, monkeyp
     local._runtime_runner = run
     assert local.destroy(info) is (DestroyOutcome.ABSENT if terminal == "absent" else DestroyOutcome.UNKNOWN)
     assert attempted
-    assert [command for command in calls if command[1] in {"stop", "rm"}] == [["docker", "stop", "-t", "1", CID], ["docker", "rm", CID]]
+    assert [command for command in calls if command[1] in {"stop", "rm"}] == [["docker", "stop", "-t", "0", CID], ["docker", "rm", CID]]

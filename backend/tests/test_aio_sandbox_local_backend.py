@@ -3594,21 +3594,14 @@ def test_open_docker_stop_waits_only_for_its_exact_auto_removal(monkeypatch, obs
         assert [cmd[-1] for cmd in commands[-2:]] == [name, cid]
 
 
-def test_stop_container_asks_for_a_short_grace_period(monkeypatch):
-    """A person waits through this stop, and the grace period buys nothing.
+def test_stop_container_asks_for_no_grace_period(monkeypatch):
+    """A person waits through this stop, and a grace period buys nothing.
 
-    Capacity eviction stops a parked container in the foreground of somebody's
-    next message: `_evict_oldest_warm` runs inside the acquisition, before the
-    turn's first model request. Both members of the set ignore SIGTERM — the
-    sandbox's init is a bash script with no trap, the sidecar a Python server
-    that installs no handler — so every stop already ends in the runtime's
-    SIGKILL, and the default ten-second grace is ten seconds of waiting that
-    changes nothing about how the container dies. Measured on the released
-    images at the profile's limits: 10.94s + 10.68s with the default grace,
-    1.74s + 1.63s at `-t 1`, both exiting 137 either way.
-
-    The flag is what makes the escalation prompt, so it is asserted on the
-    command rather than inferred from the wall clock.
+    Deleting a chat and evicting a parked container run in somebody's foreground.
+    Neither member of the set ends on SIGTERM within a few seconds, so every stop
+    already ended in the runtime's SIGKILL. The flag is what makes that
+    immediate, so it is asserted on the command rather than inferred from the
+    wall clock.
     """
     backend = _backend_for_inspect_tests()
     seen: list[list[str]] = []
@@ -3620,8 +3613,7 @@ def test_stop_container_asks_for_a_short_grace_period(monkeypatch):
     monkeypatch.setattr("subprocess.run", fake_run)
     backend._stop_container("sandbox-parked")
 
-    assert seen == [["docker", "stop", "-t", str(backend._STOP_GRACE_SECONDS), "sandbox-parked"]]
-    assert backend._STOP_GRACE_SECONDS < backend._STOP_TIMEOUT_SECONDS
+    assert seen == [["docker", "stop", "-t", "0", "sandbox-parked"]]
 
 
 def test_stop_container_leaves_a_runtime_that_is_not_docker_on_its_own_default(monkeypatch):

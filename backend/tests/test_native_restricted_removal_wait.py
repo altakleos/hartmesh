@@ -67,7 +67,7 @@ class RestrictedDaemon(Engine):
         self.parked.append(SandboxInfo(actual.sandbox_id, "", container_id=actual.container_id, container_name=actual.container_name, owner=actual.owner, native_slots=actual.slots, chat_storage_enabled=True))
 
     def run(self, command, **kwargs):
-        if command == ["docker", "stop", "-t", "1", self.slow] and self.until is None:
+        if command == ["docker", "stop", "-t", "0", self.slow] and self.until is None:
             self.view = deepcopy(self.objects[("container", self.slow)])
             self.view["State"].update(Running=False, Status="removing")
             for link in self.view["NetworkSettings"]["Networks"].values():

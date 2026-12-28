@@ -100,7 +100,7 @@ class RemovingDaemon:
 
 
 NEIGHBOUR = "e" * 64
-STOP_ONCE = [["docker", "stop", "-t", "1", CID], ["docker", "rm", CID]]
+STOP_ONCE = [["docker", "stop", "-t", "0", CID], ["docker", "rm", CID]]
 
 
 @pytest.fixture

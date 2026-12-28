@@ -16,7 +16,8 @@ def remove_original_resources(reader, record, *, guard, command):
         if entry is None:
             continue
         if kind == "container" and reader._state(entry):
-            command(["docker", "stop", "--time", "5", identity])
+            # No grace period, for the reason at LocalContainerBackend._STOP_GRACE_SECONDS.
+            command(["docker", "stop", "--time", "0", identity])
             guard()
             if reader.qualify_resident_record(record)[(kind, identity)] is None:
                 continue

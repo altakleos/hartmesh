@@ -21,7 +21,7 @@ logger = logging.getLogger(__name__)
 EVERY_SECONDS = 60
 CLOSE_SECONDS = 30
 # Somebody waits for a deletion, which looks twice. A tool's server that doesn't end by itself is
-# killed after four seconds; a container has ten to stop, and a busy machine needs its time beside that.
+# killed after four seconds; a container is killed at once, and a busy machine needs time to remove it.
 DELETION_SECONDS = 20
 
 # Closings that took longer. They go on, and theirs is left alone until they have ended.

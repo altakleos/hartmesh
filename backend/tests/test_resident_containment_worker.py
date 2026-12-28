@@ -270,3 +270,48 @@ def test_original_recovery_resumes_surviving_graph_after_each_lost_effect_reply(
     finally:
         capability.close()
         gate.end_resident_batch(token)
+
+
+def test_stops_give_no_grace_and_stay_between_the_two_journal_records(fixture, monkeypatch):
+    capability, gate, token, saved, _objects, calls = worker(fixture)
+    journal = capability.bridge.evidence
+    for name in ("retire_resident", "finish_resident"):
+        publish = getattr(journal, name)
+
+        def recorded(record, name=name, publish=publish):
+            calls.append([name])
+            return publish(record)
+
+        monkeypatch.setattr(journal, name, recorded)
+    try:
+        capability.contain(saved.attachment_id)
+        capability.finalize(saved.attachment_id)
+        proxy = next(member.identity for member in saved.resources if member.role == "network-proxy")
+        assert [command for command in calls if command[1:2] == ["stop"]] == [["docker", "stop", "--time", "0", identity] for identity in (saved.container_id, proxy)]
+        effects = [command for command in calls if "inspect" not in command]
+        assert effects[0] == ["retire_resident"] and effects[-1] == ["finish_resident"]
+    finally:
+        capability.close()
+        gate.end_resident_batch(token)
+
+
+def test_refused_stop_leaves_absence_unproved_and_the_record_retiring(fixture):
+    capability, gate, token, saved, objects, calls = worker(fixture)
+    engine = capability.backend._run
+
+    def refused(command, **kwargs):
+        if command[1] == "stop":
+            calls.append(command)
+            return SimpleNamespace(returncode=1, stdout="", stderr="Docker refused")
+        return engine(command, **kwargs)
+
+    capability.backend._run = refused
+    before = tuple(objects)
+    try:
+        with pytest.raises(StorageHostUnqualified, match="unconfirmed"):
+            capability.contain(saved.attachment_id)
+        assert tuple(objects) == before and [command[1] for command in calls if "inspect" not in command] == ["stop"]
+        assert capability.bridge.residents.for_attachment(saved.attachment_id).phase == "retiring"
+    finally:
+        capability.close()
+        gate.end_resident_batch(token)
