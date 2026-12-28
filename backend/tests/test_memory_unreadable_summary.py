@@ -14,7 +14,7 @@ import pytest
 from _router_auth_helpers import make_authed_test_app
 from fastapi.testclient import TestClient
 from langchain_core.messages import AIMessage, HumanMessage
-from test_account_export import _REAL_MEMORY_EXPORT_DOCUMENT, A_ID, PERSON_A, _archive, _Deployment, _skipped
+from test_account_export import _REAL_MEMORY_EXPORT_DOCUMENT, A_ID, MEMORY_UNREADABLE, PERSON_A, _archive, _Deployment, _memory_lines, _skipped
 
 from app.gateway import account_export
 from app.gateway.account_data import removal
@@ -161,4 +161,5 @@ async def test_the_export_completes_and_lists_the_memory_as_left_out(memory, tmp
     assert any(name.endswith("transcript.md") for name in entries)
     assert not [name for name in entries if name.endswith("memory.json")]
     assert _skipped(job) == {"memory.json": "unreadable", "agents/analyst/memory.json": "unreadable"}
+    assert _memory_lines(entries) == [MEMORY_UNREADABLE, "- memory.json: it could not be read"]
     _kept(memory)
