@@ -59,7 +59,7 @@ jobs:
       - name: Prepare isolated native writer image
         run: |
           # python:3.12-slim, copied from Docker Hub; see .github/ci-image-copies.txt.
-          writer_ref=ghcr.io/altakleos/hartmesh-ci-images@sha256:d348349087e79cfc52b4a3eda389c62ff9cee8f71f01cafb9e0f4e3e7eb70c14
+          writer_ref=ghcr.io/altakleos/hartmesh-ci-images@sha256:df5f432ededef71dda688441d1e57f631b2427541ac6cce5cf65da41745d3f76
           # A small image, pulled in seconds.
           PULL_PINNED_TIMEOUT=60 bash scripts/pull_pinned_images.sh "$writer_ref"
           echo "HARTMESH_STORAGE_WRITER_IMAGE=$writer_ref" >> "$GITHUB_ENV"
