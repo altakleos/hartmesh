@@ -16,13 +16,15 @@ from collections.abc import Awaitable, Callable
 from typing import Any
 
 from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from app.gateway import open_streams
 from app.gateway.auth.account_work import LATER_SECONDS, RESTORING, RUNNING, AccountWork, Reach
 from deerflow.agent_instances.contract import PRIVATE
 from deerflow.persistence.agent_instances.model import AgentInstanceRow
 from deerflow.persistence.thread_meta.model import ThreadMetaRow
-from deerflow.persistence.user.access import AccountWorkRow, disabled_at
+from deerflow.persistence.user.access import AccountWorkRow, DisabledIdentityRow, turned_off
 from deerflow.persistence.user.model import UserRow
 from deerflow.utils.task_end import wait_and_tell
 
@@ -30,6 +32,8 @@ logger = logging.getLogger(__name__)
 
 #: How long a browser or a tool session may take to close before it is given up for this look.
 CLOSE_SECONDS = 10.0
+#: The most accounts one statement of a look reads; more people take more statements.
+ACCOUNTS_PER_STATEMENT = 500
 
 
 def _browsers() -> Any | None:
@@ -45,6 +49,18 @@ def _tool_sessions() -> Any:
     from deerflow.mcp.session_pool import get_session_pool
 
     return get_session_pool()
+
+
+async def _accounts(session: AsyncSession, user_ids: list[str]) -> list[tuple[UserRow, list[DisabledIdentityRow]]]:
+    """These accounts, each with what may be held against it, which ``turned_off`` judges."""
+    accounts: dict[str, tuple[UserRow, list[DisabledIdentityRow]]] = {}
+    # Two joins of one equality each: with one join on either, a database compares every account with every row held.
+    by_id, by_subject = aliased(DisabledIdentityRow), aliased(DisabledIdentityRow)
+    query = select(UserRow, by_id, by_subject).outerjoin(by_id, by_id.subject == UserRow.id).outerjoin(by_subject, by_subject.subject == UserRow.oauth_id)
+    for start in range(0, len(user_ids), ACCOUNTS_PER_STATEMENT):
+        for row, *found in await session.execute(query.where(UserRow.id.in_(user_ids[start : start + ACCOUNTS_PER_STATEMENT]))):
+            accounts.setdefault(row.id, (row, []))[1].extend(fact for fact in found if fact is not None)
+    return list(accounts.values())
 
 
 class HereEnds:
@@ -99,11 +115,10 @@ class HereEnds:
         async with self._reach.sf() as session:
             browsing = dict((await session.execute(select(ThreadMetaRow.thread_id, ThreadMetaRow.user_id).where(ThreadMetaRow.thread_id.in_(threads)))).tuples().all()) if threads else {}
             held |= {owner for owner in browsing.values() if owner}
-            if held:
-                for row in await session.scalars(select(UserRow).where(UserRow.id.in_(held))):
-                    versions[row.id] = row.token_version
-                    if row.released_at is not None or await disabled_at(session, row) is not None:
-                        off.add(row.id)
+            for row, facts in await _accounts(session, sorted(held)):
+                versions[row.id] = row.token_version
+                if row.released_at is not None or turned_off(row, facts) is not None:
+                    off.add(row.id)
             work = AccountWorkRow
             stopping = dict((await session.execute(select(work.account_id, work.state).where(work.kind != RESTORING))).tuples().all())
         open_streams.end_older_sessions(versions)

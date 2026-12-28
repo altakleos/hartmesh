@@ -7,6 +7,7 @@ seconds, and the next frame is sent or not.
 
 import asyncio
 import json
+import threading
 import uuid
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
@@ -313,12 +314,12 @@ async def test_statements_of_a_frame(instances, monkeypatch, kind, count):
 
 @pytest.mark.asyncio
 async def test_a_look_asks_no_more_for_sessions(instances, monkeypatch):
-    """The accounts, whether this one is off, and what is being stopped: as before sessions were compared."""
+    """The accounts with what is held against them, and what is being stopped."""
     async with signed_in(instances, monkeypatch, "ordinary") as case, reading(case) as sent:
         assert "first" in await frame(case, sent, "first")
         async with statements(case) as seen:
             await case.look()
-        assert len(seen) == 3, seen
+        assert len(seen) == 2, seen
         await case.bridge.publish_end(case.run_id)
 
 
@@ -360,8 +361,12 @@ async def viewing(case, token):
     await pressed.put({"type": "websocket.connect"})
     scope = {"type": "websocket", "asgi": {"version": "3.0"}, "http_version": "1.1", "scheme": "ws", "path": path, "raw_path": path.encode(), "query_string": b"", "headers": [cookie(token)], "subprotocols": []}
     task = asyncio.create_task(case.app(scope, pressed.get, sent.put))
+
+    def send(**event):
+        return pressed.put({"type": "websocket.receive", "text": json.dumps(event)})
+
     try:
-        yield SimpleNamespace(sent=sent, press=lambda key: pressed.put({"type": "websocket.receive", "text": json.dumps({"type": "key", "key": key})}), over=task)
+        yield SimpleNamespace(sent=sent, send=send, press=lambda key: send(type="key", key=key), unread=pressed.qsize, over=task)
     finally:
         await pressed.put({"type": "websocket.disconnect", "code": 1000})
         await asyncio.wait_for(task, 5)
@@ -373,9 +378,8 @@ async def until(condition):
             await asyncio.sleep(0.01)
 
 
-@pytest.mark.asyncio
-async def test_a_password_change_takes_the_live_view_from_everybody_who_had_it(instances, monkeypatch):
-    """Whoever has a copy of the cookie steers the browser without end, so this one is not kept for the browser that changed it."""
+def live_page(monkeypatch):
+    """A browser that does what it is told at once, behind the live view."""
     page = MagicMock()
     for name in ("current_url", "tabs", "start_screencast", "stop_screencast", "dispatch_input"):
         setattr(page, name, AsyncMock(return_value=None))
@@ -385,6 +389,61 @@ async def test_a_password_change_takes_the_live_view_from_everybody_who_had_it(i
     monkeypatch.setattr("deerflow.community.browser_automation.get_browser_session_manager", lambda: manager)
     monkeypatch.setattr("deerflow.config.get_app_config", lambda: SimpleNamespace(get_tool_config=lambda _name: None))
     monkeypatch.setattr(stream_auth, "resolve_route_permissions", AsyncMock(return_value=["threads:write"]))
+    return page
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("waiting", ["for-the-page", "for-the-address-check"])
+async def test_input_still_waiting_does_not_run_once_the_live_view_is_closing(instances, monkeypatch, waiting):
+    page, busy, free = live_page(monkeypatch), threading.Event(), threading.Event()
+    if waiting == "for-the-page":
+
+        async def slow(_event):
+            busy.set()
+            await asyncio.to_thread(free.wait, 5)
+
+        page.dispatch_input.side_effect = slow
+    else:
+
+        def screen(_url):
+            busy.set()
+            free.wait(5)
+
+        monkeypatch.setattr("deerflow.community.browser_automation.validate_browser_url", screen)
+    async with signed_in(instances, monkeypatch, "ordinary") as case:
+        case.app.include_router(browser_router.router)
+        async with viewing(case, case.token) as view:
+            assert (await asyncio.wait_for(view.sent.get(), 5))["type"] == "websocket.accept"
+            if waiting == "for-the-page":
+                await view.press("a")
+            else:
+                await view.send(type="navigate", url="https://example.com/")
+            await until(busy.is_set)
+            await view.press("b")
+            await view.press("c")
+            await until(lambda: not view.unread())
+            await _operator(case)
+            await case.look()
+            free.set()
+            # Long enough for what was queued to run, if it did: this page answers at once.
+            await asyncio.sleep(0.2)
+        assert page.dispatch_input.await_count == (1 if waiting == "for-the-page" else 0)
+
+
+def test_a_session_newer_than_what_the_look_read_goes_on():
+    """A look can read the account before a change of password whose stream has moved on by then."""
+    stream = open_streams.OpenStream("pat", session=("cookie", 1))
+    try:
+        assert open_streams.end_older_sessions({"pat": 0}) == 0
+        assert open_streams.end_older_sessions({"pat": 2}) == 1
+    finally:
+        stream.over()
+
+
+@pytest.mark.asyncio
+async def test_a_password_change_takes_the_live_view_from_everybody_who_had_it(instances, monkeypatch):
+    """Whoever has a copy of the cookie steers the browser without end, so this one is not kept for the browser that changed it."""
+    page = live_page(monkeypatch)
     async with signed_in(instances, monkeypatch, "ordinary") as case:
         case.app.include_router(browser_router.router)
         async with viewing(case, case.token) as view:
