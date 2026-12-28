@@ -27,6 +27,7 @@ import weakref
 from collections import OrderedDict
 from collections.abc import Iterator
 from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Protocol
@@ -670,6 +671,11 @@ class MemoryStorage(abc.ABC):
 
     def close(self) -> None:
         """Release optional storage resources."""
+
+
+# When the messages of the save under way were handed over, which can be long before it
+# ends. A storage that keeps the watermark of the later hand-over reads it.
+handed_over_at: ContextVar[datetime | None] = ContextVar("memory_handed_over_at", default=None)
 
 
 class FileMemoryStorage(MemoryStorage):

@@ -3,6 +3,7 @@
 import asyncio
 import atexit
 import concurrent.futures
+import contextvars
 import copy
 import dataclasses
 import hashlib
@@ -38,6 +39,7 @@ from .storage import (
     MemoryManifestRevisionConflict,
     MemoryStorage,
     create_empty_memory,
+    handed_over_at,
     normalize_memory_data,
     utc_now_iso_z,
 )
@@ -1988,7 +1990,10 @@ class MemoryUpdater:
             if cap > 0 and len(self._watermarks) > cap:
                 self._watermarks.popitem(last=False)
         if in_background:
-            _SYNC_MEMORY_UPDATER_EXECUTOR.submit(self._store_persisted_watermark, key, value)
+            # Only a hand-over asks for this: its time is now, not when the write runs.
+            context = contextvars.copy_context()
+            context.run(handed_over_at.set, datetime.now(UTC))
+            _SYNC_MEMORY_UPDATER_EXECUTOR.submit(context.run, self._store_persisted_watermark, key, value)
         else:
             self._store_persisted_watermark(key, value)
 

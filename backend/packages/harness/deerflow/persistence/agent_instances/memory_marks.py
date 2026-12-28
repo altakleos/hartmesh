@@ -36,5 +36,12 @@ async def keep_mark(session: AsyncSession, instance_id: str, thread_id: str, mar
     )
 
 
+async def drop_oldest_marks(session: AsyncSession, instance_id: str, keep: int) -> None:
+    """Leave a synth the *keep* marks of the latest hand-overs."""
+    row = AgentMemoryMarkRow
+    oldest = select(row.thread_id).where(row.instance_id == instance_id).order_by(row.handed_at.desc()).offset(keep)
+    await session.execute(delete(row).where(row.instance_id == instance_id, row.thread_id.in_(oldest)))
+
+
 async def forget_marks_of_thread(session: AsyncSession, thread_id: str) -> None:
     await session.execute(delete(AgentMemoryMarkRow).where(AgentMemoryMarkRow.thread_id == thread_id))

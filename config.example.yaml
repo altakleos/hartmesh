@@ -2805,6 +2805,7 @@ memory:
     # non-signal updates are rejected (QueueFull); signal updates are always
     # admitted so important memories are never shed.
     queue_max_depth: 1000
+    # watermark_max_keys: 4096  # Conversations each agent or synth keeps its learned-up-to place for; a dropped one is read whole once. 0 = unlimited.
     model:                      # LLM for memory extraction; omit all fields = no extraction (non-LLM ops still work; an update raises)
       # provider: openai
       # model: gpt-4o-mini

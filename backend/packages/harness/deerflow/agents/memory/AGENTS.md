@@ -391,6 +391,8 @@ later save in another process may have moved it past messages it never saw. Not 
 or no order: learn everything. If the marked message goes, the mark moves back to the
 last learned message that stays. Offer `conversation` only to a backend that names it
 (`manager.takes_argument`). Reading the sidecar takes no lock: somebody may be waiting.
+A save can end long after its hand-over: the queue and the compaction set
+`storage.handed_over_at` around it, for a storage that orders its watermarks.
 `tests/test_compaction_learns_once.py`.
 
 Staleness review reuses the regular updater call.
@@ -524,7 +526,8 @@ Keep these cross-component constraints in sync:
 - The pod grace period must include retrieval wait, flush time, and shutdown margin.
 - `retrieval_adapter` selects FTS5, a custom factory, or the empty fallback.
 - Eviction weights must total `1.0`.
-- `watermark_max_keys` caps the watermark LRU and each `watermarks.json`; `0` is unbounded.
+- `watermark_max_keys` caps the watermark LRU, each `watermarks.json` and each synth's
+  stored places (latest hand-overs kept); `0` is unbounded.
 - A watermark missing from both can re-extract one batch on the next turn.
 
 #### Write-side near-duplicate fact gate (opt-in)

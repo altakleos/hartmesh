@@ -366,6 +366,10 @@ epochs atomically; lifecycle generations and conversation tombstones reject stal
 writes. Disabled/unsupported scopes have no memory fallback. Queues stay
 owned through completion and shared-budget shutdown; do not prune live run queues.
 Scheduling and a separate storage ACL engine stay outside this module.
+The extraction watermark is a row per synth and conversation (`persistence/agent_instances/memory_marks.py`),
+read and written only by a run's admission of that conversation; the later
+hand-over (`handed_over_at`) wins, clearing leaves it, a synth keeps the latest
+`watermark_max_keys` (`tests/test_synth_learns_once.py`).
 
 A synchronous call on a bound memory holds its thread while the host's loop admits it.
 For that the loop can need a file-pool thread (`run_file_io`) and one of the default
