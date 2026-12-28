@@ -14,3 +14,10 @@ def test_every_release_job_with_steps_has_a_time_limit(name):
     # A job that calls another workflow cannot carry a limit of its own.
     unlimited = [job for job, body in jobs.items() if "uses" not in body and not 0 < body.get("timeout-minutes", 0) <= 30]
     assert unlimited == []
+
+
+def test_the_image_build_step_has_its_own_time_limit():
+    # The build takes about 3 minutes; one has sat for 17 until it was cancelled.
+    steps = yaml.safe_load((WORKFLOWS / "container.yaml").read_text(encoding="utf-8"))["jobs"]["container"]["steps"]
+    [build] = [step for step in steps if step.get("uses", "").startswith("docker/build-push-action@")]
+    assert build.get("timeout-minutes") == 10
