@@ -3,6 +3,7 @@
 import asyncio
 import time
 from contextlib import asynccontextmanager
+from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -724,6 +725,68 @@ async def test_a_closing_the_pass_cannot_finish_still_holds_every_synth(executio
     monkeypatch.setattr(host.registry, "in_flight", in_flight)
     assert await host.reconcile() is True
     assert claim.container_id not in adapter.containers and host.registry.external_slots() == 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("read", ["ownerless", "foreign-run", "preparing", "inspected", "confirmed"])
+async def test_a_workspace_proved_gone_is_not_counted_again_from_an_older_read(execution, fixture, monkeypatch, read):
+    """The app closes the workspace right after the pass read it as open; the pass must not count it again."""
+    from sqlalchemy import update
+
+    from deerflow.persistence.agent_instances.model import AgentInstanceRow
+
+    ss, app, host, attachments, _adapter, claim, _operator = await closing_beside_a_pass(execution, fixture, monkeypatch)
+    instance, closed, deadline = execution[1].instance, [], time.monotonic() + 30
+    call = {"inspected": "inspect_preparation", "confirmed": "retained_attachment"}.get(read, "retained_claims")
+    original, foreign = getattr(attachments, call), [{"run_id": "foreign-live", "metadata": {"agent_instance_id": instance.id}}]
+
+    async def older(*args, **kwargs):
+        result = await original(*args, **kwargs)
+        if not closed:
+            closed.append(True)
+            assert await attachments.contain_host(claim.id, "idle") is True
+            assert host.registry.external_slots() == 0
+            if read == "preparing":
+                # Read before its preparation reported a container; it started and closed since.
+                result = tuple(replace(item, phase="pending", container_id=None) for item in result)
+            if read == "inspected":
+                # A run of another Gateway then ends this look before it reaches a containment.
+                app.state.run_store.list_inflight.return_value = foreign
+        return result
+
+    monkeypatch.setattr(attachments, call, older)
+    if read == "ownerless":
+        deadline = time.monotonic()
+        async with execution[3]() as session, session.begin():
+            await session.execute(update(AgentInstanceRow).where(AgentInstanceRow.id == instance.id).values(status="provisioning", home_id=None))
+    elif read == "foreign-run":
+        app.state.run_store.list_inflight.return_value = foreign
+    pending = await ss.reconcile_residents(app, deadline=deadline)
+    # A workspace read as open is looked at again at once; the others wait for the next pass.
+    assert closed and pending == ([] if read in ("inspected", "confirmed") else [claim.id])
+    assert claim.id not in host.registry.retained and host.registry.external_slots() == 0
+    host.registry._require_restored(instance)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("held", ["preparation", "uncertain"])
+async def test_a_closed_workspace_with_another_open_question_stays_pending(execution, fixture, monkeypatch, caplog, held):
+    """A preparation, or an earlier uncertain containment of an uncounted workspace, belongs to another owner."""
+    ss, app, host, attachments, _adapter, claim, operator = await closing_beside_a_pass(execution, fixture, monkeypatch)
+    entry = host.registry.homes[execution[1].instance.home_id]
+
+    async def close():
+        if held == "preparation":
+            assert await operator.contain_host(claim.id, "operator") is True
+            entry.preparation = object()
+        else:
+            assert await attachments.contain_host(claim.id, "idle") is True
+            attachments.uncontained[claim.id] = "idle"
+
+    just_before(monkeypatch, attachments, "inspect_preparation", close)
+    assert await ss.reconcile_residents(app, deadline=time.monotonic() + 30) == [claim.id]
+    assert "workspace unqualified (reconcile-containment-unconfirmed;" in caplog.text
+    assert (claim.id in host.registry.retained) is (held == "preparation")
 
 
 @pytest.mark.asyncio

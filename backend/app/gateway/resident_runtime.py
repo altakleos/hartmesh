@@ -857,6 +857,13 @@ class ResidentRuntime:
             if claim.id not in gone:
                 self.registry.retain(claim)
 
+        def keep_open(claim):
+            # Read as open a moment ago. Proved gone since, nothing is left to qualify,
+            # and a second scan reads what took its place.
+            if claim.id in gone:
+                raise _ResidentSnapshotChanged(claim.id)
+            self.registry.retain(claim)
+
         runs = await self.inventory_runs()
         foreign_instances = {row.get("metadata", {}).get("agent_instance_id") for row in runs if row["run_id"] in self.foreign_run_blocks}
         foreign_instances.discard(None)
@@ -952,7 +959,7 @@ class ResidentRuntime:
                         if self.registry._merge_retained(claim, fresh) != fresh:
                             raise StorageRuntimeUnavailable("Captured attachment phase regressed")
                         claim = fresh
-                        self.registry.retain(claim)
+                        keep_open(claim)
                     if time.monotonic() >= deadline:
                         return unconfirmed("deadline")
                     busy = bool(self.registry.in_flight(identity.id) or self.registry._has_reservation(entry.home_id) or entry.preparation is not None)
@@ -1024,7 +1031,7 @@ class ResidentRuntime:
                         if closed:
                             reason = "container-absent"
                         else:
-                            self.registry.retain(fresh)
+                            keep_open(fresh)
                             self.registry.associate(identity, self.registry.retained[claim.id], generation=generation, preserve_idle=home_pending)
                             if home_pending and (observation := self.blocked_file_operations.pop(claim.id, None)) is not None:
                                 return await self._close_for_file_settlement(observation, identity, entry, claim, deadline)

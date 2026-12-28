@@ -1507,8 +1507,6 @@ def test_file_given_while_the_workspace_runs_is_read_by_the_running_agent(compos
 def test_file_given_while_no_workspace_runs_is_present_at_the_next_run(compose, session, employee):
     previous, _entry = workspace(compose, employee)
     assert compose.ai("close-workspace", employee["instance"]["id"])["verdict"] == "closed"
-    # A pass beside a closing may refuse every request for a moment.
-    await_execution_ready(session)
     content = MARKER + b"-while-closed"
     files = give_file(session, employee, content)
     assert not any(entry["Name"].startswith("/hartmesh-space-") for entry in compose.containers())
