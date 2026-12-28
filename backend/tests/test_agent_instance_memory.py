@@ -636,3 +636,44 @@ async def test_synth_memory_correction_at_the_cap_keeps_every_unrelated_fact(ins
     assert sorted(fact["content"] for fact in facts) == sorted(["Supplier 0 is paid weekly", *(f"Supplier {number} is paid monthly" for number in range(1, 10))])
     async with sf() as session:
         assert not (await session.get(AgentMemoryRow, agent.id)).document.get("_meta", {}).get("evictions")
+
+
+@pytest.mark.asyncio
+async def test_synth_memory_reads_words_of_every_script(instances, tmp_path, monkeypatch):
+    from langchain_core.messages import AIMessage, HumanMessage
+
+    from deerflow.agents.memory.backends.deermem.deermem.core import relevance
+
+    monkeypatch.setattr(relevance, "_jieba_available", False)
+    agents, authority, threads, sf, memory = await setup_memory(instances)
+    agent = await create(agents)
+    base = DeerMem(backend_config={"storage_path": str(tmp_path / "private"), "token_counting": "char", "fact_dedup_enabled": True, "retrieval_relevance_enabled": True})
+    manager = base.with_storage(await memory.bind(actor=ALICE, instance_id=agent.id, management_write=True))
+    scope = {"agent_name": "analyst", "user_id": "alice"}
+    kept = [
+        ("Пользователь любит Rust", "Пользователь ненавидит Rust"),
+        ("사용자는 Python을 좋아한다", "사용자는 Python을 싫어한다"),
+        ("المستخدم يحب Python", "المستخدم يكره Python"),
+        ("मुझे लाल पसंद है", "मुझे नीला पसंद है"),
+    ]
+    repeated = ("Склад закрыт по субботам", "Склад закрыт по субботам.")
+    for old in [old for old, _new in kept] + [repeated[0]]:
+        await asyncio.to_thread(manager.create_fact, old, confidence=0.9, **scope)
+    label = {"scope": "user", "durability": "durable", "authority": "descriptive", "category": "context", "confidence": 0.9}
+    answer = {"user": {}, "history": {}, "factsToRemove": [], "newFacts": [{"content": new, **label} for _old, new in [*kept, repeated]]}
+    manager._updater._llm = SimpleNamespace(invoke=lambda *args, **kwargs: SimpleNamespace(content=json.dumps(answer)))
+    messages = [HumanMessage(content="Here is what changed."), AIMessage(content="I will remember it.")]
+    assert await asyncio.to_thread(manager._updater.update_memory, messages, thread_id="thread", **scope)
+    contents = [fact["content"] for fact in (await asyncio.to_thread(manager.get_memory, **scope))["facts"]]
+    assert sorted(contents) == sorted([text for pair in kept for text in pair] + [repeated[0]])
+
+    # The two differ only by a word in another script, and neither holds the question as it
+    # stands. The match is stored with the lower confidence, so only that word can put it first.
+    for matching, other, query in (
+        ("The depot is in Πάτρα", "The depot is in Βόλος", "Which depot serves Πάτρα?"),
+        ("The office is in Казани", "The office is in Твери", "Which office serves Казани?"),
+    ):
+        await asyncio.to_thread(manager.create_fact, matching, confidence=0.6, **scope)
+        await asyncio.to_thread(manager.create_fact, other, confidence=0.9, **scope)
+        found = await asyncio.to_thread(manager.search, query, agent_name="analyst", user_id="alice")
+        assert found[0]["content"] == matching
