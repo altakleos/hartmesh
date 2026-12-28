@@ -417,3 +417,68 @@ async def test_shutdown_waits_for_construction_without_blocking_host_finish(tmp_
     assert await shutdown is True
     with pytest.raises(AgentDenied, match="closing"):
         await asyncio.to_thread(memory.manager, execution, base)
+
+
+@pytest.mark.asyncio
+async def test_a_finished_run_memory_is_not_idle_while_an_update_waits_behind_its_writer(tmp_path, monkeypatch):
+    """The next run retires a finished run's memory only once nothing of it is queued."""
+    from deerflow.agent_instances.memory import SqlMemoryStorage
+
+    memory = InstanceMemory(None)
+    loop = asyncio.get_running_loop()
+    runs = []
+
+    def run():
+        runs.append(SimpleNamespace(owner_loop=loop, requester=ALICE, instance=SimpleNamespace(id="a" * 32), definition=SimpleNamespace(soul="")))
+        return runs[-1]
+
+    async def bind(**kwargs):
+        return SqlMemoryStorage(memory, None)
+
+    monkeypatch.setattr(memory, "bind", bind)
+    base = backend(tmp_path)
+    finished = run()
+    queue = (await asyncio.to_thread(memory.manager, finished, base))._queue
+    entered = {name: threading.Event() for name in ("first", "second")}
+    release = {name: threading.Event() for name in entered}
+
+    def update_memory(*, thread_id, **kwargs):
+        entered[thread_id].set()
+        assert release[thread_id].wait(10)
+        return True
+
+    monkeypatch.setattr(queue, "_updater", SimpleNamespace(update_memory=update_memory))
+
+    async def held_after_another_run():
+        await asyncio.to_thread(memory.manager, run(), base)
+        return id(finished) in memory._managers
+
+    follow_up = threading.Thread(target=queue._process_queue, daemon=True)
+    try:
+        queue.add_nowait(thread_id="first", messages=["m"])
+        assert await asyncio.to_thread(entered["first"].wait, 10)
+        queue.add_nowait(thread_id="second", messages=["m"])
+        memory.finish(finished)
+        assert await held_after_another_run()
+
+        # Between the writer and its follow-up: no timer may take the item meanwhile.
+        monkeypatch.setattr(queue, "_schedule_timer", lambda delay: None)
+        release["first"].set()
+
+        async def writer_ended():
+            while queue.is_processing:
+                await asyncio.sleep(0.01)
+
+        await asyncio.wait_for(writer_ended(), 10)
+        assert queue.pending_count == 1
+        assert await held_after_another_run()
+
+        follow_up.start()
+        assert await asyncio.to_thread(entered["second"].wait, 10)
+        assert await held_after_another_run()
+        release["second"].set()
+        await asyncio.to_thread(follow_up.join, 10)
+        assert not await held_after_another_run()
+    finally:
+        for event in release.values():
+            event.set()
