@@ -6,6 +6,7 @@ from sqlalchemy import JSON, Boolean, CheckConstraint, DateTime, ForeignKey, Ind
 from sqlalchemy.orm import Mapped, mapped_column
 
 from deerflow.persistence.base import Base
+from deerflow.persistence.clock import UtcDateTime
 
 
 class AgentDefinitionRevisionRow(Base):
@@ -152,6 +153,22 @@ class AgentMemoryRow(Base):
     instance_id: Mapped[str] = mapped_column(String(32), ForeignKey("agent_instances.id"), primary_key=True)
     epoch: Mapped[int] = mapped_column(Integer)
     document: Mapped[dict] = mapped_column(JSON)
+    # What was said up to then is forgotten; None: never cleared.
+    cleared_at: Mapped[datetime | None] = mapped_column(UtcDateTime, nullable=True)
+
+
+class AgentMemoryMarkRow(Base):
+    """An instance's place in one conversation it learns from; see ``memory_marks``.
+
+    Not part of the document, which is bounded, replaced when cleared and exported.
+    """
+
+    __tablename__ = "agent_instance_memory_marks"
+    __table_args__ = (Index("ix_agent_instance_memory_marks_thread", "thread_id"),)
+    instance_id: Mapped[str] = mapped_column(String(32), ForeignKey("agent_instances.id"), primary_key=True)
+    thread_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    mark: Mapped[list] = mapped_column(JSON)
+    handed_at: Mapped[datetime] = mapped_column(UtcDateTime)
 
 
 class AgentLifecycleRow(Base):

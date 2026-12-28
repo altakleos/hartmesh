@@ -25,7 +25,7 @@ import sqlalchemy as sa
 from app.gateway.account_data.chats import UNPROVED, ChatRemains, Outcome, Proof, _contents_are_shared, delete_chat, delete_rowless_chat, whose
 from app.gateway.account_data.delete import _remove_connections, cancel_and_forget
 from app.gateway.account_data.register import FOLDERS, Gone, Whose
-from app.gateway.account_data.selection import allowed, deleted_accounts, in_chats_of_nobody, leads_to_chats, leads_to_rowless_chats, left, left_behind, names_of_chats, statements, still_shared, with_what_hangs_on
+from app.gateway.account_data.selection import allowed, deleted_accounts, in_chats_of_nobody, leads_to_chats, leads_to_rowless_chats, left, left_behind, marks_of_no_conversation, names_of_chats, statements, still_shared, with_what_hangs_on
 from app.gateway.auth.account_work import BECAUSE, Claim, Open
 from app.gateway.auth.credential_file import _CREDENTIAL_FILENAME
 from deerflow.agents.memory.backends.deermem.deermem.core.paths import retrieval_index_directory
@@ -34,6 +34,7 @@ from deerflow.agents.memory.manager import get_memory_manager, resolve_deermem_s
 from deerflow.config.memory_config import get_memory_config
 from deerflow.config.paths import get_paths
 from deerflow.persistence.agent_instances.model import AgentConversationParticipantRow, AgentConversationRow, AgentInstanceRow
+from deerflow.persistence.memory_clearings import MemoryClearingPendingRow, MemoryClearingRow
 from deerflow.persistence.service_connections.model import ServiceConnectionRow
 from deerflow.persistence.spaces.files import SpaceBackingRow
 from deerflow.persistence.spaces.model import SpaceRow
@@ -315,6 +316,8 @@ class Removal:
         rowless = self._unfinished[account_id] | {thread_id for thread_id, leftover in named.items() if leftover} - self._gone.get(account_id, set())
         held = (leads_to_chats() if "chats" in waiting else set()) | (leads_to_rowless_chats() if rowless else set()) | (with_what_hangs_on([TelegramBotLinkRow.__tablename__]) if "chat_apps" in waiting else set())
         held |= with_what_hangs_on([ServiceConnectionRow.__tablename__]) if "connections" in waiting else set()
+        # While the memory is there, so is what says that its earlier content was forgotten.
+        held |= {MemoryClearingRow.__tablename__, MemoryClearingPendingRow.__tablename__} if "memory" in waiting else set()
         theirs = list(named) if "chats" not in waiting else []
         found: set[str] = set()
         async with self._sf() as session:
@@ -323,6 +326,10 @@ class Removal:
             for start in range(0, max(len(theirs), 1), AT_ONCE):
                 asked = Gone(account_id, thread_ids=theirs[start : start + AT_ONCE], synth_ids=whole.synth_ids, space_ids=whole.space_ids, now=_ANY_TIME)
                 found |= {name for name, question in left(asked, dialect) if name in there and await session.scalar(question) is not None}
+            marks, one, forget_marks = marks_of_no_conversation()
+            stray = not waiting and not found and marks in there and await session.scalar(one) is not None
+            if stray:
+                found.add(marks)
         if not found:
             return 0
         logger.info("What is left of account %s goes now: %s", account_id, ", ".join(sorted(found)))
@@ -332,6 +339,8 @@ class Removal:
             for name, statement in statements(whole, dialect):
                 if name in there and name != AccountWorkRow.__tablename__:
                     await session.execute(statement)
+            if stray:
+                await session.execute(forget_marks)
         return len(found)
 
 

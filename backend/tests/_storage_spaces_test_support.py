@@ -173,6 +173,7 @@ async def create_synth_tables(connection):
         model.AgentConversationRow,
         model.AgentConversationParticipantRow,
         model.AgentMemoryRow,
+        model.AgentMemoryMarkRow,
         model.SynthLibraryEntryRow,
         ServiceConnectionRow,
         SynthConnectionGrantRow,

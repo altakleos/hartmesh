@@ -24,6 +24,7 @@ from deerflow.persistence.agent_instances.model import (
     AgentInstanceJobRow,
     AgentInstanceRow,
     AgentLifecycleRow,
+    AgentMemoryMarkRow,
     AgentMemoryRow,
     SynthLibraryEntryRow,
 )
@@ -49,6 +50,7 @@ from deerflow.persistence.login_throttle.model import LoginThrottleRow
 from deerflow.persistence.managed_subagents.model import ManagedSubagentRow
 from deerflow.persistence.mcp_oauth_tokens.model import McpOAuthTokenRow
 from deerflow.persistence.mcp_tasks.model import McpTaskRow
+from deerflow.persistence.memory_clearings import MemoryClearingPendingRow, MemoryClearingRow
 from deerflow.persistence.model_choices import ModelChoiceEvent, ModelDefaultChoice, ModelRowSwitch
 from deerflow.persistence.model_key_states import ModelKeyNote, ModelKeyState, ModelKeyStateEvent
 from deerflow.persistence.models.run_event import RunEventRow, RunEventThreadSeqRow
@@ -99,6 +101,8 @@ from deerflow.persistence.user.password_link import PasswordLinkRow
 from deerflow.persistence.webhook_delivery.model import WebhookDeliveryRow
 
 __all__ = [
+    "MemoryClearingPendingRow",
+    "MemoryClearingRow",
     "ServiceQuestionRow",
     "ShareArtifactRow",
     "ThreadShareRow",
@@ -117,6 +121,7 @@ __all__ = [
     "AgentLifecycleRow",
     "AgentProposalRow",
     "AgentInstanceJobRow",
+    "AgentMemoryMarkRow",
     "AgentMemoryRow",
     "AgentConversationParticipantRow",
     "SynthLibraryEntryRow",

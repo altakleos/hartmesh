@@ -259,6 +259,8 @@ TABLES: tuple[Table, ...] = (
         people="source_key task_id target owner_user_id payload_json last_error",
         plain="id source_kind task_run_id run_id event provider status claim_token attempts parked_attempts max_attempts available_at created_at updated_at sent_at",
     ),
+    Table("memory_clearings", GOES, "When the person cleared their memory. Stays until the memory is gone (``removal``).", found={"user_id": PERSON}, people="user_id agent_name", plain="cleared_at", after=("memory_clearings_pending",)),
+    Table("memory_clearings_pending", GOES, "The same, for a change that is under way.", found={"user_id": PERSON}, people="user_id agent_name", plain="token started_at"),
     Table("thread_read_versions", GOES, _OWN, found={"user_id": PERSON}, people="user_id", plain="version"),
     Table("thread_model_choices", GOES, "The model and thinking time this person chose for a chat; others have their own rows.", found={"user_id": PERSON, "thread_id": CHAT}, people="thread_id user_id", plain="model_name mode changed_at"),
     Table("thread_read_markers", GOES, "How far this person has read; others have their own rows.", found={"user_id": PERSON, "thread_id": CHAT}, people="user_id thread_id", plain="seen_change_seq updated_at"),
@@ -472,7 +474,8 @@ TABLES: tuple[Table, ...] = (
         plain="revision",
     ),
     Table("agent_instance_grants", GOES, "This person's access. Access they gave to others stays.", found={"user_id": PERSON, "instance_id": SYNTH}, people="user_id shared_by seen_at", plain="instance_id shared_at"),
-    Table("agent_instance_memory", GOES, _SYNTH_PART, found={"instance_id": SYNTH}, people="document", plain="instance_id epoch"),
+    Table("agent_instance_memory", GOES, _SYNTH_PART, found={"instance_id": SYNTH}, people="document", plain="instance_id epoch cleared_at"),
+    Table("agent_instance_memory_marks", GOES, "Where learning into a synth's memory stands for a conversation; goes with either.", found={"thread_id": CHAT, "instance_id": SYNTH}, people="thread_id", plain="instance_id mark handed_at"),
     Table(
         "agent_lifecycle_operations",
         STAYS,

@@ -184,7 +184,7 @@ def in_chats_of_nobody(account_id: str) -> Iterator[tuple[str, sa.Select]]:
 
 def _that_name_chats() -> list[tuple[Table, list[str]]]:
     """The tables with rows of a person's that also name a conversation, and the columns that do."""
-    named = ((table, [column for column in _CHAT_COLUMNS if column in Base.metadata.tables[table.name].columns]) for table in TABLES if table.decision is Decision.GOES and table.name in Base.metadata.tables)
+    named = ((table, [column for column in _CHAT_COLUMNS if column in Base.metadata.tables[table.name].columns]) for table in TABLES if table.decision is Decision.GOES and table.name in Base.metadata.tables and table.name != _NO_TRACE)
     # That somebody was in a conversation is asked for by its own rule.
     return [(table, columns) for table, columns in named if columns and table.name not in (ThreadMetaRow.__tablename__, AgentConversationParticipantRow.__tablename__)]
 
@@ -208,6 +208,9 @@ def _unused_definition(_gone: Gone) -> sa.ColumnElement[bool]:
     return sa.and_(*(_absent(sa.column("revision"), one) for one in used))
 
 
+# A synth's mark names nobody and holds no words: it is no trace of a conversation.
+_NO_TRACE = "agent_instance_memory_marks"
+
 _CHAT_COLUMNS = ("thread_id", "origin_thread_id", "last_thread_id", "source_thread_id")
 # What ``found`` alone cannot say. The reason in the register says why.
 _ONLY: dict[str, Callable[[Gone], sa.ColumnElement[bool]]] = {
@@ -217,6 +220,18 @@ _ONLY: dict[str, Callable[[Gone], sa.ColumnElement[bool]]] = {
     "storage_space_events": lambda _gone: sa.column("action") == "rename",
     "storage_space_file_operations": lambda _gone: sa.func.coalesce(sa.column("request", sa.JSON)["action"].as_string(), "").not_in(("release", "host-release")),
 }
+
+
+def marks_of_no_conversation() -> tuple[str, sa.Select, sa.Delete]:
+    """The marks left by conversations that are gone, with their table: one row of them, and what deletes all.
+
+    No account's id finds them, and they are looked for in the whole table, so a
+    removal asks only once nothing else is left. Gone as for a person's other rows:
+    no row of its own, and nobody is in it who still has its replies.
+    """
+    marks = sa.table(_NO_TRACE)
+    left = sa.and_(*_ended(sa.column("thread_id")))
+    return _NO_TRACE, sa.select(sa.literal(1)).select_from(marks).where(left).limit(1), sa.delete(marks).where(left)
 
 
 def _in_chats(table: Table) -> bool:

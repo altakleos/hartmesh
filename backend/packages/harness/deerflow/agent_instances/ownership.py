@@ -29,6 +29,7 @@ from deerflow.persistence.agent_instances.model import (
     AgentInstanceGrantRow,
     AgentInstanceRow,
     AgentLifecycleRow,
+    AgentMemoryMarkRow,
     AgentMemoryRow,
     SynthLibraryEntryRow,
 )
@@ -369,7 +370,7 @@ async def forget(session, instance_ids, *, person: str | None = None, others=())
     await jobs.forget(session, instance_ids)
     await session.execute(delete(SynthConnectionGrantRow).where(SynthConnectionGrantRow.agent_instance_id.in_(instance_ids)))
     await timed_tasks.forget(session, instance_ids, person=person, others=others)
-    for model in (AgentMemoryRow, SynthLibraryEntryRow, HeldConnectionGrantRow):
+    for model in (AgentMemoryRow, AgentMemoryMarkRow, SynthLibraryEntryRow, HeldConnectionGrantRow):
         await session.execute(delete(model).where(model.instance_id.in_(instance_ids)))
 
 
