@@ -378,7 +378,9 @@ def test_command_delivers_trailing_backslash_unmodified(sandbox, execution_path,
     sandbox._client.shell.exec_command = capture
     if execution_path == "env":
         sandbox.execute_command(command, env={"REQUEST_VALUE": "present"})
-        assert delivered == [f"exec < /dev/null\n{command}"]
+        prefix, _, rest = delivered[0].partition("\n")
+        assert re.fullmatch(r"exec < /dev/null; if \[ -e /tmp/\.deerflow-stopped-df-[0-9a-f]{32} \]; then exit 130; fi", prefix)
+        assert (len(delivered), rest) == (1, command)
     elif execution_path == "scope":
         sandbox.execute_command_in_scope(command, scope_id="subagent")
         sandbox.execute_command_in_scope(command, scope_id="subagent")
