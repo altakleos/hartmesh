@@ -171,7 +171,7 @@ class HonchoMemoryManager(MemoryManager):
     def _user_peer(self, user_id: str) -> str:
         return self._config.user_peer_overrides.get(user_id) or _stable_id(user_id)
 
-    # ── recall policy gate (get_context / search / get_memory) ───────────
+    # ── recall policy gate (get_context / search) ────────────────────────
     def _read_or_fallback(self, fallback: Any, fn: Any) -> Any:
         """Single ``failure_policy.read`` gate for every recall path, mirroring
         mem0's helper of the same name: fail-open (default) logs and returns
@@ -336,9 +336,14 @@ class HonchoMemoryManager(MemoryManager):
         workspace = self._workspace(user_id)
         if workspace is None or not user_id:
             return empty
-        representation = self._read_or_fallback(None, lambda: self._client.working_representation(workspace, self._user_peer(user_id), max_conclusions=25))
-        if representation is None:  # fail-open fallback: keep the noop-shaped doc
-            return empty
+        # Somebody asked to see the memory, so ``failure_policy.read`` does not apply.
+        # Honcho answers an empty representation, not a 404, for a workspace or
+        # peer it does not know: every error here is a failed read.
+        try:
+            representation = self._client.working_representation(workspace, self._user_peer(user_id), max_conclusions=25)
+        except Exception as exc:
+            logger.warning("honcho memory: the memory could not be read (%s)", type(exc.__cause__ or exc).__name__)
+            raise MemoryReadError(f"honcho memory recall failed: {exc}") from exc
         now = _now_iso()
         return {
             "facts": [],

@@ -18,6 +18,10 @@ export function useMemory() {
   const { data, isLoading, error, refetch } = useQuery({
     queryKey: ["memory"],
     queryFn: () => loadMemory(),
+    // A 503 means the server already tried and could not; the person has
+    // "Try again". Other failures are retried.
+    retry: (failures, error) =>
+      failures < 3 && (error as { status?: number }).status !== 503,
   });
   return { memory: data ?? null, isLoading, error, refetch };
 }

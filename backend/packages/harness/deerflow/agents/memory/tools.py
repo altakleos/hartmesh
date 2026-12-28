@@ -21,11 +21,14 @@ import logging
 
 from langchain.tools import tool
 
-from deerflow.agents.memory.manager import get_memory_manager
+from deerflow.agents.memory.manager import MemoryReadError, get_memory_manager
 from deerflow.runtime.user_context import resolve_runtime_user_id
 from deerflow.tools.types import Runtime
 
 logger = logging.getLogger(__name__)
+
+# Said instead of the backend's own message, which can name the service.
+_UNREADABLE = "The memory could not be read."
 
 
 def _resolve_scope(runtime: Runtime | None = None) -> tuple[str | None, str]:
@@ -118,6 +121,8 @@ def memory_get_tool(runtime: Runtime, fact_id: str) -> str:
             memory = manager.get_memory(user_id=user_id, agent_name=agent_name)
         except NotImplementedError:
             return json.dumps({"error": f"memory backend {type(manager).__name__} does not support get_memory"})
+        except MemoryReadError:
+            return json.dumps({"error": _UNREADABLE})
         for fact in memory.get("facts", []):
             if fact.get("id") == fact_id:
                 return json.dumps({"fact": fact}, ensure_ascii=False)
@@ -188,6 +193,8 @@ def memory_add_tool(
             # capacity result instead of a dangling id.
             return json.dumps({"error": "Fact was not stored because the configured memory.max_facts capacity policy evicted it"})
         return json.dumps({"fact_id": fact_id, "status": "added"})
+    except MemoryReadError:
+        return json.dumps({"error": _UNREADABLE})
     except ValueError as exc:
         return json.dumps({"error": str(exc)})
     except Exception as exc:

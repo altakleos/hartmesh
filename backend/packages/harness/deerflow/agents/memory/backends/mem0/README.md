@@ -72,6 +72,16 @@ not block unrelated ASGI handlers or SSE heartbeats.
 new memory context. `fail_closed` propagates the backend error through prompt
 construction and aborts the run instead of silently degrading.
 
+This policy covers run recall only (context injection and `memory_search`).
+With either value, a failed read of the full memory is an error: the memory
+routes (read, export, reload, status) return 503 with no service details,
+Settings > Memory shows its load error, the data download
+leaves out the person's memory and each custom agent's and
+names what it left out, and the `memory_get` and `memory_add` tools report the
+failure to the model. A bucket
+that the service returned empty is an empty memory. The embedded client's
+`get_memory`, `export_memory` and `reload_memory` raise `MemoryReadError`.
+
 Context-injection deduplication follows the same read policy when a remote
 record has a list or object ID. The whole recall falls back to empty context
 or raises `MemoryReadError`, including when the invalid ID appears on a later

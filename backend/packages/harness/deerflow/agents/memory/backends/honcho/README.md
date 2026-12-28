@@ -42,7 +42,8 @@ configuration, so a typo cannot silently enable the opt-in.
 
 Config errors (bad URL, insecure key combination) fail fast at Gateway startup;
 connectivity is deliberately not probed, so a temporarily unreachable Honcho
-does not block startup — reads then degrade per `failure_policy.read`.
+does not block startup — run recall then follows `failure_policy.read`, and a
+read of the full memory fails.
 
 ## Multi-user isolation
 
@@ -137,3 +138,17 @@ never blocks ASGI handlers or SSE heartbeats.
 `failure_policy.read: fail_open` (default) logs a recall failure and continues
 without new memory context. `fail_closed` propagates the backend error through
 prompt construction and aborts the run instead of silently degrading.
+
+This policy covers run recall only (context injection and `memory_search`).
+With either value, a failed read of the full memory is an error: the memory
+routes (read, export, reload, status) return 503 with no service details,
+Settings > Memory shows its load error, the data download
+leaves out `memory.json` and
+names what it left out, and the `memory_get` and `memory_add` tools report the
+failure to the model. The embedded client's `get_memory`,
+`export_memory` and `reload_memory` raise `MemoryReadError`.
+
+Honcho's published source, versions 3.0.0 to 3.10.0, answers the representation
+of a workspace or peer it does not know with success and empty text, which is an
+empty memory; a hosted service may differ. Every 404, like every other error
+status, is a failed read.

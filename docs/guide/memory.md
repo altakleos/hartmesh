@@ -22,10 +22,17 @@ Model-native reasoning text may still use another language.
 Scheduled runs and MCP task notification runs do not inherit this preference;
 their replies and memory updates continue to infer language from run messages.
 
-Mem0 search and management reads apply `failure_policy.read` to invalid record
+Mem0 search and run context apply `failure_policy.read` to invalid record
 scores, categories, and metadata. `fail_open` returns an empty result;
 `fail_closed` reports a read error. A malformed later record never returns a
 partial memory list.
+
+With mem0 and Honcho, `failure_policy.read` covers only the recall a run does:
+its injected context and its searches. Opening, exporting or downloading your
+memory reports a failed read with either value: the memory routes answer 503,
+Settings > Memory shows its load error, and a data download leaves the file out
+and says so. The `memory_get` and `memory_add` tools report the failure to the
+model, and the run continues. An empty memory is one the service returned empty.
 
 Settings > Memory keeps successful clear, import, and fact edits visible even
 when an older background read finishes afterward. Later reads still refresh
@@ -113,9 +120,11 @@ requires an explicit local-development opt-in. See the
 [mem0 backend guide](../../backend/packages/harness/deerflow/agents/memory/backends/mem0/README.md).
 
 Malformed, undecodable, or excessively nested mem0 JSON responses, non-object
-envelopes, and invalid result containers follow the configured read failure
-policy: `fail_open` returns empty recall data, while `fail_closed` raises a
-memory read error. An invalid later page does not return a partial list.
+envelopes, and invalid result containers are failed reads. For search and run
+context they follow the configured read failure policy: `fail_open` returns empty
+recall data, while `fail_closed` raises a memory read error. A read of the whole
+memory always reports the failure. An invalid later page does not return a
+partial list.
 Listing format errors identify the failing page.
 
 An opt-in `honcho` backend is available for self-hosted or hosted Honcho (v3

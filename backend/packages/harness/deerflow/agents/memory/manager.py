@@ -511,7 +511,11 @@ class MemoryManager(BaseModel):
         user_id: str | None = None,
         agent_name: str | None = None,
     ) -> dict[str, Any]:
-        """Return the full memory document for the bucket. Default: unsupported."""
+        """Return the full memory document for the bucket. Default: unsupported.
+
+        Raise ``MemoryReadError`` when it could not be read, whatever policy
+        covers what a run reads: an empty document says that nothing is held.
+        """
         raise NotImplementedError(f"get_memory not supported by {type(self).__name__}")
 
     def delete_memory(

@@ -72,8 +72,9 @@ async function readMemoryResponse(
       detail?: unknown;
     };
     const detailMessage = formatErrorDetail(errorData.detail);
-    throw new Error(
-      detailMessage ?? `${fallbackMessage}: ${response.statusText}`,
+    throw Object.assign(
+      new Error(detailMessage ?? `${fallbackMessage}: ${response.statusText}`),
+      { status: response.status },
     );
   }
 

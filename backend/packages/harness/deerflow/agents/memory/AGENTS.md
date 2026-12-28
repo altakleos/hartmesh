@@ -400,7 +400,7 @@ Use the earliest source review deadline for its next review.
 
 #### Remote backends
 
-Mem0 search and management convert facts inside the read-policy boundary.
+Mem0 search applies the read policy to fact conversion; a full read raises.
 Context injection also deduplicates inside that boundary; unhashable record IDs
 raise a value-redacted `Mem0APIError` (`tests/test_mem0_context_record_ids.py`).
 Invalid score/categories/metadata fields omit field values from `Mem0APIError`s.
@@ -411,7 +411,7 @@ Mem0 normalizes JSON syntax, Unicode decoding, and parser recursion failures
 to Mem0APIError.
 It validates object response envelopes and lists of object records in the
 HTTP client before returning recall data. Invalid structures raise Mem0APIError,
-so existing read policies apply to search, injection, management and export.
+so the read policy applies to search and injection; full reads and export raise.
 Validate every page; a malformed later page must not publish a partial listing.
 Missing results and valid empty lists retain the existing empty-read behavior.
 Decoding and structure errors identify the endpoint and list page without memory
@@ -421,6 +421,12 @@ programming errors must still propagate.
 Regressions use offline HTTP transports in `tests/test_mem0_response_policy.py`.
 
 Strict reads use the backend-neutral `MemoryReadError`.
+`failure_policy.read` covers what a run reads (`get_context`, `search`). mem0's and
+Honcho's `get_memory` answers somebody who asks to see the memory and raises
+`MemoryReadError` under either value, so a failed read is never an empty document.
+The memory routes answer it with 503, the download lists the memory as left out,
+and `memory_get` / `memory_add` report it with a fixed text. Honcho answers an
+unknown workspace or peer with an empty representation, so every 404 is a failure.
 Backends declare their policy through `read_failures_are_fatal_for_config()`.
 `DynamicContextMiddleware` preserves that policy at its injection timeout.
 Policy methods must use only in-memory config. The non-loading lookup returns
@@ -474,6 +480,7 @@ Keep the filter inside `add` so sync, async and pre-compaction writes share it;
 `tests/blocking_io/test_honcho_memory_backend.py` keeps the filter hook off the event loop.
 The default read failure policy logs and returns no results.
 `failure_policy.read: fail_closed` rethrows recall failures.
+`get_memory` raises on a failed read under either value.
 
 Honcho configuration rejects non-finite or non-positive timeouts.
 It also rejects non-positive character budgets during construction.
