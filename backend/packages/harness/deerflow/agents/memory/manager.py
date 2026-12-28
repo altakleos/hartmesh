@@ -157,21 +157,39 @@ class PersonMemoryName:
 
     ``agent_name=None`` is the main chat's. :meth:`MemoryManager.clear_memory` reads
     the same ``None`` as everything the person has, so do not unpack a name into it.
+
+    ``number`` counts the clearings of this memory; ``None`` is its first name.
+    A backend without :meth:`MemoryManager.bind` keeps one memory whatever it is.
     """
 
     user_id: str
     agent_name: str | None = None
+    number: int | None = None
 
 
 @dataclass(frozen=True)
 class InstanceMemoryName:
-    """The name of the one memory a persistent agent instance has, whoever talks to it."""
+    """The name of the one memory a persistent agent instance has, whoever talks to it.
+
+    ``number`` is the memory's epoch, which starts at 1; ``None`` is its first name.
+    """
 
     instance_id: str
+    number: int | None = None
 
 
 # Neither kind can cover a group of memories; ask with a list of names instead.
 MemoryName = PersonMemoryName | InstanceMemoryName
+
+
+class MemoryNotRemoved(MemoryManagerError):
+    """:meth:`MemoryManager.remove` could not delete everything; ``names`` is what is left."""
+
+    names: tuple[MemoryName, ...]
+
+    def __init__(self, names: Sequence[MemoryName]) -> None:
+        self.names = tuple(names)
+        super().__init__(f"Memory was not removed under {len(self.names)} name(s)")
 
 
 class MemoryManager(BaseModel):
@@ -291,6 +309,8 @@ class MemoryManager(BaseModel):
         caught at instantiation, not a misleading tool-mode rejection or a runtime
         ``NotImplementedError`` on the first ``memory_search`` call.
         """
+        if (type(self).bind is MemoryManager.bind) != (type(self).remove is MemoryManager.remove):
+            raise ValueError(f"{type(self).__name__} overrides only one of bind() and remove(); override the two together or leave both")
         search_overridden = type(self).search is not MemoryManager.search
         if type(self).supports_search != search_overridden:
             raise ValueError(
@@ -436,6 +456,54 @@ class MemoryManager(BaseModel):
         What it raises must reach the caller: an answer without one of the
         memories is not allowed. Default: unsupported (raise)."""
         raise NotImplementedError(f"search_memories not supported by {type(self).__name__}")
+
+    # ── Memories by name (optional; a backend has both calls or neither) ──
+    def bind(self, *, write: MemoryName | None, read: Sequence[MemoryName]) -> MemoryManager:
+        """Return a manager for the memories named, without any input or output.
+
+        ``read`` names at least one memory, each only once. An empty ``read``
+        raises ``ValueError``, and a backend may raise it for a repeated one.
+        On the returned manager:
+
+        - ``add``, ``aadd`` and ``add_nowait`` go to ``write``, as do those of
+          ``import_memory``, ``create_fact``, ``update_fact`` and
+          ``delete_fact`` that the backend has. If that is ``None``, each one it
+          has raises :class:`MemoryManagerError`, also where the
+          backend is set to log and drop a write that fails.
+        - ``get_context``, ``search``, ``get_memory`` and, where the backend has
+          it, ``export_memory`` answer from all of ``read`` together, as do
+          ``aget_context`` and ``asearch``.
+        - ``user_id`` and ``agent_name`` choose nothing.
+        - ``clear_memory``, ``delete_memory`` and ``reload_memory`` raise
+          ``NotImplementedError``; clearing is :meth:`remove`. A backend's own
+          form of one must not stay in reach here, where it would act by
+          ``user_id``.
+        - ``close``, ``shutdown_flush``, ``forget_thread``, ``cancel_by_agent``
+          and ``warm`` raise :class:`MemoryManagerError`; they are asked of the
+          backend itself.
+
+        Refuse a kind of name you do not know, with ``ValueError``: there may
+        be more kinds later.
+
+        A bound manager is commonly of the same class and shares the backend's
+        client, though nothing requires it. Default: ``NotImplementedError``."""
+        raise NotImplementedError(f"bind not supported by {type(self).__name__}")
+
+    def remove(self, names: Sequence[MemoryName]) -> None:
+        """Delete everything kept under each of ``names``.
+
+        Try every name, also after one failed, then raise :class:`MemoryNotRemoved`
+        once with all that is left, whatever the backend's write policy. A name
+        that holds nothing is a success, so asking twice does no harm.
+
+        Refuse a kind of name you do not know: it counts as left, never as
+        removed. Default: unsupported (raise)."""
+        raise NotImplementedError(f"remove not supported by {type(self).__name__}")
+
+    @classmethod
+    def takes_names(cls) -> bool:
+        """Whether this backend has :meth:`bind` and :meth:`remove`, told without building it."""
+        return cls.bind is not MemoryManager.bind and cls.remove is not MemoryManager.remove
 
     def get_memory(
         self,
