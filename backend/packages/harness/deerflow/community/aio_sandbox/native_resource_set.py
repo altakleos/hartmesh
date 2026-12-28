@@ -76,14 +76,16 @@ class NativeResourceSet:
         self.guard = guard or (lambda: None)
         self.deadline = time.monotonic() + 30
 
-    def inspect(self, kind, reference):
+    def inspect(self, kind, reference, *, guarded=False):
+        """`guarded`: this reader's guard passed after its previous read, and nothing has happened since."""
         if kind not in ("container", "network") or not _name(reference):
             raise StorageHostUnqualified("Native resource inspection has invalid correlation")
         remaining = self.deadline - time.monotonic()
         if remaining <= 0:
             raise StorageHostUnqualified("Native resource graph exhausted its overall inspection budget")
         try:
-            self.guard()
+            if not guarded:
+                self.guard()
             result = self.backend._run(["docker", *(["network"] if kind == "network" else []), "inspect", reference], capture_output=True, text=True, timeout=min(15, remaining))
             self.guard()
             if time.monotonic() >= self.deadline:
@@ -143,13 +145,21 @@ class NativeResourceSet:
                     return entry or named
                 time.sleep(0.02)
 
-    def _member(self, kind, identity, name, created, *, until=None, ended=lambda: False):
+    def _members(self, facts, **wait):
+        """Every original in turn, each read between two passes of the guard; one pass serves both its neighbours."""
+        entries = {}
+        for kind, identity, name, created in facts:
+            entries[(kind, identity)] = self._member(kind, identity, name, created, guarded=bool(entries), **wait)
+        return entries
+
+    def _member(self, kind, identity, name, created, *, until=None, ended=lambda: False, guarded=False):
         """The original as last read; past `until` (this reader's deadline by default) or once `ended()` it can still be `removing`."""
         until = self.deadline if until is None else min(until, self.deadline)
         expected_name = "/" + name if kind == "container" else name
         crossed = 0
         while True:
-            entry, named = self.inspect(kind, identity), self.inspect(kind, name)
+            entry, named = self.inspect(kind, identity, guarded=guarded), self.inspect(kind, name, guarded=True)
+            guarded = False
             if entry is None and named is None:
                 return None
             if any(value is not None and (value.get("Id") != identity or value.get("Name") != expected_name or value.get("Created") != created) for value in (entry, named)):
@@ -264,9 +274,7 @@ class NativeResourceSet:
 
         if not isinstance(record, NativeResidentRecord) or NativeResidentRecord.parse(record.document(), record.id) != record:
             raise StorageHostUnqualified("Resident graph lacks its exact original record")
-        entries = {("container", record.container_id): self._member("container", record.container_id, record.name, record.created_at)}
-        for member in record.resources:
-            entries[(member.kind, member.identity)] = self._member(member.kind, member.identity, member.name, member.created_at)
+        entries = self._members([("container", record.container_id, record.name, record.created_at), *((member.kind, member.identity, member.name, member.created_at) for member in record.resources)])
         primary = entries[("container", record.container_id)]
         if primary is not None:
             labels = primary.get("Config", {}).get("Labels")
@@ -490,9 +498,8 @@ class NativeResourceSet:
         if not isinstance(record, NativeTeardownRecord) or NativeTeardownRecord.parse(record.document(), record.id) != record:
             raise StorageHostUnqualified("Native graph lacks exact original teardown correlation")
         until, ended = allowed_wait(after_stop=after_stop)
-        entries = {("container", record.container_id): self._member("container", record.container_id, record.name, record.created_at, until=until, ended=ended)}
-        for member in record.resources:
-            entries[(member.kind, member.identity)] = self._member(member.kind, member.identity, member.name, member.created_at, until=until, ended=ended)
+        facts = [("container", record.container_id, record.name, record.created_at), *((member.kind, member.identity, member.name, member.created_at) for member in record.resources)]
+        entries = self._members(facts, until=until, ended=ended)
         for (kind, _identity), entry in entries.items():
             if kind == "container" and entry is not None and _removing(entry):
                 logger.warning("Native container of %s is still present: removing", record.sandbox_id)

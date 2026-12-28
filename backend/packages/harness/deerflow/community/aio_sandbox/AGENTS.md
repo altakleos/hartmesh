@@ -37,10 +37,14 @@ Unexpected replies log bounded structural facts, never names or payload contents
 `native_teardown_execution.py` binds cleanup to the exact live canonical holder,
 provider reservation, lease, runtime and optional owner/target reservation.
 Observed lease loss and scope exit invalidate copied capabilities. Reserve before
-closing a client or untracking it. Remove primary, relay, internal and egress in
-that order, by full ID, with fresh proof before each effect. Journal-only survivors
-remain discoverable across restart; all original IDs AND names must be absent
-before journal fsync, index removal, tracking and port release. Completed handoffs
+closing a client or untracking it. One `docker stop` ends primary and relay
+together and one `docker network rm` takes internal and egress, by full ID, with
+fresh proof of the whole set before each command; a resident's set goes the same
+way. The relay may go first: the primary's only network is internal, so without
+the relay it reaches nothing. In that proof one daemon and ownership check serves
+two neighbouring reads; each check spawns two Docker commands somebody waits for.
+Journal-only survivors remain discoverable across restart; all original IDs AND
+names must be absent before journal fsync, index removal, tracking and port release. Completed handoffs
 repeat absence-only proof without publication or effects. Unknown tracking,
 held/foreign owners and untransferred results stay
 reserved. Process-local slot/containment facts never serialize. Host eligibility

@@ -450,7 +450,7 @@ def test_split_member_observation_rechecks_both_original_references(kind, presen
     deadline = reader.deadline
     assert reader._member(kind, CID, "original", STAMP) == recovered
     assert calls == [CID, "original", CID, "original"]
-    assert len(guards) == 8 and reader.deadline == deadline
+    assert len(guards) == 6 and reader.deadline == deadline  # Before, between and after the two reads of each pair.
 
 
 @pytest.mark.parametrize("present_first", [True, False])
@@ -491,9 +491,9 @@ def test_member_recheck_keeps_original_deadline_and_lifecycle_guard(monkeypatch,
 
     def guard():
         guarded.append(True)
-        if len(guarded) == 4 and lost == "deadline":
+        if len(guarded) == 3 and lost == "deadline":
             now[0] = 31
-        if len(guarded) == 5 and lost == "guard":
+        if len(guarded) == 4 and lost == "guard":
             raise StorageHostUnqualified("Lifecycle proof lost")
 
     reader, calls = member_reader("container", [original, None, None, None], guard=guard)
@@ -501,4 +501,36 @@ def test_member_recheck_keeps_original_deadline_and_lifecycle_guard(monkeypatch,
         reader._member("container", CID, "original", STAMP)
     assert calls == [CID, "original"]
     assert reader.deadline == 30
-    assert len(guarded) == (4 if lost == "deadline" else 5)
+    assert len(guarded) == (3 if lost == "deadline" else 4)
+
+
+@pytest.mark.parametrize("failing", [None, 0, 3, 8])
+def test_every_read_of_a_set_lies_between_two_passes_of_the_guard(failing):
+    reader, primary, actual, _objects, calls = topology()
+    record = capture(reader, primary, actual)
+    calls.clear()
+
+    def guard():
+        if calls.count("guard") == failing:
+            raise StorageHostUnqualified("Lifecycle proof lost")
+        calls.append("guard")
+
+    reader.guard = guard
+    if failing is None:
+        assert all(entry is not None for entry in reader.qualify(record).values())
+        assert len(calls) == 17 and all((call == "guard") == (index % 2 == 0) for index, call in enumerate(calls))
+        return
+    with pytest.raises(StorageHostUnqualified):
+        reader.qualify(record)
+    assert sum(call != "guard" for call in calls) == failing, "No read follows a refusal"
+
+
+def test_a_read_after_a_pause_asks_the_guard_again(monkeypatch):
+    from deerflow.community.aio_sandbox import native_resource_set
+
+    events = []
+    monkeypatch.setattr(native_resource_set, "time", SimpleNamespace(monotonic=time.monotonic, sleep=lambda _seconds: events.append("pause")))
+    going = {"Id": CID, "Name": "/original", "Created": STAMP, "State": {"Status": "removing"}}
+    reader, _calls = member_reader("container", [going, going, None, None], guard=lambda: events.append("guard"))
+    assert reader._member("container", CID, "original", STAMP, guarded=True) is None
+    assert events == ["guard", "guard", "pause", "guard", "guard", "guard"]

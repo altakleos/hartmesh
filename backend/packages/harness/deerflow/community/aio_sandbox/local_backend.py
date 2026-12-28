@@ -3771,8 +3771,11 @@ print("pending" if row else "closed")
         logger.info(f"Started container {container_name} (ID: {container_id}) using {self._runtime}")
         return container_id
 
-    def _stop_container(self, container_id: str, *, rollback: bool = False) -> None:
-        """Stop a container (--rm ensures automatic removal).
+    def _stop_container(self, *container_ids: str, rollback: bool = False) -> None:
+        """Stop a container (--rm ensures automatic removal), or several at the same time.
+
+        Docker stops the members of one command in parallel. A refusal of one does not
+        spare the others and is reported once for the command, like that of a single one.
 
         The timeout bounds the worst case independently of the ownership layer.
         The teardown lease keeps a peer from re-acquiring the container while
@@ -3790,9 +3793,10 @@ print("pending" if row else "closed")
         """
         # The grace period is sent only to Docker, where it was measured.
         grace = ["-t", str(self._STOP_GRACE_SECONDS)] if self._runtime == "docker" else []
+        container_id = " ".join(container_ids)
         try:
             self._run(
-                [self._runtime, "stop", *grace, container_id],
+                [self._runtime, "stop", *grace, *container_ids],
                 capture_output=True,
                 text=True,
                 encoding="utf-8",

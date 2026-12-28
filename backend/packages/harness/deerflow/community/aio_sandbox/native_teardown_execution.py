@@ -437,33 +437,43 @@ class _Capability:
             self.assert_current()
             return DestroyOutcome.ABSENT
         by_role = {item.role: item for item in self.record.resources}
-        members = [("container", self.record.container_id), *((by_role[role].kind, by_role[role].identity) for role in ("network-proxy", "network", "egress-network") if role in by_role)]
-        for kind, identity in members:
-            entries = NativeResourceSet(backend, guard=self.assert_current).qualify(self.record)
-            entry = entries[(kind, identity)]
+        containers = [self.record.container_id, *(by_role[role].identity for role in ("network-proxy",) if role in by_role)]
+        networks = [by_role[role].identity for role in ("network", "egress-network") if role in by_role]
+
+        def read(**after):
+            return NativeResourceSet(backend, guard=self.assert_current).qualify(self.record, **after)
+
+        # One command ends both containers and one takes both networks: somebody can be
+        # waiting, and every command costs a full proof before it. A sandbox that outlives
+        # its relay reaches nothing, because its only network is internal.
+        entries = read()
+        stopped = [identity for identity in containers if (entry := entries[("container", identity)]) is not None and entry["State"]["Running"]]
+        if stopped:
+            self.assert_current()
+            backend._stop_container(*stopped)
+            # Every path waits here: Docker's own removal usually ends soon, and giving up
+            # at once would keep the networks and the slot.
+            entries = read(after_stop=True)
+        if any((entry := entries[("container", identity)]) is not None and entry["State"]["Running"] for identity in containers):
+            raise StorageHostUnqualified("Native container remains running after stop")
+        for identity in containers:
+            entry = entries[("container", identity)]
             if entry is None:
                 continue
-            first_stop = kind == "container" and entry["State"]["Running"]
-            if first_stop:
-                self.assert_current()
-                backend._stop_container(identity)
-                # Every path waits here: Docker's own removal usually ends soon, and giving up
-                # at once would keep the relay, the networks and the slot.
-                entries = NativeResourceSet(backend, guard=self.assert_current).qualify(self.record, after_stop=True)
-                entry = entries[(kind, identity)]
-                if entry is None:
-                    continue
-            if kind == "container" and entry["State"]["Running"]:
-                raise StorageHostUnqualified("Native container remains running after stop")
-            if kind == "network" and entry["Containers"]:
-                raise StorageHostUnqualified("Native network retains an actual member")
             self.assert_current()
-            result = backend._run(["docker", *(["network"] if kind == "network" else []), "rm", identity], capture_output=True, text=True, timeout=15)
-            if result.returncode:
-                # Docker refuses this while its own --rm removal runs, which can begin after
-                # the read above. The refusal proves nothing: ask again, and never remove again.
-                if kind != "container" or not removal_finished(backend, self.assert_current, self.info.sandbox_id, identity, entry["Name"].removeprefix("/"), entry["Created"], first_stop=first_stop):
-                    raise StorageHostUnqualified("Native immutable member removal is unconfirmed")
+            result = backend._run(["docker", "rm", identity], capture_output=True, text=True, timeout=15)
+            # Docker refuses this while its own --rm removal runs, which can begin after
+            # the read above. The refusal proves nothing: ask again, and never remove again.
+            if result.returncode and not removal_finished(backend, self.assert_current, self.info.sandbox_id, identity, entry["Name"].removeprefix("/"), entry["Created"], first_stop=identity in stopped):
+                raise StorageHostUnqualified("Native immutable member removal is unconfirmed")
+            entries = read()
+        networks = [identity for identity in networks if entries[("network", identity)] is not None]
+        if any(entries[("network", identity)]["Containers"] for identity in networks):
+            raise StorageHostUnqualified("Native network retains an actual member")
+        if networks:
+            self.assert_current()
+            if backend._run(["docker", "network", "rm", *networks], capture_output=True, text=True, timeout=15 * len(networks)).returncode:
+                raise StorageHostUnqualified("Native immutable member removal is unconfirmed")
         if not NativeResourceSet(backend, guard=self.assert_current).prove_absent(self.record):
             raise StorageHostUnqualified("Original native resource set remains present")
         self.assert_current()

@@ -442,7 +442,7 @@ def test_operator_retries_each_restricted_graph_partial_cleanup_without_journal_
         def interrupted(command, **kwargs):
             nonlocal failed
             reply = original(command, **kwargs)
-            if command[-1] == member.identity and "inspect" not in command and not failed:
+            if member.identity in command and "inspect" not in command and not failed:
                 failed = True
                 raise OSError("Simulated lost paired removal reply")
             return reply

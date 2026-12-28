@@ -336,14 +336,16 @@ async def test_startup_reconciles_verified_missing_proxy_before_strict_census(in
                 if key == "label" and label in labels and (not exact or labels[label] == value) or key == "name" and re.search(pattern, entry["Name"]):
                     identifiers.append(identifier)
             return SimpleNamespace(returncode=0, stdout="\n".join(identifiers), stderr="")
+        identifiers = [word for word in command if len(word) == 64]
         if command[1] == "stop":
-            primary["State"] = {"Running": False, "Status": "exited"}
+            for identifier in identifiers:
+                objects["container", identifier]["State"] = {"Running": False, "Status": "exited"}
         else:
             assert "rm" in command
-            kind, identifier = ("network" if command[1] == "network" else "container"), command[-1]
-            del objects[kind, identifier]
-            for entry in objects.values():
-                entry.get("Containers", {}).pop(identifier, None)
+            for identifier in identifiers:
+                del objects["network" if command[1] == "network" else "container", identifier]
+                for entry in objects.values():
+                    entry.get("Containers", {}).pop(identifier, None)
         return SimpleNamespace(returncode=0, stdout=json.dumps([]), stderr="")
 
     provider._backend._run = engine
