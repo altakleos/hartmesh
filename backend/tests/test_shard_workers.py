@@ -46,6 +46,8 @@ def _project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, files: int = 8,
     monkeypatch.setenv("PYTHONDONTWRITEBYTECODE", "1")
     monkeypatch.setenv("SEEN", str(tmp_path / "seen"))
     monkeypatch.delenv("PYTEST_ADDOPTS", raising=False)
+    # CI sets it, and a run prints it in its reproduce commands.
+    monkeypatch.delenv("HARTMESH_SQLITE_TWINS", raising=False)
     monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
     # These runs must not add to the summary of the CI job they are part of.
     monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
