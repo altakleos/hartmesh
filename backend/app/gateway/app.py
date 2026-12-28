@@ -494,7 +494,7 @@ async def _shutdown_memory_backend(*, retrieval_warm_finished: bool, instance_me
                 logger.info("Memory queue flush completed within %.1fs", flush_timeout)
             else:
                 logger.warning(
-                    "Memory queue flush did not finish within %.1fs; remaining updates may be lost",
+                    "Memory queue flush did not finish saving everything within %.1fs; remaining updates may be lost",
                     flush_timeout,
                 )
     except Exception as exc:
@@ -1351,9 +1351,9 @@ async def _gateway_lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         # exits (best-effort, bounded). IM channels and the scheduler are
         # already stopped above, so no new IM/scheduler updates arrive during
         # the drain; the LangGraph runtime / in-flight HTTP requests can still
-        # complete memory enqueues in a narrow window, but anything added after
-        # the drain copies the buffer only resets the debounce Timer
-        # (best-effort, same as today).
+        # complete memory enqueues in a narrow window. ``shutdown_flush`` also
+        # saves what is added while it waits, within the same budget; anything
+        # added after it returns only arms the debounce Timer (best-effort).
         #
         # No host-level pending/processing guard: ``shutdown_flush``
         # short-circuits on a truly idle buffer (returns True immediately), so

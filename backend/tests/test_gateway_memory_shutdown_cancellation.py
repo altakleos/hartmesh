@@ -19,6 +19,34 @@ async def _noop_langgraph_runtime(_app, _startup_config):
     yield
 
 
+def test_a_spent_budget_still_starts_the_personal_memory_update() -> None:
+    """Instance memory flushes first; the personal queue still gets its try."""
+    from app.gateway.app import _shutdown_memory_backend
+    from deerflow.agents.memory.backends.deermem.deermem.config import DeerMemConfig
+    from deerflow.agents.memory.backends.deermem.deermem.core.queue import MemoryUpdateQueue
+
+    started = threading.Event()
+    updater = MagicMock()
+    updater.update_memory.side_effect = lambda **_kwargs: started.set() or True
+    queue = MemoryUpdateQueue(DeerMemConfig(), updater)
+    manager = SimpleNamespace(shutdown_flush=queue.flush_sync)
+    instance_memory = MagicMock()
+    instance_memory.shutdown_flush.return_value = True
+    # A budget of nothing is what the personal queue gets once instance memory used it all.
+    config = SimpleNamespace(memory=SimpleNamespace(enabled=True, shutdown_flush_timeout_seconds=0.0))
+
+    with patch.object(queue, "_schedule_timer"):
+        queue.add("t", ["m"])
+        with (
+            patch("app.gateway.app.get_app_config", return_value=config),
+            patch("deerflow.agents.memory.get_memory_manager", return_value=manager),
+        ):
+            asyncio.run(_shutdown_memory_backend(retrieval_warm_finished=False, instance_memory=instance_memory))
+        assert started.wait(timeout=10)
+
+    updater.update_memory.assert_called_once()
+
+
 @pytest.mark.parametrize("config_outcome", ["ready", "blocked", "invalid"])
 def test_lifespan_cancellation_drains_memory_flush_and_close(config_outcome: str, caplog: pytest.LogCaptureFixture) -> None:
     """Config errors stay best-effort; cancellation cannot detach shutdown workers."""

@@ -101,12 +101,11 @@ class MemoryUpdateQueue:
         self._timer: threading.Timer | None = None
         self._timer_due_at: float | None = None
         self._processing = False
-        # Thread currently running ``_process_queue`` (None when idle). ``flush_sync``
-        # joins an in-flight worker instead of reporting a false-positive "completed"
-        # while contexts it already pulled out of the queue are still being processed
-        # (and would be lost on exit). See ``flush_sync`` step (1).
-        self._processing_thread: threading.Thread | None = None
         self._reprocess_pending = False
+        # Notified when a batch ends; ``flush_sync`` waits on it.
+        self._changed = threading.Condition(self._lock)
+        # Batches that ended with an update not saved.
+        self._unsaved_batches = 0
 
     def add(
         self,
@@ -309,7 +308,6 @@ class MemoryUpdateQueue:
                 self._rearm_timer_locked()
                 return
             self._processing = True
-            self._processing_thread = threading.current_thread()
             self._items = [c for c in self._items if due_only and c.due_at > now]
             self._taken = list(contexts_to_process)
 
@@ -317,6 +315,7 @@ class MemoryUpdateQueue:
 
         succeeded = 0
         failed = 0
+        ran_to_end = False
         try:
             for context in contexts_to_process:
                 with self._lock:
@@ -356,6 +355,7 @@ class MemoryUpdateQueue:
                 # sleeping between items.
                 if not skip_inter_item_delay and len(contexts_to_process) > 1:
                     time.sleep(0.5)
+            ran_to_end = True
         finally:
             # Summary count disambiguates "drained" (queue emptied) from "saved"
             # (every extraction persisted): per-item ``update_memory`` failures are
@@ -365,8 +365,11 @@ class MemoryUpdateQueue:
                 logger.info("Memory update batch done: %d succeeded, %d failed", succeeded, failed)
             with self._lock:
                 self._processing = False
-                self._processing_thread = None
                 self._taken, self._writing = [], None
+                if failed or not ran_to_end:
+                    self._unsaved_batches += 1
+                # Waiters run once this block releases the lock.
+                self._changed.notify_all()
                 # Reschedule inside the lock: ``_schedule_timer`` read-cancels-
                 # reassigns ``self._timer`` non-atomically, and a concurrent
                 # ``add``'s ``_rearm_timer_locked`` (also under the lock) touches the
@@ -403,71 +406,53 @@ class MemoryUpdateQueue:
         """Best-effort synchronous flush bounded by ``timeout`` seconds.
 
         Unlike :meth:`flush_nowait` (which only schedules a daemon timer that
-        is killed on process exit), this runs :meth:`flush` on a daemon thread
-        and waits up to ``timeout`` seconds for it to finish. Intended for
-        graceful shutdown: without it, any updates enqueued since the last
-        timer fire are lost on restart / rolling deploy / SIGTERM, because the
-        queue is pure in-memory and the debounce Timer is a daemon thread.
+        is killed on process exit), this waits until the queue is empty and no
+        worker is running. Intended for graceful shutdown: the queue is pure
+        in-memory and its workers are daemon threads.
 
-        The drain accounts for two races a naive ``flush()`` would miss:
+        A debounce Timer can take the pending contexts at any moment, and
+        :meth:`flush` returns at once beside a busy worker. So this waits for
+        whichever worker holds them and, while none does and items remain
+        (including ones added meanwhile), runs :meth:`flush` on a daemon thread.
+        The model call cannot be interrupted: at the deadline it is left behind
+        and whatever is unsaved may be lost.
 
-        - **In-flight worker.** If the debounce Timer already fired, an
-          ``_process_queue`` worker is mid-LLM-call holding contexts it already
-          pulled out of the queue (``_processing=True``, queue empty). ``flush``
-          alone would see ``_processing=True``, no-op, and report success while
-          that worker is still running and likely killed on exit. So we join
-          the in-flight worker first (bounded by the remaining budget).
-        - **Failed flush.** ``flush`` makes a synchronous LLM call that can
-          raise; success is tracked on the happy path only, so the return value
-          matches the docstring's "completed".
-
-        Note: steps (1) and (3) share the same ``deadline`` budget. A slow
-        in-flight worker can consume most/all of it, leaving step (3) to no-op;
-        ``timeout`` must therefore cover both a slow in-flight worker *and* the
-        remaining queue (best-effort: any tail not drained in budget is dropped,
-        same failure direction as no flush, scoped to the tail).
-
-        Returns ``True`` only if the drain genuinely finished (queue empty, no
-        worker still running, flush did not raise) within ``timeout``.
+        Returns ``True`` only if the queue became idle within ``timeout``, the
+        drain did not raise, and no batch that ran during the wait had a failed
+        update. An update cancelled or forgotten meanwhile is not a failure.
         """
         deadline = time.monotonic() + timeout
+        draining = False
+        drain_raised = False
 
-        # (1) Wait for an in-flight _process_queue first (bounded). Otherwise
-        # flush() would see _processing=True, no-op, and we would report
-        # success while that worker is still mid-LLM-call on a daemon thread
-        # that exit will kill - losing the contexts it already pulled out.
-        with self._lock:
-            in_flight = self._processing_thread
-        if in_flight is not None:
-            in_flight.join(timeout=max(0.0, deadline - time.monotonic()))
-
-        # (2) Genuine idle: nothing pending and no worker still running.
-        if self.pending_count == 0 and not self.is_processing:
-            return True
-
-        # (3) Drain the queue on a daemon thread so the timeout is a real hard
-        # stop: flush() makes a synchronous LLM call that cannot be
-        # interrupted, so we wait on Event.wait, not on Thread.join.
-        success = False
-        done = threading.Event()
-
-        def _run() -> None:
-            nonlocal success
+        def _drain() -> None:
+            nonlocal draining, drain_raised
+            returned = False
             try:
                 self.flush(skip_inter_item_delay=True)
-                success = True
+                returned = True
             except Exception:
                 logger.exception("Memory queue flush failed during shutdown drain")
             finally:
-                done.set()
+                with self._changed:
+                    draining = False
+                    drain_raised = not returned
+                    self._changed.notify_all()
 
-        worker = threading.Thread(target=_run, name="memory-shutdown-flush", daemon=True)
-        worker.start()
-        finished = done.wait(timeout=max(0.0, deadline - time.monotonic()))
-        if not finished:
-            return False
-        # flush() returned; only report success if no worker raced back in.
-        return bool(success) and not self.is_processing and self.pending_count == 0
+        with self._changed:
+            unsaved_before = self._unsaved_batches
+            while self._processing or self._items:
+                if drain_raised:
+                    return False
+                # Before the deadline check: a spent budget still gets the items a try.
+                if not self._processing and not draining:
+                    draining = True
+                    threading.Thread(target=_drain, name="memory-shutdown-flush", daemon=True).start()
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    return False
+                self._changed.wait(timeout=remaining)
+            return not drain_raised and self._unsaved_batches == unsaved_before
 
     def flush_nowait(self) -> None:
         """Start queue processing immediately in a background thread."""
@@ -546,7 +531,6 @@ class MemoryUpdateQueue:
                 self._timer = None
             self._items = []
             self._processing = False
-            self._processing_thread = None
             self._reprocess_pending = False
 
     @property
