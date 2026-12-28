@@ -57,7 +57,7 @@ Then **restart deer-flow** - the memory manager is a process-level singleton; a 
 `MemoryManager` is a pydantic `BaseModel` (not a bare ABC). Methods are tiered:
 
 - **Tier 1 (abstract)** -- `add` + `get_context`: every backend MUST implement (write + read-inject are the backend's fundamental duties; missing one is caught at instantiation).
-- **Tier 2 (management, with defaults)** -- `add_nowait` (delegates to `add`), `search` / `get_memory` / `clear_memory` / `import_memory` / `export_memory` / `delete_memory` (default `raise NotImplementedError`), `shutdown_flush` (default `True`). Override the ones your backend supports.
+- **Tier 2 (management, with defaults)** -- `add_nowait` (delegates to `add`), `search` / `search_memories` / `get_memory` / `clear_memory` / `import_memory` / `export_memory` / `delete_memory` (default `raise NotImplementedError`), `shutdown_flush` (default `True`). Override the ones your backend supports.
 - **Tier 3 (optional hooks, with defaults)** -- `warm` (default `True`), `reload_memory` / `create_fact` / `delete_fact` / `update_fact` (default raise), `on_pre_compress` / `on_turn_start` (default no-op).
 
 A new backend implements `from_config` + `add` + `get_context` and overrides only what it supports; the rest inherits defaults. Signatures must match (parameter names, keyword-only args). `noop` is the minimal reference.
@@ -102,6 +102,21 @@ The factory (`manager.py::get_memory_manager`) resolves the backend class, injec
 - Plus whatever the user puts under `config.yaml::memory.backend_config` (your backend's own knobs).
 
 Each backend's `from_config` consumes the hooks it needs (DeerMem does; noop ignores them).
+
+### 6. Searching several memories in one call (optional)
+
+`manager.py` has two kinds of name: `PersonMemoryName(user_id, agent_name=None)` for a single bucket of a person, and `InstanceMemoryName(instance_id)` for what a persistent agent instance remembers. No name covers more than that. Without `agent_name` it is the main chat's bucket, **not** everything the person has as in `clear_memory`, so do not unpack a name into such a call.
+
+`search_memories(query, memories, top_k=5, *, category=None, instance_readers=None)` looks through all of `memories` and returns the best `top_k` facts of them together. The default raises `NotImplementedError`, and only DeerMem overrides it. If yours does:
+
+- Return facts as `search` does, each with `memory`: the name it was asked under, or the first one where several name one memory. Only your backend knows which names are the same place; count it once.
+- Leave out `source` for a fact of an instance's memory. It can be the id of a conversation.
+- Rank all facts by the same rule, and let only facts of `memories` influence it. Shuffling `memories` must give the same facts in the same order; only `memory` may differ, for a place named twice.
+- Read an instance's memory with `instance_readers[instance_id]()`, which returns what `get_memory` returns. The host admits each read; let what it raises through. Fail when a memory cannot be read: never answer with a part.
+- Change nothing: no count of use either.
+- Do not check who asks. `deerflow/agent_instances/memory_search.py` does, and nothing else calls you. It calls from a worker thread. What its own callers have to see to (kind of sign-in, permissions, event loop) is in `deerflow/agent_instances/AGENTS.md`.
+
+DeerMem reads each memory as `get_memory` does and uses `lexical_relevance` alone (no index, no `retrieval_*` setting): facts above zero, the more relevant first, then the more confident, then by memory and id.
 
 ## Do Not Modify
 

@@ -13,12 +13,15 @@ them directly from ``deerflow.agents.memory.backends.deermem.deermem.core.*``.
 """
 
 from deerflow.agents.memory.manager import (
+    InstanceMemoryName,
     MemoryConflictError,
     MemoryCorruptionError,
     MemoryDuplicateFactIdError,
     MemoryManager,
     MemoryManagerError,
+    MemoryName,
     MemoryReadError,
+    PersonMemoryName,
     get_memory_manager,
     memory_read_failures_are_fatal,
     reset_memory_manager,
@@ -31,6 +34,9 @@ __all__ = [
     "MemoryConflictError",
     "MemoryCorruptionError",
     "MemoryDuplicateFactIdError",
+    "MemoryName",
+    "PersonMemoryName",
+    "InstanceMemoryName",
     "get_memory_manager",
     "memory_read_failures_are_fatal",
     "reset_memory_manager",

@@ -848,20 +848,13 @@ async def _present_memory(agents, result):
 
 
 async def _memory_manager(request, instance_id, *, write=False):
-    from deerflow.agent_instances.memory import instance_memory_service
-    from deerflow.agents.memory.backends.deermem.deer_mem import DeerMem
-    from deerflow.agents.memory.manager import _resolve_manager_class
-    from deerflow.config.memory_config import get_memory_config
+    from deerflow.agent_instances.memory import instance_memory_backend, instance_memory_service
 
     agents = await _service(request)
     actor = await _actor(request)
     await _require_memory_owner(agents, actor, instance_id)
-    config = await run_file_io(get_memory_config)
-    supported = await run_file_io(_resolve_manager_class, config.manager_class)
-    if supported is not DeerMem or config.backend_config.get("storage_class", "") not in ("", "file", "markdown") or config.backend_config.get("retrieval_adapter", "fts5") not in ("", "fts5"):
-        raise HTTPException(501, "The configured memory backend has no qualified instance scope")
-    base = await run_file_io(_get_host_memory_manager)
-    if type(base) is not DeerMem or base._config.storage_class not in ("", "file", "markdown") or base._config.retrieval_adapter not in ("", "fts5"):
+    base = await run_file_io(instance_memory_backend, _get_host_memory_manager)
+    if base is None:
         raise HTTPException(501, "The configured memory backend has no qualified instance scope")
     storage = await instance_memory_service(agents).bind(actor=actor, instance_id=instance_id, management_write=write)
     return base.with_storage(storage), storage.scope.agent_name, actor.subject_id

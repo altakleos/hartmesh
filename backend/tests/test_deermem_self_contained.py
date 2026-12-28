@@ -379,9 +379,24 @@ def test_portability_only_abc_contract_imports_deerflow():
 _VENDORED_MANAGER_PY = '''
 """Vendored host contract (pydantic BaseModel + three-tier ABC) for the portability demo."""
 from abc import abstractmethod
+from dataclasses import dataclass
 from typing import Any, ClassVar, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+
+@dataclass(frozen=True)
+class PersonMemoryName:
+    user_id: str
+    agent_name: str | None = None
+
+
+@dataclass(frozen=True)
+class InstanceMemoryName:
+    instance_id: str
+
+
+MemoryName = PersonMemoryName | InstanceMemoryName
 
 
 class MemoryManager(BaseModel):
