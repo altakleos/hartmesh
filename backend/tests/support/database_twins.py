@@ -87,4 +87,7 @@ def pytest_runtest_makereport(item: pytest.Item, call: pytest.CallInfo):
     if report.skipped and item.nodeid in item.config.stash.get(_GUARDED, frozenset()):
         reason = report.longrepr[-1] if isinstance(report.longrepr, tuple) else str(report.longrepr)
         report.outcome = "failed"
+        # With the mark left on, pytest would not count the failure.
+        if hasattr(report, "wasxfail"):
+            del report.wasxfail
         report.longrepr = f"{reason}\nThis run left out the SQLite case of this test, so neither database ran it. Add the test to {STAYS} with the reason."
