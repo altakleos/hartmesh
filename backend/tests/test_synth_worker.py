@@ -53,7 +53,8 @@ from deerflow.scheduler.schedules import UNSCHEDULABLE_ERROR_PREFIX
 
 SYNTH = frozenset({SYNTH_CONTEXT_MODE})
 RUN = "fresh_thread_per_run"
-WEEKLY = {"cron": "0 9 * * 1"}
+# Its day is three days ahead of the one the tests start on, so the next time is never near: no test meets it by the day or hour it runs at.
+WEEKLY = {"cron": f"0 9 * * {(datetime.now(UTC) + timedelta(days=3)).isoweekday() % 7}"}
 START_RUN = services.start_run
 
 
@@ -913,7 +914,8 @@ async def test_a_schedule_that_cannot_be_computed_is_the_reason_that_stays(compa
 )
 async def test_nine_o_clock_stays_nine_o_clock_when_the_clocks_change(company, zone, due, then):
     due, then = (datetime.fromisoformat(value).replace(tzinfo=UTC) for value in (due, then))
-    await company.give(timezone=zone, next_run_at=due)
+    # The dates above are Mondays.
+    await company.give(schedule_spec={"cron": "0 9 * * 1"}, timezone=zone, next_run_at=due)
     await company.times.create(run_record_id="monday", task_id="weekly", thread_id="t", scheduled_for=due + timedelta(seconds=4), trigger="scheduled", status="queued")
     ((_time, piece),) = await company.history()
     assert (piece.due_at.replace(tzinfo=UTC), (await company.task()).next_run_at.replace(tzinfo=UTC)) == (due, then)
