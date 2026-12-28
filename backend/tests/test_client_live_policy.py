@@ -257,7 +257,7 @@ def test_ci_unit_test_workflow_runs_duration_aware_shards() -> None:
     matrix = job["strategy"]["matrix"]
     assert set(matrix) == {"shard"}
     # A product UI source change runs fewer shards of fewer files. Every other caller runs the whole suite.
-    lists = re.fullmatch(r"\$\{\{ fromJSON\(inputs\.repository_only && '(\[[0-9, ]+\])' \|\| '(\[[0-9, ]+\])'\) \}\}", matrix["shard"])
+    lists = re.fullmatch(r"\$\{\{ fromJSON\(inputs\.sqlite_twins == 'only' && '\[[0-9, ]+\]' \|\| inputs\.repository_only && '(\[[0-9, ]+\])' \|\| '(\[[0-9, ]+\])'\) \}\}", matrix["shard"])
     assert lists, matrix["shard"]
     reduced, shards = (json.loads(text) for text in lists.groups())
     count = len(shards)

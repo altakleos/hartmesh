@@ -84,6 +84,8 @@ make test-bundled-extensions # optional example behavior, separate CI gate
 make test-live          # live tests (real APIs)
 make test-blocking-io   # all strict tests; CI: six shards, three per runner
 make test-shard SPLITS=4 GROUP=2  # CI: 24 splits, 4 workers
+# PR and queue runs skip a SQLite case with a PostgreSQL twin; main runs it after
+# the merge (tests/support/database_twins.py, tests/sqlite_stays.txt).
 make test-shard-durations  # refresh baseline
 make lint               # ruff lint
 make format             # ruff format

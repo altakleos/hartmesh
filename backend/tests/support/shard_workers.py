@@ -165,9 +165,10 @@ def _run_together(batch: Sequence[Process], output: Path, pytest_args: Sequence[
             (output / f"{worker.stem}.json").unlink(missing_ok=True)
             with (output / f"{worker.stem}.log").open("wb") as stream:
                 running[worker] = subprocess.Popen(command, stdout=stream, stderr=subprocess.STDOUT, env={**os.environ, "HARTMESH_TEST_WORKER": str(worker.number)})
-            added = os.environ.get("PYTEST_ADDOPTS")
+            # Both change which tests a process runs, and the second which files it holds.
+            added = {name: os.environ.get(name) for name in ("PYTEST_ADDOPTS", "HARTMESH_SQLITE_TWINS")}
             # Only the value is quoted: a shell takes a quoted NAME=value word for a program's name.
-            settings = " ".join([*([f"PYTEST_ADDOPTS={shlex.quote(added)}"] if added else []), f"HARTMESH_TEST_WORKER={worker.number}"])
+            settings = " ".join([*(f"{name}={shlex.quote(value)}" for name, value in added.items() if value), f"HARTMESH_TEST_WORKER={worker.number}"])
             write(f"{worker.title}: {worker.runs}, {settings} {shlex.join(command)}")
         while any(worker not in codes for worker in batch):
             deadline = time.monotonic() + heartbeat

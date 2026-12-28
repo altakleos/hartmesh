@@ -625,8 +625,9 @@ The job log prints each process's command as the process starts, with the settin
 adds. Run it from `backend/` with `PYTHONPATH=.`, your own Python in place of the
 runner's, and your own `--junitxml` and `--test-record` paths. The command of a retry also
 names a `.test` file, which holds the test's id and is in the uploaded results.
-`cd backend && make test-shard SPLITS=96 GROUP=$((4*(n-1)+w))` is the short form for
-shard `n` process `w`: the same files in the same order, and with them any of that
+`cd backend && HARTMESH_SQLITE_TWINS=skip make test-shard SPLITS=96 GROUP=$((4*(n-1)+w))`
+is the short form for shard `n` process `w` of a pull request or queue run, which leaves
+out the SQLite cases that have a PostgreSQL twin: the same files in the same order, and with them any of that
 quarter's files that CI runs alone. A failure caused by an earlier file repeats. A
 failure caused by timing may not. The reduced run of a product UI change has nine shards of
 other files: use the printed command, which carries the files it leaves out.

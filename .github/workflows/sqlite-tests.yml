@@ -1,0 +1,19 @@
+name: SQLite tests after merge
+
+# The merge queue runs a test that has a PostgreSQL and a SQLite case on
+# PostgreSQL only (backend/tests/support/database_twins.py). The SQLite cases run
+# here, once the change is on main. A release, the nightly run on main and a main
+# push that cannot reuse the queue's result run both.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  sqlite:
+    uses: ./.github/workflows/backend-unit-tests.yml
+    with:
+      sqlite_twins: only

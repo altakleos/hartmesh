@@ -19,7 +19,7 @@ def unit_shards():
     """The shard numbers of the reduced backend run and of the whole suite, as the workflow lists them."""
     workflow = yaml.load((WORKFLOWS / "backend-unit-tests.yml").read_text(), Loader=yaml.BaseLoader)
     matrix = workflow["jobs"]["backend-unit-tests"]["strategy"]["matrix"]["shard"]
-    lists = re.fullmatch(r"\$\{\{ fromJSON\(inputs\.repository_only && '(\[[0-9, ]+\])' \|\| '(\[[0-9, ]+\])'\) \}\}", matrix)
+    lists = re.fullmatch(r"\$\{\{ fromJSON\(inputs\.sqlite_twins == 'only' && '\[[0-9, ]+\]' \|\| inputs\.repository_only && '(\[[0-9, ]+\])' \|\| '(\[[0-9, ]+\])'\) \}\}", matrix)
     return [json.loads(text) for text in lists.groups()]
 
 

@@ -38,6 +38,8 @@ jobs:
       # The larger reduction contains the smaller one.
       telegram_essential: ${{ needs.scope.outputs.telegram_essential == 'true' && needs.scope.outputs.backend_repository != 'true' }}
       repository_only: ${{ needs.scope.outputs.backend_repository == 'true' }}
+      # The SQLite cases that have a PostgreSQL twin run after the merge (sqlite-tests.yml).
+      sqlite_twins: skip
 
   backend-blocking-io-tests:
     needs: scope

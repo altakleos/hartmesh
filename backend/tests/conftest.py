@@ -20,6 +20,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).parent.parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
 
+from support.database_twins import pytest_collection_modifyitems, pytest_runtest_makereport  # noqa: E402, F401
 from support.file_shards import pytest_addoption, pytest_configure, pytest_ignore_collect, pytest_report_header  # noqa: E402, F401
 from support.worker_services import isolate_worker_services  # noqa: E402
 
