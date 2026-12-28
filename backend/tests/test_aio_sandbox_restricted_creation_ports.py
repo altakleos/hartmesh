@@ -459,7 +459,7 @@ def test_timed_out_start_stops_only_its_own_running_generation(restricted_backen
     # later attempt may already hold, and frees the resources.
     main_name = f"{backend._container_prefix}-sandbox"
     main_id = f"generation-{main_name}"
-    assert ("docker", "stop", "-t", "1", main_id) in docker.calls
+    assert ("docker", "stop", "-t", "0", main_id) in docker.calls
     assert all(cmd[1] != "stop" or cmd[-1] != main_name for cmd in docker.calls)
     assert main_name not in docker.containers
     assert docker.networks == {}
@@ -577,7 +577,7 @@ def test_rollback_resolves_the_attempt_container_by_token_when_inspect_fails(res
     main_name = f"{backend._container_prefix}-sandbox"
     main_id = f"generation-{main_name}"
     assert any(call[:3] == ("docker", "ps", "-aq") and "--no-trunc" in call for call in docker.calls)
-    assert ("docker", "stop", "-t", "1", main_id) in docker.calls
+    assert ("docker", "stop", "-t", "0", main_id) in docker.calls
     assert ("docker", "rm", main_id) in docker.calls
     assert all(cmd[1] not in {"rm", "stop"} or cmd[-1] != "generation-foreign" for cmd in docker.calls)
     assert foreign_name in docker.containers
@@ -607,7 +607,7 @@ def test_failed_stop_still_attempts_a_non_forced_removal(restricted_backend, mon
     # fenced replacement instead of being force-removed.
     main_name = f"{backend._container_prefix}-sandbox"
     main_id = f"generation-{main_name}"
-    assert ("docker", "stop", "-t", "1", main_id) in docker.calls
+    assert ("docker", "stop", "-t", "0", main_id) in docker.calls
     assert ("docker", "rm", main_id) in docker.calls
     assert docker.containers[main_name]["State"]["Running"] is True
     assert main_name in docker.containers

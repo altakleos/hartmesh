@@ -143,6 +143,8 @@ who needs a place, their `capacity_wait_timeout`; background work and shutdown,
 `CALLERS` in `test_native_restricted_removal_wait.py` lists every caller with its rule. The record
 of a given-up set blocks its owner's other chats, so `TeardownFinisher` looks at it every 0.1 s
 (every 10 s once it counts as stuck, after 30 s), on one thread that exists only while a set is left.
+Docker stops, a synth's included, give no grace period: neither member ends on SIGTERM in time,
+and nothing in them saves on the way (`_STOP_GRACE_SECONDS`).
 `dead` is a state cleanup can still remove. `shutdown()` releases the lease of any set it
 could not confirm absent, so the next Gateway's recovery is not refused for a TTL.
 Only the bridge's typed `_NativeAccountingStale` identifies this snapshot mismatch.

@@ -841,15 +841,15 @@ class LocalContainerBackend(SandboxBackend):
     # SIGKILL escalation (10s for docker/podman), so this only fires when the
     # daemon itself is wedged rather than truncating a slow-but-progressing stop.
     _STOP_TIMEOUT_SECONDS = 120.0
-    # How long SIGTERM is given before the runtime escalates to SIGKILL. The
-    # default is ten seconds per container, and somebody waits through it when
-    # a parked sandbox is stopped ahead of their next message. Neither member
-    # honours SIGTERM -- the sandbox's init is a bash script with no trap, the
-    # sidecar a Python server that installs no handler -- so both already die
-    # by SIGKILL, and the grace only decides how long the person waits for it.
-    # Measured on the released images at the profile's limits: 10.94s + 10.68s
-    # by default, 1.74s + 1.63s here, exit 137 either way.
-    _STOP_GRACE_SECONDS = 1
+    # How long SIGTERM is given before the runtime escalates to SIGKILL: not at
+    # all, because somebody waits through it and neither member of a set ends in
+    # that time. The sandbox's init traps SIGTERM and hands it to a supervisor
+    # that takes its services down one group a second, about 17s in all, so a
+    # limit of a few seconds ended in SIGKILL anyway; the sidecar is a Python
+    # server as PID 1 with no handler, which ignores it. Nothing in either is
+    # asked to save anything on the way. What a process has written to a mounted
+    # directory is the host's already; what it still held in memory is lost.
+    _STOP_GRACE_SECONDS = 0
 
     # Wall clock for a single `start`. `docker run -d` / `container run -d`
     # returns once the container has started, but it also performs the first
