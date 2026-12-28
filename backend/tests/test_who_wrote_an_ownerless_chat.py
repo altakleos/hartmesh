@@ -4,6 +4,7 @@ In each doubtful chat something is Toni's, and the only replies on record are Ca
 Casey had the address and wrote there. Neither may get it by asking for it.
 """
 
+import asyncio
 import copy
 import json
 import threading
@@ -225,7 +226,21 @@ def _scheduled(house, times=1, **more):
             while house.sql("SELECT status FROM scheduled_task_runs WHERE thread_id = :chat", chat=chats[-1])[0][0] not in TERMINAL_RUN_STATUSES:
                 assert time.monotonic() < until
                 time.sleep(0.1)
+            # The reply's own task writes its last record after that.
+            _ended(house, chats[-1])
     return chats
+
+
+def _ended(house, chat):
+    """Wait until the task of the only reply in *chat* is over, and with it all that it saves."""
+    [(run,)] = house.sql("SELECT run_id FROM runs WHERE thread_id = :chat", chat=chat)
+
+    async def over():
+        record = await house.browser.app.state.run_manager.get(run)
+        done, _ = await asyncio.wait({record.task}, timeout=60)
+        assert done
+
+    house.browser.portal.call(over)
 
 
 def test_a_chat_a_schedule_began_is_its_persons(house):
