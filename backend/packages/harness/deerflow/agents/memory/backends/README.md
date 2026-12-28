@@ -57,7 +57,7 @@ Then **restart deer-flow** - the memory manager is a process-level singleton; a 
 `MemoryManager` is a pydantic `BaseModel` (not a bare ABC). Methods are tiered:
 
 - **Tier 1 (abstract)** -- `add` + `get_context`: every backend MUST implement (write + read-inject are the backend's fundamental duties; missing one is caught at instantiation).
-- **Tier 2 (management, with defaults)** -- `add_nowait` (delegates to `add`), `search` / `search_memories` / `get_memory` / `clear_memory` / `import_memory` / `export_memory` / `delete_memory` (default `raise NotImplementedError`), `shutdown_flush` (default `True`). Override the ones your backend supports.
+- **Tier 2 (management, with defaults)** -- `add_nowait` (delegates to `add`), `search` / `search_memories` / `get_memory` / `clear_memory` / `import_memory` / `export_memory` / `delete_memory` (default `raise NotImplementedError`), `shutdown_flush` (default `True`). Override the ones your backend supports. `bind` and `remove` also belong here, and go together ([7](#7-memories-by-name-optional)).
 - **Tier 3 (optional hooks, with defaults)** -- `warm` (default `True`), `reload_memory` / `create_fact` / `delete_fact` / `update_fact` (default raise), `on_pre_compress` / `on_turn_start` (default no-op).
 
 A new backend implements `from_config` + `add` + `get_context` and overrides only what it supports; the rest inherits defaults. Signatures must match (parameter names, keyword-only args). `noop` is the minimal reference.
@@ -84,13 +84,14 @@ Implement the ones your backend supports; the rest inherit the default raise.
 ### 4. Portability (the golden rule)
 
 > [!IMPORTANT]
-> A backend talks to the host through exactly **two channels**: (1) the ABC method arguments (`manager.py`), and (2) the `backend_config` dict. The **only** `from deerflow` import allowed anywhere in your backend folder is the ABC contract line in `<name>_manager.py`:
+> A backend talks to the host through **two channels**: (1) the contract (`manager.py`, with `names.py`), and (2) the `backend_config` dict. The **only** `from deerflow` imports allowed anywhere in your backend folder are the contract's: the ABC line in `<name>_manager.py` and, if you keep a memory under one id ([7](#7-memories-by-name-optional)), `memory_text`:
 
 ```python
-from deerflow.agents.memory.manager import MemoryManager
+from deerflow.agents.memory.manager import MemoryManager  # and the contract's names and errors you use
+from deerflow.agents.memory.names import memory_text  # only if you need it
 ```
 
-Change that one line (and only that line) to port the backend to another agent. **Do not import deer-flow path helpers, config singletons, or models** - get `storage_path` and everything else from `backend_config`.
+Change those lines (and only those) to port the backend to another agent. **Do not import deer-flow path helpers, config singletons, or models** - get `storage_path` and everything else from `backend_config`.
 
 ### 5. What the host provides
 
@@ -105,7 +106,7 @@ Each backend's `from_config` consumes the hooks it needs (DeerMem does; noop ign
 
 ### 6. Searching several memories in one call (optional)
 
-`manager.py` has two kinds of name: `PersonMemoryName(user_id, agent_name=None)` for a single bucket of a person, and `InstanceMemoryName(instance_id)` for what a persistent agent instance remembers. No name covers more than that. Without `agent_name` it is the main chat's bucket, **not** everything the person has as in `clear_memory`, so do not unpack a name into such a call.
+`manager.py` has two kinds of name: `PersonMemoryName(user_id, agent_name=None)` for a single bucket of a person, and `InstanceMemoryName(instance_id)` for what a persistent agent instance remembers. Both take an optional `number` (see 7), which a backend without the calls there ignores. No name covers more than that. Without `agent_name` it is the main chat's bucket, **not** everything the person has as in `clear_memory`, so do not unpack a name into such a call.
 
 `search_memories(query, memories, top_k=5, *, category=None, instance_readers=None)` looks through all of `memories` and returns the best `top_k` facts of them together. The default raises `NotImplementedError`, and only DeerMem overrides it. If yours does:
 
@@ -117,6 +118,37 @@ Each backend's `from_config` consumes the hooks it needs (DeerMem does; noop ign
 - Do not check who asks. `deerflow/agent_instances/memory_search.py` does, and nothing else calls you. It calls from a worker thread. What its own callers have to see to (kind of sign-in, permissions, event loop) is in `deerflow/agent_instances/AGENTS.md`.
 
 DeerMem reads each memory as `get_memory` does and uses `lexical_relevance` alone (no index, no `retrieval_*` setting): facts above zero, the more relevant first, then the more confident, then by memory and id.
+
+### 7. Memories by name (optional)
+
+Two calls let a caller say which memory it means. Override them together: a backend with just one of them is not built. `takes_names()` answers from the class alone. Nothing in DeerFlow calls `bind` or `remove` yet, and no bundled backend has them.
+
+A name's `number` counts the clearings of that memory. `None` is its first name; for an instance's memory the number is its epoch, which starts at 1. Keep memories of different numbers apart.
+
+`bind(*, write, read)` gives back a manager that writes to `write`, if one is named, and reads the memories in `read`. It does no input or output. `read` names at least one memory, each only once: raise `ValueError` for an empty one, and you may for a repeated one. A bound manager is commonly of the same class and shares the backend's client, though nothing requires it.
+
+Refuse a kind of name you do not know, since there may be more kinds later: `bind` raises `ValueError`, and `remove` counts such a name among those left, never as removed.
+
+On a bound manager:
+
+- `add`, `aadd` and `add_nowait` go to `write`, as do those of `import_memory`, `create_fact`, `update_fact` and `delete_fact` that you have. If it is `None`, each one you have raises `MemoryManagerError`, also where you are set to log and drop a write that fails (mem0's `failure_policy.write` is such a setting).
+- `get_context`, `search`, `get_memory` and, where you have it, `export_memory` answer from all of `read` together, as do `aget_context` and `asearch`.
+- `user_id` and `agent_name` choose nothing.
+- `clear_memory`, `delete_memory` and `reload_memory` raise `NotImplementedError`; clearing is `remove`. Do not leave your own form of one in reach, where it would act by `user_id`.
+- `close`, `shutdown_flush`, `forget_thread`, `cancel_by_agent` and `warm` raise `MemoryManagerError`; they are asked of the backend itself.
+
+`remove(names)` deletes everything under each name. Try all of them, then raise `MemoryNotRemoved` once with those that are left, also where failed writes are dropped. A name that holds nothing is a success.
+
+If your service keeps a memory under one id, take the id from `memory_text(name)` in `agents/memory/names.py`. It is part of the contract, so importing it is allowed beside the line in 4. No two memories get the same text:
+
+| Memory | Text |
+|---|---|
+| Main chat, first name (`number` `None` or 0) | `<account>` |
+| Main chat, number n >= 1 | `<account>.main.<n>` |
+| Custom agent, number n >= 0 (`None` is 0) | `<account>.agent.<agent in lower case>.<n>` |
+| Persistent instance, epoch n >= 1 (`None` is 1) | `<instance>.bot.<n>` |
+
+Only these parts are allowed: an account id of `A-Z a-z 0-9 _ -`, an agent name of `A-Z a-z 0-9 -` (written in lower case; `__default__` is the main chat), an instance id of 32 characters `0-9 a-f`, and a plain whole number. It raises `ValueError` for anything else.
 
 ## Do Not Modify
 

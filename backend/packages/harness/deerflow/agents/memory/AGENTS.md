@@ -356,6 +356,14 @@ chat's bucket before the person's others, because that read moves in what is lef
 `lead-agent`.
 Tests: `tests/test_search_several_memories.py`.
 
+#### Memories by name
+
+`bind` and `remove` are optional and belong together (`takes_names`); names carry an
+optional `number`, and `names.py::memory_text` turns one into a single text. The rules
+are in `backends/README.md`. No bundled backend has the calls and the host calls
+neither. `tests/_named_memory_backend.py` is a backend with both, which can store late.
+Tests: `tests/test_memory_names.py`.
+
 #### Capacity and review
 
 All automatic, manual, tool, and import paths use `deermem/core/eviction.py`.
