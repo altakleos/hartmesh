@@ -7,16 +7,19 @@ original epoch even when the updater reloads after a revision conflict.
 """
 
 import asyncio
+import atexit
+import contextvars
 import copy
 import json
 import math
 import threading
 import time
-from concurrent.futures import Future
+from concurrent.futures import Future, ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FutureTimeoutError
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
+from functools import partial
 
 from sqlalchemy import select
 
@@ -36,12 +39,26 @@ from deerflow.agents.memory.backends.deermem.deermem.core.storage import (
 from deerflow.persistence.agent_instances.model import AgentConversationRow, AgentInstanceRow, AgentMemoryRow
 from deerflow.persistence.thread_meta.model import ThreadMetaRow
 from deerflow.spaces.contract import Permission, SpaceDenied
-from deerflow.utils.file_io import await_drained
+from deerflow.utils.file_io import FileWorkerCannotWait, await_drained, refuse_file_worker
 
 MAX_DOCUMENT_BYTES = 4 * 1024 * 1024
 MAX_FACT_BYTES = 64 * 1024
 MAX_FACTS = 10000
 _replacement = ContextVar("instance_memory_replacement", default=None)
+
+# The owner's routes wait here for the host's loop. To answer, the loop can need
+# a file-pool thread (the settings about sign-in) and one of the default pool
+# (the address of the database, for a new connection). So these threads are no other
+# work's, and nothing an admission waits for may run on them. Each holds at most one
+# database connection, so four leave most of the database's pool to everybody else.
+_MEMORY_CALLS = ThreadPoolExecutor(max_workers=4, thread_name_prefix="instance-memory")
+atexit.register(partial(_MEMORY_CALLS.shutdown, wait=False, cancel_futures=True))
+
+
+async def run_memory_call(func, /, *args, **kwargs):
+    """Run a synchronous call on a bound memory for a route, on threads where it may wait for the host's loop."""
+    call = partial(func, *args, **kwargs)
+    return await asyncio.get_running_loop().run_in_executor(_MEMORY_CALLS, contextvars.copy_context().run, call)
 
 
 def _document(value, instance_id, *, incoming=False):
@@ -153,8 +170,9 @@ class InstanceMemory:
                     raise AgentDenied("Instance memory generation changed")
                 if held is None or (scope.execution is None and not agent_access.manages(held)):
                     raise AgentDenied("Instance memory audience changed")
-                await agents._human(scope.actor)
-                if await agents.directory.owner_gone(identity):
+                # On the connection this transaction holds: callers that each hold one and ask for another can use up the pool, and then none of them ends.
+                await agents._human(scope.actor, session=session)
+                if await agents.directory.owner_gone(identity, session):
                     raise AgentDenied("The owner of this instance's memory is not a current person")
                 if scope.execution is not None:
                     if identity.status != "active" or homes[identity.home_id][0].status != "active" or identity.definition_revision != scope.execution.definition.revision:
@@ -255,6 +273,11 @@ class InstanceMemory:
 
 
 def _bridge(loop, coroutine):
+    try:
+        refuse_file_worker()
+    except FileWorkerCannotWait:
+        coroutine.close()
+        raise
     try:
         current = asyncio.get_running_loop()
     except RuntimeError:

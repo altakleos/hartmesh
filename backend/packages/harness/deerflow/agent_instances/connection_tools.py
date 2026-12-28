@@ -25,7 +25,7 @@ from deerflow.config.app_config import agent_connections_enabled
 from deerflow.runtime.journal import RunJournal
 from deerflow.tools.mcp_metadata import is_mcp_tool, tag_mcp_tool
 from deerflow.tools.sync import make_sync_tool_wrapper
-from deerflow.utils.file_io import run_file_io
+from deerflow.utils.file_io import refuse_file_worker, run_file_io
 
 logger = logging.getLogger(__name__)
 
@@ -341,6 +341,7 @@ class InstanceConnectionTool(BaseTool):
         raise ConnectionRefused("not-available")
 
     def invoke(self, input, config=None, **kwargs):
+        refuse_file_worker()
         execution = _execution_context().get(AGENT_EXECUTION_CONTEXT_KEY)
         if not _allowed(execution) or execution.owner_loop is None or not execution.owner_loop.is_running():
             raise ConnectionRefused("not-available")

@@ -17,6 +17,7 @@ from deerflow.persistence.agent_instances.model import AgentConversationParticip
 from deerflow.persistence.readers import reader_session
 from deerflow.persistence.thread_meta.model import ThreadMetaRow
 from deerflow.spaces.contract import Permission, PrincipalRef
+from deerflow.utils.file_io import refuse_file_worker
 
 AGENT_EXECUTION_CONTEXT_KEY = "__agent_execution"
 HOME_ROOT = "/mnt/spaces/home"
@@ -113,6 +114,7 @@ class AgentExecution:
         return await wrapped
 
     def validate_sync(self, environment=None):
+        refuse_file_worker()
         if self.owner_loop is None or not self.owner_loop.is_running():
             raise AgentDenied("Instance execution requires a live host authority loop")
         try:
@@ -132,6 +134,7 @@ class AgentExecution:
 
         Without a host loop the run's copy is all there is.
         """
+        refuse_file_worker()
         if self.owner_loop is None:
             return self.instance.owner_id
         try:

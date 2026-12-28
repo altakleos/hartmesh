@@ -11,6 +11,7 @@ Provides:
 from __future__ import annotations
 
 import ast
+import asyncio
 import json
 import logging
 import re
@@ -35,7 +36,7 @@ from deerflow.agents.middlewares.tool_result_meta import (
 from deerflow.agents.middlewares.tool_transform_meta import append_tool_transform
 from deerflow.config.harness_guard_config import HarnessGuardConfig
 from deerflow.sandbox.tools import _replace_keeping_line_endings, read_current_file_content
-from deerflow.utils.file_io import await_drained, run_file_io
+from deerflow.utils.file_io import await_drained
 
 logger = logging.getLogger(__name__)
 
@@ -452,7 +453,8 @@ class HarnessGuardMiddleware(AgentMiddleware):
         if not self.config.enabled:
             return await handler(request)
 
-        blocked = await await_drained(run_file_io(self._check_write_syntax_block, request))
+        # Not on the file pool: the read can wait for the host's loop, which refuses that pool's threads, and the check would take the refusal for a file it cannot read.
+        blocked = await await_drained(asyncio.to_thread(self._check_write_syntax_block, request))
         if blocked is not None:
             return blocked
 
