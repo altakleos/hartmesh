@@ -460,6 +460,140 @@ class TestMarkdownMemoryStorage:
 
 
 class TestMarkdownMemoryReadFailures:
+    @pytest.mark.parametrize("error_number", [errno.EACCES, errno.EIO])
+    @pytest.mark.parametrize("operation", ["load", "reload", "save", "apply_changes", "clear_all"])
+    @pytest.mark.parametrize("original", [b'{"version": "2.0", "revision": 41, "user": {', b"\xff\xfeinvalid UTF-8"])
+    def test_quarantine_error_preserves_summary_and_retries_after_recovery(self, tmp_path, monkeypatch, error_number, operation, original):
+        memory_file = tmp_path / "memory.json"
+        memory_file.write_bytes(original)
+        storage = MarkdownMemoryStorage(DeerMemConfig(storage_path=str(tmp_path), retrieval_adapter=""))
+        replace = Path.replace
+        attempts = []
+
+        def fail_quarantine(path, target):
+            if path == memory_file and Path(target).name.startswith("memory.json.corrupt-"):
+                attempts.append(target)
+                raise OSError(error_number, "synthetic quarantine failure")
+            return replace(path, target)
+
+        try:
+            replacement = create_empty_memory()
+            replacement["user"]["workContext"]["summary"] = "replacement summary"
+            with monkeypatch.context() as patcher:
+                patcher.setattr(Path, "replace", fail_quarantine)
+                if operation == "save":
+                    assert storage.save(replacement) is False
+                else:
+                    with pytest.raises(MemoryStorageCorruption, match="quarantine") as raised:
+                        if operation == "apply_changes":
+                            storage.apply_changes({"summaries": {"user": replacement["user"]}})
+                        else:
+                            getattr(storage, operation)()
+                    assert isinstance(raised.value.__cause__, OSError)
+                    assert raised.value.__cause__.errno == error_number
+                    # The message reaches logs: no path and nothing from the OS error.
+                    assert str(tmp_path) not in str(raised.value)
+                    assert "synthetic quarantine failure" not in str(raised.value)
+
+            assert attempts, "the quarantine failure must have been exercised"
+            assert memory_file.read_bytes() == original
+            assert not list(tmp_path.glob("memory.json.corrupt-*"))
+            assert not (tmp_path / ".memory.journal.json").exists()
+            assert not (tmp_path / ".recovery").exists()
+
+            assert storage.save(replacement) is True
+            assert storage.reload()["user"]["workContext"]["summary"] == "replacement summary"
+            quarantined = list(tmp_path.glob("memory.json.corrupt-*"))
+            assert len(quarantined) == 1
+            assert quarantined[0].read_bytes() == original
+        finally:
+            storage.close()
+
+    @pytest.mark.parametrize("meanwhile", ["nothing", "new summary"])
+    @pytest.mark.parametrize("lost_at", ["read", "move"])
+    # "one read" is the single read that a write builds on; load() reads more than once.
+    @pytest.mark.parametrize("operation", ["one read", "load", "apply_changes"])
+    def test_a_summary_another_reader_moved_aside_is_looked_at_again(self, tmp_path, monkeypatch, operation, lost_at, meanwhile):
+        memory_file = tmp_path / "memory.json"
+        original = b'{"version": "2.0", "revision": 41, "user": {'
+        memory_file.write_bytes(original)
+        storage = MarkdownMemoryStorage(DeerMemConfig(storage_path=str(tmp_path), retrieval_adapter=""))
+        saved = create_empty_memory()
+        saved.pop("facts")
+        saved["revision"] = 7
+        saved["user"]["workContext"]["summary"] = "saved meanwhile"
+        replace, read_text = Path.replace, Path.read_text
+        lost = []
+
+        def other_reader() -> None:
+            replace(memory_file, tmp_path / "memory.json.corrupt-other")
+            lost.append(lost_at)
+
+        def then_saved() -> None:
+            if meanwhile == "new summary":
+                memory_file.write_text(json.dumps(saved), encoding="utf-8")
+
+        def racing_read(path, *args, **kwargs):
+            if path == memory_file and not lost:
+                other_reader()
+                try:
+                    return read_text(path, *args, **kwargs)
+                finally:
+                    then_saved()
+            return read_text(path, *args, **kwargs)
+
+        def racing_move(path, target):
+            if path == memory_file and not lost:
+                other_reader()
+                try:
+                    return replace(path, target)
+                finally:
+                    then_saved()
+            return replace(path, target)
+
+        try:
+            with monkeypatch.context() as patcher:
+                if lost_at == "read":
+                    patcher.setattr(Path, "read_text", racing_read)
+                else:
+                    patcher.setattr(Path, "replace", racing_move)
+                if operation == "one read":
+                    document = storage._load_memory_file(memory_file)
+                elif operation == "load":
+                    document = storage.load()
+                else:
+                    storage.apply_changes({"summaries": {"history": create_empty_memory()["history"]}})
+                    document = storage.reload()
+
+            assert lost, "the other reader must have run"
+            summary = (document or create_empty_memory())["user"]["workContext"]["summary"]
+            assert summary == ("saved meanwhile" if meanwhile == "new summary" else "")
+            assert [path.read_bytes() for path in tmp_path.glob("memory.json.corrupt-*")] == [original]
+        finally:
+            storage.close()
+
+    def test_a_summary_that_keeps_disappearing_fails_without_naming_it(self, tmp_path, monkeypatch):
+        memory_file = tmp_path / "memory.json"
+        memory_file.write_bytes(b"{")
+        storage = MarkdownMemoryStorage(DeerMemConfig(storage_path=str(tmp_path), retrieval_adapter=""))
+        moves = []
+
+        def never_there(path, target):
+            moves.append(path)
+            assert len(moves) < 20, "the looks must be bounded"
+            raise FileNotFoundError(errno.ENOENT, "synthetic", str(path))
+
+        try:
+            with monkeypatch.context() as patcher:
+                patcher.setattr(Path, "replace", never_there)
+                with pytest.raises(MemoryStorageCorruption, match="kept disappearing") as raised:
+                    storage.load()
+            assert str(tmp_path) not in str(raised.value)
+            assert moves == [memory_file] * 3
+            assert memory_file.read_bytes() == b"{"
+        finally:
+            storage.close()
+
     @pytest.mark.parametrize("error_number", [errno.EACCES, errno.EIO, getattr(errno, "ESTALE", errno.EIO), errno.EBUSY])
     @pytest.mark.parametrize("operation", ["load", "reload", "save", "apply_changes"])
     @pytest.mark.parametrize("cached", [False, True])
