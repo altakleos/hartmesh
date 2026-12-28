@@ -546,6 +546,8 @@ class RunManager:
         self._capture_admissions_sealed = False
         self._capture_shutdown_task: asyncio.Task | None = None
         self._shutdown_reads: set[asyncio.Task] = set()
+        # Workers a drain has already cancelled or waited for.
+        self._shutdown_seen: set[asyncio.Task] = set()
 
     def seal_capture_io_admissions(self) -> None:
         """Close new provisional lifetimes without waiting for the SQL lock."""
@@ -4834,15 +4836,16 @@ class RunManager:
             self._capture_shutdown_task = asyncio.create_task(self._shutdown_capture_and_tasks(deadline=deadline, timeout=timeout), name="capture-run-shutdown")
         await await_drained(asyncio.shield(self._capture_shutdown_task))
 
-    async def drain_late_admitted_tasks(self, *, deadline: float) -> None:
+    async def drain_late_admitted_tasks(self, *, deadline: float, only_new: bool = False) -> None:
         """Resnapshot already admitted tasks using the host's original D.
 
         A resident admission can attach an ordinary worker after the first
         snapshot. Caller cancellation drains this final existing stop sequence;
         this method opens neither a capture lifetime nor another grace period.
+        ``only_new`` leaves out the workers an earlier drain has dealt with.
         """
         remaining = max(0.0, deadline - asyncio.get_running_loop().time())
-        await await_drained(self._shutdown_tasks(deadline=deadline, timeout=remaining))
+        await await_drained(self._shutdown_tasks(deadline=deadline, timeout=remaining, only_new=only_new))
 
     async def _shutdown_capture_and_tasks(self, *, deadline: float, timeout: float) -> None:
         # This registry is loop-owned and does not wait for _lock. An admitted
@@ -4929,7 +4932,7 @@ class RunManager:
                 winners[run_id] = winner
         return winners, pending
 
-    async def _shutdown_tasks(self, *, deadline: float, timeout: float) -> None:
+    async def _shutdown_tasks(self, *, deadline: float, timeout: float, only_new: bool = False) -> None:
         """Cancel and bounded-await all in-flight runs on process shutdown.
 
         Signals active runs first so their cancellation/cleanup can overlap a
@@ -4968,7 +4971,7 @@ class RunManager:
         self._shutting_down.set()
 
         async with self._lock:
-            inflight = [record for record in self._runs.values() if record.task is not None and not record.task.done()]
+            inflight = [record for record in self._runs.values() if record.task is not None and not record.task.done() and not (only_new and record.task in self._shutdown_seen)]
             unsignalled = [record for record in inflight if record.status in (RunStatus.pending, RunStatus.running) and not record.abort_event.is_set()]
 
         winners, pending_reads = await self._shutdown_winners(unsignalled, deadline)
@@ -4996,6 +4999,8 @@ class RunManager:
                     record.abort_event.set()
                 record.task.cancel()  # type: ignore[union-attr]  # filtered above
                 # Only a worker that fails to settle needs forced persistence.
+            # Only now: after an error above, a later look has to take them again.
+            self._shutdown_seen.update(record.task for record in inflight)
 
         await self.stop_heartbeat(timeout=max(0.0, deadline - loop.time()))
 

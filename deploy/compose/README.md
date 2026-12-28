@@ -7560,8 +7560,9 @@ the move when the tenant is idle: any turn in flight dies with the stack.
 `stop`, `restart`, `down` and an `up` that replaces the container all end the
 Gateway the same way. It takes no new connections and gives the open ones 10 s
 (`--timeout-graceful-shutdown` in `gateway/run.sh`): an answer still streaming
-is cut off then. After that it saves the memory it has not written yet, ends
-the runs still in flight and removes its sandboxes, in this order. The steps
+is cut off then. After that it ends the runs still in flight, saves the memory
+it has not written yet and removes its sandboxes, in this order. Runs get 5 s,
+and memory is saved then even if one has not ended. The steps
 with a limit of their own add up to 79 s, so `compose.yaml` gives the Gateway
 90 s before Docker kills it. Most stops take far less. With `-t`, give at least 90; `hm stop -t 120
 gateway` is fine. A few steps have no limit of their own, removing sandboxes

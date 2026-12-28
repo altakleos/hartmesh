@@ -1,7 +1,7 @@
 import asyncio
 import logging
 import sys
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import ExitStack, asynccontextmanager, suppress
 from datetime import UTC, datetime
 from typing import Any
@@ -463,6 +463,31 @@ async def _warm_memory_retrieval(manager) -> None:
         logger.warning("Memory retrieval index rebuild skipped (%s)", type(exc).__name__)
 
 
+async def _shutdown_runs_and_memory(app: FastAPI, *, drain_runs: Callable[[], Awaitable[None]] | None, retrieval_warm_finished: bool) -> None:
+    """Drain the runs, then save and close memory, whatever became of the drain."""
+    if drain_runs is not None:
+        try:
+            await drain_runs()
+        except Exception as exc:
+            # The runtime raises it again when it exits.
+            logger.error("Failed to drain in-flight runs before memory shutdown (%s)", type(exc).__name__)
+
+    # A finishing run still tells extensions of the system's model calls. Those
+    # made while memory is written would come back to a loop that is about to end.
+    try:
+        from deerflow.extensions.notify import suspend_extension_system_observations
+
+        suspend_extension_system_observations()
+    except Exception:
+        logger.debug("Failed to suspend extension system observations (non-fatal)", exc_info=True)
+
+    await _shutdown_memory_backend(
+        retrieval_warm_finished=retrieval_warm_finished,
+        # Read only now, as the last run may have been the first to need it.
+        instance_memory=getattr(getattr(app.state, "agent_instances", None), "memory_service", None),
+    )
+
+
 async def _shutdown_memory_backend(*, retrieval_warm_finished: bool, instance_memory=None) -> None:
     """Resolve, drain, and close memory within the caller's cancellation shield.
 
@@ -494,7 +519,7 @@ async def _shutdown_memory_backend(*, retrieval_warm_finished: bool, instance_me
                 logger.info("Memory queue flush completed within %.1fs", flush_timeout)
             else:
                 logger.warning(
-                    "Memory queue flush did not finish saving everything within %.1fs; remaining updates may be lost",
+                    "Memory queue flush did not finish saving everything (budget %.1fs); remaining updates may be lost",
                     flush_timeout,
                 )
     except Exception as exc:
@@ -779,7 +804,7 @@ async def _start_scheduled_task_notification_delivery(app: FastAPI, startup_conf
 
 
 @asynccontextmanager
-async def _runtime_with_mcp_pool_shutdown(app: FastAPI, startup_config: AppConfig) -> AsyncGenerator[None, None]:
+async def _runtime_with_mcp_pool_shutdown(app: FastAPI, startup_config: AppConfig) -> AsyncGenerator[Callable[[], Awaitable[None]] | None, None]:
     """Close MCP transports and initialized sandboxes after runtime shutdown."""
     signal_handlers = ExitStack()
     try:
@@ -788,12 +813,12 @@ async def _runtime_with_mcp_pool_shutdown(app: FastAPI, startup_config: AppConfi
             # Discover Redis slots before async request handlers can cold-start the provider.
             provider = await await_drained(asyncio.to_thread(get_sandbox_provider))
             signal_handlers.enter_context(provider.gateway_signal_handlers())
-        async with langgraph_runtime(app, startup_config):
+        async with langgraph_runtime(app, startup_config) as drain_runs:
             from app.gateway.redis_health import RequiredRedisReadiness
 
             app.state.redis_readiness = RequiredRedisReadiness(getattr(app.state, "stream_bridge", None), tenant_namespace=getattr(app.state, "redis_tenant_namespace", None))
             try:
-                yield
+                yield drain_runs
             finally:
 
                 async def close_readiness_and_auth():
@@ -808,7 +833,7 @@ async def _runtime_with_mcp_pool_shutdown(app: FastAPI, startup_config: AppConfi
                 await await_drained(close_readiness_and_auth())
     finally:
         try:
-            # RunManager drains active graph tasks when langgraph_runtime exits.
+            # RunManager drains active graph tasks by the time langgraph_runtime exits.
             # Those tasks can still acquire new MCP sessions during earlier
             # shutdown hooks, so closing the pool inside the runtime leaves fresh
             # owner tasks and transports alive after the only close pass.
@@ -1013,7 +1038,7 @@ async def _gateway_lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         mcp_oauth_token_persistence(startup_config),
         storage_spaces_lifecycle(app),
         chat_storage_lifecycle(app, enabled=startup_config.storage_spaces.enabled),
-        _runtime_with_mcp_pool_shutdown(app, startup_config),
+        _runtime_with_mcp_pool_shutdown(app, startup_config) as drain_runs,
     ):
         logger.info("LangGraph runtime initialised")
         # The runtime bootstrap has applied pending migrations before the sweep.
@@ -1347,13 +1372,13 @@ async def _gateway_lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         except Exception:
             logger.exception("Failed to close browser sessions")
 
-        # Drain the memory backend's pending-update buffer before the worker
-        # exits (best-effort, bounded). IM channels and the scheduler are
-        # already stopped above, so no new IM/scheduler updates arrive during
-        # the drain; the LangGraph runtime / in-flight HTTP requests can still
-        # complete memory enqueues in a narrow window. ``shutdown_flush`` also
-        # saves what is added while it waits, within the same budget; anything
-        # added after it returns only arms the debounce Timer (best-effort).
+        # Drain the runs, then the memory backend's pending-update buffer,
+        # before the worker exits (best-effort, bounded). What starts runs is
+        # already stopped above, and a run that is finishing still queues its
+        # memory update. The flush never waits for them longer than their own
+        # grace. ``shutdown_flush`` also saves what is added while it waits,
+        # within the same budget; an update a slower run makes later is
+        # best-effort, and instance memory refuses it.
         #
         # No host-level pending/processing guard: ``shutdown_flush``
         # short-circuits on a truly idle buffer (returns True immediately), so
@@ -1364,8 +1389,8 @@ async def _gateway_lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         #
         # K8s caveat: ``shutdown_flush_timeout_seconds`` must fit inside the
         # pod's ``terminationGracePeriodSeconds`` (channel stop + browser
-        # session close + the brief retrieval-warm wait + config/backend
-        # resolution + this drain + backend close + buffer),
+        # session close + the brief retrieval-warm wait + run drain +
+        # config/backend resolution + this flush + backend close + buffer),
         # set on the gateway Helm deployment -- or K8s SIGKILLs the drain
         # mid-flight and the loss this is fixing is silently re-introduced.
         # Backend close has no host timeout: overrides must be quick or
@@ -1386,27 +1411,11 @@ async def _gateway_lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
                 retrieval_warm_finished = False
                 logger.warning("Memory retrieval index rebuild is still running; leaving its connection open during shutdown")
 
-        try:
-            # Memory shutdown runs on worker threads and can trigger detached
-            # system-model callbacks. Stop accepting those callbacks before
-            # flushing, while keeping the registered loop alive for awaited
-            # task hooks until langgraph_runtime drains runs and subagents.
-            from deerflow.extensions.notify import suspend_extension_system_observations
-
-            suspend_extension_system_observations()
-        except Exception:
-            logger.debug("Failed to suspend extension system observations (non-fatal)", exc_info=True)
-
         # ``asyncio.to_thread`` cancellation only detaches the awaiter; the
-        # worker keeps running. Treat resolve + flush + close as one owned
-        # shutdown operation so lifespan cancellation cannot close the backend
-        # underneath an in-flight flush or return while either worker is live.
-        await await_drained(
-            _shutdown_memory_backend(
-                retrieval_warm_finished=retrieval_warm_finished,
-                instance_memory=getattr(getattr(app.state, "agent_instances", None), "memory_service", None),
-            )
-        )
+        # worker keeps running. Treat drain + resolve + flush + close as one
+        # owned shutdown operation so lifespan cancellation cannot skip the
+        # flush, close the backend underneath it or return while a worker is live.
+        await await_drained(_shutdown_runs_and_memory(app, drain_runs=drain_runs, retrieval_warm_finished=retrieval_warm_finished))
 
     logger.info("Shutting down API Gateway")
 
