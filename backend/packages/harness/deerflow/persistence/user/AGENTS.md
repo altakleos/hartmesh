@@ -141,6 +141,7 @@ The same look ends a stream whose session is older than `users.token_version`. A
 that raises it but gives the browser a new cookie goes inside `open_streams.session_replaced`,
 or that browser loses its open answer. Only an answer is moved there, never the live
 browser view, which has no end of its own (`tests/test_ended_session_ends_stream.py`).
+A look reads all these accounts in one statement per 500, judged by `turned_off`: don't ask per person.
 `account_acts.changed` is false for a request that changed nothing; `last` skips it.
 
 Only `app/gateway/account_data/delete.py` deletes an account; it cannot be undone.

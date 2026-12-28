@@ -3,11 +3,14 @@
 import asyncio
 import time
 from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, Mock, patch
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import event
+from sqlalchemy.exc import OperationalError
 from starlette.websockets import WebSocketDisconnect
 from support.account_installation import ISSUER
 from support.account_installation import account_databases as account_databases
@@ -17,7 +20,7 @@ from test_aio_sandbox_provider import _make_provider
 from test_browser_router import _browser_ws_app
 from test_sse_observer_disconnect import _running_record
 
-from app.gateway import open_streams, stream_auth
+from app.gateway import account_ends, open_streams, stream_auth
 from app.gateway.account_ends import HereEnds
 from app.gateway.auth.account_acts import OPERATOR
 from app.gateway.auth.models import User
@@ -26,10 +29,13 @@ from app.gateway.services import sse_consumer
 from deerflow.community.aio_sandbox.backend import DestroyOutcome
 from deerflow.community.aio_sandbox.local_backend import LocalContainerBackend
 from deerflow.community.aio_sandbox.sandbox_info import SandboxInfo
+from deerflow.config.auth_config import LOCAL_ACCOUNT_ISSUER
 from deerflow.config.paths import Paths
 from deerflow.mcp.session_pool import MCPSessionPool
 from deerflow.mcp_scope import mcp_session_scope_key
 from deerflow.persistence.thread_meta.model import ThreadMetaRow
+from deerflow.persistence.user.access import DisabledIdentityRow
+from deerflow.persistence.user.model import UserRow
 from deerflow.sandbox.lease import discard_sandbox_lease_manager, get_sandbox_lease_manager
 from deerflow.sandbox.local.local_sandbox_provider import LocalSandboxProvider
 
@@ -186,3 +192,118 @@ async def test_the_containers_of_one_person_stop_and_one_in_use_is_counted(tmp_p
         discard_sandbox_lease_manager(provider)
         provider._acquire_serializer.close()
         provider._acquire_worker_executor.shutdown(wait=True)
+
+
+class _Look:
+    """One look at open streams, one for each person named, and the statements it asks the database."""
+
+    def __init__(self, installation):
+        self.installation, self.streams, self.values = installation, {}, []
+        nothing = SimpleNamespace(owners=set)
+        self.here = HereEnds(SimpleNamespace(sf=installation.sf, sandboxes=None), browsers=lambda: None, tool_sessions=lambda: nothing)
+
+    async def person(self, name, *, session_of=0, **account):
+        """An account, unless ``gone``, and a stream of it opened with a session of this ``token_version``."""
+        user_id = f"{name}-id"
+        if not account.pop("gone", False):
+            async with self.installation.sf() as session, session.begin():
+                session.add(UserRow(id=user_id, email=f"{name}@example.com", system_role="user", **account))
+        self.streams[name] = open_streams.OpenStream(user_id, session=("cookie", session_of))
+
+    async def turned_off(self, subject, issuer):
+        async with self.installation.sf() as session, session.begin():
+            session.add(DisabledIdentityRow(issuer=issuer, subject=subject, disabled_at=datetime.now(UTC)))
+
+    async def __call__(self):
+        seen = []
+
+        def note(_connection, _cursor, statement, parameters, *_rest):
+            self.values.append(len(parameters))
+            seen.append(statement)
+
+        engine = self.installation.engine.sync_engine
+        event.listen(engine, "before_cursor_execute", note)
+        try:
+            await self.here.look(set())
+        finally:
+            event.remove(engine, "before_cursor_execute", note)
+        return seen
+
+    def ended(self):
+        return {name for name, stream in self.streams.items() if stream.ended}
+
+
+@pytest.fixture
+def look(installation):
+    one = _Look(installation)
+    yield one
+    for stream in one.streams.values():
+        stream.over()
+
+
+def _company(subject, issuer=ISSUER):
+    return {"oauth_provider": "sso", "oauth_id": subject, "oauth_issuer": issuer}
+
+
+@pytest.mark.asyncio
+async def test_one_statement_reads_everybody_and_each_is_judged_by_their_own_facts(look):
+    await look.person("local-on")
+    await look.turned_off("local-on-id", "https://elsewhere.example")
+    await look.person("local-off")
+    await look.turned_off("local-off-id", LOCAL_ACCOUNT_ISSUER)
+    await look.person("company-on", **_company("on"))
+    await look.turned_off("on", "https://elsewhere.example")
+    await look.turned_off("company-on-id", ISSUER)
+    await look.turned_off("on", LOCAL_ACCOUNT_ISSUER)
+    # The one that counts stands between two others that do not.
+    await look.person("company-off", **_company("off"))
+    for issuer in ("https://a.example", ISSUER, "https://z.example"):
+        await look.turned_off("off", issuer)
+    await look.person("no-issuer", **_company("old", issuer=None))
+    await look.turned_off("old", "https://elsewhere.example")
+    await look.person("released", released_at=datetime.now(UTC))
+    await look.person("older-session", token_version=1)
+    # Read before a change of password that has already moved this stream on.
+    await look.person("newer-session", session_of=1)
+    await look.person("gone", gone=True)
+
+    seen = await look()
+    assert look.ended() == {"local-off", "company-off", "no-issuer", "released", "older-session"}
+    # The accounts with what is held against them, and what is being stopped.
+    assert len(seen) == 2, seen
+
+
+@pytest.mark.asyncio
+async def test_many_people_are_read_in_parts(look, monkeypatch):
+    monkeypatch.setattr(account_ends, "ACCOUNTS_PER_STATEMENT", 2)
+    for number in range(5):
+        await look.person(f"person-{number}", token_version=1)
+    seen = await look()
+    assert look.ended() == {f"person-{number}" for number in range(5)}
+    assert len(seen) == 4, seen
+    # No statement is given more than two accounts, or the one value of what is being stopped.
+    assert max(look.values) == 2, look.values
+
+
+@pytest.mark.asyncio
+async def test_a_look_that_can_not_read_everybody_ends_nothing(installation, look, monkeypatch):
+    monkeypatch.setattr(account_ends, "ACCOUNTS_PER_STATEMENT", 2)
+    for number in range(4):
+        await look.person(f"person-{number}", token_version=1)
+    reads = []
+
+    def refuse(_connection, _cursor, statement, parameters, *_rest):
+        if "FROM users" in statement:
+            reads.append(statement)
+            if len(reads) == 2:
+                raise OperationalError(statement, parameters, Exception("the disk is full"))
+
+    event.listen(installation.engine.sync_engine, "before_cursor_execute", refuse)
+    try:
+        with pytest.raises(OperationalError):
+            await look.here.look(set())
+    finally:
+        event.remove(installation.engine.sync_engine, "before_cursor_execute", refuse)
+    assert len(reads) == 2 and look.ended() == set()
+    await look()
+    assert len(look.ended()) == 4

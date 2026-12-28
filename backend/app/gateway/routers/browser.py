@@ -400,6 +400,8 @@ async def browser_stream(websocket: WebSocket, thread_id: ThreadId) -> None:
                     if reason is not None:
                         await _send_payload({"type": "nav_rejected", "url": url, "message": reason})
                         continue
+                if open_stream.ended:  # What was waiting when the closing began, or while the address was checked.
+                    return
                 try:
                     await session.dispatch_input(event)
                 except Exception as exc:
