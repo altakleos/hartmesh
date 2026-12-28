@@ -610,3 +610,29 @@ async def test_synth_memory_writers_of_one_text_cannot_both_store_it(instances, 
     assert isinstance(second, ValueError) and str(second) == "Duplicate fact", second
     facts = (await asyncio.to_thread(writers[0].get_memory, **scope))["facts"]
     assert [fact["content"] for fact in facts].count(text) == 1
+
+
+@pytest.mark.asyncio
+async def test_synth_memory_correction_at_the_cap_keeps_every_unrelated_fact(instances, tmp_path):
+    from langchain_core.messages import AIMessage, HumanMessage
+
+    agents, authority, threads, sf, memory = await setup_memory(instances)
+    agent = await create(agents)
+    base = DeerMem(backend_config={"storage_path": str(tmp_path / "private"), "token_counting": "char", "max_facts": 10})
+    manager = base.with_storage(await memory.bind(actor=ALICE, instance_id=agent.id, management_write=True))
+    scope = {"agent_name": "analyst", "user_id": "alice"}
+    ids = [(await asyncio.to_thread(manager.create_fact, f"Supplier {number} is paid monthly", confidence=0.9, **scope))[1] for number in range(10)]
+    label = {"scope": "user", "durability": "durable", "authority": "descriptive", "category": "context"}
+    answer = {
+        "user": {},
+        "history": {},
+        "newFacts": [{"content": "Supplier 0 is paid weekly", "confidence": 0.95, **label}],
+        "factsToRemove": [{"id": ids[0], "scope": "user", "reason": "corrected", "replacementFactIndex": 0}],
+    }
+    manager._updater._llm = SimpleNamespace(invoke=lambda *args, **kwargs: SimpleNamespace(content=json.dumps(answer)))
+    messages = [HumanMessage(content="Supplier 0 is paid weekly now."), AIMessage(content="Noted: weekly from now on.")]
+    assert await asyncio.to_thread(manager._updater.update_memory, messages, thread_id="thread", **scope)
+    facts = (await asyncio.to_thread(manager.get_memory, **scope))["facts"]
+    assert sorted(fact["content"] for fact in facts) == sorted(["Supplier 0 is paid weekly", *(f"Supplier {number} is paid monthly" for number in range(1, 10))])
+    async with sf() as session:
+        assert not (await session.get(AgentMemoryRow, agent.id)).document.get("_meta", {}).get("evictions")
