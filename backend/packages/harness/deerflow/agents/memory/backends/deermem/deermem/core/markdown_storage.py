@@ -127,4 +127,5 @@ class MarkdownMemoryStorage(FileMemoryStorage):
         except OSError as exc:
             # Treating a failed quarantine as absence would let the next
             # commit overwrite the only recoverable copy without a backup.
+            logger.error("Could not quarantine unreadable memory summary (%s)", type(exc).__name__)
             raise MemoryStorageCorruption(f"Failed to quarantine memory summary ({type(exc).__name__})") from exc
