@@ -134,6 +134,74 @@ def test_abort_kills_a_child_that_left_the_process_group(tmp_path):
 
 
 @posix_only
+@linux_proc_only
+@pytest.mark.parametrize("aborted_call", ["stopped", None], ids=["one-call", "whole-sandbox"])
+def test_an_abort_between_the_start_and_the_record_reaches_a_detached_child(tmp_path, monkeypatch, aborted_call):
+    """A command runs a moment before it is recorded, and a Stop can land there.
+
+    The abort then finds nothing to kill and the command has to end itself,
+    detached children included: one of those holds the output pipes, so the
+    call a person stopped would sit out the whole pipe drain. A command of
+    another call, started after the abort, must not notice any of it.
+    """
+    from deerflow.sandbox.local import local_sandbox
+
+    detached_pid_file = tmp_path / "detached.pid"
+    other_pid_file = tmp_path / "other.pid"
+    sandbox = LocalSandbox("t")
+    spawned, release = threading.Event(), threading.Event()
+    tokens: list[str] = []
+    record = LocalSandbox._track_command_process
+
+    def record_late(process):
+        ownership = local_sandbox._COMMAND_OWNER.ownership
+        tokens.append(ownership.token)
+        if ownership.call_id == "stopped":
+            spawned.set()
+            release.wait(timeout=20)
+        record(process)
+
+    monkeypatch.setattr(LocalSandbox, "_track_command_process", staticmethod(record_late))
+    threads = []
+    try:
+        late = _run_in_call(sandbox, f"setsid sh -c 'echo $$ > {detached_pid_file}; sleep 300' & sleep 300", "stopped")
+        threads.append(late)
+        assert spawned.wait(timeout=10)
+        detached_pid = int(_wait_for_file(detached_pid_file))
+
+        assert sandbox.abort_running_commands(aborted_call) == 0, "the abort must land before the command is recorded"
+
+        other = _run_in_call(sandbox, f"setsid sh -c 'echo $$ > {other_pid_file}; sleep 300' & sleep 300", "other")
+        threads.append(other)
+        other_pid = int(_wait_for_file(other_pid_file))
+        release.set()
+
+        # Well under the 20 s the two pipe drains take when a child holds them.
+        late.join(timeout=8)
+        assert not late.is_alive(), "a detached child kept the stopped call waiting"
+        assert _wait_until_gone(detached_pid), "a detached child outlived the abort"
+        assert other.is_alive() and _alive(other_pid), "the stopped command's sweep reached another command"
+    finally:
+        release.set()
+        sandbox.abort_running_commands()
+        sandbox._kill_processes_carrying_the_abort_tokens(set(tokens))
+        for thread in threads:
+            thread.join(timeout=25)
+
+
+@posix_only
+def test_a_command_nobody_stopped_never_scans_the_process_table(monkeypatch):
+    """The sweep reads every process's environment; only a stopped command pays for it."""
+    sandbox = LocalSandbox("t")
+    sweeps: list[set[str]] = []
+    monkeypatch.setattr(sandbox, "_kill_processes_carrying_the_abort_tokens", sweeps.append)
+
+    assert "ok" in sandbox.execute_command("echo ok", timeout=10)
+
+    assert sweeps == []
+
+
+@posix_only
 def test_abort_with_nothing_running_reports_nothing_and_is_harmless():
     sandbox = LocalSandbox("t")
     assert sandbox.abort_running_commands() == 0
