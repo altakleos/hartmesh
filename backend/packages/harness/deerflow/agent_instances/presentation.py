@@ -10,7 +10,7 @@ from deerflow.agent_instances.contract import AgentConflict, AgentDenied
 from deerflow.agent_instances.runtime import InstanceSandboxProvider, current_environment
 from deerflow.spaces.contract import Permission
 from deerflow.spaces.filesystem import _openat2, _path
-from deerflow.utils.file_io import await_drained, run_file_io
+from deerflow.utils.file_io import await_drained, refuse_file_worker, run_file_io
 
 HOME_ROOT = "/mnt/spaces/home"
 
@@ -47,6 +47,7 @@ def _observed_metadata(execution, relative, directory, *, follow=True):
     SQL remains on its owning loop; backing verification and descriptor reads
     use the separate file-I/O pool, so callers must not occupy that pool.
     """
+    refuse_file_worker()
     environment = current_environment()
     if environment is None or environment.execution is not execution or not isinstance(environment.provider, InstanceSandboxProvider) or environment.provider.execution is not execution:
         raise ValueError("The exact prepared Home is unavailable")

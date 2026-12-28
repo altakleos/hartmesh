@@ -59,6 +59,25 @@ async def test_cancelled_syntax_read_drains_before_outer_scope_releases(monkeypa
     assert events == ["read finished", "scope released"]
 
 
+@pytest.mark.asyncio
+async def test_the_syntax_check_reads_the_file_where_it_may_wait_for_the_host(monkeypatch):
+    """A sandbox that must be checked first refuses file-pool threads, and the check would let every edit pass."""
+    from deerflow.utils.file_io import refuse_file_worker
+
+    def read(*args):
+        refuse_file_worker()
+        return "crumbs = 1\n"
+
+    monkeypatch.setattr("deerflow.agents.middlewares.harness_guard_middleware.read_current_file_content", read)
+    middleware = HarnessGuardMiddleware(HarnessGuardConfig(write_verify_syntax=True))
+
+    async def handler(request):
+        pytest.fail("The edit breaks the file")
+
+    result = await middleware.awrap_tool_call(_make_request("str_replace", {"path": "bakery.py", "old_str": "1", "new_str": "(1"}), handler)
+    assert result.status == "error" and result.additional_kwargs[HARNESS_GUARD_KEY]["reason"] == "syntax_error"
+
+
 @pytest.mark.parametrize("shape", ["message", "single", "list", "tuple"])
 def test_guard_records_transform_without_mutating_raw_receipt(shape):
     from langgraph.types import Command

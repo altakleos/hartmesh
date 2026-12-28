@@ -367,6 +367,15 @@ writes. Disabled/unsupported scopes have no memory fallback. Queues stay
 owned through completion and shared-budget shutdown; do not prune live run queues.
 Scheduling and a separate storage ACL engine stay outside this module.
 
+A synchronous call on a bound memory holds its thread while the host's loop admits it.
+For that the loop can need a file-pool thread (`run_file_io`) and one of the default
+pool (a host name, for a new database connection; not under uvloop). The owner's routes
+therefore call through `memory.run_memory_call`, whose threads do no other work. `_bridge`,
+`validate_sync`, `owner_now_sync`, `_observed_metadata` and the connection tool's `invoke`
+refuse file-pool threads (`file_io.refuse_file_worker`); do not catch that error as a
+refusal. `_admitted` passes its session to every lookup of a person
+(`tests/test_instance_memory_waits.py`).
+
 `memory_search.search_memories` searches a person's own memories and those of synths
 they own in one call. Nothing calls it yet. A caller must itself ask for what
 the owner's memory route asks for (`agents:read`, `memory:read`, no personal access
@@ -374,9 +383,7 @@ token), pass the signed-in person as `actor`, and call on the host's event loop 
 run's or subagent's loop through `on_owner_loop`). Every refusal is one
 `MemorySearchRefused` for the whole call and never tells which memory; anything else
 raised is a failure. A refusal goes before a failure, and the host's admission, which
-locks the synth's row, comes last. It has threads of its own. Never move its reads
-to `run_file_io`: each blocks until the host's loop has admitted it, the admission
-itself uses the file pool, and enough reads in that pool would deadlock.
+locks the synth's row, comes last. It has threads of its own, for the reason above.
 
 Its checks go through `await_drained`, because one cut off by a cancellation can lose a
 SQLite pool connection for good. `memory.instance_memory_backend` says for it and for

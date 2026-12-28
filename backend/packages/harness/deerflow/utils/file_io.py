@@ -36,6 +36,20 @@ _FILE_IO_EXECUTOR = ThreadPoolExecutor(max_workers=_default_file_io_workers(), t
 _FILE_IO_WORKER = threading.local()
 
 
+class FileWorkerCannotWait(RuntimeError):
+    """A file-pool thread was about to wait for the host's loop, which needs that pool to answer.
+
+    A mistake in the calling code, never an answer to a person. So it is no kind of the errors
+    that callers take for an ordinary refusal.
+    """
+
+
+def refuse_file_worker() -> None:
+    """Raise on a file-pool thread. For code that holds its thread while the host's loop works out an answer."""
+    if getattr(_FILE_IO_WORKER, "active", False):
+        raise FileWorkerCannotWait("A thread of the file I/O pool cannot wait for the host's loop: the loop may need that thread to answer. Make this call on another thread.")
+
+
 def _shutdown_file_io_executor() -> None:
     _FILE_IO_EXECUTOR.shutdown(wait=False, cancel_futures=True)
 

@@ -23,6 +23,7 @@ from app.gateway.storable_text import storable_text
 from deerflow.agent_instances import agent_access, jobs
 from deerflow.agent_instances.brief import BRIEF_MAX, brief_revision, document_of, validated_settings
 from deerflow.agent_instances.contract import AgentConflict, AgentDenied, Refusal
+from deerflow.agent_instances.memory import run_memory_call
 from deerflow.agent_instances.service import AgentInstances
 from deerflow.agent_instances.sharing import change_many, change_person, people_of
 from deerflow.agents.memory.manager import MemoryConflictError, MemoryCorruptionError, _get_host_memory_manager
@@ -863,7 +864,7 @@ async def _memory_manager(request, instance_id, *, write=False):
 async def _memory_call(request, instance_id, operation, *, write=False, **kwargs):
     manager, agent_name, user_id = await _memory_manager(request, instance_id, write=write)
     try:
-        work = run_file_io(getattr(manager, operation), agent_name=agent_name, user_id=user_id, **kwargs)
+        work = run_memory_call(getattr(manager, operation), agent_name=agent_name, user_id=user_id, **kwargs)
         result = await await_drained(work) if write else await work
     except KeyError:
         raise HTTPException(404, "Instance memory fact is unavailable") from None
@@ -882,7 +883,7 @@ async def clear_instance_memory_profile(instance_id: str, request: Request):
     actor = await _actor(request)
     await _require_memory_owner(agents, actor, instance_id)
     storage = await instance_memory_service(agents).bind(actor=actor, instance_id=instance_id, management_write=True)
-    await await_drained(run_file_io(storage.clear_summaries))
+    await await_drained(run_memory_call(storage.clear_summaries))
     return Response(status_code=204)
 
 
