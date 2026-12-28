@@ -1209,7 +1209,11 @@ class LocalSandbox(Sandbox):
             if not aborted_already:
                 sandbox._running_commands[process.pid] = _RunningCommand(process, ownership.call_id, ownership.token)
         if aborted_already:
+            # The abort found nothing to kill, so both of its sweeps are owed
+            # here: a child that already left the process group would live on
+            # and hold the pipes this thread is about to drain.
             LocalSandbox._kill_process_tree(process)
+            sandbox._kill_processes_carrying_the_abort_tokens({ownership.token})
 
     @staticmethod
     def _untrack_command_process(process: subprocess.Popen) -> None:
