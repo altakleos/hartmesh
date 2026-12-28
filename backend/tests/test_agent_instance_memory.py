@@ -3,11 +3,13 @@
 import asyncio
 import json
 import threading
+from contextlib import asynccontextmanager
 from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
 from _storage_spaces_test_support import ALICE, BOB, operation
+from sqlalchemy import text as sql_text
 from test_agent_conversations import conversations
 from test_agent_instances import create, owned_by
 from test_agent_instances import instances as instances
@@ -482,3 +484,129 @@ async def test_a_finished_run_memory_is_not_idle_while_an_update_waits_behind_it
     finally:
         for event in release.values():
             event.set()
+
+
+@pytest.mark.asyncio
+async def test_synth_memory_edit_cannot_repeat_another_fact(instances, tmp_path, monkeypatch):
+    import httpx
+    from test_agent_conversation_http import app_for
+
+    from app.gateway.routers import agent_instances as routes
+    from deerflow.agent_instances.conversations import AGENT_EXECUTION_CONTEXT_KEY
+    from deerflow.agents.memory import manager as manager_module
+    from deerflow.agents.memory.tools import memory_update_tool
+
+    agents, authority, threads, sf, memory = await setup_memory(instances)
+    agents.memory_service = memory
+    agent = await create(agents)
+    chat = await authority.create(actor=ALICE, instance_id=agent.id, creation_id=operation())
+    base = backend(tmp_path)
+    storage = await memory.bind(actor=ALICE, instance_id=agent.id, management_write=True)
+    manager = base.with_storage(storage)
+    scope = {"agent_name": "analyst", "user_id": "alice"}
+
+    def call(operation_name, *args, **kwargs):
+        return asyncio.to_thread(getattr(manager, operation_name), *args, **kwargs, **scope)
+
+    _, first = await call("create_fact", "Invoices go out\r\non Friday")
+    _, second = await call("create_fact", "Invoices go out on Monday")
+    for text in ("Invoices go out\r\non Friday", "  invoices go out\non FRIDAY "):
+        with pytest.raises(ValueError, match="^Duplicate fact$"):
+            await call("update_fact", second, content=text)
+    with pytest.raises(ValueError, match="^Duplicate fact$"):
+        await call("create_fact", "Invoices go out\non Friday")
+
+    monkeypatch.setattr(routes, "_get_host_memory_manager", lambda: base)
+    app = app_for(agents, authority, threads, monkeypatch, actor=ALICE, permissions=["agents:read", "agents:write", "memory:read", "memory:write"])
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test", cookies={"access_token": "fixture"}) as client:
+        endpoint = f"/api/agent-instances/{agent.id}/memory/facts"
+        for answer in (
+            await client.patch(f"{endpoint}/{second}", json={"content": "Invoices go out\non Friday"}),
+            await client.post(endpoint, json={"content": "Invoices go out\non Friday"}),
+        ):
+            assert (answer.status_code, answer.json()["detail"]) == (400, "Duplicate fact")
+
+    monkeypatch.setattr(manager_module, "_get_host_memory_manager", lambda: base)
+    runtime = SimpleNamespace(context={AGENT_EXECUTION_CONTEXT_KEY: await authority.execution(actor=ALICE, thread_id=chat["thread_id"])})
+    told = await asyncio.to_thread(memory_update_tool.func, runtime, second, "Invoices go out\non Friday")
+    assert json.loads(told) == {"error": "Duplicate fact"}
+
+    # Two facts that already hold one text, as an extraction or an older release could leave them.
+    document = await asyncio.to_thread(storage.load, "analyst", user_id="alice")
+    twin = {**next(fact for fact in document["facts"] if fact["id"] == second), "id": "fact_twin"}
+    document["facts"].append(twin)
+    await asyncio.to_thread(storage.save, document, "analyst", user_id="alice")
+    await call("update_fact", second, category="preference", confidence=0.9)
+    with pytest.raises(ValueError, match="^Duplicate fact$"):
+        await call("update_fact", second, content="Invoices go out on Monday", category="preference", confidence=0.9)
+    facts = {fact["id"]: fact for fact in (await call("get_memory"))["facts"]}
+    assert (facts[second]["category"], facts[second]["content"], facts[first]["content"]) == ("preference", "Invoices go out on Monday", "Invoices go out\r\non Friday")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("holder", "waiter"), [("edit", "create"), ("create", "edit"), ("edit", "edit")])
+async def test_synth_memory_writers_of_one_text_cannot_both_store_it(instances, tmp_path, holder, waiter):
+    """Both writers have read the memory; the second writes while the first's transaction is still open."""
+    agents, authority, threads, sf, memory = await setup_memory(instances)
+    agent = await create(agents)
+    base = backend(tmp_path)
+    scope = {"agent_name": "analyst", "user_id": "alice"}
+    text = "Orders close at noon"
+    writers = [base.with_storage(await memory.bind(actor=ALICE, instance_id=agent.id, management_write=True)) for _ in range(2)]
+    calls, gates = [], []
+    for index, (kind, writer) in enumerate(zip((holder, waiter), writers, strict=True)):
+        if kind == "create":
+            calls.append((writer.create_fact, (text,), scope))
+        else:
+            _, fact_id = await asyncio.to_thread(writer.create_fact, f"Draft {index}", **scope)
+            calls.append((writer.update_fact, (fact_id,), {"content": text, **scope}))
+    for writer in writers:
+        storage = writer._updater._storage
+        read, go = threading.Event(), threading.Event()
+
+        def gated(*args, _apply=storage.apply_changes, _read=read, _go=go, **kwargs):
+            if not _read.is_set():
+                _read.set()
+                assert _go.wait(10)
+            return _apply(*args, **kwargs)
+
+        storage.apply_changes = gated
+        gates.append((read, go))
+
+    admitted, holding, release = memory._admitted, asyncio.Event(), asyncio.Event()
+
+    @asynccontextmanager
+    async def held(admitted_scope, *, write, check_epoch=True):
+        async with admitted(admitted_scope, write=write, check_epoch=check_epoch) as value:
+            yield value
+            if write and admitted_scope is writers[0]._updater._storage.scope and not holding.is_set():
+                holding.set()
+                await asyncio.wait_for(release.wait(), 10)
+
+    memory._admitted = held
+    tasks = [asyncio.create_task(asyncio.to_thread(function, *args, **kwargs)) for function, args, kwargs in calls]
+    try:
+        for read, _go in gates:
+            assert await asyncio.to_thread(read.wait, 10)
+        gates[0][1].set()
+        await asyncio.wait_for(holding.wait(), 10)
+        gates[1][1].set()
+        if sf.kw["bind"].dialect.name == "postgresql":
+            async with asyncio.timeout(10):
+                while True:
+                    async with sf() as session:
+                        if await session.scalar(sql_text("SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'")):
+                            break
+                    await asyncio.sleep(0.02)
+        else:
+            await asyncio.sleep(0.2)
+        assert not tasks[1].done()
+    finally:
+        release.set()
+        for _read, go in gates:
+            go.set()
+    first, second = await asyncio.gather(*tasks, return_exceptions=True)
+    assert not isinstance(first, BaseException), first
+    assert isinstance(second, ValueError) and str(second) == "Duplicate fact", second
+    facts = (await asyncio.to_thread(writers[0].get_memory, **scope))["facts"]
+    assert [fact["content"] for fact in facts].count(text) == 1

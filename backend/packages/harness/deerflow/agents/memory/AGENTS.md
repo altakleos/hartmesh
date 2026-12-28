@@ -204,6 +204,8 @@ Writes use a user lock, shared revision, fact revisions, and a recovery journal.
 Point operations can rebase only when all original fact preconditions still hold.
 Snapshot operations must reload and recompute after a manifest conflict.
 Use the typed conflict classes instead of matching exception text.
+Creating and editing a fact refuse the text of another one (`_manual_fact_content_key`);
+the check reruns on every manifest conflict, so a content edit never rebases.
 
 Replacement imports copy facts, validate supplied revisions as positive integers,
 and use live revisions for existing IDs. Omitted revisions stay valid. Preserve
