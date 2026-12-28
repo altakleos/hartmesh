@@ -24,9 +24,10 @@ import os
 import sys
 import threading
 from abc import abstractmethod
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
+from dataclasses import dataclass
 from pathlib import Path
 from types import ModuleType
 from typing import Any, ClassVar, Literal
@@ -148,6 +149,29 @@ class MemoryConflictError(MemoryManagerError):
 
 class MemoryCorruptionError(MemoryManagerError):
     """Persisted memory cannot be read safely."""
+
+
+@dataclass(frozen=True)
+class PersonMemoryName:
+    """The name of one memory of a person: the main chat's, or one custom agent's.
+
+    ``agent_name=None`` is the main chat's. :meth:`MemoryManager.clear_memory` reads
+    the same ``None`` as everything the person has, so do not unpack a name into it.
+    """
+
+    user_id: str
+    agent_name: str | None = None
+
+
+@dataclass(frozen=True)
+class InstanceMemoryName:
+    """The name of the one memory a persistent agent instance has, whoever talks to it."""
+
+    instance_id: str
+
+
+# Neither kind can cover a group of memories; ask with a list of names instead.
+MemoryName = PersonMemoryName | InstanceMemoryName
 
 
 class MemoryManager(BaseModel):
@@ -385,6 +409,33 @@ class MemoryManager(BaseModel):
         with retrieval override AND set ``supports_search = True`` (required for
         ``mode='tool'``)."""
         raise NotImplementedError(f"search not supported by {type(self).__name__}")
+
+    def search_memories(
+        self,
+        query: str,
+        memories: Sequence[MemoryName],
+        top_k: int = 5,
+        *,
+        category: str | None = None,
+        instance_readers: Mapping[str, Callable[[], dict[str, Any]]] | None = None,
+    ) -> list[dict[str, Any]]:
+        """Return the ``top_k`` best facts of all ``memories`` taken together.
+        Summaries are not searched.
+
+        A backend checks nobody's right to a memory. The only caller is the host's
+        ``deerflow.agent_instances.memory_search.search_memories``, which does.
+
+        Each result is a fact as :meth:`search` returns it, plus ``memory``: the
+        entry of ``memories`` it was found under, the earliest where entries mean
+        the same place. Facts of an instance have no ``source``. Ids are unique
+        only within a memory, so do not merge facts by id. Read no other memory,
+        record no use of a fact, and let the order of ``memories`` change nothing.
+
+        ``instance_readers`` has, for every instance named, a call that returns its
+        memory as :meth:`get_memory` does. It has to be made off the event loop.
+        What it raises must reach the caller: an answer without one of the
+        memories is not allowed. Default: unsupported (raise)."""
+        raise NotImplementedError(f"search_memories not supported by {type(self).__name__}")
 
     def get_memory(
         self,

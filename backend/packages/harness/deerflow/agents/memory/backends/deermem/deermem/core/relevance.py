@@ -9,6 +9,8 @@ retrieval strategy (issue #4495):
 - ``score_facts`` / ``rank_facts`` — combine lexical relevance with the
   existing fact confidence (``relevance_weight * relevance +
   (1 - relevance_weight) * confidence``);
+- ``rank_matching_facts`` — relevance first, confidence only between equals, for
+  the facts of several memories together;
 - ``diversify`` — greedy MMR selection that demotes near-duplicate facts.
 
 All helpers treat caller-owned fact dicts as read-only; ranking returns new
@@ -201,6 +203,19 @@ def score_facts(
         scored.append((combined, fact))
     scored.sort(key=lambda pair: pair[0], reverse=True)
     return scored
+
+
+def rank_matching_facts(facts: list[tuple[Any, dict[str, Any]]], query: str) -> list[dict[str, Any]]:
+    """The facts that match ``query``: the more relevant first, then the more confident.
+
+    Each fact comes with a key that no other one has, which decides between equal
+    ones. The word weights are worked out from exactly these facts.
+    """
+    idf = build_idf([tokenize(fact["content"]) for _, fact in facts])
+    scored = [(lexical_relevance(query, fact["content"], idf=idf), _coerce_confidence(fact), key, fact) for key, fact in facts]
+    matching = [entry for entry in scored if entry[0] > 0.0]
+    matching.sort(key=lambda entry: (-entry[0], -entry[1], entry[2]))
+    return [fact for *_, fact in matching]
 
 
 def rank_facts(

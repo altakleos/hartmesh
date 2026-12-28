@@ -1,0 +1,160 @@
+"""Search memories of a person and of persistent instances together.
+
+Backends authorize nobody, so host code goes through ``search_memories`` here and
+never to a backend directly. It decides for every memory named whether ``actor``
+may read it, and only then hands the query on. Three duties stay with the caller:
+
+- admit the request like the owner's memory route: scopes ``agents:read`` and
+  ``memory:read``, personal access tokens turned away;
+- call on the host's event loop, on which the storage bound here is admitted;
+- pass the signed-in person as ``actor``, never somebody a request names.
+"""
+
+import asyncio
+import atexit
+import contextvars
+import logging
+import re
+from concurrent.futures import ThreadPoolExecutor
+from functools import partial
+
+from deerflow.agent_instances.contract import AgentDenied, NotOwner, Ownerless
+from deerflow.agent_instances.memory import instance_memory_backend, instance_memory_service
+from deerflow.agent_instances.owner_gate import require_owner
+from deerflow.agent_instances.service import AgentInstances
+from deerflow.agents.memory import manager as host_memory
+from deerflow.agents.memory.backends.deermem.deer_mem import _resolve_agent_name
+from deerflow.agents.memory.backends.deermem.deermem.core.paths import validate_agent_name
+from deerflow.agents.memory.manager import InstanceMemoryName, PersonMemoryName
+from deerflow.config.agents_api_config import get_agents_api_config
+from deerflow.spaces.contract import InvalidPrincipal, SpaceDenied
+from deerflow.utils.file_io import await_drained, run_file_io
+
+logger = logging.getLogger(__name__)
+
+# What the host raises for an actor without a live account, or without a right to the memory.
+_REFUSALS = (AgentDenied, NotOwner, Ownerless, SpaceDenied, InvalidPrincipal)
+_INSTANCE_ID = re.compile(r"[0-9a-f]{32}")
+
+# A read of an instance's memory holds its thread until the host's loop has
+# admitted it, and that needs a thread of the file pool. So these threads are no
+# other work's, and nothing an admission waits for may run on them: however many
+# searches wait here, the ones that run can finish.
+_SEARCHES = ThreadPoolExecutor(max_workers=4, thread_name_prefix="memory-search")
+atexit.register(partial(_SEARCHES.shutdown, wait=False, cancel_futures=True))
+
+
+class MemorySearchRefused(AgentDenied):
+    """The one answer for every reason; it never tells which memory it was."""
+
+    def __init__(self):
+        super().__init__("These memories cannot be searched")
+
+
+async def search_memories(agents, query, memories, top_k=5, *, actor, category=None):
+    """The facts that match ``query`` in the memories named, ranked across them all.
+
+    ``agents`` is the host's ``AgentInstances``, ``actor`` the person who asks and
+    ``memories`` a list of ``PersonMemoryName`` and ``InstanceMemoryName``. Raises
+    ``MemorySearchRefused`` for the whole call when one of them is not the person's
+    to read, and whatever went wrong when a memory cannot be read: never a part of
+    the answer. Raises ``NotImplementedError`` without ``agents``, and where the
+    configured backend has no ``search_memories`` of its own.
+
+    A cancelled call first lets the check that is running finish: cut off in the
+    middle, a check can lose its database connection to the pool for good.
+    """
+    if not isinstance(agents, AgentInstances):
+        raise NotImplementedError("Searching several memories needs the persistent instances service")
+    names = list(memories)
+    try:
+        await await_drained(agents._human(actor))
+        if not names:
+            return []
+        base, readers = await _admitted(agents, actor, names)
+        if not query or not query.strip() or top_k <= 0:
+            return []
+
+        def ask():
+            # Never the backend of a run this may be called in.
+            backend = host_memory._get_host_memory_manager() if base is None else base
+            return backend.search_memories(query, names, top_k, category=category, instance_readers=readers)
+
+        # From here on a cancelled caller leaves at once. A search still waiting for its
+        # thread is dropped then; one that runs only reads, and its answer goes nowhere.
+        return await asyncio.get_running_loop().run_in_executor(_SEARCHES, contextvars.copy_context().run, ask)
+    except _REFUSALS as exc:
+        kind = type(exc).__name__
+    # Raised out here so that it does not carry the host's own answer, which names the instance.
+    logger.info("Refused a search of several memories (%s)", kind)
+    raise MemorySearchRefused
+
+
+async def _admitted(agents, actor, names):
+    """Check every name. Return the backend that keeps the instances' memories, and a reader of each.
+
+    Every name is looked at, also after one was refused, so that a refusal goes
+    before a failure. An instance's row is locked only by the host's admission,
+    which comes last and only when nothing has been refused.
+    """
+    refusals, failures = [], []
+
+    async def look(check):
+        try:
+            return await await_drained(check)
+        except _REFUSALS as exc:
+            refusals.append(exc)
+        except Exception as exc:
+            failures.append(exc)
+
+    instances = set()
+    for name in names:
+        if isinstance(name, InstanceMemoryName) and isinstance(name.instance_id, str) and _INSTANCE_ID.fullmatch(name.instance_id):
+            instances.add(name.instance_id)
+        elif not _is_own(name, actor):
+            refusals.append(AgentDenied("Not a memory of this person"))
+
+    base, owned, readers = None, [], {}
+    if instances:
+        base = await look(run_file_io(_instance_backend))
+    for instance_id in sorted(instances):
+        if await look(_owns(agents, actor, instance_id)):
+            owned.append(instance_id)
+    if not refusals:
+        for instance_id in owned:
+            storage = await look(instance_memory_service(agents).bind(actor=actor, instance_id=instance_id))
+            readers[instance_id] = partial(_read, base, storage, actor)
+    if refusals:
+        raise refusals[0]
+    if failures:
+        raise failures[0]
+    return base, readers
+
+
+def _is_own(name, actor) -> bool:
+    """Whether this names a memory of the person who asks, by an agent name the backend accepts."""
+    if not isinstance(name, PersonMemoryName) or name.user_id != actor.subject_id or not isinstance(name.agent_name, str | None):
+        return False
+    try:
+        validate_agent_name(_resolve_agent_name(name.agent_name))
+    except ValueError:
+        return False
+    return True
+
+
+def _instance_backend():
+    base = instance_memory_backend(host_memory._get_host_memory_manager) if get_agents_api_config().enabled else None
+    if base is None:
+        raise AgentDenied("Instances have no memory under these settings")
+    return base
+
+
+async def _owns(agents, actor, instance_id) -> bool:
+    # A transaction for each: on PostgreSQL one that failed answers nothing more.
+    async with agents._sf() as session, session.begin():
+        await require_owner(session, instance_id, actor.subject_id, lock=False)
+    return True
+
+
+def _read(base, storage, actor):
+    return base.with_storage(storage).get_memory(agent_name=storage.scope.agent_name, user_id=actor.subject_id)

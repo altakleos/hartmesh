@@ -509,6 +509,33 @@ def instance_memory_service(agents):
     return service
 
 
+def _keeps_instance_memory(storage_class, retrieval_adapter) -> bool:
+    """The storage settings of DeerMem under which an instance has a memory."""
+    return storage_class in ("", "file", "markdown") and retrieval_adapter in ("", "fts5")
+
+
+def _settings_keep_instance_memory(config) -> bool:
+    return _keeps_instance_memory(config.backend_config.get("storage_class", ""), config.backend_config.get("retrieval_adapter", "fts5"))
+
+
+def instance_memory_backend(host_factory):
+    """The installation's backend if instances have a memory under it, otherwise None. Called off-loop.
+
+    For the owner's routes and a search of several memories; runs ask
+    ``execution_memory_enabled``. It looks at the settings and at the backend in
+    use, which was built from the settings of its time.
+    """
+    from deerflow.agents.memory.backends.deermem.deer_mem import DeerMem
+    from deerflow.agents.memory.manager import _resolve_manager_class
+    from deerflow.config.memory_config import get_memory_config
+
+    config = get_memory_config()
+    if _resolve_manager_class(config.manager_class) is not DeerMem or not _settings_keep_instance_memory(config):
+        return None
+    base = host_factory()
+    return base if type(base) is DeerMem and _keeps_instance_memory(base._config.storage_class, base._config.retrieval_adapter) else None
+
+
 def execution_memory_enabled(execution, config):
     """Cheap class capability resolution during off-loop graph assembly."""
     from deerflow.agents.memory.backends.deermem.deer_mem import DeerMem
@@ -518,7 +545,7 @@ def execution_memory_enabled(execution, config):
         return False
     if not agent_access.meets(getattr(execution.instance, "access", None)):
         return False
-    if config.backend_config.get("storage_class", "") not in ("", "file", "markdown") or config.backend_config.get("retrieval_adapter", "fts5") not in ("", "fts5"):
+    if not _settings_keep_instance_memory(config):
         return False
     return _resolve_manager_class(config.manager_class) is DeerMem
 

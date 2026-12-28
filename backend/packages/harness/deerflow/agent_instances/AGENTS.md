@@ -367,6 +367,22 @@ writes. Disabled/unsupported scopes have no memory fallback. Queues stay
 owned through completion and shared-budget shutdown; do not prune live run queues.
 Scheduling and a separate storage ACL engine stay outside this module.
 
+`memory_search.search_memories` searches a person's own memories and those of synths
+they own in one call. Nothing calls it yet. A caller must itself ask for what
+the owner's memory route asks for (`agents:read`, `memory:read`, no personal access
+token), pass the signed-in person as `actor`, and call on the host's event loop (from a
+run's or subagent's loop through `on_owner_loop`). Every refusal is one
+`MemorySearchRefused` for the whole call and never tells which memory; anything else
+raised is a failure. A refusal goes before a failure, and the host's admission, which
+locks the synth's row, comes last. It has threads of its own. Never move its reads
+to `run_file_io`: each blocks until the host's loop has admitted it, the admission
+itself uses the file pool, and enough reads in that pool would deadlock.
+
+Its checks go through `await_drained`, because one cut off by a cancellation can lose a
+SQLite pool connection for good. `memory.instance_memory_backend` says for it and for
+the owner's routes whether settings and backend give a synth a memory; runs ask
+`execution_memory_enabled`, which shares the test of the settings.
+
 `change(host_admission=...)` adds a trusted borrowed-session condition under the
 Home→instance locks during withdrawal and finalization; it never replaces current
 human or owner checks.

@@ -25,11 +25,12 @@ from __future__ import annotations
 import copy
 import logging
 import threading
+from collections.abc import Callable, Mapping, Sequence
 from typing import Any, ClassVar, Literal
 
 from pydantic import PrivateAttr
 
-from deerflow.agents.memory.manager import MemoryConflictError, MemoryCorruptionError, MemoryDuplicateFactIdError, MemoryManager
+from deerflow.agents.memory.manager import InstanceMemoryName, MemoryConflictError, MemoryCorruptionError, MemoryDuplicateFactIdError, MemoryManager, MemoryName, PersonMemoryName
 
 from .deermem.config import DeerMemConfig
 from .deermem.core.eviction import EVICTION_POLICY_HYBRID_V1
@@ -43,7 +44,7 @@ from .deermem.core.message_processing import (
 from .deermem.core.paths import DEFAULT_AGENT_BUCKET
 from .deermem.core.prompt import format_memory_for_injection, load_prompt, load_prompt_messages, warm_tiktoken_cache
 from .deermem.core.queue import MemoryUpdateQueue, QueueFull
-from .deermem.core.relevance import build_idf, order_facts_for_query, tokenize, warm_tokenizer
+from .deermem.core.relevance import build_idf, order_facts_for_query, rank_matching_facts, tokenize, warm_tokenizer
 from .deermem.core.storage import MemoryRevisionConflict, MemoryStorage, MemoryStorageCorruption, create_storage
 from .deermem.core.updater import DuplicateFactIdError, MemoryUpdater, _coerce_source_confidence
 
@@ -53,6 +54,20 @@ logger = logging.getLogger(__name__)
 def _resolve_agent_name(agent_name: str | None) -> str:
     """Return DeerFlow's case-insensitive canonical agent identifier."""
     return agent_name.lower() if agent_name is not None else DEFAULT_AGENT_BUCKET
+
+
+def _memory_key(name: MemoryName) -> tuple[Any, ...]:
+    """Where DeerMem keeps the memory a name stands for, in the order memories are read.
+
+    Two names with one key are one memory. The main chat's bucket sorts before
+    ``lead-agent``, as it must: reading it moves in what an earlier layout kept
+    there, which must not have been read from there before.
+    """
+    if isinstance(name, PersonMemoryName):
+        return ("person", name.user_id, _resolve_agent_name(name.agent_name))
+    if isinstance(name, InstanceMemoryName):
+        return ("instance", name.instance_id)
+    raise TypeError("A memory is named by PersonMemoryName or InstanceMemoryName")
 
 
 def _call_backend(operation):
@@ -429,6 +444,43 @@ class DeerMem(MemoryManager):
                 # write failure must not make memory_search lose its results.
                 logger.warning("Failed to record memory-search access heat (%s)", type(exc).__name__)
         return results
+
+    def search_memories(
+        self,
+        query: str,
+        memories: Sequence[MemoryName],
+        top_k: int = 5,
+        *,
+        category: str | None = None,
+        instance_readers: Mapping[str, Callable[[], dict[str, Any]]] | None = None,
+    ) -> list[dict[str, Any]]:
+        """Rank the facts of all ``memories`` by relevance, then confidence.
+
+        This loads whole documents through :meth:`get_memory` and ignores the index
+        and every ``retrieval_*`` setting, so :meth:`search` for one of them may
+        order the same facts differently.
+        """
+        if not query.strip() or top_k <= 0:
+            return []
+        named: dict[tuple[Any, ...], MemoryName] = {}
+        for name in memories:
+            named.setdefault(_memory_key(name), name)
+        found: list[tuple[tuple[Any, ...], dict[str, Any]]] = []
+        for key in sorted(named):
+            name = named[key]
+            if isinstance(name, InstanceMemoryName):
+                document = instance_readers[name.instance_id]()
+            else:
+                document = self.get_memory(user_id=name.user_id, agent_name=name.agent_name)
+            for fact in document.get("facts", []):
+                if not isinstance(fact.get("content"), str) or (category is not None and fact.get("category") != category):
+                    continue
+                result = {**fact, "memory": name}
+                if isinstance(name, InstanceMemoryName):
+                    # It can be the id of a conversation that only its people may know of.
+                    result.pop("source", None)
+                found.append(((*key, str(fact.get("id"))), result))
+        return rank_matching_facts(found, query)[:top_k]
 
     def _fts5_search(
         self,
