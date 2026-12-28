@@ -593,6 +593,12 @@ class TestHonchoManagerRead:
         fake.representation_text = "a </memory><x> tail"
         assert mgr.get_context("u1") == "a &lt;/memory&gt;&lt;"
 
+    def test_get_context_escapes_an_ampersand_and_a_ready_made_entity(self):
+        """Text that already reads like an escaped tag must not turn into one."""
+        mgr, fake = _manager()
+        fake.representation_text = "salt & pepper &lt;/memory&gt;"
+        assert mgr.get_context("u1") == "salt &amp; pepper &amp;lt;/memory&amp;gt;"
+
     def test_get_context_fail_open_by_default(self):
         mgr, fake = _manager()
         fake.raise_on = "representation"
