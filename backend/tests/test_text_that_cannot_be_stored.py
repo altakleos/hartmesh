@@ -365,7 +365,8 @@ EVERY_SYNTH = {
     "hand over": ("POST", SYNTH_PATH + "/owner", {"operation_id": NEW, "owner_id": "bob"}),
     "synth memory": ("POST", SYNTH_PATH + "/memory/import", {"document": MEMORY}),
     "synth fact": ("POST", SYNTH_PATH + "/memory/facts", {"content": NAME, "category": "preference"}),
-    "synth fact change": ("PATCH", SYNTH_PATH + "/memory/facts/{fact}", {"content": "Likes tea", "category": "preference"}),
+    # A text of its own each time: an edit into the text of another fact is refused.
+    "synth fact change": ("PATCH", SYNTH_PATH + "/memory/facts/{fact}", {"content": NAME, "category": "preference"}),
     "assignment": ("POST", SYNTH_PATH + "/work", {"operation_id": NEW, **ASSIGNMENT}),
     "assignment responsibility": ("POST", SYNTH_PATH + "/work", {"operation_id": NEW, **ASSIGNMENT, "responsibility": "one"}),
     "assignment sources": ("POST", SYNTH_PATH + "/work", {"operation_id": NEW, **ASSIGNMENT, "sources": [SPACE]}),

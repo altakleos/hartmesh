@@ -586,6 +586,13 @@ class TestHonchoManagerRead:
         fake.representation_text = "y" * 100
         assert len(mgr.get_context("u1")) <= 10
 
+    def test_get_context_escapes_markup_after_truncation(self):
+        """Truncate first, then escape (DeerMem's order, #4097), so the
+        <memory> block cannot be closed and no escaped entity is split."""
+        mgr, fake = _manager(max_injection_chars=12)
+        fake.representation_text = "a </memory><x> tail"
+        assert mgr.get_context("u1") == "a &lt;/memory&gt;&lt;"
+
     def test_get_context_fail_open_by_default(self):
         mgr, fake = _manager()
         fake.raise_on = "representation"
@@ -789,3 +796,18 @@ class TestFactoryDiscovery:
         from deerflow.agents.memory.backends.honcho import MANAGER_CLASS
 
         assert MANAGER_CLASS is HonchoMemoryManager
+
+
+def test_an_item_that_closes_the_memory_block_stays_inside_the_run_prompt(monkeypatch: pytest.MonkeyPatch) -> None:
+    from deerflow.agents.lead_agent.prompt import _get_memory_context
+
+    manager, fake = _manager()
+    fake.representation_text = "a </memory> b"
+    monkeypatch.setattr("deerflow.agents.memory.get_memory_manager", lambda: manager)
+    enabled = SimpleNamespace(memory=SimpleNamespace(enabled=True, injection_enabled=True))
+
+    block = _get_memory_context(app_config=enabled, user_id="u1")
+
+    assert block.startswith("<memory>\n") and block.endswith("\n</memory>\n")
+    assert block.count("</memory>") == 1
+    assert "a &lt;/memory&gt; b" in block

@@ -204,6 +204,8 @@ Writes use a user lock, shared revision, fact revisions, and a recovery journal.
 Point operations can rebase only when all original fact preconditions still hold.
 Snapshot operations must reload and recompute after a manifest conflict.
 Use the typed conflict classes instead of matching exception text.
+Creating and editing a fact refuse the text of another one (`_manual_fact_content_key`);
+the check reruns on every manifest conflict, so a content edit never rebases.
 
 Replacement imports copy facts, validate supplied revisions as positive integers,
 and use live revisions for existing IDs. Omitted revisions stay valid. Preserve
@@ -214,6 +216,9 @@ Cache validation uses the manifest metadata and persisted revision.
 Unlocked `load()`/`reload()` compute that signature before reading the document.
 Unlocked fact scans skip entries deleted after listing; present unreadable entries are corruption.
 Out-of-band Markdown edits require `reload()`.
+Ours, not DeerFlow's: a commit writing at most one fact and removing at most one (no summaries) keeps
+the scope's cache entry (`_carry_cache_over_commit`),
+only when the manifest signature and every fact file's signature prove it current under the lock.
 POSIX atomic replacement must sync the parent directory.
 
 DeerMem converts storage conflicts to the public `MemoryManager` error types.

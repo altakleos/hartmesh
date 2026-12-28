@@ -250,6 +250,19 @@ def _file_signature(path: Path) -> tuple[int, int] | None:
         return None
 
 
+def _fact_file_signature(path: Path) -> tuple[int, int, int, int] | None:
+    """One fact file as it is now.
+
+    The inode changes with every atomic replacement; the change time also shows a
+    rewrite in place that keeps the size and puts the modification time back.
+    """
+    try:
+        stat = path.stat()
+        return (stat.st_mtime_ns, stat.st_size, stat.st_ino, stat.st_ctime_ns)
+    except OSError:
+        return None
+
+
 def _ensure_migration_backup(source_path: Path) -> Path:
     """Durably preserve one immutable pre-migration JSON source beside it."""
     backup_path = source_path.with_name(f"{source_path.name}.v1.bak")
@@ -663,7 +676,7 @@ class FileMemoryStorage(MemoryStorage):
     def __init__(self, config: DeerMemConfig, retrieval: RetrievalPort | None = None):
         self._config = config
         self._retrieval = retrieval
-        self._memory_cache: OrderedDict[tuple[str | None, str | None], tuple[dict[str, Any], tuple[Any, ...]]] = OrderedDict()
+        self._memory_cache: OrderedDict[tuple[str | None, str | None], tuple[dict[str, Any], tuple[Any, ...], dict[str, Any] | None]] = OrderedDict()
         self._cache_lock = threading.Lock()
         self._scope_locks: weakref.WeakValueDictionary[tuple[str | None, str | None], threading.RLock] = weakref.WeakValueDictionary()
         self._retrieval_dirty_scopes: set[tuple[str | None, str | None]] = set()
@@ -1009,12 +1022,82 @@ class FileMemoryStorage(MemoryStorage):
     def _cache_key(agent_name: str | None = None, *, user_id: str | None = None) -> tuple[str | None, str | None]:
         return (user_id, agent_name)
 
-    def _cache_document_locked(self, key: tuple[str | None, str | None], document: dict[str, Any], signature: tuple[Any, ...]) -> None:
-        """Store a scope's document as the most recent entry; the caller holds ``_cache_lock``."""
-        self._memory_cache[key] = (copy.deepcopy(document), signature)
+    def _cache_document_locked(self, key: tuple[str | None, str | None], document: dict[str, Any], signature: tuple[Any, ...], fact_files: dict[str, Any] | None = None) -> None:
+        """Store a scope's document as the most recent entry; the caller holds ``_cache_lock``.
+
+        ``fact_files`` are the fact files' signatures taken before the document was
+        read. Only an entry that has them can be carried over a commit.
+        """
+        self._memory_cache[key] = (copy.deepcopy(document), signature, fact_files)
         self._memory_cache.move_to_end(key)
         while len(self._memory_cache) > MEMORY_CACHE_MAX_SCOPES:
             self._memory_cache.popitem(last=False)
+
+    @staticmethod
+    def _fact_files(path: Path, agent_name: str | None) -> dict[str, Any] | None:
+        if agent_name is None:
+            return None
+        return {str(fact_path): _fact_file_signature(fact_path) for fact_path in agent_facts_directory(path, agent_name).glob("**/*.md")}
+
+    def _current_cache_entry(self, path: Path, key: tuple[str | None, str | None], agent_name: str | None) -> tuple[dict[str, Any], dict[str, Any]] | None:
+        """The cached document and its fact-file signatures, only if both are what is on disk.
+
+        The caller holds the user's locks. The manifest signature alone cannot show
+        this: a read that overlapped a commit which was then rolled back leaves it
+        unchanged, so every fact file is compared too.
+        """
+        with self._cache_lock:
+            cached = self._memory_cache.get(key)
+        if cached is None or cached[2] is None or self._load_memory_file(path) is None:
+            return None
+        if cached[1] != self._scope_signature(path, agent_name) or cached[2] != self._fact_files(path, agent_name):
+            return None
+        return cached[0], dict(cached[2])
+
+    def _carry_cache_over_commit(
+        self,
+        path: Path,
+        key: tuple[str | None, str | None],
+        current: tuple[dict[str, Any], dict[str, Any]],
+        notifications: list[RetrievalNotification],
+        *,
+        user_id: str | None,
+        agent_name: str,
+    ) -> None:
+        """Cache the committed document by reading only the fact files the commit changed.
+
+        DeerFlow drops the entry, so the next read opens every fact file. An edit
+        here reads them all before it commits (the check for a repeated text), and
+        this keeps the read after it from being a second full one. The caller still
+        holds the user's locks, so no other writer is between the commit and the
+        signatures taken here.
+        """
+        document, fact_files = current
+        signature = self._scope_signature(path, agent_name)
+        memory_file = self._load_memory_file(path)
+        if memory_file is None:
+            return
+        facts = {str(fact["id"]): fact for fact in document["facts"]}
+        for action, value, _ in notifications:
+            fact_id = str(value if action == "remove" else value["id"])
+            fact_path = fact_file_path(path, fact_id, agent_name=agent_name)
+            facts.pop(fact_id, None)
+            fact_files.pop(str(fact_path), None)
+            if action == "upsert":
+                fact_files[str(fact_path)] = _fact_file_signature(fact_path)
+                fact, _ = self._read_fact(path, fact_id, user_id=user_id, agent_name=agent_name)
+                if fact is None:  # removed by hand since the commit: leave the scope uncached
+                    return
+                facts[fact_id] = fact
+        carried = self._document_from_memory_file(
+            {**memory_file, "facts": [facts[fact_id] for fact_id in sorted(facts)]},
+            path,
+            agent_name,
+            user_id=user_id,
+            allow_legacy_facts=True,
+        )
+        with self._cache_lock:
+            self._cache_document_locked(key, carried, signature, fact_files)
 
     def _scope_lock(self, key: tuple[str | None, str | None]) -> threading.RLock:
         with self._cache_lock:
@@ -1667,9 +1750,10 @@ class FileMemoryStorage(MemoryStorage):
             if cached is not None and cached[1] == signature:
                 self._memory_cache.move_to_end(key)
                 return copy.deepcopy(cached[0])
+        fact_files = self._fact_files(path, agent_name)
         document = self._read_document(path, agent_name, user_id=user_id)
         with self._cache_lock:
-            self._cache_document_locked(key, document, signature)
+            self._cache_document_locked(key, document, signature, fact_files)
         return copy.deepcopy(document)
 
     def reload(self, agent_name: str | None = None, *, user_id: str | None = None, _rebuild_retrieval: bool = True) -> dict[str, Any]:
@@ -1693,9 +1777,10 @@ class FileMemoryStorage(MemoryStorage):
         # leaves a stale signature that forces a re-read, never a stale
         # document cached under the new signature.
         signature = self._scope_signature(path, agent_name)
+        fact_files = self._fact_files(path, agent_name)
         document = self._read_document(path, agent_name, user_id=user_id)
         with self._cache_lock:
-            self._cache_document_locked(key, document, signature)
+            self._cache_document_locked(key, document, signature, fact_files)
         if _rebuild_retrieval and agent_name is not None and self._retrieval is not None:
             self.rebuild_index([{"userId": user_id, "agentName": agent_name}])
         return copy.deepcopy(document)
@@ -1962,11 +2047,16 @@ class FileMemoryStorage(MemoryStorage):
         committed: tuple[int, tuple[Any, ...]] | None = None
         safe_delete_rebase = not deletes or (isinstance(delete_revisions, dict) and all(str(fact_id) in delete_revisions for fact_id in deletes))
         safe_upsert_rebase = all(str(incoming["id"]) in normalized_upsert_revisions for incoming in upserts)
+        # At most one fact written and one removed (create, edit, delete, a create at the cap).
+        # An import, a clear of several or a change of summaries drops the cache.
+        point_change = agent_name is not None and summaries is None and len(upserts) <= 1 and len(deletes) <= 1
         for attempt in range(3):
             try:
                 with self._scope_lock(key), self._writing(path, user_id):
+                    recovering = (path.parent / ".memory.journal.json").exists()
                     self._recover_if_needed(path)
                     pre_revision = int((self._load_memory_file(path) or {}).get("revision") or 0)
+                    current = self._current_cache_entry(path, key, agent_name) if point_change and not recovering else None
                     memory_file, notifications = self._commit_changes_locked(
                         path,
                         user_id=user_id,
@@ -1982,6 +2072,11 @@ class FileMemoryStorage(MemoryStorage):
                     # the unchanged manifest; only a real replacement may advance
                     # the recorded index signatures.
                     committed = (pre_revision, self._scope_signature(path, agent_name)) if int(memory_file.get("revision") or 0) != pre_revision else None
+                    if current is not None and committed is not None:
+                        try:
+                            self._carry_cache_over_commit(path, key, current, notifications, user_id=user_id, agent_name=agent_name)
+                        except Exception as exc:  # the commit stands; the commit already dropped the entry
+                            logger.warning("Could not keep the memory cache over a commit (%s)", type(exc).__name__)
                 break
             except MemoryManifestRevisionConflict as exc:
                 can_rebase = allow_manifest_rebase and has_fact_changes and summaries is None and safe_delete_rebase and safe_upsert_rebase and attempt < 2

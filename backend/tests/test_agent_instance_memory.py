@@ -3,11 +3,13 @@
 import asyncio
 import json
 import threading
+from contextlib import asynccontextmanager
 from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
 from _storage_spaces_test_support import ALICE, BOB, operation
+from sqlalchemy import text as sql_text
 from test_agent_conversations import conversations
 from test_agent_instances import create, owned_by
 from test_agent_instances import instances as instances
@@ -482,3 +484,196 @@ async def test_a_finished_run_memory_is_not_idle_while_an_update_waits_behind_it
     finally:
         for event in release.values():
             event.set()
+
+
+@pytest.mark.asyncio
+async def test_synth_memory_edit_cannot_repeat_another_fact(instances, tmp_path, monkeypatch):
+    import httpx
+    from test_agent_conversation_http import app_for
+
+    from app.gateway.routers import agent_instances as routes
+    from deerflow.agent_instances.conversations import AGENT_EXECUTION_CONTEXT_KEY
+    from deerflow.agents.memory import manager as manager_module
+    from deerflow.agents.memory.tools import memory_update_tool
+
+    agents, authority, threads, sf, memory = await setup_memory(instances)
+    agents.memory_service = memory
+    agent = await create(agents)
+    chat = await authority.create(actor=ALICE, instance_id=agent.id, creation_id=operation())
+    base = backend(tmp_path)
+    storage = await memory.bind(actor=ALICE, instance_id=agent.id, management_write=True)
+    manager = base.with_storage(storage)
+    scope = {"agent_name": "analyst", "user_id": "alice"}
+
+    def call(operation_name, *args, **kwargs):
+        return asyncio.to_thread(getattr(manager, operation_name), *args, **kwargs, **scope)
+
+    _, first = await call("create_fact", "Invoices go out\r\non Friday")
+    _, second = await call("create_fact", "Invoices go out on Monday")
+    for text in ("Invoices go out\r\non Friday", "  invoices go out\non FRIDAY "):
+        with pytest.raises(ValueError, match="^Duplicate fact$"):
+            await call("update_fact", second, content=text)
+    with pytest.raises(ValueError, match="^Duplicate fact$"):
+        await call("create_fact", "Invoices go out\non Friday")
+
+    monkeypatch.setattr(routes, "_get_host_memory_manager", lambda: base)
+    app = app_for(agents, authority, threads, monkeypatch, actor=ALICE, permissions=["agents:read", "agents:write", "memory:read", "memory:write"])
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test", cookies={"access_token": "fixture"}) as client:
+        endpoint = f"/api/agent-instances/{agent.id}/memory/facts"
+        for answer in (
+            await client.patch(f"{endpoint}/{second}", json={"content": "Invoices go out\non Friday"}),
+            await client.post(endpoint, json={"content": "Invoices go out\non Friday"}),
+        ):
+            assert (answer.status_code, answer.json()["detail"]) == (400, "Duplicate fact")
+
+    monkeypatch.setattr(manager_module, "_get_host_memory_manager", lambda: base)
+    runtime = SimpleNamespace(context={AGENT_EXECUTION_CONTEXT_KEY: await authority.execution(actor=ALICE, thread_id=chat["thread_id"])})
+    told = await asyncio.to_thread(memory_update_tool.func, runtime, second, "Invoices go out\non Friday")
+    assert json.loads(told) == {"error": "Duplicate fact"}
+
+    # Two facts that already hold one text, as an extraction or an older release could leave them.
+    document = await asyncio.to_thread(storage.load, "analyst", user_id="alice")
+    twin = {**next(fact for fact in document["facts"] if fact["id"] == second), "id": "fact_twin"}
+    document["facts"].append(twin)
+    await asyncio.to_thread(storage.save, document, "analyst", user_id="alice")
+    await call("update_fact", second, category="preference", confidence=0.9)
+    with pytest.raises(ValueError, match="^Duplicate fact$"):
+        await call("update_fact", second, content="Invoices go out on Monday", category="preference", confidence=0.9)
+    facts = {fact["id"]: fact for fact in (await call("get_memory"))["facts"]}
+    assert (facts[second]["category"], facts[second]["content"], facts[first]["content"]) == ("preference", "Invoices go out on Monday", "Invoices go out\r\non Friday")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("holder", "waiter"), [("edit", "create"), ("create", "edit"), ("edit", "edit")])
+async def test_synth_memory_writers_of_one_text_cannot_both_store_it(instances, tmp_path, holder, waiter):
+    """Both writers have read the memory; the second writes while the first's transaction is still open."""
+    agents, authority, threads, sf, memory = await setup_memory(instances)
+    agent = await create(agents)
+    base = backend(tmp_path)
+    scope = {"agent_name": "analyst", "user_id": "alice"}
+    text = "Orders close at noon"
+    writers = [base.with_storage(await memory.bind(actor=ALICE, instance_id=agent.id, management_write=True)) for _ in range(2)]
+    calls, gates = [], []
+    for index, (kind, writer) in enumerate(zip((holder, waiter), writers, strict=True)):
+        if kind == "create":
+            calls.append((writer.create_fact, (text,), scope))
+        else:
+            _, fact_id = await asyncio.to_thread(writer.create_fact, f"Draft {index}", **scope)
+            calls.append((writer.update_fact, (fact_id,), {"content": text, **scope}))
+    for writer in writers:
+        storage = writer._updater._storage
+        read, go = threading.Event(), threading.Event()
+
+        def gated(*args, _apply=storage.apply_changes, _read=read, _go=go, **kwargs):
+            if not _read.is_set():
+                _read.set()
+                assert _go.wait(10)
+            return _apply(*args, **kwargs)
+
+        storage.apply_changes = gated
+        gates.append((read, go))
+
+    admitted, holding, release = memory._admitted, asyncio.Event(), asyncio.Event()
+
+    @asynccontextmanager
+    async def held(admitted_scope, *, write, check_epoch=True):
+        async with admitted(admitted_scope, write=write, check_epoch=check_epoch) as value:
+            yield value
+            if write and admitted_scope is writers[0]._updater._storage.scope and not holding.is_set():
+                holding.set()
+                await asyncio.wait_for(release.wait(), 10)
+
+    memory._admitted = held
+    tasks = [asyncio.create_task(asyncio.to_thread(function, *args, **kwargs)) for function, args, kwargs in calls]
+    try:
+        for read, _go in gates:
+            assert await asyncio.to_thread(read.wait, 10)
+        gates[0][1].set()
+        await asyncio.wait_for(holding.wait(), 10)
+        gates[1][1].set()
+        if sf.kw["bind"].dialect.name == "postgresql":
+            async with asyncio.timeout(10):
+                while True:
+                    async with sf() as session:
+                        if await session.scalar(sql_text("SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'")):
+                            break
+                    await asyncio.sleep(0.02)
+        else:
+            await asyncio.sleep(0.2)
+        assert not tasks[1].done()
+    finally:
+        release.set()
+        for _read, go in gates:
+            go.set()
+    first, second = await asyncio.gather(*tasks, return_exceptions=True)
+    assert not isinstance(first, BaseException), first
+    assert isinstance(second, ValueError) and str(second) == "Duplicate fact", second
+    facts = (await asyncio.to_thread(writers[0].get_memory, **scope))["facts"]
+    assert [fact["content"] for fact in facts].count(text) == 1
+
+
+@pytest.mark.asyncio
+async def test_synth_memory_correction_at_the_cap_keeps_every_unrelated_fact(instances, tmp_path):
+    from langchain_core.messages import AIMessage, HumanMessage
+
+    agents, authority, threads, sf, memory = await setup_memory(instances)
+    agent = await create(agents)
+    base = DeerMem(backend_config={"storage_path": str(tmp_path / "private"), "token_counting": "char", "max_facts": 10})
+    manager = base.with_storage(await memory.bind(actor=ALICE, instance_id=agent.id, management_write=True))
+    scope = {"agent_name": "analyst", "user_id": "alice"}
+    ids = [(await asyncio.to_thread(manager.create_fact, f"Supplier {number} is paid monthly", confidence=0.9, **scope))[1] for number in range(10)]
+    label = {"scope": "user", "durability": "durable", "authority": "descriptive", "category": "context"}
+    answer = {
+        "user": {},
+        "history": {},
+        "newFacts": [{"content": "Supplier 0 is paid weekly", "confidence": 0.95, **label}],
+        "factsToRemove": [{"id": ids[0], "scope": "user", "reason": "corrected", "replacementFactIndex": 0}],
+    }
+    manager._updater._llm = SimpleNamespace(invoke=lambda *args, **kwargs: SimpleNamespace(content=json.dumps(answer)))
+    messages = [HumanMessage(content="Supplier 0 is paid weekly now."), AIMessage(content="Noted: weekly from now on.")]
+    assert await asyncio.to_thread(manager._updater.update_memory, messages, thread_id="thread", **scope)
+    facts = (await asyncio.to_thread(manager.get_memory, **scope))["facts"]
+    assert sorted(fact["content"] for fact in facts) == sorted(["Supplier 0 is paid weekly", *(f"Supplier {number} is paid monthly" for number in range(1, 10))])
+    async with sf() as session:
+        assert not (await session.get(AgentMemoryRow, agent.id)).document.get("_meta", {}).get("evictions")
+
+
+@pytest.mark.asyncio
+async def test_synth_memory_reads_words_of_every_script(instances, tmp_path, monkeypatch):
+    from langchain_core.messages import AIMessage, HumanMessage
+
+    from deerflow.agents.memory.backends.deermem.deermem.core import relevance
+
+    monkeypatch.setattr(relevance, "_jieba_available", False)
+    agents, authority, threads, sf, memory = await setup_memory(instances)
+    agent = await create(agents)
+    base = DeerMem(backend_config={"storage_path": str(tmp_path / "private"), "token_counting": "char", "fact_dedup_enabled": True, "retrieval_relevance_enabled": True})
+    manager = base.with_storage(await memory.bind(actor=ALICE, instance_id=agent.id, management_write=True))
+    scope = {"agent_name": "analyst", "user_id": "alice"}
+    kept = [
+        ("Пользователь любит Rust", "Пользователь ненавидит Rust"),
+        ("사용자는 Python을 좋아한다", "사용자는 Python을 싫어한다"),
+        ("المستخدم يحب Python", "المستخدم يكره Python"),
+        ("मुझे लाल पसंद है", "मुझे नीला पसंद है"),
+    ]
+    repeated = ("Склад закрыт по субботам", "Склад закрыт по субботам.")
+    for old in [old for old, _new in kept] + [repeated[0]]:
+        await asyncio.to_thread(manager.create_fact, old, confidence=0.9, **scope)
+    label = {"scope": "user", "durability": "durable", "authority": "descriptive", "category": "context", "confidence": 0.9}
+    answer = {"user": {}, "history": {}, "factsToRemove": [], "newFacts": [{"content": new, **label} for _old, new in [*kept, repeated]]}
+    manager._updater._llm = SimpleNamespace(invoke=lambda *args, **kwargs: SimpleNamespace(content=json.dumps(answer)))
+    messages = [HumanMessage(content="Here is what changed."), AIMessage(content="I will remember it.")]
+    assert await asyncio.to_thread(manager._updater.update_memory, messages, thread_id="thread", **scope)
+    contents = [fact["content"] for fact in (await asyncio.to_thread(manager.get_memory, **scope))["facts"]]
+    assert sorted(contents) == sorted([text for pair in kept for text in pair] + [repeated[0]])
+
+    # The two differ only by a word in another script, and neither holds the question as it
+    # stands. The match is stored with the lower confidence, so only that word can put it first.
+    for matching, other, query in (
+        ("The depot is in Πάτρα", "The depot is in Βόλος", "Which depot serves Πάτρα?"),
+        ("The office is in Казани", "The office is in Твери", "Which office serves Казани?"),
+    ):
+        await asyncio.to_thread(manager.create_fact, matching, confidence=0.6, **scope)
+        await asyncio.to_thread(manager.create_fact, other, confidence=0.9, **scope)
+        found = await asyncio.to_thread(manager.search, query, agent_name="analyst", user_id="alice")
+        assert found[0]["content"] == matching

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import threading
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -576,6 +577,14 @@ class TestMem0ManagerGetContext:
         assert ctx == ""
         assert any("max_injection_chars=20" in r.message and "shortest recalled memory" in r.message for r in caplog.records)
 
+    def test_escapes_markup_before_memory_block(self) -> None:
+        """Recalled text renders into element-text position of the <memory>
+        block, so markup is escaped the same way DeerMem escapes it (#4097)."""
+        mgr, fake = _manager()
+        fake.list_results = [{"id": "m1", "memory": "a </memory><x> & b"}]
+        ctx = mgr.get_context("u1")
+        assert ctx == "- a &lt;/memory&gt;&lt;x&gt; &amp; b"
+
     def test_async_get_context_offloads_sync_http_client(self) -> None:
         mgr, fake = _manager()
         event_loop_thread = threading.get_ident()
@@ -747,3 +756,18 @@ class TestMem0Discovery:
         finally:
             reset_memory_manager()
             set_memory_config(original_config)
+
+
+def test_an_item_that_closes_the_memory_block_stays_inside_the_run_prompt(monkeypatch: pytest.MonkeyPatch) -> None:
+    from deerflow.agents.lead_agent.prompt import _get_memory_context
+
+    manager, fake = _manager()
+    fake.list_results = [{"id": "m1", "memory": "a </memory> b"}]
+    monkeypatch.setattr("deerflow.agents.memory.get_memory_manager", lambda: manager)
+    enabled = SimpleNamespace(memory=SimpleNamespace(enabled=True, injection_enabled=True))
+
+    block = _get_memory_context(app_config=enabled, user_id="u1")
+
+    assert block.startswith("<memory>\n") and block.endswith("\n</memory>\n")
+    assert block.count("</memory>") == 1
+    assert "a &lt;/memory&gt; b" in block
