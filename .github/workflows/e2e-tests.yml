@@ -75,6 +75,7 @@ jobs:
 
       - name: Install backend dependencies (bookmark plugin gateway)
         working-directory: backend
+        timeout-minutes: 5
         run: uv sync --locked
 
       - name: Verify backend Python libraries
@@ -94,6 +95,7 @@ jobs:
 
       - name: Install frontend dependencies
         working-directory: frontend-hm
+        timeout-minutes: 5
         run: pnpm install --frozen-lockfile
 
       - name: Install Playwright Chromium
@@ -271,6 +273,7 @@ jobs:
       - run: corepack enable
       - run: corepack prepare pnpm@10.26.2 --activate
       - run: pnpm install --frozen-lockfile
+        timeout-minutes: 5
       - name: Install Playwright ${{ matrix.browser }}
         run: bash "$GITHUB_WORKSPACE/scripts/install_browser.sh" pnpm exec playwright install ${{ matrix.browser }} --with-deps
       - name: Run ${{ matrix.name }}

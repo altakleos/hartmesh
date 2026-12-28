@@ -92,6 +92,7 @@ jobs:
 
       - name: Install backend dependencies
         working-directory: backend
+        timeout-minutes: 5
         run: uv sync --group dev --extra postgres
 
       - name: Run bundled extension behavior tests

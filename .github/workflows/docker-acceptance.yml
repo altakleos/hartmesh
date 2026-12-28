@@ -36,6 +36,7 @@ jobs:
           version: "0.11.1"
       - name: Prepare standard backend test environment
         working-directory: backend
+        timeout-minutes: 5
         run: uv sync --group dev
       - name: Qualify ordinary conversation files on a case-insensitive filesystem
         working-directory: backend

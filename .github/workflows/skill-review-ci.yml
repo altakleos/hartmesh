@@ -50,6 +50,7 @@ jobs:
 
       - name: Install skill test dependencies
         working-directory: backend
+        timeout-minutes: 5
         run: uv sync --locked --group dev
 
       - name: Run public skill script tests
@@ -84,6 +85,7 @@ jobs:
 
       - name: Install backend dependencies
         working-directory: backend
+        timeout-minutes: 5
         run: uv sync --group dev
 
       - name: Review changed public skills (pull request)
