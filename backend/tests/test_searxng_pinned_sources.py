@@ -10,6 +10,9 @@ the same two mixed cases for images. The test settings set a refused source asid
 for ``SET_ASIDE`` seconds instead of the default day, and each step is placed where
 the earlier ones leave the sources it needs. Every call goes through the guard
 tool assembly puts around the search.
+
+No instance here may need an outside address to start: a plugin that fetches
+while the worker starts takes the worker down when that address refuses.
 """
 
 from __future__ import annotations
@@ -54,6 +57,18 @@ def _pinned_image() -> str:
     return compose["services"]["searxng"]["image"]
 
 
+def _plugins() -> dict:
+    """The product's plugin table, less its own plugins, which need the bundle mounted.
+
+    Without a table the image's own plugins load, and one of them downloads a
+    rule list at every start. ``test_search_starts_without_a_plugin_that_fetches``
+    holds what the product's table lists.
+    """
+
+    settings = yaml.safe_load((ROOT / "deploy" / "compose" / "searxng" / "settings.yml").read_text(encoding="utf-8"))
+    return {name: value for name, value in settings["plugins"].items() if name.startswith("searx.")}
+
+
 def _settings() -> dict:
     def engine(name: str, category: str) -> dict:
         return {"name": f"standin {name}", "engine": "standin_engine", "shortcut": name, "categories": [category], "search_url": f"http://127.0.0.1:{SOURCE_PORT}/{name}", "enable_http": True, "disabled": False}
@@ -66,6 +81,7 @@ def _settings() -> dict:
         # the image category can be refused, set aside and then asked again.
         "search": {"formats": ["html", "json"], "suspended_times": {"SearxEngineAccessDenied": SET_ASIDE}},
         "outgoing": {"request_timeout": 3.0},
+        "plugins": _plugins(),
         "engines": [engine(name, "general") for name in WEB] + [engine(name, "images") for name in IMAGES],
     }
 
@@ -77,40 +93,62 @@ def _docker(*args: str, check: bool = True) -> str:
     return done.stdout.strip()
 
 
-@pytest.fixture(scope="module")
-def instance(tmp_path_factory):
-    work = tmp_path_factory.mktemp("searxng-pinned")
+def _how_it_stands(name: str) -> str:
+    """Whether the container still runs, and the end of each of its two outputs."""
+
+    def ask(*args: str) -> subprocess.CompletedProcess:
+        return subprocess.run([DOCKER, *args], capture_output=True, text=True, errors="replace", timeout=60, check=False)
+
+    state = ask("inspect", "-f", "{{.State.Status}}, exit code {{.State.ExitCode}}, restarts {{.RestartCount}}", name)
+    if state.returncode != 0:
+        return f"the container is gone: {state.stderr.strip()[-400:]}"
+    logs = ask("logs", "--tail", "60", name)
+    return f"the container is {state.stdout.strip()}\n--- its stderr ---\n{logs.stderr[-3000:]}\n--- its stdout ---\n{logs.stdout[-1500:]}"
+
+
+def _standin_mounts(work: Path) -> list[str]:
+    """Write the test settings and sources into ``work``; the arguments that mount them."""
+
     (work / "settings.yml").write_text(yaml.safe_dump(_settings()), encoding="utf-8")
     shutil.copy(SUPPORT / "sources.py", work / "sources.py")
     (work / "modes.json").write_text("{}", encoding="utf-8")
     for path in work.iterdir():
         path.chmod(0o644)
     work.chmod(0o755)
-    name = f"standin-searxng-{uuid.uuid4().hex[:8]}"
-    _docker(
-        "run", "-d", "--rm", "--name", name, "-p", "127.0.0.1::8080",
+    return [
         "-v", f"{work / 'settings.yml'}:/etc/searxng/settings.yml:ro",
         "-v", f"{SUPPORT / 'standin_engine.py'}:/usr/local/searxng/searx/engines/standin_engine.py:ro",
         "-v", f"{work}:/standin:ro",
-        _pinned_image(),
-    )  # fmt: skip
+    ]  # fmt: skip
+
+
+@pytest.fixture(scope="module")
+def instance(tmp_path_factory):
+    work = tmp_path_factory.mktemp("searxng-pinned")
+    mounts = _standin_mounts(work)
+    name = f"standin-searxng-{uuid.uuid4().hex[:8]}"
     try:
-        port = _docker("port", name, "8080/tcp").splitlines()[0].rsplit(":", 1)[1]
-        base = f"http://127.0.0.1:{port}"
-        _docker("exec", "-d", name, "python3", "/standin/sources.py", str(SOURCE_PORT))
-        deadline = time.monotonic() + 90
-        while True:
-            try:
-                if httpx.get(f"{base}/healthz", timeout=2).status_code == 200:
-                    break
-            except httpx.HTTPError:
-                pass
-            if time.monotonic() > deadline:
-                raise AssertionError("the pinned SearXNG did not start: " + _docker("logs", name, check=False)[-400:])
-            time.sleep(0.5)
+        # No --rm: a container that stopped during its start has to keep its output.
+        _docker("run", "-d", "--name", name, "-p", "127.0.0.1::8080", *mounts, _pinned_image())
+        try:
+            port = _docker("port", name, "8080/tcp").splitlines()[0].rsplit(":", 1)[1]
+            base = f"http://127.0.0.1:{port}"
+            _docker("exec", "-d", name, "python3", "/standin/sources.py", str(SOURCE_PORT))
+            deadline = time.monotonic() + 90
+            while True:
+                try:
+                    if httpx.get(f"{base}/healthz", timeout=2).status_code == 200:
+                        break
+                except httpx.HTTPError:
+                    pass
+                if time.monotonic() > deadline:
+                    raise AssertionError("no answer on /healthz")
+                time.sleep(0.5)
+        except (AssertionError, IndexError) as error:
+            raise AssertionError(f"the pinned SearXNG did not start ({error}); {_how_it_stands(name)}") from error
         yield SimpleNamespace(base=base, modes=work / "modes.json")
     finally:
-        _docker("stop", name, check=False)
+        _docker("rm", "-f", "-v", name, check=False)
 
 
 async def _ask(monkeypatch, instance, tool: str, modes: dict[str, str]):
@@ -204,7 +242,7 @@ def _bundled(bundle: Path, *extra: str):
     try:
         deadline = time.monotonic() + 90
         while _docker("exec", name, "wget", "-qO-", "http://127.0.0.1:8080/healthz", check=False) != "OK":
-            assert time.monotonic() < deadline, "the bundled SearXNG did not start: " + _docker("logs", name, check=False)[-400:]
+            assert time.monotonic() < deadline, f"the bundled SearXNG did not start; {_how_it_stands(name)}"
             time.sleep(0.5)
         yield name
     finally:
@@ -236,6 +274,25 @@ def test_the_bundled_plugin_cleans_addresses_before_results_are_merged(tmp_path)
         (row,) = reply["results"]
         assert row["url"] == "https://example.org/page?id=7"
         assert sorted(row["engines"]) == ["standin wa", "standin wb"]
+
+
+def test_the_stand_in_instance_starts_with_no_network(tmp_path):
+    """The settings the four outcomes run on, on a container with no network at all."""
+
+    work = tmp_path / "standin"
+    work.mkdir()
+    tmp_path.chmod(0o755)
+    name = f"standin-searxng-{uuid.uuid4().hex[:8]}"
+    try:
+        _docker("run", "-d", "--name", name, "--network", "none", *_standin_mounts(work), _pinned_image())
+        deadline = time.monotonic() + 90
+        while _docker("exec", name, "wget", "-qO-", "http://127.0.0.1:8080/healthz", check=False) != "OK":
+            assert time.monotonic() < deadline, f"the pinned SearXNG did not start; {_how_it_stands(name)}"
+            time.sleep(0.5)
+        done = subprocess.run([DOCKER, "logs", name], capture_output=True, text=True, timeout=60, check=True)
+        assert "https://" not in done.stdout + done.stderr, "the start tried an outside address"
+    finally:
+        _docker("rm", "-f", "-v", name, check=False)
 
 
 def test_the_bundled_instance_starts_with_no_network(tmp_path):
