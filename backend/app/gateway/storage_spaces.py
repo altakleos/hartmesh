@@ -1032,6 +1032,18 @@ async def abandon_unfinished(app) -> int:
     return removed
 
 
+def recheck_after_maintenance(app) -> None:
+    """Ask for a pass now, or right after the one under way: a wake during a pass starts none."""
+    wake = getattr(app.state, "storage_recheck_wake", None)
+    if wake is None:
+        return
+    maintenance = app.state.agent_execution.maintenance_task
+    if maintenance is not None and not maintenance.done():
+        maintenance.add_done_callback(lambda _done: wake.set())
+    else:
+        wake.set()
+
+
 def _recheck_pending_soon(app) -> None:
     """One workspace a pass left pending refuses every instance until a pass clears it, so the next is not a whole interval away."""
     status = app.state.agent_execution

@@ -53,6 +53,7 @@ async def environment(execution, registry, monkeypatch):
         retained_attachment=AsyncMock(return_value=claim),
         contain_host=AsyncMock(return_value=True),
         uncontained={},
+        closing={},
     )
     residents.attachments = attachments
     residents.finish_restore(residents.begin_restore(), (claim,))

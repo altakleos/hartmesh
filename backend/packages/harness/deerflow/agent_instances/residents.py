@@ -638,6 +638,9 @@ class ResidentRegistry:
         self._owning_loop()
         for entry in list(self.homes.values()):
             attachment_id = entry.attachment_id
+            if attachment_id in self.attachments.closing:
+                # A retirement under way holds the reservation: a second containment would only fail.
+                continue
             if attachment_id is not None:
                 reason = self.attachments.uncontained.get(attachment_id)
                 if reason is not None:

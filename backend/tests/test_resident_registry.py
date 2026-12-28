@@ -38,7 +38,7 @@ def registry():
         provider = Provider()
         records = {}
         manager = SimpleNamespace(task_runs=lambda key: {run_id: {**value, "value": value["metadata"][key]} for run_id, value in records.items() if key in value["metadata"]})
-        attachments = SimpleNamespace(contain_host=AsyncMock(return_value=True), container_gone=AsyncMock(return_value=False), fence_reason=AsyncMock(return_value=None), uncontained={})
+        attachments = SimpleNamespace(contain_host=AsyncMock(return_value=True), container_gone=AsyncMock(return_value=False), fence_reason=AsyncMock(return_value=None), uncontained={}, closing={})
         clock = [100.0]
         result = ResidentRegistry(
             attachments=attachments, provider=provider, run_manager=manager, settle=AsyncMock(return_value=[]), owner_of=AsyncMock(return_value=None), replicas=replicas, idle_timeout=idle_timeout, clock=lambda: clock[0]
