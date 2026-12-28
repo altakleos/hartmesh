@@ -969,14 +969,10 @@ class FileMemoryStorage(MemoryStorage):
         agent_name: str,
         user_id: str | None = None,
     ) -> list[str] | None:
+        # Without the memory's lock: the file is only ever replaced whole, and a compaction
+        # that somebody waits for reads it too, so it must not wait for a write.
         path = self._get_memory_file_path(agent_name, user_id=user_id)
-        key = self._cache_key(agent_name, user_id=user_id)
-        with (
-            self._scope_lock(key),
-            self._writing(path, user_id),
-        ):
-            raw = self._read_watermark_sidecar(agent_watermark_path(path, agent_name))
-        value = raw.get(thread_id)
+        value = self._read_watermark_sidecar(agent_watermark_path(path, agent_name)).get(thread_id)
         return list(value) if _is_extraction_watermark(value) else None
 
     def set_extraction_watermark(

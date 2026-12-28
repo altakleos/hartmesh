@@ -297,16 +297,32 @@ class DeerMem(MemoryManager):
         *,
         agent_name: str | None = None,
         user_id: str | None = None,
+        conversation: list[Any] | None = None,
     ) -> None:
         """Filter, validate, detect signals, then enqueue for immediate flush.
 
         Mirrors the preprocessing that lived in ``memory_flush_hook`` before
         the abstraction. Used right before summarization removes messages.
+
+        ``conversation`` holds these messages and those that stay, in their order. What
+        was learned of it already is left out; without it, all of ``messages`` is learned.
         """
+        learned: set[str] = set()
+        if conversation:
+            learned = self._updater.learned_before_compaction(
+                {message.id for message in messages if message.id},
+                filter_messages_for_memory(conversation, should_keep_hidden_message=self._config.should_keep_hidden_message),
+                thread_id=thread_id,
+                agent_name=_resolve_agent_name(agent_name),
+                user_id=user_id,
+            )
         prepared = self._prepare_update(messages)
         if prepared is None:
             return
         filtered, signals = prepared
+        filtered = [message for message in filtered if getattr(message, "id", None) not in learned]
+        if not filtered:
+            return
         # Defense-in-depth: the emergency path always admits under backpressure
         # (see _enqueue_locked), so QueueFull is not expected here -- but the
         # emergency flush is invoked from summarization_hook, so a propagated

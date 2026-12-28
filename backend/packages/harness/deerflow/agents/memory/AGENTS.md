@@ -384,6 +384,14 @@ They must not change canonical Markdown timestamps or revisions.
 Write audits only after canonical persistence succeeds.
 User delete and clear operations must remove matching sidecar data.
 Updates feed after the furthest of the LRU and persisted watermark (best-effort IO).
+A compaction skips the learned part too: `add_nowait(conversation=)` looks the
+watermark up in the whole conversation, in its own order, because the kept part has
+rescued earlier messages in front. Look it up at the hand-over, never in the worker: a
+later save in another process may have moved it past messages it never saw. Not found,
+or no order: learn everything. If the marked message goes, the mark moves back to the
+last learned message that stays. Offer `conversation` only to a backend that names it
+(`manager.takes_argument`). Reading the sidecar takes no lock: somebody may be waiting.
+`tests/test_compaction_learns_once.py`.
 
 Staleness review reuses the regular updater call.
 It can keep, remove, or extend eligible aged facts.
