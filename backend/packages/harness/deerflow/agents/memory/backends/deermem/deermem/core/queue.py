@@ -442,12 +442,15 @@ class MemoryUpdateQueue:
         with self._changed:
             unsaved_before = self._unsaved_batches
             while self._processing or self._items:
-                remaining = deadline - time.monotonic()
-                if drain_raised or remaining <= 0:
+                if drain_raised:
                     return False
+                # Before the deadline check: a spent budget still gets the items a try.
                 if not self._processing and not draining:
                     draining = True
                     threading.Thread(target=_drain, name="memory-shutdown-flush", daemon=True).start()
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    return False
                 self._changed.wait(timeout=remaining)
             return not drain_raised and self._unsaved_batches == unsaved_before
 

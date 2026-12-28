@@ -655,6 +655,30 @@ def test_flush_sync_does_not_wait_for_the_thread_that_saved_to_exit() -> None:
     assert returned == [(True, ["t"])]
 
 
+@pytest.mark.parametrize("timeout", [0, -1])
+def test_flush_sync_without_budget_starts_one_drain_and_returns_at_once(timeout: float) -> None:
+    queue = _queue()
+    started, release, finished = threading.Event(), threading.Event(), threading.Event()
+    drains: list[str] = []
+
+    def _held_flush(**_kwargs) -> None:
+        drains.append("drain")
+        started.set()
+        assert release.wait(timeout=10)
+        finished.set()
+
+    with patch.object(queue, "_schedule_timer"), patch.object(queue, "flush", _held_flush):
+        queue.add("t", ["m"])
+        assert queue.flush_sync(timeout) is False
+        # It came back while the drain was still held.
+        assert not finished.is_set()
+        assert started.wait(timeout=10)
+        release.set()
+        assert finished.wait(timeout=10)
+
+    assert drains == ["drain"]
+
+
 def test_flush_sync_also_saves_what_is_added_while_it_drains() -> None:
     queue = _queue()
 
