@@ -12,16 +12,18 @@ from langgraph.runtime import Runtime
 
 from deerflow.agents.human_input import HUMAN_INPUT_RESPONSE_KEY
 from deerflow.agents.memory import get_memory_manager
+from deerflow.agents.memory.clearings import memory_of_run, messages_to_learn, read_clearing, read_clearing_sync
 from deerflow.agents.memory.locale import with_memory_locale
 from deerflow.agents.middlewares.pii_redaction_middleware import _make_redactor, _redact_content, _Redactor
 from deerflow.config.memory_config import get_memory_config
 from deerflow.config.pii_redaction_config import PiiRedactionConfig
 from deerflow.runtime.user_context import resolve_runtime_user_id
 from deerflow.trace_context import DEERFLOW_TRACE_METADATA_KEY, resolve_trace_id
-from deerflow.utils.messages import IMPORTED_HISTORY_CHANNEL, ORIGINAL_USER_CONTENT_KEY, own_messages_for_memory
+from deerflow.utils.messages import ORIGINAL_USER_CONTENT_KEY, imported_history_source, own_messages_for_memory
 
 if TYPE_CHECKING:
     from deerflow.config.memory_config import MemoryConfig
+    from deerflow.persistence.memory_clearings import Clearing
 
 logger = logging.getLogger(__name__)
 
@@ -198,8 +200,8 @@ class MemoryMiddleware(AgentMiddleware[MemoryMiddlewareState]):
         self._memory_config = memory_config
         self._pii_redaction_config = pii_redaction_config
 
-    def _resolve_add_args(self, state: MemoryMiddlewareState, runtime: Runtime) -> tuple[str, list, str, str] | None:
-        """Resolve one write request without invoking the manager."""
+    def _resolve_target(self, state: MemoryMiddlewareState, runtime: Runtime) -> tuple[str, str] | None:
+        """The conversation and the person of one write request, or None if nothing is to be written."""
         config = self._memory_config or get_memory_config()
         if not config.enabled:
             return None
@@ -213,16 +215,19 @@ class MemoryMiddleware(AgentMiddleware[MemoryMiddlewareState]):
             logger.debug("No thread_id in context, skipping memory update")
             return None
 
-        # Get messages from state
-        messages = own_messages_for_memory(state.get("messages") or [], state.get(IMPORTED_HISTORY_CHANNEL))
-        if not messages:
+        if not state.get("messages"):
             logger.debug("No messages in state, skipping memory update")
             return None
 
         # Capture user_id at enqueue time while the request context is still alive.
         # threading.Timer fires on a different thread where ContextVar values are not
         # propagated, so we must store user_id explicitly in ConversationContext.
-        user_id = resolve_runtime_user_id(runtime)
+        return thread_id, resolve_runtime_user_id(runtime)
+
+    def _resolve_messages(self, state: MemoryMiddlewareState, runtime: Runtime, clearing: "Clearing | None") -> tuple[list, str]:
+        """What is handed over of the conversation, and the trace it belongs to."""
+        # Asked of the whole state: a copied message that is left out still says that this is a copy.
+        messages = own_messages_for_memory(messages_to_learn(state["messages"], clearing), imported_history_source(state))
         # The memory update fires on a threading.Timer thread that inherits no
         # ContextVars, so the id is captured here, while the request context is
         # still alive, and carried as data. The runtime context is authoritative
@@ -231,7 +236,7 @@ class MemoryMiddleware(AgentMiddleware[MemoryMiddlewareState]):
         runtime_context = runtime.context if isinstance(runtime.context, dict) else {}
         trace_id = resolve_trace_id(runtime_context.get(DEERFLOW_TRACE_METADATA_KEY))
 
-        return thread_id, with_memory_locale(self._redact_queued_messages(messages), runtime.context), user_id, trace_id
+        return with_memory_locale(self._redact_queued_messages(messages), runtime.context), trace_id
 
     def _redact_queued_messages(self, messages: list) -> list:
         """Redact the conversation payload queued for extraction (#3190 vector 5)."""
@@ -240,16 +245,22 @@ class MemoryMiddleware(AgentMiddleware[MemoryMiddlewareState]):
     @override
     def after_agent(self, state: MemoryMiddlewareState, runtime: Runtime) -> dict | None:
         """Queue conversation for memory update after agent completes."""
-        add_args = self._resolve_add_args(state, runtime)
-        if add_args is None:
+        target = self._resolve_target(state, runtime)
+        if target is None:
             return None
-        thread_id, messages, user_id, trace_id = add_args
+        thread_id, user_id = target
+        manager, clearing = memory_of_run(runtime, get_memory_manager)
+        if manager is None:
+            return None
+        if clearing is None:
+            clearing = read_clearing_sync(user_id, self._agent_name)
+        messages, trace_id = self._resolve_messages(state, runtime, clearing)
+        if not messages:
+            return None
 
         # Hand raw messages to the manager; the backend filters to user + final-AI
         # turns, validates, detects correction/reinforcement, and enqueues.
-        from deerflow.agent_instances.memory import runtime_memory_manager
-
-        runtime_memory_manager(runtime, get_memory_manager).add(
+        manager.add(
             thread_id,
             messages,
             agent_name=self._agent_name,
@@ -262,13 +273,18 @@ class MemoryMiddleware(AgentMiddleware[MemoryMiddlewareState]):
     @override
     async def aafter_agent(self, state: MemoryMiddlewareState, runtime: Runtime) -> dict | None:
         """Use the manager's async boundary on LangGraph's async execution path."""
-        add_args = self._resolve_add_args(state, runtime)
-        if add_args is None:
+        target = self._resolve_target(state, runtime)
+        if target is None:
             return None
-        thread_id, messages, user_id, trace_id = add_args
-        from deerflow.agent_instances.memory import runtime_memory_manager
-
-        manager = await asyncio.to_thread(runtime_memory_manager, runtime, get_memory_manager)
+        thread_id, user_id = target
+        manager, clearing = await asyncio.to_thread(memory_of_run, runtime, get_memory_manager)
+        if manager is None:
+            return None
+        if clearing is None:
+            clearing = await read_clearing(user_id, self._agent_name)
+        messages, trace_id = self._resolve_messages(state, runtime, clearing)
+        if not messages:
+            return None
         await manager.aadd(
             thread_id,
             messages,

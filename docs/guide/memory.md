@@ -38,6 +38,15 @@ Settings > Memory keeps successful clear, import, and fact edits visible even
 when an older background read finishes afterward. Later reads still refresh
 the view normally; failed actions preserve the existing cached memory.
 
+Clearing a memory, whole or for one agent, also covers what earlier conversations
+said: going on in an old chat, a restart, or a compaction does not bring it back,
+with any backend that can clear. What is said afterwards is learned as usual, in old
+chats too. Messages from before the upgrade carry no time and count as older once
+their memory is cleared. While the record of clearings cannot be read, nothing is
+learned; the log says "Nothing of this conversation is handed to memory", and a later
+run of it learns what is still there, not what a compaction removed meanwhile. All
+Gateway processes should share the same clock.
+
 DeerMem debounces pending updates independently per conversation, user, and agent.
 `memory.backend_config.debounce_seconds` sets the quiet period (default 30 seconds),
 and `max_wait_seconds` caps debounce deferral from the first pending update

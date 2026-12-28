@@ -20,6 +20,7 @@ from test_agent_instance_memory import setup_memory
 from test_agent_instances import create
 from test_agent_instances import instances as instances
 
+from app.gateway.message_times import stamp_accepted
 from deerflow.agent_instances.contract import AgentDenied
 from deerflow.agent_instances.conversations import AGENT_EXECUTION_CONTEXT_KEY
 from deerflow.agent_instances.memory import InstanceMemory, SqlMemoryStorage
@@ -41,8 +42,12 @@ MONDAYS = "Our parcels go out on Mondays."
 SENTENCES = (LABELS, BOXES, MONDAYS)
 
 
-def said(text, number):
-    return [HumanMessage(content=text, id=f"q{number}"), AIMessage(content="Noted.", id=f"a{number}")]
+def said(text, number, *, stamped=True):
+    """A turn accepted now, as the Gateway stamps it."""
+    question = HumanMessage(content=text, id=f"q{number}")
+    if stamped:
+        [question] = stamp_accepted({"messages": [question]}, datetime.now(UTC).isoformat())["messages"]
+    return [question, AIMessage(content="Noted.", id=f"a{number}")]
 
 
 class Remembering:

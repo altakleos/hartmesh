@@ -374,7 +374,8 @@ of those backends is unchanged.
 
 `GET /api/agent-instances/{id}/memory` and `/memory/export` return the admitted
 document. `/memory/facts` supports POST and PATCH/DELETE by fact ID. DELETE
-`/memory` clears facts and summaries. DELETE `/memory/profile` empties the
+`/memory` clears facts and summaries, and what was said before is not learned
+again from any conversation. DELETE `/memory/profile` empties the
 summaries an earlier assistant kept and keeps the facts. POST `/memory/import`
 accepts an explicit `document` replacement. Only the owner calls these routes:
 a person with access who is not the owner gets `not-owner`, a synth without an

@@ -395,6 +395,16 @@ A save can end long after its hand-over: the queue and the compaction set
 `storage.handed_over_at` around it, for a storage that orders its watermarks.
 `tests/test_compaction_learns_once.py`.
 
+What was cleared is not learned again (`clearings.py`). Both hand-overs, whatever the
+backend, pass the state's messages through `messages_to_learn` first: older is what was
+accepted up to the clearing, and a message without a time once there is one. A reply goes
+with the human message before it; the host's own notes (hidden or named, without the
+`accepted_at` key) open nothing. While a change is under way, or without an answer
+from the database, nothing is handed over and no mark moves, so the next run brings it. Clear a
+person's memory through `clear_recorded`, which records first; a new way to clear or to
+hand over uses the same functions. Read the record on the loop: no pool thread waits for it.
+`tests/test_cleared_memory_stays_cleared.py`.
+
 Staleness review reuses the regular updater call.
 It can keep, remove, or extend eligible aged facts.
 Protected categories and non-aged facts cannot become removal targets.
@@ -601,6 +611,8 @@ Legacy fact normalization in DeerMem and `frontend/src/core/memory/import-memory
 DeerMem takes `FileMemoryStorage._writing` for every write, never the file lock alone: it asks
 the host hook `may_write` under that lock, so nothing is written for a deleted account, and
 `clear_all` takes the same lock. A new write path asks too (`test_account_goes_completely.py`).
+A save asks `still_to_learn` instead, with the messages it learned from (`learning_from`): if the
+memory was cleared of one, it stores nothing and learns the rest anew.
 
 #### Extraction cost gate and model hints (opt-in)
 

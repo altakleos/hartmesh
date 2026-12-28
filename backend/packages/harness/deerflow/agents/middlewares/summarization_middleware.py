@@ -8,7 +8,7 @@ import html
 import logging
 import threading
 from collections import OrderedDict
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from functools import partial
 from time import monotonic
@@ -25,6 +25,7 @@ from langgraph.constants import TAG_NOSTREAM
 from langgraph.graph.message import REMOVE_ALL_MESSAGES
 from langgraph.runtime import Runtime
 
+from deerflow.agents.memory.clearings import clearing_for_flush
 from deerflow.agents.middlewares.dynamic_context_middleware import is_dynamic_context_reminder
 from deerflow.agents.middlewares.message_utils import is_genuine_user_message
 from deerflow.agents.middlewares.model_length_termination_detectors import OllamaLengthDetector, default_detectors
@@ -140,6 +141,9 @@ class SummarizationEvent:
     # Both parts in the conversation's own order. ``preserved_messages`` has not got it:
     # what is rescued from the older part stands in front there. Empty: not known.
     conversation: tuple[AnyMessage, ...] = ()
+    # What was read, before the hooks got their thread, of when the memory was cleared.
+    # None: nobody read it, and the hook asks for itself.
+    clearing: Callable[[], Any] | None = None
 
 
 @dataclass(frozen=True)
@@ -1229,6 +1233,7 @@ class DeerFlowSummarizationMiddleware(SummarizationMiddleware):
         *,
         imported_history: str | None = None,
         conversation: Sequence[AnyMessage] = (),
+        clearing: Callable[[], Any] | None = None,
     ) -> None:
         if not self._before_summarization_hooks:
             return
@@ -1241,6 +1246,7 @@ class DeerFlowSummarizationMiddleware(SummarizationMiddleware):
             runtime=runtime,
             imported_history=imported_history,
             conversation=tuple(conversation),
+            clearing=clearing,
         )
 
         for hook in self._before_summarization_hooks:
@@ -1265,11 +1271,13 @@ class DeerFlowSummarizationMiddleware(SummarizationMiddleware):
         the mem0, Honcho and OpenViking backends write over sync HTTP, so
         running the hooks inline would stall the event loop for the whole
         request. ``asyncio.to_thread`` copies the context, so hooks still see
-        the run's LangGraph config and user context.
+        the run's LangGraph config and user context. That thread must not wait for
+        the loop, so what the host's database says is read before.
         """
         if not self._before_summarization_hooks:
             return
-        await asyncio.to_thread(partial(self._fire_hooks, imported_history=imported_history, conversation=conversation), messages_to_summarize, preserved_messages, runtime)
+        clearing = await clearing_for_flush(runtime, _resolve_agent_name(runtime))
+        await asyncio.to_thread(partial(self._fire_hooks, imported_history=imported_history, conversation=conversation, clearing=lambda: clearing), messages_to_summarize, preserved_messages, runtime)
 
 
 def _summary_model_thinking_enabled(name: str | None, app_config: Any) -> bool:

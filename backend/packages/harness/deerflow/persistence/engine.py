@@ -87,6 +87,8 @@ protect_database_logs()
 _engine: AsyncEngine | None = None
 _session_factory: async_sessionmaker[AsyncSession] | None = None
 _engine_loop: asyncio.AbstractEventLoop | None = None
+# An engine was open here and is closed: unlike "never had one", what it held is not known now.
+_closed = False
 
 # SQLSTATE invalid_catalog_name: the database named in the URL does not exist.
 _MISSING_DATABASE_SQLSTATE = "3D000"
@@ -204,10 +206,11 @@ async def init_engine(
         existing_only: Open an existing database without bootstrap, DDL or creation.
         read_only: Open read-only connections; implies existing_only.
     """
-    global _engine, _session_factory, _engine_loop
+    global _engine, _session_factory, _engine_loop, _closed
     existing_only = existing_only or read_only
 
     if backend == "memory":
+        _closed = False
         logger.info("Persistence backend=memory -- ORM engine not initialized")
         return
 
@@ -405,6 +408,13 @@ def get_session_factory() -> async_sessionmaker[AsyncSession] | None:
     return _session_factory
 
 
+def open_session_factory() -> async_sessionmaker[AsyncSession] | None:
+    """``get_session_factory`` for who must not take a closed database for none: it raises then."""
+    if _session_factory is None and _closed:
+        raise RuntimeError("The database is closed")
+    return _session_factory
+
+
 def run_on_engine_loop[T](ask: Callable[[], Coroutine[Any, Any, T]], *, timeout: float) -> T:
     """Run ``ask`` where the engine's connections live, for a worker thread that waits for the answer."""
     try:
@@ -418,6 +428,14 @@ def run_on_engine_loop[T](ask: Callable[[], Coroutine[Any, Any, T]], *, timeout:
         return future.result(timeout)
     finally:
         future.cancel()
+
+
+async def ask_engine_loop[T](ask: Callable[[], Coroutine[Any, Any, T]], *, timeout: float) -> T:
+    """``run_on_engine_loop`` for a coroutine on any loop, the engine's own included; no thread waits."""
+    if _engine_loop is None or not _engine_loop.is_running():
+        raise RuntimeError("The database answers only while its own loop runs")
+    async with asyncio.timeout(timeout):
+        return await asyncio.wrap_future(asyncio.run_coroutine_threadsafe(ask(), _engine_loop))
 
 
 def get_engine() -> AsyncEngine | None:
@@ -435,12 +453,13 @@ async def close_engine() -> None:
         return
 
     async def dispose_and_clear() -> None:
-        global _engine, _session_factory
+        global _engine, _session_factory, _closed
 
         await engine.dispose()
         logger.info("Persistence engine closed")
         if _engine is engine:
             _engine = None
             _session_factory = None
+            _closed = True
 
     await await_drained(dispose_and_clear())

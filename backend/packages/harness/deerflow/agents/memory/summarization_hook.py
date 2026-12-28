@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import dataclasses
 import logging
 
 from deerflow.agents.memory import get_memory_manager
+from deerflow.agents.memory.clearings import memory_of_run, messages_to_learn, read_clearing_sync
 from deerflow.agents.memory.locale import with_memory_locale
 from deerflow.agents.memory.manager import takes_argument
 from deerflow.agents.middlewares.memory_middleware import redact_queued_messages
@@ -31,14 +33,19 @@ def memory_flush_hook(event: SummarizationEvent, pii_redaction_config: PiiRedact
     if not get_memory_config().enabled or not event.thread_id:
         return
 
-    messages = own_messages_for_memory(list(event.messages_to_summarize), event.imported_history)
+    user_id = resolve_runtime_user_id(event.runtime)
+    manager, clearing = memory_of_run(event.runtime, get_memory_manager)
+    if manager is None:
+        return
+    if clearing is None:
+        clearing = event.clearing() if event.clearing is not None else read_clearing_sync(user_id, event.agent_name)
+    going = messages_to_learn(event.messages_to_summarize, clearing, conversation=event.conversation)
+    messages = own_messages_for_memory(going, event.imported_history)
     if not messages:
         return
+    event = dataclasses.replace(event, conversation=tuple(messages_to_learn(event.conversation, clearing)))
 
-    user_id = resolve_runtime_user_id(event.runtime)
-    from deerflow.agent_instances.memory import runtime_memory_manager
-
-    add_nowait = runtime_memory_manager(event.runtime, get_memory_manager).add_nowait
+    add_nowait = manager.add_nowait
     redacted, conversation = None, {}
     if event.conversation and takes_argument(add_nowait, "conversation"):
         redacted, conversation = _redact_in_order(messages, event, pii_redaction_config)

@@ -25,6 +25,7 @@ import tempfile
 import uuid
 from collections.abc import Generator, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from pathlib import Path
 from types import MethodType
 from typing import Any, Literal
@@ -93,6 +94,7 @@ from deerflow.uploads.manager import (
     upload_artifact_url,
     upload_virtual_path,
 )
+from deerflow.utils.messages import ACCEPTED_AT_KEY
 from deerflow.utils.thread_id import resolve_thread_id, validate_thread_id
 
 logger = logging.getLogger(__name__)
@@ -1200,6 +1202,8 @@ class DeerFlowClient:
               Tool results also include ``"artifact"`` when the source ToolMessage has a non-None artifact.
             - type="end"             data={"usage": {"input_tokens": int, "output_tokens": int, "total_tokens": int}}
         """
+        # Before anything is loaded, as the Gateway stamps a request when it arrives.
+        accepted_at = datetime.now(UTC).isoformat()
         thread_id = resolve_thread_id(thread_id)
 
         config = self._get_runnable_config(thread_id, **kwargs)
@@ -1276,7 +1280,7 @@ class DeerFlowClient:
             deerflow_trace_id=deerflow_trace_id,
         )
 
-        state: dict[str, Any] = {"messages": [HumanMessage(content=message, additional_kwargs={"run_id": run_id})]}
+        state: dict[str, Any] = {"messages": [HumanMessage(content=message, additional_kwargs={"run_id": run_id, ACCEPTED_AT_KEY: accepted_at})]}
         context[DEERFLOW_TRACE_METADATA_KEY] = deerflow_trace_id
         if self._agent_name:
             context["agent_name"] = self._agent_name

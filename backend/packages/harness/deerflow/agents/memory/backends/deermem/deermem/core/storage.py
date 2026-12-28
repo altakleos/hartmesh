@@ -68,6 +68,10 @@ class MemoryOwnerGone(MemoryStorageError):
     """The host no longer lets anything be written for this person."""
 
 
+class MemoryCleared(MemoryStorageError):
+    """The memory was cleared, or is being changed, after what this save is about was handed over."""
+
+
 class MemoryStorageCorruption(MemoryStorageError):
     """The global memory JSON or a canonical fact cannot be parsed safely."""
 
@@ -581,9 +585,28 @@ def _process_file_lock(lock_path: Path, timeout_seconds: float) -> Iterator[None
             handle.close()
 
 
+# The agent and the messages that the writes of a save store. A write a person or a tool makes has none.
+_learning: ContextVar[tuple[str | None, list[Any]] | None] = ContextVar("memory_learning", default=None)
+
+
+@contextmanager
+def learning_from(messages: list[Any], agent_name: str | None) -> Iterator[None]:
+    """The writes inside store what was learned from *messages*."""
+    token = _learning.set((agent_name, messages))
+    try:
+        yield
+    finally:
+        _learning.reset(token)
+
+
 class MemoryStorage(abc.ABC):
     def before_extraction(self, user_id: str | None = None) -> None:
         """Optional scope admission before any judging or model call."""
+
+    def still_to_learn(self, messages: list[Any], *, agent_name: str | None = None, user_id: str | None = None) -> list[Any]:
+        """``before_extraction``, and the messages this memory was not cleared of since they were handed over."""
+        self.before_extraction(user_id)
+        return messages
 
     @abc.abstractmethod
     def load(self, agent_name: str | None = None, *, user_id: str | None = None) -> dict[str, Any]: ...
@@ -712,17 +735,34 @@ class FileMemoryStorage(MemoryStorage):
         if self._config.may_write is not None and not self._config.may_write(user_id):
             raise MemoryOwnerGone("Nothing more is remembered of this person")
 
+    def still_to_learn(self, messages: list[Any], *, agent_name: str | None = None, user_id: str | None = None) -> list[Any]:
+        if self._config.still_to_learn is None:
+            return super().still_to_learn(messages, agent_name=agent_name, user_id=user_id)
+        kept = self._config.still_to_learn(user_id, agent_name, messages)
+        if kept is None:
+            raise MemoryOwnerGone("Nothing more is remembered of this person")
+        return kept
+
+    def _ask_to_write(self, user_id: str | None) -> None:
+        learning = _learning.get()
+        if learning is None:
+            return self.before_extraction(user_id)
+        agent_name, messages = learning
+        if len(self.still_to_learn(messages, agent_name=agent_name, user_id=user_id)) < len(messages):
+            raise MemoryCleared("This memory was cleared of what was to be stored")
+
     @contextmanager
     def _writing(self, path: Path, user_id: str | None) -> Iterator[None]:
         """The lock of a person's memory, for somebody who may still write there.
 
         Asked first, because the lock alone makes the folder anew, and again with the
         lock in hand: ``clear_all`` waits for that lock, so a write is either finished
-        before it clears, or asks after the account was deleted and is refused.
+        before it clears, or asks after the account was deleted, or after the clearing
+        was recorded, and is refused.
         """
-        self.before_extraction(user_id)
+        self._ask_to_write(user_id)
         with _process_file_lock(path.parent / ".memory.lock", float(getattr(self._config, "file_lock_timeout_seconds", 10))):
-            self.before_extraction(user_id)
+            self._ask_to_write(user_id)
             yield
 
     @staticmethod

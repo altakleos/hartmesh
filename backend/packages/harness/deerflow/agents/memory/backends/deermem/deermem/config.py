@@ -311,6 +311,14 @@ class DeerMemConfig(BaseModel):
     merge_queue_messages: Any = Field(default=None, exclude=True, description="Optional host hook carrying trusted per-message annotations into a coalesced conversation.")
 
     may_write: Any = Field(default=None, exclude=True, description="Optional host hook ``(user_id) -> bool``, asked from a worker thread under the lock of each write; False drops the write.")
+    still_to_learn: Any = Field(
+        default=None,
+        exclude=True,
+        description=(
+            "Optional host hook ``(user_id, agent_name, messages) -> list | None``, which answers for ``may_write`` too when a save stores what it "
+            "learned: the messages the memory was not cleared of since, or None if nothing may be written. Asked before the extraction and under the lock of the write."
+        ),
+    )
 
     extraction_callback: Any = Field(
         default=None,

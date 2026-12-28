@@ -6,6 +6,7 @@ from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field, field_validator
+from sqlalchemy.exc import SQLAlchemyError
 
 from app.gateway.authz import require_permission
 from app.gateway.internal_auth import get_trusted_internal_owner_user_id
@@ -13,6 +14,7 @@ from app.gateway.persistent_writes import run_drained_write
 from app.gateway.secret_masking import mask_secret_values, normalize_config_key
 from app.gateway.storable_text import storable_text
 from deerflow.agents.memory import MemoryConflictError, MemoryCorruptionError, MemoryDuplicateFactIdError, MemoryManager, MemoryReadError, get_memory_manager
+from deerflow.agents.memory.clearings import clear_recorded
 from deerflow.config.agents_config import AGENT_NAME_PATTERN
 from deerflow.config.memory_config import get_memory_config
 from deerflow.config.paths import make_safe_user_id
@@ -418,20 +420,24 @@ async def clear_memory(request: Request, agent_name: str | None = None) -> Memor
     """Clear one agent bucket, or all user memory when no scope is selected."""
     manager = await asyncio.to_thread(get_memory_manager)
     selected_agent = _management_agent_name_or_501(manager, agent_name)
-    scope_kwargs = _agent_scope_kwargs(selected_agent)
-    try:
-        memory_data = await run_drained_write(
+    user_id = _resolve_memory_user_id(request)
+
+    async def ask_backend():
+        return await run_drained_write(
             "Clear memory data",
             manager.clear_memory,
             (NotImplementedError, MemoryConflictError, MemoryCorruptionError, OSError),
-            user_id=_resolve_memory_user_id(request),
-            **scope_kwargs,
+            user_id=user_id,
+            **_agent_scope_kwargs(selected_agent),
         )
+
+    try:
+        memory_data = await clear_recorded(manager, user_id, selected_agent, ask_backend)
     except NotImplementedError:
         raise _unsupported_501(manager, "clear memory") from None
     except (MemoryConflictError, MemoryCorruptionError) as exc:
         raise _map_memory_manager_error(exc) from exc
-    except OSError as exc:
+    except (OSError, SQLAlchemyError) as exc:
         raise HTTPException(status_code=500, detail="Failed to clear memory data.") from exc
 
     return MemoryResponse(**memory_data)

@@ -35,11 +35,13 @@ from .prompt import (
     synth_instructions,
 )
 from .storage import (
+    MemoryCleared,
     MemoryFactRevisionConflict,
     MemoryManifestRevisionConflict,
     MemoryStorage,
     create_empty_memory,
     handed_over_at,
+    learning_from,
     normalize_memory_data,
     utc_now_iso_z,
 )
@@ -2145,7 +2147,7 @@ class MemoryUpdater:
         success = False
         attempted = False
         try:
-            self._storage.before_extraction(user_id)
+            messages = self._storage.still_to_learn(messages, agent_name=agent_name, user_id=user_id)
             watermark_key = (thread_id, user_id, agent_name)
             if bypass_watermark:
                 # Emergency flush: extract the carried subset in full.
@@ -2153,7 +2155,7 @@ class MemoryUpdater:
             else:
                 feed_messages = self._feed_after_watermark(watermark_key, messages)
             if not feed_messages:
-                logger.debug("Memory update skipped: no new messages since watermark (thread=%s)", thread_id)
+                logger.debug("Memory update skipped: no new messages since watermark or clearing (thread=%s)", thread_id)
                 return True
             # Re-detect signals on the post-watermark feed so extraction hints
             # reference only turns the LLM will actually see. The admission-time
@@ -2276,15 +2278,16 @@ class MemoryUpdater:
                 started=started,
                 model_name=model_name,
             )
-            success = self._finalize_update(
-                current_memory=current_memory,
-                response_content=response.content,
-                thread_id=thread_id,
-                agent_name=agent_name,
-                user_id=user_id,
-                metrics=metrics,
-                signals=frozenset(feed_signals),
-            )
+            with learning_from(feed_messages, agent_name):
+                success = self._finalize_update(
+                    current_memory=current_memory,
+                    response_content=response.content,
+                    thread_id=thread_id,
+                    agent_name=agent_name,
+                    user_id=user_id,
+                    metrics=metrics,
+                    signals=frozenset(feed_signals),
+                )
             if success and project is not None:
                 try:
                     project["apply"](_parse_memory_update_response(response.content), self._config.fact_confidence_threshold)
@@ -2305,6 +2308,8 @@ class MemoryUpdater:
         except json.JSONDecodeError as e:
             logger.warning("Failed to parse LLM response for memory update: %s", e)
             return False
+        except MemoryCleared:
+            pass  # Below: what it was not cleared of is still to be learned.
         except Exception as e:
             _log_failure(logging.ERROR, "Memory update failed", e)
             return False
@@ -2332,6 +2337,9 @@ class MemoryUpdater:
                     response=response,
                     success=success,
                 )
+        # The memory was cleared while the model worked. Nothing was stored and the
+        # watermark is where it was; the new start leaves out what is older.
+        return self._do_update_memory_sync_impl(messages, thread_id, agent_name, signals, user_id, trace_id, bypass_watermark=bypass_watermark, judge=judge)
 
     def _notify_llm_result(
         self,
