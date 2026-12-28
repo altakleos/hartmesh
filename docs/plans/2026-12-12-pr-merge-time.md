@@ -280,6 +280,24 @@ full queue runs from 2026-12-26 and 27, each alone on the runners, this saved a
 median of 0.6 minutes and at most 1.3. It does not make a run alone on the
 runners shorter than its longest job.
 
+## SQLite cases run after the merge
+
+Deployments use PostgreSQL. About a third of the backend unit test time was the
+SQLite run of tests that also run on PostgreSQL. Pull request and queue runs now
+leave those out (`HARTMESH_SQLITE_TWINS=skip`,
+`backend/tests/support/database_twins.py`), and `sqlite-tests.yml` runs them on
+`main` in eight jobs. One such run works and one waits, so merges close together
+share one. A release, the nightly run and a `main` push that cannot reuse the
+queue's result run both databases.
+
+A test stays in the queue on SQLite when it has no PostgreSQL case, or is listed
+in `backend/tests/sqlite_stays.txt` because its PostgreSQL case skips. A queue
+run fails when a PostgreSQL case skips whose SQLite case it left out.
+
+The cost: a fault that only SQLite shows now reaches `main` before it is found.
+A red run of "SQLite tests after merge" is that signal; fix or revert before the
+next release.
+
 ## Test cost and reliability
 
 In [run 48924828848](https://github.com/altakleos/hartmesh/actions/runs/48924828848)

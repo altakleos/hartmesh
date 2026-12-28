@@ -116,7 +116,7 @@ def test_the_documented_command_for_one_ci_process_differs_from_that_process_onl
 
     # The documented counts are the ones CI runs, four processes to a shard.
     workflow = (BACKEND_ROOT.parent / ".github/workflows/backend-unit-tests.yml").read_text(encoding="utf-8")
-    (matrix,) = [line for line in workflow.splitlines() if line.strip().startswith("shard: ${{ fromJSON(inputs.repository_only")]
+    (matrix,) = [line for line in workflow.splitlines() if line.strip().startswith("shard: ${{ fromJSON(") and "inputs.repository_only" in line]
     shards = len(json.loads(matrix.rpartition("|| '")[2].partition("'")[0]))
     contributing = (BACKEND_ROOT.parent / "CONTRIBUTING.md").read_text(encoding="utf-8")
     assert f"make test-shard SPLITS={4 * shards} GROUP=$((4*(n-1)+w))" in contributing

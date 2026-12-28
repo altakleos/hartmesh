@@ -149,7 +149,7 @@ def test_the_repository_plan_covers_every_unit_test_file_once_with_balanced_reco
 
     # The count CI runs, four processes to a shard.
     workflow = (BACKEND_ROOT.parent / ".github/workflows/backend-unit-tests.yml").read_text(encoding="utf-8")
-    (matrix,) = [line for line in workflow.splitlines() if line.strip().startswith("shard: ${{ fromJSON(inputs.repository_only")]
+    (matrix,) = [line for line in workflow.splitlines() if line.strip().startswith("shard: ${{ fromJSON(") and "inputs.repository_only" in line]
     shards = len(json.loads(matrix.rpartition("|| '")[2].partition("'")[0]))
     processes = 4 * shards
     assignment = file_shards.plan(files, durations, shards)

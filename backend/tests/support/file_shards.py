@@ -36,7 +36,7 @@ from pathlib import Path
 
 import pytest
 
-from support import one_test
+from support import database_twins, one_test
 
 OPTION = "--file-shard"
 ALONE_OPTION = "--alone-files"
@@ -188,6 +188,7 @@ def pytest_configure(config: pytest.Config) -> None:
     ignored = [path for path in (_existing(str(entry), invoked, root) for entry in config.getoption("ignore", None) or ()) if path is not None]
     patterns = config.getini("python_files")
     files = discover(root, targets, patterns, ignored)
+    durations = database_twins.weighed(durations, database_twins.mode(), database_twins.stays(root))
     alone = alone_files(root)
     # A listed file that was renamed would quietly rejoin the processes that run at once.
     # So would one spelt otherwise than the plan spells it, from the root with single slashes.
