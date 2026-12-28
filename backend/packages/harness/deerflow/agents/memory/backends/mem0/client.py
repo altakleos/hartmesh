@@ -51,6 +51,7 @@ class Mem0Client:
             headers={"Authorization": f"Token {api_key}", "Accept": "application/json"},
             timeout=timeout_seconds,
             transport=transport,
+            follow_redirects=False,
         )
 
     def close(self) -> None:
@@ -64,7 +65,8 @@ class Mem0Client:
             raise Mem0APIError(f"mem0 request failed: {e}") from e
         if resp.status_code == 401:
             raise Mem0AuthError("mem0 authentication failed (check the API key)")
-        if resp.status_code >= 400:
+        # Anything else is not done: a redirect with an empty body would read as success.
+        if not resp.is_success:
             raise Mem0ResponseError(f"mem0 {context} -> {resp.status_code}")
         if not resp.content:
             return {}
@@ -81,15 +83,12 @@ class Mem0Client:
         *,
         messages: list[dict[str, str]],
         user_id: str | None = None,
-        agent_id: str | None = None,
         run_id: str | None = None,
     ) -> dict[str, Any]:
         """Queue extraction (async server-side; response carries an event_id)."""
         body: dict[str, Any] = {"messages": messages}
         if user_id:
             body["user_id"] = user_id
-        if agent_id:
-            body["agent_id"] = agent_id
         if run_id:
             body["run_id"] = run_id
         return self._request("POST", "/v3/memories/add/", json=body)
@@ -129,15 +128,14 @@ class Mem0Client:
                 return results[:max_items] if max_items is not None else results
             page += 1
 
-    def delete_all_memories(
-        self,
-        *,
-        user_id: str | None = None,
-        agent_id: str | None = None,
-        run_id: str | None = None,
-    ) -> None:
-        params = {k: v for k, v in {"user_id": user_id, "agent_id": agent_id, "run_id": run_id}.items() if v}
-        self._request("DELETE", "/v1/memories/", params=params)
+    def delete_all_memories(self, *, user_id: str) -> None:
+        """Queue the deletion of everything under one ``user_id``.
+
+        To mem0 ``*`` means every user and a blank id matches every memory.
+        """
+        if not isinstance(user_id, str) or user_id.strip() in ("", "*"):
+            raise ValueError("A deletion needs the id of one memory")
+        self._request("DELETE", "/v1/memories/", params={"user_id": user_id})
 
     def ping(self) -> None:
         """Startup auth check: a 1-item list scoped to a sentinel user id.

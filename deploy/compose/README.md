@@ -4161,6 +4161,12 @@ With mem0 as the memory service, text it accepted before the deletion may become
 memory there after the person's memory was cleared, because mem0 makes memories
 later. Look there once more for the account's id.
 
+mem0 can also hold records under an `agent_id` alone: what a custom agent said,
+written by an earlier version. Nothing reads or deletes them, they survive the
+deletion of an account, and no person's id is on them, only the conversation's id
+as `run_id`. Deleting by `agent_id` in mem0 removes them for every person who has
+an agent of that name.
+
 The release transaction records `released_at`, releases the address and marks
 the exact User Space deleted. It deletes the person's private synths with their
 files and memory, and a shared synth of theirs that is still being set up, and

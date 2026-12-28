@@ -274,8 +274,11 @@ class MemoryManager(BaseModel):
     # Opt-in capability for Gateway management calls that name an agent scope.
     # The HTTP layer rejects a scoped read/write unless the backend declares
     # this flag, because accepting ``agent_name`` in a Python signature does
-    # not prove that an adapter actually binds storage and mutations to it.
-    # Backends that leave it False retain the unscoped management API and get
+    # not prove that naming an agent is safe there. A backend that sets it keeps
+    # a change to one agent from reaching other memory, by binding storage to
+    # the agent or by refusing the change. A read need not be narrowed: mem0,
+    # unbound, answers with the account's whole memory and refuses to clear one
+    # agent. Backends that leave it False retain the unscoped management API and get
     # an explicit 501 for scoped management instead of silently operating on
     # the user's default/global bucket.
     supports_agent_scoped_management: ClassVar[bool] = False

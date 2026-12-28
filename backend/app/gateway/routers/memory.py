@@ -176,12 +176,13 @@ def _management_agent_name_or_501(
 ) -> str | None:
     """Validate an optional agent-scoped management target.
 
-    A backend must explicitly declare that its management operations bind to
-    ``agent_name``. Merely accepting the keyword is not enough: adapters may
+    A backend must explicitly declare that it handles management operations
+    that name ``agent_name``. Merely accepting the keyword is not enough: adapters may
     expose user-global memory and ignore it, which would turn a scoped edit
     into a mutation of the wrong bucket. Preserve the caller's spelling here:
-    remote backends such as Mem0 use the agent name as a case-sensitive storage
-    identity, while DeerMem performs its own lowercase canonicalization.
+    each backend owns its canonicalization. DeerMem lowercases the name; Mem0,
+    called this way, answers a read with the account's whole memory and refuses
+    to clear one agent.
 
     ``for_creation`` also refuses names that cannot become a host path
     component. DeerMem resolves an agent scope to
