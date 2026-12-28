@@ -119,8 +119,19 @@ class _OperatorWorker:
 
 
 class _OperatorScope(_Scope):
+    def _closed_identity(self, identifier):
+        return self.finished.get(identifier) or self.originals[identifier]
+
+    def _confirm_original(self, identifier):
+        try:
+            self.worker.confirm_absent(identifier)
+        except AttachmentPending:
+            # A Gateway that met this closing may have finished it and removed its
+            # record. This refuses while a record, container or resource remains.
+            self._observe_finished(identifier)
+
     def _check_finished_journal(self, identifier):
-        original = self.finished[identifier]
+        original = self._closed_identity(identifier)
         name = "hartmesh-space-" + identifier
         snapshot = self.factory.evidence.snapshot()
         if any(record.name == name or getattr(record, "container_id", None) == original.container_id for record in (*snapshot.creates, *snapshot.teardowns, *snapshot.residents)):
@@ -128,7 +139,7 @@ class _OperatorScope(_Scope):
 
     def _observe_finished(self, identifier):
         self.worker.assert_current()
-        original = self.finished[identifier]
+        original = self._closed_identity(identifier)
         name = "hartmesh-space-" + identifier
         self._check_finished_journal(identifier)
         reader = self.worker._reader()
@@ -145,7 +156,7 @@ class _OperatorScope(_Scope):
         # Keep the journal and capacity claims. Only Gateway finalizes them.
         await self._confirmed_fenced()
         for identifier in sorted(self.originals):
-            await await_drained(run_sync_lifecycle_operation(self.worker.confirm_absent, identifier))
+            await await_drained(run_sync_lifecycle_operation(self._confirm_original, identifier))
         for identifier in sorted(self.finished):
             await await_drained(run_sync_lifecycle_operation(self._observe_finished, identifier))
         await self._confirmed_fenced()

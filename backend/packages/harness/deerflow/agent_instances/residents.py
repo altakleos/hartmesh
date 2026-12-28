@@ -7,6 +7,7 @@ import logging
 import threading
 import time
 from collections.abc import Awaitable, Callable, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING
 from uuid import uuid4
@@ -104,6 +105,7 @@ class ResidentRegistry:
         self._closing = False
         self.retained: dict[str, RetainedAttachment] = {}
         self._associated: dict[str, str] = {}
+        self._contained_watches: dict[object, set[str]] = {}
         self._restore: _RestoreToken | None = None
         self._restoration_started = False
         self.restoration_complete = False
@@ -539,10 +541,23 @@ class ResidentRegistry:
             finally:
                 self._drop_slot(home_id)
 
+    @contextmanager
+    def watch_contained(self):
+        """Collect the attachments proved gone meanwhile; an older snapshot must not retain them again."""
+        self._owning_loop()
+        token, gone = object(), set()
+        self._contained_watches[token] = gone
+        try:
+            yield gone
+        finally:
+            del self._contained_watches[token]
+
     async def contained(self, attachment_id: str, space_ids: Sequence[str], reason: str) -> None:
         self._owning_loop()
 
         def clear_exact():
+            for gone in self._contained_watches.values():
+                gone.add(attachment_id)
             self.retained.pop(attachment_id, None)
             self._touch_retained(attachment_id, None)
             for home_id, identifier in list(self._associated.items()):

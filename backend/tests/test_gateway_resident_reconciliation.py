@@ -724,3 +724,57 @@ async def test_a_closing_the_pass_cannot_finish_still_holds_every_synth(executio
     monkeypatch.setattr(host.registry, "in_flight", in_flight)
     assert await host.reconcile() is True
     assert claim.container_id not in adapter.containers and host.registry.external_slots() == 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("case", ["recorded-during", "recorded-before", "unproved", "closed-since-the-snapshot"])
+async def test_a_containment_that_outlasts_the_deadline_keeps_its_place_only_while_unproved(execution, fixture, monkeypatch, case):
+    ss, app, host, attachments, adapter, claim, operator = await closing_beside_a_pass(execution, fixture, monkeypatch)
+    instance, fence, held = execution[1].instance, adapter.fence, []
+    deadline = time.monotonic() + 3
+
+    async def record():
+        adapter.uncertain = True
+        assert await operator.contain_host(claim.id, "operator") is False
+        adapter.uncertain = False
+
+    def slow(container, attachment_id):
+        while (left := deadline - time.monotonic()) > -0.1:
+            time.sleep(max(0.01, left))
+        held.append(container)
+        if case == "unproved":
+            raise RuntimeError("Daemon unavailable")
+        fence(container, attachment_id)
+
+    if case == "closed-since-the-snapshot":
+        read, deadline = attachments.retained_claims, time.monotonic()
+
+        async def snapshot():
+            claims = await read()
+            if not held:
+                held.append(claim.container_id)
+                assert await attachments.contain_host(claim.id, "idle") is True
+            return claims
+
+        monkeypatch.setattr(attachments, "retained_claims", snapshot)
+    elif case == "recorded-before":
+        await record()
+        adapter.fence = slow
+    else:
+
+        async def closing():
+            await record()
+            adapter.fence = slow
+
+        just_before(monkeypatch, attachments, "confirm_resident", closing)
+    assert await ss.reconcile_residents(app, deadline=deadline) == [claim.id]
+    assert held == [claim.container_id]
+    if case == "unproved":
+        assert claim.id in host.registry.retained and host.registry.external_slots() == 1
+        adapter.fence = fence
+    else:
+        assert claim.id not in host.registry.retained and host.registry.external_slots() == 0
+        host.registry._require_restored(instance)
+    assert await host.reconcile() is True
+    assert host.registry.external_slots() == 0
+    host.registry._require_restored(instance)

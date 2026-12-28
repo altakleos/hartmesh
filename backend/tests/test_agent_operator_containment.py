@@ -234,6 +234,40 @@ async def test_gateway_preparation_observes_operator_closure_before_replacing_wo
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("moment", ["before-its-proof", "during-its-proof", "container-returns"])
+async def test_operator_confirms_a_closing_the_gateway_finished_first(storage, fixture, monkeypatch, moment):
+    """The Gateway removes the journal record the command started from; only a fresh proof may stand in for it."""
+    from deerflow.spaces.attachments import SpaceAttachments
+    from deerflow.spaces.operator_containment import _OperatorScope
+
+    factory, saved, _captured, objects, _calls, gateway = await operator_scope(storage, fixture)
+    other = SpaceAttachments(storage[0], storage[4])
+    original, survivor, passes = _OperatorScope._confirmed_fenced, dict(objects), []
+
+    async def beside(scope):
+        # The command checks the closed row before its proof, and again after it.
+        if moment == "during-its-proof":
+            await original(scope)
+        if not passes:
+            passes.append(await other._contain_host(saved.attachment_id, "idle", gateway))
+            if moment == "container-returns":
+                objects.update(survivor)
+        if moment != "during-its-proof":
+            await original(scope)
+
+    monkeypatch.setattr(_OperatorScope, "_confirmed_fenced", beside)
+    try:
+        confirmed = await storage[3].contain_host(saved.attachment_id, "operator")
+        assert passes == [True] and fixture[0].snapshot().residents == ()
+        assert confirmed is (moment != "container-returns")
+        async with storage[1]() as session:
+            row = await session.get(SpaceAttachmentRow, saved.attachment_id)
+        assert (row.phase, row.fence_reason) == ("fenced", "operator")
+    finally:
+        factory.evidence.close()
+
+
+@pytest.mark.asyncio
 async def test_finished_operator_scope_rechecks_late_matching_journal_uncertainty(storage, fixture, monkeypatch):
     factory, saved, _captured, _objects, _calls, gateway = await operator_scope(storage, fixture)
     try:
