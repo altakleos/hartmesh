@@ -67,7 +67,7 @@ class RestrictedDaemon(Engine):
         self.parked.append(SandboxInfo(actual.sandbox_id, "", container_id=actual.container_id, container_name=actual.container_name, owner=actual.owner, native_slots=actual.slots, chat_storage_enabled=True))
 
     def run(self, command, **kwargs):
-        if command == ["docker", "stop", "-t", "0", self.slow] and self.until is None:
+        if command[:4] == ["docker", "stop", "-t", "0"] and self.slow in command and self.until is None:
             self.view = deepcopy(self.objects[("container", self.slow)])
             self.view["State"].update(Running=False, Status="removing")
             for link in self.view["NetworkSettings"]["Networks"].values():
@@ -108,7 +108,7 @@ class RestrictedDaemon(Engine):
 
     @property
     def stopped(self):
-        return [command[-1] for command in self.calls if command[1] == "stop"]
+        return [identity for command in self.calls if command[1] == "stop" for identity in command[4:]]
 
 
 @pytest.fixture
@@ -159,7 +159,7 @@ def test_a_normal_removal_still_finishes_the_whole_set_in_one_pass(daemon, slow)
     seconds, evicted = took(engine.evict)
     assert evicted == "native" and 0.25 <= seconds < 1.4
     assert not engine.objects and engine.counted() == 0
-    assert engine.stopped == [CID, PROXY], "The relay goes only after its primary is gone"
+    assert [command[4:] for command in engine.calls if command[1] == "stop"] == [[CID, PROXY]], "One command ends both"
 
 
 def test_a_quick_removal_is_noticed_quickly(daemon):
@@ -170,7 +170,7 @@ def test_a_quick_removal_is_noticed_quickly(daemon):
 def test_a_stuck_removal_says_its_state_right_after_the_stop_and_on_a_retry(stuck, caplog):
     stuck.evict()
     assert caplog.text.count(STATE) == 1
-    assert ("container", PROXY) in stuck.objects and len(stuck.bridge.evidence.snapshot().teardowns) == 1
+    assert {("network", INTERNAL), ("network", EGRESS)} <= set(stuck.objects) and len(stuck.bridge.evidence.snapshot().teardowns) == 1
     caplog.clear()
     stuck.evict()
     assert caplog.text.count(STATE) == 1
@@ -365,7 +365,7 @@ def test_a_new_chat_is_refused_at_the_end_of_its_budget(full, variant):
     engine = full(seconds=600, budget=0.8)
     person = Person(engine.provider, variant).wait()
     assert person.answer == "SandboxCapacityExceededError" and 0.8 <= person.seconds < 1.8
-    assert engine.stopped == [CID] and engine.counted() == 1
+    assert engine.stopped == [CID, PROXY] and engine.counted() == 1
 
 
 @pytest.mark.parametrize(("variant", "how"), [("thread", "stop"), ("loop", "stop"), ("external", "stop"), ("loop", "cancel"), ("external", "cancel")])

@@ -8,20 +8,32 @@ from .native_resource_set import NativeResourceSet
 
 
 def remove_original_resources(reader, record, *, guard, command):
-    """Remove only immutable members freshly matched to the full original graph."""
-    members = [("container", record.container_id), *((member.kind, member.identity) for role in ("network-proxy", "network", "egress-network") for member in record.resources if member.role == role)]
-    for kind, identity in members:
+    """Remove only immutable members freshly matched to the full original graph.
+
+    One `docker stop` ends both containers and one `docker network rm` takes both
+    networks: somebody waits, and every command costs a full proof before it.
+    """
+    by_role = {member.role: member.identity for member in record.resources}
+    containers = [record.container_id, *(by_role[role] for role in ("network-proxy",) if role in by_role)]
+    networks = [by_role[role] for role in ("network", "egress-network") if role in by_role]
+
+    def read():
         guard()
-        entry = reader.qualify_resident_record(record)[(kind, identity)]
-        if entry is None:
-            continue
-        if kind == "container" and reader._state(entry):
-            # No grace period, for the reason at LocalContainerBackend._STOP_GRACE_SECONDS.
-            command(["docker", "stop", "--time", "0", identity])
-            guard()
-            if reader.qualify_resident_record(record)[(kind, identity)] is None:
-                continue
-        command(["docker", *(["rm", "--force"] if kind == "container" else ["network", "rm"]), identity])
+        return reader.qualify_resident_record(record)
+
+    entries = read()
+    running = [identity for identity in containers if (entry := entries[("container", identity)]) is not None and reader._state(entry)]
+    if running:
+        # No grace period, for the reason at LocalContainerBackend._STOP_GRACE_SECONDS.
+        # A sandbox that outlives its relay reaches nothing: its only network is internal.
+        command(["docker", "stop", "--time", "0", *running])
+        entries = read()
+    for identity in containers:
+        if entries[("container", identity)] is not None:
+            command(["docker", "rm", "--force", identity])
+            entries = read()
+    if networks := [identity for identity in networks if entries[("network", identity)] is not None]:
+        command(["docker", "network", "rm", *networks])
     guard()
     if not reader.prove_resident_absent(record):
         raise StorageHostUnqualified("Resident original resource absence remains unconfirmed")

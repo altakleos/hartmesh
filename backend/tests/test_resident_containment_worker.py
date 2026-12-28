@@ -1,6 +1,7 @@
 """Original actorless removal and durability with offline Docker and disk journal."""
 
 import os
+import subprocess
 import time
 from dataclasses import replace
 from threading import Lock
@@ -15,6 +16,10 @@ from deerflow.community.aio_sandbox.owner_admission import OwnerAdmissions
 from deerflow.community.aio_sandbox.resident_containment import ResidentContainmentWorker
 from deerflow.spaces.docker import StorageHostUnqualified
 from deerflow.spaces.native_teardown_evidence import NativeTeardownResource
+
+
+def targets(command):
+    return [word for word in command if len(word) == 64]
 
 
 def worker(fixture, *, lost_reply=False):
@@ -62,14 +67,13 @@ def worker(fixture, *, lost_reply=False):
         if "inspect" in command:
             return original(command, **kwargs)
         calls.append(command)
-        identity = command[-1]
-        kind = "network" if command[1] == "network" else "container"
-        objects.pop((kind, identity), None)
-        for entry in objects.values():
-            entry.get("Containers", {}).pop(identity, None)
+        for identity in targets(command):
+            objects.pop(("network" if command[1] == "network" else "container", identity), None)
+            for entry in objects.values():
+                entry.get("Containers", {}).pop(identity, None)
         if lost_reply:
             raise OSError("Effect response was lost")
-        return SimpleNamespace(returncode=0, stdout=identity, stderr="")
+        return SimpleNamespace(returncode=0, stdout="\n".join(targets(command)), stderr="")
 
     reader.backend._run = engine
     gate = OwnerAdmissions(lock=Lock())
@@ -112,7 +116,7 @@ def test_running_resident_with_missing_proxy_still_requires_exact_endpoints(fixt
             capability.contain(saved.attachment_id)
             capability.finalize(saved.attachment_id)
             assert not objects and not capability.bridge.residents.records()
-            assert not any(command[-1] == proxy.identity and "inspect" not in command for command in calls)
+            assert not any(proxy.identity in command and "inspect" not in command for command in calls)
     finally:
         capability.close()
         gate.end_resident_batch(token)
@@ -125,7 +129,7 @@ def test_original_graph_stays_durable_until_caller_finalizes_after_fenced_commit
         retained = capability.bridge.evidence.snapshot().residents
         assert len(retained) == 1 and retained[0].phase == "retiring" and not objects
         assert capability.bridge.residents.records() == retained
-        assert all(command[-1] in {saved.container_id, *(member.identity for member in saved.resources)} for command in calls if "rm" in command or "stop" in command)
+        assert all(targets(command) and set(targets(command)) <= {saved.container_id, *(member.identity for member in saved.resources)} for command in calls if "rm" in command or "stop" in command)
         capability.finalize(saved.attachment_id)
         assert capability.bridge.evidence.snapshot().residents == () and capability.bridge.residents.records() == ()
     finally:
@@ -247,7 +251,7 @@ def test_original_recovery_resumes_surviving_graph_after_each_lost_effect_reply(
 
         def interrupted(command, **kwargs):
             reply = engine(command, **kwargs)
-            if command[-1] == member.identity and "inspect" not in command and not failed:
+            if member.identity in command and "inspect" not in command and not failed:
                 failed.append(True)
                 raise OSError("Original graph effect reply lost")
             return reply
@@ -266,7 +270,7 @@ def test_original_recovery_resumes_surviving_graph_after_each_lost_effect_reply(
         assert not objects
         capability.finalize(saved.attachment_id)
         assert capability.bridge.residents.records() == ()
-        assert all(command[-1] in {saved.container_id, *(member.identity for member in saved.resources)} for command in calls if "rm" in command or "stop" in command)
+        assert all(targets(command) and set(targets(command)) <= {saved.container_id, *(member.identity for member in saved.resources)} for command in calls if "rm" in command or "stop" in command)
     finally:
         capability.close()
         gate.end_resident_batch(token)
@@ -286,10 +290,72 @@ def test_stops_give_no_grace_and_stay_between_the_two_journal_records(fixture, m
     try:
         capability.contain(saved.attachment_id)
         capability.finalize(saved.attachment_id)
-        proxy = next(member.identity for member in saved.resources if member.role == "network-proxy")
-        assert [command for command in calls if command[1:2] == ["stop"]] == [["docker", "stop", "--time", "0", identity] for identity in (saved.container_id, proxy)]
+        by_role = {member.role: member.identity for member in saved.resources}
         effects = [command for command in calls if "inspect" not in command]
-        assert effects[0] == ["retire_resident"] and effects[-1] == ["finish_resident"]
+        # This stand-in's stop already removes the containers, like Docker's own --rm.
+        assert effects == [
+            ["retire_resident"],
+            ["docker", "stop", "--time", "0", saved.container_id, by_role["network-proxy"]],
+            ["docker", "network", "rm", by_role["network"], by_role["egress-network"]],
+            ["finish_resident"],
+        ]
+        everyone = {saved.container_id, *by_role.values()}
+        for before, effect in zip(effects, effects[1:]):
+            read = calls[calls.index(before) + 1 : calls.index(effect)]
+            assert everyone <= {command[-1] for command in read}, "Every command follows a fresh proof of the whole set"
+    finally:
+        capability.close()
+        gate.end_resident_batch(token)
+
+
+@pytest.mark.parametrize("kind", ["container", "network"])
+@pytest.mark.parametrize("spared", [0, 1])
+@pytest.mark.parametrize("how", ["refused", "timeout"])
+def test_half_an_effect_leaves_the_record_retiring_and_a_retry_takes_the_rest(fixture, kind, spared, how):
+    capability, gate, token, saved, objects, calls = worker(fixture)
+    engine = capability.backend._run
+    by_role = {member.role: member.identity for member in saved.resources}
+    pair = [saved.container_id, by_role["network-proxy"]] if kind == "container" else [by_role["network"], by_role["egress-network"]]
+    kept = pair[spared]
+    failed = []
+
+    def half(command, **kwargs):
+        if kept not in command or "inspect" in command or failed:
+            return engine(command, **kwargs)
+        failed.append(command)
+        engine([word for word in command if word != kept], **kwargs)
+        if how == "timeout":
+            raise subprocess.TimeoutExpired(command, kwargs["timeout"])
+        return SimpleNamespace(returncode=1, stdout="", stderr="Docker refused one")
+
+    capability.backend._run = half
+    try:
+        with pytest.raises(subprocess.TimeoutExpired if how == "timeout" else StorageHostUnqualified):
+            capability.contain(saved.attachment_id)
+        assert targets(failed[0]) == pair and (kind, kept) in objects and (kind, pair[1 - spared]) not in objects
+        (retained,) = capability.bridge.evidence.snapshot().residents
+        assert retained.phase == "retiring" and capability.bridge.residents.records() == (retained,)
+        # A new process has only the record.
+        capability.close()
+        calls.clear()
+        capability = ResidentContainmentWorker(provider=capability.provider, adapter=capability.adapter, gate=gate, reservation=token, records=(retained,), roots_guard=lambda _record: None)
+        capability.recover(saved.attachment_id)
+        capability.finalize(saved.attachment_id)
+        assert not objects and capability.bridge.residents.records() == ()
+        assert not any(pair[1 - spared] in command for command in calls if "inspect" not in command), "Nothing is done to a member that is gone"
+    finally:
+        capability.close()
+        gate.end_resident_batch(token)
+
+
+def test_a_replaced_relay_stops_the_whole_command(fixture):
+    capability, gate, token, saved, objects, calls = worker(fixture)
+    proxy = next(member.identity for member in saved.resources if member.role == "network-proxy")
+    objects["container", proxy]["Created"] = "2020-01-01T00:00:00Z"
+    try:
+        with pytest.raises(StorageHostUnqualified):
+            capability.contain(saved.attachment_id)
+        assert all("inspect" in command for command in calls)
     finally:
         capability.close()
         gate.end_resident_batch(token)
@@ -311,6 +377,25 @@ def test_refused_stop_leaves_absence_unproved_and_the_record_retiring(fixture):
         with pytest.raises(StorageHostUnqualified, match="unconfirmed"):
             capability.contain(saved.attachment_id)
         assert tuple(objects) == before and [command[1] for command in calls if "inspect" not in command] == ["stop"]
+        assert capability.bridge.residents.for_attachment(saved.attachment_id).phase == "retiring"
+    finally:
+        capability.close()
+        gate.end_resident_batch(token)
+
+
+def test_roots_refused_after_the_stop_leave_the_networks_alone(fixture):
+    capability, gate, token, saved, objects, calls = worker(fixture)
+
+    def roots_guard(_record):
+        if any(command[1] == "stop" for command in calls):
+            raise StorageHostUnqualified("Original roots changed")
+
+    capability.roots_guard = roots_guard
+    try:
+        with pytest.raises(StorageHostUnqualified, match="roots changed"):
+            capability.contain(saved.attachment_id)
+        assert [command[1] for command in calls if "inspect" not in command] == ["stop"]
+        assert {kind for kind, _identity in objects} == {"network"}
         assert capability.bridge.residents.for_attachment(saved.attachment_id).phase == "retiring"
     finally:
         capability.close()

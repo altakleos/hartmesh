@@ -2,6 +2,7 @@
 
 import json
 import os
+import subprocess
 import time
 from contextvars import copy_context
 from copy import deepcopy
@@ -54,10 +55,22 @@ class Engine:
             return SimpleNamespace(returncode=0, stdout="\n".join(ids), stderr="")
         # A real lifecycle record must precede every actual mutation.
         records = self.bridge.evidence.snapshot().teardowns
-        (saved,) = [record for record in records if command[-1] == record.container_id or any(command[-1] == item.identity for item in record.resources)]
-        assert {item.identity for item in saved.resources} == self.expected_sets[saved.container_id]
+        targets = [word for word in command if len(word) == 64]
+        (saved,) = [record for record in records if set(targets) <= {record.container_id, *(item.identity for item in record.resources)}]
+        assert targets and {item.identity for item in saved.resources} == self.expected_sets[saved.container_id]
+        # Docker works through every target of one command and answers once.
+        failure = None
+        for identity in targets:
+            try:
+                self.effect(command, identity)
+            except OSError as error:
+                failure = error
+        if failure is not None:
+            raise failure
+        return SimpleNamespace(returncode=0, stdout="\n".join(targets), stderr="")
+
+    def effect(self, command, identity):
         if command[1] in ("stop", "rm"):
-            identity = command[-1]
             assert identity in self.allowed_containers and "--force" not in command
             if identity == self.fail_proxy_id and self.fail_proxy:
                 raise OSError("Injected relay cleanup failure")
@@ -74,13 +87,11 @@ class Engine:
             else:
                 assert not value["State"]["Running"]
                 self.objects.pop(("container", identity))
-            return SimpleNamespace(returncode=0, stdout=identity, stderr="")
+            return
         assert command[:3] == ["docker", "network", "rm"]
-        identity = command[-1]
         assert identity in self.allowed_networks
         assert not self.objects[("network", identity)]["Containers"]
         self.objects.pop(("network", identity))
-        return SimpleNamespace(returncode=0, stdout=identity, stderr="")
 
 
 def test_ordinary_canonical_cleanup_persists_complete_set_before_effects(fixture):
@@ -92,8 +103,11 @@ def test_ordinary_canonical_cleanup_persists_complete_set_before_effects(fixture
         assert provider._destroy_warm_entry("native", engine.info, reason="idle_timeout", still_reapable=lambda: True)
         assert not engine.objects and not provider._warm_pool
         assert engine.bridge.evidence.snapshot().teardowns == () and engine.bridge.teardowns.records() == ()
-        assert ["docker", "rm", CID] in engine.calls
-        assert ["docker", "network", "rm", INTERNAL] in engine.calls
+        assert [command for command in engine.calls if command[1] != "inspect" and command[1:3] != ["network", "inspect"]] == [
+            ["docker", "stop", "-t", "0", CID, PROXY],
+            ["docker", "rm", CID],
+            ["docker", "network", "rm", INTERNAL, EGRESS],
+        ]
     finally:
         discard_sandbox_lease_manager(provider)
 
@@ -158,6 +172,7 @@ def test_created_nouser_partial_cleanup_restart_retains_original_paired_identiti
     engine.provider._warm_pool_identity["native"] = engine.info.owner
     with engine.provider._lock:
         engine.bridge.handoffs.transferred_locked(handoff)
+    engine.objects[("container", CID)]["HostConfig"]["AutoRemove"] = True
     engine.fail_proxy = True
     restarted = None
     replacement_owner = None
@@ -249,15 +264,14 @@ def test_auto_removal_between_reads_finishes_or_retains_original_cleanup(fixture
             assert engine.bridge.teardowns.records() == (saved,) and provider._warm_pool
             with provider._lock:
                 assert provider._counted_slots_locked()[1:] == (0, 1, 0)
-            assert ("container", PROXY) in engine.objects
-            assert not any(command[1] in ("stop", "rm") and command[-1] != CID or command[1:3] == ["network", "rm"] for command in engine.calls)
+            assert {("network", INTERNAL), ("network", EGRESS)} <= set(engine.objects)
+            assert not any(command[1] == "rm" or command[1:3] == ["network", "rm"] for command in engine.calls)
             inject[0] = False
             assert provider._destroy_warm_entry("native", engine.info, reason="idle_timeout", still_reapable=lambda: True)
         assert not engine.objects and not provider._warm_pool
         assert engine.bridge.evidence.snapshot().teardowns == () and engine.bridge.teardowns.records() == ()
         assert ["docker", "rm", CID] not in engine.calls
-        assert ["docker", "network", "rm", INTERNAL] in engine.calls
-        assert ["docker", "network", "rm", EGRESS] in engine.calls
+        assert ["docker", "network", "rm", INTERNAL, EGRESS] in engine.calls
     finally:
         discard_sandbox_lease_manager(provider)
 
@@ -265,6 +279,7 @@ def test_auto_removal_between_reads_finishes_or_retains_original_cleanup(fixture
 @pytest.mark.asyncio
 async def test_primary_gone_relay_failure_restart_keeps_scope_closed_until_original_set_absent(fixture, tmp_path):
     engine = Engine(fixture)
+    engine.objects[("container", CID)]["HostConfig"]["AutoRemove"] = True
     engine.fail_proxy = True
     provider, owner = engine.provider, engine.owner
     try:
@@ -489,6 +504,7 @@ def test_active_owner_ordinary_partial_cleanup_recovers_after_restart_without_pr
     provider, owner = engine.provider, engine.owner
     provider._warm_pool["native"] = (engine.info, 0)
     provider._warm_pool_identity["native"] = engine.info.owner
+    engine.objects[("container", CID)]["HostConfig"]["AutoRemove"] = True
     engine.fail_proxy = True
     try:
         assert not provider._destroy_warm_entry("native", engine.info, reason="idle_timeout", still_reapable=lambda: True)
@@ -667,8 +683,7 @@ def test_record_resource_order_does_not_change_safe_cleanup_order(fixture):
     try:
         assert provider._destroy_warm_entry("native", engine.info, reason="idle_timeout", still_reapable=lambda: True)
         assert not engine.objects
-        relay_stop = next(index for index, command in enumerate(engine.calls) if command[:2] == ["docker", "stop"] and command[-1] == PROXY)
-        assert relay_stop < engine.calls.index(["docker", "network", "rm", EGRESS])
+        assert engine.calls.index(["docker", "stop", "-t", "0", CID, PROXY]) < engine.calls.index(["docker", "network", "rm", INTERNAL, EGRESS])
     finally:
         discard_sandbox_lease_manager(provider)
 
@@ -836,6 +851,92 @@ def park(engine):
     engine.provider._warm_pool_identity["native"] = engine.info.owner
 
 
+def effects(engine):
+    return [command for command in engine.calls if "inspect" not in command and command[1] != "ps"]
+
+
+@pytest.mark.parametrize("auto_remove", [True, False])
+def test_every_command_of_a_teardown_follows_a_fresh_proof_of_the_whole_set(fixture, auto_remove):
+    engine = Engine(fixture)
+    provider = engine.provider
+    finish = engine.bridge.evidence.finish_teardown
+    engine.bridge.evidence.finish_teardown = lambda *args, **kwargs: (engine.calls.append(["docker", "record finished"]), finish(*args, **kwargs))[1]
+    engine.objects[("container", CID)]["HostConfig"]["AutoRemove"] = auto_remove
+    park(engine)
+    try:
+        assert provider._destroy_warm_entry("native", engine.info, reason="idle_timeout", still_reapable=lambda: True)
+        done = effects(engine)
+        removal = [] if auto_remove else [["docker", "rm", CID]]
+        assert done == [["docker", "stop", "-t", "0", CID, PROXY], *removal, ["docker", "network", "rm", INTERNAL, EGRESS], ["docker", "record finished"]]
+        begin = 0
+        for effect in done:
+            end = engine.calls.index(effect)
+            assert {CID, PROXY, INTERNAL, EGRESS} <= {command[-1] for command in engine.calls[begin:end]}
+            begin = end + 1
+    finally:
+        discard_sandbox_lease_manager(provider)
+
+
+@pytest.mark.parametrize("kind", ["container", "network"])
+@pytest.mark.parametrize("spared", [0, 1])
+@pytest.mark.parametrize("how", ["refused", "timeout"])
+def test_half_an_effect_keeps_the_record_and_a_retry_takes_the_rest(fixture, kind, spared, how):
+    engine = Engine(fixture)
+    provider = engine.provider
+    run = engine.local._runtime_runner
+    pair = [CID, PROXY] if kind == "container" else [INTERNAL, EGRESS]
+    kept, taken = pair[spared], pair[1 - spared]
+    engine.objects[("container", CID)]["HostConfig"]["AutoRemove"] = True
+    failed = []
+
+    def half(command, **kwargs):
+        if kept not in command or "inspect" in command or failed:
+            return run(command, **kwargs)
+        failed.append(command)
+        run([word for word in command if word != kept], **kwargs)
+        if how == "timeout":
+            raise subprocess.TimeoutExpired(command, kwargs["timeout"])
+        if kwargs.get("check"):
+            raise subprocess.CalledProcessError(1, command, "", "Docker refused one")
+        return SimpleNamespace(returncode=1, stdout="", stderr="Docker refused one")
+
+    engine.local._runtime_runner = half
+    park(engine)
+    try:
+        assert not provider._destroy_warm_entry("native", engine.info, reason="idle_timeout", still_reapable=lambda: True)
+        assert failed[0][-2:] == pair and (kind, kept) in engine.objects and (kind, taken) not in engine.objects
+        (saved,) = engine.bridge.evidence.snapshot().teardowns
+        assert engine.bridge.teardowns.records() == (saved,) and provider._warm_pool
+        if kind == "container":
+            assert {("network", INTERNAL), ("network", EGRESS)} <= set(engine.objects)
+            assert not any("rm" in command for command in engine.calls), "Nothing is removed while a member still runs"
+        engine.calls.clear()
+        assert provider._destroy_warm_entry("native", engine.info, reason="idle_timeout", still_reapable=lambda: True)
+        assert not engine.objects and engine.bridge.evidence.snapshot().teardowns == ()
+        assert not any(taken in command for command in effects(engine)), "Nothing is done to a member that is gone"
+    finally:
+        discard_sandbox_lease_manager(provider)
+
+
+def test_a_replaced_relay_stops_the_whole_teardown(fixture):
+    engine = Engine(fixture)
+    provider = engine.provider
+    begin = engine.bridge.evidence.begin_teardown
+
+    def replaced(record):
+        saved = begin(record)
+        engine.objects[("container", PROXY)]["Created"] = "2020-01-01T00:00:00Z"
+        return saved
+
+    engine.bridge.evidence.begin_teardown = replaced
+    park(engine)
+    try:
+        assert not provider._destroy_warm_entry("native", engine.info, reason="idle_timeout", still_reapable=lambda: True)
+        assert effects(engine) == [] and len(engine.bridge.evidence.snapshot().teardowns) == 1
+    finally:
+        discard_sandbox_lease_manager(provider)
+
+
 def test_teardown_waits_out_a_stopped_primary_the_daemon_is_still_removing(fixture):
     engine = Engine(fixture)
     provider = engine.provider
@@ -897,7 +998,7 @@ def test_a_removal_refused_because_docker_began_its_own_needs_fresh_absence(fixt
         if after == "gone":
             assert not engine.objects and engine.bridge.evidence.snapshot().teardowns == ()
         else:
-            assert ("container", PROXY) in engine.objects and len(engine.bridge.evidence.snapshot().teardowns) == 1
+            assert {("network", INTERNAL), ("network", EGRESS)} <= set(engine.objects) and len(engine.bridge.evidence.snapshot().teardowns) == 1
     finally:
         discard_sandbox_lease_manager(provider)
 
@@ -916,7 +1017,7 @@ def test_a_removal_that_never_ends_keeps_the_record(fixture, monkeypatch):
     park(engine)
     try:
         assert not provider._destroy_warm_entry("native", engine.info, reason="shutdown", still_reapable=lambda: True)
-        assert ("container", PROXY) in engine.objects and len(engine.bridge.evidence.snapshot().teardowns) == 1
+        assert {("network", INTERNAL), ("network", EGRESS)} <= set(engine.objects) and len(engine.bridge.evidence.snapshot().teardowns) == 1
         budget[0] = 0
     finally:
         discard_sandbox_lease_manager(provider)
@@ -999,5 +1100,131 @@ def test_shutdown_lets_go_of_a_set_it_could_not_finish(fixture):
         assert at_close == []
         assert store.owner("native") is None, "A lease left behind refuses the next Gateway's recovery until its TTL"
         budget[0] = 0
+    finally:
+        discard_sandbox_lease_manager(provider)
+
+
+def test_a_stopped_primary_outlives_a_refused_relay_stop_and_the_retry_finishes_the_set(fixture):
+    engine = Engine(fixture)
+    provider, run, refused = engine.provider, engine.local._runtime_runner, [True]
+
+    def relay_refused(command, **kwargs):
+        if refused and command[1] == "stop":
+            refused.clear()
+            run([word for word in command if word != PROXY], **kwargs)
+            raise subprocess.CalledProcessError(1, command, stderr="Docker refused one")
+        return run(command, **kwargs)
+
+    engine.local._runtime_runner = relay_refused
+    park(engine)
+    try:
+        assert not provider._destroy_warm_entry("native", engine.info, reason="idle_timeout", still_reapable=lambda: True)
+        assert not engine.objects[("container", CID)]["State"]["Running"] and engine.objects[("container", PROXY)]["State"]["Running"]
+        assert len(engine.bridge.evidence.snapshot().teardowns) == 1
+        engine.calls.clear()
+        assert provider._destroy_warm_entry("native", engine.info, reason="cleanup_retry", still_reapable=lambda: True)
+        # Only what still runs is stopped again.
+        assert effects(engine) == [["docker", "stop", "-t", "0", PROXY], ["docker", "rm", CID], ["docker", "network", "rm", INTERNAL, EGRESS]]
+        assert not engine.objects and engine.bridge.evidence.snapshot().teardowns == ()
+    finally:
+        discard_sandbox_lease_manager(provider)
+
+
+def test_a_network_that_still_has_a_member_is_not_asked_to_be_removed(fixture):
+    engine = Engine(fixture)
+    provider, run = engine.provider, engine.local._runtime_runner
+    # An exited primary whose endpoint Docker still lists, and whose removal it reports without doing.
+    engine.objects[("container", CID)]["State"].update(Running=False, Status="exited")
+
+    def reports_removed(command, **kwargs):
+        if command == ["docker", "rm", CID]:
+            engine.calls.append(command)
+            return SimpleNamespace(returncode=0, stdout=CID, stderr="")
+        return run(command, **kwargs)
+
+    engine.local._runtime_runner = reports_removed
+    park(engine)
+    try:
+        assert not provider._destroy_warm_entry("native", engine.info, reason="idle_timeout", still_reapable=lambda: True)
+        assert effects(engine) == [["docker", "stop", "-t", "0", PROXY], ["docker", "rm", CID]]
+        assert len(engine.bridge.evidence.snapshot().teardowns) == 1
+    finally:
+        discard_sandbox_lease_manager(provider)
+
+
+def test_a_failed_network_removal_is_not_taken_as_done_even_when_the_networks_are_gone(fixture):
+    engine = Engine(fixture)
+    provider, run = engine.provider, engine.local._runtime_runner
+
+    def fails_late(command, **kwargs):
+        reply = run(command, **kwargs)
+        if command[1:3] == ["network", "rm"]:
+            return SimpleNamespace(returncode=1, stdout="", stderr="Docker reported a failure")
+        return reply
+
+    engine.local._runtime_runner = fails_late
+    park(engine)
+    try:
+        assert not provider._destroy_warm_entry("native", engine.info, reason="idle_timeout", still_reapable=lambda: True)
+        assert not engine.objects and len(engine.bridge.evidence.snapshot().teardowns) == 1
+        assert provider._destroy_warm_entry("native", engine.info, reason="cleanup_retry", still_reapable=lambda: True)
+        assert engine.bridge.evidence.snapshot().teardowns == ()
+    finally:
+        discard_sandbox_lease_manager(provider)
+
+
+@pytest.mark.parametrize("before", ["stop", "network rm"])
+def test_a_cleanup_that_expires_right_after_its_proof_issues_no_further_command(fixture, monkeypatch, before):
+    from deerflow.community.aio_sandbox import native_teardown_execution
+
+    engine = Engine(fixture)
+    provider, qualify, expired = engine.provider, NativeResourceSet.qualify, []
+
+    def expiring(reader, record, **kwargs):
+        entries = qualify(reader, record, **kwargs)
+        due = before == "stop" or entries[("container", CID)] is None and entries[("container", PROXY)] is None
+        if not expired and due and engine.bridge.evidence.snapshot().teardowns:
+            expired.append(len(effects(engine)))
+            native_teardown_execution._CLEANUP.get().active = False
+        return entries
+
+    monkeypatch.setattr(NativeResourceSet, "qualify", expiring)
+    park(engine)
+    try:
+        assert not provider._destroy_warm_entry("native", engine.info, reason="idle_timeout", still_reapable=lambda: True)
+        assert expired == [len(effects(engine))]
+        assert (expired == [0]) == (before == "stop")
+        assert ("network", INTERNAL) in engine.objects and len(engine.bridge.evidence.snapshot().teardowns) == 1
+    finally:
+        discard_sandbox_lease_manager(provider)
+
+
+@pytest.mark.parametrize("stopped_by_us", [True, False])
+def test_only_the_cleanup_that_stopped_a_primary_waits_for_its_refused_removal(fixture, monkeypatch, stopped_by_us):
+    from deerflow.community.aio_sandbox import native_teardown_execution
+    from deerflow.community.aio_sandbox.native_teardown_execution import removal_wait
+
+    engine = Engine(fixture)
+    provider, run = engine.provider, engine.local._runtime_runner
+    if not stopped_by_us:
+        engine.effect(["docker", "stop"], CID)
+    waited = []
+
+    def removal_finished(*args, first_stop):
+        waited.append(first_stop)
+        return False
+
+    def refused(command, **kwargs):
+        if command == ["docker", "rm", CID]:
+            return SimpleNamespace(returncode=1, stdout="", stderr="Docker refused")
+        return run(command, **kwargs)
+
+    monkeypatch.setattr(native_teardown_execution, "removal_finished", removal_finished)
+    engine.local._runtime_runner = refused
+    park(engine)
+    try:
+        with removal_wait(lambda: False):
+            assert not provider._destroy_warm_entry("native", engine.info, reason="idle_timeout", still_reapable=lambda: True)
+        assert waited == [stopped_by_us]
     finally:
         discard_sandbox_lease_manager(provider)
