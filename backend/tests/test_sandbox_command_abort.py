@@ -907,14 +907,15 @@ def test_a_stop_ends_the_shell_of_a_command_with_secrets_and_not_only_its_childr
     so does a subshell in the background, which is a copy of that shell.
     """
     sandbox, bash = aio_with_processes
-    began, detached, went_on, untouched = (tmp_path / name for name in ("began", "detached", "went-on", "untouched"))
+    began, detached, went_on, untouched, go_on, finished = (tmp_path / name for name in ("began", "detached", "went-on", "untouched", "go-on", "finished"))
     command = f"(sleep 60; echo subshell >> {went_on}; sleep 60) &\nsetsid sh -c 'echo $$ > {detached}; sleep 60' &\necho $$ > {began}\nsleep 60\necho shell >> {went_on}\nsleep 60"
     worker = _run_in_call(sandbox, command, "stopped", env=_SECRET)
     shell_pid, detached_pid = int(_wait_for_file(began)), int(_wait_for_file(detached))
     # The lead's commands with secrets run one after another; a scoped one runs beside them.
-    sibling = threading.Thread(target=lambda: sandbox.execute_command_in_scope(f"echo $$ > {untouched}; sleep 60", env=_SECRET, scope_id="subagent"), daemon=True)
+    waits = f"echo began > {untouched}\nfor i in $(seq 600); do [ -e {go_on} ] && break; sleep 0.1; done\necho finished > {finished}"
+    sibling = threading.Thread(target=lambda: sandbox.execute_command_in_scope(waits, env=_SECRET, scope_id="subagent"), daemon=True)
     sibling.start()
-    sibling_pid = int(_wait_for_file(untouched))
+    _wait_for_file(untouched)
 
     assert sandbox.abort_running_commands("stopped") == 1
 
@@ -922,7 +923,10 @@ def test_a_stop_ends_the_shell_of_a_command_with_secrets_and_not_only_its_childr
     assert not worker.is_alive(), "the rest of the stopped command kept its call waiting"
     assert not went_on.exists(), went_on.read_text()
     assert _wait_until_gone(shell_pid) and _wait_until_gone(detached_pid)
-    assert sibling.is_alive() and _alive(sibling_pid), "the stop reached another call's command"
+    assert not finished.exists()
+    go_on.touch()
+    sibling.join(timeout=10)
+    assert finished.exists(), "the stop reached another call's command"
     assert not sandbox.requires_container_recycle
 
 
@@ -949,6 +953,45 @@ def test_a_stop_that_cannot_refuse_a_late_command_does_not_report_success():
     script = _abort_bash_command(f"df-{uuid.uuid4().hex}")
 
     assert subprocess.run(["sh", "-c", f"touch() {{ return 1; }}; {script}"], capture_output=True, timeout=20).returncode != 0
+
+
+@sweep_runs_here
+def test_a_stop_refuses_late_commands_before_it_looks_for_running_ones(tmp_path):
+    """In the other order a command could start between the look and the refusal."""
+    from deerflow.community.aio_sandbox.aio_sandbox import _abort_bash_command, _bash_stopped_path
+
+    token, too_early = f"df-{uuid.uuid4().hex}", tmp_path / "too-early"
+    stopped = Path(_bash_stopped_path(token))
+    looks = "".join(f'{tool}() {{ [ -e {stopped} ] || echo {tool} >> {too_early}; command {tool} "$@"; }}; ' for tool in ("grep", "tr", "cat"))
+    try:
+        assert subprocess.run(["sh", "-c", looks + _abort_bash_command(token)], capture_output=True, timeout=20).returncode == 0
+        assert stopped.exists() and not too_early.exists()
+    finally:
+        stopped.unlink(missing_ok=True)
+
+
+@sweep_runs_here
+def test_a_stop_compares_each_candidate_exactly_and_survives_one_that_is_gone():
+    from deerflow.community.aio_sandbox.aio_sandbox import _abort_bash_command, _bash_command_prefix, _bash_stopped_path
+
+    token = f"df-{uuid.uuid4().hex}"
+    line = _bash_command_prefix(token)
+    command = subprocess.Popen(["bash", "-c", f"{line}\nsleep 60\ntrue"], start_new_session=True)
+    mentions_it = subprocess.Popen(["bash", "-c", f"sleep 60\n: a script that quotes {line}"], start_new_session=True)
+    # No process can have this number, as if it had ended since the first look.
+    gone = 'grep() { command grep "$@"; df_rc=$?; [ "$1" != -lF ] || echo /proc/999999999/cmdline; return $df_rc; }; '
+    try:
+        result = subprocess.run(["sh", "-c", gone + _abort_bash_command(token)], capture_output=True, timeout=20)
+
+        assert (result.returncode, result.stdout, result.stderr) == (0, b"", b"")
+        assert command.wait(timeout=10) == -9
+        assert mentions_it.poll() is None, "a process that only quotes the line was killed"
+    finally:
+        for process in (command, mentions_it):
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(process.pid, 9)
+            process.wait(timeout=10)
+        Path(_bash_stopped_path(token)).unlink(missing_ok=True)
 
 
 @sweep_runs_here

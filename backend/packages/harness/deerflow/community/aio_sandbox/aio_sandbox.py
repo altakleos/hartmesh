@@ -98,7 +98,8 @@ _ABORT_SCAN_START = "for d in /proc/[0-9]*; do p=${d#/proc/}; "
 _ABORT_MATCH_TOKEN = "if tr '\\0' '\\n' 2>/dev/null < \"$d/environ\" | grep -qxF "
 _ABORT_MATCH_ARGUMENTS = "if tr '\\0' '\\n' 2>/dev/null < \"$d/cmdline\" | grep -qxF "
 _ABORT_MATCH_EITHER = "if cat \"$d/environ\" \"$d/cmdline\" 2>/dev/null | tr '\\0' '\\n' | grep -qxF "
-_ABORT_SWEEP_START = _ABORT_SCAN_START + 'df_generation=; if read -r df_stat 2>/dev/null < "$d/stat"; then df_stat=${df_stat##*) }; set -- $df_stat; df_generation=${20:-}; fi; '
+_ABORT_READ_GENERATION = 'df_generation=; if read -r df_stat 2>/dev/null < "$d/stat"; then df_stat=${df_stat##*) }; set -- $df_stat; df_generation=${20:-}; fi; '
+_ABORT_SWEEP_START = _ABORT_SCAN_START + _ABORT_READ_GENERATION
 _ABORT_SWEEP_HEAD = _ABORT_SWEEP_START + _ABORT_MATCH_TOKEN
 # Record the exact generations this sweep signals. A failed signal can race a
 # natural exit; a successful signal can also leave the same process running.
@@ -211,12 +212,17 @@ def _abort_bash_command(token: str) -> str:
     and its subshells do not have it in their own environment; they are found
     by the prefix line in their arguments. They go first, because a shell whose
     child was killed continues with its next statement.
+
+    One ``grep`` over all arguments names the candidates of that first scan,
+    since a few processes per entry are what a scan costs. It matches a part of
+    a line too, itself included, so each candidate is still compared exactly.
     """
     line = f"-e {shlex.quote(_bash_command_prefix(token))}"
     marker = f"-e {shlex.quote(f'{ABORT_TOKEN_ENV}={token}')}"
     return (
         f"{_ABORT_SIGNAL_HELPERS}touch {_bash_stopped_path(token)} 2>/dev/null || df_failed=1; "
-        f"{_ABORT_SWEEP_START}{_ABORT_MATCH_ARGUMENTS}{line}; then {_ABORT_SWEEP_KILL}; fi; done; "
+        f"for d in $(grep -lF {line} /proc/[0-9]*/cmdline 2>/dev/null); do d=${{d%/cmdline}}; p=${{d#/proc/}}; "
+        f"{_ABORT_READ_GENERATION}{_ABORT_MATCH_ARGUMENTS}{line}; then {_ABORT_SWEEP_KILL}; fi; done; "
         f"{_ABORT_SWEEP_START}{_ABORT_MATCH_EITHER}{marker} {line}; then {_ABORT_SWEEP_KILL}; fi; done; df_verify"
     )
 

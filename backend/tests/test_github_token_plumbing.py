@@ -120,8 +120,8 @@ def test_aio_sandbox_env_routes_through_bash_exec() -> None:
     out = sbx.execute_command("gh pr create", env={"GH_TOKEN": "tok-123"})
 
     assert out == "ok"
-    prefix, _, delivered = captured["command"].partition("\n")
-    assert prefix.startswith("exec < /dev/null; ") and delivered == "gh pr create"
+    refused_if = f"/tmp/.deerflow-stopped-{captured['env'][ABORT_TOKEN_ENV]}"
+    assert captured["command"] == f"exec < /dev/null; if [ -e {refused_if} ]; then exit 130; fi\ngh pr create"
     assert "tok-123" not in captured["command"]
     # Beside the injected token, the command carries the one that lets a cancelled call stop it.
     assert {name: value for name, value in captured["env"].items() if name != ABORT_TOKEN_ENV} == {"GH_TOKEN": "tok-123"}
