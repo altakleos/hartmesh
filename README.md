@@ -5578,8 +5578,10 @@ Hand-edited DeerMem summaries and fact Markdown files may have a leading UTF-8
 BOM; reads accept it, while writes remain BOM-free UTF-8.
 
 Gateway shutdown drains memory updates before closing the backend, even when
-shutdown is cancelled. Config reload failures are logged without aborting runtime
-teardown. For Kubernetes, budget `terminationGracePeriodSeconds` for all shutdown
+shutdown is cancelled. Before that it ends the active runs and waits up to five
+seconds for them, so that what a finishing run learned is saved too. What a run
+that takes longer adds may be lost. Config reload failures are logged without
+aborting runtime teardown. For Kubernetes, budget `terminationGracePeriodSeconds` for all shutdown
 hooks, config/backend resolution, `memory.shutdown_flush_timeout_seconds`, and
 backend close plus a safety margin. The flush timeout does not bound `close()`:
 custom backends must make close quick or internally bounded, or shutdown can wait

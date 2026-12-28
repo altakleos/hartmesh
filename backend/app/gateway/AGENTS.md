@@ -51,8 +51,11 @@ commands and manifest-policy bypasses. No credentials in tool schemas; retain
 admin checks, masked atomic edits and MCP cache reloads.
 
 Memory shutdown: resolve hot-reloaded config/backend off-loop in the best-effort
-handler; malformed edits must not abort teardown. Flush/close in one
-`await_drained`; cancellation waits for owned workers. Host close has no timeout:
+handler; malformed edits must not abort teardown. Drain runs, suspend detached
+observations, look up instance memory, then flush/close, in one `await_drained`
+(`_shutdown_runs_and_memory`); cancellation waits for owned workers. Neither
+an overrun of the runs' grace nor a drain error holds the flush up; the runtime's
+exit awaits the rest of that same drain, then closes storage. Host close has no timeout:
 `close()` must be quick or internally bounded. Fit close, flush timeout and other
 hooks within pod grace. Drain extension `stop_services()` across cancellation
 before later resources unwind; each `stop()` has a 30s `asyncio.timeout`.

@@ -342,7 +342,8 @@ would walk characters. Normalizing also copies a live list, which is what makes 
 snapshot immutable in fact rather than only by declaration. Gateway registers one canonical extension-notification loop. Awaited lifecycle
 hooks and async system observations are dispatched to that loop even when the caller is a
 subagent's isolated loop, while synchronous system callbacks submit fire-and-forget work
-there. Shutdown stops accepting detached observations before the memory shutdown flush and
+there. Shutdown stops accepting detached observations after the run drain, or its limit, and
+before the memory shutdown flush, and
 resets the loop only after in-flight run/subagent drain ordering is complete. The
 synchronous dispatch admission check, submission, and pending-future registration share
 a process-local lock with suspension; draining snapshots the set only after suspension

@@ -21,7 +21,7 @@ import asyncio
 import logging
 import os
 import tempfile
-from collections.abc import AsyncGenerator, Callable
+from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import AsyncExitStack, asynccontextmanager
 from contextvars import Context
 from pathlib import Path
@@ -889,7 +889,7 @@ def get_config() -> AppConfig:
 
 
 @asynccontextmanager
-async def langgraph_runtime(app: FastAPI, startup_config: AppConfig) -> AsyncGenerator[None, None]:
+async def langgraph_runtime(app: FastAPI, startup_config: AppConfig) -> AsyncGenerator[Callable[[], Awaitable[None]], None]:
     """Bootstrap and tear down all LangGraph runtime singletons.
 
     ``startup_config`` is the ``AppConfig`` snapshot taken once during
@@ -908,10 +908,13 @@ async def langgraph_runtime(app: FastAPI, startup_config: AppConfig) -> AsyncGen
     new ``run_events_config`` with an event store still bound to the
     previous backend.
 
-    Usage in ``app.py``::
+    What it yields drains the runs, once and within their limit, so that the
+    lifespan can save memory after it. The exit waits for the rest of that
+    drain, or drains itself when nobody did, and closes storage after it::
 
-        async with langgraph_runtime(app, startup_config):
+        async with langgraph_runtime(app, startup_config) as drain_runs:
             yield
+            await drain_runs()
     """
     from deerflow.persistence.engine import close_engine, get_session_factory, init_engine_from_config
     from deerflow.runtime import make_store, make_stream_bridge
@@ -1286,12 +1289,9 @@ async def langgraph_runtime(app: FastAPI, startup_config: AppConfig) -> AsyncGen
         # Start the lease heartbeat if enabled (multi-worker deployments).
         await app.state.run_manager.start_heartbeat()
 
-        try:
-            yield
-        finally:
+        async def seal_and_drain(shutdown_deadline: float) -> None:
             from app.gateway.resident_runtime import seal_resident_runtime
 
-            shutdown_deadline = asyncio.get_running_loop().time() + _RUN_DRAIN_TIMEOUT_SECONDS
             seal_resident_runtime(app)
             run_manager = getattr(app.state, "run_manager", None)
             if run_manager is not None:
@@ -1303,26 +1303,60 @@ async def langgraph_runtime(app: FastAPI, startup_config: AppConfig) -> AsyncGen
             # otherwise leak into asyncio.run() shutdown, where langgraph's
             # _checkpointer_put_after_previous aput races the closed pool and
             # raises PoolClosed (issue #3373).
+            if run_manager is not None:
+                runtime = getattr(app.state, "resident_runtime", None)
+                try:
+                    drains = [_drain_inflight_runs(run_manager, deadline=shutdown_deadline)]
+                    if runtime is not None:
+
+                        async def drain_late_admissions():
+                            await runtime.drain_admissions()
+                            # An already admitted ordinary launch can attach
+                            # after the first manager snapshot. Reuse D.
+                            await run_manager.drain_late_admitted_tasks(deadline=shutdown_deadline)
+
+                        drains.append(drain_late_admissions())
+                    results = await await_drained(asyncio.gather(*drains, return_exceptions=True))
+                    for result in results:
+                        if isinstance(result, BaseException):
+                            raise result
+                finally:
+                    await stream_cleanups.close()
+
+        loop = asyncio.get_running_loop()
+        drain: asyncio.Task[None] | None = None
+        grace_left = 0.0
+
+        async def drain_runs() -> None:
+            """Return once the runs are drained or their limit has passed; raise what the drain raised.
+
+            The drain is one task of its own, so what has no limit goes on after
+            this returned, and the exit below waits for it.
+            """
+            nonlocal drain, grace_left
+            if drain is None:
+                deadline = loop.time() + _RUN_DRAIN_TIMEOUT_SECONDS
+                drain = asyncio.create_task(seal_and_drain(deadline), name="runtime-drain")
+                await asyncio.wait({drain}, timeout=_RUN_DRAIN_TIMEOUT_SECONDS)
+                grace_left = max(0.0, deadline - loop.time())
+            if not drain.done():
+                logger.warning("The drain of runs is not over after %.1fs; memory is saved now, and storage closes once it is", _RUN_DRAIN_TIMEOUT_SECONDS)
+            elif drain.cancelled():
+                logger.warning("The drain of runs was cut off; memory is saved now")
+            else:
+                drain.result()
+
+        try:
+            yield drain_runs
+        finally:
             try:
-                if run_manager is not None:
-                    runtime = getattr(app.state, "resident_runtime", None)
-                    try:
-                        drains = [_drain_inflight_runs(run_manager, deadline=shutdown_deadline)]
-                        if runtime is not None:
-
-                            async def drain_late_admissions():
-                                await runtime.drain_admissions()
-                                # An already admitted ordinary launch can attach
-                                # after the first manager snapshot. Reuse D.
-                                await run_manager.drain_late_admitted_tasks(deadline=shutdown_deadline)
-
-                            drains.append(drain_late_admissions())
-                        results = await await_drained(asyncio.gather(*drains, return_exceptions=True))
-                        for result in results:
-                            if isinstance(result, BaseException):
-                                raise result
-                    finally:
-                        await stream_cleanups.close()
+                if drain is None:
+                    await await_drained(seal_and_drain(loop.time() + _RUN_DRAIN_TIMEOUT_SECONDS))
+                else:
+                    await await_drained(drain)
+                    # Nothing that starts runs is left by now. Should one have been
+                    # admitted since, it gets what the first drain left of the grace.
+                    await app.state.run_manager.drain_late_admitted_tasks(deadline=loop.time() + grace_left, only_new=True)
             finally:
                 await await_drained(_close_runtime_storage(app))
 
