@@ -264,8 +264,8 @@ Destroy the sandbox, sidecar, and both networks together.
 AIO has two distinct stdin contracts: the persistent `/v1/shell` transport is a
 PTY, while `/v1/bash` uses a subprocess pipe that stays open for writes. Keep
 persistent shell stdin unchanged: the Lark broker shim already ignores TTY
-input. Only fresh `_run_bash_exec` calls prefix the original command with
-`exec < /dev/null` so default stdin gets immediate EOF; explicit
+input. Only fresh `_run_bash_exec` calls prefix the original command with a line
+that starts with `exec < /dev/null` so default stdin gets immediate EOF; explicit
 pipes/heredocs/files still override fd0. Those sessions are created and
 released per invocation, so the prefix never closes a reusable terminal or
 alters its state. Avoid brace-group/eval wrappers: they shift top-level
@@ -278,6 +278,17 @@ input. Window overrides must be finite positive seconds, at most 600. Broker
 INFO logs contain argc/exit/elapsed only, never argument values.
 
 Regressions: `tests/test_aio_sandbox.py`, `tests/test_lark_broker.py`.
+
+## Stopping a `bash.exec` command
+
+The same prefix line ends a command whose stop file exists. The abort writes
+that file before it scans, so a request arriving after the sweep runs nothing;
+closing the session refuses nothing, because the image creates it again. The
+image exports the token inside the shell it starts, so that shell and its
+subshells lack it in `/proc/<pid>/environ`. The abort finds them by the prefix
+line in their arguments, before their children, or the script continues with its
+next statement. Keep the prefix one line: the match is on it and line numbers in
+error messages depend on it. Regression: `tests/test_sandbox_command_abort.py`.
 
 ## Persistent shell cancellation
 

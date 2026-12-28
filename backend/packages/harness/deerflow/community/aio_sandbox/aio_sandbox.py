@@ -96,7 +96,10 @@ _ABORT_SWEEP_AGE_ALLOWANCE_SECONDS = 3
 # shell would leave the request waiting for an answer that never comes.
 _ABORT_SCAN_START = "for d in /proc/[0-9]*; do p=${d#/proc/}; "
 _ABORT_MATCH_TOKEN = "if tr '\\0' '\\n' 2>/dev/null < \"$d/environ\" | grep -qxF "
-_ABORT_SWEEP_HEAD = _ABORT_SCAN_START + 'df_generation=; if read -r df_stat 2>/dev/null < "$d/stat"; then df_stat=${df_stat##*) }; set -- $df_stat; df_generation=${20:-}; fi; ' + _ABORT_MATCH_TOKEN
+_ABORT_MATCH_ARGUMENTS = "if tr '\\0' '\\n' 2>/dev/null < \"$d/cmdline\" | grep -qxF "
+_ABORT_MATCH_EITHER = "if cat \"$d/environ\" \"$d/cmdline\" 2>/dev/null | tr '\\0' '\\n' | grep -qxF "
+_ABORT_SWEEP_START = _ABORT_SCAN_START + 'df_generation=; if read -r df_stat 2>/dev/null < "$d/stat"; then df_stat=${df_stat##*) }; set -- $df_stat; df_generation=${20:-}; fi; '
+_ABORT_SWEEP_HEAD = _ABORT_SWEEP_START + _ABORT_MATCH_TOKEN
 # Record the exact generations this sweep signals. A failed signal can race a
 # natural exit; a successful signal can also leave the same process running.
 # Recheck them together after one short drain, ignoring vanished, reused and
@@ -181,6 +184,40 @@ def _abort_shell_command(token: str) -> str:
         _ABORT_SIGNAL_HELPERS + f"if read -r p expected 2>/dev/null < {path}; then "
         'case "$p:$expected" in *[!0-9:]*|:*|*:) df_failed=1;; *) df_signal "$p" "$expected";; esac; '
         f"elif [ -e {path} ]; then df_failed=1; fi; df_verify && rm -f {path}"
+    )
+
+
+def _bash_stopped_path(token: str) -> str:
+    return f"/tmp/.deerflow-stopped-{token}"
+
+
+def _bash_command_prefix(token: str) -> str:
+    """The line in front of a command sent through ``bash.exec``.
+
+    It closes the default input, and ends a command whose Stop came first: the
+    request can arrive after the abort's sweep, and the image creates a closed
+    session again, so only the command itself can refuse. One line, so that an
+    error message keeps its line number.
+    """
+    return f"exec < /dev/null; if [ -e {_bash_stopped_path(token)} ]; then exit 130; fi"
+
+
+def _abort_bash_command(token: str) -> str:
+    """Stop one ``bash.exec`` command, whether or not it has started.
+
+    The stop file is written before the first scan: a command that looked for
+    it earlier is already in ``/proc``, and a later one finds it. The image
+    exports the token inside the shell that runs the command, so that shell
+    and its subshells do not have it in their own environment; they are found
+    by the prefix line in their arguments. They go first, because a shell whose
+    child was killed continues with its next statement.
+    """
+    line = f"-e {shlex.quote(_bash_command_prefix(token))}"
+    marker = f"-e {shlex.quote(f'{ABORT_TOKEN_ENV}={token}')}"
+    return (
+        f"{_ABORT_SIGNAL_HELPERS}touch {_bash_stopped_path(token)} 2>/dev/null || df_failed=1; "
+        f"{_ABORT_SWEEP_START}{_ABORT_MATCH_ARGUMENTS}{line}; then {_ABORT_SWEEP_KILL}; fi; done; "
+        f"{_ABORT_SWEEP_START}{_ABORT_MATCH_EITHER}{marker} {line}; then {_ABORT_SWEEP_KILL}; fi; done; df_verify"
     )
 
 
@@ -1235,9 +1272,13 @@ class AioSandbox(Sandbox):
                             logger.warning("Failed to wake the cancelled shell session %s of sandbox %s", target, self.id, exc_info=True)
                 # Measured immediately before the request, so the allowance
                 # only has to cover the request itself.
-                within = None if started is None else int(time.monotonic() - started) + _ABORT_SWEEP_AGE_ALLOWANCE_SECONDS
+                if started is None:
+                    sweep = _abort_bash_command(token)
+                else:
+                    within = int(time.monotonic() - started) + _ABORT_SWEEP_AGE_ALLOWANCE_SECONDS
+                    sweep = _abort_sweep_command(token, started_within_seconds=within, protected_processes=next(command.protected_processes for command in commands if command.token == token))
                 descendants = client.shell.exec_command(
-                    command=_abort_sweep_command(token, started_within_seconds=within, protected_processes=next(command.protected_processes for command in commands if command.token == token)),
+                    command=sweep,
                     no_change_timeout=self._ABORT_NO_CHANGE_TIMEOUT,
                     id=session_id,
                     request_options=options,
@@ -1857,7 +1898,7 @@ class AioSandbox(Sandbox):
                             # prefix keeps top-level parsing (aliases/extglob) and never
                             # appends a delimiter that a trailing backslash can consume.
                             # Do not apply exec to the persistent PTY transport above.
-                            command=f"exec < /dev/null\n{command}",
+                            command=f"{_bash_command_prefix(token)}\n{command}",
                             session_id=session_id,
                             env={**env, ABORT_TOKEN_ENV: token},
                             hard_timeout=timeout,

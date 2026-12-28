@@ -18,6 +18,7 @@ import asyncio
 import contextlib
 import os
 import selectors
+import shlex
 import shutil
 import subprocess
 import threading
@@ -811,6 +812,143 @@ sweep_runs_here = pytest.mark.skipif(
     shutil.which("bash") is None or not Path("/proc/self/environ").exists(),
     reason="the sweep is a shell loop over /proc",
 )
+
+
+class _ProcessBash:
+    """``/v1/bash`` with real processes, started the way the pinned image does.
+
+    The image starts ``bash -c`` on a script that exports the per-call
+    environment and then holds the command, so the variables are in the
+    environment of what the command starts, never in that shell's own. An exec
+    for a session that was closed creates the session again.
+    """
+
+    def __init__(self):
+        self.requests: list[str] = []
+        self.commands: list[str] = []
+        self.tokens: list[str] = []
+        self.processes: list[subprocess.Popen] = []
+        #: Set while an exec request is on its way, before anything started.
+        self.on_its_way = threading.Event()
+        self.arrives = threading.Event()
+        self.arrives.set()
+
+    def create_session(self, *, session_id, **kwargs):
+        self.requests.append("create")
+
+    def exec(self, *, command, env, **kwargs):
+        self.requests.append("exec")
+        self.commands.append(command)
+        self.tokens.append(env[ABORT_TOKEN_ENV])
+        self.on_its_way.set()
+        self.arrives.wait(timeout=20)
+        script = "\n".join(["#!/bin/bash", *(f"export {key}={shlex.quote(value)}" for key, value in env.items()), command, "exit $?", ""])
+        process = subprocess.Popen(["bash", "-c", script], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
+        self.processes.append(process)
+        stdout, stderr = process.communicate(timeout=60)
+        return SimpleNamespace(success=True, data=SimpleNamespace(stdout=stdout.decode(), stderr=stderr.decode(), exit_code=process.returncode, status="completed"))
+
+    def close_session(self, session_id, **kwargs):
+        self.requests.append("close")
+
+
+@pytest.fixture
+def aio_with_processes(tmp_path):
+    from deerflow.community.aio_sandbox.aio_sandbox import AioSandbox
+
+    shell, bash = _ProcessShell(tmp_path / "unused.pid"), _ProcessBash()
+    sandbox = AioSandbox("process-test", base_url="http://sandbox.invalid", home_dir="/home/gem")
+    sandbox._client = SimpleNamespace(shell=shell, bash=bash)
+    yield sandbox, bash
+    bash.arrives.set()
+    for process in bash.processes:
+        if process.poll() is None:
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(process.pid, 9)
+    LocalSandbox("cleanup")._kill_processes_carrying_the_abort_tokens(set(bash.tokens))
+    for session_id in shell.processes:
+        shell.cleanup_session(session_id)
+    for token in bash.tokens:
+        Path(f"/tmp/.deerflow-stopped-{token}").unlink(missing_ok=True)
+
+
+_SECRET = {"GH_TOKEN": "FAKE-CREDENTIAL-SENTINEL-NOT-A-KEY"}
+
+
+@sweep_runs_here
+@pytest.mark.parametrize("aborted_call", ["stopped", None], ids=["one-call", "whole-sandbox"])
+def test_a_command_with_secrets_that_arrives_after_the_stop_runs_nothing(tmp_path, aio_with_processes, aborted_call):
+    """The request can still be on its way when the Stop has already swept.
+
+    Nothing carries the command's token then, and closing its session would
+    not refuse it either: the image creates the session again.
+    """
+    sandbox, bash = aio_with_processes
+    ran = tmp_path / "ran"
+    bash.arrives.clear()
+    worker = _run_in_call(sandbox, f"echo ran > {ran}; sleep 30", "stopped", env=_SECRET)
+    assert bash.on_its_way.wait(timeout=10)
+
+    assert sandbox.abort_running_commands(aborted_call) == 1
+    bash.arrives.set()
+
+    worker.join(timeout=10)
+    assert not worker.is_alive(), "the stopped command kept its call waiting"
+    assert not ran.exists(), "a command that arrived after the stop ran"
+    assert bash.requests == ["create", "exec", "close"], "a stopped command must not be sent again"
+    assert not sandbox.requires_container_recycle
+
+
+@sweep_runs_here
+def test_a_stop_ends_the_shell_of_a_command_with_secrets_and_not_only_its_children(tmp_path, aio_with_processes):
+    """The shell running the script does not carry the token in its environment.
+
+    Killing only what it started lets it go on with the rest of the script, and
+    so does a subshell in the background, which is a copy of that shell.
+    """
+    sandbox, bash = aio_with_processes
+    began, detached, went_on, untouched = (tmp_path / name for name in ("began", "detached", "went-on", "untouched"))
+    command = f"(sleep 60; echo subshell >> {went_on}; sleep 60) &\nsetsid sh -c 'echo $$ > {detached}; sleep 60' &\necho $$ > {began}\nsleep 60\necho shell >> {went_on}\nsleep 60"
+    worker = _run_in_call(sandbox, command, "stopped", env=_SECRET)
+    shell_pid, detached_pid = int(_wait_for_file(began)), int(_wait_for_file(detached))
+    # The lead's commands with secrets run one after another; a scoped one runs beside them.
+    sibling = threading.Thread(target=lambda: sandbox.execute_command_in_scope(f"echo $$ > {untouched}; sleep 60", env=_SECRET, scope_id="subagent"), daemon=True)
+    sibling.start()
+    sibling_pid = int(_wait_for_file(untouched))
+
+    assert sandbox.abort_running_commands("stopped") == 1
+
+    worker.join(timeout=10)
+    assert not worker.is_alive(), "the rest of the stopped command kept its call waiting"
+    assert not went_on.exists(), went_on.read_text()
+    assert _wait_until_gone(shell_pid) and _wait_until_gone(detached_pid)
+    assert sibling.is_alive() and _alive(sibling_pid), "the stop reached another call's command"
+    assert not sandbox.requires_container_recycle
+
+
+@sweep_runs_here
+def test_a_command_with_secrets_nobody_stops_costs_no_extra_request(aio_with_processes):
+    sandbox, bash = aio_with_processes
+
+    output = []
+    worker = threading.Thread(target=lambda: output.append(sandbox.execute_command('echo "$? $GH_TOKEN line $LINENO"', env=_SECRET)))
+    worker.start()
+    worker.join(timeout=10)
+
+    # Three lines of the image's script, one of ours, then the command: an error
+    # message names the same line as before the command could be refused.
+    assert output == [f"0 {_SECRET['GH_TOKEN']} line 5\n"]
+    assert bash.requests == ["create", "exec", "close"]
+    assert sandbox._client.shell.processes == {}
+
+
+@sweep_runs_here
+def test_a_stop_that_cannot_refuse_a_late_command_does_not_report_success():
+    from deerflow.community.aio_sandbox.aio_sandbox import _abort_bash_command
+
+    script = _abort_bash_command(f"df-{uuid.uuid4().hex}")
+
+    assert subprocess.run(["sh", "-c", f"touch() {{ return 1; }}; {script}"], capture_output=True, timeout=20).returncode != 0
 
 
 @sweep_runs_here
