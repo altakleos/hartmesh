@@ -1173,7 +1173,7 @@ def test_chat_finish_must_cover_one_complete_write(model_class, use_async, shape
         if shape in ("nameless_sibling", "blank_sibling"):
             frames[0].append({**first, "index": 1, "id": "call_2", "function": {"arguments": _ARGS, **({"name": " "} if shape == "blank_sibling" else {})}})
         body = ("".join(_chunk({"role": "assistant", "tool_calls": calls}) for calls in frames) + _chunk({}, "tool_calls")).encode()
-    _assert_streamed_write(model_class, use_async, body, responses=False, complete=shape in ("complete", "late_name"))
+    _assert_streamed_write(model_class, use_async, body, responses=False, complete=shape in ("complete", "late_name", "duplicate_index"))
 
 
 @_CHAT_ADAPTERS

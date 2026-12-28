@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 from collections.abc import AsyncIterator, Iterator, Mapping
 from concurrent.futures import CancelledError as FutureCancelledError
 from contextlib import aclosing, asynccontextmanager, closing, contextmanager
@@ -17,8 +18,11 @@ from langchain_core.outputs import ChatGenerationChunk, ChatResult
 from langchain_openai import AzureChatOpenAI, ChatOpenAI
 from pydantic import PrivateAttr, TypeAdapter, ValidationError
 
-from deerflow.models.response_errors import STREAM_TERMINAL_INVALIDATED, STREAM_TERMINAL_SIGNALS, STREAM_TRUNCATED_METADATA_KEY, EmptyModelResponseError
+from deerflow.models.response_errors import STREAM_REJECTION_REASON, STREAM_TERMINAL_INVALIDATED, STREAM_TERMINAL_SIGNALS, STREAM_TRUNCATED_METADATA_KEY, EmptyModelResponseError, StreamRejection
 from deerflow.models.sampling import SamplingFilter
+from deerflow.models.tool_call_fragments import ToolCallFragments
+
+logger = logging.getLogger(__name__)
 
 # GPT-6 models that refuse sampling settings through the Responses API at the
 # address of a model provider whose entry lists them.
@@ -157,7 +161,8 @@ class _StreamEndTracker:
     def __init__(self) -> None:
         self.saw_tool_call = False
         self.terminals: list[dict[str, Any]] = []
-        self.invalidated = False
+        self.fault: StreamRejection | None = None
+        self.fragments = ToolCallFragments()
         self.finished = False
         self.calls: dict[int, _ResponseCall] = {}
         self.custom_calls: dict[int, tuple] = {}
@@ -172,29 +177,41 @@ class _StreamEndTracker:
         self.custom_payload = False
         self.unindexed = 0
 
+    @property
+    def invalidated(self) -> bool:
+        return self.fault is not None
+
+    def invalidate(self, fault: StreamRejection) -> None:
+        """No ending can repair this stream any more. Report the first fault."""
+        self.fault = self.fault or fault
+
     def observe_chat(self, source: dict, choice: dict) -> None:
         """Keep the selected choice and completion local to one stream."""
         identity = source.get("id")
         index = choice.get("index")
         if identity not in (None, ""):  # Some gateways leave the first ones empty.
-            if not isinstance(identity, str) or self.response_id not in (None, identity):
-                self.invalidated = True
-            self.response_id = identity
+            if not isinstance(identity, str):
+                self.invalidate(StreamRejection.MALFORMED_PAYLOAD)
+            elif self.response_id not in (None, identity):
+                self.invalidate(StreamRejection.COMPLETION_CONFLICT)
+            else:
+                self.response_id = identity
         if index is not None:
             if type(index) is not int or self.choice not in (None, index):
-                self.invalidated = True
+                self.invalidate(StreamRejection.CHOICE_CONFLICT)
             self.choice = index
         delta = choice.get("delta")
         if isinstance(delta, dict) and (delta.get("tool_calls") or delta.get("function_call")):
             # Conversion can itself fail. A previous terminal cannot cover a
             # new fragment, even when no generation reaches the tracker.
             self.saw_tool_call = True
-            self.chat_tools |= bool(delta.get("tool_calls"))
+            calls = delta.get("tool_calls")
+            self.chat_tools |= bool(calls)
             # The converter reads just the function payload. A call that also
             # says it is a custom one has input that never reaches the tool.
-            self.custom_payload |= any(isinstance(call, dict) and (call.get("type") == "custom" or call.get("custom") is not None) for call in delta.get("tool_calls") or [])
+            self.custom_payload |= isinstance(calls, list) and any(isinstance(call, dict) and (call.get("type") == "custom" or call.get("custom") is not None) for call in calls)
             if self.terminals:
-                self.invalidated = True
+                self.invalidate(StreamRejection.TOOL_DATA_AFTER_FINISH)
 
     def _consistent_calls(self, event: Any) -> bool:
         kind = getattr(event, "type", None)
@@ -266,29 +283,29 @@ class _StreamEndTracker:
         if any(getattr(item, "type", None) in ("function_call", "custom_tool_call") for item in getattr(response, "output", None) or []):
             self.saw_tool_call = True
         if self.pending_call is not None:
-            self.invalidated = True  # An expected delta did not reach the converter.
+            self.invalidate(StreamRejection.RESPONSE_INCONSISTENT)  # An expected delta did not reach the converter.
         if response is not None:
             identity = getattr(response, "id", None)
             if self.response_id is not None and identity and self.response_id != identity:
-                self.invalidated = True
+                self.invalidate(StreamRejection.COMPLETION_CONFLICT)
             self.response_id = self.response_id or identity
         if not self.invalidated and not self._consistent_calls(event):
-            self.invalidated = True
+            self.invalidate(StreamRejection.TOOL_DATA_AFTER_FINISH if self.terminals and kind != "response.completed" else StreamRejection.RESPONSE_INCONSISTENT)
         if kind in ("response.failed", "response.cancelled", "error"):
-            self.invalidated = True
+            self.invalidate(StreamRejection.FINISH_UNSUCCESSFUL)
         elif kind in ("response.completed", "response.incomplete"):
             status = getattr(response, "status", None)
             if kind != f"response.{status}" or (status == "completed" and (getattr(response, "error", None) or getattr(response, "incomplete_details", None))):
-                self.invalidated = True
+                self.invalidate(StreamRejection.RESPONSE_INCONSISTENT)
         elif kind in ("response.in_progress", "response.queued", "response.created") and (self.terminals or getattr(response, "status", None) not in (None, "in_progress", "queued")):
-            self.invalidated = True
+            self.invalidate(StreamRejection.RESPONSE_INCONSISTENT)
 
     def track(self, chunk: ChatGenerationChunk) -> ChatGenerationChunk:
         """Keep ill-typed Responses metadata out of LangChain's chunk merge."""
         metadata = getattr(getattr(chunk, "message", None), "response_metadata", None) or {}
         details = metadata.get("incomplete_details")
         if (metadata.get("status") is not None and not isinstance(metadata["status"], str)) or (details is not None and (not isinstance(details, dict) or not isinstance(details.get("reason"), str))):
-            self.invalidated = True
+            self.invalidate(StreamRejection.MALFORMED_PAYLOAD)
             clean = {k: v for k, v in metadata.items() if k not in ("status", "incomplete_details")}
             chunk = chunk.model_copy(update={"message": chunk.message.model_copy(update={"response_metadata": clean})})
         chunk = self._without_repeated_reason(chunk)
@@ -317,9 +334,9 @@ class _StreamEndTracker:
         # The converter assigns its own indices. Returning to an earlier
         # output after an interleaved delta can split one call into two.
         chunks = getattr(message, "tool_call_chunks", None) or []
-        # LangChain can retain separate calls for an absent index, two
-        # entries in one delta or different IDs at the same index. Never
-        # validate their concatenation as if it were one argument string.
+        # LangChain can retain separate calls for an absent index or different
+        # IDs at the same index. Never validate their concatenation as if it
+        # were one argument string. Chat fragments arrive here joined.
         frame_indices: set[int] = set()
         for part in chunks:
             index = part.get("index")
@@ -327,13 +344,15 @@ class _StreamEndTracker:
                 self.unindexed += 1
                 index = _NO_INDEX
             elif type(index) is not int or index < 0 or index in frame_indices:
-                self.invalidated = True
+                self.invalidate(StreamRejection.RESPONSE_INCONSISTENT)
                 continue
             frame_indices.add(index)
             call_id = part.get("id")
             if call_id not in (None, ""):
-                if not isinstance(call_id, str) or not call_id.strip() or self.call_ids.setdefault(index, call_id) != call_id:
-                    self.invalidated = True
+                if not isinstance(call_id, str) or not call_id.strip():
+                    self.invalidate(StreamRejection.CALL_ID_MISSING)
+                elif self.call_ids.setdefault(index, call_id) != call_id:
+                    self.invalidate(StreamRejection.CALL_ID_CONFLICT)
             self._observe_name(index, part.get("name"))
             args = self.arguments.setdefault(index, [])
             if part.get("args") is not None:
@@ -345,7 +364,7 @@ class _StreamEndTracker:
                     call.converted_index = index
                     call.fragments = args
                 elif call.converted_index != index:
-                    self.invalidated = True
+                    self.invalidate(StreamRejection.RESPONSE_INCONSISTENT)
         if legacy := message.additional_kwargs.get("function_call"):
             if isinstance(legacy, dict):
                 self._observe_name(None, legacy.get("name"))
@@ -355,18 +374,18 @@ class _StreamEndTracker:
         if chunks or message.additional_kwargs.get("function_call") or message.additional_kwargs.get("tool_calls"):
             self.saw_tool_call = True
             if self.terminals:
-                self.invalidated = True
+                self.invalidate(StreamRejection.TOOL_DATA_AFTER_FINISH)
             # A finish signal must cover the last delta of the last call.
             self.finished = False
         for metadata in (chunk.generation_info, getattr(message, "response_metadata", None)):
             if not isinstance(metadata, dict):
                 continue
             if metadata.get(STREAM_TERMINAL_INVALIDATED) is True:
-                self.invalidated = True
+                self.invalidate(StreamRejection.MALFORMED_PAYLOAD)
             if metadata.get("status") in ("in_progress", "queued"):
                 self.finished = False
                 if self.terminals:
-                    self.invalidated = True
+                    self.invalidate(StreamRejection.RESPONSE_INCONSISTENT)
                 continue
             # Keep only the terminal fields. LangChain concatenates repeated
             # string values, which can both hide and invent a safety signal.
@@ -387,31 +406,42 @@ class _StreamEndTracker:
             self.named.add(index)
 
     @property
-    def interrupted(self) -> bool:
+    def rejection(self) -> StreamRejection | None:
+        """Why the calls of this reply may not run, or ``None`` when no guard is needed."""
         if not self.saw_tool_call:
-            return False
-        if self.invalidated or not self.finished or len(self.terminals) != 1:
-            return True
+            return None
+        if self.fault is not None:
+            return self.fault
+        if len(self.terminals) != 1:
+            return StreamRejection.FINISH_CONFLICT if self.terminals else StreamRejection.NO_FINISH
+        if not self.finished:
+            return StreamRejection.FINISH_UNSUCCESSFUL
         reason = self.terminals[0].get("finish_reason")
         if isinstance(reason, str) and reason.lower() in ("length", "max_tokens"):
-            return False
-        if self.custom_payload or self.arguments.keys() != self.named:
-            return True  # Part of a call was lost, so none of them is confirmed.
+            return None
+        if self.custom_payload:
+            return StreamRejection.CUSTOM_CALL
+        if self.arguments.keys() != self.named:
+            return StreamRejection.NAME_MISSING  # Part of a call was lost, so none of them is confirmed.
         if self.unindexed and (self.unindexed > 1 or len(self.arguments) > 1):
-            return True  # Without an index, fragments cannot be told from calls.
+            return StreamRejection.INDEX_MISSING  # Without an index, fragments cannot be told from calls.
         if self.chat_tools:
             # Modern calls require a distinct ID for each result. Fragments
             # of the same call can omit the ID after its first appearance.
-            if not self.call_ids or self.arguments.keys() != self.call_ids.keys() or len(set(self.call_ids.values())) != len(self.call_ids):
-                return True
+            if not self.call_ids or self.arguments.keys() != self.call_ids.keys():
+                return StreamRejection.CALL_ID_MISSING
+            if len(set(self.call_ids.values())) != len(self.call_ids):
+                return StreamRejection.CALL_ID_DUPLICATE
         # Some gateways send null, not an empty string, for a call without arguments.
-        return not all(_complete_arguments(parts) or (not parts and index is not None) for index, parts in self.arguments.items())
+        if not all(_complete_arguments(parts) or (not parts and index is not None) for index, parts in self.arguments.items()):
+            return StreamRejection.ARGUMENTS_INCOMPLETE
+        return None
 
     def preserve_guard_on_error(self, error: Exception) -> bool:
         """A failed read must not hide a guard already reached by the stream."""
         if isinstance(error, FutureCancelledError):
             return False
-        if self.interrupted:
+        if self.rejection is not None:
             return True
         if self.invalidated or len(self.terminals) != 1:
             return False
@@ -426,10 +456,14 @@ class _StreamEndTracker:
             return True
         return not self.finished and detects_stream_safety(terminal)
 
-    def marker(self) -> ChatGenerationChunk | None:
-        if not self.interrupted:
+    def marker(self, model_name: Any) -> ChatGenerationChunk | None:
+        rejection = self.rejection
+        if rejection is None:
             return None
-        metadata: dict[str, Any] = {STREAM_TRUNCATED_METADATA_KEY: True}
+        # Keep everything the model or a tool wrote out of the log and metadata.
+        # The completion ID is the provider's text, so quote and bound it.
+        logger.warning("Rejected a streamed tool reply: reason=%s model=%s completion_id=%.128r", rejection.value, model_name, self.response_id)
+        metadata: dict[str, Any] = {STREAM_TRUNCATED_METADATA_KEY: True, STREAM_REJECTION_REASON: rejection.value}
         if self.invalidated or len(self.terminals) > 1:
             metadata[STREAM_TERMINAL_INVALIDATED] = True
         if len(self.terminals) > 1:
@@ -506,7 +540,10 @@ class OpenAIStreamTruncationMixin:
     """
 
     def _normalize_chat_chunk(self, chunk: dict, info: dict | None) -> tuple[dict, dict | None]:
-        """Keep finish-only frames and classify malformed arguments before conversion."""
+        """Join call fragments, keep finish-only frames and classify malformed arguments.
+
+        Every adapter calls this once for each frame, before conversion.
+        """
         source = chunk if chunk.get("choices") else chunk.get("chunk") or {}
         choices = source.get("choices")
         if not choices:
@@ -520,7 +557,7 @@ class OpenAIStreamTruncationMixin:
             # LangChain merges terminal metadata before it sees the guard.
             # A type mismatch there must not turn an earlier write into a retry.
             if tracker is not None:
-                tracker.invalidated = True
+                tracker.invalidate(StreamRejection.MALFORMED_PAYLOAD)
             info = {**(info or {}), STREAM_TERMINAL_INVALIDATED: True}
             choice = {**choice, "finish_reason": None}
         delta = choice.get("delta")
@@ -544,7 +581,12 @@ class OpenAIStreamTruncationMixin:
             if legacy := delta.get("function_call"):
                 delta = {**delta, "function_call": checked(legacy)}
             if calls := delta.get("tool_calls"):
-                delta = {**delta, "tool_calls": [{**call, "function": checked(call["function"])} if isinstance(call, dict) and "function" in call else call for call in calls]}
+                joined, fault = (tracker.fragments if tracker is not None else ToolCallFragments()).join(calls)
+                if fault is not None:
+                    if tracker is not None:
+                        tracker.invalidate(fault)
+                    info = {**(info or {}), STREAM_TERMINAL_INVALIDATED: True}
+                delta = {**delta, "tool_calls": joined}
         if choice is choices[0] and delta is choice.get("delta"):
             return chunk, info
         normalized = {**source, "choices": [{**choice, "delta": delta}, *choices[1:]]}
@@ -578,7 +620,7 @@ class OpenAIStreamTruncationMixin:
                 if chunk is None:
                     break
                 yield tracker.track(chunk)
-        if (marker := tracker.marker()) is not None:
+        if (marker := tracker.marker(kwargs.get("model") or self.model_name)) is not None:
             yield marker
 
     async def _astream(self, *args: Any, **kwargs: Any) -> AsyncIterator[ChatGenerationChunk]:
@@ -594,7 +636,7 @@ class OpenAIStreamTruncationMixin:
                 if chunk is None:
                     break
                 yield tracker.track(chunk)
-        if (marker := tracker.marker()) is not None:
+        if (marker := tracker.marker(kwargs.get("model") or self.model_name)) is not None:
             yield marker
 
 

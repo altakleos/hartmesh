@@ -1,0 +1,88 @@
+[
+  {
+    "name": "doubled_fragments",
+    "about": "Most frames split the call's new text over two entries.",
+    "frames": [
+      {"delta": {"role": "assistant", "content": ""}},
+      {"delta": {"tool_calls": [{"index": 0, "id": "call_a1", "type": "function", "function": {"name": "bash"}}]}},
+      {"delta": {"tool_calls": [{"index": 0, "function": {"arguments": "{\"description\": \""}}, {"index": 0, "function": {"arguments": "List the"}}]}},
+      {"delta": {"tool_calls": [{"index": 0, "function": {"arguments": " folder\", \"command\""}}, {"index": 0, "function": {"arguments": ": \"ls -l"}}]}},
+      {"delta": {"tool_calls": [{"index": 0, "function": {"arguments": "a\"}"}}]}},
+      {"delta": {}, "finish_reason": "tool_calls"}
+    ],
+    "calls": [{"id": "call_a1", "name": "bash", "args": {"description": "List the folder", "command": "ls -la"}}]
+  },
+  {
+    "name": "doubled_first_frame",
+    "about": "The call opens and gets two argument fragments in its first frame, after words in the same frame.",
+    "frames": [
+      {"delta": {"role": "assistant", "content": "I will look.", "tool_calls": [{"index": 0, "id": "call_b1", "type": "function", "function": {"name": "bash", "arguments": ""}}, {"index": 0, "function": {"arguments": "{\"command\":"}}, {"index": 0, "function": {"arguments": " \"pwd\"}"}}]}},
+      {"delta": {"content": ""}, "finish_reason": "tool_calls"}
+    ],
+    "calls": [{"id": "call_b1", "name": "bash", "args": {"command": "pwd"}}]
+  },
+  {
+    "name": "single_fragments",
+    "about": "The common form: ID and name once, then one fragment in each frame, then a frame with just the usage.",
+    "frames": [
+      {"delta": {"role": "assistant", "content": null, "tool_calls": [{"index": 0, "id": "call_c1", "type": "function", "function": {"name": "bash", "arguments": ""}}]}},
+      {"delta": {"tool_calls": [{"index": 0, "function": {"arguments": "{\"command\""}}]}},
+      {"delta": {"tool_calls": [{"index": 0, "function": {"arguments": ": \"date\"}"}}]}},
+      {"delta": {}, "finish_reason": "tool_calls"},
+      {"usage": {"prompt_tokens": 12, "completion_tokens": 7, "total_tokens": 19}}
+    ],
+    "calls": [{"id": "call_c1", "name": "bash", "args": {"command": "date"}}]
+  },
+  {
+    "name": "identity_in_every_frame",
+    "about": "The server states the ID, the type and the whole name again in every entry.",
+    "frames": [
+      {"delta": {"role": "assistant", "tool_calls": [{"index": 0, "id": "call_d1", "type": "function", "function": {"name": "write_file", "arguments": ""}}]}},
+      {"delta": {"tool_calls": [{"index": 0, "id": "call_d1", "type": "function", "function": {"name": "write_file", "arguments": "{\"path\": \"menü.txt\", "}}]}},
+      {"delta": {"tool_calls": [{"index": 0, "id": "call_d1", "type": "function", "function": {"name": "write_file", "arguments": "\"content\": \"Käse 早餐\"}"}}]}},
+      {"delta": {}, "finish_reason": "tool_calls"}
+    ],
+    "calls": [{"id": "call_d1", "name": "write_file", "args": {"path": "menü.txt", "content": "Käse 早餐"}}]
+  },
+  {
+    "name": "empty_identity_after_the_first",
+    "about": "Later entries carry an empty ID and an empty or null name.",
+    "frames": [
+      {"delta": {"role": "assistant", "content": "", "tool_calls": [{"index": 0, "id": "call_e1", "type": "function", "function": {"name": "bash", "arguments": ""}}]}},
+      {"delta": {"content": "", "tool_calls": [{"index": 0, "id": "", "type": "function", "function": {"name": "", "arguments": "{\"command\": "}}]}},
+      {"delta": {"content": null, "tool_calls": [{"index": 0, "id": null, "type": null, "function": {"name": null, "arguments": "\"uptime\"}"}}]}},
+      {"delta": {"content": ""}, "finish_reason": "tool_calls"}
+    ],
+    "calls": [{"id": "call_e1", "name": "bash", "args": {"command": "uptime"}}]
+  },
+  {
+    "name": "identity_after_the_arguments",
+    "about": "The ID and the name follow the first argument fragments, the ID in an entry of its own.",
+    "frames": [
+      {"delta": {"role": "assistant", "tool_calls": [{"index": 0, "id": "", "function": {"arguments": "{\"command\""}}]}},
+      {"delta": {"tool_calls": [{"index": 0, "id": "call_f1", "type": "function"}, {"index": 0, "function": {"name": "bash", "arguments": ": \"id\"}"}}]}},
+      {"delta": {}, "finish_reason": "tool_calls"}
+    ],
+    "calls": [{"id": "call_f1", "name": "bash", "args": {"command": "id"}}]
+  },
+  {
+    "name": "interleaved_calls",
+    "about": "Two calls take turns inside the frames.",
+    "frames": [
+      {"delta": {"role": "assistant", "tool_calls": [{"index": 0, "id": "call_g1", "type": "function", "function": {"name": "bash", "arguments": "{\"command\": "}}, {"index": 1, "id": "call_g2", "type": "function", "function": {"name": "write_file", "arguments": "{\"path\": \"a\", "}}, {"index": 0, "function": {"arguments": "\"df "}}, {"index": 1, "function": {"arguments": "\"content\": "}}]}},
+      {"delta": {"tool_calls": [{"index": 1, "function": {"arguments": "\"b"}}, {"index": 0, "function": {"arguments": "-h\"}"}}, {"index": 1, "function": {"arguments": "\"}"}}]}},
+      {"delta": {}, "finish_reason": "tool_calls"}
+    ],
+    "calls": [{"id": "call_g1", "name": "bash", "args": {"command": "df -h"}}, {"id": "call_g2", "name": "write_file", "args": {"path": "a", "content": "b"}}]
+  },
+  {
+    "name": "name_in_fragments",
+    "about": "The name itself arrives in fragments, two of them in one frame.",
+    "frames": [
+      {"delta": {"role": "assistant", "tool_calls": [{"index": 0, "id": "call_h1", "type": "function", "function": {"name": "wri"}}]}},
+      {"delta": {"tool_calls": [{"index": 0, "function": {"name": "te_"}}, {"index": 0, "id": "call_h1", "function": {"name": "file", "arguments": "{\"path\": \"n\", \"content\": \"\"}"}}]}},
+      {"delta": {}, "finish_reason": "stop"}
+    ],
+    "calls": [{"id": "call_h1", "name": "write_file", "args": {"path": "n", "content": ""}}]
+  }
+]
