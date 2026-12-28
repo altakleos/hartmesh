@@ -431,7 +431,8 @@ async def test_a_start_by_hand_that_is_skipped_has_a_record_of_its_own(company, 
 
 @pytest.mark.asyncio
 async def test_three_dates_missed_while_the_server_was_down_are_one_late_piece(company):
-    due = datetime.now(UTC).replace(hour=9, minute=0, second=0, microsecond=0) - timedelta(days=21 + datetime.now(UTC).weekday())
+    # A day of the weekly schedule, four weeks before the one three days ahead: three dates have passed since.
+    due = datetime.now(UTC).replace(hour=9, minute=0, second=0, microsecond=0) - timedelta(days=25)
     await company.give(next_run_at=due)
     await company.poll(2)
     ((time, piece),) = await company.history()
