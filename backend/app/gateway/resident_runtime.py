@@ -913,7 +913,12 @@ class ResidentRuntime:
 
             async def reconcile():
                 nonlocal claim, identity, generation, enabled
-                outdated = ()
+                # Another closer, such as the operator's command, tells this process
+                # nothing and may record its closing at any await below. What it
+                # recorded cannot be undone, so this pass finishes that containment,
+                # with its own proof, as the next one would: left pending, one closing
+                # workspace refuses every synth until then.
+                closed, outdated = False, ()
                 if entry is None and claim.container_id is None:
                     return unconfirmed("preparing")
                 if entry is not None:
@@ -930,12 +935,15 @@ class ResidentRuntime:
                     if state.phase == "fenced":
                         if claim.id not in self.registry.retained and claim.id not in self.registry._associated.values() and entry.attachment_id != claim.id and entry.preparation is None and claim.id not in self.attachments.uncontained:
                             raise _ResidentSnapshotChanged(claim.id)
-                        return unconfirmed("containment-unconfirmed")
-                    fresh = replace(claim, phase=state.phase, container_id=state.container_id)
-                    if self.registry._merge_retained(claim, fresh) != fresh:
-                        raise StorageRuntimeUnavailable("Captured attachment phase regressed")
-                    claim = fresh
-                    self.registry.retain(claim)
+                        if claim.id not in self.registry.retained or entry.preparation is not None:
+                            return unconfirmed("containment-unconfirmed")
+                        closed = True
+                    else:
+                        fresh = replace(claim, phase=state.phase, container_id=state.container_id)
+                        if self.registry._merge_retained(claim, fresh) != fresh:
+                            raise StorageRuntimeUnavailable("Captured attachment phase regressed")
+                        claim = fresh
+                        self.registry.retain(claim)
                     if time.monotonic() >= deadline:
                         return unconfirmed("deadline")
                     busy = bool(self.registry.in_flight(identity.id) or self.registry._has_reservation(entry.home_id) or entry.preparation is not None)
@@ -962,7 +970,7 @@ class ResidentRuntime:
                     reason = "run-orphaned"
                 elif identity.status != "active":
                     reason = "operator"
-                elif claim.phase == "active":
+                elif claim.phase == "active" and not closed:
                     touching = [item for item in self.registry.retained.values() if any(resource.space_id == identity.home_id for resource in item.resources)]
                     if len(touching) != 1:
                         return unconfirmed("ambiguous-association")
@@ -988,7 +996,7 @@ class ResidentRuntime:
                                 cause = cause.__cause__
                                 if cause is None:
                                     break
-                            if changed is None:
+                            if changed is None and await self.attachments.fence_reason(claim.id) is None:
                                 raise
                             # This host's own workspace, admitted under settings it no
                             # longer uses; every upgrade changes the network policy.
@@ -997,12 +1005,16 @@ class ResidentRuntime:
                             # Recorded as the run path records a running workspace it
                             # cannot resume, so a release that predates this still
                             # reads the row after a rollback.
-                            outdated = changed.changed
-                            reason = "container-absent"
+                            outdated = () if changed is None else changed.changed
+                            closed = True
                         else:
                             fresh = await self.attachments.retained_attachment(claim.id)
-                            if resumed is None or resumed.id != claim.id or resumed.container_id != claim.container_id or fresh is None:
+                            closed = (fresh is None or fresh.phase != "active") and await self.attachments.fence_reason(claim.id) is not None
+                            if resumed is None or resumed.id != claim.id or resumed.container_id != claim.container_id or (fresh is None and not closed):
                                 raise StorageRuntimeUnavailable("Workspace resume lost its exact retained identity")
+                        if closed:
+                            reason = "container-absent"
+                        else:
                             self.registry.retain(fresh)
                             self.registry.associate(identity, self.registry.retained[claim.id], generation=generation, preserve_idle=home_pending)
                             if home_pending and (observation := self.blocked_file_operations.pop(claim.id, None)) is not None:
