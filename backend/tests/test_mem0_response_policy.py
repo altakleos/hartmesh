@@ -31,6 +31,11 @@ def _read(manager: mem0_manager.Mem0Manager, operation: str) -> Any:
     return getattr(manager, operation)(user_id="u1")
 
 
+def _raises(policy: str, operation: str) -> bool:
+    """The policy covers what a run reads; a read of the whole memory fails either way."""
+    return policy == "fail_closed" or operation in {"get_memory", "export_memory"}
+
+
 def _empty(operation: str) -> Any:
     if operation in {"get_context", "aget_context"}:
         return ""
@@ -59,7 +64,7 @@ def test_malformed_recall_honors_read_policy(monkeypatch: pytest.MonkeyPatch, po
         return httpx.Response(200, content=payload if isinstance(payload, bytes) else json.dumps(payload), headers={"Content-Type": "application/json"})
 
     with closing(_manager(monkeypatch, policy, handler)) as manager:
-        if policy == "fail_closed":
+        if _raises(policy, operation):
             with pytest.raises(MemoryReadError) as caught:
                 _read(manager, operation)
             assert isinstance(caught.value.__cause__, Mem0APIError)
@@ -106,14 +111,11 @@ def test_malformed_later_page_does_not_return_partial_memories(monkeypatch: pyte
         return httpx.Response(200, content=body)
 
     with closing(_manager(monkeypatch, policy, handler)) as manager:
-        if policy == "fail_closed":
-            with pytest.raises(MemoryReadError) as caught:
-                manager.get_memory(user_id="u1")
-            assert isinstance(caught.value.__cause__, Mem0APIError)
-            if b"\xff" in body:
-                assert isinstance(caught.value.__cause__.__cause__, UnicodeDecodeError)
-        else:
-            assert manager.get_memory(user_id="u1") == {"facts": []}
+        with pytest.raises(MemoryReadError) as caught:
+            manager.get_memory(user_id="u1")
+        assert isinstance(caught.value.__cause__, Mem0APIError)
+        if b"\xff" in body:
+            assert isinstance(caught.value.__cause__.__cause__, UnicodeDecodeError)
     assert pages == [1, 2]
 
 
@@ -233,7 +235,7 @@ def test_deep_json_honors_read_policy(monkeypatch: pytest.MonkeyPatch, policy: s
                 return asyncio.run(manager.asearch("preference", user_id="u1"))
             return _read(manager, operation)
 
-        if policy == "fail_closed":
+        if _raises(policy, operation):
             with pytest.raises(MemoryReadError) as caught:
                 read()
             assert isinstance(caught.value.__cause__, Mem0APIError)
@@ -254,13 +256,10 @@ def test_deep_json_later_page_rejects_partial_memories(monkeypatch: pytest.Monke
         return httpx.Response(200, content=_deep_json_body())
 
     with closing(_manager(monkeypatch, policy, handler)) as manager:
-        if policy == "fail_closed":
-            with pytest.raises(MemoryReadError) as caught:
-                manager.get_memory(user_id="u1")
-            assert isinstance(caught.value.__cause__, Mem0APIError)
-            assert isinstance(caught.value.__cause__.__cause__, RecursionError)
-        else:
-            assert manager.get_memory(user_id="u1") == {"facts": []}
+        with pytest.raises(MemoryReadError) as caught:
+            manager.get_memory(user_id="u1")
+        assert isinstance(caught.value.__cause__, Mem0APIError)
+        assert isinstance(caught.value.__cause__.__cause__, RecursionError)
     assert pages == [1, 2]
 
 
@@ -347,7 +346,7 @@ def test_structure_errors_identify_source_without_record_content(monkeypatch: py
         return httpx.Response(200, json=payload)
 
     with closing(_manager(monkeypatch, policy, handler)) as manager:
-        if policy == "fail_closed":
+        if _raises(policy, operation):
             with pytest.raises(MemoryReadError) as caught:
                 _read(manager, operation)
             assert isinstance(caught.value.__cause__, Mem0APIError)
@@ -398,16 +397,13 @@ def test_listing_response_errors_identify_page_without_content(monkeypatch: pyte
         return httpx.Response(200, content=body)
 
     with closing(_manager(monkeypatch, policy, handler)) as manager:
-        if policy == "fail_closed":
-            with pytest.raises(MemoryReadError) as caught:
-                manager.get_memory(user_id="u1")
-            assert isinstance(caught.value.__cause__, Mem0APIError)
-            if cause_type is not None:
-                assert isinstance(caught.value.__cause__.__cause__, cause_type)
-            message = str(caught.value)
-        else:
-            assert manager.get_memory(user_id="u1") == {"facts": []}
-            message = caplog.text
+        with pytest.raises(MemoryReadError) as caught:
+            manager.get_memory(user_id="u1")
+        assert isinstance(caught.value.__cause__, Mem0APIError)
+        if cause_type is not None:
+            assert isinstance(caught.value.__cause__.__cause__, cause_type)
+        message = str(caught.value)
+        assert f"POST /v3/memories/ page={failed_page}" in caplog.text
     assert pages == list(range(1, failed_page + 1))
     assert f"POST /v3/memories/ page={failed_page}" in message
     assert "synthetic-private-content" not in message

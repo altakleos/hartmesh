@@ -87,8 +87,8 @@ def test_invalid_record_fields_follow_read_policy(monkeypatch: pytest.MonkeyPatc
     # A valid earlier record must not escape as partial success when a later one is invalid.
     records = [_record(id="valid"), _record(id="invalid", **{field: value})]
     with _manager(monkeypatch, records, policy) as (manager, requests):
-        if policy == "fail_open":
-            assert _read(manager, operation) == ([] if operation in {"search", "asearch"} else {"facts": []})
+        if policy == "fail_open" and operation in {"search", "asearch"}:
+            assert _read(manager, operation) == []
             assert field in caplog.text
             assert "record id=invalid" in caplog.text
         else:
@@ -98,6 +98,9 @@ def test_invalid_record_fields_follow_read_policy(monkeypatch: pytest.MonkeyPatc
             assert "record id=invalid" in str(error.value)
             assert PRIVATE_CONTENT not in str(error.value)
             assert "private-" not in str(error.value)
+            if operation in {"get_memory", "export_memory"}:
+                assert field in caplog.text
+                assert "record id=invalid" in caplog.text
         assert len(requests) == 1  # Read errors do not introduce a retry.
     assert PRIVATE_CONTENT not in caplog.text
     assert "private-" not in caplog.text
@@ -126,11 +129,8 @@ def test_valid_records_and_optional_defaults_keep_scope(monkeypatch: pytest.Monk
 @pytest.mark.parametrize("policy", POLICIES)
 def test_bad_record_on_later_page_cannot_return_partial_memory(monkeypatch: pytest.MonkeyPatch, operation: str, policy: str) -> None:
     with _manager(monkeypatch, [_record()], policy, later_page=[_record(id="later", score="invalid")]) as (manager, requests):
-        if policy == "fail_open":
-            assert _read(manager, operation) == {"facts": []}
-        else:
-            with pytest.raises(MemoryReadError, match="score"):
-                _read(manager, operation)
+        with pytest.raises(MemoryReadError, match="score"):
+            _read(manager, operation)
         assert [request.url.params["page"] for request in requests] == ["1", "2"]
 
 
@@ -160,17 +160,14 @@ def test_record_policy_through_memory_routes(monkeypatch: pytest.MonkeyPatch, ca
         monkeypatch.setattr(memory, "get_memory_manager", lambda: manager)
         with TestClient(app, raise_server_exceptions=False) as client:
             response = client.get(path, params={"agent_name": "Research-Agent", "user_id": "untrusted-user"})
-        if invalid and policy == "fail_closed":
-            # The existing router leaves MemoryReadError unhandled. Preserve
-            # its generic 500 rather than inventing a new HTTP error contract.
-            assert response.status_code == 500
-            assert response.text == "Internal Server Error"
+        if invalid:
+            assert response.status_code == 503
+            assert response.json() == {"detail": "The memory could not be read. Try again later."}
         else:
             assert response.status_code == 200
             facts = response.json()["facts"]
-            assert [fact["id"] for fact in facts] == ([] if invalid else ["m1"])
-            if facts:
-                assert facts[0]["confidence"] == 0.75
+            assert [fact["id"] for fact in facts] == ["m1"]
+            assert facts[0]["confidence"] == 0.75
         assert len(requests) == 1
         assert json.loads(requests[0].content)["filters"] == {"AND": [{"user_id": str(user.id)}, {"agent_id": "Research-Agent"}]}
     assert "private-" not in response.text
@@ -188,14 +185,15 @@ def test_record_policy_through_memory_tool_handlers(monkeypatch: pytest.MonkeyPa
         monkeypatch.setattr(tools, "get_memory_manager", lambda: manager)
         raw = tools.memory_search_tool.func(runtime, "preferences") if tool_name == "search" else tools.memory_get_tool.func(runtime, "m1")
         result = json.loads(raw)
-        if invalid and policy == "fail_closed":
+        if invalid and tool_name == "get":
+            assert result == {"error": "The memory could not be read."}
+            assert "record id=m1" in caplog.text
+        elif invalid and policy == "fail_closed":
             assert result == {"error": "mem0 read failed: mem0 memory field score must be a finite number (record id=m1)"}
             assert "record id=m1" in caplog.text
         elif tool_name == "search":
             assert result["count"] == (0 if invalid else 1)
             assert [fact["id"] for fact in result["results"]] == ([] if invalid else ["m1"])
-        elif invalid:
-            assert result == {"error": "Fact not found: m1"}
         else:
             assert result["fact"]["id"] == "m1"
         assert len(requests) == 1

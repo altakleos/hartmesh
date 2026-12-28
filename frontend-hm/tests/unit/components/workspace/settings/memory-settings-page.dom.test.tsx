@@ -178,7 +178,9 @@ it("keeps the draft after the save fails and retries the same change once", asyn
 
 it("offers another read without printing the server error", async () => {
   rs.mocked(loadMemory)
-    .mockRejectedValueOnce(new Error("private detail"))
+    .mockRejectedValueOnce(
+      Object.assign(new Error("private detail"), { status: 503 }),
+    )
     .mockResolvedValueOnce(fixture());
   mount();
   await screen.findByText("Memory could not be loaded.");

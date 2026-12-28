@@ -12,7 +12,7 @@ from app.gateway.internal_auth import get_trusted_internal_owner_user_id
 from app.gateway.persistent_writes import run_drained_write
 from app.gateway.secret_masking import mask_secret_values, normalize_config_key
 from app.gateway.storable_text import storable_text
-from deerflow.agents.memory import MemoryConflictError, MemoryCorruptionError, MemoryDuplicateFactIdError, MemoryManager, get_memory_manager
+from deerflow.agents.memory import MemoryConflictError, MemoryCorruptionError, MemoryDuplicateFactIdError, MemoryManager, MemoryReadError, get_memory_manager
 from deerflow.config.agents_config import AGENT_NAME_PATTERN
 from deerflow.config.memory_config import get_memory_config
 from deerflow.config.paths import make_safe_user_id
@@ -252,6 +252,9 @@ async def _get_memory_or_501(
         raise _unsupported_501(manager, label) from None
     except (MemoryConflictError, MemoryCorruptionError) as exc:
         raise _map_memory_manager_error(exc) from exc
+    except MemoryReadError:
+        # The backend logged it; its own message stays out of the answer.
+        raise HTTPException(status_code=503, detail="The memory could not be read. Try again later.") from None
 
 
 class FactCreateRequest(BaseModel):
@@ -387,12 +390,11 @@ async def reload_memory(request: Request, agent_name: str | None = None) -> Memo
             **scope_kwargs,
         )
     except NotImplementedError:
-        # Non-DeerMem backends have no reload concept; fall back to get_memory
-        # (read-only refresh, so degrading is safe and still useful -- vs fact
-        # CRUD writes, which fail loud at 501 since silently no-op'ing a write
-        # would hide data loss). If get_memory is also unsupported (a minimal
-        # backend with no full doc), surface 501 rather than a raw 500: reads
-        # degrade only when there is a doc to degrade to.
+        # Non-DeerMem backends have no reload concept; fall back to get_memory,
+        # which only reads (fact CRUD writes fail loud at 501 instead, since
+        # silently no-op'ing a write would hide data loss). A failed read is 503.
+        # If get_memory is also unsupported (a minimal backend with no full
+        # doc), surface 501 rather than a raw 500.
         memory_data = await _get_memory_or_501(
             manager,
             user_id,

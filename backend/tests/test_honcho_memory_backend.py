@@ -707,19 +707,14 @@ class TestHonchoManagerRead:
         assert doc["lastUpdated"]
         assert fake.calls == []
 
-    def test_get_memory_fail_open_by_default(self):
-        mgr, fake = _manager()
+    @pytest.mark.parametrize("policy", ["fail_open", "fail_closed"])
+    @pytest.mark.parametrize("error", [HonchoRequestError, RuntimeError])
+    def test_get_memory_raises_when_the_read_fails_under_either_policy(self, policy, error):
+        """get_memory() is what a person is shown, so failure_policy.read does not apply."""
+        mgr, fake = _manager(failure_policy={"read": policy})
         fake.raise_on = "representation"
-        doc = mgr.get_memory(user_id="u1")
-        assert doc["facts"] == []
-        assert doc["user"] == {}
-
-    def test_get_memory_fail_closed_raises_contract_error(self):
-        """get_memory() backs the /memory gateway endpoint — a recall op, so it
-        follows failure_policy.read like get_context() and search()."""
-        mgr, fake = _manager(failure_policy={"read": "fail_closed"})
-        fake.raise_on = "representation"
-        with pytest.raises(MemoryManagerError):
+        fake.raise_exc_cls = error
+        with pytest.raises(MemoryReadError):
             mgr.get_memory(user_id="u1")
 
 

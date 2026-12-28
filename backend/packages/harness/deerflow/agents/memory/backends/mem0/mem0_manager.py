@@ -376,10 +376,14 @@ class Mem0Manager(MemoryManager):
         filters = _build_filters(user_id=user_id, agent_name=agent_name)
         if filters is None:
             return {"facts": []}
-        return self._read_or_fallback(
-            {"facts": []},
-            lambda: {"facts": [_to_fact(record) for record in self._client.list_memories(filters=filters)]},
-        )
+        # Somebody asked to see the memory, and an empty one would claim there is
+        # none: ``failure_policy.read`` decides about what a run reads, not this.
+        try:
+            return {"facts": [_to_fact(record) for record in self._client.list_memories(filters=filters)]}
+        except Mem0APIError as e:
+            diagnostic = e if isinstance(e, Mem0ResponseError) else type(e).__name__
+            logger.warning("mem0 read failed (%s); the memory is reported as unreadable", diagnostic)
+            raise MemoryReadError(f"mem0 read failed: {e}") from e
 
     def export_memory(
         self,
