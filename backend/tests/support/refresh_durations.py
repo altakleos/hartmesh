@@ -2,7 +2,9 @@
 
 The shard plan (tests/support/file_shards.py) weighs a file with no record as an
 average one, so new slow tests pile into one shard until the record is rebuilt.
-Download a few complete runs, each into its own directory, then, from backend/:
+Download a few complete runs of pull requests, the merge queue or a release, each into
+its own directory (a run after a merge holds the SQLite cases alone, and would drop the
+records of the rest), then, from backend/:
 
     gh run download RUN_ID -p 'backend-unit-shard-*' -D /tmp/run-RUN_ID
     python tests/support/refresh_durations.py /tmp/run-*

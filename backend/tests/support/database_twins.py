@@ -83,7 +83,8 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
 def pytest_runtest_makereport(item: pytest.Item, call: pytest.CallInfo):
     outcome = yield
     report = outcome.get_result()
-    if report.skipped and not hasattr(report, "wasxfail") and item.nodeid in item.config.stash.get(_GUARDED, frozenset()):
+    # An expected failure is reported as skipped too, and proves no more on PostgreSQL.
+    if report.skipped and item.nodeid in item.config.stash.get(_GUARDED, frozenset()):
         reason = report.longrepr[-1] if isinstance(report.longrepr, tuple) else str(report.longrepr)
         report.outcome = "failed"
         report.longrepr = f"{reason}\nThis run left out the SQLite case of this test, so neither database ran it. Add the test to {STAYS} with the reason."

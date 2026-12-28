@@ -139,6 +139,22 @@ def test_a_postgres_test_that_skips_after_its_sqlite_run_was_left_out_fails(tmp_
     assert _pytest(tmp_path, None).returncode == 0
 
 
+XFAIL_ON_POSTGRES = """
+import pytest
+
+@pytest.mark.parametrize("database", ["sqlite", "postgres"])
+def test_expected_to_fail_on_postgres(database):
+    if database == "postgres":
+        pytest.xfail("known")
+"""
+
+
+def test_an_expected_failure_on_postgres_does_not_stand_in_for_sqlite(tmp_path):
+    _project(tmp_path, XFAIL_ON_POSTGRES)
+    result = _pytest(tmp_path, "skip")
+    assert result.returncode == 1 and "tests/sqlite_stays.txt" in result.stdout, result.stdout + result.stderr
+
+
 def test_a_retry_of_one_test_is_not_filtered(tmp_path):
     _project(tmp_path, SUITE)
     (tmp_path / "one").write_text(json.dumps("tests/test_x.py::test_both[sqlite]"), encoding="utf-8")
