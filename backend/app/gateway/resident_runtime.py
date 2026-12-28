@@ -70,6 +70,7 @@ class ResidentRuntime:
         self._qualification_revision = 0
         self._closing_tasks = None
         self._closing = False
+        self._passed_over = {}
         self._operations = set()
         self.accounting_retry = False
         self._startup_claims = None
@@ -864,6 +865,20 @@ class ResidentRuntime:
                 raise _ResidentSnapshotChanged(claim.id)
             self.registry.retain(claim)
 
+        def pass_over(claim):
+            # A person's save, pause or deletion closes this workspace in this process now.
+            # That closing holds the reservation a second one needs, and answers for the
+            # container itself: its place stays counted, and only its proof lets this check grant readiness.
+            closing = self.attachments.closing.get(claim.id)
+            if closing is None:
+                return False
+            keep(claim)
+            self._passed_over[claim.id] = closing
+            closing.remove_done_callback(self._closing_ended)
+            closing.add_done_callback(self._closing_ended)
+            return True
+
+        self._passed_over = {}
         runs = await self.inventory_runs()
         foreign_instances = {row.get("metadata", {}).get("agent_instance_id") for row in runs if row["run_id"] in self.foreign_run_blocks}
         foreign_instances.discard(None)
@@ -903,6 +918,8 @@ class ResidentRuntime:
             owners = [owner for resource in claim.resources for owner in by_home.get(resource.space_id, ())]
             if len(owners) != 1:
                 keep(claim)
+            if pass_over(claim):
+                continue
             claim_orphaned = orphaned | startup_orphaned if claim.id in self._startup_claims else orphaned
             if time.monotonic() >= deadline:
                 keep(claim)
@@ -1038,6 +1055,8 @@ class ResidentRuntime:
                             return True
                 else:
                     reason = "container-absent"
+                if claim.id in self.attachments.closing:
+                    return unconfirmed("closing")
                 # The Home fence stays installed through the awaited effect.
                 # Recheck submitted activity after qualification/config awaits.
                 if entry is not None and (self.registry.in_flight(identity.id) or self.registry._has_reservation(entry.home_id) or entry.preparation is not None):
@@ -1059,7 +1078,7 @@ class ResidentRuntime:
                             confirmed = await reconcile()
                         finally:
                             entry.reconciling = False
-                if not confirmed:
+                if not confirmed and not pass_over(claim):
                     self._invalidate_workspace("reconcile-" + refusal)
                     logger.warning(
                         "agents: attachment unqualified (active=%s; cid_present=%s; retained_equal=%s; preparation=%s)",
@@ -1072,6 +1091,8 @@ class ResidentRuntime:
             except (_ResidentSnapshotChanged, _ResidentAccountingChanged):
                 raise
             except Exception as exc:
+                if pass_over(claim):
+                    continue
                 keep(claim)
                 self._invalidate_workspace("reconcile-error")
                 # Every pass repeats this, at least once a minute, so a stalled start names its cause.
@@ -1160,6 +1181,9 @@ class ResidentRuntime:
         if not qualified:
             self._invalidate_workspace("refresh-storage")
             return False
+        if not all(closing.done() and closing.result() for closing in self._passed_over.values()):
+            # Not proved gone: this check may keep readiness, never grant it. _closing_ended withdraws it after a failure.
+            return self.workspace_qualified
         # One owning-loop publication after all awaited checks. Reconciliation
         # cannot reopen the provider lifecycle or certify fresh accounting.
         try:
@@ -1173,6 +1197,16 @@ class ResidentRuntime:
             self._invalidate_workspace("refresh-publication")
             raise
         return True
+
+    def _closing_ended(self, closing):
+        """A closing some check passed over has ended: one not proved holds every synth at once."""
+        from app.gateway.storage_spaces import recheck_after_maintenance
+
+        if self._closing or self.app.state.resident_runtime is not self:
+            return
+        if not closing.result():
+            self._invalidate_workspace("closing-unproved")
+        recheck_after_maintenance(self.app)
 
     async def settle_pending(self, *, startup=False):
         """Settle only drained attempts; an unknown commit keeps its charge."""

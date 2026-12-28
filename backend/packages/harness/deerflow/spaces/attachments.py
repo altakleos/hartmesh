@@ -10,7 +10,7 @@ import logging
 import re
 import uuid
 from collections.abc import Awaitable, Callable, Sequence
-from contextlib import AsyncExitStack, ExitStack
+from contextlib import AsyncExitStack, ExitStack, contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -134,6 +134,23 @@ class SpaceAttachments:
         files.attachments = self
         self.on_contained: Callable[[str, Sequence[str], str], Awaitable[None]] | None = None
         self.uncontained: dict[str, str] = {}
+        # Each retirement this process runs now, by attachment: True once proved gone, False once it ended any other way.
+        self.closing: dict[str, asyncio.Future[bool]] = {}
+
+    @contextmanager
+    def _track_closing(self):
+        started, proved = {}, set()
+
+        def begin(identifier):
+            started[identifier] = self.closing[identifier] = asyncio.get_running_loop().create_future()
+
+        try:
+            yield begin, proved
+        finally:
+            for identifier, closing in started.items():
+                if self.closing.get(identifier) is closing:
+                    del self.closing[identifier]
+                closing.set_result(identifier in proved)
 
     def _views(self, resources, volumes):
         from deerflow.spaces.native_resident_evidence import NativeResidentRoot
@@ -735,7 +752,7 @@ class SpaceAttachments:
             self.files._operation_id(operation_id)
         exemption = (space_id, operation_id) if operation_id is not None else None
 
-        async def perform():
+        async def perform(begin_closing, proved):
             token = _operation.set(("retire", None))
             requests = {space_id: (Permission.ADMIN, expected_generation)}
             callback_rejected = False
@@ -784,6 +801,8 @@ class SpaceAttachments:
                                 continue
                             self._record_closure(record, kind="human", subject_id=actor.subject_id, reason=reason)
                             record.phase = "fence_pending"
+                            # Before the commit, so nobody reads the record without finding its closing here.
+                            begin_closing(record.id)
                     await guarded.aclose()
                     confirmed = []
                     async with self.registry.host_locked(parent_ids) as (session, parents):
@@ -818,5 +837,10 @@ class SpaceAttachments:
             # SQL and the retirement guard are released before consumer code.
             for attachment_id, stored_reason in confirmed:
                 await self._notify_contained(attachment_id, sorted(fact[0] for fact in scope[attachment_id]), stored_reason)
+                proved.add(attachment_id)
 
-        await await_drained(perform())
+        async def tracked():
+            with self._track_closing() as (begin_closing, proved):
+                await perform(begin_closing, proved)
+
+        await await_drained(tracked())
