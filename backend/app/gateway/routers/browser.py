@@ -271,7 +271,9 @@ async def browser_stream(websocket: WebSocket, thread_id: ThreadId) -> None:
         reset_current_user(token)
         return
 
-    open_stream = OpenStream(user.id, lambda: websocket.close(code=4401))
+    # Without its token, so a password change never moves it to the new session: it has no end of its own,
+    # and whoever holds a copy of the cookie would go on steering the browser. The page connects again by itself.
+    open_stream = OpenStream(user.id, lambda: websocket.close(code=4401), session=(None, getattr(user, "token_version", None)))
 
     async def _pump_frames() -> None:
         while True:
@@ -370,6 +372,8 @@ async def browser_stream(websocket: WebSocket, thread_id: ThreadId) -> None:
             try:
                 raw = await websocket.receive_text()
             except (WebSocketDisconnect, RuntimeError):
+                return
+            if open_stream.ended:  # The other side has not answered the closing yet, and still sends.
                 return
             try:
                 event = json.loads(raw)

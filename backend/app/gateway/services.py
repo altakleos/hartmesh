@@ -4437,10 +4437,10 @@ async def sse_consumer(
     disconnect_observed = False
     expired_heartbeat_seen = False
     stream_entry_seen = False
-    reader = OpenStream(getattr(getattr(getattr(request, "state", None), "user", None), "id", ""))
+    reader = OpenStream.of_request(request)
     try:
         async for entry in bridge.subscribe(record.run_id, last_event_id=last_event_id):
-            # Turned off meanwhile: seen at the next entry, a heartbeat at the latest.
+            # Turned off or signed out meanwhile: seen at the next entry, a heartbeat at the latest.
             if reader.ended or await request.is_disconnected():
                 disconnect_observed = True
                 break

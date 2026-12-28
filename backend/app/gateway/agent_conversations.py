@@ -9,6 +9,7 @@ from fastapi import HTTPException
 
 from app.gateway.auth_disabled import AUTH_SOURCE_INTERNAL, AUTH_SOURCE_PAT
 from app.gateway.internal_auth import get_trusted_internal_owner_user_id
+from app.gateway.open_streams import OpenStream
 from app.gateway.refusals import SynthUnavailable
 from app.gateway.request_path import get_request_route_path
 from deerflow.agent_instances.contract import AgentDenied, AssignmentConversation
@@ -188,8 +189,8 @@ def _chunk_without_context(chunk):
     return cleaned.encode("utf-8") if isinstance(chunk, bytes) else cleaned
 
 
-async def _require_still(request, thread_id):
-    """``require_conversation`` before one frame of a stream it admitted, with all it reads in one statement."""
+async def _require_still(request, thread_id, stream):
+    """``require_conversation`` before one frame of a stream it admitted, and that the session is not ended, with all it reads in one statement."""
     authority = _authority(request)
     instances = authority.instances if isinstance(authority, AgentConversations) else None
     if instances is not None and callable(getattr(instances.directory.human, "beside", None)):
@@ -198,7 +199,7 @@ async def _require_still(request, thread_id):
         except HTTPException:
             pass  # What this means depends on the thread, which ``require_conversation`` asks first.
         else:
-            if await authority.still_allowed(actor=actor, thread_id=thread_id) is False:
+            if await authority.still_allowed(actor=actor, thread_id=thread_id, session_over=stream.session_over) is False:
                 raise SynthUnavailable()
             return
     await require_conversation(request, thread_id)
@@ -211,15 +212,17 @@ def guard_response(request, response):
         return response
 
     async def admitted_body():
+        stream = OpenStream.of_request(request)
         try:
             async for chunk in iterator:
                 try:
-                    await _require_still(request, thread_id)
+                    await _require_still(request, thread_id, stream)
                 except HTTPException:
                     return
                 if (cleaned := _chunk_without_context(chunk)) is not None:
                     yield cleaned
         finally:
+            stream.over()
             close = getattr(iterator, "aclose", None)
             if close is not None:
                 await close()

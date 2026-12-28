@@ -1,9 +1,10 @@
 """What only this process can end for somebody whose account is off.
 
 Streams it is sending, an export it prepared, tool sessions and browsers it
-keeps, and the sandboxes it owns. Every Gateway process looks by itself, at the
-people it holds something for, so nobody has to tell it, and a process that
-starts holds nothing.
+keeps, and the sandboxes it owns. Of somebody whose account is on it ends the
+streams opened with a session that has been ended, and nothing else. Every
+Gateway process looks by itself, at the people it holds something for, so nobody
+has to tell it, and a process that starts holds nothing.
 """
 
 from __future__ import annotations
@@ -94,15 +95,18 @@ class HereEnds:
         threads = browsers.threads() if browsers is not None else []
         held = open_streams.owners() | sessions.owners() | (exports.owners() if exports is not None else set())
         off: set[str] = set()
+        versions: dict[str, int] = {}
         async with self._reach.sf() as session:
             browsing = dict((await session.execute(select(ThreadMetaRow.thread_id, ThreadMetaRow.user_id).where(ThreadMetaRow.thread_id.in_(threads)))).tuples().all()) if threads else {}
             held |= {owner for owner in browsing.values() if owner}
             if held:
                 for row in await session.scalars(select(UserRow).where(UserRow.id.in_(held))):
+                    versions[row.id] = row.token_version
                     if row.released_at is not None or await disabled_at(session, row) is not None:
                         off.add(row.id)
             work = AccountWorkRow
             stopping = dict((await session.execute(select(work.account_id, work.state).where(work.kind != RESTORING))).tuples().all())
+        open_streams.end_older_sessions(versions)
         if off:
             open_streams.end_for_owners(off)
             if exports is not None:

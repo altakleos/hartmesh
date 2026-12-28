@@ -53,6 +53,7 @@ from app.gateway.auth.session_cookie_state import SKIP_AUTH_CSRF_COOKIE_STATE_AT
 from app.gateway.auth.user_provisioning import get_or_provision_oidc_user
 from app.gateway.csrf_middleware import CSRF_COOKIE_NAME, _request_origin, auth_csrf_cookie_settings, generate_csrf_token, is_secure_request
 from app.gateway.deps import get_current_user_from_request, get_local_provider, require_admin_user
+from app.gateway.open_streams import session_replaced
 from app.gateway.storable_text import storable_text
 from app.gateway.storage_spaces import assign_created_account
 from app.gateway.utils import constant_time_equals, sanitize_log_param
@@ -665,15 +666,18 @@ async def change_password(request: Request, response: Response, body: ChangePass
         existing = await provider.get_user_by_email(body.new_email)
         if existing and str(existing.id) != str(user.id):
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=AuthErrorResponse(code=AuthErrorCode.EMAIL_ALREADY_EXISTS, message="Email already in use").model_dump())
-    try:
-        updated = await provider.replace_password(user, await hash_password_async(body.new_password), new_email=body.new_email)
-    except ValueError as exc:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=AuthErrorResponse(code=AuthErrorCode.EMAIL_ALREADY_EXISTS, message="Email already in use").model_dump()) from exc
-    if updated is None:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=AuthErrorResponse(code=AuthErrorCode.INVALID_CREDENTIALS, message="Credentials changed during this request. Sign in again before retrying.").model_dump())
-
-    # Re-issue cookie with new token_version
-    token = create_access_token(str(updated.id), token_version=updated.token_version)
+    new_hash = await hash_password_async(body.new_password)
+    # This browser gets a new session below, so the answers it is reading go on; those of every other session end.
+    with session_replaced(request.cookies.get("access_token"), user.token_version + 1) as replaced:
+        try:
+            updated = await provider.replace_password(user, new_hash, new_email=body.new_email)
+        except ValueError as exc:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=AuthErrorResponse(code=AuthErrorCode.EMAIL_ALREADY_EXISTS, message="Email already in use").model_dump()) from exc
+        if updated is None:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=AuthErrorResponse(code=AuthErrorCode.INVALID_CREDENTIALS, message="Credentials changed during this request. Sign in again before retrying.").model_dump())
+        # Re-issue cookie with new token_version
+        token = create_access_token(str(updated.id), token_version=updated.token_version)
+        replaced(token)
     _set_session_cookie(response, token, request, remember_me=body.remember_me)
     _set_csrf_cookie(response, request)
 
