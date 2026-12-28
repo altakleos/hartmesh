@@ -689,7 +689,8 @@ class ResidentRuntime:
         accounting_refreshed = False
         for refresh in range(2):
             try:
-                pending = await self._reconcile_rows(attachment_ids=attachment_ids, deadline=deadline)
+                with self.registry.watch_contained() as gone:
+                    pending = await self._reconcile_rows(attachment_ids=attachment_ids, deadline=deadline, gone=gone)
                 if accounting_refreshed:
                     require_binding()
                 return pending
@@ -846,8 +847,23 @@ class ResidentRuntime:
         logger.warning("agents: closed idle workspace %s after an original resource disappeared", claim.id)
         return True
 
-    async def _reconcile_rows(self, *, attachment_ids=None, deadline):
+    async def _reconcile_rows(self, *, attachment_ids=None, deadline, gone=frozenset()):
         """Associate only unique qualified Homes; preserve foreign live owners."""
+
+        def keep(claim):
+            # A claim comes from this pass's snapshot. One proved gone since then,
+            # also by a containment that outlasted the deadline, has freed its place:
+            # retained again, it would hold that place and its Home until a restart.
+            if claim.id not in gone:
+                self.registry.retain(claim)
+
+        def keep_open(claim):
+            # Read as open a moment ago. Proved gone since, nothing is left to qualify,
+            # and a second scan reads what took its place.
+            if claim.id in gone:
+                raise _ResidentSnapshotChanged(claim.id)
+            self.registry.retain(claim)
+
         runs = await self.inventory_runs()
         foreign_instances = {row.get("metadata", {}).get("agent_instance_id") for row in runs if row["run_id"] in self.foreign_run_blocks}
         foreign_instances.discard(None)
@@ -886,10 +902,10 @@ class ResidentRuntime:
         for claim in claims:
             owners = [owner for resource in claim.resources for owner in by_home.get(resource.space_id, ())]
             if len(owners) != 1:
-                self.registry.retain(claim)
+                keep(claim)
             claim_orphaned = orphaned | startup_orphaned if claim.id in self._startup_claims else orphaned
             if time.monotonic() >= deadline:
-                self.registry.retain(claim)
+                keep(claim)
                 self._invalidate_workspace("reconcile-deadline")
                 pending.append(claim.id)
                 continue
@@ -899,7 +915,7 @@ class ResidentRuntime:
                 continue
             identity, generation = owners[0] if owners else (None, None)
             if identity is not None and identity.id in foreign_instances:
-                self.registry.retain(claim)
+                keep(claim)
                 self._invalidate_workspace("reconcile-foreign")
                 pending.append(claim.id)
                 continue
@@ -913,7 +929,12 @@ class ResidentRuntime:
 
             async def reconcile():
                 nonlocal claim, identity, generation, enabled
-                outdated = ()
+                # Another closer, such as the operator's command, tells this process
+                # nothing and may record its closing at any await below. What it
+                # recorded cannot be undone, so this pass finishes that containment,
+                # with its own proof, as the next one would: left pending, one closing
+                # workspace refuses every synth until then.
+                closed, outdated = False, ()
                 if entry is None and claim.container_id is None:
                     return unconfirmed("preparing")
                 if entry is not None:
@@ -925,17 +946,20 @@ class ResidentRuntime:
                     # can fill a previously absent CID; a marker alone proves
                     # no worker completion and never permits admission.
                     if claim.container_id is None and (claim.phase != "pending" or state.phase != "active" or state.container_id is None or entry.preparation is not None):
-                        self.registry.retain(claim)
+                        keep(claim)
                         return unconfirmed("preparing")
                     if state.phase == "fenced":
                         if claim.id not in self.registry.retained and claim.id not in self.registry._associated.values() and entry.attachment_id != claim.id and entry.preparation is None and claim.id not in self.attachments.uncontained:
                             raise _ResidentSnapshotChanged(claim.id)
-                        return unconfirmed("containment-unconfirmed")
-                    fresh = replace(claim, phase=state.phase, container_id=state.container_id)
-                    if self.registry._merge_retained(claim, fresh) != fresh:
-                        raise StorageRuntimeUnavailable("Captured attachment phase regressed")
-                    claim = fresh
-                    self.registry.retain(claim)
+                        if claim.id not in self.registry.retained or entry.preparation is not None:
+                            return unconfirmed("containment-unconfirmed")
+                        closed = True
+                    else:
+                        fresh = replace(claim, phase=state.phase, container_id=state.container_id)
+                        if self.registry._merge_retained(claim, fresh) != fresh:
+                            raise StorageRuntimeUnavailable("Captured attachment phase regressed")
+                        claim = fresh
+                        keep_open(claim)
                     if time.monotonic() >= deadline:
                         return unconfirmed("deadline")
                     busy = bool(self.registry.in_flight(identity.id) or self.registry._has_reservation(entry.home_id) or entry.preparation is not None)
@@ -962,7 +986,7 @@ class ResidentRuntime:
                     reason = "run-orphaned"
                 elif identity.status != "active":
                     reason = "operator"
-                elif claim.phase == "active":
+                elif claim.phase == "active" and not closed:
                     touching = [item for item in self.registry.retained.values() if any(resource.space_id == identity.home_id for resource in item.resources)]
                     if len(touching) != 1:
                         return unconfirmed("ambiguous-association")
@@ -988,7 +1012,7 @@ class ResidentRuntime:
                                 cause = cause.__cause__
                                 if cause is None:
                                     break
-                            if changed is None:
+                            if changed is None and await self.attachments.fence_reason(claim.id) is None:
                                 raise
                             # This host's own workspace, admitted under settings it no
                             # longer uses; every upgrade changes the network policy.
@@ -997,13 +1021,17 @@ class ResidentRuntime:
                             # Recorded as the run path records a running workspace it
                             # cannot resume, so a release that predates this still
                             # reads the row after a rollback.
-                            outdated = changed.changed
-                            reason = "container-absent"
+                            outdated = () if changed is None else changed.changed
+                            closed = True
                         else:
                             fresh = await self.attachments.retained_attachment(claim.id)
-                            if resumed is None or resumed.id != claim.id or resumed.container_id != claim.container_id or fresh is None:
+                            closed = (fresh is None or fresh.phase != "active") and await self.attachments.fence_reason(claim.id) is not None
+                            if resumed is None or resumed.id != claim.id or resumed.container_id != claim.container_id or (fresh is None and not closed):
                                 raise StorageRuntimeUnavailable("Workspace resume lost its exact retained identity")
-                            self.registry.retain(fresh)
+                        if closed:
+                            reason = "container-absent"
+                        else:
+                            keep_open(fresh)
                             self.registry.associate(identity, self.registry.retained[claim.id], generation=generation, preserve_idle=home_pending)
                             if home_pending and (observation := self.blocked_file_operations.pop(claim.id, None)) is not None:
                                 return await self._close_for_file_settlement(observation, identity, entry, claim, deadline)
@@ -1044,7 +1072,7 @@ class ResidentRuntime:
             except (_ResidentSnapshotChanged, _ResidentAccountingChanged):
                 raise
             except Exception as exc:
-                self.registry.retain(claim)
+                keep(claim)
                 self._invalidate_workspace("reconcile-error")
                 # Every pass repeats this, at least once a minute, so a stalled start names its cause.
                 logger.exception("agents: workspace %s remains pending, so AI agents stay unavailable (%s)", claim.id, _innermost_cause(exc))

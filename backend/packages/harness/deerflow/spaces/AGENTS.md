@@ -441,7 +441,8 @@ pool probe; preserve other probe entries. Operator adapters reject execution and
 label-based fencing/cleanup. Retain v5 evidence after SQL fencing. The live
 Gateway may retire a prepared record only after confirmed fenced SQL, its canonical
 batch and fresh root/whole-graph absence proof, then perform normal finalization.
-Finished no-record retries recheck journal uncertainty after the final census.
+Finished no-record retries recheck journal uncertainty after the final census; a
+command whose record the Gateway removed meanwhile confirms by the same proof.
 Targeted settlement needs both IDs. Only scheduled settlement observes abandoned
 direct writes under writer exclusion. Before closing, recheck the same pending
 operation, Home generation, idle resident and attachment incarnation under the

@@ -3,6 +3,7 @@
 import asyncio
 import time
 from contextlib import asynccontextmanager
+from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -620,3 +621,223 @@ async def test_a_run_still_settling_its_attempt_is_no_orphan(execution, fixture,
     finally:
         run.task.cancel()
         await asyncio.gather(run.task, return_exceptions=True)
+
+
+async def closing_beside_a_pass(execution, fixture, monkeypatch):
+    """A qualified Gateway, and the operator's command as the other process that closes a workspace."""
+    from app.gateway import storage_spaces as ss
+    from deerflow.agent_instances.bootstrap import BootstrapResult
+
+    _module, app, host, attachments, adapter, claim = await build(execution, fixture, monkeypatch)
+    monkeypatch.setattr(ss, "storage_state", AsyncMock(return_value=ss.StorageState("ready")))
+    monkeypatch.setattr(ss, "get_agents_api_config", lambda: SimpleNamespace(enabled=True, synths=2, synths_per_user=1))
+    monkeypatch.setattr(ss, "hold_present", lambda: False)
+    app.state.chat_storage_host = SimpleNamespace(admission=host.admission)
+    host.coordinator.result = BootstrapResult(True)
+    host._startup_settled = True
+    assert await host.reconcile() is True and (await ss.execution_state(app)).execution == "ready"
+    # It has no callback into the Gateway: only the durable record tells of its closing.
+    return ss, app, host, attachments, adapter, claim, SpaceAttachments(execution[0].agents.files, adapter)
+
+
+def just_before(monkeypatch, attachments, call, act):
+    """Run `act` once, in the gap ahead of the pass's `call`."""
+    original, acted = getattr(attachments, call), []
+
+    async def gap(*args, **kwargs):
+        if not acted:
+            acted.append(True)
+            await act()
+        return await original(*args, **kwargs)
+
+    monkeypatch.setattr(attachments, call, gap)
+    return acted
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("call", "closing"),
+    [("inspect_preparation", "finished"), ("confirm_resident", "recorded"), ("confirm_resident", "finished"), ("retained_attachment", "recorded"), ("retained_attachment", "finished")],
+)
+async def test_a_workspace_the_operator_closes_during_a_pass_leaves_other_synths_available(execution, fixture, monkeypatch, caplog, call, closing):
+    ss, app, host, attachments, adapter, claim, operator = await closing_beside_a_pass(execution, fixture, monkeypatch)
+    recorded, resume = asyncio.Event(), asyncio.Event()
+    registry, transactions = operator.registry, []
+
+    @asynccontextmanager
+    async def held(identifiers):
+        # The first transaction records the closing; the second removes the container.
+        transactions.append(True)
+        if len(transactions) == 2:
+            recorded.set()
+            await resume.wait()
+        async with registry.host_locked(identifiers) as locked:
+            yield locked
+
+    operator.registry = SimpleNamespace(_sf=registry._sf, host_locked=held)
+    command = None
+
+    async def close():
+        nonlocal command
+        command = asyncio.create_task(operator.contain_host(claim.id, "operator"))
+        await asyncio.wait_for(recorded.wait(), 5)
+        if closing == "finished":
+            resume.set()
+            assert await asyncio.wait_for(asyncio.shield(command), 5) is True
+
+    acted = just_before(monkeypatch, attachments, call, close)
+    try:
+        assert await host.reconcile() is True
+        assert acted and (await ss.execution_state(app)).execution == "ready"
+        assert "workspace unqualified" not in caplog.text
+        # Ready because the exact container is proved gone and its place is free, not because it was passed over.
+        assert claim.container_id not in adapter.containers and claim.id not in host.registry.retained
+        assert host.registry.external_slots() == 0
+        async with execution[3]() as session:
+            row = await session.get(SpaceAttachmentRow, claim.id)
+        assert (row.phase, row.fence_reason) == ("fenced", "operator")
+    finally:
+        resume.set()
+        if command is not None:
+            assert await asyncio.wait_for(command, 5) is True
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("obstacle", ["docker", "run"])
+async def test_a_closing_the_pass_cannot_finish_still_holds_every_synth(execution, fixture, monkeypatch, obstacle):
+    """The deployment-wide refusal stands while a container may still run, or while a run still uses it."""
+    ss, app, host, attachments, adapter, claim, operator = await closing_beside_a_pass(execution, fixture, monkeypatch)
+    in_flight = host.registry.in_flight
+
+    async def close():
+        adapter.uncertain = True
+        assert await operator.contain_host(claim.id, "operator") is False
+        if obstacle == "run":
+            adapter.uncertain = False
+            monkeypatch.setattr(host.registry, "in_flight", lambda _id: ("live-run",))
+
+    acted = just_before(monkeypatch, attachments, "confirm_resident", close)
+    assert await host.reconcile() is False
+    assert acted and (await ss.execution_state(app)).reason == "storage-unavailable"
+    assert claim.container_id in adapter.containers and claim.id in host.registry.retained
+    assert host.registry.external_slots() == 1
+    adapter.uncertain = False
+    monkeypatch.setattr(host.registry, "in_flight", in_flight)
+    assert await host.reconcile() is True
+    assert claim.container_id not in adapter.containers and host.registry.external_slots() == 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("read", ["ownerless", "foreign-run", "preparing", "inspected", "confirmed"])
+async def test_a_workspace_proved_gone_is_not_counted_again_from_an_older_read(execution, fixture, monkeypatch, read):
+    """The app closes the workspace right after the pass read it as open; the pass must not count it again."""
+    from sqlalchemy import update
+
+    from deerflow.persistence.agent_instances.model import AgentInstanceRow
+
+    ss, app, host, attachments, _adapter, claim, _operator = await closing_beside_a_pass(execution, fixture, monkeypatch)
+    instance, closed, deadline = execution[1].instance, [], time.monotonic() + 30
+    call = {"inspected": "inspect_preparation", "confirmed": "retained_attachment"}.get(read, "retained_claims")
+    original, foreign = getattr(attachments, call), [{"run_id": "foreign-live", "metadata": {"agent_instance_id": instance.id}}]
+
+    async def older(*args, **kwargs):
+        result = await original(*args, **kwargs)
+        if not closed:
+            closed.append(True)
+            assert await attachments.contain_host(claim.id, "idle") is True
+            assert host.registry.external_slots() == 0
+            if read == "preparing":
+                # Read before its preparation reported a container; it started and closed since.
+                result = tuple(replace(item, phase="pending", container_id=None) for item in result)
+            if read == "inspected":
+                # A run of another Gateway then ends this look before it reaches a containment.
+                app.state.run_store.list_inflight.return_value = foreign
+        return result
+
+    monkeypatch.setattr(attachments, call, older)
+    if read == "ownerless":
+        deadline = time.monotonic()
+        async with execution[3]() as session, session.begin():
+            await session.execute(update(AgentInstanceRow).where(AgentInstanceRow.id == instance.id).values(status="provisioning", home_id=None))
+    elif read == "foreign-run":
+        app.state.run_store.list_inflight.return_value = foreign
+    pending = await ss.reconcile_residents(app, deadline=deadline)
+    # A workspace read as open is looked at again at once; the others wait for the next pass.
+    assert closed and pending == ([] if read in ("inspected", "confirmed") else [claim.id])
+    assert claim.id not in host.registry.retained and host.registry.external_slots() == 0
+    host.registry._require_restored(instance)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("held", ["preparation", "uncertain"])
+async def test_a_closed_workspace_with_another_open_question_stays_pending(execution, fixture, monkeypatch, caplog, held):
+    """A preparation, or an earlier uncertain containment of an uncounted workspace, belongs to another owner."""
+    ss, app, host, attachments, _adapter, claim, operator = await closing_beside_a_pass(execution, fixture, monkeypatch)
+    entry = host.registry.homes[execution[1].instance.home_id]
+
+    async def close():
+        if held == "preparation":
+            assert await operator.contain_host(claim.id, "operator") is True
+            entry.preparation = object()
+        else:
+            assert await attachments.contain_host(claim.id, "idle") is True
+            attachments.uncontained[claim.id] = "idle"
+
+    just_before(monkeypatch, attachments, "inspect_preparation", close)
+    assert await ss.reconcile_residents(app, deadline=time.monotonic() + 30) == [claim.id]
+    assert "workspace unqualified (reconcile-containment-unconfirmed;" in caplog.text
+    assert (claim.id in host.registry.retained) is (held == "preparation")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("case", ["recorded-during", "recorded-before", "unproved", "closed-since-the-snapshot"])
+async def test_a_containment_that_outlasts_the_deadline_keeps_its_place_only_while_unproved(execution, fixture, monkeypatch, case):
+    ss, app, host, attachments, adapter, claim, operator = await closing_beside_a_pass(execution, fixture, monkeypatch)
+    instance, fence, held = execution[1].instance, adapter.fence, []
+    deadline = time.monotonic() + 3
+
+    async def record():
+        adapter.uncertain = True
+        assert await operator.contain_host(claim.id, "operator") is False
+        adapter.uncertain = False
+
+    def slow(container, attachment_id):
+        while (left := deadline - time.monotonic()) > -0.1:
+            time.sleep(max(0.01, left))
+        held.append(container)
+        if case == "unproved":
+            raise RuntimeError("Daemon unavailable")
+        fence(container, attachment_id)
+
+    if case == "closed-since-the-snapshot":
+        read, deadline = attachments.retained_claims, time.monotonic()
+
+        async def snapshot():
+            claims = await read()
+            if not held:
+                held.append(claim.container_id)
+                assert await attachments.contain_host(claim.id, "idle") is True
+            return claims
+
+        monkeypatch.setattr(attachments, "retained_claims", snapshot)
+    elif case == "recorded-before":
+        await record()
+        adapter.fence = slow
+    else:
+
+        async def closing():
+            await record()
+            adapter.fence = slow
+
+        just_before(monkeypatch, attachments, "confirm_resident", closing)
+    assert await ss.reconcile_residents(app, deadline=deadline) == [claim.id]
+    assert held == [claim.container_id]
+    if case == "unproved":
+        assert claim.id in host.registry.retained and host.registry.external_slots() == 1
+        adapter.fence = fence
+    else:
+        assert claim.id not in host.registry.retained and host.registry.external_slots() == 0
+        host.registry._require_restored(instance)
+    assert await host.reconcile() is True
+    assert host.registry.external_slots() == 0
+    host.registry._require_restored(instance)
