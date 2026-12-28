@@ -535,6 +535,20 @@ class SpaceFiles:
     async def entry_stat(self, *, actor: PrincipalRef, space_id: str, path: str, controller_admission):
         return await self._read(actor=actor, space_id=space_id, permission=Permission.READ, controller_admission=controller_admission, call=lambda fs: fs.entry_stat(path))
 
+    async def entry_stats(self, *, actor: PrincipalRef, space_id: str, paths, controller_admission):
+        """``entry_stat`` of each path under one admission; None where nothing is there, or only through a link."""
+
+        def call(fs):
+            found = {}
+            for path in paths:
+                try:
+                    found[path] = fs.entry_stat(path)
+                except (FileNotFoundError, UnsafeSpacePath):
+                    found[path] = None
+            return found
+
+        return await self._read(actor=actor, space_id=space_id, permission=Permission.READ, controller_admission=controller_admission, call=call)
+
     async def quota(self, *, actor: PrincipalRef, space_id: str):
         async with self.registry.admitted(actor=actor, requests={space_id: (Permission.READ, None)}) as (session, rows):
             volume = await self._volume(session, rows[space_id][0])

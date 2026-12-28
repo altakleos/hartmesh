@@ -15,6 +15,7 @@ import asyncio
 import hashlib
 import logging
 import re
+import stat
 import uuid
 from collections.abc import Mapping
 from copy import deepcopy
@@ -83,6 +84,7 @@ from app.gateway.hidden_context import administrator_session, hide_context
 from app.gateway.internal_auth import INTERNAL_SYSTEM_ROLE, get_trusted_internal_owner_user_id
 from app.gateway.message_senders import require_own_turn
 from app.gateway.pagination import trim_run_message_page
+from app.gateway.refusals import SynthUnavailable
 from app.gateway.run_inputs import RunInputRequest, change_run_input, list_thread_inputs, submit_http_run_input
 from app.gateway.run_models import RunCreateRequest
 from app.gateway.services import (
@@ -96,6 +98,9 @@ from app.gateway.services import (
 )
 from app.gateway.sse_headers import sse_response_headers
 from app.gateway.utils import sanitize_log_param
+from deerflow.agent_instances import areas
+from deerflow.agent_instances.contract import AgentDenied, ResidentFilesBusy
+from deerflow.agent_instances.conversations import AgentExecution
 from deerflow.agents.human_input import extract_unanswered_human_input_request, read_human_input_response
 from deerflow.agents.middlewares.dynamic_context_middleware import strip_injected_user_message_id_suffix
 from deerflow.authz.sandbox_authz import safe_app_config_async
@@ -110,6 +115,9 @@ from deerflow.runtime.runs.store.base import format_run_cursor_created_at, norma
 from deerflow.runtime.secret_context import redact_config_secrets, redact_metadata_secrets
 from deerflow.runtime.user_context import get_effective_user_id
 from deerflow.sandbox.exceptions import SandboxAuthorizationError
+from deerflow.spaces.contract import InvalidPrincipal, SpaceConflict, SpaceDenied
+from deerflow.spaces.filesystem import FilesystemUnavailable
+from deerflow.spaces.service import SpaceOperationPending
 from deerflow.utils.file_io import await_drained
 from deerflow.utils.llm_text import strip_leading_think_blocks
 from deerflow.utils.messages import ORIGINAL_USER_CONTENT_KEY, get_original_user_content_text, message_to_text, prompt_block_text, replace_content_blocks_text, resolve_original_user_content, without_imported_history
@@ -1465,19 +1473,44 @@ async def _resend_source(request: Request, thread_id: str, notice: str) -> Any:
 async def _current_uploads(request: Request, thread_id: str, names: set[str]) -> dict[str, tuple[int, str]]:
     from app.gateway.agent_conversations import execution_for_run
     from app.gateway.routers.uploads import list_uploaded_files
-    from deerflow.agent_instances.presentation import upload_metadata
-    from deerflow.utils.file_io import run_file_io
 
-    execution = await execution_for_run(request, thread_id)
+    # The synth's storage is asked while the person is let in; what it refuses there is access that ended, too.
+    try:
+        execution = await execution_for_run(request, thread_id)
+    except (InvalidPrincipal, SpaceDenied, SpaceConflict):
+        raise SynthUnavailable() from None
     if execution is None:
         listing = await list_uploaded_files(thread_id, request)
         return {f.filename: (f.size, f.virtual_path) for f in listing.files}
+    return await _synth_uploads(execution, names)
 
-    def inspect_uploads():
-        folder = execution.thread_paths["uploads_path"]
-        return {name: (info.st_size, f"{folder}/{name}") for name in names if (info := upload_metadata(execution, name)) is not None}
 
-    return await run_file_io(inspect_uploads)
+async def _synth_uploads(execution: AgentExecution, names: set[str]) -> dict[str, tuple[int, str]]:
+    """The regular files of these names in a synth conversation's uploads, read as the synth, before any run.
+
+    One admission holds for all of them: the person may still use the conversation, and
+    the Home has the generation ``execution`` was made for.
+    """
+    agents, home_id = execution.authority.instances, execution.instance.home_id
+    folder = f"{areas.root_of(areas.CONVERSATION, execution.thread_id)}/uploads"
+    paths = {name: f"{folder}/{name}" for name in names}
+
+    async def admit(session, rows):
+        if rows[home_id][0].generation != execution.home_generation:
+            raise AgentDenied("These files changed place")
+        await execution.authority.context_admission_in_session(session, execution)
+
+    try:
+        found = await agents.files.entry_stats(actor=execution.instance.principal, space_id=home_id, paths=paths.values(), controller_admission=admit)
+    except SpaceOperationPending as exc:
+        raise ResidentFilesBusy(execution.instance.name, cause=exc.cause) from None
+    except FilesystemUnavailable:
+        raise HTTPException(501, "File access is unavailable on this host.") from None
+    # Access that ended is not a missing file, though these are kinds of OSError.
+    except (AgentDenied, InvalidPrincipal, SpaceDenied):
+        raise SynthUnavailable() from None
+    shown = execution.thread_paths["uploads_path"]
+    return {name: (info.st_size, f"{shown}/{name}") for name, path in paths.items() if (info := found[path]) is not None and stat.S_ISREG(info.st_mode)}
 
 
 async def _resend_files(request: Request, thread_id: str, raw: Any) -> list[dict[str, Any]]:
