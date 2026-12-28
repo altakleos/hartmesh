@@ -1351,9 +1351,9 @@ async def _gateway_lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         # exits (best-effort, bounded). IM channels and the scheduler are
         # already stopped above, so no new IM/scheduler updates arrive during
         # the drain; the LangGraph runtime / in-flight HTTP requests can still
-        # complete memory enqueues in a narrow window, but anything added after
-        # the drain copies the buffer only resets the debounce Timer
-        # (best-effort, same as today).
+        # complete memory enqueues in a narrow window. ``shutdown_flush`` also
+        # saves what is added while it waits, within the same budget; anything
+        # added after it returns only arms the debounce Timer (best-effort).
         #
         # No host-level pending/processing guard: ``shutdown_flush``
         # short-circuits on a truly idle buffer (returns True immediately), so

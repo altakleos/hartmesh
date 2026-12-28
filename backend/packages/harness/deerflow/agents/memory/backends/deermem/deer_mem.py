@@ -619,12 +619,13 @@ class DeerMem(MemoryManager):
     def shutdown_flush(self, timeout: float) -> bool:
         """Drain the debounce queue within ``timeout`` on graceful shutdown.
 
-        Delegates to the queue's bounded synchronous flush, which joins an
-        in-flight worker first (so contexts a debounce Timer already pulled out
-        of the queue are not lost on exit) and otherwise drains the queue on a
-        daemon thread with a real hard timeout (the memory-update LLM call is
-        synchronous and cannot be interrupted). Returns ``True`` only when the
-        drain genuinely finished within ``timeout``.
+        Delegates to the queue's bounded synchronous flush, which waits for
+        whichever batch holds the pending contexts (a debounce Timer can take
+        them at any moment) and, while none does and items remain, drains on a
+        daemon thread. The timeout is a real hard stop: the memory-update LLM
+        call is synchronous and cannot be interrupted. Returns ``True`` only
+        when the queue became idle within ``timeout``, the drain did not raise,
+        and no batch that ran during the wait had a failed update.
         """
         return self._queue.flush_sync(timeout)
 

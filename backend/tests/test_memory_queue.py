@@ -293,9 +293,8 @@ def test_process_queue_forwards_trace_id_to_updater() -> None:
 # ---------------------------------------------------------------------------
 # shutdown_flush / flush_sync (graceful-shutdown drain) — review carry-overs.
 # The queue is a daemon-timer + in-memory buffer, so anything pending at
-# process exit is lost. flush_sync drains it within a hard timeout, joining an
-# in-flight worker first so contexts a debounce Timer already pulled out of the
-# queue are not lost either.
+# process exit is lost. flush_sync waits, within a hard timeout, for whichever
+# worker holds pending contexts and drains what no worker holds.
 # ---------------------------------------------------------------------------
 
 _QUEUE_MODULE = "deerflow.agents.memory.backends.deermem.deermem.core.queue"
@@ -309,7 +308,7 @@ def test_flush_sync_noop_on_empty_queue() -> None:
 
 
 def test_flush_sync_drains_pending_queue_and_returns_true() -> None:
-    """flush_sync runs the synchronous flush() and waits for it to finish."""
+    """flush_sync runs the synchronous flush() and waits until the queue is idle."""
     mock_updater = MagicMock()
     mock_updater.update_memory.return_value = True
     queue = _queue(mock_updater)
@@ -677,6 +676,70 @@ def test_flush_sync_without_budget_starts_one_drain_and_returns_at_once(timeout:
         assert finished.wait(timeout=10)
 
     assert drains == ["drain"]
+
+
+def _call_in_thread(queue: MemoryUpdateQueue) -> tuple[threading.Thread, list[bool]]:
+    """flush_sync with a budget far longer than the test waits for the caller."""
+    returned: list[bool] = []
+    return _start(lambda: returned.append(queue.flush_sync(60))), returned
+
+
+def test_flush_sync_returns_when_its_drain_ends_without_a_batch() -> None:
+    queue = _queue()
+    real_flush = queue.flush
+
+    def _nothing_left(**kwargs) -> None:
+        # The items go before the drain reaches them, so no batch ends and notifies.
+        queue.cancel_by_agent(all_agents=True)
+        real_flush(**kwargs)
+
+    with patch.object(queue, "_schedule_timer"), patch.object(queue, "flush", _nothing_left):
+        queue.add("t", ["m"])
+        caller, returned = _call_in_thread(queue)
+        caller.join(timeout=10)
+
+    assert returned == [True]
+
+
+def test_flush_sync_gives_up_as_soon_as_its_drain_raises() -> None:
+    queue = _queue()
+
+    with patch.object(queue, "_schedule_timer"), patch.object(queue, "flush", side_effect=RuntimeError("boom")) as flush:
+        queue.add("t", ["m"])
+        caller, returned = _call_in_thread(queue)
+        caller.join(timeout=10)
+
+    assert returned == [False]
+    flush.assert_called_once()
+
+
+def test_flush_sync_woken_during_its_drain_does_not_start_another() -> None:
+    queue = _queue()
+    real_flush, real_wait = queue.flush, queue._changed.wait
+    release, waits = threading.Event(), threading.Semaphore(0)
+    before = set(threading.enumerate())
+
+    def _held_flush(**kwargs) -> None:
+        assert release.wait(timeout=30)
+        real_flush(**kwargs)
+
+    def _counted_wait(timeout=None) -> bool:
+        waits.release()  # Still locked: a notifier gets in only once this waits.
+        return real_wait(timeout)
+
+    with patch.object(queue, "_schedule_timer"), patch.object(queue, "flush", _held_flush), patch.object(queue._changed, "wait", _counted_wait):
+        queue.add("t", ["m"])
+        caller, returned = _call_in_thread(queue)
+        assert waits.acquire(timeout=10)
+        with queue._changed:
+            queue._changed.notify_all()
+        assert waits.acquire(timeout=10)
+        drains = [thread for thread in set(threading.enumerate()) - before if thread.name == "memory-shutdown-flush"]
+        release.set()
+        caller.join(timeout=10)
+
+    assert len(drains) == 1
+    assert returned == [True]
 
 
 def test_flush_sync_also_saves_what_is_added_while_it_drains() -> None:
