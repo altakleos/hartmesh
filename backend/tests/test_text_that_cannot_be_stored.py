@@ -449,13 +449,11 @@ async def every_personal(person, installation, monkeypatch):
 async def every_synth(synth, work, instances, tmp_path, monkeypatch):
     from test_agent_instance_memory import backend, setup_memory
 
-    from app.gateway.routers import agent_instances
-
     client, _base, record = synth
     service, instance, _sf = work
     service.agents.memory_service = (await setup_memory(instances))[-1]
     base = backend(tmp_path)
-    monkeypatch.setattr(agent_instances, "_get_host_memory_manager", lambda: base)
+    monkeypatch.setattr("deerflow.agents.memory.manager._get_host_memory_manager", lambda: base)
 
     async def make(uses):
         ids = {"instance": instance.id, "work": record["id"], "thread": THREAD, "fact": "one", "request": "a" * 32}

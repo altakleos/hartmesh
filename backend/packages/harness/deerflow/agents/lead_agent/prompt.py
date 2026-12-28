@@ -920,7 +920,7 @@ def _get_memory_context(
 
     config = None
     try:
-        from deerflow.agents.memory import get_memory_manager
+        from deerflow.agents.memory import reach
         from deerflow.agents.memory.manager import context_query_kwargs
         from deerflow.runtime.user_context import resolve_runtime_user_id
 
@@ -934,7 +934,7 @@ def _get_memory_context(
         if not config.enabled or not config.injection_enabled:
             return ""
 
-        manager = get_memory_manager()
+        manager = reach.for_run_sync()
         from deerflow.agents.memory.manager import current_memory_execution
 
         execution = current_memory_execution()

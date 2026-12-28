@@ -17,7 +17,6 @@ from deerflow.agents.memory.backends.deermem.deermem.core import updater as memo
 from deerflow.agents.memory.backends.deermem.deermem.core.message_processing import filter_messages_for_memory
 from deerflow.agents.memory.backends.deermem.deermem.core.storage import create_empty_memory
 from deerflow.agents.memory.backends.deermem.deermem.core.updater import MemoryUpdater
-from deerflow.agents.middlewares import memory_middleware
 from deerflow.agents.middlewares.dynamic_context_middleware import DynamicContextMiddleware
 from deerflow.agents.middlewares.memory_middleware import MemoryMiddleware
 from deerflow.agents.middlewares.summarization_middleware import SummarizationEvent
@@ -98,8 +97,7 @@ def _capture_memory(monkeypatch, entry, messages, locale):
     manager.add.side_effect = lambda _thread, queued, **_kwargs: recorded.append(queued)
     manager.aadd = AsyncMock(side_effect=manager.add.side_effect)
     manager.add_nowait.side_effect = manager.add.side_effect
-    monkeypatch.setattr(memory_middleware, "get_memory_manager", lambda: manager)
-    monkeypatch.setattr(summarization_hook, "get_memory_manager", lambda: manager)
+    monkeypatch.setattr("deerflow.agents.memory.get_memory_manager", lambda: manager)
     monkeypatch.setattr(summarization_hook, "get_memory_config", lambda: MemoryConfig(enabled=True))
     runtime = Runtime(context={"thread_id": "thread-1", "user_id": "alice", "locale": locale})
     middleware = MemoryMiddleware(memory_config=MemoryConfig(enabled=True))

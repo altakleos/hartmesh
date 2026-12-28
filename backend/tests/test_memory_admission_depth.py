@@ -83,7 +83,7 @@ async def test_sdk_completion_with_deep_memory_arguments(monkeypatch, mode, dept
     attempt = AIMessage(content="", id="historical-ai", tool_calls=[{"name": "_consume", "args": args, "id": "old-call"}])
     messages = [HumanMessage("Analyze."), attempt, ToolMessage(content="done", tool_call_id="old-call"), HumanMessage("Summarize.")]
     manager = SimpleNamespace(add=Mock(), aadd=AsyncMock())
-    monkeypatch.setattr(memory_middleware, "get_memory_manager", lambda: manager)
+    monkeypatch.setattr("deerflow.agents.memory.get_memory_manager", lambda: manager)
     config = _policy(policy)
     graph = create_deerflow_agent(
         _ScriptedModel(responses=[AIMessage(content="Task complete.")]),

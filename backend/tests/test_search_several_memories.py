@@ -867,10 +867,8 @@ async def test_the_owners_route_asks_the_settings_and_the_backend_in_use(instanc
     import httpx
     from test_agent_conversation_http import app_for
 
-    from app.gateway.routers import agent_instances as routes
-
     host = await installation(instances, tmp_path, monkeypatch)
-    monkeypatch.setattr(routes, "_get_host_memory_manager", lambda: host.base)
+    monkeypatch.setattr("deerflow.agents.memory.manager._get_host_memory_manager", lambda: host.base)
     app = app_for(host.agents, host.authority, None, monkeypatch, actor=ALICE, permissions=["agents:read", "memory:read"])
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test", cookies={"access_token": "fixture"}) as client:
         path = f"/api/agent-instances/{host.agent.id}/memory"

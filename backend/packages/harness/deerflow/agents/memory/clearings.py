@@ -19,7 +19,6 @@ from datetime import datetime
 from typing import Any
 
 from langchain_core.messages import BaseMessage, HumanMessage
-from sqlalchemy.exc import SQLAlchemyError
 
 from deerflow.agent_instances.conversations import execution_of
 from deerflow.agents.memory.manager import MemoryConflictError, MemoryCorruptionError, MemoryManager
@@ -97,28 +96,9 @@ def _ask(user_id: str, agent_name: str | None) -> Callable[[], Awaitable[Clearin
     return None if sf is None else lambda: MemoryClearings(sf).read(user_id, agent_name)
 
 
-def _unreadable(error: Exception) -> Clearing:
+def unreadable(error: Exception) -> Clearing:
     logger.warning("Nothing of this conversation is handed to memory: whether that memory was cleared could not be read (%s)", type(error).__name__)
     return _NOT_KNOWN
-
-
-def memory_of_run(runtime: Any, host_memory: Callable[[], MemoryManager]) -> tuple[MemoryManager | None, Clearing | None]:
-    """The memory a run learns into, called off the loop, and for a synth's what holds for it.
-
-    A synth's memory and its clearing are one row: if it cannot be read, there is no memory
-    for this hand-over and the run goes on. A person's clearing is for the caller to read.
-    """
-    # Here and not above: it brings the default backend with it, and that reads files.
-    from deerflow.agent_instances.memory import runtime_memory_manager, synth_clearing
-
-    try:
-        manager = runtime_memory_manager(runtime, host_memory)
-    except (SQLAlchemyError, OSError) as error:
-        if execution_of(runtime) is None:
-            raise
-        _unreadable(error)
-        return None, None
-    return manager, synth_clearing(manager)
 
 
 async def read_clearing(user_id: str, agent_name: str | None) -> Clearing | None:
@@ -129,7 +109,7 @@ async def read_clearing(user_id: str, agent_name: str | None) -> Clearing | None
             return None
         return await ask_engine_loop(ask, timeout=_READ_SECONDS)
     except Exception as error:  # noqa: BLE001 -- the run goes on; the next one hands everything over
-        return _unreadable(error)
+        return unreadable(error)
 
 
 async def clearing_for_flush(runtime: Any, agent_name: str | None) -> Clearing | None:
@@ -150,7 +130,7 @@ def read_clearing_sync(user_id: str, agent_name: str | None) -> Clearing | None:
             return None
         return run_on_engine_loop(ask, timeout=_READ_SECONDS)
     except Exception as error:  # noqa: BLE001 -- as above
-        return _unreadable(error)
+        return unreadable(error)
 
 
 def still_to_learn(user_id: str | None, agent_name: str | None, messages: list[Any]) -> list[Any] | None:

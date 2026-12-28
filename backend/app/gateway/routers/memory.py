@@ -13,7 +13,7 @@ from app.gateway.internal_auth import get_trusted_internal_owner_user_id
 from app.gateway.persistent_writes import run_drained_write
 from app.gateway.secret_masking import mask_secret_values, normalize_config_key
 from app.gateway.storable_text import storable_text
-from deerflow.agents.memory import MemoryConflictError, MemoryCorruptionError, MemoryDuplicateFactIdError, MemoryManager, MemoryReadError, get_memory_manager
+from deerflow.agents.memory import MemoryConflictError, MemoryCorruptionError, MemoryDuplicateFactIdError, MemoryManager, MemoryReadError, reach
 from deerflow.agents.memory.clearings import clear_recorded, import_recorded
 from deerflow.config.agents_config import AGENT_NAME_PATTERN
 from deerflow.config.memory_config import get_memory_config
@@ -214,7 +214,7 @@ def _management_agent_name_or_501(
                 status_code=422,
                 detail=f"Invalid agent name '{agent_name}'. Contains a {reason}.",
             )
-    if getattr(manager, "supports_agent_scoped_management", False) is not True:
+    if not reach.manages_one_agent(manager):
         raise HTTPException(
             status_code=501,
             detail=(f"Operation 'agent-scoped management' not supported by memory backend '{type(manager).__name__}'."),
@@ -353,7 +353,7 @@ async def get_memory(request: Request, agent_name: str | None = None) -> MemoryR
         }
         ```
     """
-    manager = await asyncio.to_thread(get_memory_manager)
+    manager = await reach.of_person(_resolve_memory_user_id(request), agent_name)
     selected_agent = _management_agent_name_or_501(manager, agent_name)
     memory_data = await _get_memory_or_501(
         manager,
@@ -382,7 +382,7 @@ async def reload_memory(request: Request, agent_name: str | None = None) -> Memo
         The reloaded memory data.
     """
     user_id = _resolve_memory_user_id(request)
-    manager = await asyncio.to_thread(get_memory_manager)
+    manager = await reach.of_person(user_id, agent_name)
     selected_agent = _management_agent_name_or_501(manager, agent_name)
     scope_kwargs = _agent_scope_kwargs(selected_agent)
     try:
@@ -418,7 +418,7 @@ async def reload_memory(request: Request, agent_name: str | None = None) -> Memo
 @require_permission("memory", "write")
 async def clear_memory(request: Request, agent_name: str | None = None) -> MemoryResponse:
     """Clear one agent bucket, or all user memory when no scope is selected."""
-    manager = await asyncio.to_thread(get_memory_manager)
+    manager = await reach.of_person(_resolve_memory_user_id(request), agent_name, write=True)
     selected_agent = _management_agent_name_or_501(manager, agent_name)
     user_id = _resolve_memory_user_id(request)
 
@@ -453,7 +453,7 @@ async def clear_memory(request: Request, agent_name: str | None = None) -> Memor
 @require_permission("memory", "write")
 async def create_memory_fact_endpoint(body: FactCreateRequest, request: Request, agent_name: str | None = None) -> MemoryResponse:
     """Create a single fact manually."""
-    manager = await asyncio.to_thread(get_memory_manager)
+    manager = await reach.of_person(_resolve_memory_user_id(request), agent_name, write=True)
     selected_agent = _management_agent_name_or_501(manager, agent_name, for_creation=True)
     scope_kwargs = _agent_scope_kwargs(selected_agent)
     try:
@@ -492,7 +492,7 @@ async def create_memory_fact_endpoint(body: FactCreateRequest, request: Request,
 @require_permission("memory", "write")
 async def delete_memory_fact_endpoint(fact_id: str, request: Request, agent_name: str | None = None) -> MemoryResponse:
     """Delete a single fact from memory by fact id."""
-    manager = await asyncio.to_thread(get_memory_manager)
+    manager = await reach.of_person(_resolve_memory_user_id(request), agent_name, write=True)
     selected_agent = _management_agent_name_or_501(manager, agent_name)
     scope_kwargs = _agent_scope_kwargs(selected_agent)
     try:
@@ -526,7 +526,7 @@ async def delete_memory_fact_endpoint(fact_id: str, request: Request, agent_name
 @require_permission("memory", "write")
 async def update_memory_fact_endpoint(fact_id: str, body: FactPatchRequest, request: Request, agent_name: str | None = None) -> MemoryResponse:
     """Partially update a single fact manually."""
-    manager = await asyncio.to_thread(get_memory_manager)
+    manager = await reach.of_person(_resolve_memory_user_id(request), agent_name, write=True)
     selected_agent = _management_agent_name_or_501(manager, agent_name)
     scope_kwargs = _agent_scope_kwargs(selected_agent)
     try:
@@ -565,7 +565,7 @@ async def update_memory_fact_endpoint(fact_id: str, body: FactPatchRequest, requ
 @require_permission("memory", "read")
 async def export_memory(request: Request, agent_name: str | None = None) -> MemoryResponse:
     """Export the current memory data."""
-    manager = await asyncio.to_thread(get_memory_manager)
+    manager = await reach.of_person(_resolve_memory_user_id(request), agent_name)
     selected_agent = _management_agent_name_or_501(manager, agent_name)
     memory_data = await _get_memory_or_501(
         manager,
@@ -589,9 +589,9 @@ async def export_memory(request: Request, agent_name: str | None = None) -> Memo
 @require_permission("memory", "write")
 async def import_memory(body: MemoryImportRequest, request: Request, agent_name: str | None = None) -> MemoryResponse:
     """Import memory data, preserving shared summaries for a selected agent."""
-    manager = await asyncio.to_thread(get_memory_manager)
-    selected_agent = _management_agent_name_or_501(manager, agent_name, for_creation=True)
     user_id = _resolve_memory_user_id(request)
+    manager = await reach.of_person(user_id, agent_name, write=True)
+    selected_agent = _management_agent_name_or_501(manager, agent_name, for_creation=True)
 
     async def ask_backend():
         return await run_drained_write(
@@ -684,7 +684,7 @@ async def get_memory_status(request: Request, agent_name: str | None = None) -> 
         Combined memory configuration and current data.
     """
     config = await asyncio.to_thread(get_memory_config)
-    manager = await asyncio.to_thread(get_memory_manager)
+    manager = await reach.of_person(_resolve_memory_user_id(request), agent_name)
     selected_agent = _management_agent_name_or_501(manager, agent_name)
     memory_data = await _get_memory_or_501(
         manager,

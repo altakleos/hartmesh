@@ -96,12 +96,10 @@ async def test_http_memory_management_and_provider_ceiling(instances, tmp_path, 
     import httpx
     from test_agent_conversation_http import app_for
 
-    from app.gateway.routers import agent_instances as routes
-
     agents, authority, threads, sf, memory = await setup_memory(instances)
     agents.memory_service = memory
     agent = await create(agents, custody="company", shared_with=BOB)
-    monkeypatch.setattr(routes, "_get_host_memory_manager", lambda: backend(tmp_path), raising=False)
+    monkeypatch.setattr("deerflow.agents.memory.manager._get_host_memory_manager", lambda: backend(tmp_path))
     app = app_for(agents, authority, threads, monkeypatch, actor=ALICE, permissions=["agents:read", "agents:write", "memory:read", "memory:write"])
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test", cookies={"access_token": "fixture"}) as client:
         endpoint = f"/api/agent-instances/{agent.id}/memory"
@@ -492,7 +490,6 @@ async def test_synth_memory_edit_cannot_repeat_another_fact(instances, tmp_path,
     import httpx
     from test_agent_conversation_http import app_for
 
-    from app.gateway.routers import agent_instances as routes
     from deerflow.agent_instances.conversations import AGENT_EXECUTION_CONTEXT_KEY
     from deerflow.agents.memory import manager as manager_module
     from deerflow.agents.memory.tools import memory_update_tool
@@ -517,7 +514,7 @@ async def test_synth_memory_edit_cannot_repeat_another_fact(instances, tmp_path,
     with pytest.raises(ValueError, match="^Duplicate fact$"):
         await call("create_fact", "Invoices go out\non Friday")
 
-    monkeypatch.setattr(routes, "_get_host_memory_manager", lambda: base)
+    monkeypatch.setattr("deerflow.agents.memory.manager._get_host_memory_manager", lambda: base)
     app = app_for(agents, authority, threads, monkeypatch, actor=ALICE, permissions=["agents:read", "agents:write", "memory:read", "memory:write"])
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test", cookies={"access_token": "fixture"}) as client:
         endpoint = f"/api/agent-instances/{agent.id}/memory/facts"

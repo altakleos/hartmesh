@@ -30,7 +30,8 @@ from app.gateway.auth.account_work import BECAUSE, Claim, Open
 from app.gateway.auth.credential_file import _CREDENTIAL_FILENAME
 from deerflow.agents.memory.backends.deermem.deermem.core.paths import retrieval_index_directory
 from deerflow.agents.memory.backends.deermem.deermem.core.retrieval import forget_user
-from deerflow.agents.memory.manager import get_memory_manager, resolve_deermem_storage_path
+from deerflow.agents.memory.manager import resolve_deermem_storage_path
+from deerflow.agents.memory.reach import of_person_sync
 from deerflow.config.memory_config import get_memory_config
 from deerflow.config.paths import get_paths
 from deerflow.persistence.agent_instances.model import AgentConversationParticipantRow, AgentConversationRow, AgentInstanceRow
@@ -403,7 +404,7 @@ def _messages_that_wait(account_id: str) -> list[tuple[str, dict]]:
 def _forget_memory(account_id: str) -> str | None:
     """Ask the memory in use, which may keep things outside the person's folder; why it did not, or None."""
     try:
-        get_memory_manager().clear_memory(user_id=account_id)
+        of_person_sync(account_id, write=True).clear_memory(user_id=account_id)
     except NotImplementedError:
         logger.warning("The memory service keeps what it holds of account %s: it can't delete it", account_id)
         return "the memory service can't delete"

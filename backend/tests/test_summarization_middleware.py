@@ -459,7 +459,7 @@ async def test_abefore_model_runs_hooks_in_a_worker_with_sync_semantics(caplog: 
 def test_memory_flush_hook_skips_when_memory_disabled(monkeypatch: pytest.MonkeyPatch) -> None:
     manager = MagicMock()
     monkeypatch.setattr("deerflow.agents.memory.summarization_hook.get_memory_config", lambda: MemoryConfig(enabled=False))
-    monkeypatch.setattr("deerflow.agents.memory.summarization_hook.get_memory_manager", lambda: manager)
+    monkeypatch.setattr("deerflow.agents.memory.get_memory_manager", lambda: manager)
 
     memory_flush_hook(
         SummarizationEvent(
@@ -477,7 +477,7 @@ def test_memory_flush_hook_skips_when_memory_disabled(monkeypatch: pytest.Monkey
 def test_memory_flush_hook_skips_when_thread_id_missing(monkeypatch: pytest.MonkeyPatch) -> None:
     manager = MagicMock()
     monkeypatch.setattr("deerflow.agents.memory.summarization_hook.get_memory_config", lambda: MemoryConfig(enabled=True))
-    monkeypatch.setattr("deerflow.agents.memory.summarization_hook.get_memory_manager", lambda: manager)
+    monkeypatch.setattr("deerflow.agents.memory.get_memory_manager", lambda: manager)
 
     memory_flush_hook(
         SummarizationEvent(
@@ -500,7 +500,7 @@ def test_memory_flush_hook_forwards_raw_messages_to_manager(monkeypatch: pytest.
         AIMessage(content="Final answer"),
     ]
     monkeypatch.setattr("deerflow.agents.memory.summarization_hook.get_memory_config", lambda: MemoryConfig(enabled=True))
-    monkeypatch.setattr("deerflow.agents.memory.summarization_hook.get_memory_manager", lambda: manager)
+    monkeypatch.setattr("deerflow.agents.memory.get_memory_manager", lambda: manager)
 
     memory_flush_hook(
         SummarizationEvent(
@@ -523,7 +523,7 @@ def test_memory_flush_hook_forwards_raw_messages_to_manager(monkeypatch: pytest.
 def test_memory_flush_hook_preserves_agent_scoped_memory(monkeypatch: pytest.MonkeyPatch) -> None:
     manager = MagicMock()
     monkeypatch.setattr("deerflow.agents.memory.summarization_hook.get_memory_config", lambda: MemoryConfig(enabled=True))
-    monkeypatch.setattr("deerflow.agents.memory.summarization_hook.get_memory_manager", lambda: manager)
+    monkeypatch.setattr("deerflow.agents.memory.get_memory_manager", lambda: manager)
 
     memory_flush_hook(
         SummarizationEvent(
@@ -542,7 +542,7 @@ def test_memory_flush_hook_preserves_agent_scoped_memory(monkeypatch: pytest.Mon
 def test_memory_flush_hook_passes_runtime_user_id(monkeypatch: pytest.MonkeyPatch) -> None:
     manager = MagicMock()
     monkeypatch.setattr("deerflow.agents.memory.summarization_hook.get_memory_config", lambda: MemoryConfig(enabled=True))
-    monkeypatch.setattr("deerflow.agents.memory.summarization_hook.get_memory_manager", lambda: manager)
+    monkeypatch.setattr("deerflow.agents.memory.get_memory_manager", lambda: manager)
 
     memory_flush_hook(
         SummarizationEvent(
@@ -818,7 +818,7 @@ def test_memory_opt_out_compaction_never_queues_durable_memory(monkeypatch):
         lambda: MemoryConfig(enabled=True),
     )
     monkeypatch.setattr(
-        "deerflow.agents.memory.summarization_hook.get_memory_manager",
+        "deerflow.agents.memory.get_memory_manager",
         lambda: manager,
     )
     app_config = SimpleNamespace(

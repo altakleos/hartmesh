@@ -82,8 +82,7 @@ class Chat:
         self.background: list[Future] = []
         submit = _SYNC_MEMORY_UPDATER_EXECUTOR.submit
         monkeypatch.setattr(_SYNC_MEMORY_UPDATER_EXECUTOR, "submit", lambda *args, **kwargs: self.background.append(submit(*args, **kwargs)) or self.background[-1])
-        monkeypatch.setattr(memory_middleware, "get_memory_manager", lambda: self.memory)
-        monkeypatch.setattr(HOOK_MODULE + ".get_memory_manager", lambda: self.memory)
+        monkeypatch.setattr("deerflow.agents.memory.get_memory_manager", lambda: self.memory)
         monkeypatch.setattr(HOOK_MODULE + ".get_memory_config", lambda: MemoryConfig(enabled=True))
 
     def _open(self) -> DeerMem:
@@ -430,7 +429,7 @@ def _event(going: list, kept: list, conversation: list) -> SummarizationEvent:
 
 
 def _hand_over(backend: Backend, event: SummarizationEvent, monkeypatch, pii: PiiRedactionConfig | None = None) -> dict[str, Any]:
-    monkeypatch.setattr(HOOK_MODULE + ".get_memory_manager", lambda: backend)
+    monkeypatch.setattr("deerflow.agents.memory.get_memory_manager", lambda: backend)
     monkeypatch.setattr(HOOK_MODULE + ".get_memory_config", lambda: MemoryConfig(enabled=True))
     memory_flush_hook(event, pii)
     (call,) = backend.calls

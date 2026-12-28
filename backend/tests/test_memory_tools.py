@@ -113,7 +113,7 @@ class _MockManager:
 
 def _install_manager(monkeypatch, manager):
     manager._drop_fact_ops()
-    monkeypatch.setattr("deerflow.agents.memory.tools.get_memory_manager", lambda: manager)
+    monkeypatch.setattr("deerflow.agents.memory.get_memory_manager", lambda: manager)
     monkeypatch.setattr("deerflow.agents.memory.tools.resolve_runtime_user_id", lambda runtime: "test-user")
     return manager
 

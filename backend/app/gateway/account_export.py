@@ -147,8 +147,9 @@ async def memory_export_document(user_id: str, *, agent_name: str | None = None)
     from fastapi import HTTPException
 
     from app.gateway.routers import memory as memory_router
+    from deerflow.agents.memory import reach
 
-    manager = await asyncio.to_thread(memory_router.get_memory_manager)
+    manager = await reach.of_person(user_id, agent_name)
     try:
         selected_agent = memory_router._management_agent_name_or_501(manager, agent_name)
         memory_data = await memory_router._get_memory_or_501(manager, user_id, "export memory", agent_name=selected_agent)

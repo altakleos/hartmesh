@@ -3,7 +3,6 @@ from unittest.mock import MagicMock
 from langchain_core.messages import AIMessage, HumanMessage
 from langgraph.runtime import Runtime
 
-from deerflow.agents.middlewares import memory_middleware as memory_middleware_module
 from deerflow.agents.middlewares.memory_middleware import MemoryMiddleware
 from deerflow.config.memory_config import MemoryConfig
 from deerflow.utils.messages import FOLLOWS_IMPORTED_HISTORY_KEY, IMPORTED_HISTORY_KEY
@@ -22,7 +21,7 @@ def _imported_then_own() -> list:
 
 def test_after_agent_skips_history_imported_from_another_conversation(monkeypatch):
     manager = MagicMock()
-    monkeypatch.setattr(memory_middleware_module, "get_memory_manager", lambda: manager)
+    monkeypatch.setattr("deerflow.agents.memory.get_memory_manager", lambda: manager)
     middleware = MemoryMiddleware(memory_config=MemoryConfig(enabled=True))
     runtime = Runtime(context={"thread_id": "copy", "user_id": "importer"})
 
@@ -46,7 +45,7 @@ def test_compaction_flush_skips_history_imported_from_another_conversation(monke
 
     manager = MagicMock()
     monkeypatch.setattr(hook_module, "get_memory_config", lambda: MemoryConfig(enabled=True))
-    monkeypatch.setattr(hook_module, "get_memory_manager", lambda: manager)
+    monkeypatch.setattr("deerflow.agents.memory.get_memory_manager", lambda: manager)
     monkeypatch.setattr(hook_module, "resolve_runtime_user_id", lambda runtime: "importer")
 
     def flush(messages):
@@ -65,7 +64,7 @@ def test_compaction_flush_skips_history_imported_from_another_conversation(monke
 
 def test_own_conversation_is_queued_without_the_imported_history_mark(monkeypatch):
     manager = MagicMock()
-    monkeypatch.setattr(memory_middleware_module, "get_memory_manager", lambda: manager)
+    monkeypatch.setattr("deerflow.agents.memory.get_memory_manager", lambda: manager)
     middleware = MemoryMiddleware(memory_config=MemoryConfig(enabled=True))
 
     middleware.after_agent({"messages": _imported_then_own()[2:]}, Runtime(context={"thread_id": "own", "user_id": "u"}))
@@ -77,7 +76,7 @@ def test_share_copy_channel_marks_capture_after_compaction(monkeypatch):
     from deerflow.utils.messages import IMPORTED_HISTORY_CHANNEL
 
     manager = MagicMock()
-    monkeypatch.setattr(memory_middleware_module, "get_memory_manager", lambda: manager)
+    monkeypatch.setattr("deerflow.agents.memory.get_memory_manager", lambda: manager)
     middleware = MemoryMiddleware(memory_config=MemoryConfig(enabled=True))
 
     # Compaction removed the copied turns; only the state channel says this is a copy.
@@ -94,7 +93,7 @@ def test_compaction_flush_marks_capture_from_the_share_copy_channel(monkeypatch)
 
     manager = MagicMock()
     monkeypatch.setattr(hook_module, "get_memory_config", lambda: MemoryConfig(enabled=True))
-    monkeypatch.setattr(hook_module, "get_memory_manager", lambda: manager)
+    monkeypatch.setattr("deerflow.agents.memory.get_memory_manager", lambda: manager)
     monkeypatch.setattr(hook_module, "resolve_runtime_user_id", lambda runtime: "importer")
 
     # The batch holds only the visitor's turns; only the event's channel value says this is a copy.
@@ -111,9 +110,8 @@ def test_unresolved_share_copy_is_not_captured(monkeypatch):
     from deerflow.utils.messages import IMPORTED_HISTORY_CHANNEL, IMPORTED_HISTORY_UNRESOLVED
 
     manager = MagicMock()
-    monkeypatch.setattr(memory_middleware_module, "get_memory_manager", lambda: manager)
+    monkeypatch.setattr("deerflow.agents.memory.get_memory_manager", lambda: manager)
     monkeypatch.setattr(hook_module, "get_memory_config", lambda: MemoryConfig(enabled=True))
-    monkeypatch.setattr(hook_module, "get_memory_manager", lambda: manager)
     monkeypatch.setattr(hook_module, "resolve_runtime_user_id", lambda runtime: "importer")
     # Unmarked copied turns cannot be told from the owner's, so neither path queues anything.
     unmarked = [HumanMessage(content="I am the sharer", id="h"), AIMessage(content="Hello, sharer", id="a")]
@@ -149,7 +147,7 @@ def test_deermem_prompt_warns_that_restated_copied_details_are_not_the_users():
 
 def test_after_agent_queues_memory_under_runtime_user(monkeypatch):
     manager = MagicMock()
-    monkeypatch.setattr(memory_middleware_module, "get_memory_manager", lambda: manager)
+    monkeypatch.setattr("deerflow.agents.memory.get_memory_manager", lambda: manager)
 
     middleware = MemoryMiddleware(
         agent_name="researcher",

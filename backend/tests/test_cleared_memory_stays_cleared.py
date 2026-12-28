@@ -38,7 +38,6 @@ from deerflow.agents.memory.backends.deermem.deer_mem import DeerMem
 from deerflow.agents.memory.clearings import messages_to_learn
 from deerflow.agents.memory.manager import MemoryManager
 from deerflow.agents.memory.summarization_hook import memory_flush_hook
-from deerflow.agents.middlewares import memory_middleware
 from deerflow.agents.middlewares.memory_middleware import MemoryMiddleware
 from deerflow.agents.middlewares.summarization_middleware import DeerFlowSummarizationMiddleware, SummarizationEvent
 from deerflow.client import DeerFlowClient
@@ -103,8 +102,7 @@ class Home:
         self.memory: Any = self.open() if kind == "deermem" else (RemoteMemory if kind == "remote" else ReadOnlyMemory)(kept={})
         monkeypatch.setattr(engine, "_session_factory", sf)
         monkeypatch.setattr(engine, "_engine_loop", self.loop)
-        for module in (memory_middleware, sys.modules[HOOK_MODULE], memory_routes):
-            monkeypatch.setattr(module, "get_memory_manager", lambda: self.memory)
+        monkeypatch.setattr("deerflow.agents.memory.get_memory_manager", lambda: self.memory)
         for module in (sys.modules[HOOK_MODULE], clearings):
             monkeypatch.setattr(module, "get_memory_config", lambda: MemoryConfig(enabled=True))
 
@@ -842,7 +840,7 @@ def test_after_the_database_was_closed_nothing_is_learned(url, tmp_path, monkeyp
     """At its end a process can still hold saves when its database is gone already."""
     home = SimpleNamespace(folder=tmp_path / "memory", model=Remembering())
     memory = Home.open(home)
-    monkeypatch.setattr(memory_middleware, "get_memory_manager", lambda: memory)
+    monkeypatch.setattr("deerflow.agents.memory.get_memory_manager", lambda: memory)
 
     async def body():
         chat = Chat(home)
@@ -870,7 +868,7 @@ def test_after_the_database_was_closed_nothing_is_learned(url, tmp_path, monkeyp
 def test_without_a_database_of_the_host_a_conversation_is_learned_as_before(tmp_path, monkeypatch):
     home = SimpleNamespace(folder=tmp_path / "memory", model=Remembering())
     memory = Home.open(home)
-    monkeypatch.setattr(memory_middleware, "get_memory_manager", lambda: memory)
+    monkeypatch.setattr("deerflow.agents.memory.get_memory_manager", lambda: memory)
 
     async def body():
         # Another installation of this process had one, this one says that it has none.
@@ -895,7 +893,7 @@ def test_the_terminal_learns_what_is_said_after_a_clearing(tmp_path, monkeypatch
         monkeypatch.setattr(module + ".get_app_config", lambda: config)
     home = SimpleNamespace(folder=tmp_path / "memory", model=Remembering())
     memory, saver = Home.open(home), InMemorySaver()
-    monkeypatch.setattr(memory_middleware, "get_memory_manager", lambda: memory)
+    monkeypatch.setattr("deerflow.agents.memory.get_memory_manager", lambda: memory)
     answers = GenericFakeChatModel(messages=iter([AIMessage("Noted.") for _ in range(4)]))
     agent = create_agent(answers, middleware=[MemoryMiddleware(memory_config=MemoryConfig(enabled=True))], checkpointer=saver, context_schema=dict)
     client = DeerFlowClient(checkpointer=saver)

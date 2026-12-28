@@ -187,7 +187,7 @@ async def test_async_compaction_flushes_memory_off_the_event_loop(tmp_path: Path
     manager = make_manager(writes, monkeypatch)
     middleware = _middleware()
 
-    with patch(HOOK_MODULE + ".get_memory_config", return_value=MemoryConfig(enabled=True)), patch(HOOK_MODULE + ".get_memory_manager", return_value=manager):
+    with patch(HOOK_MODULE + ".get_memory_config", return_value=MemoryConfig(enabled=True)), patch("deerflow.agents.memory.get_memory_manager", return_value=manager):
         result = await middleware.abefore_model({"messages": _messages()}, _RUNTIME)
 
     assert result is not None
@@ -208,7 +208,7 @@ async def test_blocking_probe_inline_flush_actually_trips_the_gate(tmp_path: Pat
 
     with (
         patch(HOOK_MODULE + ".get_memory_config", return_value=MemoryConfig(enabled=True)),
-        patch(HOOK_MODULE + ".get_memory_manager", return_value=manager),
+        patch("deerflow.agents.memory.get_memory_manager", return_value=manager),
         caplog.at_level("DEBUG"),
     ):
         middleware._fire_hooks(messages[:2], messages[2:], _RUNTIME)

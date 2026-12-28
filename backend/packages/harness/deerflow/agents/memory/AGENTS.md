@@ -35,6 +35,13 @@ apply the read policy to the whole result, with value-free diagnostics.
 #### Main components
 
 - `manager.py` defines the backend-neutral `MemoryManager` contract.
+- `reach.py` is where every host caller gets a memory: `for_run_sync` (prompt, tools),
+  `to_learn`/`to_learn_sync` (both hand-overs), `of_person` (routes, export, account
+  removal), `of_instance` (a synth's owner). Say `write=True` if you change it. Only
+  what concerns the backend itself (start, stop, cancelling) and the embedded client call
+  `get_memory_manager`. A test replaces it as `deerflow.agents.memory.get_memory_manager`.
+  `tests/test_one_way_to_a_memory.py` pins threads and statements of each way and fails
+  for a caller that goes past it.
 - `agents/middlewares/memory_middleware.py` queues filtered conversations for passive capture.
 - `summarization_hook.py` connects memory work to the summarization lifecycle.
   Async compaction runs it in a worker thread: `add_nowait` is sync HTTP for mem0,
