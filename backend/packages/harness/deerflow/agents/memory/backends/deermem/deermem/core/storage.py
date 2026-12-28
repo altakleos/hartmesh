@@ -44,6 +44,7 @@ from .paths import (
     agent_usage_path,
     agent_watermark_path,
     fact_file_path,
+    facts_directory_identity,
     memory_file_path,
     safe_user_id,
     validate_agent_name,
@@ -66,6 +67,24 @@ class MemoryStorageError(RuntimeError):
 
 class MemoryOwnerGone(MemoryStorageError):
     """The host no longer lets anything be written for this person."""
+
+    nothing_stored = True
+
+
+class MemoryLockTimeout(TimeoutError):
+    """Somebody else held the lock of this memory for too long."""
+
+    nothing_stored = True
+
+
+@contextmanager
+def after_storing() -> Iterator[None]:
+    """An error in here comes after the store: whoever asks its ``nothing_stored`` hears so."""
+    try:
+        yield
+    except Exception as error:
+        error.nothing_stored = False
+        raise
 
 
 class MemoryCleared(MemoryStorageError):
@@ -564,7 +583,7 @@ def _process_file_lock(lock_path: Path, timeout_seconds: float) -> Iterator[None
                     handle.close()
                     handle = None
                 if time.monotonic() >= deadline:
-                    raise TimeoutError(f"Timed out acquiring memory scope lock {lock_path}")
+                    raise MemoryLockTimeout(f"Timed out acquiring memory scope lock {lock_path}")
                 time.sleep(0.05)
         yield
     finally:
@@ -631,6 +650,9 @@ class MemoryStorage(abc.ABC):
     def clear_all(self, *, user_id: str | None = None) -> dict[str, Any]:
         """Clear global summaries and every agent fact bucket for one user."""
         raise NotImplementedError
+
+    def settle_writes(self, *, user_id: str | None = None) -> None:
+        """Wait for writes under way in one user's memory; optional."""
 
     def get_fact_usage(
         self,
@@ -764,6 +786,13 @@ class FileMemoryStorage(MemoryStorage):
         with _process_file_lock(path.parent / ".memory.lock", float(getattr(self._config, "file_lock_timeout_seconds", 10))):
             self._ask_to_write(user_id)
             yield
+
+    def settle_writes(self, *, user_id: str | None = None) -> None:
+        """Take the lock of a person's memory once: a write that comes later asks again before it stores."""
+        lock = self._get_memory_file_path(user_id=user_id).parent / ".memory.lock"
+        if lock.exists():
+            with _process_file_lock(lock, float(getattr(self._config, "file_lock_timeout_seconds", 10))):
+                pass
 
     @staticmethod
     def _read_json_sidecar(path: Path, *, expected_type: type[dict] | type[list]) -> dict[str, Any] | list[Any]:
@@ -1156,7 +1185,13 @@ class FileMemoryStorage(MemoryStorage):
         cache hits when a coarse-mtime filesystem reports identical metadata
         for two same-size writes. Direct out-of-band Markdown edits require
         ``reload()``.
+
+        The host deletes a custom agent with its folder and leaves the revision
+        alone, so the agent's facts folder is a part of its own.
         """
+        return (*self._manifest_signature(path), facts_directory_identity(path, agent_name))
+
+    def _manifest_signature(self, path: Path) -> tuple[Any, ...]:
         file_signature = _file_signature(path)
         if file_signature is None:
             return (None, None, None)
@@ -1170,13 +1205,15 @@ class FileMemoryStorage(MemoryStorage):
         *,
         user_id: str | None,
         agent_name: str | None,
-        committed: tuple[int, tuple[Any, ...]] | None = None,
+        committed: tuple[int, Any, tuple[Any, ...]] | None = None,
     ) -> None:
         """Notify the optional index only after durable storage locks are released.
 
-        ``committed`` is ``(previous_revision, signature)`` of a manifest this
-        process just replaced, with ``previous_revision`` read under the user lock
-        right before the commit; a commit that changed nothing passes ``None``.
+        ``committed`` is ``(previous_revision, previous_folder, signature)`` of a
+        manifest this process just replaced, with the revision and the agent's facts
+        folder read under the user lock right before the commit; a commit that changed
+        nothing passes ``None``. A scope whose folder was another one when it was
+        indexed is never in sync: the agent was deleted since, rows and all.
         Once every notification lands, the user's scopes whose index was in sync
         at ``previous_revision`` are in sync at ``signature`` too: the write was
         the only change in between and the index carries its delta, so the next
@@ -1228,7 +1265,7 @@ class FileMemoryStorage(MemoryStorage):
                 if committed is None or fence is None or publication_moved:
                     return False
                 synced = self._retrieval_synced_signatures.get(synced_key)
-                if synced is None or (synced[2] or 0) != committed[0]:
+                if synced is None or (synced[2] or 0) != committed[0] or (synced_key == key and synced[3] != committed[1]):
                     return False
                 return self._retrieval_scope_generations.get(synced_key, 0) == fence[1].get(synced_key, 0)
 
@@ -1238,10 +1275,11 @@ class FileMemoryStorage(MemoryStorage):
                 self._retrieval_synced_signatures.pop(key, None)
             if committed is None or publication_moved:
                 return
-            signature = committed[1]
-            for synced_key in [synced_key for synced_key in self._retrieval_synced_signatures if synced_key[0] == user_id]:
-                if provably_compatible(synced_key):
-                    self._retrieval_synced_signatures[synced_key] = signature
+            signature = committed[2]
+            for synced_key, synced in list(self._retrieval_synced_signatures.items()):
+                if synced_key[0] == user_id and provably_compatible(synced_key):
+                    # The manifest is the user's; each other agent keeps the folder it was indexed from.
+                    self._retrieval_synced_signatures[synced_key] = signature if synced_key == key else (*signature[:3], synced[3])
 
     @staticmethod
     def _validate_loaded_fact(
@@ -1869,7 +1907,7 @@ class FileMemoryStorage(MemoryStorage):
         key = self._cache_key(agent_name, user_id=user_id)
         notifications: list[RetrievalNotification] = []
         deleted_metadata_ids: list[str] = []
-        committed: tuple[int, tuple[Any, ...]] | None = None
+        committed: tuple[int, Any, tuple[Any, ...]] | None = None
         try:
             if not isinstance(memory_data, dict):
                 raise ValueError("memory_data must be an object")
@@ -1893,6 +1931,7 @@ class FileMemoryStorage(MemoryStorage):
                 if agent_name is None:
                     summaries = {"user": memory_data.get("user", {}), "history": memory_data.get("history", {})}
                 pre_revision = int((self._load_memory_file(path) or {}).get("revision") or 0)
+                pre_folder = facts_directory_identity(path, agent_name)
                 memory_file, notifications = self._commit_changes_locked(
                     path,
                     user_id=user_id,
@@ -1907,7 +1946,7 @@ class FileMemoryStorage(MemoryStorage):
                 # A no-op commit hands back the unchanged manifest: nothing was
                 # replaced, so no recorded index signature may move.
                 if int(memory_file.get("revision") or 0) != pre_revision:
-                    committed = (pre_revision, signature)
+                    committed = (pre_revision, pre_folder, signature)
                 with self._cache_lock:
                     self._cache_document_locked(key, document, signature)
         except MemoryRevisionConflict:
@@ -2086,7 +2125,7 @@ class FileMemoryStorage(MemoryStorage):
         expected = expected_manifest_revision
         notifications: list[RetrievalNotification] = []
         memory_file: dict[str, Any] | None = None
-        committed: tuple[int, tuple[Any, ...]] | None = None
+        committed: tuple[int, Any, tuple[Any, ...]] | None = None
         safe_delete_rebase = not deletes or (isinstance(delete_revisions, dict) and all(str(fact_id) in delete_revisions for fact_id in deletes))
         safe_upsert_rebase = all(str(incoming["id"]) in normalized_upsert_revisions for incoming in upserts)
         # At most one fact written and one removed (create, edit, delete, a create at the cap).
@@ -2098,6 +2137,7 @@ class FileMemoryStorage(MemoryStorage):
                     recovering = (path.parent / ".memory.journal.json").exists()
                     self._recover_if_needed(path)
                     pre_revision = int((self._load_memory_file(path) or {}).get("revision") or 0)
+                    pre_folder = facts_directory_identity(path, agent_name)
                     current = self._current_cache_entry(path, key, agent_name) if point_change and not recovering else None
                     memory_file, notifications = self._commit_changes_locked(
                         path,
@@ -2113,7 +2153,7 @@ class FileMemoryStorage(MemoryStorage):
                     # A no-op commit (unchanged values, empty change set) hands back
                     # the unchanged manifest; only a real replacement may advance
                     # the recorded index signatures.
-                    committed = (pre_revision, self._scope_signature(path, agent_name)) if int(memory_file.get("revision") or 0) != pre_revision else None
+                    committed = (pre_revision, pre_folder, self._scope_signature(path, agent_name)) if int(memory_file.get("revision") or 0) != pre_revision else None
                     if current is not None and committed is not None:
                         try:
                             self._carry_cache_over_commit(path, key, current, notifications, user_id=user_id, agent_name=agent_name)
@@ -2132,11 +2172,12 @@ class FileMemoryStorage(MemoryStorage):
             raise MemoryStorageError("Memory repository change did not produce a result")
         deleted_fact_ids = [str(value) for action, value, _ in notifications if action == "remove"]
         if agent_name is not None and deleted_fact_ids:
-            self.clear_fact_metadata(
-                agent_name=agent_name,
-                user_id=user_id,
-                fact_ids=deleted_fact_ids,
-            )
+            with after_storing():
+                self.clear_fact_metadata(
+                    agent_name=agent_name,
+                    user_id=user_id,
+                    fact_ids=deleted_fact_ids,
+                )
         return {
             "complete": False,
             "version": memory_file.get("version", DOCUMENT_VERSION),
@@ -2315,8 +2356,9 @@ class FileMemoryStorage(MemoryStorage):
             # files a sandbox wrote as that user's memory.
             candidates = itertools.chain(root.glob("agents/*/facts/**/*.md"), root.glob("users/*/agents/*/facts/**/*.md"))
             # One signature per manifest: every agent bucket of a user shares its
-            # memory.json, and _scope_signature reads only that file.
+            # memory.json. What each has of its own is one look at its folder.
             manifest_signatures: dict[Path, tuple[Any, ...]] = {}
+            facts_folders: dict[Path, tuple[int, int] | None] = {}
             for path in candidates:
                 try:
                     relative_parts = path.relative_to(root).parts
@@ -2325,7 +2367,10 @@ class FileMemoryStorage(MemoryStorage):
                         agents_index = relative_parts.index("agents")
                         manifest_path = root.joinpath(*relative_parts[:agents_index]) / self._config.manifest_filename
                         if manifest_path not in manifest_signatures:
-                            manifest_signatures[manifest_path] = self._scope_signature(manifest_path, relative_parts[agents_index + 1])
+                            manifest_signatures[manifest_path] = self._manifest_signature(manifest_path)
+                        facts_folder = root.joinpath(*relative_parts[: agents_index + 3])
+                        if facts_folder not in facts_folders:
+                            facts_folders[facts_folder] = facts_directory_identity(manifest_path, relative_parts[agents_index + 1])
                     fact = _parse_listed_fact(path)
                     if fact is None:
                         continue
@@ -2341,7 +2386,7 @@ class FileMemoryStorage(MemoryStorage):
                     validate_agent_name(expected_agent)
                     self._validate_loaded_fact(fact, path, user_id=original_user, agent_name=expected_agent)
                     if manifest_path is not None:
-                        synced_signatures.setdefault(self._cache_key(expected_agent, user_id=original_user), manifest_signatures[manifest_path])
+                        synced_signatures.setdefault(self._cache_key(expected_agent, user_id=original_user), (*manifest_signatures[manifest_path], facts_folders[facts_folder]))
                     records.append((fact, _scope_dict(original_user, expected_agent), str(path)))
                 except Exception as exc:
                     logger.error("Skipping unreadable fact during retrieval index rebuild (%s)", type(exc).__name__)

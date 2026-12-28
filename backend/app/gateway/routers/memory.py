@@ -14,7 +14,7 @@ from app.gateway.persistent_writes import run_drained_write
 from app.gateway.secret_masking import mask_secret_values, normalize_config_key
 from app.gateway.storable_text import storable_text
 from deerflow.agents.memory import MemoryConflictError, MemoryCorruptionError, MemoryDuplicateFactIdError, MemoryManager, MemoryReadError, get_memory_manager
-from deerflow.agents.memory.clearings import clear_recorded
+from deerflow.agents.memory.clearings import clear_recorded, import_recorded
 from deerflow.config.agents_config import AGENT_NAME_PATTERN
 from deerflow.config.memory_config import get_memory_config
 from deerflow.config.paths import make_safe_user_id
@@ -591,16 +591,20 @@ async def import_memory(body: MemoryImportRequest, request: Request, agent_name:
     """Import memory data, preserving shared summaries for a selected agent."""
     manager = await asyncio.to_thread(get_memory_manager)
     selected_agent = _management_agent_name_or_501(manager, agent_name, for_creation=True)
-    scope_kwargs = _agent_scope_kwargs(selected_agent)
-    try:
-        memory_data = await run_drained_write(
+    user_id = _resolve_memory_user_id(request)
+
+    async def ask_backend():
+        return await run_drained_write(
             "Import memory data",
             manager.import_memory,
             (NotImplementedError, ValueError, MemoryConflictError, MemoryCorruptionError, OSError),
             body.model_dump(exclude_none=True),
-            user_id=_resolve_memory_user_id(request),
-            **scope_kwargs,
+            user_id=user_id,
+            **_agent_scope_kwargs(selected_agent),
         )
+
+    try:
+        memory_data = await import_recorded(manager, user_id, selected_agent, ask_backend)
     except NotImplementedError:
         raise _unsupported_501(manager, "import memory") from None
     except (MemoryConflictError, MemoryCorruptionError) as exc:
@@ -609,7 +613,7 @@ async def import_memory(body: MemoryImportRequest, request: Request, agent_name:
         raise HTTPException(status_code=400, detail="Invalid memory import: fact IDs must be unique.") from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail="Invalid memory import: facts must be a list of objects with non-empty content.") from exc
-    except OSError as exc:
+    except (OSError, SQLAlchemyError) as exc:
         raise HTTPException(status_code=500, detail="Failed to import memory data.") from exc
 
     return MemoryResponse(**memory_data)

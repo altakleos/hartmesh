@@ -77,7 +77,9 @@ def _call_backend(operation):
     except MemoryRevisionConflict as exc:
         raise MemoryConflictError(str(exc)) from exc
     except MemoryStorageCorruption as exc:
-        raise MemoryCorruptionError(str(exc)) from exc
+        error = MemoryCorruptionError(str(exc))
+        error.nothing_stored = getattr(exc, "nothing_stored", True)
+        raise error from exc
     except DuplicateFactIdError as exc:
         raise MemoryDuplicateFactIdError(str(exc)) from exc
 
@@ -645,6 +647,9 @@ class DeerMem(MemoryManager):
             user_id=user_id,
             all_agents=False,
         )
+
+    def settle_writes(self, *, user_id: str | None = None) -> None:
+        self._storage.settle_writes(user_id=user_id)
 
     def clear_memory(
         self,

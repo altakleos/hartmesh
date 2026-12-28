@@ -405,12 +405,16 @@ class SqlMemoryStorage(MemoryStorage):
             document["_meta"] = metadata
             if summaries is not None:
                 document.update({key: copy.deepcopy(summaries[key]) for key in ("user", "history") if key in summaries})
+            replaced = any(document[key] != row.document[key] for key in ("facts", "user", "history"))
             document["revision"] += 1
             document["lastUpdated"] = utc_now_iso_z()
             if _replacement.get() is self:
                 if not self.scope.management_write or row.epoch >= 2**31 - 1:
                     raise AgentDenied("Memory replacement requires current management admission")
                 row.epoch += 1
+                if replaced:
+                    now = datetime.now(UTC)
+                    row.cleared_at = max(row.cleared_at or now, now)
                 document["_meta"] = {}
             row.document = _document(document, self.scope.instance.id, incoming=True)
             return document

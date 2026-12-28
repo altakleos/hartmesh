@@ -47,6 +47,13 @@ learned; the log says "Nothing of this conversation is handed to memory", and a 
 run of it learns what is still there, not what a compaction removed meanwhile. All
 Gateway processes should share the same clock.
 
+An import counts as clearing for the memory it replaces, and so does deleting a custom
+agent: a new agent of that name learns nothing from the old one's chats. An import
+without an agent also replaces the summaries all agents share, so no earlier message
+teaches any of them. The items an agent holds are kept. An import that is refused or
+changes nothing, and a deletion that is refused, do not count. If a Gateway process dies
+in the middle of one, that memory learns nothing for ten minutes, and then it counts.
+
 DeerMem debounces pending updates independently per conversation, user, and agent.
 `memory.backend_config.debounce_seconds` sets the quiet period (default 30 seconds),
 and `max_wait_seconds` caps debounce deferral from the first pending update

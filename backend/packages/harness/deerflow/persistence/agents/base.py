@@ -98,6 +98,10 @@ class AgentStore(abc.ABC):
         directory as taken; the db backend checks for a row.
         """
 
+    def owns(self, name: str, *, user_id: str | None = None) -> bool:
+        """Return whether ``user_id`` has an agent ``name`` that :meth:`delete` would delete."""
+        return self.exists(name, user_id=user_id)
+
     @abc.abstractmethod
     def get_soul(self, name: str, *, user_id: str | None = None) -> str | None:
         """Return the agent's ``SOUL.md`` content, or ``None`` if unset/empty."""

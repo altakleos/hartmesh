@@ -597,6 +597,13 @@ class MemoryManager(BaseModel):
         """
         return 0
 
+    def settle_writes(self, *, user_id: str | None = None) -> None:
+        """Return once every write that was under way in a user's memory has ended, in any process; raise if one does not end.
+
+        The host calls it before it deletes a custom agent, whose folder can hold its memory.
+        Backends that keep nothing there inherit this, which does nothing.
+        """
+
     def import_memory(
         self,
         memory_data: dict[str, Any],

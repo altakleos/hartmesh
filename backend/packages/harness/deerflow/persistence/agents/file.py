@@ -64,6 +64,10 @@ class FileAgentStore(AgentStore):
         effective_user = user_id or _ac.get_effective_user_id()
         return paths.user_agent_dir(effective_user, name).exists() or paths.agent_dir(name).exists()
 
+    def owns(self, name: str, *, user_id: str | None = None) -> bool:
+        effective_user = user_id or _ac.get_effective_user_id()
+        return (_ac.get_paths().user_agent_dir(effective_user, validate_agent_name(name)) / "config.yaml").is_file()
+
     def get_soul(self, name: str, *, user_id: str | None = None) -> str | None:
         # Every other read/write method validates the name; without this, a
         # ".." segment reaches resolve_agent_dir and escapes the user's tree.

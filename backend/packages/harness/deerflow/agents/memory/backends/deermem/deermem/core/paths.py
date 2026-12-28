@@ -133,6 +133,17 @@ def agent_facts_directory(memory_path: Path, agent_name: str) -> Path:
     return memory_path.parent / "agents" / agent_name.lower() / "facts"
 
 
+def facts_directory_identity(memory_path: Path, agent_name: str | None) -> tuple[int, int] | None:
+    """Tell an agent's fact root from one made anew, which can get the old inode but not its time."""
+    if agent_name is None:
+        return None
+    try:
+        stat = agent_facts_directory(memory_path, agent_name).stat()
+    except OSError:
+        return None
+    return (stat.st_ino, stat.st_ctime_ns)
+
+
 def agent_metadata_directory(memory_path: Path, agent_name: str) -> Path:
     """Return the non-canonical usage/audit sidecar root for one agent."""
     validate_agent_name(agent_name)

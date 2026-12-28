@@ -4,10 +4,15 @@ Clearing a person's memory records when (``persistence/memory_clearings.py``); a
 memory keeps the time in its own row. Every hand-over of a conversation to a memory reads
 that record and passes it to ``messages_to_learn``, which leaves out what is older. A save
 that was on its way is checked once more as it stores (``still_to_learn``).
+
+Importing into a memory and deleting a custom agent clear it too, once that was done. Both go
+through ``change_recorded``, so that no save finds the one without the other.
 """
 
 from __future__ import annotations
 
+import asyncio
+import copy
 import logging
 from collections.abc import Awaitable, Callable, Iterable, Sequence
 from datetime import datetime
@@ -17,7 +22,7 @@ from langchain_core.messages import BaseMessage, HumanMessage
 from sqlalchemy.exc import SQLAlchemyError
 
 from deerflow.agent_instances.conversations import execution_of
-from deerflow.agents.memory.manager import MemoryManager
+from deerflow.agents.memory.manager import MemoryConflictError, MemoryCorruptionError, MemoryManager
 from deerflow.config.memory_config import get_memory_config
 from deerflow.persistence.engine import ask_engine_loop, open_session_factory, run_on_engine_loop
 from deerflow.persistence.memory_clearings import Clearing, MemoryClearings, read_in
@@ -31,6 +36,11 @@ logger = logging.getLogger(__name__)
 _READ_SECONDS = 5.0
 # A record that could not be read is like one that is still being made: it is not known what counts.
 _NOT_KNOWN = Clearing(None, under_way=True)
+# With one of these a backend says that it stored nothing of an import, unless its ``nothing_stored`` is false.
+# After any other error it may have, unless its ``nothing_stored`` is true.
+_NOT_IMPORTED = (NotImplementedError, ValueError, MemoryConflictError, MemoryCorruptionError)
+# Written with every change of a document. Alone they are none: a memory never used gets them from an empty import.
+_BOOKKEEPING = {"version", "revision", "lastUpdated"}
 
 
 def _times(messages: Iterable[BaseMessage]) -> list[datetime | None]:
@@ -165,14 +175,18 @@ def still_to_learn(user_id: str | None, agent_name: str | None, messages: list[A
     return [message for message in messages if not _is_older(accepted_time(message.additional_kwargs.get(ACCEPTED_AT_KEY)), clearing)]
 
 
+def _must_override(manager: MemoryManager, operation: str) -> None:
+    if getattr(type(manager), operation, None) is getattr(MemoryManager, operation):
+        raise NotImplementedError(f"{operation} not supported by {type(manager).__name__}")
+
+
 async def clear_recorded[T](manager: MemoryManager, user_id: str, agent_name: str | None, ask_backend: Callable[[], Awaitable[T]]) -> T:
     """Record that a person's memory is cleared, the whole of it without *agent_name*, then ask the backend.
 
     The record stays if the backend then fails. A backend that cannot clear keeps the memory, so
     it leaves none. Somebody who stops waiting stops neither step.
     """
-    if getattr(type(manager), "clear_memory", None) is MemoryManager.clear_memory:
-        raise NotImplementedError(f"clear_memory not supported by {type(manager).__name__}")
+    _must_override(manager, "clear_memory")
 
     async def both() -> T:
         sf = open_session_factory()
@@ -181,3 +195,78 @@ async def clear_recorded[T](manager: MemoryManager, user_id: str, agent_name: st
         return await ask_backend()
 
     return await await_drained(both())
+
+
+async def change_recorded[T](user_id: str, agent_name: str | None, change: Callable[[], Awaitable[T]], was_made: Callable[[T | Exception], Awaitable[bool]]) -> T:
+    """Make a change that may clear a person's memory, the whole of it without *agent_name*, as one step with its record.
+
+    From before the change until it is known whether it was made, no save stores into that
+    memory and nothing is handed to it. *was_made* is asked with the answer of *change* or its
+    error; if it cannot tell, the change counts. So does one whose process died or whose end
+    could not be recorded, ten minutes after it began. Somebody who stops waiting stops no step.
+    """
+
+    async def counts(outcome: T | Exception) -> bool:
+        try:
+            return await was_made(outcome)
+        except Exception as error:  # noqa: BLE001 -- learning too little can be repaired, learning what was to go cannot
+            logger.warning("Whether a memory was changed is not known (%s); it counts as cleared", type(error).__name__)
+            return True
+
+    async def finish(clearings: MemoryClearings, token: str, outcome: T | Exception) -> None:
+        made = await counts(outcome)
+        try:
+            await (clearings.confirm if made else clearings.withdraw)(token)
+        except Exception as error:  # noqa: BLE001 -- the change is made or refused, and that is the answer
+            logger.warning("The end of a change of a memory could not be recorded (%s). It learns nothing for ten minutes, and then counts as cleared", type(error).__name__)
+
+    async def whole() -> T:
+        sf = open_session_factory()
+        if sf is None:
+            return await change()
+        clearings = MemoryClearings(sf)
+        token = await clearings.begin(user_id, agent_name)
+        try:
+            result = await change()
+        except Exception as error:
+            await finish(clearings, token, error)
+            raise
+        await finish(clearings, token, result)
+        return result
+
+    return await await_drained(whole())
+
+
+async def import_recorded(manager: MemoryManager, user_id: str, agent_name: str | None, ask_backend: Callable[[], Awaitable[dict[str, Any]]]) -> dict[str, Any]:
+    """Import into a person's memory. It counts as clearing if it was stored and changed something.
+
+    Without *agent_name* the shared summaries are replaced too, which every memory of the
+    person can change. Then the whole memory was cleared.
+    """
+    _must_override(manager, "import_memory")
+    before: dict[str, Any] | None = None
+
+    async def change() -> dict[str, Any]:
+        nonlocal before
+        if open_session_factory() is not None:
+            scope = {"agent_name": agent_name} if agent_name is not None else {}
+            try:
+                # A copy: a backend may answer with the document that it is about to change.
+                before = await asyncio.to_thread(lambda: copy.deepcopy(manager.get_memory(user_id=user_id, **scope)))
+            except Exception as error:  # noqa: BLE001 -- the import itself says what is wrong; if it is stored, it counts
+                logger.debug("The memory could not be read before an import (%s)", type(error).__name__)
+        return await ask_backend()
+
+    def held(document: dict[str, Any]) -> dict[str, Any]:
+        return {name: value for name, value in document.items() if name not in _BOOKKEEPING}
+
+    async def was_made(outcome: dict[str, Any] | Exception) -> bool:
+        if isinstance(outcome, Exception):
+            if getattr(outcome, "nothing_stored", isinstance(outcome, _NOT_IMPORTED)):
+                return False
+            # Nothing is stored for a deleted account, and no record is made of it.
+            async with open_session_factory()() as session:
+                return await read_in(session, user_id, of_account=True) is not None
+        return before is None or held(outcome) != held(before)
+
+    return await change_recorded(user_id, agent_name, change, was_made)

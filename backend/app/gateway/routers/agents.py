@@ -13,6 +13,7 @@ from app.gateway.authz import require_permission
 from app.gateway.deps import get_config
 from app.gateway.persistent_writes import run_drained_write
 from app.gateway.storable_text import storable_text
+from deerflow.agents.memory.clearings import change_recorded
 from deerflow.agents.memory.manager import get_memory_manager
 from deerflow.config.agents_api_config import get_agents_api_config
 from deerflow.config.agents_config import (
@@ -802,10 +803,20 @@ async def delete_agent(name: str, request: Request) -> None:
     name = _normalize_agent_name(name)
     user_id = get_effective_user_id()
 
-    try:
+    async def delete() -> AgentDeleteOutcome:
         # Off the event loop: resolve store + cancel → delete → cancel-on-success
         # (get_agent_store / memory manager do blocking config and FS I/O).
-        outcome = await run_drained_write("Delete agent", _delete_agent_with_memory_cancel, (), name, user_id)
+        return await run_drained_write("Delete agent", _delete_agent_with_memory_cancel, (), name, user_id)
+
+    async def is_gone(outcome: AgentDeleteOutcome | Exception) -> bool:
+        if isinstance(outcome, Exception):
+            # It can fail half way: the agent is gone, the rest of its files are not.
+            return not await asyncio.to_thread(lambda: get_agent_store().owns(name, user_id=user_id))
+        return outcome == "deleted"
+
+    try:
+        # A new agent of that name learns nothing from the conversations of this one.
+        outcome = await change_recorded(user_id, name, delete, is_gone)
     except Exception as e:
         logger.error(f"Failed to delete agent '{name}': {e}", exc_info=True)
         raise HTTPException(status_code=500, detail="Failed to delete agent")
@@ -830,15 +841,23 @@ async def delete_agent(name: str, request: Request) -> None:
 
 
 def _delete_agent_with_memory_cancel(name: str, user_id: str | None) -> AgentDeleteOutcome:
-    """Cancel buffered memory, delete the agent, then cancel again on success.
+    """Cancel buffered memory, wait for a save under way, delete the agent, then cancel again on success.
 
     Runs entirely in a worker thread so blocking store/memory/config I/O stays
     off the event loop. Pre-delete cancel closes the debounce-timer race during
     rmtree; post-success cancel covers work enqueued mid-delete. A rejected
     delete may still drop buffered work; that update is re-fed on the next turn.
+    A save that was let in before the deletion was recorded ends first, so that it
+    cannot write into the removed folder; one that does not end fails the deletion.
     """
     store = get_agent_store()
     _cancel_pending_memory_for_agent(name, user_id)
+    try:
+        manager = get_memory_manager()
+    except Exception:
+        logger.warning("No memory to wait for before deleting agent '%s'", name, exc_info=True)
+    else:
+        manager.settle_writes(user_id=user_id)
     outcome = store.delete(name, user_id=user_id)
     if outcome == "deleted":
         _cancel_pending_memory_for_agent(name, user_id)
