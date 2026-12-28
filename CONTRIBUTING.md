@@ -628,7 +628,8 @@ names a `.test` file, which holds the test's id and is in the uploaded results.
 `cd backend && HARTMESH_SQLITE_TWINS=skip make test-shard SPLITS=96 GROUP=$((4*(n-1)+w))`
 is the short form for shard `n` process `w` of a pull request or queue run, which leaves
 out the SQLite cases that have a PostgreSQL twin: the same files in the same order, and with them any of that
-quarter's files that CI runs alone. A failure caused by an earlier file repeats. A
+quarter's files that CI runs alone. Set `TEST_POSTGRES_URI` too, as CI does: without it, a
+test whose SQLite case is left out fails. A failure caused by an earlier file repeats. A
 failure caused by timing may not. The reduced run of a product UI change has nine shards of
 other files: use the printed command, which carries the files it leaves out.
 
