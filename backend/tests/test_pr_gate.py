@@ -378,3 +378,21 @@ def test_every_pull_request_workflow_that_skips_drafts_is_checked_above():
         if "pull_request" in workflow["on"] and any("github.event.pull_request.draft" in job.get("if", "") for job in workflow["jobs"].values()):
             skipping.add(path.name)
     assert skipping == {"pr-gate.yml", "pr-lint.yml"}
+
+
+def test_short_jobs_leave_the_runners_to_the_long_ones_at_first():
+    # A full queue run wants more jobs at once than the 60 runners the organisation has, and GitHub
+    # picks which wait. A long job that waits ends the run that much later; a short one does not.
+    def jobs(name):
+        return yaml.load((ROOT / ".github/workflows" / name).read_text(encoding="utf-8"), Loader=yaml.BaseLoader)["jobs"]
+
+    gate = jobs("pr-gate.yml")
+    for name in ("frontend-unit-tests", "replay-e2e", "title-search-measurement"):
+        assert gate[name]["needs"] == ["scope", "lint"], name
+    # lint runs in every run that gets this far, so waiting for it skips nothing.
+    assert gate["lint"]["needs"] == "scope" and "if" not in gate["lint"]
+    strategy = jobs("e2e-tests.yml")["e2e-tests"]["strategy"]
+    assert strategy["max-parallel"] == "6" and strategy["fail-fast"] == "false"
+    # The four long parts come first, so they are not the ones held back.
+    assert strategy["matrix"]["shard"] == ["1", "2", "3", "4"]
+    assert [entry["shard"] for entry in strategy["matrix"]["include"]] == ["sign-in", "services-1", "services-2", "slack-app-1", "slack-app-2"]

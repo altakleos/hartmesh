@@ -41,6 +41,9 @@ jobs:
     timeout-minutes: 50
     strategy:
       fail-fast: false
+      # The four parts of the suite and two of the short jobs below start at once.
+      # The rest follow, leaving their runners to the run's long jobs meanwhile.
+      max-parallel: 6
       matrix:
         shard: [1, 2, 3, 4]
         # Beside a part of the suite these made that job the last to finish, so they
