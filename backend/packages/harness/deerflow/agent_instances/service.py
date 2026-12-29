@@ -6,6 +6,7 @@ allocates another home after a recorded binding or repairs a ready synth's
 revoked grant. An instance cannot execute while provisioning is incomplete.
 """
 
+from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 from uuid import uuid4
 
@@ -316,10 +317,18 @@ class AgentInstances:
 
         return await await_drained(perform())
 
-    async def host_delete(self, instance_id: str, *, host_id: str, dry_run: bool = False) -> str | None:
+    async def host_delete(self, instance_id: str, *, host_id: str, dry_run: bool = False, memory_left: Callable[[Sequence], None] | None = None) -> str | None:
+        """*memory_left* is told which names a memory service may still keep something under, if there are any."""
         from deerflow.agent_instances.host_operations import host_delete
+        from deerflow.agents.memory.reach import remove_names
 
-        return await await_drained(host_delete(self, instance_id, host_id=host_id, dry_run=dry_run))
+        async def perform():
+            home_id, names = await host_delete(self, instance_id, host_id=host_id, dry_run=dry_run)
+            if (left := await remove_names(names)) and memory_left is not None:
+                memory_left(left)
+            return home_id
+
+        return await await_drained(perform())
 
     async def _enroll(self, actor, request, definition, creation_id, begun=None):
         for attempt in range(3):

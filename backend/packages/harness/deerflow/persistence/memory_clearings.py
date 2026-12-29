@@ -14,7 +14,8 @@ clear it, where the change and its record must be one step for whoever saves
 meanwhile; with ``renews`` it gets a new name too. ``read`` says what a memory may
 still learn, ``read_in`` the same in a session the caller has open, ``names`` that
 and what it is called, ``names_so_far`` what it was called before.
-``keep_instance_names`` is for the private instances an account's deletion takes.
+``instance_names_so_far`` is for an instance that is being deleted, ``keep_instance_names`` for
+the private instances an account's deletion takes.
 
 The ``_in`` forms take part in the caller's transaction. A transaction that adds
 an agent's row or renews everything takes the main chat's row first, so none of
@@ -201,6 +202,18 @@ async def keep_instance_names(session: AsyncSession, account_id: str, instance_i
     for instance_id, epoch in (await session.execute(select(memory.instance_id, memory.epoch).where(memory.instance_id.in_(instance_ids)))).all():
         session.add(InstanceMemoryNameLeftRow(account_id=account_id, instance_id=instance_id, epoch=epoch))
     await session.flush()
+
+
+def instance_names(instance_id: str, epoch: int) -> tuple[InstanceMemoryName, ...]:
+    """Every name an instance's memory has had up to this epoch."""
+    from deerflow.agents.memory.manager import InstanceMemoryName
+
+    return tuple(InstanceMemoryName(instance_id, number) for number in range(1, epoch + 1))
+
+
+async def instance_names_so_far(session: AsyncSession, instance_id: str) -> tuple[InstanceMemoryName, ...]:
+    """Every name the memory of an instance has had, the present one too; none if it never had a memory."""
+    return instance_names(instance_id, await session.scalar(select(AgentMemoryRow.epoch).where(AgentMemoryRow.instance_id == instance_id)) or 0)
 
 
 async def instance_names_left(session: AsyncSession, account_id: str) -> tuple[InstanceMemoryName, ...]:

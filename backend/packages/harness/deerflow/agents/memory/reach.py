@@ -2,8 +2,9 @@
 
 A caller says whose memory it wants and gets a manager for it: a run (``for_run_sync``), a
 hand-over of a conversation (``to_learn``), whoever acts for a person (``of_person``) and the
-owner of a persistent instance (``of_instance``). ``remove_names`` is for deletions. A search of several memories, which decides
-itself who may ask, takes its parts from here (``agent_instances/memory_search.py``).
+owner of a persistent instance (``of_instance``, ``clear_instance``). ``remove_names`` is for
+deletions. A search of several memories, which decides itself who may ask, takes its parts from
+here (``agent_instances/memory_search.py``).
 
 Only what concerns the backend itself, not one memory in it, asks ``get_memory_manager``
 directly: starting and stopping it and cancelling what waits in it. So does the embedded
@@ -14,7 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Callable, Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from typing import TYPE_CHECKING, Any, NamedTuple
 
 from langchain_core.messages import BaseMessage
@@ -24,10 +25,11 @@ from deerflow.agent_instances import owner_gate
 from deerflow.agent_instances.conversations import execution_of
 from deerflow.agents import memory
 from deerflow.agents.memory import manager as host
-from deerflow.agents.memory.clearings import messages_to_learn, read_clearing, read_clearing_sync, take_out_earlier, unreadable
-from deerflow.agents.memory.manager import MemoryManager, MemoryManagerError, MemoryName, MemoryReadError
+from deerflow.agents.memory.clearings import installation_takes_names, messages_to_learn, names_are_taken, read_clearing, read_clearing_sync, take_out_earlier, unreadable
+from deerflow.agents.memory.manager import MemoryManager, MemoryManagerError, MemoryName, MemoryNotRemoved, MemoryReadError
 from deerflow.agents.memory.removals import REMOVAL_SECONDS, remove_from, takes_names, texts
-from deerflow.persistence.memory_clearings import Clearing, MemoryState
+from deerflow.config.memory_config import get_memory_config
+from deerflow.persistence.memory_clearings import Clearing, MemoryState, instance_names
 from deerflow.utils.file_io import await_drained, run_file_io
 
 logger = logging.getLogger(__name__)
@@ -88,7 +90,15 @@ def for_run_sync(runtime: Any = None, *, user_id: str, agent_name: str | None = 
     may change it. If its name cannot be found out, a backend whose failed reads end a run
     raises ``MemoryReadError``, any other ``MemoryManagerError``.
     """
-    manager = _of_run(runtime)
+    try:
+        manager = _of_run(runtime)
+    except (SQLAlchemyError, OSError) as error:
+        if (execution_of(runtime) is None and host.current_memory_execution() is None) or not installation_takes_names():
+            raise
+        logger.warning("An instance's memory is not read now: whether it may be could not be found out (%s)", type(error).__name__)
+        config = get_memory_config()
+        fatal = host.memory_read_failures_are_fatal(config.manager_class, config.backend_config)
+        raise (MemoryReadError if fatal else MemoryManagerError)("The memory could not be read.") from None
     if not takes_names(manager):
         return manager
     state = read_clearing_sync(user_id, agent_name, named=True, write=write)
@@ -208,12 +218,14 @@ async def remove_names(names: Sequence[MemoryName], *, seconds: float = REMOVAL_
     Called after the deletion was committed, on the loop. Never raises, and nobody waits longer
     than *seconds*: the removal then goes on by itself. The log says before the first call what
     is to go, for a process that ends too early, and afterwards what is left. A backend without
-    names is asked nothing.
+    names is asked nothing, and not built for this.
     """
     names = tuple(names)
     if not names:
         return ()
     try:
+        if not await names_are_taken():
+            return ()
         manager = await asyncio.to_thread(installation)
     except Exception as error:  # noqa: BLE001 -- the deletion stands
         logger.warning("The memory service could not be asked to remove %s (%s)", texts(names), type(error).__name__)
@@ -243,21 +255,73 @@ def instance_backend() -> MemoryManager | None:
 
 def bound(base: MemoryManager, storage: SqlMemoryStorage) -> tuple[MemoryManager, dict[str, str]]:
     """The manager of an admitted instance's memory, and the names each of its calls takes."""
-    return base.with_storage(storage), {"agent_name": storage.scope.agent_name, "user_id": storage.scope.actor.subject_id}
+    from deerflow.agent_instances.admitted_memory import AdmittedMemory
+
+    manager = AdmittedMemory.of(storage.service, storage.scope, base) if takes_names(base) else base.with_storage(storage)
+    return manager, {"agent_name": storage.scope.agent_name, "user_id": storage.scope.actor.subject_id}
 
 
-async def of_instance(agents, actor, instance_id: str, *, write: bool = False) -> tuple[MemoryManager, dict[str, str]]:
-    """An instance's memory for its owner, and the names each call takes; make the calls through ``run_memory_call``.
-
-    Raises ``NotImplementedError`` if instances have no memory under the configured backend.
-    """
+async def _of_owner(agents, actor, instance_id: str, *, write: bool) -> tuple[MemoryManager, SqlMemoryStorage]:
     await _require_owner(agents, actor, instance_id)
     base = await run_file_io(instance_backend)
     if base is None:
         raise NotImplementedError("The configured memory backend has no qualified instance scope")
     from deerflow.agent_instances.memory import instance_memory_service  # Loaded off the loop by now.
 
-    return bound(base, await instance_memory_service(agents).bind(actor=actor, instance_id=instance_id, management_write=write))
+    return base, await instance_memory_service(agents).bind(actor=actor, instance_id=instance_id, management_write=write)
+
+
+async def of_instance(agents, actor, instance_id: str, *, write: bool = False) -> tuple[MemoryManager, dict[str, str]]:
+    """An instance's memory for its owner, and the names each call takes; make the calls through ``ask_instance``.
+
+    Raises ``NotImplementedError`` if instances have no memory under the configured backend.
+    """
+    return bound(*await _of_owner(agents, actor, instance_id, write=write))
+
+
+async def ask_instance(run: Callable[..., Awaitable[Any]], manager: MemoryManager, operation: str, *, write: bool = False, **kwargs: Any) -> Any:
+    """Make one call on what ``of_instance`` gave. *run* is ``run_memory_call``.
+
+    Its few threads may wait for the host's loop, so they do the checks. What asks a service
+    that can be slow leaves them first, for the pool of all other work.
+    """
+    from deerflow.agent_instances.admitted_memory import AdmittedMemory
+
+    if not isinstance(manager, AdmittedMemory):
+        return await run(getattr(manager, operation), **kwargs)
+    return await asyncio.to_thread(await run(manager.admitted_call, operation, write=write), **kwargs)
+
+
+async def clear_instance(agents, actor, instance_id: str) -> dict[str, Any]:
+    """Clear an instance's memory for its owner; return the empty one. Somebody who stops waiting stops no step.
+
+    Where the backend takes names the epoch is raised first, and the memory is empty from then
+    on. Then what it holds under every earlier name is removed; ``MemoryManagerError`` says that
+    something may be left, there or in the host's row, and the next clearing asks for all of it
+    again. Raises ``NotImplementedError`` like ``of_instance``.
+    """
+    base, storage = await _of_owner(agents, actor, instance_id, write=True)
+    from deerflow.agent_instances.memory import run_memory_call
+
+    if not takes_names(base):
+        manager, scope = bound(base, storage)
+        return await await_drained(run_memory_call(manager.clear_memory, **scope))
+
+    async def both() -> dict[str, Any]:
+        before, failed = storage.scope.epoch, None
+        try:
+            await run_memory_call(storage.clear_all)
+        except Exception as error:  # noqa: BLE001 -- raised below, once the rest was tried
+            if storage.scope.epoch == before:
+                raise  # The memory is as it was.
+            failed = error
+        if left := await remove_from(base, instance_names(instance_id, storage.scope.epoch - 1), seconds=REMOVAL_SECONDS):
+            raise MemoryNotRemoved(left)
+        if failed is not None:
+            raise MemoryManagerError("What the default backend holds of a memory was not emptied") from failed
+        return {"facts": []}
+
+    return await await_drained(both())
 
 
 async def clear_instance_summaries(agents, actor, instance_id: str) -> None:

@@ -37,7 +37,7 @@ from deerflow.agents.memory.removals import remove_from, takes_names
 from deerflow.config.memory_config import get_memory_config
 from deerflow.config.paths import get_paths
 from deerflow.persistence.agent_instances.model import AgentConversationParticipantRow, AgentConversationRow, AgentInstanceRow
-from deerflow.persistence.memory_clearings import InstanceMemoryNameLeftRow, MemoryClearingPendingRow, MemoryClearingRow, MemoryClearings
+from deerflow.persistence.memory_clearings import InstanceMemoryNameLeftRow, MemoryClearingPendingRow, MemoryClearingRow, MemoryClearings, instance_names, instance_names_left
 from deerflow.persistence.service_connections.model import ServiceConnectionRow
 from deerflow.persistence.spaces.files import SpaceBackingRow
 from deerflow.persistence.spaces.model import SpaceRow
@@ -264,12 +264,16 @@ class Removal:
         return {"memory": found}
 
     async def _memory_by_names(self, account_id: str, manager: MemoryManager) -> dict[str, int]:
-        """Ask for every name the person's memories ever had, those in use too; what is still left.
+        """Ask for every name the memories of the person and of their private synths ever had, those in use too; what is still left.
 
         Each look reads the names anew: a run that was going may have given an agent its first one.
         """
         removed = self._removed.setdefault(account_id, set())
-        names = [name for name in await MemoryClearings(self._sf).names_so_far(account_id, current=True) if name not in removed]
+        every = await MemoryClearings(self._sf).names_so_far(account_id, current=True)
+        async with self._sf() as session:
+            for synth in await instance_names_left(session, account_id):
+                every += instance_names(synth.instance_id, synth.number)
+        names = [name for name in every if name not in removed]
         left = await remove_from(manager, names)
         removed.update(set(names) - set(left))
         if not left:

@@ -133,9 +133,17 @@ async def read_clearing(user_id: str, agent_name: str | None, *, named: bool = F
         return unreadable(error)
 
 
-def _installation_takes_names() -> bool:
-    """Asked of the class, so that no backend is built for it."""
-    return host._resolve_manager_class(get_memory_config().manager_class).takes_names()
+def installation_takes_names() -> bool:
+    """Whether the installation's backend takes names. Asked of the class, so that none is built for it; called off the loop."""
+    built = host._memory_manager
+    return takes_names(built) if built is not None else host._resolve_manager_class(get_memory_config().manager_class).takes_names()
+
+
+async def names_are_taken() -> bool:
+    """``installation_takes_names`` on the loop."""
+    built = host._memory_manager
+    # To find a class can mean to import it.
+    return takes_names(built) if built is not None else await asyncio.to_thread(installation_takes_names)
 
 
 async def clearing_for_flush(runtime: Any, agent_name: str | None) -> Clearing | MemoryState | None:
@@ -145,10 +153,7 @@ async def clearing_for_flush(runtime: Any, agent_name: str | None) -> Clearing |
     """
     if not get_memory_config().enabled or execution_of(runtime) is not None:
         return None
-    # To find a class can mean to import it.
-    built = host._memory_manager
-    named = takes_names(built) if built is not None else await asyncio.to_thread(_installation_takes_names)
-    return await read_clearing(resolve_runtime_user_id(runtime), agent_name, named=named)
+    return await read_clearing(resolve_runtime_user_id(runtime), agent_name, named=await names_are_taken())
 
 
 def read_clearing_sync(user_id: str, agent_name: str | None, *, named: bool = False, write: bool = True) -> Clearing | MemoryState | None:
