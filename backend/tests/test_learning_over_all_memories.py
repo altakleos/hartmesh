@@ -19,6 +19,7 @@ from test_people_memory_in_rows import db as db
 from test_people_memory_in_rows import process as process
 from test_people_memory_in_rows import template as template
 from test_people_memory_items import base as base
+from test_people_memory_items import browser as browser
 from test_person_reads_all_memories import BAKER, GARDENER, HEDGE, RYE, SPARE, TRAM, everything, there
 
 from deerflow.agents.memory.backends.deermem.deermem.core import learn
@@ -246,6 +247,43 @@ def test_what_a_person_takes_back_in_one_place_is_gone_in_all(filled, db, model,
     assert RYE in there(db, of_person(ANN, agent))
 
 
+@pytest.mark.parametrize("held_by", [None, BAKER])
+def test_what_is_deleted_on_a_page_comes_back_through_no_old_conversation(filled, browser, db, model, held_by):
+    text = RYE if held_by else TRAM
+    [item_id] = [row["id"] for row in db.rows().values() if row["text"] == text]
+    assert browser.delete(f"/api/memory/facts/{item_id}" + (f"?agent_name={held_by}" if held_by else "")).status_code == 200
+    before = everything(db)
+    assert len(before) == 6
+    for agent in (None, BAKER, GARDENER):
+        nothing_comes_back(filled, db, text, agent=agent, thread=f"old-{agent}")
+    assert everything(db) == before
+
+
+@pytest.mark.parametrize("agent", [None, BAKER, GARDENER])
+def test_full_memories_are_corrected_and_forget_alike(process, db, agent):
+    full = process(max_facts=10, fact_eviction_policy="hybrid-v1")
+    full._updater._llm = Step()
+    for name in (None, BAKER, GARDENER):
+        for number in range(10):
+            put(db, of_person(ANN, name), f"{name} jar {number}")
+    old, right = "baker jar 3", "The third jar is empty"
+    talk(full, db, [person("It is empty now"), reply("Fine")], instead(old, right, 1), agent=agent)
+    held = {name: there(db, of_person(ANN, name)) for name in (None, BAKER, GARDENER)}
+    assert [len(texts) for texts in held.values()] == [10, 10, 10] and right in held[BAKER] and old not in held[BAKER]
+    before = everything(db)
+    for name in held:
+        nothing_comes_back(full, db, old, agent=name, thread=f"old-{name}")
+    assert everything(db) == before
+    # Now it is taken back, and there is room in one of them.
+    talk(full, db, [person("Forget the jar", at=7), reply("Done")], gone(right), agent=agent)
+    before = everything(db)
+    assert len(before) == 29
+    for name in held:
+        for text in (old, right):
+            nothing_comes_back(full, db, text, agent=name, thread=f"old-{name}")
+    assert everything(db) == before
+
+
 def test_the_time_of_a_deletion_outlives_the_agent_that_had_the_item(filled, db, model):
     talk(filled, db, [person("Forget the bread"), reply("Done")], gone(RYE), agent=BAKER)
     with db.sf.begin() as session:
@@ -264,12 +302,18 @@ def test_an_old_text_of_one_memory_is_no_new_item_in_another(filled, db, model, 
     assert there(db, of_person(ANN, BAKER)) == [RYE] and RYE not in there(db, of_person(ANN, agent))
 
 
-@pytest.mark.parametrize(("began_as", "began"), [(None, -1), ("launch", -1), (None, 1)], ids=["before", "task", "after"])
-def test_of_a_cleared_memory_the_others_take_only_what_a_person_said(filled, db, model, began_as, began):
+@pytest.mark.parametrize(
+    ("began_as", "began", "asked", "numbers", "learned"),
+    [(None, -1, 1, [2], False), ("launch", -1, 1, [2], True), ("launch", -1, -1, [2], False), ("launch", -1, None, [2], False), ("launch", -1, 1, [], False), (None, 1, 1, [2], True), ("launch", 1, 1, [], True)],
+    ids=["before", "task-later", "task-earlier", "task-no-time", "task-no-message", "after", "task-after"],
+)
+def test_of_a_cleared_memory_the_others_take_only_what_a_person_said(filled, db, model, began_as, began, asked, numbers, learned):
     filled.clear_memory(user_id=ANN, agent_name=BAKER)
-    began = clearing(db).one_cleared_at + timedelta(days=began)
-    talk(filled, db, [person("What was it?"), reply(RYE)], lambda _shown: {"newFacts": [new(RYE, 2)]}, thread="old", began=began, began_as=began_as)
-    assert (RYE in there(db, of_person(ANN))) is (began_as is not None or began > clearing(db).one_cleared_at)
+    cleared = clearing(db).one_cleared_at
+    began, message = cleared + timedelta(days=began), said("What was it?", ANN, id="m1", kind=SENDER_KIND_HOST)
+    message.additional_kwargs["accepted_at"] = asked and (cleared + timedelta(minutes=asked)).isoformat()
+    talk(filled, db, [message, reply(RYE)], lambda _shown: {"newFacts": [new(RYE, *numbers)]}, thread="old", began=began, began_as=began_as)
+    assert (RYE in there(db, of_person(ANN))) is learned
     # Also what they said before it was cleared: that memory is not this one.
     talk(filled, db, [person(STEAM, at=-30), reply("Fine")], lambda _shown: {"newFacts": [new(STEAM, 1)]}, thread="old", began=began, began_as=began_as)
     assert STEAM in there(db, of_person(ANN))
@@ -303,6 +347,15 @@ def test_a_memory_that_is_cleared_meanwhile_takes_no_part_and_the_others_go_on(f
     talk(filled, db, [person("All of it"), reply("Fine")], answer)
     assert there(db, of_person(ANN, BAKER)) == [] and there(db, of_person(ANN, GARDENER)) == ["The hedge wants nothing"]
     assert there(db, of_person(ANN)) == [TRAM, "Ann is away"]
+
+
+def test_a_task_that_was_started_before_brings_nothing_back_that_is_cleared_meanwhile(filled, db, model):
+    def answer(_shown):
+        filled.clear_memory(user_id=ANN, agent_name=BAKER)
+        return {"newFacts": [new(RYE, 2), new("Ann is away", 2)]}
+
+    talk(filled, db, [person("Look it up", kind=SENDER_KIND_HOST), reply(RYE)], answer, began_as="launch")
+    assert there(db, of_person(ANN)) == [TRAM] and there(db, of_person(ANN, BAKER)) == []
 
 
 @pytest.mark.parametrize("relation", ["repeats", "restates"])

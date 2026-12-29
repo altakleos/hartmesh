@@ -118,13 +118,16 @@ async def test_who_sent_the_message_decides_what_a_conversation_is_given(memorie
 
 
 @pytest.mark.parametrize("agent", [None, BAKER])
-async def test_a_strangers_message_after_the_owners_has_no_copy_of_the_other_memories(memories, mode, agent):
+async def test_a_strangers_message_after_the_owners_has_no_copy_of_the_other_memories(memories, mode, monkeypatch, agent):
     shop = await memories(mode=mode)
     chat, own = Chat(shop, agent), {RYE if agent else TRAM}
     assert await chat.turn() == (HERS, True) and chat.thinking()
     assert await chat.turn(sender=SENDER_KIND_STRANGER) == (own, True)
+    assert chat.note["names"] == [agent or MAIN]
     assert not (HERS - own) & {text for text in HERS if text in json.dumps([message.content for message in chat.messages])}
-    assert await chat.turn(sender=SENDER_KIND_STRANGER) == (own, False)
+    with monkeypatch.context() as unread:
+        unread.setattr(database_storage.memory_items, "to_choose", lambda *_args, **_options: pytest.fail("It still holds"))
+        assert await chat.turn(sender=SENDER_KIND_STRANGER) == (own, False)
     assert await chat.turn() == (HERS, True)
 
 

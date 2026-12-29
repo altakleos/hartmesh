@@ -107,7 +107,9 @@ class _Save:
         self.since = max(against, default=None)
         # What one of their memories was cleared of, a reply in another one can still repeat.
         one_cleared = getattr(shared, "one_cleared_at", None)
-        self.only_people = one_cleared is not None and began < one_cleared and began_as != LAUNCH
+        self.one_cleared = one_cleared if one_cleared is not None and began < one_cleared else None
+        # A timed task goes on in the conversation it began, and what it finds out after the clearing is new.
+        self.launched = began_as == LAUNCH
         self.done: Counter[str] = Counter()
         #: The ids of new items by their places in the lesson.
         self.added: dict[int, str] = {}
@@ -117,7 +119,7 @@ class _Save:
         return Origin(**{**said._asdict(), "at": self.at.isoformat() if said.kind == UNKNOWN else said.at})
 
     def may_store(self, origin: Origin) -> bool:
-        if self.only_people and origin.kind != PERSON:
+        if self.one_cleared is not None and origin.kind != PERSON and not (self.launched and origin.kind != UNKNOWN and _when(origin.at) > self.one_cleared):
             return False
         return self.since is None or (origin.kind == PERSON and _when(origin.at) > self.since)
 
