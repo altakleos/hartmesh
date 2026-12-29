@@ -273,6 +273,14 @@ Unpaced models and unrelated custom rate limiters keep their wrapper retry polic
 - `_apply_prompt_caching` must call `_strip_cache_control` first: it then replaces slots in those payload-owned lists with marked copies and writes `msg["content"]` on copied message dicts, placing at most four breakpoints. Pinned by `tests/test_claude_provider_prompt_caching.py`
 - Exclude `thinking` and `redacted_thinking` blocks before selecting the last four cache candidates: Anthropic forbids direct `cache_control` on these blocks. Keep their content, signatures/data and order intact so they remain part of the prefix covered by a later eligible breakpoint. Stripping stale markers must not add them back to thinking blocks or mutate caller-owned history. The same suite exercises real sync/async SDK tool-followup requests through offline transports.
 
+### Earlier Claude Thinking (`preserved_thinking.py`)
+
+- Newer Claude models refuse a request when the system prompt, tools or messages before a kept thinking block changed. We change them on purpose (compaction, durable context, project, date and language notes, tools), so `PreservedThinking`, directly above `ChatAnthropic` in every Claude client, sets `thinking.block_binding.prefix_mismatch_behavior: "drop_block"` with its beta on requests that carry earlier thinking.
+- With thinking off, or at an address not known to take the beta, the request carries no earlier thinking; tool calls stay. An operator's own `prefix_mismatch_behavior` wins; the beta in the operator's `betas` marks an address as taking it.
+- `config/claude_thinking_checks.json` lists the documented models on both sides and the hosts that take the beta. Names are read as family and version in either order. Any other `claude-` name is taken to check; without a configured `thinking` its earlier thinking is left out, since adding `adaptive` could be refused or turn thinking on. Add a new model to its side when it is released.
+- When `thinking` is unset the setting goes through `extra_body`, so LangChain still streams tool-less answers as text.
+- Change only the request, by replacing payload values: they alias client settings and thread messages. Requests to other models stay as they were. Coverage: `tests/test_claude_earlier_thinking.py`.
+
 ### Claude Thinking Budget (`packages/harness/deerflow/models/claude_provider.py`)
 
 - With `auto_thinking_budget=True`, manual `thinking.type=enabled` requests validate integer budgets of at least 1024. Ordinary thinking also requires `budget_tokens < max_tokens` and integer `max_tokens > 1024`; an absent/null budget uses `max(1024, int(max_tokens * 0.8))`, defaulting to an 8192 output limit.
