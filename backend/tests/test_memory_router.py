@@ -43,7 +43,7 @@ def test_export_memory_route_returns_current_memory() -> None:
 
     mock_mgr = MagicMock()
     mock_mgr.get_memory.return_value = exported_memory
-    with patch("app.gateway.routers.memory.get_memory_manager", return_value=mock_mgr):
+    with patch("deerflow.agents.memory.get_memory_manager", return_value=mock_mgr):
         with TestClient(app) as client:
             response = client.get("/api/memory/export")
     assert response.status_code == 200
@@ -62,7 +62,7 @@ def test_get_memory_route_offloads_manager_call_from_event_loop() -> None:
     manager.get_memory.side_effect = get_memory
     request = SimpleNamespace()
     with (
-        patch("app.gateway.routers.memory.get_memory_manager", return_value=manager),
+        patch("deerflow.agents.memory.get_memory_manager", return_value=manager),
         patch("app.gateway.routers.memory._resolve_memory_user_id", return_value="user-1"),
     ):
         response = asyncio.run(call_unwrapped(memory.get_memory, request))
@@ -90,7 +90,7 @@ def test_export_memory_route_preserves_source_error() -> None:
 
     mock_mgr = MagicMock()
     mock_mgr.get_memory.return_value = exported_memory
-    with patch("app.gateway.routers.memory.get_memory_manager", return_value=mock_mgr):
+    with patch("deerflow.agents.memory.get_memory_manager", return_value=mock_mgr):
         with TestClient(app) as client:
             response = client.get("/api/memory/export")
     assert response.status_code == 200
@@ -107,7 +107,7 @@ def test_import_memory_route_returns_imported_memory() -> None:
 
     mock_mgr = MagicMock()
     mock_mgr.import_memory.return_value = imported_memory
-    with patch("app.gateway.routers.memory.get_memory_manager", return_value=mock_mgr):
+    with patch("deerflow.agents.memory.get_memory_manager", return_value=mock_mgr):
         with TestClient(app) as client:
             response = client.post("/api/memory/import", json=imported_memory)
     assert response.status_code == 200
@@ -133,7 +133,7 @@ def test_import_route_without_agent_name_persists_default_bucket_markdown(tmp_pa
     )
 
     with (
-        patch("app.gateway.routers.memory.get_memory_manager", return_value=manager),
+        patch("deerflow.agents.memory.get_memory_manager", return_value=manager),
         patch("app.gateway.routers.memory.get_effective_user_id", return_value="alice"),
         TestClient(app) as client,
     ):
@@ -154,7 +154,7 @@ def test_import_route_restores_edited_fact_from_backup(tmp_path, agent_name: str
     params = {"agent_name": agent_name} if agent_name else {}
     try:
         with (
-            patch("app.gateway.routers.memory.get_memory_manager", return_value=manager),
+            patch("deerflow.agents.memory.get_memory_manager", return_value=manager),
             patch("app.gateway.routers.memory.get_effective_user_id", return_value="alice"),
             TestClient(app) as client,
         ):
@@ -194,7 +194,7 @@ def test_import_route_rejects_invalid_revision_without_replacing_memory(tmp_path
     params = {"agent_name": agent_name} if agent_name else {}
     try:
         with (
-            patch("app.gateway.routers.memory.get_memory_manager", return_value=manager),
+            patch("deerflow.agents.memory.get_memory_manager", return_value=manager),
             patch("app.gateway.routers.memory.get_effective_user_id", return_value="alice"),
             TestClient(app) as client,
         ):
@@ -231,7 +231,7 @@ def test_import_requires_explicit_facts_to_replace_saved_memory(tmp_path, agent_
     params = {"agent_name": agent_name} if agent_name else {}
     try:
         with (
-            patch("app.gateway.routers.memory.get_memory_manager", return_value=manager),
+            patch("deerflow.agents.memory.get_memory_manager", return_value=manager),
             patch("app.gateway.routers.memory.get_effective_user_id", return_value="alice"),
             TestClient(app) as client,
         ):
@@ -262,7 +262,7 @@ def test_import_reports_duplicate_fact_ids_without_replacing_memory(tmp_path, ag
     params = {"agent_name": agent_name} if agent_name else {}
     try:
         with (
-            patch("app.gateway.routers.memory.get_memory_manager", return_value=manager),
+            patch("deerflow.agents.memory.get_memory_manager", return_value=manager),
             patch("app.gateway.routers.memory.get_effective_user_id", return_value="alice"),
             TestClient(app) as client,
         ):
@@ -301,7 +301,7 @@ def test_import_memory_route_preserves_source_error() -> None:
 
     mock_mgr = MagicMock()
     mock_mgr.import_memory.return_value = imported_memory
-    with patch("app.gateway.routers.memory.get_memory_manager", return_value=mock_mgr):
+    with patch("deerflow.agents.memory.get_memory_manager", return_value=mock_mgr):
         with TestClient(app) as client:
             response = client.post("/api/memory/import", json=imported_memory)
     assert response.status_code == 200
@@ -320,7 +320,7 @@ def test_clear_memory_routes_persistent_write_through_mutation_drain() -> None:
 
     request = SimpleNamespace()
     with (
-        patch("app.gateway.routers.memory.get_memory_manager", return_value=manager),
+        patch("deerflow.agents.memory.get_memory_manager", return_value=manager),
         patch("app.gateway.routers.memory._resolve_memory_user_id", return_value="user-1"),
         patch("app.gateway.routers.memory.run_drained_write", side_effect=drained),
     ):
@@ -338,7 +338,7 @@ def test_clear_memory_route_returns_cleared_memory() -> None:
     app.include_router(memory.router)
     mock_mgr = MagicMock()
     mock_mgr.clear_memory.return_value = _sample_memory()
-    with patch("app.gateway.routers.memory.get_memory_manager", return_value=mock_mgr):
+    with patch("deerflow.agents.memory.get_memory_manager", return_value=mock_mgr):
         with TestClient(app) as client:
             response = client.delete("/api/memory")
     assert response.status_code == 200
@@ -356,7 +356,7 @@ def test_create_memory_fact_route_returns_updated_memory() -> None:
 
     mock_mgr = MagicMock()
     mock_mgr.create_fact.return_value = (updated_memory, "fact_new")
-    with patch("app.gateway.routers.memory.get_memory_manager", return_value=mock_mgr):
+    with patch("deerflow.agents.memory.get_memory_manager", return_value=mock_mgr):
         with TestClient(app) as client:
             response = client.post("/api/memory/facts", json={"content": "User prefers concise code reviews.", "category": "preference", "confidence": 0.88})
     assert response.status_code == 200
@@ -387,7 +387,7 @@ def test_scoped_memory_read_and_fact_crud_preserve_requested_agent_name() -> Non
     manager.delete_fact.return_value = _sample_memory()
 
     with (
-        patch("app.gateway.routers.memory.get_memory_manager", return_value=manager),
+        patch("deerflow.agents.memory.get_memory_manager", return_value=manager),
         patch("app.gateway.routers.memory.get_effective_user_id", return_value="alice"),
         TestClient(app) as client,
     ):
@@ -422,7 +422,7 @@ def test_scoped_import_and_clear_preserve_requested_agent_name() -> None:
     manager.clear_memory.return_value = selected_memory
 
     with (
-        patch("app.gateway.routers.memory.get_memory_manager", return_value=manager),
+        patch("deerflow.agents.memory.get_memory_manager", return_value=manager),
         patch("app.gateway.routers.memory.get_effective_user_id", return_value="alice"),
         TestClient(app) as client,
     ):
@@ -463,7 +463,7 @@ def test_scoped_fact_import_preserves_shared_summaries(tmp_path) -> None:
     }
 
     with (
-        patch("app.gateway.routers.memory.get_memory_manager", return_value=manager),
+        patch("deerflow.agents.memory.get_memory_manager", return_value=manager),
         patch("app.gateway.routers.memory.get_effective_user_id", return_value="alice"),
         TestClient(app) as client,
     ):
@@ -509,7 +509,7 @@ def test_scoped_import_export_and_clear_are_isolated_between_agent_buckets(tmp_p
     )
 
     with (
-        patch("app.gateway.routers.memory.get_memory_manager", return_value=manager),
+        patch("deerflow.agents.memory.get_memory_manager", return_value=manager),
         patch("app.gateway.routers.memory.get_effective_user_id", return_value="alice"),
         TestClient(app) as client,
     ):
@@ -532,7 +532,7 @@ def test_scoped_management_rejects_backend_without_scope_capability() -> None:
     manager = MagicMock()
     manager.supports_agent_scoped_management = False
 
-    with patch("app.gateway.routers.memory.get_memory_manager", return_value=manager):
+    with patch("deerflow.agents.memory.get_memory_manager", return_value=manager):
         with TestClient(app) as client:
             read_response = client.get("/api/memory?agent_name=research-agent")
             import_response = client.post("/api/memory/import?agent_name=research-agent", json=_sample_memory())
@@ -553,7 +553,7 @@ def test_scoped_memory_read_rejects_malformed_agent_name() -> None:
     manager = MagicMock()
     manager.supports_agent_scoped_management = True
 
-    with patch("app.gateway.routers.memory.get_memory_manager", return_value=manager):
+    with patch("deerflow.agents.memory.get_memory_manager", return_value=manager):
         with TestClient(app) as client:
             response = client.get("/api/memory?agent_name=../other-user")
 
@@ -571,7 +571,7 @@ def test_scoped_reload_fallback_reads_the_same_agent_bucket() -> None:
     manager.get_memory.return_value = _sample_memory()
 
     with (
-        patch("app.gateway.routers.memory.get_memory_manager", return_value=manager),
+        patch("deerflow.agents.memory.get_memory_manager", return_value=manager),
         patch("app.gateway.routers.memory.get_effective_user_id", return_value="alice"),
         TestClient(app) as client,
     ):
@@ -588,7 +588,7 @@ def test_create_memory_fact_route_maps_conflict_to_409() -> None:
     mock_mgr = MagicMock()
     mock_mgr.create_fact.side_effect = MemoryConflictError("stale write")
 
-    with patch("app.gateway.routers.memory.get_memory_manager", return_value=mock_mgr):
+    with patch("deerflow.agents.memory.get_memory_manager", return_value=mock_mgr):
         with TestClient(app) as client:
             response = client.post("/api/memory/facts", json={"content": "fact"})
 
@@ -602,7 +602,7 @@ def test_create_memory_fact_route_maps_duplicate_to_409() -> None:
     mock_mgr = MagicMock()
     mock_mgr.create_fact.side_effect = ValueError("Duplicate fact")
 
-    with patch("app.gateway.routers.memory.get_memory_manager", return_value=mock_mgr):
+    with patch("deerflow.agents.memory.get_memory_manager", return_value=mock_mgr):
         with TestClient(app) as client:
             response = client.post("/api/memory/facts", json={"content": "fact"})
 
@@ -616,7 +616,7 @@ def test_update_memory_fact_route_maps_duplicate_to_409() -> None:
     mock_mgr = MagicMock()
     mock_mgr.update_fact.side_effect = ValueError("Duplicate fact")
 
-    with patch("app.gateway.routers.memory.get_memory_manager", return_value=mock_mgr):
+    with patch("deerflow.agents.memory.get_memory_manager", return_value=mock_mgr):
         with TestClient(app) as client:
             response = client.patch("/api/memory/facts/fact_1", json={"content": "fact"})
 
@@ -630,7 +630,7 @@ def test_get_memory_route_maps_corruption_to_stable_500() -> None:
     mock_mgr = MagicMock()
     mock_mgr.get_memory.side_effect = MemoryCorruptionError("private path and parser detail")
 
-    with patch("app.gateway.routers.memory.get_memory_manager", return_value=mock_mgr):
+    with patch("deerflow.agents.memory.get_memory_manager", return_value=mock_mgr):
         with TestClient(app) as client:
             response = client.get("/api/memory")
 
@@ -645,7 +645,7 @@ def test_delete_memory_fact_route_returns_updated_memory() -> None:
 
     mock_mgr = MagicMock()
     mock_mgr.delete_fact.return_value = updated_memory
-    with patch("app.gateway.routers.memory.get_memory_manager", return_value=mock_mgr):
+    with patch("deerflow.agents.memory.get_memory_manager", return_value=mock_mgr):
         with TestClient(app) as client:
             response = client.delete("/api/memory/facts/fact_delete")
     assert response.status_code == 200
@@ -657,7 +657,7 @@ def test_delete_memory_fact_route_returns_404_for_missing_fact() -> None:
     app.include_router(memory.router)
     mock_mgr = MagicMock()
     mock_mgr.delete_fact.side_effect = KeyError("fact_missing")
-    with patch("app.gateway.routers.memory.get_memory_manager", return_value=mock_mgr):
+    with patch("deerflow.agents.memory.get_memory_manager", return_value=mock_mgr):
         with TestClient(app) as client:
             response = client.delete("/api/memory/facts/fact_missing")
     assert response.status_code == 404
@@ -671,7 +671,7 @@ def test_update_memory_fact_route_returns_updated_memory() -> None:
 
     mock_mgr = MagicMock()
     mock_mgr.update_fact.return_value = updated_memory
-    with patch("app.gateway.routers.memory.get_memory_manager", return_value=mock_mgr):
+    with patch("deerflow.agents.memory.get_memory_manager", return_value=mock_mgr):
         with TestClient(app) as client:
             response = client.patch("/api/memory/facts/fact_edit", json={"content": "User prefers spaces", "category": "workflow", "confidence": 0.91})
     assert response.status_code == 200
@@ -700,7 +700,7 @@ def test_settings_fact_crud_without_agent_name_uses_default_agent(tmp_path) -> N
     manager = DeerMem(backend_config={"storage_path": str(tmp_path)})
 
     with (
-        patch("app.gateway.routers.memory.get_memory_manager", return_value=manager),
+        patch("deerflow.agents.memory.get_memory_manager", return_value=manager),
         patch("app.gateway.routers.memory.get_effective_user_id", return_value="alice"),
         TestClient(app) as client,
     ):
@@ -770,7 +770,7 @@ def test_scoped_fact_mutation_does_not_cross_agent_bucket_with_same_fact_id(
     manager.import_memory(agent_b, user_id="alice", agent_name="agent-b")
 
     with (
-        patch("app.gateway.routers.memory.get_memory_manager", return_value=manager),
+        patch("deerflow.agents.memory.get_memory_manager", return_value=manager),
         patch("app.gateway.routers.memory.get_effective_user_id", return_value="alice"),
         TestClient(app) as client,
     ):
@@ -791,7 +791,7 @@ def test_update_memory_fact_route_preserves_omitted_fields() -> None:
 
     mock_mgr = MagicMock()
     mock_mgr.update_fact.return_value = updated_memory
-    with patch("app.gateway.routers.memory.get_memory_manager", return_value=mock_mgr):
+    with patch("deerflow.agents.memory.get_memory_manager", return_value=mock_mgr):
         with TestClient(app) as client:
             response = client.patch("/api/memory/facts/fact_edit", json={"content": "User prefers spaces"})
     assert response.status_code == 200
@@ -813,7 +813,7 @@ def test_update_memory_fact_route_returns_404_for_missing_fact() -> None:
     app.include_router(memory.router)
     mock_mgr = MagicMock()
     mock_mgr.update_fact.side_effect = KeyError("fact_missing")
-    with patch("app.gateway.routers.memory.get_memory_manager", return_value=mock_mgr):
+    with patch("deerflow.agents.memory.get_memory_manager", return_value=mock_mgr):
         with TestClient(app) as client:
             response = client.patch("/api/memory/facts/fact_missing", json={"content": "User prefers spaces", "category": "workflow", "confidence": 0.91})
     assert response.status_code == 404
@@ -825,7 +825,7 @@ def test_update_memory_fact_route_returns_specific_error_for_invalid_confidence(
     app.include_router(memory.router)
     mock_mgr = MagicMock()
     mock_mgr.update_fact.side_effect = ValueError("confidence")
-    with patch("app.gateway.routers.memory.get_memory_manager", return_value=mock_mgr):
+    with patch("deerflow.agents.memory.get_memory_manager", return_value=mock_mgr):
         with TestClient(app) as client:
             response = client.patch("/api/memory/facts/fact_edit", json={"content": "User prefers spaces", "confidence": 0.91})
     assert response.status_code == 400
@@ -842,7 +842,7 @@ def _get_config_route(route: str, config: MemoryConfig):
     manager.get_memory.return_value = _sample_memory()
     with (
         patch("app.gateway.routers.memory.get_memory_config", return_value=config),
-        patch("app.gateway.routers.memory.get_memory_manager", return_value=manager),
+        patch("deerflow.agents.memory.get_memory_manager", return_value=manager),
         TestClient(app) as client,
     ):
         response = client.get(route)
@@ -927,7 +927,7 @@ def test_get_memory_honors_bound_owner_header() -> None:
 
     mock_mgr = MagicMock()
     mock_mgr.get_memory.side_effect = fake_get_memory
-    with patch("app.gateway.routers.memory.get_memory_manager", return_value=mock_mgr):
+    with patch("deerflow.agents.memory.get_memory_manager", return_value=mock_mgr):
         response = asyncio.run(call_unwrapped(memory.get_memory, _internal_owner_request("owner-1")))
     assert seen["user_id"] == "owner-1"
     assert response.facts[0].content == "owner fact"
@@ -945,7 +945,7 @@ def test_get_memory_sanitizes_unsafe_owner_header() -> None:
 
     mock_mgr = MagicMock()
     mock_mgr.get_memory.side_effect = fake_get_memory
-    with patch("app.gateway.routers.memory.get_memory_manager", return_value=mock_mgr):
+    with patch("deerflow.agents.memory.get_memory_manager", return_value=mock_mgr):
         asyncio.run(call_unwrapped(memory.get_memory, _internal_owner_request(raw_owner)))
     expected = make_safe_user_id(raw_owner)
     assert seen["user_id"] == expected
@@ -968,7 +968,7 @@ def test_get_memory_falls_back_to_effective_user_for_browser_requests() -> None:
 
     mock_mgr = MagicMock()
     mock_mgr.get_memory.side_effect = fake_get_memory
-    with patch("app.gateway.routers.memory.get_memory_manager", return_value=mock_mgr):
+    with patch("deerflow.agents.memory.get_memory_manager", return_value=mock_mgr):
         with patch("app.gateway.routers.memory.get_effective_user_id", return_value="real-user"):
             asyncio.run(call_unwrapped(memory.get_memory, browser_request))
     assert seen["user_id"] == "real-user"
@@ -992,7 +992,7 @@ def test_clear_memory_scopes_destructive_write_to_bound_owner() -> None:
 
     mock_mgr = MagicMock()
     mock_mgr.clear_memory.side_effect = fake_clear
-    with patch("app.gateway.routers.memory.get_memory_manager", return_value=mock_mgr):
+    with patch("deerflow.agents.memory.get_memory_manager", return_value=mock_mgr):
         asyncio.run(call_unwrapped(memory.clear_memory, _internal_owner_request("owner-1")))
         assert seen["user_id"] == "owner-1"
 
@@ -1011,7 +1011,7 @@ def test_import_memory_scopes_overwrite_to_bound_owner() -> None:
 
     mock_mgr = MagicMock()
     mock_mgr.import_memory.side_effect = fake_import
-    with patch("app.gateway.routers.memory.get_memory_manager", return_value=mock_mgr):
+    with patch("deerflow.agents.memory.get_memory_manager", return_value=mock_mgr):
         asyncio.run(call_unwrapped(memory.import_memory, payload, _internal_owner_request("owner-1")))
         assert seen["user_id"] == "owner-1"
 
@@ -1043,7 +1043,7 @@ def _unsupported_manager() -> MagicMock:
 def test_get_memory_route_returns_501_for_unsupported_backend() -> None:
     app = make_authed_test_app()
     app.include_router(memory.router)
-    with patch("app.gateway.routers.memory.get_memory_manager", return_value=_unsupported_manager()):
+    with patch("deerflow.agents.memory.get_memory_manager", return_value=_unsupported_manager()):
         with TestClient(app) as client:
             response = client.get("/api/memory")
     assert response.status_code == 501
@@ -1053,7 +1053,7 @@ def test_get_memory_route_returns_501_for_unsupported_backend() -> None:
 def test_export_memory_route_returns_501_for_unsupported_backend() -> None:
     app = make_authed_test_app()
     app.include_router(memory.router)
-    with patch("app.gateway.routers.memory.get_memory_manager", return_value=_unsupported_manager()):
+    with patch("deerflow.agents.memory.get_memory_manager", return_value=_unsupported_manager()):
         with TestClient(app) as client:
             response = client.get("/api/memory/export")
     assert response.status_code == 501
@@ -1071,7 +1071,7 @@ def test_memory_status_route_returns_501_for_unsupported_backend() -> None:
         backend_config={},
     )
     with (
-        patch("app.gateway.routers.memory.get_memory_manager", return_value=_unsupported_manager()),
+        patch("deerflow.agents.memory.get_memory_manager", return_value=_unsupported_manager()),
         patch("app.gateway.routers.memory.get_memory_config", return_value=cfg),
     ):
         with TestClient(app) as client:
@@ -1082,7 +1082,7 @@ def test_memory_status_route_returns_501_for_unsupported_backend() -> None:
 def test_clear_memory_route_returns_501_for_unsupported_backend() -> None:
     app = make_authed_test_app()
     app.include_router(memory.router)
-    with patch("app.gateway.routers.memory.get_memory_manager", return_value=_unsupported_manager()):
+    with patch("deerflow.agents.memory.get_memory_manager", return_value=_unsupported_manager()):
         with TestClient(app) as client:
             response = client.delete("/api/memory")
     assert response.status_code == 501
@@ -1091,7 +1091,7 @@ def test_clear_memory_route_returns_501_for_unsupported_backend() -> None:
 def test_import_memory_route_returns_501_for_unsupported_backend() -> None:
     app = make_authed_test_app()
     app.include_router(memory.router)
-    with patch("app.gateway.routers.memory.get_memory_manager", return_value=_unsupported_manager()):
+    with patch("deerflow.agents.memory.get_memory_manager", return_value=_unsupported_manager()):
         with TestClient(app) as client:
             response = client.post("/api/memory/import", json=_sample_memory())
     assert response.status_code == 501
@@ -1102,7 +1102,7 @@ def test_reload_memory_route_returns_501_when_read_also_unsupported() -> None:
     fallback surfaces 501 instead of a raw 500 from the uncaught raise."""
     app = make_authed_test_app()
     app.include_router(memory.router)
-    with patch("app.gateway.routers.memory.get_memory_manager", return_value=_unsupported_manager()):
+    with patch("deerflow.agents.memory.get_memory_manager", return_value=_unsupported_manager()):
         with TestClient(app) as client:
             response = client.post("/api/memory/reload")
     assert response.status_code == 501
@@ -1115,7 +1115,7 @@ def test_import_blank_fact_returns_400_without_replacing_saved_memory(tmp_path):
     app = make_authed_test_app()
     app.include_router(memory.router)
     with (
-        patch("app.gateway.routers.memory.get_memory_manager", return_value=manager),
+        patch("deerflow.agents.memory.get_memory_manager", return_value=manager),
         patch("app.gateway.routers.memory.get_effective_user_id", return_value="alice"),
         TestClient(app) as client,
     ):
@@ -1141,7 +1141,7 @@ def test_create_fact_rejects_windows_reserved_agent_name(tmp_path, agent_name):
     app.include_router(memory.router)
     manager = DeerMem(backend_config={"storage_path": str(tmp_path)})
     with (
-        patch("app.gateway.routers.memory.get_memory_manager", return_value=manager),
+        patch("deerflow.agents.memory.get_memory_manager", return_value=manager),
         patch("app.gateway.routers.memory.get_effective_user_id", return_value="alice"),
         TestClient(app) as client,
     ):
@@ -1166,7 +1166,7 @@ def test_import_rejects_windows_reserved_agent_name(tmp_path, agent_name):
         "source": "import",
     }
     with (
-        patch("app.gateway.routers.memory.get_memory_manager", return_value=manager),
+        patch("deerflow.agents.memory.get_memory_manager", return_value=manager),
         patch("app.gateway.routers.memory.get_effective_user_id", return_value="alice"),
         TestClient(app) as client,
     ):
@@ -1186,7 +1186,7 @@ def test_read_routes_keep_working_for_windows_reserved_agent_name(tmp_path):
     app.include_router(memory.router)
     manager = DeerMem(backend_config={"storage_path": str(tmp_path)})
     with (
-        patch("app.gateway.routers.memory.get_memory_manager", return_value=manager),
+        patch("deerflow.agents.memory.get_memory_manager", return_value=manager),
         patch("app.gateway.routers.memory.get_effective_user_id", return_value="alice"),
         TestClient(app) as client,
     ):
@@ -1207,7 +1207,7 @@ def test_clear_route_keeps_working_for_windows_reserved_agent_name(tmp_path):
     app.include_router(memory.router)
     manager = DeerMem(backend_config={"storage_path": str(tmp_path)})
     with (
-        patch("app.gateway.routers.memory.get_memory_manager", return_value=manager),
+        patch("deerflow.agents.memory.get_memory_manager", return_value=manager),
         patch("app.gateway.routers.memory.get_effective_user_id", return_value="alice"),
         TestClient(app) as client,
     ):

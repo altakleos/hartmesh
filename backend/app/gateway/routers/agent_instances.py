@@ -18,6 +18,7 @@ from app.gateway.authz import require_permission
 from app.gateway.once_open import OnceOpen
 from app.gateway.refusals import SynthUnavailable, unavailable_response
 from app.gateway.routers.features import DescribedOnceOpen
+from app.gateway.routers.memory import MemoryResponse, _unreadable_503
 from app.gateway.routers.spaces import StrictRequest, _actor, _http_error
 from app.gateway.storable_text import storable_text
 from deerflow.agent_instances import agent_access, jobs
@@ -26,7 +27,8 @@ from deerflow.agent_instances.contract import AgentConflict, AgentDenied, Refusa
 from deerflow.agent_instances.memory import run_memory_call
 from deerflow.agent_instances.service import AgentInstances
 from deerflow.agent_instances.sharing import change_many, change_person, people_of
-from deerflow.agents.memory.manager import MemoryConflictError, MemoryCorruptionError, _get_host_memory_manager
+from deerflow.agents.memory import reach
+from deerflow.agents.memory.manager import MemoryConflictError, MemoryCorruptionError, MemoryManagerError, MemoryReadError
 from deerflow.config import synth_start
 from deerflow.config.agents_api_config import get_agents_api_config
 from deerflow.config.job_catalog import MAX_NEEDS, read_job_text
@@ -621,7 +623,7 @@ async def create_conversation(instance_id: str, body: CreateConversation, reques
     if authority is None:
         raise HTTPException(501, "Agent conversation runtime is unavailable")
     try:
-        return await authority.create(actor=actor, instance_id=instance_id, creation_id=body.creation_id)
+        return await authority.create(actor=actor, instance_id=instance_id, creation_id=body.creation_id, starts_empty=True)
     except AgentDenied:
         synth = await service.get(actor=actor, instance_id=instance_id)
         if synth.status == "suspended":
@@ -808,16 +810,6 @@ class ImportMemory(StrictRequest):
     document: dict
 
 
-async def _require_memory_owner(agents, actor, instance_id):
-    """Only the owner reads or changes what a synth remembers. The memory's own admission checks this again under the synth's row lock."""
-    from deerflow.agent_instances.owner_gate import require_owner
-
-    # The account lookup borrows this session, and reads only inside a transaction.
-    async with agents._sf() as session, session.begin():
-        await agents._human(actor, session=session)
-        await require_owner(session, instance_id, actor.subject_id, lock=False, directory=agents.directory)
-
-
 _MANUAL_SOURCES = {"manual", "import"}
 
 
@@ -836,6 +828,8 @@ async def _present_memory(agents, result):
     facts = document.get("facts") if isinstance(document, dict) else None
     if not isinstance(facts, list):
         return result
+    for field, empty in MemoryResponse().model_dump(exclude_none=True).items():
+        document.setdefault(field, empty)  # A backend can keep facts and nothing else.
     threads = {fact["source"] for fact in facts if isinstance(fact, dict) and isinstance(fact.get("source"), str) and fact["source"] not in _MANUAL_SOURCES}
     assignments = set()
     if threads:
@@ -848,26 +842,21 @@ async def _present_memory(agents, result):
     return result
 
 
-async def _memory_manager(request, instance_id, *, write=False):
-    from deerflow.agent_instances.memory import instance_memory_backend, instance_memory_service
-
+async def _memory_call(request, instance_id, operation, *, write=False, **kwargs):
     agents = await _service(request)
     actor = await _actor(request)
-    await _require_memory_owner(agents, actor, instance_id)
-    base = await run_file_io(instance_memory_backend, _get_host_memory_manager)
-    if base is None:
-        raise HTTPException(501, "The configured memory backend has no qualified instance scope")
-    storage = await instance_memory_service(agents).bind(actor=actor, instance_id=instance_id, management_write=write)
-    return base.with_storage(storage), storage.scope.agent_name, actor.subject_id
-
-
-async def _memory_call(request, instance_id, operation, *, write=False, **kwargs):
-    manager, agent_name, user_id = await _memory_manager(request, instance_id, write=write)
     try:
-        work = run_memory_call(getattr(manager, operation), agent_name=agent_name, user_id=user_id, **kwargs)
+        manager, scope = await reach.of_instance(agents, actor, instance_id, write=write)
+    except NotImplementedError as exc:
+        raise HTTPException(501, str(exc)) from None
+    try:
+        work = reach.ask_instance(run_memory_call, manager, operation, write=write, **scope, **kwargs)
         result = await await_drained(work) if write else await work
     except KeyError:
         raise HTTPException(404, "Instance memory fact is unavailable") from None
+    except MemoryReadError:
+        # The backend logged it; its own message stays out of the answer.
+        raise _unreadable_503() from None
     return await _present_memory(await _service(request), result)
 
 
@@ -877,13 +866,8 @@ async def _memory_call(request, instance_id, operation, *, write=False, **kwargs
 @require_permission("memory", "read")
 async def clear_instance_memory_profile(instance_id: str, request: Request):
     """Remove the summaries an earlier assistant kept of its owner, and keep every fact."""
-    from deerflow.agent_instances.memory import instance_memory_service
-
     agents = await _service(request)
-    actor = await _actor(request)
-    await _require_memory_owner(agents, actor, instance_id)
-    storage = await instance_memory_service(agents).bind(actor=actor, instance_id=instance_id, management_write=True)
-    await await_drained(run_memory_call(storage.clear_summaries))
+    await reach.clear_instance_summaries(agents, await _actor(request), instance_id)
     return Response(status_code=204)
 
 
@@ -900,7 +884,14 @@ async def get_instance_memory(instance_id: str, request: Request):
 @require_permission("memory", "write")
 @require_permission("memory", "read")
 async def clear_instance_memory(instance_id: str, request: Request):
-    return await _memory_call(request, instance_id, "clear_memory", write=True)
+    agents = await _service(request)
+    try:
+        result = await reach.clear_instance(agents, await _actor(request), instance_id)
+    except (MemoryConflictError, MemoryCorruptionError):
+        raise
+    except MemoryManagerError:
+        raise HTTPException(500, "Failed to clear memory data.") from None
+    return await _present_memory(await _service(request), result)
 
 
 @router.post("/{instance_id}/memory/import")

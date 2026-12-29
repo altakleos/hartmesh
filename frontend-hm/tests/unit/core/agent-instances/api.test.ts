@@ -167,3 +167,37 @@ it("removes an unfinished creation without reading the empty204 body", async () 
   expect(json).not.toHaveBeenCalled();
   expect(mocked).toHaveBeenCalledTimes(1);
 });
+
+it("waits longer than the server where a memory is removed, and nowhere else", async () => {
+  const limits = rs.spyOn(AbortSignal, "timeout");
+  mocked.mockImplementation(async () => new Response("{}", { status: 200 }));
+  const change = { generation: 1, operation_id: "d".repeat(32) };
+  const limitOf = async (call: () => Promise<unknown>) => {
+    limits.mockClear();
+    await call();
+    return limits.mock.calls;
+  };
+  try {
+    expect(await limitOf(() => api.clearInstanceMemory(INSTANCE))).toEqual([
+      [40_000],
+    ]);
+    for (const [action, limit] of [
+      ["delete", 40_000],
+      ["suspend", 20_000],
+      ["restore", 20_000],
+    ] as const)
+      expect(
+        await limitOf(() =>
+          changeInstanceLifecycle(INSTANCE, { ...change, action }),
+        ),
+      ).toEqual([[limit]]);
+    expect(await limitOf(() => api.getInstanceMemory(INSTANCE))).toEqual([
+      [20_000],
+    ]);
+    expect(
+      await limitOf(() => api.deleteInstanceFact(INSTANCE, "one")),
+    ).toEqual([[20_000]]);
+  } finally {
+    limits.mockRestore();
+  }
+});

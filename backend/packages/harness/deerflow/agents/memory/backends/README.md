@@ -112,12 +112,16 @@ Each backend's `from_config` consumes the hooks it needs (DeerMem does; noop ign
 
 `manager.py` has two kinds of name: `PersonMemoryName(user_id, agent_name=None)` for a single bucket of a person, and `InstanceMemoryName(instance_id)` for what a persistent agent instance remembers. Both take an optional `number` (see 7), which a backend without the calls there ignores. No name covers more than that. Without `agent_name` it is the main chat's bucket, **not** everything the person has as in `clear_memory`, so do not unpack a name into such a call.
 
-`search_memories(query, memories, top_k=5, *, category=None, instance_readers=None)` looks through all of `memories` and returns the best `top_k` facts of them together. The default raises `NotImplementedError`, and only DeerMem overrides it. If yours does:
+`search_memories(query, memories, top_k=5, *, category=None, instance_readers=None)` looks through all of `memories` and returns the best `top_k` facts of them together. The default raises `NotImplementedError`; DeerMem and mem0 override it.
+
+A backend with `bind` and `remove` (7) is given names that carry their present numbers, and no `instance_readers`: the host has admitted each instance's memory before the call, and checks again after it. Return each result with the name you were given, and fail on a result that belongs to none of them.
+
+If yours does:
 
 - Return facts as `search` does, each with `memory`: the name it was asked under, or the first one where several name one memory. Only your backend knows which names are the same place; count it once.
 - Leave out `source` for a fact of an instance's memory. It can be the id of a conversation.
 - Rank all facts by the same rule, and let only facts of `memories` influence it. Shuffling `memories` must give the same facts in the same order; only `memory` may differ, for a place named twice.
-- Read an instance's memory with `instance_readers[instance_id]()`, which returns what `get_memory` returns. The host admits each read; let what it raises through. Fail when a memory cannot be read: never answer with a part.
+- A backend without `bind` and `remove` reads an instance's memory with `instance_readers[instance_id]()`, which returns what `get_memory` returns. The host admits each read; let what it raises through. Fail when a memory cannot be read: never answer with a part.
 - Change nothing: no count of use either.
 - Do not check who asks. `deerflow/agent_instances/memory_search.py` does, and nothing else calls you. It calls from a worker thread. What its own callers have to see to (kind of sign-in, permissions, event loop) is in `deerflow/agent_instances/AGENTS.md`.
 
@@ -125,7 +129,7 @@ DeerMem reads each memory as `get_memory` does and uses `lexical_relevance` alon
 
 ### 7. Memories by name (optional)
 
-Two calls let a caller say which memory it means. Override them together: a backend with just one of them is not built. `takes_names()` answers from the class alone. Nothing in DeerFlow calls `bind` or `remove` yet, and no bundled backend has them.
+Two calls let a caller say which memory it means. Override them together: a backend with just one of them is not built. `takes_names()` answers from the class alone. DeerFlow calls them for a person's memories when it runs with a database: it binds anew for each use and clears by `remove`. Persistent instances have a memory under such a backend, bound anew for each call after the host's own checks, with who wrote before each person's text. The Python client calls your backend without them. Of the bundled backends mem0 has them.
 
 A name's `number` counts the clearings of that memory. `None` is its first name; for an instance's memory the number is its epoch, which starts at 1. Keep memories of different numbers apart.
 
@@ -137,11 +141,11 @@ On a bound manager:
 
 - `add`, `aadd` and `add_nowait` go to `write`, as do those of `import_memory`, `create_fact`, `update_fact` and `delete_fact` that you have. If it is `None`, each one you have raises `MemoryManagerError`, also where you are set to log and drop a write that fails (mem0's `failure_policy.write` is such a setting).
 - `get_context`, `search`, `get_memory` and, where you have it, `export_memory` answer from all of `read` together, as do `aget_context` and `asearch`.
-- `user_id` and `agent_name` choose nothing.
+- `user_id` and `agent_name` choose nothing. If you also take `conversation` in `add_nowait`, keep how far you learned it under the `write` name.
 - `clear_memory`, `delete_memory` and `reload_memory` raise `NotImplementedError`; clearing is `remove`. Do not leave your own form of one in reach, where it would act by `user_id`.
 - `close`, `shutdown_flush`, `forget_thread`, `cancel_by_agent` and `warm` raise `MemoryManagerError`; they are asked of the backend itself.
 
-`remove(names)` deletes everything under each name. Try all of them, then raise `MemoryNotRemoved` once with those that are left, also where failed writes are dropped. A name that holds nothing is a success.
+`remove(names)` deletes everything under each name. Try all of them, then raise `MemoryNotRemoved` once with those that are left, also where failed writes are dropped. A name that holds nothing is a success. The host waits 30 seconds and then counts every name as left; let the call go on, and expect the same names again.
 
 If your service keeps a memory under one id, take the id from `memory_text(name)` in `agents/memory/names.py`. It is part of the contract, so importing it is allowed beside the line in 4. No two memories get the same text:
 

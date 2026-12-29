@@ -95,6 +95,7 @@ from deerflow.uploads.manager import (
     upload_virtual_path,
 )
 from deerflow.utils.messages import ACCEPTED_AT_KEY, SENDER_KIND_KEY, SENDER_KIND_PERSON
+from deerflow.utils.thinking import shown_kwargs
 from deerflow.utils.thread_id import resolve_thread_id, validate_thread_id
 
 logger = logging.getLogger(__name__)
@@ -781,7 +782,7 @@ class DeerFlowClient:
         """Copy message additional_kwargs when present."""
         additional_kwargs = getattr(msg, "additional_kwargs", None)
         if isinstance(additional_kwargs, dict) and additional_kwargs:
-            return dict(additional_kwargs)
+            return dict(shown_kwargs(additional_kwargs))
         return None
 
     @staticmethod
@@ -1636,7 +1637,9 @@ class DeerFlowClient:
         """
         if self._agent_name is None:
             return {}
-        if getattr(manager, "supports_agent_scoped_management", False) is not True:
+        from deerflow.agents.memory.reach import manages_one_agent
+
+        if not manages_one_agent(manager):
             raise NotImplementedError(f"agent-scoped memory management not supported by memory backend {type(manager).__name__}")
         return {"agent_name": self._agent_name}
 

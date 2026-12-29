@@ -122,7 +122,7 @@ def test_valid_records_and_optional_defaults_keep_scope(monkeypatch: pytest.Monk
         assert [fact["confidence"] for fact in facts] == [0.75, 0.0, 0.0, 0.0]
         assert [fact["category"] for fact in facts] == ["preference", "context", "context", "context"]
         assert [fact["source"] for fact in facts] == ["chat", "", "", ""]
-        assert json.loads(requests[0].content)["filters"] == {"AND": [{"user_id": "synthetic-user"}, {"agent_id": "Research-Agent"}]}
+        assert json.loads(requests[0].content)["filters"] == {"user_id": "synthetic-user"}
 
 
 @pytest.mark.parametrize("operation", ["get_memory", "export_memory"])
@@ -157,7 +157,7 @@ def test_record_policy_through_memory_routes(monkeypatch: pytest.MonkeyPatch, ca
     app.include_router(memory.router)
     records = [_record(score="private-invalid-score" if invalid else "0.75")]
     with _manager(monkeypatch, records, policy) as (manager, requests):
-        monkeypatch.setattr(memory, "get_memory_manager", lambda: manager)
+        monkeypatch.setattr("deerflow.agents.memory.get_memory_manager", lambda: manager)
         with TestClient(app, raise_server_exceptions=False) as client:
             response = client.get(path, params={"agent_name": "Research-Agent", "user_id": "untrusted-user"})
         if invalid:
@@ -169,7 +169,7 @@ def test_record_policy_through_memory_routes(monkeypatch: pytest.MonkeyPatch, ca
             assert [fact["id"] for fact in facts] == ["m1"]
             assert facts[0]["confidence"] == 0.75
         assert len(requests) == 1
-        assert json.loads(requests[0].content)["filters"] == {"AND": [{"user_id": str(user.id)}, {"agent_id": "Research-Agent"}]}
+        assert json.loads(requests[0].content)["filters"] == {"user_id": str(user.id)}
     assert "private-" not in response.text
     assert "private-" not in caplog.text
     assert PRIVATE_CONTENT not in caplog.text
@@ -182,7 +182,7 @@ def test_record_policy_through_memory_tool_handlers(monkeypatch: pytest.MonkeyPa
     runtime = SimpleNamespace(context={"user_id": "runtime-user", "agent_name": "Research-Agent"})
     records = [_record(score="private-invalid-score" if invalid else "0.75")]
     with _manager(monkeypatch, records, policy) as (manager, requests):
-        monkeypatch.setattr(tools, "get_memory_manager", lambda: manager)
+        monkeypatch.setattr("deerflow.agents.memory.get_memory_manager", lambda: manager)
         raw = tools.memory_search_tool.func(runtime, "preferences") if tool_name == "search" else tools.memory_get_tool.func(runtime, "m1")
         result = json.loads(raw)
         if invalid and tool_name == "get":
@@ -197,7 +197,7 @@ def test_record_policy_through_memory_tool_handlers(monkeypatch: pytest.MonkeyPa
         else:
             assert result["fact"]["id"] == "m1"
         assert len(requests) == 1
-        assert json.loads(requests[0].content)["filters"] == {"AND": [{"user_id": "runtime-user"}, {"agent_id": "Research-Agent"}]}
+        assert json.loads(requests[0].content)["filters"] == {"user_id": "runtime-user"}
     assert "private-" not in raw
     assert "private-" not in caplog.text
     assert PRIVATE_CONTENT not in caplog.text
@@ -233,7 +233,7 @@ def test_bounded_opaque_record_ids_remain_actionable(monkeypatch: pytest.MonkeyP
 def test_search_failure_logs_only_a_validated_record_reference(monkeypatch, caplog, record_id, expected):
     runtime = SimpleNamespace(context={"user_id": "private-user", "agent_name": "private-agent"})
     with _manager(monkeypatch, [_record(id=record_id, score="private-score")], "fail_closed") as (manager, requests):
-        monkeypatch.setattr(tools, "get_memory_manager", lambda: manager)
+        monkeypatch.setattr("deerflow.agents.memory.get_memory_manager", lambda: manager)
         result = json.loads(tools.memory_search_tool.func(runtime, "private-query"))
         assert len(requests) == 1
         assert f"record id={expected}" in result["error"]
@@ -248,7 +248,7 @@ def test_search_does_not_log_an_id_from_a_raw_backend_failure(monkeypatch, caplo
 
     with _manager(monkeypatch, [], "fail_closed") as (manager, _):
         monkeypatch.setattr(manager._client, "search_memories", fail)
-        monkeypatch.setattr(tools, "get_memory_manager", lambda: manager)
+        monkeypatch.setattr("deerflow.agents.memory.get_memory_manager", lambda: manager)
         result = json.loads(tools.memory_search_tool.func(SimpleNamespace(context={"user_id": "private-user"}), "private-query"))
         assert "error" in result
     assert "MemoryReadError" in caplog.text

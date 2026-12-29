@@ -247,7 +247,6 @@ def test_memory_admission_redacts_call_views_before_openviking_recorder(tmp_path
     from langgraph.runtime import Runtime
 
     from deerflow.agents.memory import summarization_hook
-    from deerflow.agents.middlewares import memory_middleware
     from deerflow.agents.middlewares.memory_middleware import MemoryMiddleware
     from deerflow.agents.middlewares.summarization_middleware import SummarizationEvent
     from deerflow.config.memory_config import MemoryConfig
@@ -260,8 +259,7 @@ def test_memory_admission_redacts_call_views_before_openviking_recorder(tmp_path
     messages = [HumanMessage("Look up contact"), _convert_dict_to_message(raw), AIMessage("Lookup was not executed")]
     original = messages_to_dict(messages)
     manager = _manager(tmp_path, monkeypatch)
-    monkeypatch.setattr(memory_middleware, "get_memory_manager", lambda: manager)
-    monkeypatch.setattr(summarization_hook, "get_memory_manager", lambda: manager)
+    monkeypatch.setattr("deerflow.agents.memory.get_memory_manager", lambda: manager)
     monkeypatch.setattr(summarization_hook, "get_memory_config", lambda: MemoryConfig(enabled=True))
     runtime = Runtime(context={"thread_id": "thread-1", "user_id": "alice"})
     middleware = MemoryMiddleware(memory_config=MemoryConfig(enabled=True), pii_redaction_config=config)
@@ -301,9 +299,8 @@ def test_another_owner_write_is_refused_and_follows_the_write_policy(tmp_path, m
 
     messages = [HumanMessage("remember short replies"), AIMessage("noted")]
     manager = _manager(tmp_path, monkeypatch, failure_policy={"write": write_policy})
-    monkeypatch.setattr(memory_middleware, "get_memory_manager", lambda: manager)
+    monkeypatch.setattr("deerflow.agents.memory.get_memory_manager", lambda: manager)
     monkeypatch.setattr(memory_middleware, "resolve_runtime_user_id", lambda runtime: "bob")
-    monkeypatch.setattr(summarization_hook, "get_memory_manager", lambda: manager)
     monkeypatch.setattr(summarization_hook, "get_memory_config", lambda: MemoryConfig(enabled=True))
     monkeypatch.setattr(summarization_hook, "resolve_runtime_user_id", lambda runtime: "bob")
     runtime = Runtime(context={"thread_id": "thread-1", "user_id": "bob"})

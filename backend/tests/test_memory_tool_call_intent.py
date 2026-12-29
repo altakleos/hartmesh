@@ -120,7 +120,7 @@ def test_mem0_http_payload_excludes_invalid_attempt(monkeypatch: pytest.MonkeyPa
         expected = [{"role": "user", "content": _USER_TEXT}]
         if include_final:
             expected.append({"role": "assistant", "content": _FINAL_TEXT})
-        assert payloads == [{"messages": expected, "user_id": "alice", "agent_id": "deployment-agent", "run_id": "thread-1"}]
+        assert payloads == [{"messages": expected, "user_id": "alice", "run_id": "thread-1"}]
         assert messages_to_dict(messages) == original
     finally:
         manager.close()

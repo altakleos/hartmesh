@@ -174,11 +174,18 @@ mandatory Storage Spaces Linux Docker tier owns native filesystem proof.
 Never infer binding from JSON metadata or requester ownership. SQL audience filters
 precede pagination. Everyone in a conversation reads all of it; there is no protected
 context.
+`agent_conversations.begun_alone` is written once, when a conversation is made: true
+for a start by one person with nothing of anybody else's in it, and for a branch of
+such a one that only they were ever in. A new way to make a conversation passes
+`starts_empty` only if nothing is copied in; empty (older rows) counts as not alone.
+True covers the beginning only: whoever relies on it also checks, at that moment,
+that nobody else was ever a participant and that every run is that person's.
 `conversation_people.py` adds, leaves and ends one, locking thread then synth;
 `requester_id`, `runs.user_id` and `threads_meta.user_id` never admit a reader.
 Anyone in a conversation stops a reply in it. Only a message's sender changes or
 repeats it, at run admission too. See [conversations](../../../../docs/SYNTH_CONVERSATIONS.md).
 Worker bookkeeping locks thread then instance, matching repository mutations.
+A branch being made takes nobody and no file (`areas.being_made`, `branching`).
 
 `AgentExecution` is host-only and carries human requester separately from resident,
 adopted revision, Home and thread incarnation. Reject client copies and never persist
@@ -381,11 +388,17 @@ pool (a host name, for a new database connection; not under uvloop). The owner's
 therefore call through `memory.run_memory_call`, whose threads do no other work. `_bridge`,
 `validate_sync`, `owner_now_sync`, `_observed_metadata` and the connection tool's `invoke`
 refuse file-pool threads (`file_io.refuse_file_worker`); do not catch that error as a
-refusal. `_admitted` passes its session to every lookup of a person
+refusal. `InstanceMemory.admit` holds the checks before each use of a bound memory; do not
+write a second copy. Under a backend that takes names, `admitted_memory.py` admits each call,
+ends that transaction and only then calls the service, bound to the present epoch; the
+owner's routes make that second step on the default pool (`reach.ask_instance`), so a slow
+service holds none of those threads. A deletion reads every name before the memory's row goes
+and has them removed after the commit, for at most 30 seconds
+(`tests/test_synth_memory_names.py`). `_admitted` passes its session to every lookup of a person
 (`tests/test_instance_memory_waits.py`).
 
 `memory_search.search_memories` searches a person's own memories and those of synths
-they own in one call. Nothing calls it yet. A caller must itself ask for what
+they own in one call, under DeerMem and mem0. Nothing calls it yet. A caller must itself ask for what
 the owner's memory route asks for (`agents:read`, `memory:read`, no personal access
 token), pass the signed-in person as `actor`, and call on the host's event loop (from a
 run's or subagent's loop through `on_owner_loop`). Every refusal is one

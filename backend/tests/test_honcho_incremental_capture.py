@@ -16,7 +16,6 @@ from langgraph.checkpoint.memory import InMemorySaver
 
 from deerflow.agents.memory.backends.honcho import honcho_manager
 from deerflow.agents.memory.backends.honcho.client import HonchoClient
-from deerflow.agents.middlewares import memory_middleware
 from deerflow.agents.middlewares.memory_middleware import MemoryMiddleware
 from deerflow.config.memory_config import MemoryConfig
 
@@ -76,7 +75,7 @@ def capture(monkeypatch):
     def create(**config):
         manager = honcho_manager.HonchoMemoryManager.from_config({"base_url": "https://honcho.invalid", **config})
         managers.append(manager)
-        monkeypatch.setattr(memory_middleware, "get_memory_manager", lambda: manager)
+        monkeypatch.setattr("deerflow.agents.memory.get_memory_manager", lambda: manager)
         return manager
 
     create()

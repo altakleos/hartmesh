@@ -83,6 +83,9 @@ export function instanceBaseURL(id?: string) {
   return base(id);
 }
 
+/** The server waits up to 30 seconds for a memory service to remove something. */
+export const REMOVAL_LIMIT_MS = 40_000;
+
 export async function request<T>(
   url: string,
   init?: RequestInit,
@@ -169,7 +172,13 @@ export function changeInstanceLifecycle(
     complete: boolean;
     operation_id: string;
     space_released?: boolean;
-  }>(`${base(id)}/lifecycle`, "POST", body, signal);
+  }>(
+    `${base(id)}/lifecycle`,
+    "POST",
+    body,
+    signal,
+    body.action === "delete" ? REMOVAL_LIMIT_MS : undefined,
+  );
 }
 
 export function createInstanceConversation(
@@ -224,7 +233,11 @@ export function deleteInstanceFact(
 }
 
 export function clearInstanceMemory(id: string, signal?: AbortSignal) {
-  return request<unknown>(`${base(id)}/memory`, { method: "DELETE", signal });
+  return request<unknown>(
+    `${base(id)}/memory`,
+    { method: "DELETE", signal },
+    REMOVAL_LIMIT_MS,
+  );
 }
 
 export function importInstanceMemory(

@@ -16,8 +16,7 @@ from deerflow.config.pii_redaction_config import PiiRedactionConfig
 def test_memory_only_observes_personal_turns_at_both_queues(monkeypatch, redact, has_shared):
     manager = MagicMock()
     memory = MemoryConfig(enabled=True)
-    monkeypatch.setattr(memory_middleware, "get_memory_manager", lambda: manager)
-    monkeypatch.setattr(summarization_hook, "get_memory_manager", lambda: manager)
+    monkeypatch.setattr("deerflow.agents.memory.get_memory_manager", lambda: manager)
     monkeypatch.setattr(summarization_hook, "get_memory_config", lambda: memory)
     policy = PiiRedactionConfig(enabled=redact, token_secret="local-test-token-0123456789")
     runtime = Runtime(context={"thread_id": "continued", "user_id": "reader"})
@@ -49,7 +48,7 @@ def test_memory_only_observes_personal_turns_at_both_queues(monkeypatch, redact,
 
 def test_compaction_of_only_copied_turns_creates_no_memory_work(monkeypatch):
     manager = MagicMock()
-    monkeypatch.setattr(summarization_hook, "get_memory_manager", lambda: manager)
+    monkeypatch.setattr("deerflow.agents.memory.get_memory_manager", lambda: manager)
     monkeypatch.setattr(summarization_hook, "get_memory_config", lambda: MemoryConfig(enabled=True))
     turn = HumanMessage("Copied note", additional_kwargs={"shared_history": {}})
     event = SummarizationEvent((turn,), (), "continued", None, Runtime(context={"user_id": "reader"}))

@@ -58,6 +58,7 @@ TABLE_NAMES = frozenset({"ManagedModelProvider", "get_managed_model_provider", "
 
 _VOICE = "voice notes: a speech-to-text service the operator picks, not a chat model's provider"
 _DIALECT = "a thinking dialect: the request shape `reasoning.dialect` names, not a provider"
+_BETA_HOST = "`ADDRESSES`: a host documented to take a beta; constants, since reading a data file there would block the event loop"
 _FORMAT = "LangChain's `model_provider` tag for the message format a client parsed"
 
 # (file under backend/, enclosing function or class, literal): (times it occurs there, why it stays).
@@ -97,6 +98,8 @@ ALLOWED: dict[tuple[str, str, str], tuple[int, str]] = {
     ("packages/harness/deerflow/config/model_lists.py", "<module>", "https://api.openai.com/v1"): (1, "`_SDK_ADDRESSES`: where a client class sends a row that gives no address"),
     ("packages/harness/deerflow/config/model_lists.py", "<module>", "https://api.deepseek.com"): (1, "`_SDK_ADDRESSES`: where a client class sends a row that gives no address"),
     ("packages/harness/deerflow/config/model_lists.py", "<module>", "https://generativelanguage.googleapis.com/v1beta"): (1, "`_SDK_ADDRESSES`: where a client class sends a row that gives no address"),
+    ("packages/harness/deerflow/config/claude_thinking_checks.py", "<module>", "api.anthropic.com"): (1, _BETA_HOST),
+    ("packages/harness/deerflow/config/claude_thinking_checks.py", "<module>", "claude.googleapis.com"): (1, _BETA_HOST),
     ("packages/harness/deerflow/openai_decisions/client.py", "<module>", "https://api.openai.com"): (1, "the decisions client's default address, not a chat model's"),
     ("packages/harness/deerflow/community/deepseek/tools.py", "<module>", "https://api.deepseek.com/chat/completions"): (1, "the DeepSeek web search tool's own endpoint"),
     ("packages/harness/deerflow/community/deepseek/tools.py", "web_search_tool", "DeepSeek"): (1, "the DeepSeek web search tool's name in its own messages"),
