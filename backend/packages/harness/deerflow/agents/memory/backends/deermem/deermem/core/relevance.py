@@ -11,7 +11,9 @@ retrieval strategy (issue #4495):
   (1 - relevance_weight) * confidence``);
 - ``rank_matching_facts`` — relevance first, confidence only between equals, for
   the facts of several memories together;
-- ``diversify`` — greedy MMR selection that demotes near-duplicate facts.
+- ``diversify`` — greedy MMR selection that demotes near-duplicate facts;
+- ``rank_items`` and ``nearest_items`` — the ranking of ``rank_matching_facts``
+  over whole texts with accents folded, for many items that arrive in slices.
 
 All helpers treat caller-owned fact dicts as read-only; ranking returns new
 lists. Token matching is case-insensitive with prefix matching for shared
@@ -21,11 +23,16 @@ dependency-free style.
 
 from __future__ import annotations
 
+import heapq
 import math
-from collections.abc import Iterator
+import re
+import unicodedata
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from itertools import islice
-from typing import Any
+from operator import itemgetter
+from typing import Any, NamedTuple, Protocol
 
+from .common_words import is_common_word
 from .word_runs import iter_word_runs
 
 try:
@@ -161,8 +168,12 @@ def _lexical_relevance(query_text: str, query_tokens: list[str], content: str, *
 
 
 def _coerce_confidence(fact: dict[str, Any]) -> float:
+    return _confidence_value(fact.get("confidence"))
+
+
+def _confidence_value(confidence: Any) -> float:
     try:
-        value = float(fact.get("confidence"))
+        value = float(confidence)
         if not math.isfinite(value):
             raise ValueError
     except (TypeError, ValueError, OverflowError):
@@ -284,3 +295,212 @@ def order_facts_for_query(
     """Score by relevance+confidence, then diversify; used by search/injection."""
     scored = score_facts(facts, query, relevance_weight=relevance_weight, idf=idf)
     return diversify(scored, similarity_weight=diversity_weight, limit=limit)
+
+
+# Whole texts, many items. Nothing below cuts a text short.
+
+#: The combining accents of Latin, Greek and Cyrillic letters. The marks of other
+#: scripts (vowel signs, voicing marks) are part of the word and stay.
+_ACCENTS = re.compile("[\u0300-\u036f]+")
+_HEAD = itemgetter(slice(_PREFIX_MATCH_MIN_CHARS))
+
+
+class RankItem(Protocol):
+    """One item to rank. Any object with these attributes will do, a database row too."""
+
+    #: Unique among the items of a call and orderable; it decides between equal ones.
+    key: Any
+    #: The whole text.
+    text: str
+    #: As the item has it; what is not a number counts as 0.
+    confidence: Any
+    #: What ``stored_words(text)`` gave, or nothing if it was not stored.
+    words: str | None
+    #: What ``cutter()`` said then. Words of another cutter are cut anew.
+    cutter: str | None
+
+
+def fold(text: str) -> str:
+    """Lower case, without the accents of Latin, Greek and Cyrillic letters, stripped."""
+    lowered = text.lower()
+    if not lowered.isascii():
+        lowered = unicodedata.normalize("NFC", _ACCENTS.sub("", unicodedata.normalize("NFKD", lowered))).lower()
+    return lowered.strip()
+
+
+def cutter() -> str:
+    """The name of what cuts texts into words in this process."""
+    return "jieba" if _jieba_available else "pairs"
+
+
+def cut_words(text: str) -> list[str]:
+    """All words of the whole text, folded, in their order and with repeats."""
+    return _cut_folded(fold(text))
+
+
+def _cut_folded(folded: str) -> list[str]:
+    if _jieba_available:
+        return [token for token in jieba.cut(folded) if any(char.isalnum() for char in token)]
+    return list(iter_fallback_tokens(folded))
+
+
+def stored_words(text: str) -> str:
+    """The different words of ``text`` with one blank between: what an item keeps as ``words``."""
+    return " ".join(dict.fromkeys(cut_words(text)))
+
+
+class _Query(NamedTuple):
+    text: str
+    #: Its different words that count, each with its place.
+    words: dict[str, int]
+
+
+def _prepare_query(query: str, *, without_common: bool) -> _Query | None:
+    """The query as items are compared with it, or nothing if nothing can match it."""
+    text = fold(query)
+    words = dict.fromkeys(_cut_folded(text))
+    if without_common:
+        words = [word for word in words if not is_common_word(word)]
+    if not text or (without_common and not words):
+        return None
+    return _Query(text, {word: place for place, word in enumerate(words)})
+
+
+def _rank_each(
+    slices: Iterable[Iterable[RankItem]],
+    queries: Sequence[_Query],
+    *,
+    without_common: bool,
+    limit: int | None,
+    also: Callable[[RankItem], Iterable[str]] | None,
+) -> list[list[tuple[float, RankItem]]]:
+    """``rank_items`` for several queries at once, reading ``slices`` a single time."""
+    wanted: set[str] = set().union(*(query.words for query in queries))
+    # A wanted word of four characters or more also matches by its beginning.
+    by_head: dict[str, list[str]] = {}
+    for word in wanted:
+        if len(word) >= _PREFIX_MATCH_MIN_CHARS:
+            by_head.setdefault(_HEAD(word), []).append(word)
+    # An item none of whose words begins like a wanted one cannot hold or share one.
+    heads = {_HEAD(word) for word in wanted}
+
+    held = dict.fromkeys(wanted, 0)
+    near: list[list[tuple[RankItem, set[str], bool]]] = [[] for _ in queries]
+    current = cutter()
+    joined = "\0".join(query.text for query in queries)
+    count = 0
+    for part in slices:
+        for item in part:
+            count += 1
+            texts = [item.text] if also is None else [item.text, *also(item)]
+            bodies = [body for body in map(fold, texts) if body]
+            if not bodies:
+                continue
+            # The places of the queries that hold a text of the item whole, or stand whole in it.
+            inside: set[int] = set()
+            for body in bodies:
+                # Looked for once in all queries together; most bodies are in none of them.
+                may_be_quoted = body[:16] in joined
+                for place, query in enumerate(queries):
+                    if query.text in body:
+                        inside.add(place)
+                    elif may_be_quoted and body in query.text:
+                        # A whole item inside the query, unless it is made of common words.
+                        if not without_common or not all(map(is_common_word, _cut_folded(body))):
+                            inside.add(place)
+            stored = item.words if item.cutter == current else None
+            words = (stored or " ".join(_cut_folded(bodies[0]))).split(" ")
+            for body in bodies[1:]:
+                words += _cut_folded(body)
+            exact: set[str] = set()
+            matched: set[str] = set()
+            if not heads.isdisjoint(map(_HEAD, words)):
+                have = set(words)
+                exact = wanted & have
+                matched = set(exact)
+                for own in have:
+                    if len(own) < _PREFIX_MATCH_MIN_CHARS or (without_common and is_common_word(own)):
+                        continue
+                    matched.update(word for word in by_head.get(_HEAD(own), ()) if word.startswith(own) or own.startswith(word))
+                for word in exact:
+                    held[word] += 1
+            if not matched and not inside:
+                continue
+            for place, (query, candidates) in enumerate(zip(queries, near)):
+                hits = query.words.keys() & matched
+                found = place in inside
+                if hits or found:
+                    candidates.append((item, hits, found))
+
+    # The weights of ``build_idf``; a word that no item holds weighs 1.
+    weights = {word: (math.log((count + 1) / (frequency + 1)) + 1.0) ** 2 if frequency else 1.0 for word, frequency in held.items()}
+    ranked = []
+    for query, candidates in zip(queries, near):
+        # Added up in the order of ``lexical_relevance``, so the scores are the same to the last bit.
+        totals = []
+        for total in (0.0, 1.0):
+            for word in query.words:
+                total += weights[word]
+            totals.append(total)
+        scored = []
+        for item, hits, found in candidates:
+            weight = 1.0 if found else 0.0
+            for word in sorted(hits, key=query.words.__getitem__):
+                weight += weights[word]
+            scored.append((-math.sqrt(weight / totals[found]), -_confidence_value(item.confidence), item.key, item))
+        order = itemgetter(0, 1, 2)
+        best = sorted(scored, key=order) if limit is None else heapq.nsmallest(limit, scored, key=order)
+        ranked.append([(-score, item) for score, _, _, item in best])
+    return ranked
+
+
+def rank_items(
+    slices: Iterable[Iterable[RankItem]],
+    query: str,
+    *,
+    without_common: bool = False,
+    limit: int | None = None,
+) -> list[tuple[float, RankItem]]:
+    """``(score, item)`` for the items that match ``query``, the best first.
+
+    Scores and order are those of ``rank_matching_facts`` over exactly the items
+    passed in (so filter by category and the like before), with whole texts and
+    accents folded: relevance, then confidence, then key. Items that do not match
+    are left out. ``without_common`` is for choosing items unasked, not for a
+    search: words such as "the" or "的" then make nothing match. ``slices`` is
+    read once and only the items that can match are kept.
+    """
+    prepared = _prepare_query(query, without_common=without_common)
+    if prepared is None:
+        return []
+    [ranked] = _rank_each(slices, [prepared], without_common=without_common, limit=limit, also=None)
+    return ranked
+
+
+def nearest_items(
+    slices: Iterable[Iterable[RankItem]],
+    messages: Sequence[str],
+    *,
+    limit: int = 150,
+    also: Callable[[RankItem], Iterable[str]] | None = None,
+) -> list[RankItem]:
+    """At most ``limit`` items nearest by words to ``messages``, the newest of which is last.
+
+    Each message is ranked for itself, without common words; the lists are then
+    read in turns, the newest message first, so that each has its place however
+    long the others are. ``also(item)`` gives further texts of an item, such as
+    what it said before, which count like its text.
+    """
+    queries = [query for message in reversed(messages) if (query := _prepare_query(message, without_common=True))]
+    if not queries:
+        return []
+    ranked = _rank_each(slices, queries, without_common=True, limit=limit, also=also)
+    nearest: dict[Any, RankItem] = {}
+    for place in range(max(map(len, ranked))):
+        for one in ranked:
+            if place < len(one):
+                item = one[place][1]
+                nearest.setdefault(item.key, item)
+                if len(nearest) == limit:
+                    return list(nearest.values())
+    return list(nearest.values())
