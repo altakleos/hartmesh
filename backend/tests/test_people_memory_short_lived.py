@@ -16,7 +16,7 @@ from test_learning_over_all_memories import model as model
 from test_learning_over_all_memories import person, talk
 from test_learning_step_sees_numbers import NOW, Step, config, reply, shown_of, stored
 from test_memory_item_rows import statements
-from test_people_memory_in_rows import ANN
+from test_people_memory_in_rows import ANN, BEN
 from test_people_memory_in_rows import db as db
 from test_people_memory_in_rows import process as process
 from test_people_memory_in_rows import template as template
@@ -29,7 +29,7 @@ from deerflow.agent_instances.memory import SqlMemoryStorage
 from deerflow.agents.memory import reach
 from deerflow.agents.memory.backends.deermem.deermem.core import learn
 from deerflow.agents.memory.backends.deermem.deermem.core.paths import DEFAULT_AGENT_BUCKET
-from deerflow.agents.memory.manager import MemoryReader, PersonMemoryName
+from deerflow.agents.memory.manager import MemoryConflictError, MemoryReader, PersonMemoryName
 from deerflow.persistence import memory_items, memory_learned
 from deerflow.persistence.memory_item_fields import REPLY, Origin
 from deerflow.persistence.memory_items import MemoryItemRow, of_bot, of_person
@@ -516,11 +516,37 @@ def test_a_file_can_not_keep_an_item_longer_nor_bring_one_back(base, page, db):
     far, gone = (datetime.now(UTC) + timedelta(days=400)).isoformat(), (datetime.now(UTC) - timedelta(days=1)).isoformat()
     facts = [{"content": "Far ahead", "expiresAt": far}, {"content": "Long over", "expiresAt": gone}, {"content": "Nonsense", "expiresAt": "soon"}]
     facts += [{"content": f"Errand {number}", "expiresAt": far, "createdAt": f"2026-01-{number + 1:02d}T00:00:00Z"} for number in range(22)]
-    page.import_memory({"facts": facts}, user_id=ANN)
+    answer = page.import_memory({"facts": facts}, user_id=ANN)
     kept = rows(db)
     assert "Long over" not in kept and kept["Nonsense"].expires_at is None
     ending = [row for row in kept.values() if row.expires_at is not None]
     assert len(ending) == 20 and max(map(days_left, ending)) <= 30 and "Errand 0" not in kept
+    assert answer == page.get_memory(user_id=ANN)
+
+
+@pytest.mark.parametrize("replace", [False, True])
+def test_an_import_cannot_change_a_row_reused_after_expiry(page, db, monkeypatch, replace):
+    ends = (datetime.now(UTC) + timedelta(days=1)).isoformat()
+    page.import_memory({"facts": [{"id": "errand", "content": BUSY, "expiresAt": ends}]}, user_id=ANN)
+    old = rows(db)[BUSY].n
+    original = memory_items.plan_import
+
+    def during(*args, **kwargs):
+        plan = original(*args, **kwargs)
+        run_out(db, BUSY)
+        with db.sf.begin() as session, memory_items.as_of(None):
+            memory_items.drop_run_out(session, memory_items.lock(session, of_person(ANN)))
+        page.add_item(HOME, user_id=BEN)
+        if db.dialect == "sqlite":
+            assert rows(db, of_person(BEN))[HOME].n == old
+        return plan
+
+    monkeypatch.setattr(memory_items, "plan_import", during)
+    facts = [{"id": "errand", "content": "A new errand"}] if replace else []
+    with pytest.raises(MemoryConflictError):
+        page.import_memory({"facts": facts}, user_id=ANN)
+    assert list(rows(db, of_person(BEN))) == [HOME]
+    assert not rows(db)
 
 
 def test_an_item_keeps_its_end_when_the_whole_memory_is_saved(base, db, model):
