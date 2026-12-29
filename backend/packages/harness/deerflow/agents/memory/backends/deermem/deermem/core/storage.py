@@ -628,6 +628,10 @@ class MemoryStorage(abc.ABC):
         """``keeps_items`` for this caller's memory; a storage can keep that of nobody in particular another way."""
         return self.keeps_items
 
+    def facts_to_search(self, *, agent_name: str | None = None, user_id: str | None = None) -> list[dict[str, Any]] | None:
+        """The facts of all memories that whom this is bound for may read; ``None``: only those of the memory that is named."""
+        return None
+
     def before_extraction(self, user_id: str | None = None) -> None:
         """Optional scope admission before any judging or model call."""
 

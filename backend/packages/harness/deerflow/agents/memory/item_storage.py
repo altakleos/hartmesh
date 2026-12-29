@@ -19,7 +19,7 @@ from deerflow.agents.memory.backends.deermem.deermem.core.storage import MemoryS
 from deerflow.agents.memory.pages import Entry, MemoryPage, cut, mark_of, searched
 from deerflow.persistence import memory_items
 from deerflow.persistence.memory_item_fields import HAND, IMPORT, REPLY, Origin, for_run, known_origin
-from deerflow.persistence.memory_items import Held, MemoryItemRow
+from deerflow.persistence.memory_items import Held, Memory, MemoryItemRow
 
 # Set while an import runs: its one change replaces the memory, and its answer has the host's fields.
 importing: ContextVar[bool] = ContextVar("memory_import", default=False)
@@ -66,6 +66,10 @@ class ItemStorage(MemoryStorage):
         """The ``text_rows`` of every item."""
         raise NotImplementedError
 
+    def _named_by(self, memory: Memory, item: dict[str, Any]) -> dict[str, Any]:
+        """An item of *memory* under the id its reader knows it by."""
+        return item
+
     # ── For whom it is bound ─────────────────────────────────────────────
     def as_shown(self, item: Mapping[str, Any]) -> dict[str, Any]:
         """An item as ``load`` gives it, or with the host's fields, with what this reader may see of it."""
@@ -88,8 +92,9 @@ class ItemStorage(MemoryStorage):
             at = datetime.now(UTC).isoformat()
             origin = Origin(HAND, at, by_id=actor) if typed else Origin(REPLY, at, thread=thread, message=message)
             done = operation(session, held, *args, origin=origin, **more)
-            item = memory_items.read_items(session, held.memory, {done.id}, whole=True) if done.id else []
-            return done.outcome, item, memory_items.count_items(session, held.memory), held.row.revision
+            memory = done.memory if isinstance(done, memory_items.DoneElsewhere) else held.memory
+            item = memory_items.read_items(session, memory, {done.id}, whole=True) if done.id else []
+            return done.outcome, [self._named_by(memory, one) for one in item], memory_items.count_items(session, held.memory), held.row.revision
 
         outcome, item, total, revision = self._admitted(act, agent_name, user_id, write=True, accounts=(actor,) if typed else ())
         return outcome, self.as_shown(item[0]) if item else None, total, revision

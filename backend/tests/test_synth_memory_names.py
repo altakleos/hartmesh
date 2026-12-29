@@ -581,7 +581,7 @@ async def test_a_clearing_that_could_not_be_recorded_loses_nothing(pottery, monk
 async def test_a_database_that_is_away_is_told_as_ever_under_the_default_backend(pottery, monkeypatch, kind, raised):
     await pottery.use(kind)
     runtime = await pottery.run(BOB)
-    monkeypatch.setattr(reach, "_of_run", lambda _runtime: (_ for _ in ()).throw(ConnectionError("the database is away")))
+    monkeypatch.setattr(reach, "_of_run", lambda *_run: (_ for _ in ()).throw(ConnectionError("the database is away")))
     with pytest.raises(raised):
         await asyncio.to_thread(reach.for_run_sync, runtime, user_id="bob", agent_name="analyst")
 

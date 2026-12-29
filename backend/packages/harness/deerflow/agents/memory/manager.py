@@ -31,7 +31,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
 from types import ModuleType
-from typing import Any, ClassVar, Literal
+from typing import Any, ClassVar, Literal, NamedTuple
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from sqlalchemy.exc import SQLAlchemyError
@@ -179,6 +179,10 @@ class MemoryCorruptionError(MemoryManagerError):
     """Persisted memory cannot be read safely."""
 
 
+class MemoryNotTheirs(MemoryManagerError, ValueError):
+    """The run may not do this with that memory. Nothing was read or changed; the text is one a model may see."""
+
+
 @dataclass(frozen=True)
 class PersonMemoryName:
     """The name of one memory of a person: the main chat's, or one custom agent's.
@@ -232,12 +236,31 @@ class MemoryItemAnswer:
     revision: int
 
 
+#: What a memory is to the run that may read it (``reach.readable``).
+OWN, OTHERS = "own", "others"
+
+
+class Readable(NamedTuple):
+    """What a run may read. ``OWN``: the memory *name*, which is its own. ``OTHERS``: the person's other
+    memories, their main chat's and those of their custom agents, whichever there are beside *name*.
+    """
+
+    kind: str
+    name: MemoryName
+
+
 @dataclass(frozen=True)
 class MemoryReader:
-    """Who uses a person's memory: the *person* on a page, who types what is added, or a run, in its *thread*."""
+    """Who uses a person's memory: the *person* on a page, who types what is added, or a run, in its *thread*.
+
+    *reads* is what the run may read; without it, one memory as each call names it. A run that
+    *changes* nothing was started by somebody the memory is not about.
+    """
 
     person: bool = False
     thread: str | None = None
+    reads: tuple[Readable, ...] = ()
+    changes: bool = True
 
 
 def bound_for(manager: MemoryManager, reader: MemoryReader) -> MemoryManager:

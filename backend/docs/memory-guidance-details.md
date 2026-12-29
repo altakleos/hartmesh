@@ -270,6 +270,28 @@ off must load rather than fail the reload and leave the previous judge running.
   participates in queue admission, never alters `ConversationContext.signals` or
   the union merge, and neither hook touches the journal or the Gateway API.
 
+## Several memories of one person
+
+`reach.readable` gives what a run may read as a list with kinds. `own` is the memory the run
+has, whether of the main chat, one custom agent or a synth. `others` are the rest of what the
+person has with their main chat and custom agents. A run has `others` only if the host has
+stamped its sender as the person or the host itself. Anybody else, or no stamp, means `own`
+alone, and a synth's run never has more. What a person has with a synth is in neither.
+
+The list goes with the `MemoryReader` into the storage, which refuses every other memory
+whatever a call names. The person comes from the runtime, never from an argument, an id or a
+saved state. A run that a stranger's message started changes nothing, notes no use and
+teaches nothing.
+
+`memory_items.read_all` reads all of a person's memories in one statement and leaves out an
+agent whose deletion is under way. Ids are unique in one memory only, so a run knows an item
+of another memory as `<id>@<agent>` (`@__default__` for the main chat). A change is made in the
+memory that has the item, under its lock. With `Held.among_all` a text counts as there if any of
+the person's memories has it: it is not added twice, and an item corrected to it goes into the
+other one. Every writer holds the main chat's row first, so two never wait for each other.
+
+Tests: `tests/test_person_reads_all_memories.py`.
+
 ## Memories by name
 
 mem0 is the one bundled backend with `bind` and `remove`. Without a database, as in the

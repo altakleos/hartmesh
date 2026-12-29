@@ -540,6 +540,12 @@ class DeerMem(MemoryManager):
 
         return []
 
+    def _facts_to_search(self, agent_name: str | None, user_id: str | None) -> list[dict[str, Any]]:
+        found = _call_backend(lambda: self._storage.facts_to_search(agent_name=agent_name, user_id=user_id))
+        if found is None:
+            found = _call_backend(lambda: self._updater.get_memory_data(agent_name=agent_name, user_id=user_id)).get("facts", [])
+        return found
+
     def _substring_search(
         self,
         query: str,
@@ -550,8 +556,7 @@ class DeerMem(MemoryManager):
         category: str | None,
     ) -> list[dict[str, Any]]:
         query_lower = query.strip().lower()
-        memory_data = _call_backend(lambda: self._updater.get_memory_data(agent_name=agent_name, user_id=user_id))
-        matched = [fact for fact in memory_data.get("facts", []) if isinstance(fact.get("content"), str) and query_lower in fact["content"].lower() and (category is None or fact.get("category") == category)]
+        matched = [fact for fact in self._facts_to_search(agent_name, user_id) if isinstance(fact.get("content"), str) and query_lower in fact["content"].lower() and (category is None or fact.get("category") == category)]
         matched.sort(key=_coerce_source_confidence, reverse=True)
         return _compat_document({"facts": matched[:top_k]})["facts"]
 
@@ -572,8 +577,7 @@ class DeerMem(MemoryManager):
         applies before the ``top_k`` slice. Caller-owned fact dicts are never
         mutated.
         """
-        memory_data = _call_backend(lambda: self._updater.get_memory_data(agent_name=agent_name, user_id=user_id))
-        facts = [fact for fact in memory_data.get("facts", []) if isinstance(fact.get("content"), str) and (category is None or fact.get("category") == category)]
+        facts = [fact for fact in self._facts_to_search(agent_name, user_id) if isinstance(fact.get("content"), str) and (category is None or fact.get("category") == category)]
         if not facts:
             return []
         corpus_idf = build_idf([tokenize(fact["content"]) for fact in facts])

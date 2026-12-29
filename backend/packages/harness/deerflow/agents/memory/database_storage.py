@@ -42,7 +42,7 @@ from deerflow.agents.memory.backends.deermem.deermem.core.storage import (
 from deerflow.agents.memory.clearings import not_older
 from deerflow.agents.memory.database_pool import WAIT_SECONDS, MemoryPool, close_pool, pool_of
 from deerflow.agents.memory.item_storage import ItemStorage, importing
-from deerflow.agents.memory.manager import MemoryManagerError, MemoryReader
+from deerflow.agents.memory.manager import OTHERS, OWN, MemoryManagerError, MemoryNotTheirs, MemoryReader, PersonMemoryName
 from deerflow.config.database_config import DatabaseConfig
 from deerflow.config.memory_config import MemoryConfig
 from deerflow.persistence import memory_items, memory_uses
@@ -58,6 +58,8 @@ logger = logging.getLogger(__name__)
 PEOPLE_MOVED = False
 # A use is a hint for later: its note gives up its place in the pool after this.
 _USE_SECONDS = 0.5
+# Between an item's id and the name of the memory it is in; no id and no agent's name has this sign.
+_IN = "@"
 # A mark holds a message's id, which its sender can choose. A longer one is not kept.
 _MARK_CHARS = 1024
 
@@ -217,6 +219,11 @@ class DatabaseMemoryStorage(ItemStorage):
         # Touches no file until it is asked. The search index is about people, so it has none.
         self._nobodys = create_storage(config.model_copy(update={"retrieval_adapter": ""}))
         self._reader = MemoryReader()
+        # A run's own memory, and whether it reads the person's others too (``reads`` of the reader).
+        self._own: Memory | None = None
+        self._reads_others = False
+        # Set in a copy for one call on an item of another memory than the run's own.
+        self._item_of: Memory | None = None
 
     def close(self) -> None:
         self._nobodys.close()
@@ -227,6 +234,9 @@ class DatabaseMemoryStorage(ItemStorage):
     def read_by(self, reader: MemoryReader) -> DatabaseMemoryStorage:
         bound = copy.copy(self)
         bound._reader = reader
+        names = [readable.name for readable in reader.reads if readable.kind == OWN and isinstance(readable.name, PersonMemoryName)]
+        bound._own = _memory(names[0].user_id, names[0].agent_name) if names else None
+        bound._reads_others = any(readable.kind == OTHERS for readable in reader.reads)
         return bound
 
     def keeps_items_of(self, user_id: str | None) -> bool:
@@ -251,21 +261,87 @@ class DatabaseMemoryStorage(ItemStorage):
         return _scope_dict(user_id, agent_name)
 
     def _admitted(self, work: Callable[[Session, Held], Any], agent_name: str | None, user_id: str, *, write: bool, accounts: Collection[str] = ()) -> Any:
-        memory = _memory(user_id, agent_name)
+        memory, among_all, other = self._allowed(user_id, agent_name, write=write), self._reads_others, self._item_of is not None
         if not write:
             return self._people.read(lambda session: work(session, Held(memory, None)))
 
         def store(session: Session) -> Any:
             people = memory_items.hold_accounts(session, accounts)
-            held = memory_items.lock(session, memory)._replace(people=people)
+            held = memory_items.lock(session, memory)._replace(people=people, among_all=among_all)
+            if other and memory_items.is_going(session, memory):
+                raise KeyError(agent_name)
             _require_not_cleared(session, user_id)
             return work(session, held)
 
         return self._people.write(user_id, store)
 
     def _read(self, agent_name: str | None, user_id: str, *, whole: bool) -> tuple[dict[str, Any], list[dict[str, Any]]]:
-        document = self._people.read(lambda session: memory_items.read_document(session, _memory(user_id, agent_name), whole=whole))
+        memory = self._allowed(user_id, agent_name)
+        document = self._people.read(lambda session: memory_items.read_document(session, memory, whole=whole))
         return document, document["facts"]
+
+    # --- what a run may read --------------------------------------------------------------
+    # ``reach.readable`` says it, and what is bound here keeps to it, whatever a call names.
+
+    def _allowed(self, user_id: str, agent_name: str | None, *, write: bool = False) -> Memory:
+        """The memory a call names, or raise: a run names its own, and for one item the memory that has it."""
+        memory = _memory(user_id, agent_name)
+        if self._reader.reads and memory != (self._item_of or self._own):
+            raise MemoryNotTheirs("This run may not use that memory.")
+        if write and not self._reader.changes:
+            raise MemoryNotTheirs("This run changes nothing in a memory: somebody else's message started it.")
+        return memory
+
+    def _named_by(self, memory: Memory, item: dict[str, Any]) -> dict[str, Any]:
+        """Ids are unique in one memory only, so one from another memory than the run's own says which."""
+        if not self._reads_others or memory == self._own:
+            return item
+        return {**item, "id": f"{item['id']}{_IN}{memory.agent_name or DEFAULT_AGENT_BUCKET}"}
+
+    def _where(self, item_id: str, user_id: str, agent_name: str | None) -> tuple[DatabaseMemoryStorage, str, str | None]:
+        """Who is to be asked for the item with this id, under which id, and in which agent's memory; ``KeyError`` if a run cannot have been given it."""
+        item_id, named, agent = item_id.partition(_IN)
+        if not named:
+            return self, item_id, agent_name
+        self._allowed(user_id, agent_name)
+        try:
+            memory = _memory(user_id, agent)
+        except ValueError:
+            raise KeyError(item_id) from None
+        if not self._reads_others:
+            raise KeyError(item_id)
+        if memory == self._own:
+            return self, item_id, agent_name
+        there = copy.copy(self)
+        there._item_of = memory
+        return there, item_id, agent
+
+    def change_item(self, item_id: str, *new: Any, agent_name: str | None = None, user_id: str, **more: Any) -> Any:
+        there, item_id, agent_name = self._where(item_id, user_id, agent_name)
+        return super(DatabaseMemoryStorage, there).change_item(item_id, *new, agent_name=agent_name, user_id=user_id, **more)
+
+    def remove_item(self, item_id: str, *, agent_name: str | None = None, user_id: str, **more: Any) -> Any:
+        there, item_id, agent_name = self._where(item_id, user_id, agent_name)
+        return super(DatabaseMemoryStorage, there).remove_item(item_id, agent_name=agent_name, user_id=user_id, **more)
+
+    def read_item(self, item_id: str, *, agent_name: str | None = None, user_id: str) -> dict[str, Any] | None:
+        try:
+            there, plain, agent_name = self._where(item_id, user_id, agent_name)
+        except KeyError:
+            return None
+        if there is self:
+            return super().read_item(plain, agent_name=agent_name, user_id=user_id)
+        row, memory = memory_items.MemoryItemRow, there._item_of
+        this = (row.agent_name == memory.agent_name, row.id.in_(memory_items.findable(plain)))
+        found = self._people.read(lambda session: memory_items.read_all(session, memory, *this, whole=True))
+        return self.as_shown(self._named_by(*found[0])) if found else None
+
+    @_of_somebody
+    def facts_to_search(self, *, agent_name: str | None = None, user_id: str) -> list[dict[str, Any]] | None:
+        memory = self._allowed(user_id, agent_name)
+        if not self._reads_others:
+            return None
+        return [self._named_by(*found) for found in self._people.read(lambda session: memory_items.read_all(session, memory))]
 
     def _listed(self, agent_name: str | None, user_id: str) -> Sequence[Any]:
         return self._admitted(lambda session, held: memory_items.text_rows(session, held.memory), agent_name, user_id, write=False)
@@ -435,9 +511,20 @@ class DatabaseMemoryStorage(ItemStorage):
     @_of_somebody
     def record_fact_accesses(self, fact_ids: list[str], *, agent_name: str, user_id: str, accessed_at: datetime | None = None) -> None:
         """Handed to a thread of its own, so that whoever found the facts does not wait."""
-        memory, ids, at, pool = _memory(user_id, agent_name), frozenset(fact_ids), accessed_at or datetime.now(UTC), self._people.pool
+        if not self._reader.changes:
+            return
+        used: dict[Memory, set[str]] = {}
+        for fact_id in fact_ids:
+            there, plain, agent = self._where(fact_id, user_id, agent_name)
+            used.setdefault(there._allowed(user_id, agent), set()).add(plain)
+        at, pool = accessed_at or datetime.now(UTC), self._people.pool
+
+        def note(session: Session) -> None:
+            for memory, ids in used.items():
+                memory_items.count_use(session, memory, ids, at=at, always=True)
+
         # It only touches rows that are there, so nobody has to ask whose account that is.
-        memory_uses.NOTES.put(lambda: pool.write(lambda session: memory_items.count_use(session, memory, ids, at=at, always=True), seconds=_USE_SECONDS))
+        memory_uses.NOTES.put(lambda: pool.write(note, seconds=_USE_SECONDS))
 
     get_fact_usage = _of_somebody(ItemStorage.get_fact_usage)
     record_capacity_eviction = _of_somebody(ItemStorage.record_capacity_eviction)
