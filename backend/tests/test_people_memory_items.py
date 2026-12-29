@@ -59,9 +59,9 @@ def whole(db, agent=None):
 
 
 def raw(db):
-    """All that the rows of items hold, as text."""
+    """All that the rows of items hold, as text. A row itself shows long values shortened."""
     with db.engine.connect() as connection:
-        return repr(connection.execute(sa.text("SELECT * FROM memory_items")).all())
+        return repr([tuple(row) for row in connection.execute(sa.text("SELECT * FROM memory_items"))])
 
 
 def in_a_reply(thread="desk", user_id=ANN):
