@@ -604,8 +604,10 @@ Backend `make test` runs four duration-balanced shards concurrently and reports
 failure if any shard fails. Use `make test TEST_JOBS=1` to run the shards sequentially.
 A shard is a run of consecutive test files in path order and collects only those. CI
 runs twenty-four shards, each as four pytest processes at once
-(`make test-shard SPLITS=24 GROUP=n TEST_WORKERS=4`). A process always holds the same
-quarter of its shard in the same order and has its own PostgreSQL and Redis databases.
+(`make test-shard SPLITS=24 GROUP=n TEST_WORKERS=4`). The shard's files are dealt to
+the four by recorded time, heaviest first, and each process runs its own in path order,
+with its own PostgreSQL and Redis databases. Which files share a process changes when
+the files or the record do.
 A test must not depend on another file having been imported or run first. A file that
 fails beside busy neighbours is listed with its reason in `backend/tests/alone_files.txt`;
 a CI shard runs its listed files after the four processes, in a fifth. `make test` runs
@@ -625,10 +627,10 @@ The job log prints each process's command as the process starts, with the settin
 adds. Run it from `backend/` with `PYTHONPATH=.`, your own Python in place of the
 runner's, and your own `--junitxml` and `--test-record` paths. The command of a retry also
 names a `.test` file, which holds the test's id and is in the uploaded results.
-`cd backend && HARTMESH_SQLITE_TWINS=skip make test-shard SPLITS=96 GROUP=$((4*(n-1)+w))`
+`cd backend && HARTMESH_SQLITE_TWINS=skip make test-shard SPLITS=24 GROUP=n WORKER=w`
 is the short form for shard `n` process `w` of a pull request or queue run, which leaves
-out the SQLite cases that have a PostgreSQL twin: the same files in the same order, and with them any of that
-quarter's files that CI runs alone. Set `TEST_POSTGRES_URI` too, as CI does: without it, a
+out the SQLite cases that have a PostgreSQL twin: the same files in the same order, and
+with them any file CI runs alone that falls to that process. Set `TEST_POSTGRES_URI` too, as CI does: without it, a
 test whose SQLite case is left out fails. A failure caused by an earlier file repeats. A
 failure caused by timing may not. The reduced run of a product UI change has nine shards of
 other files: use the printed command, which carries the files it leaves out.

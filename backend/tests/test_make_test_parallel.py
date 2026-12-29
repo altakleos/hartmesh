@@ -65,7 +65,7 @@ def run_make(project: Path, *args: str, fail_group: str = "", parallel: bool = T
     }
     # Make exports command-line variables to pytest. This copied project must
     # exercise its own defaults, not the outer test runner's shard/job settings.
-    for name in ("MAKEFLAGS", "MFLAGS", "MAKELEVEL", "MAKEOVERRIDES", "TEST_JOBS", "TEST_WORKERS", "TEST_OUTPUT", "SPLITS", "GROUP", "DURATIONS_FILE"):
+    for name in ("MAKEFLAGS", "MFLAGS", "MAKELEVEL", "MAKEOVERRIDES", "TEST_JOBS", "TEST_WORKERS", "TEST_OUTPUT", "SPLITS", "GROUP", "WORKER", "DURATIONS_FILE"):
         env.pop(name, None)
     return subprocess.run([MAKE, *args], cwd=project, env=env, capture_output=True, text=True, encoding="utf-8", check=False, timeout=30)
 
@@ -88,6 +88,14 @@ def test_make_test_runs_all_four_shards_and_reports_any_failure(test_project: Pa
         assert "tests/support/shard_workers.py" not in args
         assert "--splits" not in args and "--group" not in args
         assert "--store-durations" not in args
+
+
+def test_make_test_runs_whole_shards_even_when_one_process_is_named(test_project: Path) -> None:
+    result = run_make(test_project, "test", "WORKER=1")
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    for group in range(1, 5):
+        assert "--file-worker" not in json.loads((test_project / f"{group}.started").read_text(encoding="utf-8"))
 
 
 def test_ci_can_still_run_one_shard(test_project: Path) -> None:
@@ -119,15 +127,15 @@ def test_the_documented_command_for_one_ci_process_differs_from_that_process_onl
     (matrix,) = [line for line in workflow.splitlines() if line.strip().startswith("shard: ${{ fromJSON(") and "inputs.repository_only" in line]
     shards = len(json.loads(matrix.rpartition("|| '")[2].partition("'")[0]))
     contributing = (BACKEND_ROOT.parent / "CONTRIBUTING.md").read_text(encoding="utf-8")
-    assert f"make test-shard SPLITS={4 * shards} GROUP=$((4*(n-1)+w))" in contributing
+    assert f"make test-shard SPLITS={shards} GROUP=n WORKER=w`" in contributing
     assert f"(`make test-shard SPLITS={shards} GROUP=n TEST_WORKERS=4`)" in contributing
 
     # Shard 4, process 3.
-    assert run_make(test_project, "test-shard", f"SPLITS={4 * shards}", "GROUP=15", parallel=False).returncode == 0
-    by_hand = json.loads((test_project / "15.started").read_text(encoding="utf-8"))
+    assert run_make(test_project, "test-shard", f"SPLITS={shards}", "GROUP=4", "WORKER=3", parallel=False).returncode == 0
+    by_hand = json.loads((test_project / "4.started").read_text(encoding="utf-8"))
     assert run_make(test_project, "test-shard", f"SPLITS={shards}", "GROUP=4", "TEST_WORKERS=4", parallel=False).returncode == 0
     launcher = json.loads((test_project / "0.started").read_text(encoding="utf-8"))
-    process = shard_workers.Worker("worker 3 of 4", shard_workers.worker_shard(f"4/{shards}", 4, 3), 3, "unit-3", "skip").command(Path("out"), launcher[launcher.index("--") + 1 :])
+    process = shard_workers.Worker("worker 3 of 4", f"4/{shards}", 3, "unit-3", "skip", 4, 3).command(Path("out"), launcher[launcher.index("--") + 1 :])
 
     # The plan is made from these arguments, so one that differs would name other files.
     assert by_hand[:2] == ["run", "pytest"] and process[1:3] == ["-m", "pytest"]

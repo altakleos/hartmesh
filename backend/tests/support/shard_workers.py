@@ -2,9 +2,9 @@
 
     python tests/support/shard_workers.py --shard 3/16 --workers 4 --output test-results --name unit-shard-3 -- tests/ -v
 
-Shard 3 of 16 is exactly shards 9 to 12 of 64 (tests/support/file_shards.py), so each
-worker is an ordinary pytest process that always holds the same files in the same
-order. A worker is numbered in HARTMESH_TEST_WORKER, which gives it its own
+Each worker is an ordinary pytest process that is dealt a part of shard 3 of 16 by
+the recorded times (tests/support/file_shards.py), so the same files and record give
+it the same files in the same order. A worker is numbered in HARTMESH_TEST_WORKER, which gives it its own
 databases (tests/support/worker_services.py), and writes NAME-WORKER.log and
 NAME-WORKER.xml. When the workers are done, one more process runs the shard's files
 that are listed to run alone, as NAME-alone. Every process's command is printed as
@@ -66,13 +66,19 @@ class Worker:
     number: int
     stem: str
     phase: str
+    # The processes the shard runs as, and which one this is. The process for the
+    # files that run alone is none of them: it takes every listed file of the shard.
+    workers: int
+    process: int | None = None
 
     @property
     def runs(self) -> str:
-        return f"file shard {self.shard}"
+        part = "" if self.process is None else f", process {self.process} of {self.workers}"
+        return f"file shard {self.shard}{part}"
 
     def command(self, output: Path, pytest_args: Sequence[str]) -> list[str]:
-        return _command(output, self.stem, ["--file-shard", self.shard, "--alone-files", self.phase], pytest_args)
+        dealt = [] if self.process is None else ["--file-worker", str(self.process)]
+        return _command(output, self.stem, ["--file-shard", self.shard, "--file-workers", str(self.workers), *dealt, "--alone-files", self.phase], pytest_args)
 
 
 @dataclass(frozen=True)
@@ -103,11 +109,6 @@ def shown(node: str) -> str:
     """The id as one short line that Markdown and the Actions log take literally."""
     plain = re.sub(r"[^ -~]|[`|]", "?", node)
     return plain if len(plain) <= 200 else f"{plain[:200]}..."
-
-
-def worker_shard(shard: str, workers: int, worker: int) -> str:
-    group, _, splits = shard.partition("/")
-    return f"{(int(group) - 1) * workers + worker}/{int(splits) * workers}"
 
 
 def last_line(log: Path) -> str:
@@ -218,9 +219,9 @@ def _summary(retried: dict[Retry, bool], refused: str | None) -> str:
 
 def run(shard: str, workers: int, output: Path, name: str, pytest_args: Sequence[str], *, heartbeat: float = 60.0, write: Callable[[str], None] = _print) -> int:
     output.mkdir(parents=True, exist_ok=True)
-    together = [Worker(f"worker {worker} of {workers}", worker_shard(shard, workers, worker), worker, f"{name}-{worker}", "skip") for worker in range(1, workers + 1)]
+    together = [Worker(f"worker {worker} of {workers}", shard, worker, f"{name}-{worker}", "skip", workers, worker) for worker in range(1, workers + 1)]
     # The listed files of the whole shard, with nothing else running on the machine and databases no worker used.
-    alone = Worker("files that run alone", shard, workers + 1, f"{name}-alone", "only")
+    alone = Worker("files that run alone", shard, workers + 1, f"{name}-alone", "only", workers)
     codes: dict[Process, int] = {}
     retries: list[Retry] = []
     retry_codes: dict[Process, int] = {}
