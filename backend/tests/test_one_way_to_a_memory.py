@@ -15,7 +15,7 @@ import sys
 import threading
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
 import pytest
@@ -55,6 +55,7 @@ from deerflow.config.memory_config import MemoryConfig
 from deerflow.persistence import engine
 from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow, AgentInstanceRow, AgentMemoryRow
 from deerflow.persistence.base import Base
+from deerflow.persistence.memory_clearings import MemoryState
 from deerflow.persistence.user.model import UserRow
 from deerflow.runtime.user_context import reset_current_user, set_current_user
 from deerflow.utils.file_io import run_file_io
@@ -483,7 +484,12 @@ async def test_whoever_changes_a_memory_says_so(shop):
         return manager
 
     def learns(*args):
-        said.add(True)
+        # The same step with a backend that is told what for.
+        asked = MagicMock()
+        own = PersonMemoryName("alice")
+        with patch.object(reach, "takes_names", return_value=True):
+            learning(asked, MemoryState(None, False, own, (own,)), [])
+        said.add(asked.bind.call_args.kwargs["write"] == own)
         return learning(*args)
 
     ask_for_person, learning = reach.of_person, reach._learning

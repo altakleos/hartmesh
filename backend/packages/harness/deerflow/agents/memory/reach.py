@@ -248,8 +248,6 @@ async def remove_names(names: Sequence[MemoryName], *, seconds: float = REMOVAL_
     except Exception as error:  # noqa: BLE001 -- the deletion stands
         logger.warning("The memory service could not be asked to remove %s (%s)", texts(names), type(error).__name__)
         return names
-    if not takes_names(manager):
-        return ()
     return await remove_from(manager, names, seconds=seconds, announced=announced)
 
 

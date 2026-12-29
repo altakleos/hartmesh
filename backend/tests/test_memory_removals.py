@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
+import shutil
 import sqlite3
 import threading
 from collections import Counter
 from types import SimpleNamespace
+from unittest.mock import MagicMock
 
 import pytest
 import sqlalchemy as sa
@@ -19,11 +22,14 @@ from test_chat_goes_completely import lived_in_postgres as lived_in_postgres
 from test_chat_goes_completely import lived_in_sqlite as lived_in_sqlite
 
 from app.gateway.account_data import removal
-from deerflow.agents.memory import removals
+from app.gateway.auth import account_work
+from deerflow.agents.memory import manager as host
+from deerflow.agents.memory import reach, removals
 from deerflow.agents.memory.backends.deermem.deer_mem import DeerMem
 from deerflow.agents.memory.backends.deermem.deermem.core.storage import FileMemoryStorage
 from deerflow.agents.memory.manager import InstanceMemoryName, PersonMemoryName
 from deerflow.agents.memory.names import memory_text
+from deerflow.config import memory_config
 from deerflow.config.memory_config import MemoryConfig
 from deerflow.persistence.memory_clearings import InstanceMemoryNameLeftRow, MemoryClearings
 
@@ -96,6 +102,14 @@ async def test_removals_that_hang_hold_up_no_copy_of_the_default_backend(files):
         goes_on.set()
 
 
+@pytest.mark.asyncio
+async def test_a_backend_without_names_is_not_built_to_remove_some(monkeypatch):
+    monkeypatch.setattr(host, "_memory_manager", None)
+    monkeypatch.setattr(memory_config, "_memory_config", MemoryConfig(manager_class="deermem"))
+    assert await reach.remove_names([OLD]) == ()
+    assert host._memory_manager is None
+
+
 # --- the default backend's files ----------------------------------------------------------
 
 
@@ -105,8 +119,8 @@ def files(tmp_path, monkeypatch):
     default = DeerMem.from_config({"storage_path": str(tmp_path)})
     monkeypatch.setattr(removals, "get_memory_config", lambda: MemoryConfig(manager_class="mem0", backend_config={"storage_path": str(tmp_path)}))
 
-    def held(agent=None, user="ann"):
-        fresh = DeerMem.from_config({"storage_path": str(tmp_path), "retrieval_adapter": ""})
+    def held(agent=None, user="ann", folder=tmp_path):
+        fresh = DeerMem.from_config({"storage_path": str(folder), "retrieval_adapter": ""})
         return {fact["content"] for fact in fresh.get_memory(user_id=user, agent_name=agent)["facts"]}
 
     def indexed():
@@ -152,6 +166,33 @@ async def test_a_copy_that_cannot_be_emptied_is_said(files, monkeypatch):
 
     monkeypatch.setattr(FileMemoryStorage, "clear_all", full)
     assert not await removals.empty_default_copy("ann")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("agent", [None, "helper"])
+@pytest.mark.parametrize("left", ["an unfinished write", "an agent's items", "an agent's older file"])
+async def test_a_copy_is_emptied_whatever_is_there_of_it(files, tmp_path, left, agent):
+    """One of the files is enough to bring the content back, also without the person's ``memory.json``."""
+    home = files.folder / "users/ben"
+    [fact] = (home / "agents/helper/facts").rglob("*.md")
+    if left == "an unfinished write":
+        kept = home / ".recovery/one"
+        kept.mkdir(parents=True)
+        (home / "memory.json").rename(kept / "memory.json")
+        fact.rename(kept / fact.name)
+        (home / "agents").rename(tmp_path / "elsewhere")
+        journal = {"operationId": "one", "state": "prepared", "agentName": "helper", "expectedRevision": 1, "factIds": [], "oldEntries": {fact.stem: {"path": str(fact.relative_to(home))}}}
+        (home / ".memory.journal.json").write_text(json.dumps(journal))
+    else:
+        (home / "memory.json").unlink()
+    if left == "an agent's older file":
+        (home / "agents/helper/facts").rename(tmp_path / "elsewhere")
+        (home / "agents/helper/memory.json").write_text(json.dumps({"facts": [{"id": "old", "content": "Likes tea", "category": "context", "confidence": 0.9}]}))
+    before = tmp_path / "before"
+    shutil.copytree(files.folder / "users", before / "users")
+    assert files.held("helper", "ben", before) == {"Likes tea"}, "it would come back"
+    assert await removals.empty_default_copy("ben", agent)
+    assert files.held("helper", "ben") == set()
 
 
 # --- an account ---------------------------------------------------------------------------
@@ -237,6 +278,19 @@ def test_what_the_service_stores_after_the_first_removal_goes_with_the_last_look
             await made.finish()
             assert late == [0, 0], "the rows with the names were gone"
             assert backend.store.kept == {}
+
+    asyncio.run(body())
+
+
+def test_a_memory_service_that_cannot_be_opened_is_said_with_the_reason(copies, tmp_path, monkeypatch):
+    async def body():
+        async with company(copies(), tmp_path / "home", monkeypatch) as made:
+            await _delete(made)
+            monkeypatch.setattr("deerflow.agents.memory.get_memory_manager", MagicMock(side_effect=OSError("settings")))
+            await made.look()
+            async with made.sf() as session:
+                said = (await account_work.removing(session))["ann"]
+            assert list(said["because"]) == [removal._REFUSED]
 
     asyncio.run(body())
 

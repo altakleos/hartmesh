@@ -29,7 +29,7 @@ from app.gateway.routers import agents as agent_routes
 from app.gateway.routers import memory as memory_routes
 from deerflow.agents.lead_agent.prompt import _get_memory_context
 from deerflow.agents.memory import manager as manager_module
-from deerflow.agents.memory import tools
+from deerflow.agents.memory import reach, tools
 from deerflow.agents.memory.clearings import clearing_for_flush
 from deerflow.agents.memory.manager import MemoryReadError
 from deerflow.agents.memory.summarization_hook import memory_flush_hook
@@ -454,8 +454,36 @@ def test_if_nobody_can_say_whether_an_agent_is_gone_its_content_is_not_removed(o
 
 
 @both
+def test_a_deletion_whose_end_could_not_be_recorded_removes_nothing_yet(office, kind):
+    """The name in use is still the one the content is under."""
+
+    async def body(made):
+        await made.new_agent("helper")
+        await made.say(TEA, "helper")
+        calls = made.service.calls
+        with patch.object(MemoryClearings, "confirm", side_effect=sa.exc.OperationalError("DELETE", {}, Exception("gone"))), patch.object(reach, "take_out_earlier") as removal:
+            await made.delete_agent("helper")
+        assert removal.call_count == 0 and made.service.calls == calls and TEA in made.service.everything()
+
+    office(body, kind)
+
+
+@both
+def test_clearing_one_agent_leaves_the_other_agents_and_the_main_chats_memory(office, kind):
+    async def body(made):
+        await made.say(AUTUMN)
+        await made.say(TEA, "helper")
+        await made.say(RUST, "scout")
+        await made.clear("helper")
+        assert [await made.seen(agent) for agent in ("helper", "scout", None)] == [set(), {RUST}, {AUTUMN, RUST}]
+        await made.say(TEA, "scout")
+        assert await made.seen("scout") == {RUST, TEA}
+
+    office(body, kind)
+
+
+@both
 def test_a_memory_that_is_only_read_refuses_a_write(office, kind):
-    from deerflow.agents.memory import reach
     from deerflow.agents.memory.manager import MemoryManagerError
 
     async def body(made):

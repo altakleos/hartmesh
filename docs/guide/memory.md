@@ -55,7 +55,8 @@ changes nothing, and a deletion that is refused, do not count. If a Gateway proc
 in the middle of one, that memory learns nothing for ten minutes, and then it counts.
 
 With mem0, clearing gives the memory a new name there and then removes what is under
-the earlier ones. The memory is empty from the first step on. If mem0 refuses, or takes
+the earlier ones, and also empties the copy of that memory which the default backend
+still has in its files. The memory is empty from the first step on. If mem0 refuses, or takes
 longer than 30 seconds, clearing reports a failure although nothing of the memory is
 shown or used any more; clear it again to remove what is left. The log names it
 ("The memory service may still hold what was to be removed"). Deleting a custom agent
