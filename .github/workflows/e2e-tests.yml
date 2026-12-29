@@ -59,6 +59,7 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v6
+        timeout-minutes: 3
 
       # The bookmark browser test starts the real Python action/router fixture.
       - name: Set up Python
@@ -267,6 +268,7 @@ jobs:
         working-directory: frontend-hm
     steps:
       - uses: actions/checkout@v6
+        timeout-minutes: 3
       - uses: actions/setup-node@v4
         with:
           node-version: '24'

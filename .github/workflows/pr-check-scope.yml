@@ -74,6 +74,7 @@ jobs:
           fi
 
       - uses: actions/checkout@v6
+        timeout-minutes: 3
         id: checkout
         if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
         continue-on-error: true

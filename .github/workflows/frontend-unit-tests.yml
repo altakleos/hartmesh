@@ -26,6 +26,7 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v6
+        timeout-minutes: 3
         with:
           persist-credentials: false
 

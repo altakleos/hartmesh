@@ -55,6 +55,7 @@ jobs:
       EXPECTED_LEASE_SECONDS: ${{ matrix.lane == 'shared-recovery' && '20' || '120' }}
     steps:
       - uses: actions/checkout@v6
+        timeout-minutes: 3
 
       - name: Check employee job mode
         if: inputs.verify_agent_jobs

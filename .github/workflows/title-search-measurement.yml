@@ -24,6 +24,7 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v6
+        timeout-minutes: 3
         with:
           persist-credentials: false
       - uses: actions/setup-node@v4

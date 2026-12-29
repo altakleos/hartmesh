@@ -34,6 +34,7 @@ jobs:
         pair: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '["current","previous-ui","previous-gateway"]' || '["current"]') }}
     steps:
       - uses: actions/checkout@v6
+        timeout-minutes: 3
         with:
           fetch-depth: 0
           persist-credentials: false
