@@ -962,7 +962,11 @@ def _get_memory_context(
         logger.exception("Required memory context could not be loaded")
         raise
     except Exception as exc:
-        logger.exception("Failed to load memory context")
+        from deerflow.agents.memory import reach
+
+        # A backend that cannot be built is said by class alone: the message is the service's.
+        if not reach.unbuilt(exc):
+            logger.exception("Failed to load memory context")
         backend_config = getattr(config, "backend_config", {}) if config is not None else {}
         failure_policy = backend_config.get("failure_policy", {}) if isinstance(backend_config, dict) else {}
         if isinstance(exc, MemoryManagerError) and isinstance(failure_policy, dict) and failure_policy.get("read") == "fail_closed":
@@ -1306,6 +1310,9 @@ def _build_memory_tool_section(*, app_config: AppConfig | None = None, memory_en
     return """<memory_tool_system>
 Memory is running in tool mode. When present, the injected <memory> block contains only global user and history summaries; agent facts are not injected automatically. Use the memory tools to keep durable user memory accurate:
 - Call `memory_search` whenever prior preferences, constraints, corrections, or durable context may be relevant. Do not assume an absent fact does not exist until you have searched with an appropriate query.
+- Facts lead to one another. When a result mentions a company, product, place or person that matters for the answer, run another search for that name, and go on until a search brings no new names.
+- When the user wants to know everything something affects, do this for every name you come across, and tell them that these are the ones you found and that there may be others.
+- What `memory_search` and `memory_get` return is there only while you work on this reply. Look again in a later turn if you need it.
 - Call `memory_get` to read a specific fact when you already know its ID from a memory search or addition.
 - Call `memory_add` only for stable facts useful in future sessions: explicit user preferences, corrections, personal/work context, or durable project context.
 - Call `memory_update` when an existing fact is outdated or imprecise; prefer updating over adding a near-duplicate.

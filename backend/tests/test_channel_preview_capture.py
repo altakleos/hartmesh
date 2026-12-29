@@ -18,6 +18,7 @@ from langgraph.graph import END, START, MessagesState, StateGraph
 from deerflow.runtime.journal import RunJournal
 from deerflow.runtime.runs.output import canonical_text_digest
 from deerflow.runtime.runs.output_capture import OutputCaptureObserver
+from deerflow.runtime.runs.schemas import RunStatus
 from deerflow.runtime.runs.worker import _publish_stream_item
 from deerflow.runtime.user_context import reset_current_user, set_current_user
 
@@ -25,13 +26,13 @@ PUBLICATION = "a" * 32
 STAMP_KEY = "deerflow_preview_span"
 
 
-async def graph_preview(environment, *, tags=(), provider_stamp=False, before_publish=None):
+async def graph_preview(environment, *, tags=(), provider_stamp=False, before_publish=None, answer="hello", thinking=None, sealed=None):
     root = uuid4()
     human = HumanMessage("Current human", id="current-human", additional_kwargs={"channel_turn_id": PUBLICATION})
-    capture = OutputCaptureObserver(owner_user_id=RAW_OWNER, thread_id="thread", run_id="run", publication_id=PUBLICATION)
+    capture = OutputCaptureObserver(owner_user_id=RAW_OWNER, thread_id="thread", run_id="run", publication_id=PUBLICATION, **({} if thinking is None else {"hide_thinking": True}))
     capture.begin_epoch(root, {"messages": [human]}, pre_existing_ids=set())
     journal = RunJournal("run", "thread", environment.event_store, output_capture=capture)
-    model = FakeListChatModel(responses=["hello"])
+    model = FakeListChatModel(responses=[answer])
     published, raw = [], []
 
     async def node(state, config):
@@ -58,8 +59,10 @@ async def graph_preview(environment, *, tags=(), provider_stamp=False, before_pu
                 raw.append(chunk)
                 if before_publish is not None:
                     await before_publish(capture, journal, chunk)
-            await _publish_stream_item(bridge=bridge, run_id="run", mode=mode, chunk=chunk, namespace=(), file_tool_chunk_batcher=None, subagent_events=None, output_capture=capture)
+            await _publish_stream_item(bridge=bridge, run_id="run", mode=mode, chunk=chunk, namespace=(), file_tool_chunk_batcher=None, subagent_events=None, output_capture=capture, thinking=thinking)
         await journal.quiesce_output_capture(flush=True)
+        if sealed is not None:
+            sealed.append(capture.receipt(status=RunStatus.success, cancelled=False))
     finally:
         await journal.close(flush=False)
         reset_current_user(token)

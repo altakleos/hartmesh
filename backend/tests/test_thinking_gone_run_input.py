@@ -59,6 +59,16 @@ async def test_a_run_cannot_bring_removed_thinking_back(monkeypatch) -> None:
 
 
 @pytest.mark.asyncio
+async def test_a_lookup_in_memory_stays_marked(monkeypatch) -> None:
+    from deerflow.agents.memory.lookups import LOOKUPS_KEY
+
+    call = {"name": "memory_search", "args": {"query": "0"}, "id": "c1", "type": "tool_call"}
+    monkeypatch.setitem(globals(), "STORED", AIMessage(content="", id="a1", tool_calls=[call], additional_kwargs={LOOKUPS_KEY: ["c1"]}))
+    given, _ = await _run_input(monkeypatch, [{"type": "ai", "id": "a1", "content": "", "tool_calls": [call], "additional_kwargs": {LOOKUPS_KEY: ["c9"]}}, {"type": "human", "content": "And?"}])
+    assert given[0].additional_kwargs[LOOKUPS_KEY] == ["c1"]
+
+
+@pytest.mark.asyncio
 async def test_an_ordinary_run_reads_nothing_for_it(monkeypatch) -> None:
     _, read = await _run_input(monkeypatch, [{"type": "human", "content": "And?"}, {"type": "ai", "content": "Earlier."}])
     read.assert_not_awaited()

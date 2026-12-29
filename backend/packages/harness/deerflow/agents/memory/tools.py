@@ -18,15 +18,27 @@ overrides those ops (DeerMem does; noop inherits the raises -> errors).
 
 import json
 import logging
+from collections.abc import Callable
+from itertools import accumulate
+from typing import Any
 
 from langchain.tools import tool
+from langchain_core.messages import ToolMessage
+from langchain_core.tools import BaseTool
+from pydantic import ValidationError
 
 from deerflow.agents.memory import reach
+from deerflow.agents.memory.lookups import run_lookups
 from deerflow.agents.memory.manager import MemoryReadError
 from deerflow.runtime.user_context import resolve_runtime_user_id
 from deerflow.tools.types import Runtime
 
 logger = logging.getLogger(__name__)
+
+# A ranking takes seconds for a question of thousands of words.
+_QUESTION_CHARS = 2_000
+# As much as another tool's result may have before a file takes the rest (``tool_output``).
+_ANSWER_CHARS = 12_000
 
 # Said instead of the backend's own message, which can name the service.
 _UNREADABLE = "The memory could not be read."
@@ -55,6 +67,39 @@ def _memory_content_key(content: str) -> str:
     return content.strip().casefold()
 
 
+def _kept_in_run(runtime: Runtime, own: BaseTool, look: Callable[..., str], **given: Any) -> str | ToolMessage:
+    """Answer a lookup so that question and answer stay in the run (``lookups.py``), where the host keeps them there.
+
+    The call then arrives without its question, which the run has by the call's id.
+    """
+    lookups = run_lookups(runtime)
+    if lookups is None or not lookups.keeps(call_id := runtime.tool_call_id, runtime.state):
+        return look(runtime, **given)
+    try:
+        asked = own.tool_call_schema.model_validate(lookups.question(call_id)).model_dump()
+    except ValidationError as error:
+        # Also for a call of a run that ended before its answer: only that run knew the question.
+        return lookups.found(call_id, json.dumps({"error": str(error)}), name=own.name)
+    try:
+        answer = _fitting(look(runtime, **asked))
+    except Exception as error:  # Raised, its text would be saved as the result and logged.
+        logger.error("%s failed (%s)", own.name, type(error).__name__)
+        answer = json.dumps({"error": _UNREADABLE})
+    return lookups.found(call_id, answer, name=own.name)
+
+
+def _fitting(answer: str) -> str:
+    """*answer* cut to what goes into a request: no file takes the rest of it."""
+    if len(answer) <= _ANSWER_CHARS:
+        return answer
+    results = json.loads(answer).get("results") or []
+    sizes = accumulate(len(json.dumps(result, ensure_ascii=False)) + 2 for result in results)
+    kept = [result for result, size in zip(results, sizes, strict=True) if size <= _ANSWER_CHARS]
+    if not kept:
+        return answer[:_ANSWER_CHARS]
+    return json.dumps({"results": kept, "count": len(kept), "left_out": len(results) - len(kept)}, ensure_ascii=False)
+
+
 @tool("memory_search", parse_docstring=True)
 def memory_search_tool(
     runtime: Runtime,
@@ -78,10 +123,14 @@ def memory_search_tool(
         JSON string with "results" (list of fact objects) and "count".
         Each fact has id, content, category, confidence, createdAt, and source.
     """
+    return _kept_in_run(runtime, memory_search_tool, _search, query=query, category=category, limit=limit)
+
+
+def _search(runtime: Runtime, *, query: str, category: str | None, limit: int) -> str:
     agent_name, user_id = _resolve_scope(runtime)
     try:
         results = reach.for_run_sync(runtime, user_id=user_id, agent_name=agent_name).search(
-            query,
+            query[:_QUESTION_CHARS],
             top_k=limit,
             user_id=user_id,
             agent_name=agent_name,
@@ -107,6 +156,10 @@ def memory_get_tool(runtime: Runtime, fact_id: str) -> str:
         JSON string with "fact" containing the stored fact object.
         Missing facts and unsupported backends return "error".
     """
+    return _kept_in_run(runtime, memory_get_tool, _get, fact_id=fact_id)
+
+
+def _get(runtime: Runtime, *, fact_id: str) -> str:
     agent_name, user_id = _resolve_scope(runtime)
     try:
         manager = reach.for_run_sync(runtime, user_id=user_id, agent_name=agent_name)
@@ -123,7 +176,7 @@ def memory_get_tool(runtime: Runtime, fact_id: str) -> str:
                 return json.dumps({"fact": fact}, ensure_ascii=False)
         return json.dumps({"error": f"Fact not found: {fact_id}"})
     except Exception as exc:
-        logger.exception("memory_get_tool failed")
+        logger.error("memory_get_tool failed (%s)", type(exc).__name__)
         return json.dumps({"error": str(exc)})
 
 

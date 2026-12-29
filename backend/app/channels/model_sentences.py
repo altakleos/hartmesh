@@ -39,7 +39,8 @@ async def reader_key(key, owner):
 
 
 def withdrawals(data):
-    if type(data) is dict and data.get("type") == "llm.withdrawn" and type(values := data.get("withdrawn")) is list and all(type(item) is str and item for item in values):
+    # A model's attempt given up, or a preview found to have shown thinking.
+    if type(data) is dict and data.get("type") in ("llm.withdrawn", "preview.withdrawn") and type(values := data.get("withdrawn")) is list and all(type(item) is str and item for item in values):
         return frozenset(values)
     return frozenset()
 

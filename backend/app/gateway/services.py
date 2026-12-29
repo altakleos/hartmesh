@@ -60,9 +60,11 @@ from app.gateway.utils import sanitize_log_param
 from app.gateway.who_can_see_here import bind_for_the_ai
 from app.mcp_tasks.errors import PermanentNotificationError
 from deerflow.agent_instances.contract import AgentDenied
+from deerflow.agent_instances.hidden_context import keep_stored_answers
 from deerflow.agents.human_input import HumanInputResponse, extract_unanswered_human_input_request, read_human_input_response
 from deerflow.agents.interaction_policy import RunInteractionMode, resolve_run_interaction_policy
 from deerflow.agents.language import ui_locale
+from deerflow.agents.memory.lookups import LOOKUPS_KEY, with_lookups_kept
 from deerflow.agents.middlewares.dynamic_context_middleware import _DYNAMIC_CONTEXT_REMINDER_KEY, _REMINDER_DATE_KEY
 from deerflow.agents.middlewares.input_sanitization_middleware import frame_untrusted_text
 from deerflow.agents.middlewares.loop_detection_middleware import LOOP_CAP_STATE_KEY
@@ -284,6 +286,8 @@ _SERVER_OWNED_MESSAGE_METADATA_KEYS = (
             # Only the host says that a message lost its thinking, and what a reader was shown of it.
             THINKING_GONE_KEY,
             SHOWN_THINKING_KEY,
+            # Nor that it looked something up in memory.
+            LOOKUPS_KEY,
             "run_input_id",
             "run_input_source",
             "origin_task_id",
@@ -3460,9 +3464,14 @@ async def _start_run(
                 reads[key] = await _stored_messages(request, thread_id, **checkpoint)
             return reads[key]
 
+        # A synth's stored answer is not replaced: its reader was given it without the thinking.
+        synths = getattr(request.state, "agent_conversation_thread_id", None) == thread_id
+        if synths and given_message_ids and any(not isinstance(message, HumanMessage) and message.id in given_message_ids for message in graph_input["messages"]):
+            graph_input = {**graph_input, "messages": keep_stored_answers(graph_input["messages"], await stored_at(run_checkpoint))}
         # A message with a saved answer's id replaces it: thinking that was removed stays removed.
-        if given_message_ids and any(isinstance(message, AIMessage) and message.id in given_message_ids for message in graph_input["messages"]):
-            graph_input = {**graph_input, "messages": with_removals_kept(graph_input["messages"], await stored_at(run_checkpoint))}
+        elif given_message_ids and any(isinstance(message, AIMessage) and message.id in given_message_ids for message in graph_input["messages"]):
+            stored = await stored_at(run_checkpoint)
+            graph_input = {**graph_input, "messages": with_lookups_kept(with_removals_kept(graph_input["messages"], stored), stored)}
         replay_kind = run_metadata.get("replay_kind")
         target_message_id = run_metadata.get("regenerate_from_message_id")
         scope_graph_input = graph_input if isinstance(graph_input, dict) else {"messages": []}
