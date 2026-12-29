@@ -95,8 +95,10 @@ class Turn:
         #: How many pieces arrive before the stream waits; ``None`` sends all at once.
         self.held = held
         self.frames = None
-        #: Set once the live preview has acted on a withdrawal; how often the run's stream was opened.
-        self.taken, self.joins = asyncio.Event(), 0
+        #: Set once the live preview has acted on a withdrawal.
+        self.taken = asyncio.Event()
+        #: How often the run's stream was opened.
+        self.joins = 0
 
     async def until(self, condition, *, flush=True):
         """Let the turn go on until ``condition`` holds."""
@@ -342,7 +344,7 @@ async def test_a_preview_telegram_will_not_delete_leaves_no_placeholder_behind(d
 
 
 @pytest.mark.asyncio
-async def test_a_preview_telegram_would_not_change_is_taken_back_when_the_answer_is_delivered(db, monkeypatch, tmp_path):
+async def test_a_preview_telegram_would_not_change_is_taken_back_when_the_preview_closes(db, monkeypatch, tmp_path):
     raw, _ = CASES["no-opening-tag"]
     async with Turn(db, monkeypatch, tmp_path, raw, "edit", held=3) as turn:
         await shows_the_thinking(turn)
@@ -427,13 +429,14 @@ async def test_a_preview_given_up_on_leaves_no_placeholder_telegram_will_not_del
 
 
 @pytest.mark.asyncio
-async def test_a_preview_is_taken_back_after_the_wait_telegram_asks_for(db, monkeypatch, tmp_path):
+async def test_a_deletion_telegram_rate_limits_is_repeated_once_the_named_seconds_have_passed(db, monkeypatch, tmp_path):
     raw, _ = CASES["no-opening-tag"]
     async with Turn(db, monkeypatch, tmp_path, raw, "edit", held=3) as turn:
         await shows_the_thinking(turn)
         [shown] = [identity for identity, text in turn.chat.items() if "quince" in text]
         turn.flooded = ["deleteMessage"]
         turn.release.set()
-        # The wait runs on the clock an advance moves; a flush would stand behind it.
+        # The bot waits out the rate limit on the test's clock, which only ``advance`` moves. A flush
+        # in the same step would wait for that deletion to finish, so the clock would never move again.
         await turn.until(turn.taken.is_set, flush=False)
         assert not turn.flooded and shown not in turn.chat, turn.chat
