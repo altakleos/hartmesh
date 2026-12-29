@@ -34,9 +34,10 @@ Settings > Memory shows its load error, and a data download leaves the file out
 and says so. The `memory_get` and `memory_add` tools report the failure to the
 model, and the run continues. An empty memory is one the service returned empty.
 
-Settings > Memory keeps successful clear, import, and fact edits visible even
-when an older background read finishes afterward. Later reads still refresh
-the view normally; failed actions preserve the existing cached memory.
+Settings > Memory and a synth's Memory tab list the newest 100 facts, and "Show
+more" reads the next ones. Their search covers the whole memory, not only what
+is on screen. Both keep successful changes visible when an older read finishes
+afterward, and a failed action leaves the list as it was.
 
 Clearing a memory, whole or for one agent, also covers what earlier conversations
 said: going on in an old chat, a restart, or a compaction does not bring it back,

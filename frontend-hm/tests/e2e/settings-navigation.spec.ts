@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 
 import { refreshAccount } from "../e2e-real-backend/utils/compose-agents";
+import { memoryStandIn } from "../fixtures/memory-stand-in";
 
 import { mockLangGraphAPI } from "./utils/mock-api";
 
@@ -38,25 +39,8 @@ test.beforeEach(async ({ page }) => {
       telegram: { enabled: false, bots: "unavailable", reason: null },
     },
   });
-  const section = { summary: "", updatedAt: "" };
-  await page.route("**/api/memory", (route) =>
-    route.fulfill({
-      json: {
-        version: "1",
-        lastUpdated: "",
-        user: {
-          workContext: section,
-          personalContext: section,
-          topOfMind: section,
-        },
-        history: {
-          recentMonths: section,
-          earlierContext: section,
-          longTermBackground: section,
-        },
-        facts: [],
-      },
-    }),
+  await page.route("**/api/memory/items*", (route) =>
+    route.fulfill({ json: memoryStandIn([]).list(new URLSearchParams()) }),
   );
   await page.route("**/api/connections", (route) =>
     route.fulfill({

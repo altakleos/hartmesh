@@ -8,6 +8,7 @@ thread via ``call_from_thread`` and folded into the reducer.
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 from dataclasses import dataclass, field
 from threading import Event, Thread
@@ -512,7 +513,7 @@ class DeerFlowTUI(App):
         elif name == "mcp":
             self._show_mcp()
         elif name == "memory":
-            self._show_memory()
+            self.call_later(self._show_memory)
         elif name == "usage":
             self._show_usage()
         elif name == "config":
@@ -700,9 +701,10 @@ class DeerFlowTUI(App):
         lines = [f"{name}: {'on' if cfg.get('enabled') else 'off'}" for name, cfg in servers.items()]
         self._dispatch(SystemMessage("MCP servers — " + "  ·  ".join(lines)))
 
-    def _show_memory(self) -> None:
+    async def _show_memory(self) -> None:
         try:
-            data = self.session.client.get_memory()
+            # A memory in the database is not read on the event loop.
+            data = await asyncio.to_thread(self.session.client.get_memory)
         except Exception:  # noqa: BLE001
             self._dispatch(SystemMessage("Could not read memory.", tone="error"))
             return
@@ -714,9 +716,10 @@ class DeerFlowTUI(App):
         summary = focus.get("summary") if isinstance(focus, dict) else None
         if "user" not in data:
             summary = data.get("topOfMind")
-        top = format_listing_text(summary, "—")
+        # Named only where there is one: memories in the database keep no summary.
+        top = format_listing_text(summary, "")
         noun = "fact" if count == 1 else "facts"
-        self._dispatch(SystemMessage(f"Memory: {count} {noun} · top of mind: {top}"))
+        self._dispatch(SystemMessage(f"Memory: {count} {noun}" + (f" · top of mind: {top}" if top else "")))
 
     def _show_usage(self) -> None:
         usage = self.state.usage or {}

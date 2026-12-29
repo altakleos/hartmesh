@@ -34,7 +34,9 @@ test.beforeAll(async ({ browser, request, baseURL }) => {
   await company.start();
   const page = await browser.newPage({ baseURL });
   await company.browser(page, "dora");
-  const memory = page.waitForResponse("**/api/memory", { timeout: 150_000 });
+  const memory = page.waitForResponse("**/api/memory/items*", {
+    timeout: 150_000,
+  });
   await page.goto(CONNECTIONS);
   await expect(
     page.getByRole("heading", { name: "Connections", exact: true }),

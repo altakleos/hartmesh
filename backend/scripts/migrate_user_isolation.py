@@ -23,6 +23,7 @@ import shutil
 import sys
 from pathlib import Path
 
+from deerflow.agents.memory.database_storage import people_in_database
 from deerflow.config.app_config import get_app_config
 from deerflow.config.database_config import DatabaseConfig
 from deerflow.config.paths import Paths, get_paths
@@ -273,6 +274,8 @@ def migrate_memory(
             legacy_mem.rename(legacy_backup)
         return
 
+    if people_in_database():
+        logger.warning("People's memory is kept in the database. The Gateway takes this file over when it next starts, unless it has moved %s's memory already; then import the file on the Memory page instead.", user_id)
     logger.info("Migrating memory.json -> %s", dest)
     if not dry_run:
         dest.parent.mkdir(parents=True, exist_ok=True)

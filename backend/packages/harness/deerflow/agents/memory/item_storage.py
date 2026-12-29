@@ -24,7 +24,7 @@ from deerflow.agents.memory.backends.deermem.deermem.core.storage import MemoryS
 from deerflow.agents.memory.manager import PersonMemoryName
 from deerflow.agents.memory.pages import Entry, MemoryPage, cut, mark_of, searched
 from deerflow.persistence import memory_items, memory_learned
-from deerflow.persistence.memory_item_fields import HAND, IMPORT, REPLY, Origin, for_run, known_origin
+from deerflow.persistence.memory_item_fields import EXPIRES_AT, HAND, IMPORT, REPLY, Origin, end_of_file_item, for_run, known_origin
 from deerflow.persistence.memory_items import Held, Memory, MemoryItemRow
 from deerflow.persistence.thread_meta.beginning import OLD, beginning_of
 from deerflow.persistence.thread_meta.model import ThreadMetaRow
@@ -45,6 +45,8 @@ class ItemStorage(MemoryStorage):
     """The calls on single items, for one kind of memory. Its subclass gives the methods that raise here."""
 
     keeps_items = True
+    #: Whether items that hold for a time are kept: in a person's memory only.
+    short_lived = False
     _config: Any
 
     # ── What the subclass says ───────────────────────────────────────────
@@ -233,7 +235,7 @@ class ItemStorage(MemoryStorage):
                 **memory_data,
                 "user": {},
                 "history": {},
-                **({"facts": [{**fact, "source": "import"} if isinstance(fact, dict) else fact for fact in facts]} if isinstance(facts, list) else {}),
+                **({"facts": self._of_file(facts)} if isinstance(facts, list) else {}),
             }
         token = importing.set(True)
         try:
@@ -241,6 +243,21 @@ class ItemStorage(MemoryStorage):
         finally:
             importing.reset(token)
         return {**document, "facts": [self.as_shown(item) for item in document["facts"]]}
+
+    def _of_file(self, facts: list[Any]) -> list[Any]:
+        """The facts of a file as this memory takes them. A short-lived one that has run out is left out."""
+        found, now = [], datetime.now(UTC).isoformat()
+        for fact in facts:
+            if not isinstance(fact, dict):
+                found.append(fact)
+                continue
+            fact = {**fact, "source": "import"}
+            ends = end_of_file_item(fact.pop(EXPIRES_AT, None)) if self.short_lived else None
+            if ends is None:
+                found.append(fact)
+            elif ends > now:
+                found.append({**fact, EXPIRES_AT: ends})
+        return found
 
     # ── A run's choice, and a search ─────────────────────────────────────
     def _stored(

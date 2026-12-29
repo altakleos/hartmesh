@@ -102,6 +102,7 @@ class Fact(BaseModel):
     updatedAt: str | None = Field(default=None, description="Last fact update timestamp")
     consolidatedAt: str | None = None
     consolidatedFrom: list[str] | None = None
+    expiresAt: str | None = Field(default=None, description="When a short-lived fact ends; absent in a lasting one")
     byHand: bool | None = Field(default=None, description="A person typed this text on a page. An import protects such a fact again.")
     earlier: list[dict[str, Any]] | None = Field(default=None, description="What the fact said before, for memories kept in the database.")
 
