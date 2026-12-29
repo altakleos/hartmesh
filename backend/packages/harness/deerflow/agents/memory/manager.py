@@ -23,6 +23,7 @@ import logging
 import os
 import sys
 import threading
+import time
 from abc import abstractmethod
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import contextmanager
@@ -58,6 +59,12 @@ _manager_lock = threading.Lock()
 # rebuild only the judge when memory.prescreen / memory.signal_classification
 # changes. None = no manager built yet (or reset).
 _memory_judge_signature: str | None = None
+# A build that failed, when it did and with which settings. For this long, calls with the same
+# settings raise the same error without trying: each attempt can wait for a service's time
+# limit, and attempts take turns on _manager_lock, so the waits of callers would add up.
+# A service that comes back is used at most this long after.
+_BUILD_RETRY_SECONDS = 30.0
+_failed_build: tuple[float, tuple, Exception] | None = None
 _instance_execution = ContextVar("memory_instance_execution", default=None)
 
 
@@ -1406,7 +1413,7 @@ def _get_host_memory_manager() -> MemoryManager:
     :func:`reset_memory_manager` to force re-resolution (tests / runtime
     backend switching).
     """
-    global _memory_manager, _memory_judge_signature
+    global _memory_manager, _memory_judge_signature, _failed_build
     if _memory_manager is not None:
         # The manager is built once; refresh only the judge so a hot-reloaded
         # memory.prescreen / memory.signal_classification takes effect (a mode
@@ -1430,6 +1437,11 @@ def _get_host_memory_manager() -> MemoryManager:
 
         cfg = get_memory_config()
         manager_class = cfg.manager_class
+        settings = (manager_class, cfg.mode, dict(cfg.backend_config or {}))
+        if _failed_build is not None:
+            failed_at, tried, error = _failed_build
+            if tried == settings and time.monotonic() - failed_at < _BUILD_RETRY_SECONDS:
+                raise error.with_traceback(None)
         cls = _resolve_manager_class(manager_class)
         backend_config = dict(cfg.backend_config or {})
         backend_config["storage_path"] = resolve_deermem_storage_path(backend_config)
@@ -1443,7 +1455,12 @@ def _get_host_memory_manager() -> MemoryManager:
         host_hooks = _collect_host_hooks()
         # ``mode`` mirrors host MemoryConfig.mode so the invariant validator
         # (mode=="tool" requires search) can fire on the factory path too.
-        _memory_manager = cls.from_config(backend_config, mode=cfg.mode, **host_hooks)
+        try:
+            _memory_manager = cls.from_config(backend_config, mode=cfg.mode, **host_hooks)
+        except Exception as error:
+            _failed_build = (time.monotonic(), settings, error)
+            raise
+        _failed_build = None
         _memory_judge_signature = _judging_config_signature(cfg)
         logger.info("Memory manager resolved: %s (manager_class=%r)", cls.__name__, manager_class)
         return _memory_manager
@@ -1507,8 +1524,9 @@ def reset_memory_manager() -> None:
     The next :func:`get_memory_manager` call re-reads the config and re-scans
     backends. Use this in tests or when switching backends at runtime.
     """
-    global _memory_manager, _backends_cache, _memory_judge_signature
+    global _memory_manager, _backends_cache, _memory_judge_signature, _failed_build
     with _manager_lock:
+        _failed_build = None
         _memory_manager = None
         _backends_cache = None
         _memory_judge_signature = None

@@ -78,8 +78,10 @@ keeps the backend from being built. The Gateway still starts and logs a warning
 (`... warm-up skipped (Mem0ResponseError)`). Until `base_url` is the address the
 redirect points to, chat runs succeed without memory: nothing is read, nothing is
 handed over, and the log names the error's class. The same holds for any other
-reason the backend cannot be built, such as a wrong key. A person's memory pages
-answer 503, a synth's and clearing answer 500, and the memory tools fail.
+reason the backend cannot be built, such as a wrong key. A person's and a synth's
+memory pages answer 503, clearing answers 500, and the memory tools fail. A failed
+build is tried again 30 seconds later at the earliest, or at once when the memory
+settings change, so callers do not each wait for the service's time limit.
 
 ### What mem0 has to do
 
