@@ -41,6 +41,7 @@ CASES = {
     "space-after": ("<think>quince</think> The answer.\n\n", False),
     "space-before": ("\n\n The answer. <think>quince</think>", False),
     "no-opening-tag": ("quince weighed \n</think>\n\n The answer.", True),
+    "blank-lines": ("\n\nThe answer.", False),
 }
 
 
@@ -98,6 +99,7 @@ class Turn:
         s.services.config = s.services.config.model_copy(update={"streaming": self.mode})
         s.services.model_source = ModelSource(read_output=s.services.publications.read_output)
         _answer_every_call(s.e.request, self.monkeypatch)
+        self.keep_the_chat()
 
         async def deliver(**kwargs):
             return await s.e.channel.send_part(**{key: value for key, value in kwargs.items() if key != "link_id"})
@@ -168,17 +170,31 @@ class Turn:
             await self.advance()
         return row
 
+    def keep_the_chat(self):
+        """The messages that stand in the chat, by id; a call to a refused endpoint changes nothing."""
+        self.chat, self.refused = {}, set()
+        request = self.s.e.request
+        answered = request.do_request
+
+        async def do_request(url, method, request_data=None, **kwargs):
+            endpoint = url.rsplit("/", 1)[-1]
+            parameters = request_data.parameters if request_data else {}
+            if endpoint in self.refused:
+                reason = "message can't be " + ("deleted" if endpoint == "deleteMessage" else "edited")
+                return 400, json.dumps({"ok": False, "error_code": 400, "description": "Bad Request: " + reason}).encode()
+            status, body = await answered(url, method, request_data, **kwargs)
+            if status == 200 and endpoint == "sendMessage":
+                self.chat[json.loads(body)["result"]["message_id"]] = parameters["text"]
+            elif status == 200 and endpoint == "editMessageText":
+                self.chat[parameters["message_id"]] = parameters["text"]
+            elif status == 200 and endpoint == "deleteMessage":
+                self.chat.pop(parameters["message_id"], None)
+            return status, body
+
+        self.monkeypatch.setattr(request, "do_request", do_request)
+
     def standing(self):
-        """The last text of each message that stands in the chat, by its id; new messages apart."""
-        edited, sent = {}, []
-        for call in self.calls():
-            if call.endpoint == "editMessageText":
-                edited[call.parameters["message_id"]] = call.parameters["text"]
-            elif call.endpoint == "deleteMessage":
-                edited.pop(call.parameters["message_id"], None)
-            elif call.endpoint == "sendMessage":
-                sent.append(call.parameters["text"])
-        return [*edited.values(), *sent]
+        return list(self.chat.values())
 
 
 def assert_answered_once(turn):
@@ -240,3 +256,72 @@ async def test_a_restart_after_the_preview_still_delivers_the_answer_once(db, mo
             await recovery.stop()
         replies = [call.parameters["text"] for call in turn.calls() if call.endpoint == "sendMessage" and ANSWER in call.parameters.get("text", "")]
         assert len(replies) == 1, replies
+
+
+async def shows_the_thinking(turn):
+    async with asyncio.timeout(30):
+        while not turn.shown("quince"):  # Nothing tells yet that this is thinking.
+            await turn.advance()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode", ["draft", "edit"])
+async def test_a_run_that_ends_before_the_stream_has_caught_up_still_takes_its_preview_back(db, monkeypatch, tmp_path, mode):
+    raw, _ = CASES["no-opening-tag"]
+    async with Turn(db, monkeypatch, tmp_path, raw, mode, held=3) as turn:
+        await shows_the_thinking(turn)
+        turn.finish()
+        for _ in range(4):
+            await turn.advance()
+        turn.release.set()
+        await turn.delivered()
+        assert_answered_once(turn)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode", ["draft", "edit"])
+async def test_what_follows_the_withdrawal_does_not_show_the_thinking_again(db, monkeypatch, tmp_path, mode):
+    async with Turn(db, monkeypatch, tmp_path, "quince weighed </think> The answer.", mode, held=0) as turn:
+        turn.held = next(number for number, (event, _) in enumerate(turn.frames, 1) if event == "custom")
+        for _ in range(25):
+            await turn.advance()
+        before = len(turn.calls())
+        turn.release.set()
+        for _ in range(25):
+            await turn.advance()
+        later = [call.parameters.get("text", "") for call in turn.calls()[before:]]
+        assert not any("quince" in text for text in later), later
+        turn.finish()
+        await turn.delivered()
+        assert_answered_once(turn)
+
+
+@pytest.mark.asyncio
+async def test_a_preview_telegram_will_not_delete_leaves_no_placeholder_behind(db, monkeypatch, tmp_path):
+    raw, _ = CASES["no-opening-tag"]
+    async with Turn(db, monkeypatch, tmp_path, raw, "edit", held=3) as turn:
+        await shows_the_thinking(turn)
+        turn.refused = {"deleteMessage"}
+        turn.release.set()
+        for _ in range(5):
+            await turn.advance()
+        turn.finish()
+        await turn.delivered()
+        assert_answered_once(turn)
+        assert not any("Thinking" in text for text in turn.standing()), turn.standing()
+
+
+@pytest.mark.asyncio
+async def test_a_preview_telegram_would_not_change_is_taken_back_when_the_answer_is_delivered(db, monkeypatch, tmp_path):
+    raw, _ = CASES["no-opening-tag"]
+    async with Turn(db, monkeypatch, tmp_path, raw, "edit", held=3) as turn:
+        await shows_the_thinking(turn)
+        turn.refused = {"deleteMessage", "editMessageText"}
+        turn.release.set()
+        for _ in range(5):
+            await turn.advance()
+        assert any("quince" in text for text in turn.standing())
+        turn.refused = set()
+        turn.finish()
+        await turn.delivered()
+        assert_answered_once(turn)

@@ -359,16 +359,16 @@ class Thinker:
             yield AIMessageChunk(content=piece, id="a"), {"langgraph_node": "model"}
 
 
-async def run_and_read(run_agent, manager, record, ctx, graph=Thinker, stream_modes=("messages-tuple",), **options):
+async def run_and_read(run_agent, manager, record, ctx, graph=Thinker, stream_modes=("messages-tuple",), read="messages", **options):
     from unittest.mock import AsyncMock
 
     bridge = SimpleNamespace(publish=AsyncMock(), publish_end=AsyncMock(), cleanup=AsyncMock(), supports_cross_process=False)
     await run_agent(bridge, manager, record, ctx=ctx, agent_factory=lambda **_: graph(), graph_input={}, config={}, stream_modes=list(stream_modes), **options)
     assert record.status == "success", record.error
-    return [call.args[2] for call in bridge.publish.await_args_list if call.args[1] == "messages"]
+    return [call.args[2] for call in bridge.publish.await_args_list if call.args[1] == read]
 
 
-async def synths_run(execution, monkeypatch, graph=Thinker, *, stream_modes=("messages-tuple",), events=None, kwargs=None, channel_turn=None):
+async def synths_run(execution, monkeypatch, graph=Thinker, *, stream_modes=("messages-tuple",), events=None, kwargs=None, channel_turn=None, read="messages"):
     from dataclasses import replace
     from unittest.mock import AsyncMock, patch
 
@@ -396,7 +396,7 @@ async def synths_run(execution, monkeypatch, graph=Thinker, *, stream_modes=("me
     monkeypatch.setattr("deerflow.agent_instances.runtime.prepare_environment", AsyncMock(return_value=provider))
 
     ctx = RunContext(checkpointer=None, event_store=events(sf) if events else None, agent_execution=active, schedule_stream_cleanup=lambda *args, **kwargs: None)
-    return await run_and_read(run_agent, manager, record, ctx, graph=graph, stream_modes=stream_modes, thread_incarnation=active.thread_incarnation)
+    return await run_and_read(run_agent, manager, record, ctx, graph=graph, stream_modes=stream_modes, read=read, thread_incarnation=active.thread_incarnation)
 
 
 @pytest.mark.asyncio
@@ -802,3 +802,14 @@ def test_what_a_live_answer_showed_is_how_its_published_text_begins(pieces):
         shown += content if isinstance(content, str) else "".join(block["text"] for block in content)
         assert "Done and dusted.".startswith(shown)
     assert shown == "Done and dusted."
+
+
+@pytest.mark.asyncio
+async def test_a_run_with_one_stream_mode_has_chat_apps_take_a_preview_back_once(execution, monkeypatch):
+    class Untagged:
+        async def astream(self, *args, **kwargs):
+            for piece in ("quince </think>", " Done", " </think> again"):
+                yield AIMessageChunk(content=piece, id="a"), {"langgraph_node": "model"}
+
+    frames = await synths_run(execution, monkeypatch, graph=Untagged, read="custom")
+    assert [data for data in frames if data.get("type") == "preview.withdrawn"] == [{"type": "preview.withdrawn", "withdrawn": ["a"]}]
