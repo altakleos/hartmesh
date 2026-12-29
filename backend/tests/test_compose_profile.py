@@ -1024,16 +1024,20 @@ def test_profile_nginx_conf_is_a_verbatim_copy_of_the_compose_nginx_conf() -> No
     source = (PROFILE / "nginx" / "nginx.conf").read_text(encoding="utf-8")
     assert "${" not in source
     assert set(_BARE_VARIABLE.findall(source)) == NGINX_VARIABLES
-    # The queued input location adds an upstream variable and four request headers.
-    assert len(_BARE_VARIABLE.findall(source)) == 142
+    # The memory location adds an upstream variable and four request headers.
+    assert len(_BARE_VARIABLE.findall(source)) == 147
 
 
 @pytest.mark.parametrize("config", [PROFILE / "nginx" / "nginx.conf", REPO_ROOT / "docker" / "nginx" / "nginx.conf"], ids=["bundle", "docker"])
 def test_agent_upload_routes_have_a_streaming_65_mebibyte_proxy_limit(config: Path) -> None:
     source = config.read_text(encoding="utf-8")
-    location = re.search(r"location ~ (\^/api/agent-instances/[^\n]+) \{([^}]+)\}", source)
-    assert location is not None
+    memory, location = re.finditer(r"location ~ (\^/api/agent-instances/[^\n]+) \{([^}]+)\}", source)
+    assert re.match(memory[1], "/api/agent-instances/agent/memory/import")
+    assert "client_max_body_size 32M;" in memory[2]
+    assert "proxy_request_buffering off;" in memory[2]
+    assert "proxy_read_timeout 600s;" in memory[2]
     for path in ("/api/agent-instances/agent/conversations/thread/files", "/api/agent-instances/agent/home/content", "/api/agent-instances/agent/home/operations/content"):
+        assert not re.match(memory[1], path)
         assert re.match(location[1], path)
     assert "client_max_body_size 65M;" in location[2]
     assert "proxy_request_buffering off;" in location[2]
