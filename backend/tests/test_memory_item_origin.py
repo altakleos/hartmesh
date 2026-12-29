@@ -13,8 +13,9 @@ from test_memory_item_rows import db as db
 from test_memory_item_rows import with_synths as with_synths
 
 from deerflow.agents.memory.backends.deermem.deermem.core.storage import MemoryFactRevisionConflict
+from deerflow.persistence import memory_item_fields
 from deerflow.persistence.agent_instances.model import AgentMemoryRow
-from deerflow.persistence.memory_item_fields import HAND, IMPORT, REPLY, UNKNOWN, Origin, for_owner, for_person, for_run, texts_of_file
+from deerflow.persistence.memory_item_fields import HAND, HOST_FIELDS, IMPORT, REPLY, UNKNOWN, Origin, for_owner, for_person, for_run, stored_origin, texts_of_file
 from deerflow.persistence.memory_item_fields import PERSON as SAID
 from deerflow.persistence.memory_items import (
     FULL,
@@ -171,6 +172,54 @@ def test_the_last_five_old_texts_stay_and_one_that_is_true_again_is_no_old_text(
         change(session, item_id, on(8, REPLY), content="version 4 ")
         assert whole(session)["content"] == "version 4"
         assert old_texts(whole(session)) == ["Version 2", "Version 3", "Version 5", "Version 6", "Version 7"]
+
+
+def test_the_text_replaced_last_is_the_last_old_one_whatever_the_times_say(db):
+    with db.sf.begin() as session:
+        item_id = add(session, MONDAY, on(0, REPLY)).id
+        change(session, item_id, on(5, REPLY), content=TUESDAY)
+        change(session, item_id, on(4, REPLY), content=FRIDAY)
+        assert old_texts(whole(session)) == [MONDAY, TUESDAY]
+
+
+BY = {"id": RUI, "name": "Rui"}
+NO_ORIGINS = ["a notebook", 7, True, ["person"], {"place": "x"}, {"kind": "person"}, {"kind": ["person"], "at": "x"}, {"kind": "guess", "at": "x"}, {"kind": "person", "at": 5}]
+
+
+@pytest.mark.parametrize("odd", NO_ORIGINS, ids=repr)
+def test_an_origin_nobody_can_read_counts_as_not_known(db, odd):
+    with db.sf.begin() as session:
+        item_id = add(session, MONDAY, on(1), learned=True).id
+        row = session.scalars(sa.select(MemoryItemRow)).one()
+        row.data = {**row.data, "origin": odd, "origins": [odd, on(1).to_json()], "earlier": odd, "heldSince": odd, "source": {"type": odd, "threadId": 7}}
+        row.held_since = None
+        session.flush()
+        item = whole(session)
+        assert item["origin"]["kind"] == UNKNOWN and item["origins"] == [on(1).to_json()] and "earlier" not in item and "heldSince" not in item
+        assert HOST_FIELDS.isdisjoint(read_items(session, BOT)[0])
+        assert for_owner(item)["source"] == "unknown" and for_run(item)["content"] == MONDAY
+        # A change works, and leaves nothing of it.
+        change(session, item_id, on(2, HAND), content=TUESDAY)
+        assert old_texts(whole(session)) == [MONDAY] and row.data["origin"] == on(2, HAND).to_json() and not {"earlier", "heldSince"} & row.data.keys()
+
+
+@pytest.mark.parametrize("odd", ["a notebook", 5, {"a": 1}], ids=repr)
+def test_only_what_is_odd_in_an_origin_is_left_out(odd):
+    assert stored_origin({"kind": SAID, "at": "x", "by": odd, "thread": odd if odd != "a notebook" else 1, "message": "m", "more": 1}) == {"kind": SAID, "at": "x", "message": "m"}
+    assert stored_origin({"kind": SAID, "at": "x", "by": {**BY, "name": 5}}) == {"kind": SAID, "at": "x", "by": {"id": RUI, "name": None}}
+
+
+def test_an_old_text_of_a_file_did_not_end_in_the_future():
+    file = [{"content": f"Old {year}", "until": until} for year, until in enumerate(["2900-01-01T00:00:00+00:00", "2900-01-01", "9999-12-31T23:59:59-12:00", "2026-01-01T10:00:00"])]
+    *later, past = [datetime.fromisoformat(old["changed"]["at"]) for old in texts_of_file(file)]
+    assert past == datetime(2026, 1, 1, 10, tzinfo=UTC) and max(later) <= datetime.now(UTC)
+
+
+def test_of_a_long_list_of_old_texts_only_the_last_ones_are_worked_on(monkeypatch):
+    done = []
+    monkeypatch.setattr(memory_item_fields, "same_text", lambda text: done.append(text) or "x")
+    assert [old["text"] for old in texts_of_file([{"content": f"Old {number}"} for number in range(1000)] + [{"content": " "}, 5])] == [f"Old {number}" for number in range(995, 1000)]
+    assert len(done) == 5
 
 
 def test_only_another_text_is_a_correction(people):

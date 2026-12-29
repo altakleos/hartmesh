@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import threading
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from types import SimpleNamespace
@@ -206,6 +207,35 @@ async def test_a_memory_that_never_changed_has_no_time_of_a_change(pottery):
     assert datetime.fromisoformat((await pottery.ask("GET")).json()["lastUpdated"])
 
 
+@pytest.mark.parametrize("odd", ["a notebook", {"place": "x"}, [{"content": 5}, "x"], 7], ids=repr)
+async def test_one_item_with_an_odd_field_leaves_the_whole_memory_usable(pottery, odd):
+    """A file could bring any field to an item before these had a meaning."""
+    await pottery.use(DEFAULT)
+    await fill(pottery, 3)
+    async with pottery.sf() as session, session.begin():
+        row = await session.scalar(select(MemoryItemRow).where(MemoryItemRow.id == "f1"))
+        row.data = {**row.data, **dict.fromkeys(("origin", "origins", "earlier", "heldSince"), odd)}
+    page, file = (await pottery.ask("GET")).json(), (await pottery.ask("GET", "/export")).json()
+    assert page["facts"] == file["facts"] and [fact["source"] for fact in page["facts"]] == ["conversation"] * 3 and "earlier" not in page["facts"][1]
+
+    runtime = in_a_reply(await pottery.run(BOB))
+    assert (await pottery.tool(runtime, tools.memory_get_tool, "f1"))["fact"]["content"] == "Shelf 1 holds jar 1"
+    assert (await pottery.tool(runtime, tools.memory_search_tool, "jar"))["count"] == 3 and "Shelf 1 holds" in await pottery.prompt(runtime)
+    assert (await pottery.ask("POST", "/import", json={"document": file})).status_code == 200
+
+    # The import has stored the item anew, so once more as it was.
+    async with pottery.sf() as session, session.begin():
+        row = await session.scalar(select(MemoryItemRow).where(MemoryItemRow.id == "f1"))
+        row.data = {**row.data, **dict.fromkeys(("origin", "origins", "earlier", "heldSince"), odd)}
+    assert (await add(pottery, OPEN))["fact_id"] and (await add(pottery, "Shelf 1 holds jar 1"))["fact_id"] == "f1"
+    corrected = await pottery.ask("PATCH", "/facts/f1", json={"content": SHUT})
+    assert corrected.status_code == 200 and corrected.json()["facts"][1]["earlier"][0]["content"] == "Shelf 1 holds jar 1"
+    # A run from before the import may no longer write.
+    runtime = in_a_reply(await pottery.run(BOB))
+    assert (await pottery.tool(runtime, tools.memory_update_tool, "f1", LATE))["status"] == "updated"
+    assert (await pottery.ask("DELETE", "/facts/f1")).status_code == 200
+
+
 # --- a run ---------------------------------------------------------------------------------------
 
 
@@ -293,7 +323,7 @@ async def test_a_change_of_what_the_caller_did_not_see_is_refused(pottery):
     # Without a revision the later of two changes holds, and the text of the first is kept.
     await asyncio.gather(*(one_call(pottery, "change_item", item_id=fact_id, content=text) for text in (SHUT, LATE)))
     [item] = await whole(pottery)
-    assert item["revision"] == 3 and {item["content"], item["earlier"][1]["text"]} == {SHUT, LATE}
+    assert item["revision"] == 3 and {item["content"], *(old["text"] for old in item["earlier"])} == {OPEN, SHUT, LATE} and item["content"] != OPEN
     # Both saw revision 3: the first gets through.
     answers = await asyncio.gather(*(one_call(pottery, "change_item", item_id=fact_id, content=text, revision=3) for text in ("One", "Two")), return_exceptions=True)
     assert sorted(type(answer).__name__ for answer in answers) == ["MemoryConflictError", "MemoryItemAnswer"]
@@ -302,6 +332,34 @@ async def test_a_change_of_what_the_caller_did_not_see_is_refused(pottery):
     with pytest.raises(KeyError):
         await one_call(pottery, "change_item", item_id="none", content=OPEN)
     assert await one_call(pottery, "read_item", write=False, item_id="none") is None
+
+
+async def test_of_two_changes_at_once_the_one_that_comes_later_has_the_later_time(pottery, monkeypatch):
+    """Both are asked for before either has its turn, and the first one gets it last."""
+    await pottery.use(DEFAULT)
+    fact_id = (await add(pottery, OPEN))["fact_id"]
+    memory, asked, done = pottery.agents.memory_service, threading.Event(), threading.Event()
+    admit, first = memory.admit, []
+
+    def in_turn(scope, *, write, **options):
+        if write and not first:
+            first.append(True)
+            asked.set()
+            assert done.wait(20)
+        return admit(scope, write=write, **options)
+
+    monkeypatch.setattr(memory, "admit", in_turn)
+    earlier_asked = asyncio.create_task(one_call(pottery, "change_item", item_id=fact_id, content=SHUT))
+    assert await asyncio.to_thread(asked.wait, 20)
+    try:
+        await one_call(pottery, "change_item", item_id=fact_id, content=LATE)
+        between = datetime.now(UTC)
+    finally:
+        done.set()
+    await earlier_asked
+    [item] = await whole(pottery)
+    assert item["content"] == SHUT and [old["text"] for old in item["earlier"]] == [OPEN, LATE]
+    assert datetime.fromisoformat(item["heldSince"]) >= between
 
 
 async def test_changes_of_different_items_at_once_are_both_there(pottery):

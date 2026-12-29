@@ -42,7 +42,7 @@ from deerflow.persistence.agent_instances.model import AgentMemoryRow
 from deerflow.persistence.base import Base
 from deerflow.persistence.clock import UtcDateTime
 from deerflow.persistence.memory_clearings import WHOLE, WITH_SYNTH, MemoryClearingRow, memory_name
-from deerflow.persistence.memory_item_fields import BY_HAND, HAND, HOST_FIELDS, IMPORT, OLD_TEXTS, OTHER_ORIGINS, PERSON, Origin, known_origin, same_text, texts_of_file, without_person
+from deerflow.persistence.memory_item_fields import BY_HAND, HAND, HOST_FIELDS, IMPORT, OLD_TEXTS, OTHER_ORIGINS, PERSON, Origin, known_origin, same_text, stored_origin, texts_of_file, without_person
 from deerflow.persistence.user.model import UserRow
 from deerflow.runtime.user_context import DEFAULT_USER_ID
 from deerflow.utils.storable_text import without_nul
@@ -262,8 +262,9 @@ _WHOLE = (*_KEPT, MemoryItemRow.earlier, MemoryItemRow.held_since)
 
 def _item(row: Any, data: dict[str, Any]) -> dict[str, Any]:
     item = {**data, "id": row.id, "content": row.text, "category": row.category, "confidence": row.confidence, "revision": row.revision}
-    item.pop("origin", None)
-    item.pop("origins", None)
+    # Also those that never belong into ``data``: a file could bring any field once.
+    for field in HOST_FIELDS:
+        item.pop(field, None)
     if row.by_hand:
         item[BY_HAND] = True
     return item
@@ -271,14 +272,15 @@ def _item(row: Any, data: dict[str, Any]) -> dict[str, Any]:
 
 def _whole(row: Any, data: dict[str, Any], earlier: list[dict[str, Any]] | None) -> dict[str, Any]:
     """The item with the fields only the host sets. One from before they were kept says what is known of it."""
-    item, origin, held = _item(row, data), data.get("origin"), row.held_since
+    item, origin, held = _item(row, data), stored_origin(data.get("origin")), row.held_since
     if origin is None:
         origin = known_origin(item)
         if held is None and origin["kind"] == HAND:
             held = _when(origin["at"])
     item["origin"] = origin
-    if data.get("origins"):
-        item["origins"] = data["origins"]
+    others = data.get("origins")
+    if others := [other for value in (others if isinstance(others, list) else ()) if (other := stored_origin(value))]:
+        item["origins"] = others
     if earlier:
         item["earlier"] = earlier
     if held is not None:
@@ -562,9 +564,9 @@ def _clean(content: str) -> str:
 
 
 def _old_texts(*texts: Mapping[str, Any], without: str) -> list[dict[str, Any]]:
-    """The last of these by when each was replaced; none twice, and not the one that is true (again)."""
+    """The last of these, which come in the order they were replaced; none twice, and not the one that is true (again)."""
     latest: dict[str, dict[str, Any]] = {}
-    for old in sorted(texts, key=lambda old: _when(old["changed"]["at"])):
+    for old in texts:
         latest.pop(old["same"], None)
         latest[old["same"]] = dict(old)
     latest.pop(without, None)
@@ -740,7 +742,8 @@ def _merge(session, held, row, twin, *, origin, scope, at, category, confidence,
         after["category"] = without_nul(category).strip() or "context"
     if confidence is not None:
         after["confidence"] = confidence
-    after["earlier"] = _old_texts(*whole.get("earlier", ()), *gone.get("earlier", ()), _replaced(gone, _told(origin, held)), without=twin.same)
+    both = sorted((*whole.get("earlier", ()), *gone.get("earlier", ())), key=lambda old: _when(old["changed"]["at"]))
+    after["earlier"] = _old_texts(*both, _replaced(gone, _told(origin, held)), without=twin.same)
     session.delete(row)
     session.flush()
     _store_one(session, held, twin, *_split(after), scope=scope, at=at)

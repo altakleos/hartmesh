@@ -187,11 +187,14 @@ there, the answer is the fact that has it, which now counts as typed by the owne
 the `memory_add` tool returns `Duplicate fact`. If an edit gives a fact the text
 of a second one, only the second is left, and the answer no longer has the id of the first.
 
-A synth's memory keeps where each fact comes from: what a person said, a reply of the
-synth, its owner's page or an imported file. The owner sees only which of these it is,
-never who or in which conversation. A corrected fact keeps its id and its last five
-texts. The owner sees them, and a download holds them; the synth does not get them
-in a prompt, a search or a tool. Deleting a fact erases them too. Facts the owner
+A synth's memory records where a fact comes from when the owner types it, a memory tool
+writes it or a file brings it. Automatic extraction records only the conversation. The
+owner sees `manual` for facts that were typed or imported and `conversation` or
+`assignment` for all others, never who or which conversation. A fact that the owner or
+the `memory_update` tool corrects keeps its id and its last five texts; one that automatic
+extraction corrects does not keep the old text. The owner sees these texts, and a download
+holds them; the synth does not get them in a prompt, a search or a tool. Deleting a fact
+erases them too. Facts the owner
 typed or corrected are marked (`byHand`) in the owner's view and in a download, and
 an import takes the mark over. Deleting an account takes its name and id out of the
 facts of every synth; the texts stay.

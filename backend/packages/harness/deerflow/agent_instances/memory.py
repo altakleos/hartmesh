@@ -372,13 +372,13 @@ class SqlMemoryStorage(MemoryStorage):
     # ── One item ─────────────────────────────────────────────────────────
     def _act(self, operation, *args, message=None, **more):
         """Do one thing with one item now; the outcome, the item as this reader may see it, how many there are and the revision."""
-        execution, at = self.scope.execution, datetime.now(UTC).isoformat()
-        if execution is None:
-            origin, accounts = Origin(HAND, at, by_id=self.scope.actor.subject_id), (self.scope.actor.subject_id,)
-        else:
-            origin, accounts = Origin(REPLY, at, thread=execution.thread_id, message=message), ()
+        execution, actor = self.scope.execution, self.scope.actor.subject_id
+        accounts = (actor,) if execution is None else ()
 
         def act(session, held):
+            # Now that it is its turn: of two at once the later one has the later time.
+            at = datetime.now(UTC).isoformat()
+            origin = Origin(HAND, at, by_id=actor) if execution is None else Origin(REPLY, at, thread=execution.thread_id, message=message)
             done = operation(session, held, *args, origin=origin, **more)
             item = memory_items.read_items(session, held.memory, {done.id}, whole=True) if done.id else []
             return done.outcome, item, memory_items.count_items(session, held.memory), held.row.revision
