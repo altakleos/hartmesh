@@ -346,7 +346,7 @@ class RunObserver:
     def _activity_line(name, args):
         # Tool activity is a fixed catalog mapping. Command lines, search
         # queries, full paths and returned tool contents never enter this UI.
-        if name in {"ask_clarification", "report_work", "propose_assignment", "show_web_page"}:
+        if name in {"ask_clarification", "report_work", "propose_assignment", "show_web_page", "memory_search", "memory_get"}:
             return None
         simple = {
             "ls": "list",

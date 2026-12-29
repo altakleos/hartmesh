@@ -218,3 +218,30 @@ The scope is a host directory (`agents/{name}/facts`), so the character class
 alone let the first write fail with `FileNotFoundError` and answer 500. Keep
 reads and deletes permissive: a scope an older release stored under a reserved
 name must stay exportable and clearable. Tests: `test_memory_router.py`.
+
+## Memory and extension shutdown
+
+Memory shutdown: resolve hot-reloaded config/backend off-loop in the best-effort
+handler; malformed edits must not abort teardown. Drain runs, suspend detached
+observations, look up instance memory, then flush/close, in one `await_drained`
+(`_shutdown_runs_and_memory`); cancellation waits for owned workers. Neither
+an overrun of the runs' grace nor a drain error holds the flush up; the runtime's
+exit awaits the rest of that same drain, then closes storage. Host close has no timeout:
+`close()` must be quick or internally bounded. Fit close, flush timeout and other
+hooks within pod grace. Drain extension `stop_services()` across cancellation
+before later resources unwind; each `stop()` has a 30s `asyncio.timeout`.
+
+## Run delivery receipts
+
+**Run delivery receipts**: the worker derives delivery requirements from the
+run's workspace snapshots rather than a client request option (files
+created/modified under `/mnt/user-data/outputs`, minus internal
+process-feedback exclusions) and idempotently persists a run-scoped
+`run.delivery` receipt before the terminal run status; missing or
+unverifiable `present_files` coverage downgrades the run to error, while runs
+without changed outputs keep ordinary chat behavior. Journal mechanics
+(callback attribution, receipt idempotency and retries, orphan recovery):
+`packages/harness/deerflow/runtime/AGENTS.md`. Multi-worker deployments
+require `run_events.backend: db` for shared, ordered delivery events; the
+startup gate rejects memory/JSONL event stores when `GATEWAY_WORKERS > 1`
+or `deployment.multi_instance: true`.

@@ -4470,7 +4470,7 @@ class ChannelManager:
         elif reply is None and command == "model":
             reply = await self._handle_model_command(msg, parts[1] if len(parts) > 1 else "")
         elif reply is None and command == "memory":
-            reply = await self._fetch_gateway("/api/memory", "memory", msg=msg)
+            reply = await self._memory_status(msg)
         elif reply is None and command == "agent":
             reply = await self._handle_agent_command(msg, parts[1] if len(parts) > 1 else "")
         elif reply is None and command == "goal":
@@ -4883,18 +4883,14 @@ class ChannelManager:
             resp.raise_for_status()
             return resp.json()
 
-    async def _fetch_gateway(self, path: str, kind: str, *, msg: InboundMessage | None = None) -> str:
-        """Fetch data from the Gateway API for command responses."""
+    async def _memory_status(self, msg: InboundMessage | None) -> str:
+        """The ``/memory`` reply: the number of facts, read without the memory."""
         try:
-            data = await self._fetch_gateway_json(path, msg=msg)
+            data = await self._fetch_gateway_json("/api/memory/items?limit=1", msg=msg)
+            return f"Memory contains {data['total']} fact(s)."
         except Exception:
-            logger.exception("Failed to fetch %s from gateway", kind)
-            return f"Failed to fetch {kind} information."
-
-        if kind == "memory":
-            facts = data.get("facts", [])
-            return f"Memory contains {len(facts)} fact(s)."
-        return str(data)
+            logger.exception("Failed to fetch memory from gateway")
+            return "Failed to fetch memory information."
 
     # -- error helper ------------------------------------------------------
 

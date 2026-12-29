@@ -29,10 +29,12 @@ from collections.abc import Callable, Iterable
 from datetime import datetime, timedelta
 from typing import Any, NamedTuple
 
-from sqlalchemy import Text, and_, cast, delete, func, not_, or_, select
+from sqlalchemy import Text, and_, cast, delete, func, not_, or_, select, type_coerce
 from sqlalchemy.exc import DataError, IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
+from deerflow.persistence.clock import UtcDateTime
+from deerflow.persistence.memory_clearings import MemoryClearingPendingRow
 from deerflow.persistence.memory_item_fields import EXPIRES_AT, HAND, OTHER_ORIGINS, PERSON, SHORT_LIVED_DAYS, UNKNOWN, Origin, same_text
 from deerflow.persistence.memory_items import (
     MERGED,
@@ -122,6 +124,21 @@ def store_lesson(session: Session, held: Held, lesson: Any, *, scope: dict[str, 
     return save.done
 
 
+def _deletion_under_way(session: Session, memory: Memory) -> datetime | None:
+    """When the last deletion of a custom agent began that is not answered yet. Its items are hidden, and a reply may not bring them back meanwhile."""
+    if not memory.user_id or memory.instance_id:
+        return None
+    row = MemoryClearingPendingRow
+    return session.scalar(select(type_coerce(func.max(row.started_at), UtcDateTime)).where(row.user_id == memory.user_id, row.renews))
+
+
+def _said_by_leaving(session: Session, memory: Memory, keys: set[str]) -> set[str]:
+    """Which of these texts an item of a custom agent says that is being deleted. Nobody is shown it any more."""
+    row, pending = MemoryItemRow, MemoryClearingPendingRow
+    going = select(pending.agent_name).where(pending.user_id == memory.user_id, pending.renews)
+    return set(session.scalars(select(row.same).where(row.instance_id == "", row.user_id == memory.user_id, row.agent_name.in_(going), row.same.in_(keys))))
+
+
 def _place(row: MemoryItemRow) -> _Place:
     return _Place(_of(row), row.id)
 
@@ -139,7 +156,8 @@ class _Save:
         against += [at for at in cleared if at is not None and began < at and began_as != LAUNCH]
         self.since = max(against, default=None)
         # What one of their memories was cleared of, a reply in another one can still repeat.
-        one_cleared = getattr(shared, "one_cleared_at", None)
+        under_way = _deletion_under_way(session, held.memory)
+        one_cleared = max(filter(None, (getattr(shared, "one_cleared_at", None), under_way)), default=None)
         self.one_cleared = one_cleared if one_cleared is not None and began < one_cleared else None
         # A timed task goes on in the conversation it began, and what it finds out after the clearing is new.
         self.launched = began_as == LAUNCH
@@ -156,6 +174,8 @@ class _Save:
         self.says: dict[str, list[_Place]] = {}
         self.said: dict[str, list[_Place]] = {}
         row, keys = MemoryItemRow, {same_text(entry.content) for entry in (*lesson.new, *lesson.merged)}
+        #: What only a person may say again, whenever the conversation began.
+        self.leaving = _said_by_leaving(session, held.memory, keys) if keys and under_way is not None else set()
         if keys:
             # The hashes of a whole memory take long to send and to read, and most items have no old texts.
             once = or_(*(cast(row.earlier, Text).contains(key) for key in keys)) if len(keys) <= _LOOKED_FOR else row.earlier.is_not(None)
@@ -182,8 +202,10 @@ class _Save:
         """What no message states is from now, when it is this change's turn."""
         return Origin(**{**said._asdict(), "at": self.at.isoformat() if said.kind == UNKNOWN else said.at})
 
-    def may_store(self, origin: Origin | None) -> bool:
-        """``None``: no message says it."""
+    def may_store(self, origin: Origin | None, *, new_text: str | None = None) -> bool:
+        """For a new text, also check its hash against pending deletions. A missing origin means no message says it."""
+        if new_text in self.leaving and (origin is None or origin.kind != PERSON):
+            return False
         if self.one_cleared is not None and (origin is None or origin.kind != PERSON) and not (self.launched and origin is not None and origin.kind != UNKNOWN and _when(origin.at) > self.one_cleared):
             return False
         return self.since is None or (origin is not None and origin.kind == PERSON and _when(origin.at) > self.since)
@@ -300,7 +322,7 @@ class _Save:
                     targets.append(self.placed(new.restates))
                 self.join(targets, to, origin)
             return
-        if not self.may_store(origin):
+        if not self.may_store(origin, new_text=key):
             self.note(REFUSED)
             return
 
@@ -386,10 +408,10 @@ class _Save:
         """
         session, memory, row = self.session, self.held.memory, MemoryItemRow
         said = None if merged.said is None else self.origin(merged.said)
-        if not self.may_store(said):
+        key = same_text(merged.content)
+        if not self.may_store(said, new_text=key):
             self.note(REFUSED)
             return
-        key = same_text(merged.content)
         twin = _saying(session, self.held, key, not_(and_(where(memory), row.id.in_(merged.ids))))
         if twin is not None or self.once_said(key) is not None:
             return

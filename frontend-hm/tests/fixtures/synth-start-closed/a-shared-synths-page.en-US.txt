@@ -210,7 +210,7 @@ GET /api/agent-instances/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 GET /api/agent-instances/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/connections
 GET /api/agent-instances/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/definition
 GET /api/agent-instances/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/lifecycle
-GET /api/agent-instances/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/memory
+GET /api/agent-instances/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/memory/items
 GET /api/agent-instances/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/my-connections
 GET /api/agent-instances/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/sharing
 GET /api/agent-instances/notices

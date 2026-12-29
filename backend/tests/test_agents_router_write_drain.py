@@ -82,6 +82,8 @@ async def test_agent_import_drains_started_store_write_across_repeated_cancellat
     release = threading.Event()
 
     class BlockingStore:
+        exists = store.exists
+
         def create(self, *args, **kwargs):
             started.set()
             assert release.wait(timeout=5)

@@ -5,11 +5,10 @@ The contract: N concurrent callers against the same DB always converge to
 mutations.
 
 We model concurrency at the *async-task* level here (multiple coroutines
-inside one process). SQLite is single-node by deployment, so within-process
-serialisation -- which is what the per-engine ``_SQLITE_LOCKS`` entry
-provides -- is the realistic boundary. Cross-process serialisation falls
-through to SQLite's own write lock + ``PRAGMA busy_timeout``. A separate
-connection simulates a peer committing a versioned upgrade.
+inside one process), which the per-engine ``_SQLITE_LOCKS`` entry serialises.
+Separate processes are covered by ``test_sqlite_first_start.py``. Here a
+separate connection simulates a peer committing a versioned upgrade without
+the lock file.
 """
 
 from __future__ import annotations

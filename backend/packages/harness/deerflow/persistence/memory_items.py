@@ -34,7 +34,7 @@ from datetime import UTC, datetime, timedelta
 from types import MappingProxyType
 from typing import Any, NamedTuple
 
-from sqlalchemy import JSON, BigInteger, Boolean, ColumnElement, Double, Index, Integer, PrimaryKeyConstraint, Select, String, Text, and_, case, cast, delete, exists, false, func, insert, or_, select, text, update
+from sqlalchemy import JSON, BigInteger, Boolean, ColumnElement, Double, Index, Integer, PrimaryKeyConstraint, Select, String, Text, and_, case, cast, delete, exists, false, func, insert, or_, select, text, type_coerce, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.ext.compiler import compiles
@@ -65,6 +65,7 @@ from deerflow.persistence.memory_item_fields import (
     texts_of_file,
     without_person,
 )
+from deerflow.persistence.run.model import RunRow
 from deerflow.persistence.user.model import UserRow
 from deerflow.runtime.user_context import DEFAULT_USER_ID
 from deerflow.utils.storable_text import without_nul
@@ -433,14 +434,18 @@ def read_all(session: Session, memory: Memory, *which: ColumnElement[bool], whol
     return [(_of(found), _whole(found, found.data, found.earlier) if whole else _item(found, found.data)) for found in rows]
 
 
+def row_columns(*, whole: bool = False) -> tuple[Any, ...]:
+    """Read JSON as text so that a worker can decode only the items it needs."""
+    as_text = (MemoryItemRow.data, MemoryItemRow.earlier)
+    return tuple(cast(column, Text).label(column.key) if any(column is json_column for json_column in as_text) else column for column in (_WHOLE if whole else _KEPT))
+
+
 def read_rows(session: Session, memory: Memory, *, whole: bool = False, also: Sequence[Any] = (), among_all: bool = False) -> Sequence[Any]:
     """The first half of ``read_items``, for a caller whose session is on an event loop. ``items_of`` is the slow half, for a thread.
 
     *also*: further columns, which the caller takes from the rows itself. *among_all*: of all memories of this person (``all_of``).
     """
-    as_text = (MemoryItemRow.data, MemoryItemRow.earlier)
-    kept = (cast(column, Text).label(column.key) if any(column is json_column for json_column in as_text) else column for column in (_WHOLE if whole else _KEPT))
-    return session.execute(select(*kept, *also).where(all_of(memory) if among_all else where(memory)).order_by(MemoryItemRow.n)).all()
+    return session.execute(select(*row_columns(whole=whole), *also).where(all_of(memory) if among_all else where(memory)).order_by(MemoryItemRow.n)).all()
 
 
 def items_of(rows: Sequence[Any], *, whole: bool = False) -> list[dict[str, Any]]:
@@ -718,6 +723,9 @@ def apply_changes(
     brought: dict[str, list[dict[str, Any]]] = {}
     for given in upserts:
         item = {key: value for key, value in given.items() if key not in HOST_FIELDS}
+        if imported is not None:
+            # A file can say anything, and an item from a time to come would be the newest for good.
+            item.update({key: imported.at for key in ("createdAt", "updatedAt") if isinstance(item.get(key), str) and _when(item[key]) > _when(imported.at)})
         item["id"] = str(item.get("id") or f"fact_{uuid.uuid4().hex}")
         if "\0" in item["id"] or not item["id"].isascii():
             # ``_normalize_fact`` says the same, but PostgreSQL cannot even look for some of these.
@@ -1238,6 +1246,56 @@ def clear_person(session: Session, user_id: str) -> list[MemoryClearingRow]:
         row.dropped = None
         _changed(session, row, at)
     return rows
+
+
+def agents_with_items(session: Session, user_id: str, agent_names: Collection[str]) -> list[str]:
+    row = MemoryItemRow
+    return list(session.scalars(select(row.agent_name).where(row.user_id == make_safe_user_id(user_id), row.instance_id == "", row.agent_name.in_(agent_names)).distinct().order_by(row.agent_name)))
+
+
+# How many of a person's runs a deletion looks at.
+_LAST_RUNS = 100
+
+
+def forget_agent(session: Session, user_id: str, agent_name: str, deleted_at: datetime | None = None) -> None:
+    """A custom agent was deleted, now or at *deleted_at*: its items go. What was said before may not bring them back into another memory of the person's.
+
+    For ``memory_clearings``, which holds the main chat's row and has set the time and the number of this one.
+    """
+    memory, row, at = of_person(user_id, agent_name), MemoryClearingRow, deleted_at or _now()
+    if deleted_at is None:
+        # What it still has running or waiting writes nothing more from here on. Each of these runs has
+        # a record already, whose time counts too: another Gateway's clock may be ahead of this one's.
+        # Such a run is new, so it is among the last that changed.
+        run = RunRow
+        last = select(run.created_at).where(run.user_id == user_id).order_by(run.change_seq.desc()).limit(_LAST_RUNS).subquery()
+        latest = session.scalar(select(type_coerce(func.max(last.c.created_at), UtcDateTime)))
+        at = max(at, latest or at)
+    later = or_(row.one_cleared_at.is_(None), row.one_cleared_at < at)
+    session.execute(update(row).where(row.user_id == memory.user_id, row.agent_name == memory.agent_name, later).values(one_cleared_at=at))
+    if forget_before(session, user_id, agent_name, deleted_at):
+        main = session.get_one(row, (memory.user_id, WHOLE))
+        main.one_cleared_at = max(main.one_cleared_at or at, at)
+        session.flush()
+
+
+def forget_before(session: Session, user_id: str, agent_name: str, at: datetime | None) -> bool:
+    """Delete what this custom agent remembered before *at*, or all of it, and say whether there was anything."""
+    memory = of_person(user_id, agent_name)
+    before = [] if at is None else [MemoryItemRow.made_at < at]
+    if session.scalar(select(MemoryItemRow.n).where(where(memory), *before).limit(1)) is None:
+        return False
+    held = lock(session, memory)
+    session.execute(delete(MemoryItemRow).where(where(memory), *before).execution_options(synchronize_session=False))
+    held.row.dropped = None
+    _changed(session, held.row, _now())
+    return True
+
+
+def forget_person(session: Session, user_id: str, *, agent_name: str | None = None) -> None:
+    """Delete the items of a person whose account is gone, with *agent_name* those of one memory. No row is made that would stay."""
+    theirs = MemoryItemRow.user_id == make_safe_user_id(user_id) if agent_name is None else where(of_person(user_id, agent_name))
+    _delete_all(session, theirs)
 
 
 def drop_run_out(session: Session, held: Held) -> None:

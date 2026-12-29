@@ -105,6 +105,8 @@ class MemoryPool:
         self._writing = sessionmaker(self.engine, expire_on_commit=False)
         self._readers = ThreadPoolExecutor(READERS, thread_name_prefix="memory-read")
         self._writers = ThreadPoolExecutor(WRITERS, thread_name_prefix="memory-write")
+        # How many use it; only ``pool_of`` and ``give_back`` count.
+        self.storages = 0
 
     def read[T](self, work: Callable[[Session], T]) -> T:
         def job(_act: _Act) -> T:
@@ -186,16 +188,35 @@ _pools: dict[str, MemoryPool] = {}
 _pools_lock = threading.Lock()
 
 
-def pool_of(url: str) -> MemoryPool:
-    """This process's one pool for a database. It opens its first connection with the first call."""
+def pool_of(url: str, *, for_storage: bool = False) -> MemoryPool:
+    """This process's one pool for a database. It opens its first connection with the first call.
+
+    A storage that is made *for_storage* gives it back with ``give_back``.
+    """
     with _pools_lock:
         if url not in _pools:
             _pools[url] = MemoryPool(url)
+        _pools[url].storages += for_storage
         return _pools[url]
 
 
-def close_pool(pool: MemoryPool) -> None:
+def give_back(pool: MemoryPool) -> None:
+    """One storage less uses it; after the last it is closed."""
     with _pools_lock:
-        for url in [url for url, known in _pools.items() if known is pool]:
-            del _pools[url]
+        pool.storages -= 1
+        if pool.storages > 0:
+            return
+        _forget(pool)
     pool.close()
+
+
+def close_pool(pool: MemoryPool) -> None:
+    """Close it for whoever uses it."""
+    with _pools_lock:
+        _forget(pool)
+    pool.close()
+
+
+def _forget(pool: MemoryPool) -> None:
+    for url in [url for url, known in _pools.items() if known is pool]:
+        del _pools[url]
