@@ -6053,6 +6053,25 @@ class TestSubagentGuardrailAttribution:
         assert context.get("channel_user_id") == "ou_group_sender_1"
 
     @pytest.mark.anyio
+    @pytest.mark.parametrize(("kind", "reads", "changes"), [("person", 2, True), ("host", 2, True), ("stranger", 1, False), ("unknown", 1, True), (None, 1, True)])
+    async def test_a_subagent_reads_the_memories_its_parents_run_reads(self, classes, executor_module, monkeypatch, kind, reads, changes):
+        from types import SimpleNamespace
+
+        from deerflow.agents.memory import reach
+
+        config = classes["SubagentConfig"](name="general-purpose", description="d", system_prompt="s", max_turns=5, timeout_seconds=30)
+        executor = classes["SubagentExecutor"](config=config, tools=[], parent_model="test-model", thread_id="t", user_id="ann", **({"sender_kind": kind} if kind else {}))
+        fake_agent = _FakeStreamAgent()
+        monkeypatch.setattr(executor, "_build_initial_state", self._noop_build_initial_state)
+        monkeypatch.setattr(executor, "_create_agent", _async_create_agent_double(fake_agent))
+
+        await executor._aexecute("do something")
+
+        runtime = SimpleNamespace(context=fake_agent.captured_context, config={})
+        assert len(reach.readable(runtime, user_id="ann", agent_name=None)) == reads
+        assert reach._changes(runtime) is changes
+
+    @pytest.mark.anyio
     async def test_aexecute_context_defaults_to_none_when_attribution_absent(
         self,
         classes,

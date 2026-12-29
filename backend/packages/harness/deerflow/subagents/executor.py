@@ -69,7 +69,7 @@ from deerflow.tracing import (
 from deerflow.utils.assembly_io import run_assembly
 from deerflow.utils.bash_exit import BASH_TOOL_NAMES, bash_exit_status
 from deerflow.utils.file_io import await_drained
-from deerflow.utils.messages import message_content_to_text
+from deerflow.utils.messages import SENDER_KIND_KEY, message_content_to_text
 from deerflow.utils.storable_text import error_text
 
 if TYPE_CHECKING:
@@ -1078,6 +1078,7 @@ class SubagentExecutor:
         agent_execution: Any | None = None,
         tool_progress_recorder: Any | None = None,
         context_snapshot: ParentContextSnapshot | None = None,
+        sender_kind: str | None = None,
         thread_incarnation: str | None | object = _THREAD_INCARNATION_UNSET,
         customer_administration_policy=None,
         customer_management_actor=None,
@@ -1194,6 +1195,8 @@ class SubagentExecutor:
         # chats share one thread across senders, so delegated bash commands
         # must export the dispatching turn's id, not none at all.
         self.channel_user_id = channel_user_id
+        # Who sent what the parent run answers; without it nobody can tell.
+        self.sender_kind = sender_kind
         # Authorization identity propagated from the parent runtime context.
         # is_internal is written unconditionally (including False) so the
         # subagent's GuardrailMiddleware sees the same provenance as the lead.
@@ -2262,6 +2265,8 @@ class SubagentExecutor:
             context[DEERFLOW_TRACE_METADATA_KEY] = self.deerflow_trace_id
             if self.knowledge_scope is not None:
                 context[KNOWLEDGE_SCOPE_RUNTIME_KEY] = dict(self.knowledge_scope)
+            if self.sender_kind is not None:
+                context[SENDER_KIND_KEY] = self.sender_kind
             context["is_subagent"] = True
             context[_SANDBOX_LEASE_OWNER_CONTEXT_KEY] = sandbox_lease_owner_id
             context[_SANDBOX_COMMAND_SCOPE_CONTEXT_KEY] = sandbox_lease_owner_id

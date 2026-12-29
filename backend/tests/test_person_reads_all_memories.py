@@ -1,5 +1,6 @@
 """Which memories a run may read, and what it finds and changes in them: all that belong to its person, and nobody else's."""
 
+import asyncio
 import json
 import threading
 from datetime import UTC, datetime
@@ -17,12 +18,14 @@ from test_people_memory_items import base as base
 from test_people_memory_items import browser as browser
 
 from deerflow.agents.memory import database_storage, reach, tools
+from deerflow.agents.memory.database_pool import MemoryUnavailable
 from deerflow.agents.memory.manager import OTHERS, OWN, InstanceMemoryName, MemoryManagerError, MemoryReader, PersonMemoryName, Readable
 from deerflow.persistence import memory_items
-from deerflow.persistence.memory_clearings import MemoryClearingPendingRow, MemoryClearingRow
+from deerflow.persistence.memory_clearings import Clearing, MemoryClearingPendingRow, MemoryClearingRow
 from deerflow.persistence.memory_item_fields import REPLY, Origin
 from deerflow.persistence.memory_items import of_bot, of_person, of_person_with
-from deerflow.utils.messages import SENDER_KIND_HOST, SENDER_KIND_KEY, SENDER_KIND_PERSON, SENDER_KIND_STRANGER, SENDER_KIND_UNKNOWN
+from deerflow.persistence.thread_meta.model import ThreadMetaRow
+from deerflow.utils.messages import ACCEPTED_AT_KEY, SENDER_KIND_HOST, SENDER_KIND_KEY, SENDER_KIND_PERSON, SENDER_KIND_STRANGER, SENDER_KIND_UNKNOWN
 
 BAKER, GARDENER = "baker", "gardener"
 RYE, HEDGE, TRAM = "Rye bread wants a warm oven", "The hedge wants cutting in June", "Ann wants to take the tram"
@@ -112,6 +115,13 @@ def test_a_run_that_does_not_say_who_sent_it_is_the_persons_only_if_nothing_spea
     assert refused is (what == "github") and (everything(db) == before) is refused
 
 
+def test_the_memory_of_nobody_answers_as_it_did(filled):
+    filled.create_fact("From before", user_id=None)
+    bound = reach.for_run_sync(run(), user_id=None)
+    assert [fact["content"] for fact in bound.get_memory(user_id=None)["facts"]] == ["From before"]
+    assert set(found(run())) == {TRAM, RYE, HEDGE}
+
+
 @pytest.mark.parametrize("by", ["runtime", "scope"])
 @pytest.mark.parametrize("sender", [SENDER_KIND_PERSON, SENDER_KIND_HOST, SENDER_KIND_STRANGER])
 def test_a_synth_reads_its_own_memory_whoever_writes_to_it(monkeypatch, by, sender):
@@ -191,6 +201,42 @@ def test_a_strangers_run_hands_nothing_over_to_be_learned(filled, monkeypatch):
     asked = {"user_id": ANN, "agent_name": BAKER}
     assert reach.to_learn_sync(run(BAKER, sender=SENDER_KIND_STRANGER), messages, **asked) is None
     assert reach.to_learn_sync(run(BAKER), messages, **asked).messages == messages
+
+
+@pytest.mark.parametrize("handed", ["sync", "async"])
+def test_what_a_stranger_wrote_and_what_a_branch_took_over_teach_a_person_nothing(filled, db, monkeypatch, handed):
+    made = datetime(2026, 3, 2, 12, tzinfo=UTC)
+    with db.sf.begin() as session:
+        session.add(ThreadMetaRow(thread_id="branch", user_id=ANN, created_at=made, began_as="branch", began_at=datetime(2026, 3, 1, tzinfo=UTC)))
+        session.add(ThreadMetaRow(thread_id="desk", user_id=ANN, created_at=made))
+
+    async def nothing_cleared(*_a, **_k):
+        return Clearing(None, under_way=False)
+
+    monkeypatch.setattr(reach, "read_clearing_sync", lambda *_a, **_k: Clearing(None, under_way=False))
+    monkeypatch.setattr(reach, "read_clearing", nothing_cleared)
+
+    def said(text, hour, kind):
+        return HumanMessage(content=text, id=text, additional_kwargs={ACCEPTED_AT_KEY: f"2026-03-02T{hour}:00:00+00:00", SENDER_KIND_KEY: kind})
+
+    talk = [said("old", 10, "person"), AIMessage(content="old reply", id="r1"), said("strange", 13, "stranger"), AIMessage(content="strange reply", id="r2"), said("new", 14, "person"), AIMessage(content="new reply", id="r3")]
+
+    def learned(thread):
+        runtime, whose = run(BAKER, thread=thread), {"user_id": ANN, "agent_name": BAKER}
+        learning = reach.to_learn_sync(runtime, talk, **whose) if handed == "sync" else asyncio.run(reach.to_learn(runtime, talk, **whose))
+        return [message.content for message in learning.messages]
+
+    assert learned("desk") == ["old", "old reply", "new", "new reply"]
+    assert learned("branch") == ["new", "new reply"]
+
+
+def test_a_conversation_nobody_can_say_the_beginning_of_is_not_handed_over(filled, monkeypatch):
+    def unreachable(*_args):
+        raise MemoryUnavailable("away")
+
+    monkeypatch.setattr(reach, "read_clearing_sync", lambda *_a, **_k: Clearing(None, under_way=False))
+    monkeypatch.setattr(database_storage.DatabaseMemoryStorage, "branched_at", unreachable)
+    assert reach.to_learn_sync(run(), [HumanMessage(content="Hello")], user_id=ANN, agent_name=None) is None
 
 
 # --- one item, wherever it is -----------------------------------------------------------------------------

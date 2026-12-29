@@ -50,6 +50,8 @@ from deerflow.persistence.agent_instances.model import AgentInstanceRow
 from deerflow.persistence.memory_clearings import WHOLE, MemoryClearingRow, read_now
 from deerflow.persistence.memory_item_fields import for_person, for_run
 from deerflow.persistence.memory_items import Held, Memory, PersonMemoryMarkRow, of_person
+from deerflow.persistence.thread_meta.beginning import beginning_of
+from deerflow.persistence.thread_meta.model import ThreadMetaRow
 from deerflow.persistence.user.model import UserRow
 from deerflow.utils.messages import SENDER_KIND_KEY, SENDER_KIND_PERSON
 
@@ -467,6 +469,12 @@ class DatabaseMemoryStorage(ItemStorage):
         self._people.empty(user_id, lambda session: memory_items.lock(session, of_person(user_id)) and None)
 
     # --- learning ------------------------------------------------------------------------
+
+    def branched_at(self, thread_id: str) -> datetime | None:
+        """When this conversation was made, if it is a branch: what was said before then is learned where it was said."""
+        thread = ThreadMetaRow
+        made = self._people.read(lambda session: session.scalar(select(thread.created_at).where(thread.thread_id == thread_id, thread.began_as == "branch")))
+        return made and beginning_of(None, made)
 
     def _learner(self, user_id: str, agent_name: str | None) -> DatabaseMemoryStorage:
         """This storage for the step that learns into one memory of the person's.

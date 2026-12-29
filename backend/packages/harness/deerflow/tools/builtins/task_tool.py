@@ -1314,6 +1314,7 @@ async def _execute_delegation(
 
     # Create executor
     from deerflow.mcp.agent_auth import runtime_agent_authority
+    from deerflow.runtime.run_origin import sender_of_run
 
     executor_kwargs = {
         "config": config,
@@ -1348,6 +1349,8 @@ async def _execute_delegation(
     parent_sandbox_skills = parent_context.get(SHARED_THREAD_SKILL_VIEW_KEY)
     if isinstance(parent_sandbox_skills, tuple):
         executor_kwargs["parent_sandbox_skills"] = parent_sandbox_skills
+    # A subagent is worth what the run is that asks it: whose message that one answers.
+    executor_kwargs["sender_kind"] = sender_of_run(runtime)
     if agent_execution is not None:
         executor_kwargs["agent_execution"] = item_execution if item_execution is not None else agent_execution
     # Carry the host-captured lifecycle, including legacy None, without

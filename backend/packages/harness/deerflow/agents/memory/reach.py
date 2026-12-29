@@ -17,6 +17,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Awaitable, Callable, Sequence
+from datetime import datetime
 from typing import TYPE_CHECKING, Any, NamedTuple
 
 from langchain_core.messages import BaseMessage
@@ -31,10 +32,10 @@ from deerflow.agents.memory.clearings import installation_takes_names, messages_
 from deerflow.agents.memory.manager import OTHERS, OWN, InstanceMemoryName, MemoryManager, MemoryManagerError, MemoryName, MemoryNotRemoved, MemoryReader, MemoryReadError, PersonMemoryName, Readable, bound_for, reads_others
 from deerflow.agents.memory.removals import REMOVAL_SECONDS, remove_from, takes_names, texts
 from deerflow.config.memory_config import get_memory_config
-from deerflow.persistence.memory_clearings import Clearing, MemoryState, instance_names
-from deerflow.runtime.run_origin import origin_kind_of
+from deerflow.persistence.memory_clearings import Clearing, MemoryState, SynthClearing, instance_names
+from deerflow.runtime.run_origin import sender_of_run
 from deerflow.utils.file_io import await_drained, run_file_io
-from deerflow.utils.messages import SENDER_KIND_KEY, SENDER_KIND_PERSON, SENDER_KIND_STRANGER, SENDER_KIND_UNKNOWN
+from deerflow.utils.messages import SENDER_KIND_STRANGER
 
 logger = logging.getLogger(__name__)
 
@@ -97,24 +98,6 @@ def _named(manager: MemoryManager, state: Clearing | MemoryState | None, *, writ
 # ── In a run ──────────────────────────────────────────────────────────────
 
 
-def _sender_kind(runtime: Any) -> Any:
-    """Who sent what this run answers, as the host has written it down.
-
-    The Gateway always has. A run that does not say is the person's own, in the embedded
-    client, unless something speaks against it: a stranger's comment on GitHub, or a
-    subagent, whose context does not say whose message its parent answers.
-    """
-    context = getattr(runtime, "context", None)
-    if not isinstance(context, dict):
-        return SENDER_KIND_UNKNOWN
-    if SENDER_KIND_KEY in context:
-        return context[SENDER_KIND_KEY]
-    config = getattr(runtime, "config", None)
-    if isinstance(config, dict) and origin_kind_of(config.get("metadata")) == "github":
-        return SENDER_KIND_STRANGER
-    return SENDER_KIND_UNKNOWN if context.get("is_subagent") else SENDER_KIND_PERSON
-
-
 def readable(runtime: Any, *, user_id: str, agent_name: str | None) -> tuple[Readable, ...]:
     """Which memories a run may read, the first its own. The one place that says so.
 
@@ -128,7 +111,7 @@ def readable(runtime: Any, *, user_id: str, agent_name: str | None) -> tuple[Rea
     if execution is not None:
         return (Readable(OWN, InstanceMemoryName(execution.instance.id)),)
     own = PersonMemoryName(user_id, agent_name)
-    if reads_others(_sender_kind(runtime)):
+    if reads_others(sender_of_run(runtime)):
         return (Readable(OWN, own), Readable(OTHERS, own))
     return (Readable(OWN, own),)
 
@@ -142,13 +125,14 @@ def _of_run(runtime: Any, user_id: str, agent_name: str | None) -> MemoryManager
         return get_instance_memory_manager(execution, installation)
     context = getattr(runtime, "context", None)
     thread = context.get("thread_id") if isinstance(context, dict) else None
-    reads = readable(runtime, user_id=user_id, agent_name=agent_name)
+    # What was remembered before there were accounts belongs to nobody, and stands alone.
+    reads = readable(runtime, user_id=user_id, agent_name=agent_name) if user_id is not None else ()
     return bound_for(memory.get_memory_manager(), MemoryReader(thread=thread if isinstance(thread, str) else None, reads=reads, changes=_changes(runtime)))
 
 
 def _changes(runtime: Any) -> bool:
     """Whether a person's run may change a memory: not if it is a stranger's message that it answers."""
-    return _sender_kind(runtime) != SENDER_KIND_STRANGER
+    return sender_of_run(runtime) != SENDER_KIND_STRANGER
 
 
 def for_run_sync(runtime: Any = None, *, user_id: str, agent_name: str | None = None, write: bool = False) -> MemoryManager:
@@ -190,13 +174,21 @@ class Learning(NamedTuple):
     conversation: list[BaseMessage]
 
 
-def _memory_of_run(runtime: Any, user_id: str, agent_name: str | None) -> tuple[MemoryManager | None, Clearing | None]:
+def _branched_at(manager: MemoryManager, thread_id: Any) -> datetime | None:
+    """When this conversation was made as a branch, for a person's memory in the database."""
+    ask = getattr(getattr(manager, "_storage", None), "branched_at", None)
+    return ask(thread_id) if callable(ask) and isinstance(thread_id, str) else None
+
+
+def _memory_of_run(runtime: Any, user_id: str, agent_name: str | None) -> tuple[MemoryManager | None, SynthClearing | None, Callable[[Any], Any]]:
     """The memory a run learns into, and for an instance's what holds for it.
 
     An instance's memory and its clearing are one row: if it cannot be read, there is no
     memory for this hand-over and the run goes on. A person's clearing is still to be read.
-    What a stranger's message started teaches a memory of items nothing.
+    What a stranger's message started teaches a memory of items nothing. The third is
+    for a clearing that is read: it adds what else such a memory does not learn.
     """
+    as_read = lambda clearing: clearing  # noqa: E731
     from deerflow.agent_instances.memory import synth_clearing
 
     try:
@@ -205,17 +197,25 @@ def _memory_of_run(runtime: Any, user_id: str, agent_name: str | None) -> tuple[
         if execution_of(runtime) is None:
             raise
         unreadable(error)
-        return None, None
+        return None, None, as_read
     except Exception as error:  # noqa: BLE001 -- the reply is given: only what would be learned of it is lost
         if not unbuilt(error):
             raise
-        return None, None
-    if execution_of(runtime) is None and getattr(manager, "shows_items", False) is True and not _changes(runtime):
-        return None, None
-    return manager, synth_clearing(manager)
+        return None, None, as_read
+    if execution_of(runtime) is None and getattr(manager, "shows_items", False) is True:
+        if not _changes(runtime):
+            return None, None, as_read
+        context = getattr(runtime, "context", None)
+        try:
+            branched_at = _branched_at(manager, context.get("thread_id") if isinstance(context, dict) else None)
+        except (SQLAlchemyError, OSError) as error:
+            unreadable(error)
+            return None, None, as_read
+        return manager, None, lambda clearing: SynthClearing(*(clearing or Clearing(None, under_way=False)), branched_at=branched_at)
+    return manager, synth_clearing(manager), as_read
 
 
-def _learning(manager: MemoryManager, clearing: Clearing | MemoryState | None, messages: Sequence[BaseMessage], conversation: Sequence[BaseMessage] = ()) -> Learning | None:
+def _learning(manager: MemoryManager, clearing: Clearing | MemoryState | SynthClearing | None, messages: Sequence[BaseMessage], conversation: Sequence[BaseMessage] = ()) -> Learning | None:
     if takes_names(manager):
         try:
             manager = _named(manager, clearing, write=True)
@@ -227,11 +227,11 @@ def _learning(manager: MemoryManager, clearing: Clearing | MemoryState | None, m
 
 async def to_learn(runtime: Any, messages: Sequence[BaseMessage], *, user_id: str, agent_name: str | None) -> Learning | None:
     """What a run hands over at its end, and to which memory; ``None``: to none."""
-    manager, clearing = await asyncio.to_thread(_memory_of_run, runtime, user_id, agent_name)
+    manager, clearing, as_read = await asyncio.to_thread(_memory_of_run, runtime, user_id, agent_name)
     if manager is None:
         return None
     if clearing is None:
-        clearing = await read_clearing(user_id, agent_name, named=takes_names(manager))
+        clearing = as_read(await read_clearing(user_id, agent_name, named=takes_names(manager)))
     return _learning(manager, clearing, messages)
 
 
@@ -248,11 +248,11 @@ def to_learn_sync(
 
     *clearing_read* gives what was read before for a person's memory; without it, it is read here.
     """
-    manager, clearing = _memory_of_run(runtime, user_id, agent_name)
+    manager, clearing, as_read = _memory_of_run(runtime, user_id, agent_name)
     if manager is None:
         return None
     if clearing is None:
-        clearing = clearing_read() if clearing_read is not None else read_clearing_sync(user_id, agent_name, named=takes_names(manager))
+        clearing = as_read(clearing_read() if clearing_read is not None else read_clearing_sync(user_id, agent_name, named=takes_names(manager)))
     return _learning(manager, clearing, messages, conversation)
 
 

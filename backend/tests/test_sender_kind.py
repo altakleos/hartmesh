@@ -379,6 +379,16 @@ async def test_the_run_is_for_whoever_sent_the_last_message_after_the_merge(kind
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("origin", ["mcp_notification", "subagent_batch"])
+@pytest.mark.parametrize(("stored", "expected"), [("person", "host"), ("host", "host"), ("stranger", "stranger"), ("unknown", "unknown"), (None, "unknown"), ("gone", "unknown")])
+async def test_the_hosts_follow_up_is_worth_no_more_than_whom_it_answers(kinds, origin, stored, expected):
+    history = [] if stored == "gone" else [stored_message("q", stored)]
+    async with kinds.gateway.history(*history, AIMessage(id="answer", content="y")):
+        [note] = await kinds.send(human("The work is done", hide_from_ui=True), request=kinds.internal(owner="bob", run_origin=make_origin(origin)))
+    assert (kind_of(note), kinds.context) == ("host", expected)
+
+
+@pytest.mark.asyncio
 async def test_a_note_over_a_persons_message_runs_for_that_person(kinds):
     async with kinds.gateway.history(stored_message("p", "person")):
         await kinds.send(human("a note", hide_from_ui=True), {"type": "remove", "id": "never-there", "content": ""})
