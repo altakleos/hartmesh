@@ -3492,8 +3492,7 @@ async def _start_run(
         at_start = stored if stored_at_start else None
         if others:
             found = {id(message) for message in keep_given_sender_kinds(others, stored)}
-            # An edit's own message is new: it is not looked for a second time.
-            missing = [message for message in others if id(message) not in found and not (edited and message is current_human_message)]
+            missing = [message for message in others if id(message) not in found]
             if missing and run_checkpoint:
                 at_start = at_start if at_start is not None else await _stored_messages(request, thread_id, **run_checkpoint)
                 keep_given_sender_kinds(missing, at_start)
