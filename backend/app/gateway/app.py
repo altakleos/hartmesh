@@ -1,4 +1,5 @@
 import asyncio
+import gc
 import logging
 import sys
 from collections.abc import AsyncGenerator, Awaitable, Callable
@@ -865,6 +866,20 @@ async def _runtime_with_mcp_pool_shutdown(app: FastAPI, startup_config: AppConfi
                 signal_handlers.close()
 
 
+def _set_aside_start_objects(app: FastAPI) -> None:
+    """Leave what the start loaded out of later full garbage collections.
+
+    A full collection holds the event loop while it walks every tracked object, and
+    finished runs ask for one as often as every ten seconds. Most objects are loaded
+    at start and stay. Frozen objects in a reference cycle are never reclaimed, so
+    only the served app does this, once.
+    """
+    if getattr(app.state, "freeze_start_objects", False):
+        app.state.freeze_start_objects = False
+        gc.collect()  # frozen garbage would stay for good
+        gc.freeze()
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     """Bind host policy to lifecycle work without carrying tokens across yield."""
@@ -883,6 +898,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         async with customer_administration_host_scope(app):
             await manager.__aenter__()
         try:
+            _set_aside_start_objects(app)
             yield
         except BaseException:
             async with customer_administration_host_scope(app):
@@ -1953,3 +1969,4 @@ This gateway provides runtime endpoints for agent runs plus custom endpoints for
 
 # Create app instance for uvicorn
 app = create_app()
+app.state.freeze_start_objects = True
