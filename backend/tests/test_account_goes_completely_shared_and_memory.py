@@ -40,6 +40,8 @@ from deerflow.agents.memory.backends.noop.noop_manager import NoopMemoryManager
 from deerflow.agents.memory.backends.openviking.openviking_manager import OpenVikingMemoryManager
 from deerflow.config.auth_config import LOCAL_ACCOUNT_ISSUER
 from deerflow.persistence import engine
+from deerflow.persistence.agent_instances.model import AgentMemoryRow
+from deerflow.persistence.memory_items import MemoryItemRow
 from deerflow.persistence.thread_meta import ThreadMetaRepository
 from deerflow.persistence.user.access import DisabledIdentityRow
 from deerflow.runtime import ThreadOperationKind
@@ -323,6 +325,29 @@ def test_what_the_file_memory_indexed_goes_whatever_memory_is_in_use_now(copies,
             await made.finish()
             with sqlite3.connect(made.home / MEMORY) as index:
                 assert index.execute("SELECT scope_user FROM memory_fts").fetchall() == [('"ben"',)]
+
+    asyncio.run(body())
+
+
+def test_what_a_shared_synth_learned_from_the_person_stays_and_names_nobody(copies, tmp_path, monkeypatch):
+    async def body():
+        async with company(copies(), tmp_path / "home", monkeypatch) as made:
+            by = {"id": "ann", "name": "Ann of the yard"}
+            said = {"kind": "person", "at": NOW.isoformat(), "by": by, "thread": "t-both"}
+            named = {"text": "The gate opens at eight", "same": "x", "origin": said, "changed": said}
+            async with made.sf.begin() as session:
+                await session.execute(sa.delete(AgentMemoryRow).where(AgentMemoryRow.instance_id == "s-team"))
+                session.add(AgentMemoryRow(instance_id="s-team", epoch=1, revision=1))
+                columns = {"instance_id": "s-team", "user_id": "", "agent_name": "", "category": "context", "confidence": 0.5, "revision": 1, "made_at": NOW, "used_at": NOW}
+                session.add(MemoryItemRow(**columns, id="learned", text="The gate opens at nine", same="y", earlier=[named], data={"origin": said}))
+            await _delete(made)
+            await made.space_is_reclaimed()
+            await made.finish()
+            async with made.sf() as session:
+                item = await session.scalar(sa.select(MemoryItemRow).where(MemoryItemRow.id == "learned"))
+            nobody = {key: value for key, value in said.items() if key != "by"}
+            assert item.text == "The gate opens at nine" and item.data == {"origin": nobody}
+            assert item.earlier == [{**named, "origin": nobody, "changed": nobody}]
 
     asyncio.run(body())
 

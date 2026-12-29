@@ -831,15 +831,16 @@ async def _present_memory(agents, result):
         return result
     for field, empty in MemoryResponse().model_dump(exclude_none=True).items():
         document.setdefault(field, empty)  # A backend can keep facts and nothing else.
-    threads = {fact["source"] for fact in facts if isinstance(fact, dict) and isinstance(fact.get("source"), str) and fact["source"] not in _MANUAL_SOURCES}
+    # What a fact said earlier has a source of its own.
+    sourced = [part for fact in facts if isinstance(fact, dict) for part in (fact, *(old for old in fact.get("earlier") or () if isinstance(old, dict)))]
+    threads = {part["source"] for part in sourced if isinstance(part.get("source"), str) and part["source"] not in _MANUAL_SOURCES}
     assignments = set()
     if threads:
         async with agents._sf() as session:
             assignments = set(await session.scalars(select(AgentConversationRow.thread_id).where(AgentConversationRow.thread_id.in_(threads), AgentConversationRow.kind == "assignment")))
-    for fact in facts:
-        if isinstance(fact, dict):
-            source = fact.get("source")
-            fact["source"] = "manual" if source in _MANUAL_SOURCES else "assignment" if source in assignments else "conversation"
+    for part in sourced:
+        source = part.get("source")
+        part["source"] = "manual" if source in _MANUAL_SOURCES else "assignment" if source in assignments else "conversation"
     return result
 
 

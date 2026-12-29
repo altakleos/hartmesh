@@ -149,7 +149,10 @@ async def test_what_a_fact_says_of_its_own_origin_counts_for_nothing(instances, 
     async with sf() as session:
         rows = (await session.scalars(select(MemoryItemRow).order_by(MemoryItemRow.n))).all()
     assert [row.data["shelf"] for row in rows] == list(range(len(facts)))
-    assert not {"origin", "origins", "earlier", "heldSince"} & {name for row in rows for name in row.data}
+    # What the host itself says of a file is that this owner imported it.
+    kept = [{name: row.data[name] for name in ("origin", "origins", "earlier", "heldSince") if name in row.data} for row in rows]
+    assert [{**said, "origin": said["origin"]["kind"]} if said else said for said in kept] == [{"origin": "import"} if way == "import" else {}] * len(rows)
+    assert not any(row.earlier for row in rows) and "Ben" not in json.dumps(kept)
     read = await owner("GET", path)
     assert read.status_code == 200 and [fact["content"] for fact in read.json()["facts"]] == [fact["content"] for fact in facts]
     assert (await owner("PATCH", path + "/facts/f3", json={"content": "Jar of nails"})).status_code == 200

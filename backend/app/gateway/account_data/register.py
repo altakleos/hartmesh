@@ -275,7 +275,7 @@ TABLES: tuple[Table, ...] = (
     Table(
         "memory_items",
         GOES,
-        "One item of a memory: the person's own, what they have with a synth, or a private synth's. An item of a synth others use stays.",
+        "One item of a memory: the person's own, what they have with a synth, or a private synth's. An item of a synth others use stays, without the person's id and name where it says who said or changed it (``removal``).",
         found={"user_id": PERSON, "instance_id": SYNTH},
         people="user_id agent_name text words same category earlier data",
         plain="n instance_id id cutter confidence revision made_at used_at by_hand held_since review_at expires_at",

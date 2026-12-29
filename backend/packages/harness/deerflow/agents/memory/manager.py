@@ -213,6 +213,24 @@ class MemoryNotRemoved(MemoryManagerError):
         super().__init__(f"Memory was not removed under {len(self.names)} name(s)")
 
 
+@dataclass(frozen=True)
+class MemoryItemAnswer:
+    """What a change of one item gives back, with how many items the memory has now and its revision.
+
+    ``item``: as whoever asks may see it; ``None`` if it was removed, or there was no room for it.
+    """
+
+    item: dict[str, Any] | None
+    total: int
+    revision: int
+
+
+def _answer(document: dict[str, Any], item_id: str | None) -> MemoryItemAnswer:
+    facts = document.get("facts") or []
+    item = None if item_id is None else next((fact for fact in facts if fact.get("id") == item_id), None)
+    return MemoryItemAnswer(item, len(facts), int(document.get("revision") or 0))
+
+
 class MemoryManager(BaseModel):
     """Backend-neutral memory manager contract.
 
@@ -739,6 +757,75 @@ class MemoryManager(BaseModel):
     ) -> dict[str, Any]:
         """Update one fact by id (preserving omitted fields). Default: unsupported."""
         raise NotImplementedError(f"update_fact not supported by {type(self).__name__}")
+
+    # One item, without the whole memory in the answer. A backend that stores items one
+    # by one overrides these; any other does them with the operations above.
+    # ``message`` is the reply a tool's call stands in, for a backend that keeps it.
+    def add_item(
+        self,
+        content: str,
+        category: str = "context",
+        confidence: float = 0.5,
+        *,
+        message: str | None = None,
+        agent_name: str | None = None,
+        user_id: str | None = None,
+    ) -> MemoryItemAnswer:
+        """Add one item. Without room for it the answer has no item."""
+        document, item_id = self.create_fact(content, category, confidence, agent_name=agent_name, user_id=user_id)
+        return _answer(document, item_id)
+
+    def change_item(
+        self,
+        item_id: str,
+        content: str | None = None,
+        category: str | None = None,
+        confidence: float | None = None,
+        *,
+        revision: int | None = None,
+        message: str | None = None,
+        agent_name: str | None = None,
+        user_id: str | None = None,
+    ) -> MemoryItemAnswer:
+        """Change one item, only while it has this *revision* if one is given.
+
+        The answer can be another item: the one that had the new text already.
+        ``KeyError``: there is no such item. ``MemoryConflictError``: it has changed.
+        """
+        self._require_revision(item_id, revision, agent_name=agent_name, user_id=user_id)
+        return _answer(self.update_fact(item_id, content, category, confidence, agent_name=agent_name, user_id=user_id), item_id)
+
+    def remove_item(
+        self,
+        item_id: str,
+        *,
+        revision: int | None = None,
+        message: str | None = None,
+        agent_name: str | None = None,
+        user_id: str | None = None,
+    ) -> MemoryItemAnswer:
+        """Remove one item. Errors as in :meth:`change_item`."""
+        self._require_revision(item_id, revision, agent_name=agent_name, user_id=user_id)
+        return _answer(self.delete_fact(item_id, agent_name=agent_name, user_id=user_id), None)
+
+    def read_item(
+        self,
+        item_id: str,
+        *,
+        agent_name: str | None = None,
+        user_id: str | None = None,
+    ) -> dict[str, Any] | None:
+        """One item as whoever this is bound for may see it; ``None`` if there is none."""
+        return _answer(self.get_memory(agent_name=agent_name, user_id=user_id), item_id).item
+
+    def _require_revision(self, item_id: str, revision: int | None, **scope: str | None) -> None:
+        if revision is None:
+            return
+        item = self.read_item(item_id, **scope)
+        if item is None:
+            raise KeyError(item_id)
+        if item.get("revision", revision) != revision:
+            raise MemoryConflictError("The item has changed")
 
     # B-class: no agent-side caller yet -- signatures only, for future scenarios.
     # Default no-op so callers can invoke unconditionally without gating. (The

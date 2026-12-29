@@ -3028,11 +3028,7 @@ class MemoryUpdater:
                     ids_consumed.update(source_ids)
                     new_consolidated.append(new_fact)
                     merge_count += 1
-                    logger.info(
-                        "Consolidation merged %d facts into: %s",
-                        len(source_ids),
-                        content.strip()[:80],
-                    )
+                    logger.info("Consolidation merged %d facts into one", len(source_ids))
 
                 if ids_consumed:
                     current_memory["facts"] = [f for f in current_memory.get("facts", []) if f.get("id") not in ids_consumed]

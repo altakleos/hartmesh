@@ -61,7 +61,25 @@ from deerflow.persistence.user.model import UserRow
 from deerflow.runtime.user_context import reset_current_user, set_current_user
 from deerflow.utils.file_io import run_file_io
 
-CALLS = ("add", "add_nowait", "get_context", "search", "search_memories", "get_memory", "reload_memory", "create_fact", "update_fact", "delete_fact", "clear_memory", "import_memory", "cancel_by_agent")
+CALLS = (
+    "add",
+    "add_nowait",
+    "get_context",
+    "search",
+    "search_memories",
+    "get_memory",
+    "reload_memory",
+    "create_fact",
+    "update_fact",
+    "delete_fact",
+    "clear_memory",
+    "import_memory",
+    "cancel_by_agent",
+    "add_item",
+    "change_item",
+    "remove_item",
+    "read_item",
+)
 THREADS = {"MainThread": "loop", "asyncio": "default pool", "file-io": "file pool", "instance-memory": "synth pool", "memory-search": "search pool"}
 
 
@@ -347,8 +365,8 @@ BACKEND = {
 OWNERS = {
     "get": ["owner? @ loop", "backend @ file pool", "bind owner @ loop", "admit read @ loop", "synth.get_memory(alice, analyst) @ synth pool", "admit read @ loop", 24],
     "export": ["owner? @ loop", "backend @ file pool", "bind owner @ loop", "admit read @ loop", "synth.get_memory(alice, analyst) @ synth pool", "admit read @ loop", 23],
-    "create": ["owner? @ loop", "backend @ file pool", "bind owner to write @ loop", "admit read @ loop", "synth.create_fact(alice, analyst) @ synth pool", "admit read @ loop", "admit write @ loop", "admit read @ loop", 44],
-    "import": ["owner? @ loop", "backend @ file pool", "bind owner to write @ loop", "admit read @ loop", "synth.import_memory(alice, analyst) @ synth pool", "admit read @ loop", "admit write @ loop", "admit read @ loop", 45],
+    "create": ["owner? @ loop", "backend @ file pool", "bind owner to write @ loop", "admit read @ loop", "synth.create_fact(alice, analyst) @ synth pool", "admit write @ loop", "admit read @ loop", 39],
+    "import": ["owner? @ loop", "backend @ file pool", "bind owner to write @ loop", "admit read @ loop", "synth.import_memory(alice, analyst) @ synth pool", "admit read @ loop", "admit write @ loop", "admit read @ loop", 46],
     "clear": ["owner? @ loop", "backend @ file pool", "bind owner to write @ loop", "admit read @ loop", "synth.clear_memory(alice, analyst) @ synth pool", "admit write in any epoch @ loop", 26],
     "search of several": ["backend @ file pool", "owner? @ loop", "bind owner @ loop", "admit read @ loop", "person.search_memories(None, None) @ search pool", "admit read @ loop", 23],
 }
@@ -364,11 +382,8 @@ RUNS = {
     "compaction": [[*FIRST, "synth of a run.add_nowait(bob, None) @ default pool", 48], [*AGAIN, "synth of a run.add_nowait(bob, None) @ default pool", 17]],
     "compaction off the loop": [[*FIRST, "synth of a run.add_nowait(bob, None) @ default pool", 48], [*AGAIN, "synth of a run.add_nowait(bob, None) @ default pool", 17]],
     "tool search": [[*FIRST, "synth of a run.search(bob, analyst) @ default pool", *READ, 59], [*AGAIN, "synth of a run.search(bob, analyst) @ default pool", *READ, 28]],
-    "tool get": [[*FIRST, "synth of a run.get_memory(bob, analyst) @ default pool", *READ, 59], [*AGAIN, "synth of a run.get_memory(bob, analyst) @ default pool", *READ, 28]],
-    "tool add": [
-        [*FIRST, "synth of a run.get_memory(bob, analyst) @ default pool", *READ, "synth of a run.create_fact(bob, analyst) @ default pool", *READ, *WRITE, *READ, 95],
-        [*AGAIN, "synth of a run.get_memory(bob, analyst) @ default pool", *READ, 28],
-    ],
+    "tool get": [[*FIRST, "synth of a run.read_item(bob, analyst) @ default pool", *READ, 59], [*AGAIN, "synth of a run.read_item(bob, analyst) @ default pool", *READ, 28]],
+    "tool add": [[*FIRST, "synth of a run.add_item(bob, analyst) @ default pool", *WRITE, 65], [*AGAIN, "synth of a run.add_item(bob, analyst) @ default pool", *WRITE, 31]],
 }
 
 
@@ -612,12 +627,17 @@ async def test_every_use_of_a_synths_memory_is_admitted_by_the_same_checks(shop)
         "apply_changes": lambda: storage.apply_changes({}, expected_manifest_revision=0, **scope),
         "save": lambda: storage.save({"facts": []}, "analyst"),
         "clear_all": lambda: storage.clear_all(),
+        "shown": lambda: storage.shown("analyst"),
+        "add_item": lambda: storage.add_item("Toner is in the cellar", "context", 0.5, **scope),
+        "change_item": lambda: storage.change_item("f", "Toner is in the attic", None, None, **scope),
+        "remove_item": lambda: storage.remove_item("f", **scope),
+        "read_item": lambda: storage.read_item("f", **scope),
         "get_fact_usage": lambda: storage.get_fact_usage(**scope),
         "record_capacity_eviction": lambda: storage.record_capacity_eviction(decision, max_facts=1, **scope),
     }
     own = {name for name, value in vars(SqlMemoryStorage).items() if callable(value) and not name.startswith("_")}
-    # The first reads nothing, the second goes through the others, and the third notes the time of a use that was admitted.
-    assert own - set(operations) == {"configure", "replace_from_import", "record_fact_accesses"}
+    # The first two read nothing, the third goes through the others, and the last notes the time of a use that was admitted.
+    assert own - set(operations) == {"configure", "as_shown", "replace_from_import", "record_fact_accesses"}
     shop.monkeypatch.setattr(InstanceMemory, "admit", admit := MagicMock(side_effect=AgentDenied("closed")))
     shop.statements, in_any_epoch = 0, []
     for name, use in operations.items():

@@ -14,6 +14,7 @@ import pytest
 from _router_auth_helpers import make_authed_test_app
 from fastapi.testclient import TestClient
 from langchain_core.messages import AIMessage, HumanMessage
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from test_account_export import _REAL_MEMORY_EXPORT_DOCUMENT, A_ID, MEMORY_UNREADABLE, PERSON_A, _archive, _Deployment, _memory_lines, _skipped
 
 from app.gateway import account_export
@@ -23,6 +24,7 @@ from deerflow.agents.lead_agent.prompt import _get_memory_context
 from deerflow.agents.memory import MemoryCorruptionError
 from deerflow.agents.memory.backends.deermem.deer_mem import DeerMem
 from deerflow.config.memory_config import MemoryConfig
+from deerflow.persistence.memory_items import MemoryItemRow
 
 UNREADABLE = b'{"version": "2.0", "revision": 41, "user": {'
 ITEMS = ("The ferry leaves from berth four", "Orchid orders close on Mondays")
@@ -140,7 +142,13 @@ async def test_the_memory_step_of_deleting_the_account_reports_a_refusal(memory,
     monkeypatch.setattr("deerflow.agents.memory.get_memory_manager", lambda: memory.manager)
     monkeypatch.setattr(removal, "get_memory_config", lambda: SimpleNamespace(backend_config=memory.config))
 
-    found = await removal.Removal(None, None)._memory(SimpleNamespace(account_id=A_ID))
+    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
+    try:
+        async with engine.begin() as connection:
+            await connection.run_sync(MemoryItemRow.__table__.create)
+        found = await removal.Removal(None, async_sessionmaker(engine))._memory(SimpleNamespace(account_id=A_ID))
+    finally:
+        await engine.dispose()
 
     assert found == {"memory": 1, f"memory{removal.BECAUSE}the memory service refused to delete": 1}
     _kept(memory)

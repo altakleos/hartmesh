@@ -365,8 +365,9 @@ Memory execution also requires compatible conversation and writable Space reader
 References and branches check destination readers against source readers.
 
 Facts use DeerMem's existing extraction, safety filters, capacity
-policy and lexical/relevance ranking. When a fact was last used stands in its row
-and is noted behind the reader, who does not wait; a note can be lost. The ids of
+policy and lexical/relevance ranking. When a fact was last used stands in its row.
+With `fact_eviction_policy: hybrid-v1` or its shadow mode, a use is
+noted behind the reader, who does not wait; a note can be lost. The ids of
 facts dropped at the limit stay with the memory's row. Instance data/retrieval uses no private file/index fallback. Normal
 host singleton initialization for legacy memory remains unchanged. Instance search currently uses
 bounded lexical/relevance ranking, rather than a disk FTS5 index. Remote backends,
