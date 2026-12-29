@@ -303,9 +303,10 @@ Linux start ticks in a private marker. Later commands stay unchanged. Abort
 shortens the session idle wait, kills the matching parent shell before sweeping
 its current descendants, then discards the session. Killing the foreground
 child first allows trailing statements to run. Every sweep, with secrets too,
-stops each process it finds and ends them only after the last one (process-table
-order does not say which is the parent); the shells of a command with secrets
-are stopped parents first, because job control reports a stopped child. Before each later call, snapshot existing token-bearing PID/start-tick
+stops each process it finds and ends them only after the last one, as
+process-table order does not say which is the parent. A parent sees a merely
+stopped child only under job control, so the shells of a command with secrets
+are also stopped parents first; other processes are not ordered. Before each later call, snapshot existing token-bearing PID/start-tick
 identities on a separate control shell. The abort sweep preserves those jobs
 and their descendants, including jobs started just before the cancelled call.
 Age rounding cannot distinguish adjacent calls. An aborted in-flight command fences recovery,

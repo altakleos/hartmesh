@@ -106,8 +106,9 @@ _ABORT_SWEEP_HEAD = _ABORT_SWEEP_START + _ABORT_MATCH_TOKEN
 # the order of the process table does not say which of two is the parent.
 # Record the exact generations this sweep signals. A failed signal can race a
 # natural exit; a successful signal can also leave the same process running.
-# Recheck them together after one short drain, ignoring vanished, reused and
-# zombie processes. An unreadable live target keeps the control unconfirmed.
+# Recheck them together until each has vanished, been reused or become a zombie:
+# a process with much memory takes a while to end. One still live or unreadable
+# after about two seconds keeps the control unconfirmed.
 _ABORT_SIGNAL_HELPERS = (
     "df_pending=; df_failed=0; "
     "df_signal() { df_pid=$1; df_expected=${2:-}; "
@@ -119,13 +120,16 @@ _ABORT_SIGNAL_HELPERS = (
     "case $1 in Z|X) return;; esac; "
     'kill -STOP "$df_pid" 2>/dev/null; df_pending="$df_pending $df_pid:$df_ticks"; }; '
     'df_verify() { for df_identity in $df_pending; do kill -9 "${df_identity%:*}" 2>/dev/null; done; '
-    '[ -z "$df_pending" ] || sleep 0.05; '
+    "df_tries=0; while :; do df_left=; "
     "for df_identity in $df_pending; do df_pid=${df_identity%:*}; "
     'if read -r df_stat 2>/dev/null < "/proc/$df_pid/stat"; then '
     "df_stat=${df_stat##*) }; set -- $df_stat; "
-    'case "${20:-}" in ""|*[!0-9]*) df_failed=1; continue;; esac; '
-    'if [ "${20:-}" = "${df_identity#*:}" ]; then case $1 in Z|X) ;; *) df_failed=1;; esac; fi; '
-    'elif [ -d "/proc/$df_pid" ]; then df_failed=1; fi; done; [ "$df_failed" = 0 ]; }; '
+    'case "${20:-}" in ""|*[!0-9]*) df_left=1; continue;; esac; '
+    'if [ "${20:-}" = "${df_identity#*:}" ]; then case $1 in Z|X) ;; *) df_left=1;; esac; fi; '
+    'elif [ -d "/proc/$df_pid" ]; then df_left=1; fi; done; '
+    '[ -n "$df_left" ] && [ "$df_tries" -lt 40 ] || break; '
+    "df_tries=$((df_tries + 1)); sleep 0.05; done; "
+    '[ -z "$df_left" ] && [ "$df_failed" = 0 ]; }; '
 )
 _ABORT_SWEEP_KILL = 'df_signal "$p" "$df_generation"'
 # Under job control a shell goes on when its child merely stops, so shells are
@@ -133,9 +137,18 @@ _ABORT_SWEEP_KILL = 'df_signal "$p" "$df_generation"'
 # parent down.
 _ABORT_NOTE_SHELL = 'df_shells="$df_shells $p:$df_generation:${2:-0}"'
 _ABORT_STOP_SHELLS = (
-    'while [ -n "$df_shells" ]; do df_ids=" "; for s in $df_shells; do df_ids="$df_ids${s%%:*} "; done; df_left=; '
-    'for s in $df_shells; do case "$df_ids" in *" ${s##*:} "*) df_left="$df_left $s";; *) p=${s%%:*}; s=${s#*:}; df_signal "$p" "${s%:*}";; esac; done; '
-    '[ "$df_left" != "$df_shells" ] || break; df_shells=$df_left; done; '
+    'while [ -n "$df_shells" ]; do '
+    # The numbers of all shells still to stop.
+    'df_ids=" "; for s in $df_shells; do df_ids="$df_ids${s%%:*} "; done; '
+    "df_left=; "
+    "for s in $df_shells; do "
+    # ``s`` is pid:start:parent. A shell whose parent is still to stop waits.
+    'case "$df_ids" in *" ${s##*:} "*) df_left="$df_left $s";; '
+    '*) p=${s%%:*}; s=${s#*:}; df_signal "$p" "${s%:*}";; '
+    "esac; done; "
+    # Nothing could be stopped: leave the rest to the sweep that follows.
+    '[ "$df_left" != "$df_shells" ] || break; '
+    "df_shells=$df_left; done; "
 )
 # A persistent shell's token marks everything that shell ever started, so the
 # sweep also asks how old each process is and spares the ones that were already
