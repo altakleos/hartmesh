@@ -792,7 +792,11 @@ def _matches_items(session: Session, pairs: list[tuple[int, str]]) -> ColumnElem
     # PostgreSQL expands a list of pairs into one OR per item. Unnest the
     # two arrays side by side so even a full replacement uses one small query.
     numbers, ids = zip(*pairs, strict=True)
-    return key.in_(select(func.unnest(bindparam(None, list(numbers), type_=ARRAY(BigInteger))), func.unnest(bindparam(None, list(ids), type_=ARRAY(String)))))
+    ns = bindparam(None, list(numbers), type_=ARRAY(BigInteger))
+    expected = select(func.unnest(ns), func.unnest(bindparam(None, list(ids), type_=ARRAY(String))))
+    # Let PostgreSQL narrow each batch by primary key before checking both
+    # fields. Otherwise it can compare every remaining row with every pair.
+    return and_(MemoryItemRow.n == ns.any_(), key.in_(expected))
 
 
 def write_planned(session: Session, planned: Planned) -> None:
