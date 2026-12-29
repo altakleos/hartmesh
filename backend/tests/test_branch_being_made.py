@@ -150,7 +150,7 @@ async def make_a_branch(surface, source, made):
     manager = surface.app.state.run_manager
 
     async def copy():
-        await asyncio.sleep(0.01)
+        await asyncio.sleep(0)
         assert await held(surface, source, made) == (True, True)
 
     async with manager.reserve_thread_operation(source, kind=ThreadOperationKind.branch, user_id="bob"):
@@ -196,3 +196,212 @@ async def test_a_reservation_whose_admission_fails_after_it_was_written_is_relea
             await make_a_branch(stored, "source", "made")
     assert await held(stored, "source", "made") == (False, False)
     await make_a_branch(stored, "source", "made")
+
+
+async def until(condition):
+    async with asyncio.timeout(20):
+        while not condition():
+            await asyncio.sleep(0.01)
+
+
+def stuck(patch, store, name):
+    """Make the store's next ``name`` wait until ``go`` is set; ``reached`` says it is waiting."""
+    real, reached, go = getattr(store, name), asyncio.Event(), asyncio.Event()
+
+    async def wait_once(*args, **kwargs):
+        patch.setattr(store, name, real)
+        reached.set()
+        await go.wait()
+        return await real(*args, **kwargs)
+
+    patch.setattr(store, name, wait_once)
+    return reached, go
+
+
+def reserve(stored, thread="source", body=None):
+    async def use():
+        async with stored.app.state.run_manager.reserve_thread_operation(thread, kind=ThreadOperationKind.branch, user_id="bob"):
+            if body is not None:
+                await body()
+
+    return asyncio.ensure_future(use())
+
+
+async def ends(task):
+    done, _ = await asyncio.wait({task}, timeout=20)
+    assert done, "still waiting for the release"
+
+
+async def released_at_last(stored, go):
+    """The release that was left running ends once the database answers, and nothing stays held."""
+    manager = stored.app.state.run_manager
+    go.set()
+    await until(lambda: not manager._releases)
+    await ends(reserve(stored))
+    assert await held(stored, "source", "made") == (False, False)
+    assert not manager._runs and not manager._pending_operation_releases
+
+
+@pytest.mark.asyncio
+async def test_a_request_cancelled_before_the_release_does_not_wait_for_a_stuck_database(stored, monkeypatch):
+    """With the limit as it is."""
+    reached, go = stuck(monkeypatch, stored.app.state.run_store, "delete_thread_operation")
+    inside = asyncio.Event()
+
+    async def body():
+        inside.set()
+        await asyncio.Event().wait()
+
+    task = reserve(stored, body=body)
+    await inside.wait()
+    task.cancel()
+    await ends(task)
+    assert task.cancelled() and reached.is_set()
+    await released_at_last(stored, go)
+
+
+@pytest.fixture
+def short_limit(monkeypatch):
+    monkeypatch.setattr("deerflow.runtime.runs.manager._CANCELLED_RELEASE_SECONDS", 0.05)
+
+
+@pytest.mark.asyncio
+async def test_a_request_cancelled_during_the_release_does_not_wait_for_a_stuck_database(stored, monkeypatch, short_limit):
+    reached, go = stuck(monkeypatch, stored.app.state.run_store, "delete_thread_operation")
+    task = reserve(stored)
+    await reached.wait()
+    task.cancel()
+    await ends(task)
+    assert task.cancelled()
+    # A second attempt does not wait for the release that was left.
+    await ends(reserve(stored))
+    await released_at_last(stored, go)
+
+
+@pytest.mark.asyncio
+async def test_a_time_limit_in_the_body_does_not_wait_for_a_stuck_database(stored, monkeypatch, short_limit):
+    _, go = stuck(monkeypatch, stored.app.state.run_store, "delete_thread_operation")
+
+    async def body():
+        raise TimeoutError
+
+    task = reserve(stored, body=body)
+    await ends(task)
+    assert isinstance(task.exception(), TimeoutError)
+    await released_at_last(stored, go)
+
+
+@pytest.mark.asyncio
+async def test_a_cancellation_the_body_turned_into_another_error_does_not_wait_for_a_stuck_database(stored, monkeypatch, short_limit):
+    _, go = stuck(monkeypatch, stored.app.state.run_store, "delete_thread_operation")
+    inside = asyncio.Event()
+
+    async def body():
+        inside.set()
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            raise OSError("Cleaning up failed") from None
+
+    task = reserve(stored, body=body)
+    await inside.wait()
+    task.cancel()
+    await ends(task)
+    assert isinstance(task.exception(), OSError)
+    await released_at_last(stored, go)
+
+
+@pytest.mark.asyncio
+async def test_a_cancelled_admission_does_not_wait_for_the_one_queued_behind_it(stored, monkeypatch, short_limit):
+    store = stored.app.state.run_store
+    write, written, lost = store.create_thread_operation_atomic, asyncio.Event(), asyncio.Event()
+
+    async def written_and_not_answered(*args, **kwargs):
+        monkeypatch.setattr(store, "create_thread_operation_atomic", write)
+        row = await write(*args, **kwargs)
+        written.set()
+        await lost.wait()
+        return row
+
+    monkeypatch.setattr(store, "create_thread_operation_atomic", written_and_not_answered)
+    first = reserve(stored)
+    await written.wait()
+    # The one behind it releases the first one's row, and the database does not answer that.
+    reached, go = stuck(monkeypatch, store, "delete_thread_operation")
+    second = reserve(stored)
+    first.cancel()
+    await ends(first)
+    assert first.cancelled() and reached.is_set() and not second.done()
+    go.set()
+    await ends(second)
+    second.result()
+
+
+@pytest.mark.asyncio
+async def test_an_admission_queued_behind_a_cancelled_one_is_not_refused(stored, monkeypatch):
+    store = stored.app.state.run_store
+    written, go = asyncio.Event(), asyncio.Event()
+    write = store.create_thread_operation_atomic
+
+    async def written_and_not_answered(*args, **kwargs):
+        monkeypatch.setattr(store, "create_thread_operation_atomic", write)
+        row = await write(*args, **kwargs)
+        written.set()
+        await go.wait()
+        return row
+
+    monkeypatch.setattr(store, "create_thread_operation_atomic", written_and_not_answered)
+    first = reserve(stored)
+    await written.wait()
+    second = reserve(stored)
+    await until(lambda: stored.app.state.run_manager._admission_locks._entries_by_loop[asyncio.get_running_loop()]["source"].participants == 2)
+    first.cancel()
+    await ends(first)
+    await ends(second)
+    second.result()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("answers", [True, False], ids=["the database answers", "it does not"])
+async def test_shutdown_ends_a_release_that_was_left_running(stored, monkeypatch, short_limit, answers):
+    manager = stored.app.state.run_manager
+    reached, go = stuck(monkeypatch, stored.app.state.run_store, "delete_thread_operation")
+    task = reserve(stored)
+    await reached.wait()
+    task.cancel()
+    await ends(task)
+    left = set(manager._releases)
+    assert left
+    if answers:
+        asyncio.get_running_loop().call_later(0.05, go.set)
+    async with asyncio.timeout(20):
+        await manager.shutdown(timeout=10 if answers else 0.05)
+    if not answers:
+        await until(lambda: all(release.done() for release in left))
+    assert all(release.done() for release in left)
+    assert await held(stored, "source", "made") == (not answers, False)
+
+
+@pytest.mark.asyncio
+async def test_a_late_release_forgets_nothing_that_failed_after_it(stored, monkeypatch, short_limit):
+    manager, store = stored.app.state.run_manager, stored.app.state.run_store
+    reached, go = stuck(monkeypatch, store, "delete_thread_operation")
+    first = reserve(stored)
+    await reached.wait()
+    first.cancel()
+    await ends(first)
+    remove = store.delete_thread_operation
+
+    async def refused(*args, **kwargs):
+        raise OSError("The database is away")
+
+    async def lose_the_database():
+        monkeypatch.setattr(store, "delete_thread_operation", refused)
+
+    await ends(reserve(stored, body=lose_the_database))
+    owed = dict(manager._pending_operation_releases["source"])
+    go.set()
+    await until(lambda: not manager._releases)
+    assert manager._pending_operation_releases == {"source": owed}
+    monkeypatch.setattr(store, "delete_thread_operation", remove)
+    await released_at_last(stored, go)
