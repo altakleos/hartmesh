@@ -163,8 +163,19 @@ def test_status_counts_follow_the_expected_synths():
     assert all(level <= ALL for agent in AGENTS.values() for level in agent.grant_rows().values())
 
 
-@pytest.mark.parametrize(("added", "problem"), [({"begun_alone": None}, False), ({"begun_alone": True}, True), ({"something_else": None}, True)])
-def test_a_column_the_upgrade_adds_empty_does_not_change_a_saved_row(added, problem):
-    saved = {"agent_conversations": [{"thread_id": "t", "kind": "conversation"}]}
-    current = {"agent_conversations": [{**saved["agent_conversations"][0], **added}]}
+OLDER = {"thread_id": "t", "kind": "conversation"}
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "problem"),
+    [
+        (OLDER, {**OLDER, "begun_alone": None}, False),
+        (OLDER, {**OLDER, "begun_alone": True}, True),
+        (OLDER, {**OLDER, "something_else": None}, True),
+        # An older release that has the column already: it is compared like every other.
+        ({**OLDER, "begun_alone": None}, {**OLDER, "begun_alone": None}, False),
+    ],
+)
+def test_a_column_the_upgrade_adds_empty_does_not_change_a_saved_row(before, after, problem):
+    saved, current = {"agent_conversations": [before]}, {"agent_conversations": [after]}
     assert bool(row_problems(saved, current, ["agent_conversations"])) is problem

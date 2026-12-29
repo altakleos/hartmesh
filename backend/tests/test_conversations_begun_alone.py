@@ -15,7 +15,11 @@ from test_synth_branch import branch, checkpoint
 from test_synth_branch import surface as surface
 
 from deerflow.persistence.agent_instances.model import AgentConversationRow
-from deerflow.persistence.run.model import RunRow
+from deerflow.persistence.base import Base
+from deerflow.persistence.models.run_event import RunEventRow, RunEventThreadSeqRow
+from deerflow.persistence.run.model import CompletedRunSnapshotRow, RunChangeClockRow, RunProducerPolicyRow, RunRow
+from deerflow.persistence.run.sql import RunRepository
+from deerflow.runtime import RunManager
 
 
 async def begun_alone(surface, thread):
@@ -78,6 +82,21 @@ async def test_a_conversation_nobody_vouches_for_is_not_begun_alone(surface):
 async def test_a_branch_of_ones_own_conversation_is_begun_alone(surface):
     chat = await started(surface, BOB)
     await ran(surface, chat, BOB.subject_id)
+    # Who is in another conversation, and whose runs it has, says nothing about this one.
+    other = await started(surface, CAROL)
+    await ran(surface, other, CAROL.subject_id)
+    assert await branched(surface, BOB, chat) is True
+
+
+@pytest.mark.asyncio
+async def test_with_runs_kept_in_the_database_the_branch_of_ones_own_conversation_is_still_begun_alone(surface):
+    """Making a branch holds a reservation on its source, a row among the source's runs that must count as the brancher's."""
+    rows = (RunChangeClockRow, RunEventRow, RunEventThreadSeqRow, CompletedRunSnapshotRow, RunProducerPolicyRow)
+    async with surface.sf.kw["bind"].begin() as connection:
+        await connection.run_sync(Base.metadata.create_all, tables=[row.__table__ for row in rows])
+    surface.app.state.run_store = RunRepository(surface.sf)
+    surface.app.state.run_manager = RunManager(store=surface.app.state.run_store)
+    chat = await started(surface, BOB)
     assert await branched(surface, BOB, chat) is True
 
 

@@ -117,6 +117,13 @@ async def test_the_first_file_of_a_chat_starts_the_conversation_its_first_messag
 
     with io.BytesIO(b"document") as content, pytest.raises(AgentDenied):
         await access.apply(operation_id=uuid4().hex, name="other.pdf", content=content, size=8, thread=after)
+    # Without its mapping the chat would start its first conversation again, which was deleted.
+    async with e.db.sessions.begin() as writer:
+        await writer.execute(delete(ChannelConversationRow))
+    again = await access.conversation()
+    assert again not in (started, after, e.thread_id)
+    async with e.db.sessions() as reader:
+        assert (await reader.get(AgentConversationRow, again)).begun_alone is True
 
 
 async def test_use_only_put_is_direct_attributed_and_replayable_without_workspace(file_admission):

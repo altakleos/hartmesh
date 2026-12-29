@@ -71,3 +71,10 @@ def test_going_back_drops_the_column_and_upgrading_again_knows_nothing(before):
     assert before.contents() == earlier
     before.upgrade(REVISION)
     assert {row["begun_alone"] for row in before.rows(TABLE)} == {None}
+
+
+def test_going_back_from_a_database_without_the_column_changes_nothing(before):
+    earlier = before.contents()
+    command.stamp(before.config, REVISION)
+    before.downgrade(PREVIOUS)
+    assert before.contents() == earlier
