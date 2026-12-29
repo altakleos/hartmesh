@@ -15,6 +15,7 @@ from deerflow.agent_instances import agent_access, task_access
 from deerflow.agent_instances.contract import AgentConflict, AgentDenied, DefinitionSnapshot, InstanceIdentity, LeftConversation
 from deerflow.persistence.agent_instances.model import AgentConversationParticipantRow, AgentConversationRow, AgentInstanceRow
 from deerflow.persistence.readers import reader_session
+from deerflow.persistence.thread_meta.beginning import beginning_of
 from deerflow.persistence.thread_meta.model import ThreadMetaRow
 from deerflow.spaces.contract import Permission, PrincipalRef
 from deerflow.utils.file_io import refuse_file_worker
@@ -201,15 +202,22 @@ class AgentConversations:
         ``assignments`` is False for a list of a person's conversations: an
         assignment's opens from the assignment.
         """
-        bound = self._bound(ThreadMetaRow.thread_id)
-        legacy = and_(~bound, ThreadMetaRow.user_id == user_id)
         if self.instances is None or not include_synths:
-            return legacy
+            return self._legacy(user_id)
         try:
             await self.instances._human(PrincipalRef("human", user_id))
         except AgentDenied:
             return false()
-        return or_(legacy, self._readable(user_id, ThreadMetaRow.thread_id, assignments=assignments))
+        return or_(self._legacy(user_id), self._readable(user_id, ThreadMetaRow.thread_id, assignments=assignments))
+
+    def usable_by(self, user_id):
+        """The read rule of ``clause`` as one condition alone, for a person whose request is already admitted."""
+        if self.instances is None:
+            return self._legacy(user_id)
+        return or_(self._legacy(user_id), self._readable(user_id, ThreadMetaRow.thread_id))
+
+    def _legacy(self, user_id):
+        return and_(~self._bound(ThreadMetaRow.thread_id), ThreadMetaRow.user_id == user_id)
 
     async def open_to(self, user_id, thread_id):
         """The read rule, for rows of a person that name a thread, such as the runs they requested.
@@ -390,7 +398,6 @@ class AgentConversations:
         conversation recorded as not begun alone. A branch takes its record from
         ``source_thread_id`` instead.
         """
-        from deerflow.persistence.agent_instances.work import AgentWorkRow
         from deerflow.persistence.thread_meta.sql import ThreadMetaRepository
 
         # Thread ID syntax remains the runtime's public contract.
@@ -430,10 +437,14 @@ class AgentConversations:
                     raise AgentDenied("Branch source is not a conversation")
                 # Under the source thread's row lock, which adding a person takes too.
                 begun_alone = source.begun_alone is True and await self._nobody_elses(session, source_thread_id, actor.subject_id)
+            if source_thread_id is not None:
+                # The branch holds what its source held. Under the source's row lock.
+                row.began_as, row.began_at = "branch", beginning_of(source_thread.began_at, source_thread.created_at)
             if work_id is not None:
-                here = await session.scalar(select(AgentWorkRow.id).where(AgentWorkRow.id == work_id, AgentWorkRow.instance_id == instance_id)) is not None
-                if not here or not await task_access.may_read(session, work_id, actor.subject_id):
+                made = await self._words_of(session, instance_id, work_id)
+                if made is None or not await task_access.may_read(session, work_id, actor.subject_id):
                     raise AgentDenied("Work is unavailable")
+                row.began_at, row.began_as = made
             session.add(AgentConversationRow(thread_id=thread_id, instance_id=instance_id, requester_id=actor.subject_id, creation_id=creation_id, kind=kind, work_id=work_id, begun_alone=begun_alone))
             await session.flush()
             if work_id is None:
@@ -458,6 +469,28 @@ class AgentConversations:
             except IntegrityError as exc:
                 if attempt == 2:
                     raise AgentConflict("Conversation identity was claimed concurrently") from exc
+
+    @staticmethod
+    async def _words_of(session, instance_id, work_id):
+        """From when an assignment's words are, and ``launch`` for a timed one; None where it is not the synth's.
+
+        A timed assignment keeps the words its task had when it was made. Should
+        the task's have changed since, from when its own are is no longer told
+        anywhere, and it counts from the day the task was made.
+        """
+        from deerflow.persistence.agent_instances.work import AgentWorkRow
+        from deerflow.persistence.scheduled_task_details.model import ScheduledTaskPieceRow
+        from deerflow.persistence.scheduled_tasks.model import ScheduledTaskRow
+
+        work, piece, task = AgentWorkRow, ScheduledTaskPieceRow, ScheduledTaskRow
+        query = select(work.created_at, piece.occurrence_id, task.prompt_changed_at, task.created_at).outerjoin(piece, piece.work_id == work.id).outerjoin(task, task.id == piece.task_id)
+        found = (await session.execute(query.where(work.id == work_id, work.instance_id == instance_id))).one_or_none()
+        if found is None:
+            return None
+        made, occurrence_id, changed, task_made = (beginning_of(None, value) if isinstance(value, datetime) else value for value in found)
+        if occurrence_id is None:
+            return made, None
+        return (changed if changed is not None and changed <= made else task_made or made), "launch"
 
     @staticmethod
     async def _nobody_elses(session, thread_id, user_id) -> bool:

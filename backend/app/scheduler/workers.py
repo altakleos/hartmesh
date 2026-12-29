@@ -219,6 +219,8 @@ class RunWorker:
             metadata=metadata,
             origin=origin,
             title=title,
+            # From the row the prompt above was read from.
+            **({"prompt_changed_at": task["prompt_changed_at"]} if task.get("prompt_changed_at") else {}),
             **({"scheduled_launch_claim": claim} if claim is not None else {}),
         )
 

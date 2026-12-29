@@ -5,7 +5,7 @@ from datetime import UTC, datetime
 from enum import StrEnum
 
 from sqlalchemy import JSON, BigInteger, DateTime, Integer, String, Text, exists, or_, select
-from sqlalchemy.orm import Mapped, aliased, mapped_column
+from sqlalchemy.orm import Mapped, aliased, mapped_column, validates
 
 from deerflow.persistence.base import Base
 
@@ -63,6 +63,16 @@ class ScheduledTaskRow(Base):
         default=lambda: datetime.now(UTC),
         onupdate=lambda: datetime.now(UTC),
     )
+    # When ``prompt`` last became what it is: the conversation that a launch
+    # makes begins then. Only the validator below and ``create`` set it.
+    prompt_changed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    @validates("prompt")
+    def _keep_when_the_prompt_changed(self, _key: str, prompt: str) -> str:
+        # Read past the attribute: an expired one would load from the database here.
+        if self.__dict__.get("prompt") != prompt:
+            self.prompt_changed_at = datetime.now(UTC)
+        return prompt
 
 
 def shown_to(kinds: Collection[str], context_mode: str) -> bool:

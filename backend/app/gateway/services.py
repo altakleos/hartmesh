@@ -355,6 +355,7 @@ async def _ensure_thread_metadata_locked(
         if require_existing_thread:
             raise LookupError(f"Thread {record.thread_id} was deleted during run admission")
         from deerflow.persistence.thread_meta import THREAD_PROJECT_METADATA_KEY
+        from deerflow.persistence.thread_meta.beginning import Beginning
 
         run_metadata = record.metadata or {}
         metadata = {
@@ -372,8 +373,10 @@ async def _ensure_thread_metadata_locked(
         run_input = (record.kwargs or {}).get("input")
         title = run_input.get("title") if isinstance(run_input, dict) else None
         display_name = title if isinstance(title, str) and title.strip() else None
+        changed = (getattr(run_ctx, "scheduled_task_runtime", None) or {}).get("prompt_changed_at")
+        launched = {"beginning": Beginning("launch", at=changed)} if changed else {}
         try:
-            existing = await run_capture_io(lambda: thread_store.create(record.thread_id, assistant_id=record.assistant_id, display_name=display_name, metadata=metadata))
+            existing = await run_capture_io(lambda: thread_store.create(record.thread_id, assistant_id=record.assistant_id, display_name=display_name, metadata=metadata, **launched))
         except Exception:
             # Another request of the same person can have written it meanwhile.
             existing = await run_capture_io(lambda: thread_store.get(record.thread_id))
@@ -3579,6 +3582,7 @@ async def _start_run(
                 run_context=run_ctx,
                 run_manager=run_mgr,
                 app_config=app_config,
+                reading_thread_id=thread_id,
             )
             reader, source_ids = prepared
             run_ctx = replace(run_ctx, conversation_reader=reader)
@@ -3611,7 +3615,9 @@ async def _start_run(
 
             owner = internal_owner_user
             if owner is not None and "runs:read" in await resolve_route_permissions(owner, is_internal=False):
-                prepared = prepare_scheduled_conversation_reader([run_metadata["scheduled_previous_thread_id"]], owner_user_id=str(owner.id), run_context=run_ctx, run_manager=run_mgr, app_config=run_ctx.app_config or get_app_config())
+                prepared = prepare_scheduled_conversation_reader(
+                    [run_metadata["scheduled_previous_thread_id"]], owner_user_id=str(owner.id), run_context=run_ctx, run_manager=run_mgr, app_config=run_ctx.app_config or get_app_config(), reading_thread_id=thread_id
+                )
                 if prepared is not None:
                     reader, source_ids = prepared
 
@@ -4196,6 +4202,7 @@ async def launch_scheduled_thread_run(
     origin: dict[str, Any] | None = None,
     title: str | None = None,
     scheduled_launch_claim: ScheduledLaunchClaim | None = None,
+    prompt_changed_at: str | None = None,
 ) -> dict[str, Any]:
     """Start one scheduled occurrence as an internal run.
 
@@ -4261,6 +4268,9 @@ async def launch_scheduled_thread_run(
         scheduled_task_runtime = {"task_id": task_id, "occurrence_id": scheduled_task_run_id, "user_id": owner_user_id}
         if (metadata or {}).get("scheduled_context_mode") == "fresh_thread_per_run" and isinstance((metadata or {}).get("scheduled_goal_objective"), str):
             scheduled_task_runtime["goal_objective"] = metadata["scheduled_goal_objective"]
+        if prompt_changed_at is not None:
+            # A conversation this launch makes begins there, not now.
+            scheduled_task_runtime["prompt_changed_at"] = prompt_changed_at
     idempotency_key = f"scheduled-task:{scheduled_task_run_id}" if isinstance(scheduled_task_run_id, str) else None
     # Non-HTTP entry point: the lifespan scheduler calls this with a synthetic
     # request, so TraceMiddleware never runs. The scope is opened per launch,

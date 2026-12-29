@@ -1,5 +1,8 @@
 Decide new tables and columns in `app/gateway/account_data/register.py`.
 
+`0103_where_conversations_begin`: `threads_meta.began_at`/`began_as`, empty;
+`scheduled_tasks.prompt_changed_at`, filled from `created_at`. Downgrade drops all three.
+
 `0102_conversations_begun_alone`: how a conversation with a synth began, empty for earlier ones.
 Downgrade drops it; empty never counts as alone.
 

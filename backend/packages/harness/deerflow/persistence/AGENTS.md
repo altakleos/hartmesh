@@ -113,6 +113,22 @@ compare integer text (including `-0` for zero) without casting arbitrary stored
 numbers to BIGINT or NUMERIC. Preserve integer/float/boolean/string distinctions.
 `tests/test_json_integer_matching.py` exercises both dialects; PostgreSQL opts in
 with `DEERFLOW_TEST_POSTGRES_URL` and uses connection-local temporary tables.
+## Where a conversation begins
+
+`thread_meta/beginning.py`: a conversation is at least as old as anything it holds.
+`conversation_began` answers it (`began_at`, else `created_at`; no row: 1970, old).
+`began_as` is `branch`, `side_chat`, `launch` or empty. A new way to put earlier text
+into a conversation records it in the same transaction, or before the text is given:
+
+- branch: the source's; side chat (`deerflow_sidecar`): the source's if the person may
+  use it, else 1970, with nothing in the answer telling which;
+- `read_conversation`: the earlier of the two (`take_beginning_of`); unwritten, no text;
+- a launch that makes its conversation, and a synth's timed assignment:
+  `scheduled_tasks.prompt_changed_at`, set when `prompt` differs; any other
+  assignment: when it was made.
+
+No route, metadata or client sets or reads these columns.
+
 ## Scheduled-task lifecycle
 
 Web notices accumulate under the task lock. Acknowledgment matches the owner,

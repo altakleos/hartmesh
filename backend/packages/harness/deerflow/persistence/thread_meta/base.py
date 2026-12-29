@@ -15,9 +15,12 @@ three-state semantics (see :mod:`deerflow.runtime.user_context`):
 from __future__ import annotations
 
 import abc
-from typing import Any, ClassVar, Final
+from typing import TYPE_CHECKING, Any, ClassVar, Final
 
 from deerflow.runtime.user_context import AUTO, _AutoSentinel
+
+if TYPE_CHECKING:
+    from deerflow.persistence.thread_meta.beginning import Beginning
 
 # Cross-component metadata key. Keep in sync with
 # ``frontend/src/core/threads/utils.ts`` and
@@ -67,10 +70,21 @@ class ThreadMetaStore(abc.ABC):
         display_name: str | None = None,
         metadata: dict | None = None,
         project_id: str | None = None,
+        beginning: Beginning | None = None,
     ) -> dict:
         """Create a thread row; when ``project_id`` is set, validate the
         project inside the insert transaction and raise
-        ``ProjectNotAssignableError`` on failure (no partial row)."""
+        ``ProjectNotAssignableError`` on failure (no partial row).
+        ``beginning`` is passed for a conversation that holds something older
+        than itself, and recorded in the same transaction."""
+
+    async def take_beginning_of(self, thread_id: str, source_thread_id: str) -> bool:
+        """Record that ``thread_id`` holds text of ``source_thread_id``: it began no later than that one.
+
+        False when this could not be recorded. A store that keeps no beginnings
+        has nothing to record.
+        """
+        return True
 
     @abc.abstractmethod
     async def claim_unowned(self, thread_id: str, owner: str) -> bool:

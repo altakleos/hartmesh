@@ -74,6 +74,7 @@ from deerflow.config.summarization_config import ContextSize
 from deerflow.models import offered_or_default
 from deerflow.models.call_failures import log_failed_call
 from deerflow.persistence.thread_meta import PROJECT_FILTER_UNSET, THREAD_ARCHIVED_METADATA_KEY, THREAD_PINNED_METADATA_KEY, THREAD_PROJECT_METADATA_KEY, ThreadMetaStore, ThreadOwnershipConflictError
+from deerflow.persistence.thread_meta.beginning import Beginning
 from deerflow.persistence.thread_model_choices import BRANCH
 from deerflow.runtime import ThreadOperationKind, serialize_channel_values_for_api
 from deerflow.runtime.checkpoint_state import graph_reducer_channels, graph_state_schema, graph_writable_channels, validate_state_mutation_node
@@ -1262,6 +1263,13 @@ async def _get_or_create_thread_record(
     # Write thread_meta so the thread appears in /threads/search immediately
     from deerflow.persistence.projects import ProjectNotAssignableError
 
+    # A side chat holds what its source held. The store finds out, in the same
+    # transaction, whether this person may use the one the client names.
+    side_chat = {}
+    if metadata.get(_SIDECAR_METADATA_KEY) is True:
+        parent = metadata.get("parent_thread_id")
+        side_chat["beginning"] = Beginning("side_chat", source=parent if isinstance(parent, str) else None)
+
     try:
         return await thread_store.create(
             thread_id,
@@ -1269,6 +1277,7 @@ async def _get_or_create_thread_record(
             **thread_owner_kwargs,
             metadata=metadata,
             project_id=body.project_id,
+            **side_chat,
         )
     except ProjectNotAssignableError:
         # Fail closed: missing, foreign, or archived projects are
@@ -1601,6 +1610,7 @@ async def _materialize_branch_rows(
                 display_name=display_name,
                 metadata=branch_metadata,
                 project_id=project_id,
+                beginning=Beginning("branch", source=thread_id),
                 **thread_owner_kwargs,
             )
         except ProjectNotAssignableError:
