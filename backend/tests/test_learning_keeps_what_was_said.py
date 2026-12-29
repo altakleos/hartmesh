@@ -1077,8 +1077,28 @@ async def test_old_texts_are_read_once_and_found_though_the_same_save_moves_them
     items = {item["id"]: item for item in await memory.items()}
     assert first not in items and len(items) == 31
     assert items[second]["content"] == "The scales are old" and [old["text"] for old in items[second]["earlier"]] == [OLD_PIER, NEW_PIER, SCALES]
-    # Those that would look for an old text have it in their condition.
-    assert not [statement for statement in done if "earlier" in statement.partition(" WHERE ")[2]]
+    # Those that look for an old text have it in their condition.
+    assert len([statement for statement in done if "earlier" in statement.partition("WHERE")[2]]) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("count", [5, 6])
+async def test_a_save_reads_only_what_can_have_its_texts(memory, monkeypatch, count):
+    """Otherwise one new fact would take longer the more the memory holds."""
+    item_id = await corrected(memory)
+    await memory.add(SCALES, Origin(REPLY, LONG_BEFORE.isoformat()), learned=True)
+    for number in range(3):
+        await memory.add(f"Shelf {number} is empty", Origin(REPLY, LONG_BEFORE.isoformat()), learned=True)
+    # Its old text is asked for only by reading all of them.
+    other = await memory.add("The oven is hot", Origin(HAND, LONG_BEFORE.isoformat(), by_id="alice"))
+    await memory.write(memory_items.change_item, other, content="The oven is cold", origin=Origin(HAND, LONG_BEFORE.isoformat(), by_id="alice"))
+    read, keep = [], memory_learned._Save.keep
+    monkeypatch.setattr(memory_learned._Save, "keep", lambda save, item, same, earlier: read.append(same) or keep(save, item, same, earlier))
+    facts = [new(f"Shelf {number} is full", 1) for number in range(count - 2)]
+    await memory.talk([person("All that"), reply("Fine")], lambda _shown: {"newFacts": [new(OLD_PIER, 1), new(SCALES, 1), *facts]})
+    before = [NEW_PIER, SCALES, *(["The oven is cold"] if count > 5 else [])]
+    assert read[: len(before)] == [memory_items.same_text(text) for text in before] and len(read) == len(before) + 1 + len(facts)
+    assert {item["id"]: item["content"] for item in await memory.items()}[item_id] == OLD_PIER
 
 
 # --- before the step --------------------------------------------------------------------------------------------

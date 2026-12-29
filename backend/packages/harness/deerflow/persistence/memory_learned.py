@@ -29,7 +29,7 @@ from collections.abc import Callable, Iterable
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import Text, cast, delete, func, or_, select
 from sqlalchemy.exc import DataError, IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
@@ -66,6 +66,8 @@ logger = logging.getLogger(__name__)
 
 #: ``threads_meta.began_as`` of a conversation that a timed task starts.
 LAUNCH = "launch"
+#: If a save has more texts, the database does not look for them in the old ones: all those are read.
+_LOOKED_FOR = 5
 
 
 def store_lesson(session: Session, held: Held, lesson: Any, *, scope: dict[str, str | None], began: datetime, began_as: str | None, limit: int, notes: int) -> Counter[str]:
@@ -104,12 +106,14 @@ class _Save:
         self.added: dict[int, str] = {}
         #: What is to go: the item, for whom, and whether it is over.
         self.going: list[tuple[str, Origin, bool]] = []
-        #: Which items say or said each text, by its hash. Read once: a search for one old text reads every item.
+        #: Which items say or said each text, by its hash. Read once, since a search for one old text reads every item.
         self.says: dict[str, list[str]] = {}
         self.said: dict[str, list[str]] = {}
-        row = MemoryItemRow
-        if lesson.new or lesson.merged:
-            for item_id, same, earlier in session.execute(select(row.id, row.same, row.earlier).where(where(held.memory)).order_by(row.n)):
+        row, keys = MemoryItemRow, {same_text(entry.content) for entry in (*lesson.new, *lesson.merged)}
+        if keys:
+            # The hashes of a whole memory take long to send and to read, and most items have no old texts.
+            once = or_(*(cast(row.earlier, Text).contains(key) for key in keys)) if len(keys) <= _LOOKED_FOR else row.earlier.is_not(None)
+            for item_id, same, earlier in session.execute(select(row.id, row.same, row.earlier).where(where(held.memory), or_(row.same.in_(keys), once)).order_by(row.n)):
                 self.keep(item_id, same, earlier)
 
     def each(self, store: Callable[..., None], *entry: Any) -> None:
