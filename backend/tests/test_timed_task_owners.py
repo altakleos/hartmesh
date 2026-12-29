@@ -35,6 +35,7 @@ from deerflow.agent_instances.work import AgentWork
 from deerflow.agent_instances.work_execution import WorkExecution
 from deerflow.persistence.agent_instances.model import AgentInstanceRow, AgentMemoryMarkRow, AgentMemoryRow, SynthLibraryEntryRow
 from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow
+from deerflow.persistence.memory_clearings import MemoryClearingRow
 from deerflow.persistence.memory_items import MemoryItemRow
 from deerflow.persistence.scheduled_task_details import NewTaskDetails, ScheduledTaskDetailsRepository
 from deerflow.persistence.scheduled_task_details.model import ScheduledTaskActRow, ScheduledTaskDetailsRow, ScheduledTaskPieceRow
@@ -284,7 +285,7 @@ async def test_the_tasks_go_with_the_synth(company):
     await company.give("another synth's")
     await press(company)
     async with company.sf.kw["bind"].begin() as connection:
-        for table in (AgentMemoryRow, AgentMemoryMarkRow, MemoryItemRow, SynthLibraryEntryRow, SynthConnectionGrantRow):
+        for table in (AgentMemoryRow, AgentMemoryMarkRow, MemoryClearingRow, MemoryItemRow, SynthLibraryEntryRow, SynthConnectionGrantRow):
             await connection.run_sync(table.__table__.create, checkfirst=True)
     async with company.sf() as session, session.begin():
         await forget(session, [reporter.id])

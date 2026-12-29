@@ -5,6 +5,8 @@
 tests/test_checkpoint_retention_service.py::test_admission_retention_checks_only_a_proven_metadata_leaf
 # Its PostgreSQL case reads another setting, which CI does not give.
 tests/test_json_integer_matching.py::test_integer_filter_ignores_unrepresentable_stored_numbers
+# SQLite has one writer; PostgreSQL locks rows.
+tests/test_memory_item_rows.py::test_the_lock_is_the_right_to_write_on_sqlite
 # "Nothing here depends on the database": the PostgreSQL case skips itself.
 tests/test_message_senders.py::test_a_message_without_a_sender_is_edited_and_answered_again_by_nobody
 tests/test_message_senders.py::test_a_reply_is_stopped_by_anyone_in_it_and_taken_back_only_by_the_person_it_answers

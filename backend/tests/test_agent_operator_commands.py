@@ -22,7 +22,7 @@ from deerflow.features.resources import StorageFeatureLinkRow
 from deerflow.persistence.agent_instances.model import AgentDefinitionRevisionRow, AgentInstanceGrantRow, AgentInstanceJobRow, AgentInstanceRow, AgentLifecycleRow, AgentMemoryMarkRow, AgentMemoryRow, SynthLibraryEntryRow
 from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkEventRow, AgentWorkRow
 from deerflow.persistence.base import Base
-from deerflow.persistence.memory_clearings import InstanceMemoryNameLeftRow
+from deerflow.persistence.memory_clearings import InstanceMemoryNameLeftRow, MemoryClearingRow
 from deerflow.persistence.memory_items import MemoryItemRow
 from deerflow.persistence.run.model import RunChangeClockRow, RunRow
 from deerflow.persistence.run.sql import RunRepository
@@ -58,6 +58,7 @@ async def operator(tmp_path, request, monkeypatch):
             AgentMemoryRow,
             AgentMemoryMarkRow,
             InstanceMemoryNameLeftRow,
+            MemoryClearingRow,
             MemoryItemRow,
             ServiceConnectionRow,
             SynthConnectionGrantRow,

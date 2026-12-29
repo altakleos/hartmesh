@@ -494,7 +494,7 @@ TABLES: tuple[Table, ...] = (
         plain="revision",
     ),
     Table("agent_instance_grants", GOES, "This person's access. Access they gave to others stays.", found={"user_id": PERSON, "instance_id": SYNTH}, people="user_id shared_by seen_at", plain="instance_id shared_at"),
-    Table("agent_instance_memory", GOES, _SYNTH_PART, found={"instance_id": SYNTH}, people="document", plain="instance_id epoch cleared_at revision changed_at deleted_at deleted_said_at dropped"),
+    Table("agent_instance_memory", GOES, _SYNTH_PART, found={"instance_id": SYNTH}, people="document", plain="instance_id epoch cleared_at revision changed_at deleted_at deleted_said_at dropped", after=("memory_clearings",)),
     Table("agent_instance_memory_marks", GOES, "Where learning into a synth's memory stands for a conversation; goes with either.", found={"thread_id": CHAT, "instance_id": SYNTH}, people="thread_id", plain="instance_id mark handed_at"),
     Table(
         "agent_lifecycle_operations",

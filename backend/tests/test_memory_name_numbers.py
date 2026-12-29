@@ -27,6 +27,7 @@ from deerflow.agents.memory.manager import InstanceMemoryName, PersonMemoryName
 from deerflow.persistence import memory_clearings
 from deerflow.persistence.agent_instances.model import AgentMemoryRow
 from deerflow.persistence.memory_clearings import MemoryClearings
+from deerflow.persistence.memory_items import lock, of_person_with
 from deerflow.persistence.user.model import UserRow
 
 
@@ -61,6 +62,20 @@ def test_the_main_chat_writes_to_its_own_name_and_reads_each_agents_too(url, clo
         assert found == (None, False, name(), (name(), name("clerk"), name("helper")))
 
     run(url, work)
+
+
+def test_what_a_person_has_with_a_synth_is_none_of_their_agents(url):
+    async def body(made):
+        await made.clearings.names("ann", "helper")
+        async with made.sf() as session, session.begin():
+            await session.run_sync(lambda session: lock(session, of_person_with("ann", "s1")))
+        both = (name(), name("helper"))
+        assert (await made.clearings.names("ann")).read == both
+        await made.clearings.renew("ann")
+        assert (await made.clearings.names("ann")).read == (name(number=1), name("helper", 1))
+        assert set(await made.clearings.names_so_far("ann", current=True)) == {*both, name(number=1), name("helper", 1)}
+
+    run(url, body)
 
 
 def test_a_person_has_one_spelling_in_the_names(url):

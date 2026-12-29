@@ -50,6 +50,8 @@ if TYPE_CHECKING:
     from deerflow.agents.memory.manager import InstanceMemoryName, PersonMemoryName
 
 WHOLE = ""
+# How the row of a person's memory with a synth is named (``memory_items``); no agent's name has a dot.
+WITH_SYNTH = "with."
 # DeerMem's name for the memory of the main chat, which a caller may give instead of none.
 _MAIN_CHAT = "__default__"
 # A provisional row older than this is left by a process that died; it counts.
@@ -293,7 +295,8 @@ def _clearing(rows: Sequence[Row], names: set[str]) -> Clearing:
 
 
 def _numbers(rows: Sequence[Row]) -> dict[str, int]:
-    return {row.agent_name: row.number for row in rows if row.kind == "done"}
+    """The number of each memory that has names: the main chat's and each custom agent's."""
+    return {row.agent_name: row.number for row in rows if row.kind == "done" and not row.agent_name.startswith(WITH_SYNTH)}
 
 
 async def read_in(session: AsyncSession, user_id: str, agent_name: str | None = None, *, of_account: bool = False) -> Clearing | None:
