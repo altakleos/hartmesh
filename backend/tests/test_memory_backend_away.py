@@ -12,12 +12,14 @@ from langchain_core.messages import AIMessage, HumanMessage
 
 from app.gateway.routers import memory as memory_routes
 from deerflow.agents import memory
+from deerflow.agents.lead_agent.prompt import _get_memory_context
 from deerflow.agents.memory import get_memory_manager, reset_memory_manager
 from deerflow.agents.middlewares.memory_middleware import MemoryMiddleware
 from deerflow.config.memory_config import MemoryConfig, get_memory_config, set_memory_config
 
 SAID = "The shop opens at nine."
 REPLY = "Noted."
+UNBUILT = "The memory backend could not be built, so no memory is used now (Mem0ResponseError)"
 
 
 @pytest.fixture
@@ -41,7 +43,8 @@ def asked():
 
 
 def assert_logged_without_content(caplog: pytest.LogCaptureFixture) -> None:
-    assert "memory backend could not be built" in caplog.text
+    said = [record for record in caplog.records if record.name.startswith("deerflow.agents.memory") and record.levelno >= logging.WARNING]
+    assert [(record.getMessage(), record.exc_info) for record in said] == [(UNBUILT, None)]
     for private in (SAID, REPLY, "stand-in-key"):
         assert private not in caplog.text
 
@@ -73,6 +76,13 @@ def test_reading_answers_503_until_the_backend_can_be_built(mem0):
         assert response.json() == {"detail": "The memory could not be read. Try again later."}
         mem0.down = False
         assert client.get("/api/memory").status_code == 200
+
+
+def test_the_memory_context_is_left_out_and_the_log_names_the_class_alone(mem0, caplog):
+    mem0.down = True
+    with caplog.at_level(logging.WARNING):
+        assert _get_memory_context(user_id="alice") == ""
+    assert [(record.getMessage(), record.exc_info) for record in caplog.records if record.levelno >= logging.WARNING] == [(UNBUILT, None)]
 
 
 def test_building_it_still_fails_at_start(mem0):

@@ -53,7 +53,7 @@ def manages_one_agent(manager: MemoryManager) -> bool:
     return getattr(manager, "supports_agent_scoped_management", False) is True or takes_names(manager)
 
 
-def _unbuilt(error: Exception) -> bool:
+def unbuilt(error: Exception) -> bool:
     """Whether *error* comes of a backend that could not be built, which the log then says.
 
     Of the error only its class is logged: its message is the service's.
@@ -150,7 +150,7 @@ def _memory_of_run(runtime: Any) -> tuple[MemoryManager | None, Clearing | None]
         unreadable(error)
         return None, None
     except Exception as error:  # noqa: BLE001 -- the reply is given: only what would be learned of it is lost
-        if not _unbuilt(error):
+        if not unbuilt(error):
             raise
         return None, None
     return manager, synth_clearing(manager)
@@ -219,7 +219,7 @@ async def of_person(user_id: str, agent_name: str | None = None, *, write: bool 
     try:
         manager = await asyncio.to_thread(backend_of_people)
     except Exception as error:
-        if not _unbuilt(error):
+        if not unbuilt(error):
             raise
         raise MemoryReadError("The memory could not be read.") from None
     if not takes_names(manager):
