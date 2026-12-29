@@ -247,6 +247,8 @@ def place(tmp_path, monkeypatch, caplog):
             "sandbox": {"use": "deerflow.sandbox.local:LocalSandboxProvider"},
             "summarization": {"enabled": False},
             "title": {"enabled": False},
+            # File-backed memory. The run and checkpoint stores have their own databases under this test's folder.
+            "database": {"backend": "memory"},
             "memory": {"enabled": True, "mode": "tool", "backend_config": {"retrieval_relevance_enabled": True}},
             "models": [{"name": "scripted", "use": "langchain_openai:ChatOpenAI", "model": "scripted", "api_key": "k", "supports_thinking": True}],
             **more,
