@@ -1,10 +1,12 @@
 """The database for people's memories, whose code runs on threads and not on the host's loop.
 
 ``MemoryPool`` has connections and threads of its own, so that nobody here waits for
-the loop, for the file pool, or for the database's other users. Whoever calls it
-waits ``WAIT_SECONDS`` at most, however slow the database is and however many
-wait: after that nothing was read, or nothing is stored. Only a commit that was
-sent and never answered leaves open whether it was; the error says so.
+the loop, for the file pool, or for the database's other users. However slow the
+database is and however many wait, a read ends after ``READ_SECONDS`` and a write after
+``WAIT_SECONDS``: nothing was read, or nothing is stored. A commit that has begun gets
+``_COMMIT_SECONDS`` more; if it never answers it stays open whether it was stored, and
+the error says so. A ``checkpoint`` after a clearing has another ``WAIT_SECONDS``, and
+what a person asks for can be several of these calls.
 
 No error from here holds a value of a statement, which can be somebody's words.
 """

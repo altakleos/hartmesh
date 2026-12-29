@@ -84,7 +84,10 @@ def storage_hook(memory: MemoryConfig) -> dict[str, Any]:
 
 
 class PeoplesMemories:
-    """The one way in for a write: it is made for a person whose account is not deleted, and holds that account."""
+    """Who may. ``write`` stores, for a person whose account is not deleted; ``empty`` only takes away. Both hold the account.
+
+    The note of a use goes past this: it adds no row and waits for nobody's on PostgreSQL.
+    """
 
     def __init__(self, pool: MemoryPool) -> None:
         self.pool = pool
