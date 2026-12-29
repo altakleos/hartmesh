@@ -77,7 +77,7 @@ def model_failure(scope, cls, model=None):
     ],
 )
 def test_a_run_that_ended_on_a_failed_model_call_is_told_the_products_own_sentence(custom, cls, model, key, values):
-    """The class the run recorded picks the sentence the web shows for it, and the name it gives."""
+    """The class the run recorded picks the sentence the web shows for it, naming the command for a new chat."""
     from app.telegram_bots.render import render_plain
     from deerflow.models.call_failures import sentence
 
@@ -88,7 +88,7 @@ def test_a_run_that_ended_on_a_failed_model_call_is_told_the_products_own_senten
 
     assert (result.text_key, result.retry_later) == (key, False)
     assert errors().failure_values(told, scope) == values
-    assert render_plain(key, "en", **values) == sentence(cls, model)
+    assert render_plain(key, "en", **values) == sentence(cls, model).replace("start a new chat.", "send /new to start a new one.")
     assert errors().classify_saved_run(run, scope, saved(told, scope)).text_key == key
 
 
