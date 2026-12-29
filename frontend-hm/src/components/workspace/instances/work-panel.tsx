@@ -62,7 +62,7 @@ import { taskListsTranslations } from "@/core/i18n/locales/task-lists";
 import { taskPageTranslations } from "@/core/i18n/locales/task-page";
 import { useSpaceActionSignal } from "@/core/spaces/lifetime";
 import type { Given } from "@/core/synth-tasks/api";
-import { copyOf } from "@/core/synth-tasks/form";
+import { copyOf, fromSuggestion } from "@/core/synth-tasks/form";
 import { addressOf } from "@/core/synth-tasks/given";
 import {
   useOthersPage,
@@ -110,7 +110,8 @@ export interface AroundWork {
   repeats: boolean;
   withdrawn: boolean;
   edit: () => void;
-  suggest: (words: string) => void;
+  /** A new task in the words that the synth suggested on the assignment ``work``. */
+  suggest: (words: string, work: string) => void;
   /** Where its files, its conversation and its history stand, when not right below it. */
   besides?: HTMLElement | null;
 }
@@ -921,6 +922,14 @@ function WorkControls({
                           who: instance.id,
                           when: newRepeats ? "repeats" : "now",
                           words: suggested?.statement ?? "",
+                          ...(suggested?.statement
+                            ? {
+                                from: fromSuggestion(
+                                  suggested.source,
+                                  suggested.statement,
+                                ),
+                              }
+                            : {}),
                         },
                   })}
               synth={instance}
@@ -964,6 +973,11 @@ function WorkControls({
                 manager={manage}
                 record={editingRecord}
                 suggested={editingRecord ? undefined : suggested?.statement}
+                suggestedFrom={
+                  !editingRecord && suggested?.statement
+                    ? suggested.source
+                    : undefined
+                }
                 saving={busy}
                 retry={pending ? () => void execute(pending) : undefined}
                 error={error}
@@ -1160,7 +1174,7 @@ function WorkControls({
                     }
                     suggest={(statement) => {
                       if (task) {
-                        task.suggest(statement);
+                        task.suggest(statement, selected);
                         return;
                       }
                       setFormVersion((value) => value + 1);

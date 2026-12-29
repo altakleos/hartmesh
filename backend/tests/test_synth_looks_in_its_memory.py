@@ -135,4 +135,5 @@ async def test_a_search_is_admitted_once_and_reads_the_items_once(pottery, monke
     await pottery.tool(ask, look_up_tool, "jar")
     async with statements(pottery) as said:
         assert len((await pottery.tool(ask, look_up_tool, "jar 7"))["results"]) == 10
-    assert len([statement for statement in said if "memory_items.text" in statement]) == 1
+    # Words that are not stored yet are stored behind it, which reads id and text only.
+    assert len([statement for statement in said if "memory_items.confidence" in statement]) == 1

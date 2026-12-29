@@ -346,6 +346,21 @@ async def test_memory_command_can_retry_after_a_read_failure(monkeypatch, transp
 
 
 @pytest.mark.asyncio
+async def test_memory_command_reads_off_the_event_loop(monkeypatch):
+    def read_memory():
+        with pytest.raises(RuntimeError):
+            asyncio.get_running_loop()
+        return {"facts": []}
+
+    session = _FakeSession()
+    monkeypatch.setattr(session.client, "get_memory", read_memory, raising=False)
+    app = DeerFlowTUI(session, LaunchPlan(mode="tui"))
+    async with app.run_test() as pilot:
+        await pilot.press(*"/memory", "enter")
+        assert app.state.rows[-1].text == "Memory: 0 facts · top of mind: —"
+
+
+@pytest.mark.asyncio
 async def test_help_command_renders_system_row_without_calling_agent():
     app = DeerFlowTUI(_FakeSession(), LaunchPlan(mode="tui"))
     async with app.run_test() as pilot:

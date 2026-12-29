@@ -648,8 +648,9 @@ class AgentWork:
             return None
         return bool(wanted) or not timed_tasks.SYNTH_TASKS_READY
 
-    async def delegate(self, *, actor, instance_id, request: DelegateWork, open_to_everyone=False, admission=None, timed_work_id=None, review_never=False):
-        """Record an assignment. The last two are the host's, for one it makes at a set time; no route takes them."""
+    async def delegate(self, *, actor, instance_id, request: DelegateWork, open_to_everyone=False, admission=None, timed_work_id=None, review_never=False, words_began=None):
+        """Record an assignment. The last three are the host's and no route takes them: two for one it makes
+        at a set time, and ``words_began`` for words that were proposed in a chat app."""
         request = DelegateWork.model_validate(request.model_dump(exclude_unset=True))
         await self.agents._human(actor)
 
@@ -690,7 +691,15 @@ class AgentWork:
                 if admission is not None:
                     await admission(session)
                 # With files of a conversation it holds what that one holds.
-                began_at = None if request.conversation_files is None else await conversation_began(session, request.conversation_files.thread_id)
+                began = [] if request.conversation_files is None else [await conversation_began(session, request.conversation_files.thread_id)]
+                if words_began is not None:
+                    began.append(words_began)
+                # A conversation whose files come along is already counted.
+                counted = request.conversation_files is not None and request.words_from is not None and request.words_from.thread_id == request.conversation_files.thread_id
+                if request.words_from is not None and not counted:
+                    from deerflow.agent_instances.words_from import words_since
+
+                    began += [since for since in await words_since(session, request.words_from, actor.subject_id, request.objective, request.success_criteria) if since is not None]
                 row = AgentWorkRow(
                     id=work_id,
                     instance_id=instance_id,
@@ -710,7 +719,7 @@ class AgentWork:
                     # One made at a set time goes by its task.
                     open_to_everyone=self.opened(parent, open_to_everyone) if timed_work_id is None else None,
                     news_from=datetime.now(UTC) if timed_work_id is None else None,
-                    began_at=began_at,
+                    began_at=min(began, default=None),
                 )
                 session.add(row)
                 snapshot = await self._event(session, actor, row, request, "delegate")

@@ -29,6 +29,7 @@ from sqlalchemy.orm import Session
 
 from deerflow.agents.memory.backends.deermem.deermem.core.choose import OTHERS_TOO, Stored
 from deerflow.agents.memory.backends.deermem.deermem.core.paths import DEFAULT_AGENT_BUCKET, validate_agent_name
+from deerflow.agents.memory.backends.deermem.deermem.core.relevance import cutter
 from deerflow.agents.memory.backends.deermem.deermem.core.storage import (
     DOCUMENT_VERSION,
     MemoryCleared,
@@ -41,13 +42,14 @@ from deerflow.agents.memory.backends.deermem.deermem.core.storage import (
     handed_over_at,
 )
 from deerflow.agents.memory.clearings import not_older
-from deerflow.agents.memory.database_pool import WAIT_SECONDS, MemoryPool, close_pool, pool_of
+from deerflow.agents.memory.database_pool import WAIT_SECONDS, MemoryPool, MemoryUnavailable, close_pool, pool_of
 from deerflow.agents.memory.item_storage import ItemStorage, at_its_turn, importing
 from deerflow.agents.memory.manager import OTHERS, OWN, OWN_MEMORY_ONLY_KEY, MemoryManagerError, MemoryNotTheirs, MemoryReader, PersonMemoryName, Readable, reads_others
 from deerflow.config.database_config import DatabaseConfig
 from deerflow.config.memory_config import MemoryConfig
-from deerflow.persistence import memory_items, memory_uses
+from deerflow.persistence import memory_items, memory_uses, memory_words
 from deerflow.persistence.agent_instances.model import AgentInstanceRow
+from deerflow.persistence.engine import bring_schema_up_to_date
 from deerflow.persistence.memory_clearings import WHOLE, MemoryClearingRow, memory_name, read_now
 from deerflow.persistence.memory_item_fields import for_person, for_run
 from deerflow.persistence.memory_items import Held, Memory, PersonMemoryMarkRow, of_person
@@ -90,6 +92,22 @@ def storage_hook(memory: MemoryConfig) -> dict[str, Any]:
     return {"make_storage": lambda config: _storage_at(database, config)}
 
 
+def people_in_database() -> bool:
+    """For a tool that works on memory files: whether the installation's settings keep people's memories elsewhere.
+
+    Without settings it is files. Settings that are there but cannot be read raise.
+    """
+    if not PEOPLE_MOVED:
+        return False
+    from deerflow.config.app_config import get_app_config
+
+    try:
+        config = get_app_config()
+    except FileNotFoundError:
+        return False
+    return kept_in_database(config.memory, config.database)
+
+
 def _storage_at(database: DatabaseConfig, config: Any) -> MemoryStorage:
     """The storage in this database. Nothing is asked of it yet, but its address or driver can be unusable.
 
@@ -97,11 +115,23 @@ def _storage_at(database: DatabaseConfig, config: Any) -> MemoryStorage:
     a memory, unless its settings say that it must have one.
     """
     try:
-        return DatabaseMemoryStorage(config, pool_of(database.app_sync_sqlalchemy_url))
+        return DatabaseMemoryStorage(config, pool_of(database.app_sync_sqlalchemy_url), prepare=functools.partial(_prepare, database))
     except Exception as error:  # noqa: BLE001 -- whatever it is, it can hold the address and its password
         failed = type(error).__name__
     logger.warning("The database of people's memories cannot be used (%s)", failed)
     raise MemoryManagerError("The database of people's memories cannot be used")
+
+
+def _prepare(database: DatabaseConfig) -> None:
+    """A program without the Gateway brings the database up to date before it uses it; it moves nothing."""
+    try:
+        bring_schema_up_to_date(database)
+    except Exception as error:  # noqa: BLE001 -- whatever it is, it can hold the address and its password
+        failed = type(error).__name__
+    else:
+        return
+    logger.warning("The database of people's memories cannot be brought up to date (%s)", failed)
+    raise MemoryUnavailable("The database of people's memories cannot be used")
 
 
 # --- who may ---------------------------------------------------------------------------------
@@ -113,10 +143,13 @@ class PeoplesMemories:
     The note of a use goes past this: it adds no row and waits for nobody's on PostgreSQL.
     """
 
-    def __init__(self, pool: MemoryPool) -> None:
+    def __init__(self, pool: MemoryPool, prepare: Callable[[], None] = lambda: None) -> None:
         self.pool = pool
+        # Before each transaction, on the caller's thread and outside its time limit.
+        self._prepare = prepare
 
     def read[T](self, work: Callable[[Session], T]) -> T:
+        self._prepare()
         return self.pool.read(work)
 
     def write[T](self, user_id: str, work: Callable[[Session], T], *, with_synth: str | None = None, seconds: float = WAIT_SECONDS) -> T:
@@ -133,6 +166,7 @@ class PeoplesMemories:
                     raise MemoryOwnerGone("Nothing more is remembered with this synth")
             return work(session)
 
+        self._prepare()
         return self.pool.write(admitted, seconds=seconds)
 
     def empty[T](self, user_id: str, work: Callable[[Session], T]) -> T:
@@ -142,6 +176,7 @@ class PeoplesMemories:
             session.execute(select(UserRow.id).where(UserRow.id == user_id).with_for_update(read=True))
             return work(session)
 
+        self._prepare()
         return self.pool.write(held)
 
 
@@ -226,6 +261,7 @@ class StillThere(NamedTuple):
     id: str
     text: str
     used_at: datetime
+    avoid: str
 
 
 class DatabaseMemoryStorage(ItemStorage):
@@ -237,10 +273,11 @@ class DatabaseMemoryStorage(ItemStorage):
 
     # Clearing and importing set their time themselves.
     records_clearings = True
+    short_lived = True
 
-    def __init__(self, config: Any, pool: MemoryPool) -> None:
+    def __init__(self, config: Any, pool: MemoryPool, *, prepare: Callable[[], None] = lambda: None) -> None:
         self._config = config
-        self._people = PeoplesMemories(pool)
+        self._people = PeoplesMemories(pool, prepare)
         # Touches no file until it is asked. The search index is about people, so it has none.
         self._nobodys = create_storage(config.model_copy(update={"retrieval_adapter": ""}))
         self._reader = MemoryReader()
@@ -274,6 +311,10 @@ class DatabaseMemoryStorage(ItemStorage):
     @property
     def _thread(self) -> str | None:
         return self._reader.thread
+
+    @property
+    def _finds_all(self) -> bool:
+        return self._reads_others
 
     @property
     def _see(self) -> Callable[[Mapping[str, Any]], dict[str, Any]]:
@@ -428,7 +469,11 @@ class DatabaseMemoryStorage(ItemStorage):
                 "deletedFactIds": [str(key) for key in change_set.get("deletes") or []],
             }
 
-        return self._admitted(store, agent_name, user_id, write=True, accounts=(asked.by_id,) if asked else ())
+        applied = self._admitted(store, agent_name, user_id, write=True, accounts=(asked.by_id,) if asked else ())
+        if asked and change_set.get("upserts"):
+            # Too many texts to cut them all in the change.
+            self._store_words(agent_name, user_id)
+        return applied
 
     @_of_somebody
     def save(self, memory_data: dict[str, Any], agent_name: str | None = None, *, user_id: str, expected_revision: int | None = None) -> bool:
@@ -555,6 +600,19 @@ class DatabaseMemoryStorage(ItemStorage):
 
     # --- a conversation's copy --------------------------------------------------------------
 
+    def _store_words(self, agent_name: str | None, user_id: str) -> None:
+        self._store_words_of(_memory(user_id, agent_name))
+
+    def _store_words_of(self, memory: Memory) -> None:
+        pool = self._people.pool
+        memory_words.store_behind(pool, memory, lambda work, *, write: pool.write(work) if write else pool.read(work))
+
+    def _want_words(self, rows: Sequence[Any], agent_name: str | None, user_id: str) -> None:
+        """Each memory asks for its own; *rows* can be of several."""
+        by, memory = cutter(), _memory(user_id, agent_name)
+        for agent in sorted({row.agent_name for row in rows if row.cutter != by}):
+            self._store_words_of(memory._replace(agent_name=agent))
+
     def _known_by(self, row: Any) -> str:
         """The id a run knows this row's item by, as ``_named_by`` gives it."""
         return row.id if self._own is None or row.agent_name == self._own.agent_name else f"{row.id}{_IN}{row.agent_name or DEFAULT_AGENT_BUCKET}"
@@ -564,7 +622,7 @@ class DatabaseMemoryStorage(ItemStorage):
         memory, among_all = self._allowed(user_id, agent_name), self._reads_others
         cleared, rows = self._people.read(lambda session: (_cleared_mark(session, user_id, agent_name), session.execute(memory_items.to_choose(memory, earlier=earlier, among_all=among_all)).all()))
         others = (OTHERS_TOO, *sorted({row.agent_name for row in rows} - {memory.agent_name})) if among_all else ()
-        return self._stored(memory.agent_name, rows, cleared, earlier=earlier, key=lambda row: (row.agent_name, self._known_by(row)), others=others)
+        return self._stored(memory.agent_name, rows, cleared, earlier=earlier, agent_name=agent_name, user_id=user_id, key=lambda row: (row.agent_name, self._known_by(row)), others=others)
 
     def look_at_copy(self, ids: Collection[str], *, agent_name: str | None = None, user_id: str) -> tuple[str, Sequence[StillThere]]:
         """The mark of the last clearing, and those of *ids* that this run still finds and that have not run out.
@@ -576,7 +634,7 @@ class DatabaseMemoryStorage(ItemStorage):
         agents = {memory_name(agent) if named else memory.agent_name for _id, named, agent in parts} if self._reads_others else set()
         asked = memory_items.still_there(memory, {plain for plain, _named, _agent in parts}, now=datetime.now(UTC), agents=None if agents <= {memory.agent_name} else agents)
         cleared, rows = self._people.read(lambda session: (_cleared_mark(session, user_id, agent_name), session.execute(asked).all() if known else []))
-        found = (StillThere(self._known_by(row), row.text, row.used_at) for row in rows)
+        found = (StillThere(self._known_by(row), row.text, row.used_at, row.avoid) for row in rows)
         return cleared, [item for item in found if item.id in known]
 
     def note_given(self, used: Mapping[str, datetime], *, agent_name: str | None = None, user_id: str) -> None:

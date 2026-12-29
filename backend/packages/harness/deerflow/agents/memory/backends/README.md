@@ -121,11 +121,11 @@ If yours does:
 - Return facts as `search` does, each with `memory`: the name it was asked under, or the first one where several name one memory. Only your backend knows which names are the same place; count it once.
 - Leave out `source` for a fact of an instance's memory. It can be the id of a conversation.
 - Rank all facts by the same rule, and let only facts of `memories` influence it. Shuffling `memories` must give the same facts in the same order; only `memory` may differ, for a place named twice.
-- A backend without `bind` and `remove` reads an instance's memory with `instance_readers[instance_id]()`, which returns what `get_memory` returns. The host admits each read; let what it raises through. Fail when a memory cannot be read: never answer with a part.
+- A backend without `bind` and `remove` reads an instance's memory with `instance_readers[instance_id]()`, which returns what `get_memory` returns. A backend that keeps rows can take `to_rank()` and `found(rows)` of the same reader instead. The host admits each read; let what it raises through. Fail when a memory cannot be read: never answer with a part.
 - Change nothing: no count of use either.
 - Do not check who asks. `deerflow/agent_instances/memory_search.py` does, and nothing else calls you. It calls from a worker thread. What its own callers have to see to (kind of sign-in, permissions, event loop) is in `deerflow/agent_instances/AGENTS.md`.
 
-DeerMem reads each memory as `get_memory` does and uses `lexical_relevance` alone (no index, no `retrieval_*` setting): facts above zero, the more relevant first, then the more confident, then by memory and id.
+DeerMem reads a memory in the database with `to_rank` of its reader or storage and any other one as `get_memory` does, and uses `rank_items` alone (no index, no `retrieval_*` setting): facts that match, the more relevant first, then the more confident, then by memory and id.
 
 A backend that overrides `search_memories` also gives runs in the middleware mode `memory_search`. That tool calls `look_up(query, top_k, *, user_id, agent_name)`, by default your `search`. The model is told whether nothing was found or nothing could be read, so override `look_up` if your `search` answers a failed read with an empty list, and raise `MemoryReadError` there.
 

@@ -643,7 +643,7 @@ async def test_every_use_of_a_synths_memory_is_admitted_by_the_same_checks(shop)
         "record_capacity_eviction": lambda: storage.record_capacity_eviction(decision, max_facts=1, **scope),
     }
     own = {name for name, value in {**vars(ItemStorage), **vars(SqlMemoryStorage)}.items() if callable(value) and not name.startswith("_")}
-    # The first three read nothing, the next goes through the others, and the last two note the time of a use that was admitted.
+    # The first three read nothing, the fourth goes through the others, and the last two note the time of a use that was admitted.
     assert own - set(operations) == {"configure", "as_shown", "found", "replace_from_import", "record_fact_accesses", "note_given"}
     shop.monkeypatch.setattr(InstanceMemory, "admit", admit := MagicMock(side_effect=AgentDenied("closed")))
     shop.statements, in_any_epoch = 0, []

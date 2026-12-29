@@ -14,7 +14,7 @@ from __future__ import annotations
 import hashlib
 from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 #: A person's message, a synth's reply, a page, a file, or not known.
@@ -23,6 +23,10 @@ KINDS = frozenset({PERSON, REPLY, HAND, IMPORT, UNKNOWN})
 HOST_FIELDS = frozenset({"origin", "origins", "earlier", "heldSince"})
 # The field that says that a person typed the item; absent when nobody did.
 BY_HAND = "byHand"
+# When a short-lived item of a person's ends; absent in a lasting one.
+EXPIRES_AT = "expiresAt"
+#: So many short-lived items a memory holds, for so long at most.
+SHORT_LIVED_AT_MOST, SHORT_LIVED_DAYS = 20, 30
 #: So many old texts an item keeps, the one replaced last at the end.
 OLD_TEXTS = 5
 #: So many other origins an item made of several keeps.
@@ -120,6 +124,16 @@ def texts_of_file(value: Any) -> list[dict[str, Any]]:
     return found[::-1]
 
 
+def end_of_file_item(value: Any) -> str | None:
+    """When a short-lived item of a file ends, no later than one made now would. ``None``: it says no time, so the item is lasting."""
+    try:
+        until = datetime.fromisoformat(value)
+        until = until if until.tzinfo else until.replace(tzinfo=UTC)
+        return min(until.astimezone(UTC), datetime.now(UTC) + timedelta(days=SHORT_LIVED_DAYS)).isoformat()
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
 # --- who sees what --------------------------------------------------------------------------
 
 _FOR_RUN = ("id", "content", "category", "categoryExtension", "confidence", "createdAt", "sourceError")
@@ -172,7 +186,7 @@ def for_owner(whole: Mapping[str, Any]) -> dict[str, Any]:
 
 def for_person(whole: Mapping[str, Any]) -> dict[str, Any]:
     """What a person reads of an item of their own memory: everything that is known of it."""
-    found = {**for_owner(whole), **_only(whole, ("origin", "origins"))}
+    found = {**for_owner(whole), **_only(whole, ("origin", "origins", EXPIRES_AT))}
     if whole.get("earlier"):
         found["earlier"] = [{"content": old["text"], "until": old["changed"]["at"], **_only(old, ("origin", "origins", "changed"))} for old in whole["earlier"]]
     return found

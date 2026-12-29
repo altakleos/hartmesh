@@ -140,6 +140,10 @@ for a memory in files `get_context` still formats through `core/prompt.py`.
   `relevance_weight` a name is worth 0.25. A name matches whole words (in Chinese a
   piece of the text). Parts such as "de" or "The" count only if nothing else is left
   of the name, and a common word only with a capital.
+- Cutting texts into words is dear too, so rows keep them (`words`, `cutter`), and
+  `to_choose` cuts one without them once for the whole start. `rank_items` ranks
+  rows with their words for a search too (`search_items` with `relevance_weight`), so
+  accents make no difference there.
 - The diversity penalty compares the best 300 items of a share, and only with items
   that were given.
 - With `old`, the note of the last copy, changed items come first, then the
@@ -149,8 +153,9 @@ for a memory in files `get_context` still formats through `core/prompt.py`.
 - `Choice.used` has the items that count as used: those that fit the message or are
   of a guaranteed category. One given only because there was room does not count, or
   it would look needed for ever.
-- A `Note` holds memory, id and a short hash of each text, never a text.
-  `out_of_date` compares texts, so a category, certainty or newly learned item never
+- A `Note` holds memory, id and a short hash of each text, never a text. What a correction
+  says was wrong (`Item.avoid`) has a hash of its own beside it, as the model reads it too.
+  `out_of_date` compares these, so a category alone, certainty or newly learned item never
   replaces a copy. Leave items that have run out by now out of its `texts`. After a failed read keep the old note with `missing=True`, so that
   the next copy still knows what to keep.
 
@@ -192,7 +197,9 @@ At each start of a run `agents/memory/copies.py` compares the note with the memo
 - `note_given` counts what a run was given (`Choice.used`) as used, once a day, behind
   the run.
 - A backend that stores single items overrides `context_with_note`; the default gives
-  `get_context` and no note.
+  `get_context` and no note. Such a backend may answer a failed read with nothing. So an
+  empty answer also counts as `missing` in a conversation that held a copy, and each run asks again
+  until there is a text; after a real clearing that is once something is remembered.
 
 ## Extraction cost gate and model hints
 
@@ -355,6 +362,26 @@ said before a branch was made, is handed over.
 
 Tests: `tests/test_person_reads_all_memories.py`, `test_learning_over_all_memories.py` and
 `test_choice_over_all_memories.py`.
+
+## Items kept for a time
+
+Only a person's own memories in rows (`memory_items.takes_short_lived`); a synth's takes none.
+
+- The learning step stores what passes the write gate but for `durability: temporary` with
+  an end (`expiresAt`): the model's `expected_valid_days`, 30 at most. A lasting item never
+  becomes one that ends. One that ends becomes lasting when it is changed or typed on a
+  page, or learned as lasting from what a person said. Review and merging pass it by.
+- A memory holds 20 at most; the oldest goes. They count toward no other limit.
+- One that has run out is in no read (`memory_items.where` and `all_of` leave it out) and
+  its row goes with the next learning step or import (`drop_run_out`). Neither is a deletion.
+- A download gives `expiresAt`, and an import keeps it, no later than 30 days ahead. A
+  memory in files drops it.
+
+No written summary: the step writes none into rows, no run reads one, and an import
+drops those of the file.
+
+A program without the Gateway brings the schema up to date before its first use of such a
+memory (`engine.bring_schema_up_to_date`), once for each process, and moves nothing.
 
 ## Memories by name
 

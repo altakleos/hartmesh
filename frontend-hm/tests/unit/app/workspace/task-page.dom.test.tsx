@@ -936,6 +936,31 @@ describe("what its owner does with it", () => {
     expect(location.search).toBe("?new=1");
   });
 
+  test("a task made from a suggestion says whose words it holds", async () => {
+    given(
+      {},
+      {
+        piece: reported({
+          suggestion: { id: "s", statement: "Count the crates" },
+        }),
+      },
+    );
+    await open();
+    fireEvent.click(
+      await screen.findByRole("button", { name: "New task from this" }),
+    );
+    expect(await screen.findByDisplayValue("Count the crates")).toBeTruthy();
+    press("Start");
+    await waitFor(() => expect(acted()).not.toEqual([]));
+    expect(acted()[0]!.body).toMatchObject({
+      words_from: {
+        work_id: server.work!.id,
+        suggestion: true,
+        unaltered: ["words"],
+      },
+    });
+  });
+
   test.each([
     ["goes on", () => new Promise<Response>(() => undefined)],
     ["fails", () => Promise.resolve(json({ detail: "x" }, 500))],

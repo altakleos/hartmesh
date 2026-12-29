@@ -82,6 +82,9 @@ INSTRUCTION = """How facts and messages are numbered here, and how to answer. Wh
 - Name a fact in one entry only. If one fact becomes two, one of them replaces it and the other is a new fact.
 - The manner in which a person likes to get answers or to work has the category "preference", not "cognitive" or "behavior".
 - There is no summary: leave out "user" and "history"."""  # noqa: E501
+#: Added for a person's memory, which keeps such facts for a time.
+SHORT_LIVED = """- What matters to the person at present and will not stay true for long is stored too, for a short time: scope "user", durability "temporary", and "expected_valid_days" with the number of days it is likely to hold, 30 at most. Only what a person says about their present situation is meant: what you are unsure of, what is one-off or vague, and what matters in this conversation or one project alone is not stored, so give it scope "thread", whatever another rule says about "temporary".
+- A listed fact with "temporary" is such a fact. If it is stated as something lasting, give it again as a new fact with durability "durable" and "repeats"."""  # noqa: E501
 #: After what the host adds of a list of its own, such as a project's.
 OTHER_IDS = 'Facts of a separate list have no number: use the "id" they are listed with.'
 
@@ -214,6 +217,9 @@ def _due_since(stored: StoredItem, config: Any) -> datetime | None:
     item = stored.item
     if item.get("byHand") or item.get("category") in config.staleness_protected_categories:
         return None
+    if item.get("expiresAt"):
+        # It runs out without a review.
+        return None
     if stored.review_at is not None:
         return stored.review_at
     since = _parse_fact_datetime(item.get("lastConfirmedAt", "")) or _parse_fact_datetime(item.get("createdAt", ""))
@@ -235,7 +241,7 @@ def _groups(items: Mapping[int, dict[str, Any]], config: Any) -> dict[str, list[
     """Which of the shown items may be merged, by category, the largest group first. Nothing a person typed."""
     if not config.consolidation_enabled:
         return {}
-    candidates = _select_consolidation_candidates({"facts": [{**item, "id": number} for number, item in items.items() if not item.get("byHand")]}, config)
+    candidates = _select_consolidation_candidates({"facts": [{**item, "id": number} for number, item in items.items() if not item.get("byHand") and not item.get("expiresAt")]}, config)
     largest = sorted(candidates.items(), key=lambda group: (-len(group[1]), group[0]))[: config.consolidation_max_groups_per_cycle]
     return {category: [fact["id"] for fact in group[: config.consolidation_max_sources]] for category, group in largest}
 
@@ -284,6 +290,8 @@ def facts_text(shown: Shown) -> str:
             "confidence": item.get("confidence"),
             "date": str(item.get("createdAt") or "")[:10],
         }
+        if item.get("expiresAt"):
+            line["temporary"] = True
         if number in shown.others:
             line["memory_of"] = shown.others[number]
         if item.get("earlier"):
@@ -314,8 +322,8 @@ def sections(shown: Shown, config: Any, *, prompts_dir: str | None, agent_name: 
 OTHERS_NOTE = '- A fact with "memory_of" was learned by the person\'s main chat or by another of their agents. What it says is known here as well: do not store it again, and correct or remove it as you would any other.'
 
 
-def instruction(shown: Shown) -> str:
-    return f"{INSTRUCTION}\n{OTHERS_NOTE}" if shown.others else INSTRUCTION
+def instruction(shown: Shown, *, short_lived: bool = False) -> str:
+    return "\n".join([INSTRUCTION, *([SHORT_LIVED] if short_lived else []), *([OTHERS_NOTE] if shown.others else [])])
 
 
 def tag_note(conversation: Conversation) -> str:
@@ -659,6 +667,8 @@ class NewText:
     restates: str | None = None
     covered: bool = False
     near: str | None = None
+    #: It holds for a time only; ``more`` says for how many days.
+    short: bool = False
 
 
 class Removal(NamedTuple):
@@ -695,6 +705,8 @@ class Lesson:
     texts: dict[str, str]
     revisions: dict[str, int]
     gives_way: list[str | int]
+    #: When the items were read for the model; what had not run out then can still be said again or corrected.
+    seen_at: datetime | None = None
 
     @property
     def people(self) -> set[str]:
@@ -709,12 +721,13 @@ def _cut(text: str, size: int) -> str:
 class _Judge:
     """Holds an answer against the installation's settings, and counts what they leave out."""
 
-    def __init__(self, answer: Answer, shown: Shown, conversation: Conversation, items: Sequence[StoredItem], config: Any, now: datetime):
+    def __init__(self, answer: Answer, shown: Shown, conversation: Conversation, items: Sequence[StoredItem], config: Any, now: datetime, short_lived: bool):
         self.answer, self.conversation, self.config, self.now = answer, conversation, config, now
+        self.short_lived = short_lived
         self.review = [shown.items[number] for number in shown.review]
         self.items = {stored.key: stored.item for stored in items}
-        # The limit is of one memory.
-        self.own = {stored.key: stored.item for stored in items if stored.of is None}
+        # The limit is of one memory, and of its lasting items.
+        self.own = {stored.key: stored.item for stored in items if stored.of is None and not stored.item.get("expiresAt")}
         # No text may keep itself out of its review for longer than that.
         self.longest = int(config.staleness_age_days * config.staleness_max_lifetime_multiplier)
         self.rejected = {
@@ -730,6 +743,9 @@ class _Judge:
             self.rejected[kind][reason] += 1
         return reason is None
 
+    def short(self, entry: New) -> bool:
+        return self.short_lived and _normalize_gate_label(entry.fact.get("durability")) == "temporary"
+
     def accepted(self) -> dict[int, New]:
         """The new texts by their places in the answer. Both filters count, whatever the other one says."""
         found = {}
@@ -737,7 +753,9 @@ class _Judge:
             if entry is not None:
                 sure = entry.fact["confidence"] >= self.config.fact_confidence_threshold
                 self.sure += sure
-                if self.passes("facts", _fact_scope_gate_reason(entry.fact)) and sure:
+                # For a time is allowed where the memory keeps such facts; its other labels count as for any.
+                labels = {**entry.fact, "durability": "durable"} if self.short(entry) else entry.fact
+                if self.passes("facts", _fact_scope_gate_reason(labels)) and sure:
                     found[place] = entry
         return found
 
@@ -753,7 +771,8 @@ class _Judge:
                 replaces.setdefault(entry.replacement, []).append(entry)
 
         leaving = {entry.id for entry in (*self.answer.removed, *self.answer.outdated)}
-        targets = [fact for item_id, fact in self.items.items() if item_id not in leaving] if self.config.fact_dedup_enabled else []
+        # A lasting text must not be taken for one that ends.
+        targets = [fact for item_id, fact in self.items.items() if item_id not in leaving and not fact.get("expiresAt")] if self.config.fact_dedup_enabled else []
         keys = {_fact_content_key(fact["content"]) for fact in targets}
         new: list[NewText] = []
         for place, entry in accepted.items():
@@ -772,8 +791,9 @@ class _Judge:
                 continue
             said = self.conversation.origin({*entry.messages, *(number for removal in instead for number in removal.messages)})
             relations = {"replaces": tuple(removal.id for removal in instead), "repeats": entry.repeats, "restates": entry.restates, "covered": entry.covered}
-            new.append(NewText(fact["content"], fact["category"], fact["confidence"], more, said, near=near and near["id"], **relations))
-            if self.config.fact_dedup_enabled and near is None and not instead and not entry.repeats and not entry.restates:
+            short = self.short(entry)
+            new.append(NewText(fact["content"], fact["category"], fact["confidence"], more, said, near=near and near["id"], short=short, **relations))
+            if self.config.fact_dedup_enabled and near is None and not instead and not entry.repeats and not entry.restates and not short:
                 targets.append({"id": len(new) - 1, "content": fact["content"], "category": fact["category"]})
                 keys.add(key)
         return new, removed
@@ -824,7 +844,7 @@ class _Judge:
 
     def gives_way(self, new: Sequence[NewText], order: Callable[[list[dict[str, Any]], int], list[Any]]) -> list[str | int]:
         """What the installation's policy drops first of all that would be there. Nobody's typing, and nothing this answer is about."""
-        places = [place for place, entry in enumerate(new) if not (entry.replaces or entry.repeats or entry.restates or entry.near)]
+        places = [place for place, entry in enumerate(new) if not (entry.replaces or entry.repeats or entry.restates or entry.near or entry.short)]
         room = self.config.max_facts
         if len(self.own) + len(places) <= room:
             return []
@@ -840,9 +860,11 @@ def _iso(moment: datetime) -> str:
     return moment.astimezone(UTC).isoformat().removesuffix("+00:00") + "Z"
 
 
-def lesson_of(answer: Answer, shown: Shown, conversation: Conversation, items: Sequence[StoredItem], config: Any, *, order: Callable[[list[dict[str, Any]], int], list[Any]], metrics: dict[str, Any], now: datetime) -> Lesson:
+def lesson_of(
+    answer: Answer, shown: Shown, conversation: Conversation, items: Sequence[StoredItem], config: Any, *, order: Callable[[list[dict[str, Any]], int], list[Any]], metrics: dict[str, Any], now: datetime, short_lived: bool = False
+) -> Lesson:
     """What the installation's settings leave of an answer to *items*. *order* gives the ids that go, the first one first, if only so many facts may stay."""
-    judge = _Judge(answer, shown, conversation, items, config, now)
+    judge = _Judge(answer, shown, conversation, items, config, now, short_lived)
     new, removed = judge.changes()
     named = {item["id"] for item in shown.items.values()} | {entry.near for entry in new if entry.near}
     lesson = Lesson(

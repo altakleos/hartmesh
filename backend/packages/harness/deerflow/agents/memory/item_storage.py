@@ -19,11 +19,12 @@ from sqlalchemy.orm import Session
 
 from deerflow.agents.memory.backends.deermem.deermem.core.choose import Item, Key, Stored, digest
 from deerflow.agents.memory.backends.deermem.deermem.core.learn import StoredItem
+from deerflow.agents.memory.backends.deermem.deermem.core.relevance import cutter, stored_words
 from deerflow.agents.memory.backends.deermem.deermem.core.storage import MemoryStorage
 from deerflow.agents.memory.manager import PersonMemoryName
 from deerflow.agents.memory.pages import Entry, MemoryPage, cut, mark_of, searched
 from deerflow.persistence import memory_items, memory_learned
-from deerflow.persistence.memory_item_fields import HAND, IMPORT, REPLY, Origin, for_run, known_origin
+from deerflow.persistence.memory_item_fields import EXPIRES_AT, HAND, IMPORT, REPLY, Origin, end_of_file_item, for_run, known_origin
 from deerflow.persistence.memory_items import Held, Memory, MemoryItemRow
 from deerflow.persistence.thread_meta.beginning import OLD, beginning_of
 from deerflow.persistence.thread_meta.model import ThreadMetaRow
@@ -44,6 +45,8 @@ class ItemStorage(MemoryStorage):
     """The calls on single items, for one kind of memory. Its subclass gives the methods that raise here."""
 
     keeps_items = True
+    #: Whether items that hold for a time are kept: in a person's memory only.
+    short_lived = False
     _config: Any
 
     # ── What the subclass says ───────────────────────────────────────────
@@ -84,6 +87,15 @@ class ItemStorage(MemoryStorage):
     def _named_by(self, memory: Memory, item: dict[str, Any]) -> dict[str, Any]:
         """An item of *memory* under the id its reader knows it by."""
         return item
+
+    @property
+    def _finds_all(self) -> bool:
+        """Whether a search is over all memories of the person."""
+        return False
+
+    def _store_words(self, agent_name: str | None, user_id: str | None) -> None:
+        """Have the words that are missing here stored behind the caller, by ``memory_words.store_behind``."""
+        raise NotImplementedError
 
     # ── For whom it is bound ─────────────────────────────────────────────
     def as_shown(self, item: Mapping[str, Any]) -> dict[str, Any]:
@@ -223,7 +235,7 @@ class ItemStorage(MemoryStorage):
                 **memory_data,
                 "user": {},
                 "history": {},
-                **({"facts": [{**fact, "source": "import"} if isinstance(fact, dict) else fact for fact in facts]} if isinstance(facts, list) else {}),
+                **({"facts": self._of_file(facts)} if isinstance(facts, list) else {}),
             }
         token = importing.set(True)
         try:
@@ -232,34 +244,65 @@ class ItemStorage(MemoryStorage):
             importing.reset(token)
         return {**document, "facts": [self.as_shown(item) for item in document["facts"]]}
 
-    # ── A run's choice ───────────────────────────────────────────────────
-    @staticmethod
-    def _stored(name: str, rows: Sequence[Any], cleared: str, *, earlier: bool, key: Callable[[Any], Key] | None = None, others: tuple[str, ...] = ()) -> Stored:
+    def _of_file(self, facts: list[Any]) -> list[Any]:
+        """The facts of a file as this memory takes them. A short-lived one that has run out is left out."""
+        found, now = [], datetime.now(UTC).isoformat()
+        for fact in facts:
+            if not isinstance(fact, dict):
+                found.append(fact)
+                continue
+            fact = {**fact, "source": "import"}
+            ends = end_of_file_item(fact.pop(EXPIRES_AT, None)) if self.short_lived else None
+            if ends is None:
+                found.append(fact)
+            elif ends > now:
+                found.append({**fact, EXPIRES_AT: ends})
+        return found
+
+    # ── A run's choice, and a search ─────────────────────────────────────
+    def _stored(
+        self,
+        name: str,
+        rows: Sequence[Any],
+        cleared: str,
+        *,
+        earlier: bool,
+        agent_name: str | None = None,
+        user_id: str | None = None,
+        key: Callable[[Any], Key] | None = None,
+        others: tuple[str, ...] = (),
+    ) -> Stored:
         """The rows of ``memory_items.to_choose`` as the choice takes them. *cleared* changes with every clearing.
 
         *key* says in which memory a row is, and its id for this reader, where there are *others*.
         """
-        key = key or (lambda row: (name, row.id))
-        items = tuple(Item(*key(row), row.text, row.category, row.confidence, row.used_at, by_hand=row.by_hand, made_on=row.made_at.date(), expires_at=row.expires_at, words=row.words or None, cutter=row.cutter or None) for row in rows)
-        avoid = {key(row): row.avoid for row in rows if row.avoid and row.avoid.strip()}
+        self._want_words(rows, agent_name, user_id)
+        by, items, key = cutter(), [], key or (lambda row: (name, row.id))
+        for row in rows:
+            _id, text, category, confidence, used_at, by_hand, made_at, words, cut_by, avoid, *_more = row
+            # What has no words is cut here, once for all that compare them.
+            items.append(Item(*key(row), text, category, confidence, used_at, by_hand, made_at.date(), None, words if cut_by == by else stored_words(text), by, avoid))
         old = {key(row): tuple(digest(text["text"]) for text in json.loads(row.earlier)) for row in rows if row.earlier} if earlier else {}
-        return Stored(name, items, cleared, avoid, old, others)
+        return Stored(name, tuple(items), cleared, old, others)
 
-    # ── A search ─────────────────────────────────────────────────────────
     def to_rank(self, *, agent_name: str | None = None, user_id: str | None = None) -> Sequence[Any]:
-        """All items that have not run out, as ``relevance.rank_items`` takes them, by one statement. ``found`` makes items of the few that are wanted.
-
-        A run searches all memories it reads; a page only the one it shows.
-        """
-        row = MemoryItemRow
+        """All items that have not run out, as ``relevance.rank_items`` takes them. ``found`` makes items of the few that are wanted."""
+        row, among_all = MemoryItemRow, self._finds_all
         also = (row.n.label("key"), row.words, row.cutter, row.expires_at, row.instance_id, row.user_id, row.agent_name)
-        rows = self._admitted(lambda session, held: memory_items.read_rows(session, held.memory, also=also, among_all=held.among_all and not self._typed), agent_name, user_id, write=False)
+        rows = self._admitted(lambda session, held: memory_items.read_rows(session, held.memory, also=also, among_all=among_all), agent_name, user_id, write=False)
         now = datetime.now(UTC)
-        return [row for row in rows if not (row.expires_at and row.expires_at <= now)]
+        rows = [row for row in rows if not (row.expires_at and row.expires_at <= now)]
+        self._want_words(rows, agent_name, user_id)
+        return rows
 
     def found(self, rows: Sequence[Any]) -> list[dict[str, Any]]:
         """What this reader may see of the items in these rows of ``to_rank``, in their order. It reads nothing."""
         return [self.as_shown(self._named_by(Memory(row.instance_id, row.user_id, row.agent_name), item)) for row, item in zip(rows, memory_items.items_of(rows), strict=True)]
+
+    def _want_words(self, rows: Sequence[Any], agent_name: str | None, user_id: str | None) -> None:
+        by = cutter()
+        if any(row.cutter != by for row in rows):
+            self._store_words(agent_name, user_id)
 
     # ── Use ──────────────────────────────────────────────────────────────
     def get_fact_usage(self, *, agent_name, user_id=None):

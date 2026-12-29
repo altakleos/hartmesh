@@ -31,15 +31,13 @@ from pydantic import ValidationError
 
 from deerflow.agents.memory import reach
 from deerflow.agents.memory.lookups import run_lookups
-from deerflow.agents.memory.manager import OTHERS, MemoryManager, MemoryManagerError, MemoryReadError, backend_can_look_up, memory_read_failures_are_fatal
+from deerflow.agents.memory.manager import OTHERS, QUESTION_CHARS, MemoryManager, MemoryManagerError, MemoryReadError, backend_can_look_up, memory_read_failures_are_fatal
 from deerflow.config.memory_config import MemoryConfig, get_memory_config
 from deerflow.runtime.user_context import resolve_runtime_user_id
 from deerflow.tools.types import Runtime
 
 logger = logging.getLogger(__name__)
 
-# A ranking takes seconds for a question of thousands of words.
-_QUESTION_CHARS = 2_000
 # As much as another tool's result may have before a file takes the rest (``tool_output``).
 _ANSWER_CHARS = 12_000
 # One search in the usual mode.
@@ -150,7 +148,7 @@ def memory_search_tool(
 
     Args:
         query: Natural language query to match against fact content.
-            Case-insensitive substring matching.
+            Name the words that the fact is likely to contain, in any case.
         category: Optional category filter (e.g. "preference", "correction",
             "context"). Only facts with this exact category are returned.
         limit: Maximum results to return (default 10).
@@ -178,7 +176,7 @@ def _search(runtime: Runtime, *, query: str, category: str | None, limit: int) -
     try:
         manager = _of_run(runtime, user_id=user_id, agent_name=agent_name)
         results = manager.search(
-            query[:_QUESTION_CHARS],
+            query[:QUESTION_CHARS],
             top_k=limit,
             user_id=user_id,
             agent_name=agent_name,
@@ -224,7 +222,7 @@ def search_for_run(runtime: Runtime, query: str, limit: int = _MOST_RESULTS) -> 
     """What a run finds in the memories it may read (``reach.readable``), as it is told to the model. Raises if they cannot be read."""
     agent_name, user_id = _resolve_scope(runtime)
     manager = _of_run(runtime, user_id=user_id, agent_name=agent_name)
-    facts = manager.look_up(query[:_QUESTION_CHARS], limit, user_id=user_id, agent_name=agent_name)
+    facts = manager.look_up(query[:QUESTION_CHARS], limit, user_id=user_id, agent_name=agent_name)
     whose = _whose_in(runtime, manager)
     results = [_told(fact, whose(fact)) for fact in facts if str(fact.get("content") or "").strip()]
     if not results:

@@ -1,5 +1,6 @@
 """Canonical web changes edit only their acknowledged question anchor."""
 
+from datetime import UTC, datetime
 from uuid import uuid4
 
 import pytest
@@ -26,8 +27,6 @@ async def changed_question(e, action, *, notify=None, protected=False):
     e.sender.outbox.clock = e.question_clock.now
     e.channel._now = e.question_clock.now
     if protected:
-        from datetime import UTC, datetime
-
         from deerflow.persistence.telegram_bots.model import TelegramInstancePolicyRow
 
         async with e.db.sessions.begin() as writer:
@@ -36,11 +35,11 @@ async def changed_question(e, action, *, notify=None, protected=False):
     assert await WorkEventDelivery(e.plans).materialize(e.link, identity)
     e.channel._services.work_request_sources = WorkRequestSources(reader=e.reader, outbox=e.plans.outbox, callbacks=e.plans.callbacks)
     message(e.channel.bot.request, identity=3001)
-    e.question_clock.advance(2)
+    e.question_clock.advance_past(datetime.now(UTC), seconds=2)
     assert await e.sender.tick() == 1
     await e.sender.drain()
     assert not e.dispatch_errors, e.dispatch_errors
-    e.question_clock.advance(2)
+    e.question_clock.advance_past(datetime.now(UTC), seconds=2)
     if notify is not None:
         from deerflow.persistence.telegram_bots.model import TelegramPersonSettingsRow
 
@@ -279,7 +278,7 @@ async def test_question_update_refreshes_locale_without_replaying_the_web_action
     assert await e.sender.tick() == 1
     await e.sender.drain()
     message(e.channel.bot.request, "editMessageText", identity=3001)
-    e.question_clock.advance(2)
+    e.question_clock.advance_past(datetime.now(UTC), seconds=2)
     assert await e.sender.tick() == 1
     await e.sender.drain()
     calls = [call for call in e.channel.bot.request.calls if call.endpoint == "editMessageText"]
@@ -288,7 +287,6 @@ async def test_question_update_refreshes_locale_without_replaying_the_web_action
 
 @pytest.mark.asyncio
 async def test_question_update_protection_upgrade_never_edits_new_text_into_old_message(work_delivery):
-    from datetime import UTC, datetime
 
     from app.telegram_bots.work_question_edits import WorkQuestionEdits
     from deerflow.persistence.telegram_bots.model import TelegramInstancePolicyRow
@@ -303,7 +301,7 @@ async def test_question_update_protection_upgrade_never_edits_new_text_into_old_
     message(e.channel.bot.request, "editMessageReplyMarkup", identity=3001)
     message(e.channel.bot.request, identity=3002)
     for _ in range(2):
-        e.question_clock.advance(2)
+        e.question_clock.advance_past(datetime.now(UTC), seconds=2)
         assert await e.sender.tick() == 1
         await e.sender.drain()
     assert not e.dispatch_errors, e.dispatch_errors
@@ -315,7 +313,6 @@ async def test_question_update_protection_upgrade_never_edits_new_text_into_old_
 
 @pytest.mark.asyncio
 async def test_later_terminal_update_follows_acknowledged_protected_replacement(work_delivery):
-    from datetime import UTC, datetime
 
     from app.telegram_bots.work_question_edits import WorkQuestionEdits
     from deerflow.persistence.agent_instances.human_input import HumanInputRequestRow, HumanInputResponseRow
@@ -331,7 +328,7 @@ async def test_later_terminal_update_follows_acknowledged_protected_replacement(
     message(e.channel.bot.request, "editMessageReplyMarkup", identity=3001)
     message(e.channel.bot.request, identity=3002)
     for _ in range(2):
-        e.question_clock.advance(2)
+        e.question_clock.advance_past(datetime.now(UTC), seconds=2)
         assert await e.sender.tick() == 1
         await e.sender.drain()
     async with e.db.sessions() as reader:
@@ -349,7 +346,7 @@ async def test_later_terminal_update_follows_acknowledged_protected_replacement(
         next_id = update.id
     assert await owner.materialize(e.link, next_id)
     message(e.channel.bot.request, "editMessageText", identity=3002)
-    e.question_clock.advance(2)
+    e.question_clock.advance_past(datetime.now(UTC), seconds=2)
     assert await e.sender.tick() == 1
     await e.sender.drain()
     calls = [call for call in e.channel.bot.request.calls if call.endpoint == "editMessageText"]
@@ -555,7 +552,7 @@ async def test_actual_assessment_edits_the_acknowledged_question(work_delivery):
     e.channel._services.work_question_edit_sources = owner
     assert await owner.materialize(e.link, identity)
     message(e.channel.bot.request, "editMessageText", identity=3001)
-    e.question_clock.advance(2)
+    e.question_clock.advance_past(datetime.now(UTC), seconds=2)
     assert await e.sender.tick() == 1
     await e.sender.drain()
     calls = [call for call in e.channel.bot.request.calls if call.endpoint == "editMessageText"]
@@ -594,7 +591,6 @@ async def test_question_update_acknowledgement_requires_complete_typed_receipts(
 
 @pytest.mark.asyncio
 async def test_late_protection_upgrade_repairs_only_the_retained_delivery(work_delivery):
-    from datetime import UTC, datetime
 
     from app.telegram_bots.work_question_edits import WorkQuestionEdits
     from deerflow.persistence.telegram_bots.model import TelegramInstancePolicyRow
@@ -615,7 +611,7 @@ async def test_late_protection_upgrade_repairs_only_the_retained_delivery(work_d
     message(e.channel.bot.request, "editMessageReplyMarkup", identity=3001)
     message(e.channel.bot.request, identity=3002)
     for _ in range(2):
-        e.question_clock.advance(2)
+        e.question_clock.advance_past(datetime.now(UTC), seconds=2)
         assert await e.sender.tick() == 1
         await e.sender.drain()
     async with e.db.sessions() as reader:
@@ -667,12 +663,12 @@ async def test_question_updates_never_overwrite_a_later_terminal_footer(work_del
         with pytest.raises(DeliveryRetry):
             await owner.materialize(e.link, latest)
         message(e.channel.bot.request, "editMessageText", identity=3001)
-        e.question_clock.advance(2)
+        e.question_clock.advance_past(datetime.now(UTC), seconds=2)
         assert await e.sender.tick() == 1
         await e.sender.drain()
         assert await owner.materialize(e.link, latest)
     message(e.channel.bot.request, "editMessageText", identity=3001)
-    e.question_clock.advance(2)
+    e.question_clock.advance_past(datetime.now(UTC), seconds=2)
     assert await e.sender.tick() == 1
     await e.sender.drain()
     calls = [call for call in e.channel.bot.request.calls if call.endpoint == "editMessageText"]
@@ -682,7 +678,6 @@ async def test_question_updates_never_overwrite_a_later_terminal_footer(work_del
 
 @pytest.mark.asyncio
 async def test_protected_replacement_cannot_acknowledge_the_old_unprotected_message(work_delivery):
-    from datetime import UTC, datetime
 
     from app.telegram_bots.work_question_edits import WorkQuestionEdits
     from deerflow.persistence.telegram_bots.model import TelegramInstancePolicyRow
@@ -697,7 +692,7 @@ async def test_protected_replacement_cannot_acknowledge_the_old_unprotected_mess
     message(e.channel.bot.request, "editMessageReplyMarkup", identity=3001)
     message(e.channel.bot.request, identity=3001)
     for _ in range(2):
-        e.question_clock.advance(2)
+        e.question_clock.advance_past(datetime.now(UTC), seconds=2)
         assert await e.sender.tick() == 1
         await e.sender.drain()
     async with e.db.sessions() as reader:
@@ -734,12 +729,10 @@ async def test_full_question_keeps_every_character_when_closure_requires_another
     message(e.channel.bot.request, "editMessageReplyMarkup", identity=3001)
     message(e.channel.bot.request, identity=3002)
     for index in range(2):
-        e.question_clock.advance(2)
+        e.question_clock.advance_past(datetime.now(UTC), seconds=2)
         assert await e.sender.tick() == 1
         await e.sender.drain()
         if index == 0 and upgrade:
-            from datetime import UTC, datetime
-
             from deerflow.persistence.telegram_bots.model import TelegramInstancePolicyRow
 
             async with e.db.sessions.begin() as writer:
@@ -749,7 +742,7 @@ async def test_full_question_keeps_every_character_when_closure_requires_another
             assert (await reader.get(TelegramOutboxRow, identity)).state == "pending"
         message(e.channel.bot.request, "editMessageReplyMarkup", identity=3001)
         for _ in range(2):
-            e.question_clock.advance(2)
+            e.question_clock.advance_past(datetime.now(UTC), seconds=2)
             assert await e.sender.tick() == 1
             await e.sender.drain()
     calls = e.channel.bot.request.calls
