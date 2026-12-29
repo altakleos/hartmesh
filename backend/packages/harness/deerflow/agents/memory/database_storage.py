@@ -120,14 +120,20 @@ def _storage_at(database: DatabaseConfig, config: Any) -> MemoryStorage:
 class PeoplesMemories:
     """Who may. ``write`` stores, for a person whose account is not deleted; ``empty`` only takes away. Both hold the account.
 
+    ``read`` with *user_id* refuses a deleted account too: its rows can still be there. Without, the caller asks for itself.
+
     The note of a use goes past this: it adds no row and waits for nobody's on PostgreSQL.
     """
 
     def __init__(self, pool: MemoryPool) -> None:
         self.pool = pool
 
-    def read[T](self, work: Callable[[Session], T]) -> T:
-        return self.pool.read(work)
+    def read[T](self, work: Callable[[Session], T], *, user_id: str | None = None) -> T:
+        def admitted(session: Session) -> T:
+            require_account(session, user_id)
+            return work(session)
+
+        return self.pool.read(work if user_id is None else admitted)
 
     def write[T](self, user_id: str, work: Callable[[Session], T], *, with_synth: str | None = None, seconds: float = WAIT_SECONDS) -> T:
         """Store what *work* does, with the account held, so that its deletion comes before or after.
@@ -299,7 +305,7 @@ class DatabaseMemoryStorage(ItemStorage):
     def _admitted(self, work: Callable[[Session, Held], Any], agent_name: str | None, user_id: str, *, write: bool, accounts: Collection[str] = ()) -> Any:
         memory, among_all, other = self._allowed(user_id, agent_name, write=write), self._reads_others or self._typed, self._item_of is not None
         if not write:
-            return self._people.read(lambda session: work(session, Held(memory, None, among_all=among_all)))
+            return self._people.read(lambda session: work(session, Held(memory, None, among_all=among_all)), user_id=user_id)
 
         def store(session: Session) -> Any:
             people = memory_items.hold_accounts(session, accounts)
@@ -390,7 +396,7 @@ class DatabaseMemoryStorage(ItemStorage):
             return super().read_item(plain, agent_name=agent_name, user_id=user_id)
         row, memory = memory_items.MemoryItemRow, there._item_of
         this = (row.agent_name == memory.agent_name, row.id.in_(memory_items.findable(plain)))
-        found = self._people.read(lambda session: memory_items.read_all(session, memory, *this, whole=True))
+        found = self._people.read(lambda session: memory_items.read_all(session, memory, *this, whole=True), user_id=user_id)
         return self.as_shown(self._named_by(*found[0])) if found else None
 
     @_of_somebody
@@ -398,7 +404,11 @@ class DatabaseMemoryStorage(ItemStorage):
         memory = self._allowed(user_id, agent_name)
         if not self._reads_others:
             return None
-        return [self._named_by(*found) for found in self._people.read(lambda session: memory_items.read_all(session, memory))]
+
+        def read(session: Session) -> Sequence[Any]:
+            return () if _account_gone(session, user_id) else memory_items.read_all(session, memory)
+
+        return [self._named_by(*found) for found in self._people.read(read)]
 
     def _listed(self, agent_name: str | None, user_id: str) -> Sequence[Any]:
         return self._admitted(lambda session, held: memory_items.text_rows(session, held.memory), agent_name, user_id, write=False)
@@ -422,11 +432,7 @@ class DatabaseMemoryStorage(ItemStorage):
         """One item, for somebody who is about to change it."""
         memory = _memory(user_id, agent_name)
 
-        def read(session: Session) -> dict[str, Any] | None:
-            require_account(session, user_id)
-            return next(iter(memory_items.read_items(session, memory, [fact_id])), None)
-
-        return self._people.read(read)
+        return self._people.read(lambda session: next(iter(memory_items.read_items(session, memory, [fact_id])), None), user_id=user_id)
 
     @_of_somebody
     def apply_changes(
@@ -561,7 +567,7 @@ class DatabaseMemoryStorage(ItemStorage):
     def before_extraction(self, user_id: str | None = None) -> None:
         if user_id is None:
             return self._nobodys.before_extraction(None)
-        self._people.read(lambda session: require_account(session, user_id))
+        self._people.read(lambda _session: None, user_id=user_id)
 
     @_of_somebody
     def still_to_learn(self, messages: list[Any], *, agent_name: str | None = None, user_id: str) -> list[Any]:

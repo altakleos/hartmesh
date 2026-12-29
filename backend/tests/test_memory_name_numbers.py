@@ -308,7 +308,7 @@ def test_a_new_agent_does_not_deadlock_with_the_end_of_one_of_two_deletions(url,
 
         async def holding(session, *args, **kwargs):
             if not finishing:
-                finishing.append(asyncio.create_task(made.clearings.finish_deletion("ann", "helper")))
+                finishing.append(asyncio.create_task(made.clearings.finish_deletion("ann", "helper", None)))
                 await _until_one_waits(made)
             await renew(session, *args, **kwargs)
 

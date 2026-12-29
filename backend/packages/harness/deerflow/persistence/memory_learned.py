@@ -25,9 +25,11 @@ from collections.abc import Callable, Iterable
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import and_, delete, func, not_, select
+from sqlalchemy import and_, delete, func, not_, select, type_coerce
 from sqlalchemy.orm import Session
 
+from deerflow.persistence.clock import UtcDateTime
+from deerflow.persistence.memory_clearings import MemoryClearingPendingRow
 from deerflow.persistence.memory_item_fields import HAND, OTHER_ORIGINS, PERSON, UNKNOWN, Origin, same_text
 from deerflow.persistence.memory_items import (
     MERGED,
@@ -92,6 +94,14 @@ def store_lesson(session: Session, held: Held, lesson: Any, *, scope: dict[str, 
     return save.done
 
 
+def _deletion_under_way(session: Session, memory: Memory) -> datetime | None:
+    """When the last deletion of a custom agent began that is not answered yet. Its items are hidden, and a reply may not bring them back meanwhile."""
+    if not memory.user_id or memory.instance_id:
+        return None
+    row = MemoryClearingPendingRow
+    return session.scalar(select(type_coerce(func.max(row.started_at), UtcDateTime)).where(row.user_id == memory.user_id, row.renews))
+
+
 class _Save:
     def __init__(self, session: Session, held: Held, lesson: Any, scope: dict[str, str | None], began: datetime, began_as: str | None, placed: Callable[[str], tuple[Memory, str]]):
         self.session, self.held, self.lesson, self.scope, self.at = session, held, lesson, scope, _now()
@@ -106,7 +116,7 @@ class _Save:
         against += [at for at in cleared if at is not None and began < at and began_as != LAUNCH]
         self.since = max(against, default=None)
         # What one of their memories was cleared of, a reply in another one can still repeat.
-        one_cleared = getattr(shared, "one_cleared_at", None)
+        one_cleared = max(filter(None, (getattr(shared, "one_cleared_at", None), _deletion_under_way(session, held.memory))), default=None)
         self.one_cleared = one_cleared if one_cleared is not None and began < one_cleared else None
         # A timed task goes on in the conversation it began, and what it finds out after the clearing is new.
         self.launched = began_as == LAUNCH

@@ -321,6 +321,17 @@ def test_of_a_cleared_memory_the_others_take_only_what_a_person_said(filled, db,
     assert STEAM in there(db, of_person(ANN))
 
 
+@pytest.mark.parametrize(("deleted", "own_words", "learned"), [(True, False, False), (True, True, True), (False, False, True)], ids=["a reply", "their own words", "only an import"])
+def test_while_an_agent_is_deleted_no_reply_of_another_chat_brings_its_item_back(filled, db, model, deleted, own_words, learned):
+    with db.sf.begin() as session:
+        session.add(MemoryClearingPendingRow(token="t", user_id=ANN, agent_name=BAKER, started_at=NOW, renews=deleted))
+    talk(filled, db, [person(RYE if own_words else "What was it?"), reply(RYE)], lambda _shown: {"newFacts": [new(RYE, 1 if own_words else 2)]}, thread="old", began=NOW - timedelta(days=1))
+    assert (RYE in there(db, of_person(ANN))) is learned
+    # A conversation that began later cannot have heard it.
+    talk(filled, db, [person("And now?"), reply(HEDGE)], lambda _shown: {"newFacts": [new(STEAM, 2)]}, thread="new", began=NOW + timedelta(seconds=1))
+    assert STEAM in there(db, of_person(ANN))
+
+
 @pytest.mark.parametrize(
     ("agent", "of", "refused"),
     [(None, DEFAULT_AGENT_BUCKET, 1), (BAKER, BAKER, 1), (None, None, 1), (BAKER, None, 1), ("newcomer", None, 1), (BAKER, GARDENER, 0), (None, BAKER, 0), (BAKER, DEFAULT_AGENT_BUCKET, 0)],

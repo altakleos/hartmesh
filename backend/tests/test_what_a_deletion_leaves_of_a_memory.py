@@ -1,6 +1,7 @@
 """What is left of people's items in the database when a custom agent or an account is deleted: nothing, and nothing comes back."""
 
 import asyncio
+import inspect
 import logging
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
@@ -8,7 +9,11 @@ from types import SimpleNamespace
 
 import pytest
 import sqlalchemy as sa
+from _agent_e2e_helpers import FakeToolCallingModel
+from fastapi import HTTPException
+from langchain.agents import create_agent
 from langchain_core.messages import AIMessage, HumanMessage
+from pydantic import ValidationError
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
@@ -26,6 +31,7 @@ from deerflow.agents.memory import database_pool, database_storage, reach
 from deerflow.agents.memory.backends.deermem.deermem.core.storage import MemoryCleared, MemoryOwnerGone, _normalize_fact, learning_from
 from deerflow.agents.memory.database_pool import MemoryUnavailable, pool_of
 from deerflow.agents.memory.manager import OTHERS, OWN, MemoryNotTheirs, MemoryReader, PersonMemoryName, Readable
+from deerflow.agents.memory.tools import memory_add_tool
 from deerflow.config import agents_config
 from deerflow.config.database_config import DatabaseConfig
 from deerflow.config.memory_config import MemoryConfig
@@ -81,6 +87,19 @@ def agents(monkeypatch):
     return there
 
 
+@pytest.fixture
+def engine_loop(db, monkeypatch):
+    """What a thread asks of the host's loop is answered from this database."""
+
+    async def answer(ask):
+        async with on_loop(db) as sf:
+            monkeypatch.setattr(record, "open_session_factory", lambda: sf)
+            return await ask()
+
+    monkeypatch.setattr(record, "open_session_factory", lambda: object())
+    monkeypatch.setattr(record, "run_on_engine_loop", lambda ask, timeout: asyncio.run(answer(ask)))
+
+
 def left_behind(db, *, since=timedelta(minutes=11), name=BAKER):
     """A deletion that nobody ended."""
     began = datetime.now(UTC) - since
@@ -132,6 +151,7 @@ def test_a_deletion_left_half_way_is_finished_by_the_next_reader_if_the_agent_is
     if there:
         agents.add((ANN, BAKER))
     began = left_behind(db)
+    age(db, RYE)
     with_record(db, lambda clearings: clearings.read(ANN, BAKER))
     assert texts(filled, BAKER) == ([RYE] if there else []) and pending(db) == 0
     assert clearing(db, BAKER).cleared_at == began
@@ -185,12 +205,12 @@ def test_without_items_in_the_database_the_agents_are_not_asked_about(db, monkey
 
 @pytest.mark.parametrize("since", [timedelta(0), timedelta(minutes=11)], ids=["just now", "long ago"])
 @pytest.mark.parametrize("made_by", ["page", "tool"])
-def test_a_new_agent_of_that_name_starts_with_nothing(filled, db, monkeypatch, since, made_by):
+def test_a_new_agent_of_that_name_starts_with_nothing(filled, db, engine_loop, monkeypatch, since, made_by):
     left_behind(db, since=since)
     made = []
 
     class Store:
-        def owns(self, name, *, user_id):
+        def exists(self, name, *, user_id):
             return False
 
         def get(self, name, *, user_id):
@@ -208,9 +228,8 @@ def test_a_new_agent_of_that_name_starts_with_nothing(filled, db, monkeypatch, s
             await agent_routes._persist_new_agent(body, BAKER, ANN)
 
     def tool():
-        monkeypatch.setattr(record, "open_session_factory", lambda: object())
-        monkeypatch.setattr(record, "run_on_engine_loop", lambda ask, timeout: with_record(db, lambda clearings: clearings.finish_deletion(ANN, BAKER)))
-        runtime = SimpleNamespace(context={"agent_name": BAKER, "user_id": ANN}, tool_call_id="c")
+        accepted(db, "making")
+        runtime = SimpleNamespace(context={"agent_name": BAKER, "user_id": ANN, "thread_id": "making"}, tool_call_id="c")
         answer = setup_agent.func(soul="Bakes", description="Bread", runtime=runtime)
         assert "successfully" in answer.update["messages"][0].content
 
@@ -227,9 +246,15 @@ def a_run(memory, *, run=None, agent_name=BAKER, **more):
     return memory.read_by(MemoryReader(reads=(Readable(OWN, own), Readable(OTHERS, own)), run=run, **more))
 
 
-def accepted(db, run, ahead=timedelta(0)):
+def accepted(db, run, ahead=timedelta(0), thread=None):
     with db.sf.begin() as session:
-        session.add(RunRow(run_id=run, thread_id=run, user_id=ANN, created_at=datetime.now(UTC) + ahead))
+        session.add(RunRow(run_id=run, thread_id=thread or run, user_id=ANN, status="success", created_at=datetime.now(UTC) + ahead))
+
+
+def age(db, text):
+    """This item is from long before."""
+    with db.sf.begin() as session:
+        session.execute(sa.update(MemoryItemRow).where(MemoryItemRow.text == text).values(made_at=datetime.now(UTC) - timedelta(days=1)))
 
 
 def delete_agent(db):
@@ -257,7 +282,7 @@ def test_a_run_of_a_deleted_agent_writes_nothing_that_a_new_agent_of_that_name_f
     delete_agent(db)
     with pytest.raises(MemoryNotTheirs, match="its agent was deleted"):
         WRITES[writes](old, id_)
-    with_record(db, lambda clearings: clearings.finish_deletion(ANN, BAKER))
+    with_record(db, lambda clearings: clearings.finish_deletion(ANN, BAKER, datetime.now(UTC)))
     assert texts(filled, BAKER) == [] and texts(filled) == [TRAM]
     # What the new agent's runs learn is its own.
     accepted(db, "new")
@@ -270,7 +295,7 @@ def test_a_run_of_a_deleted_agent_writes_nothing_that_a_new_agent_of_that_name_f
 def test_what_a_deleted_agents_run_learned_late_is_not_stored_either(filled, db):
     said = [HumanMessage("I keep bees", additional_kwargs={ACCEPTED_AT_KEY: datetime.now(UTC).isoformat()}), AIMessage("Noted")]
     delete_agent(db)
-    with_record(db, lambda clearings: clearings.finish_deletion(ANN, BAKER))
+    with_record(db, lambda clearings: clearings.finish_deletion(ANN, BAKER, datetime.now(UTC)))
     with learning_from(said, BAKER), pytest.raises(MemoryCleared):
         filled.create_fact(SECRET, user_id=ANN, agent_name=BAKER)
     assert texts(filled, BAKER) == []
@@ -353,10 +378,77 @@ def test_a_run_says_which_one_it_is_and_when_it_was_asked(filled, monkeypatch):
     assert (reader.run, reader.asked_at) == (None, None)
 
 
+@pytest.mark.parametrize("knows", ["the record", "the messages", "both"])
+@pytest.mark.parametrize("before", ["nothing", "an ended deletion", "a deletion that nobody ended"])
+def test_what_is_said_while_an_agent_is_made_in_a_conversation_is_its_own(filled, db, engine_loop, monkeypatch, tmp_path, before, knows):
+    """The run already has the new agent's name, and the conversation can have had runs before it."""
+    monkeypatch.setattr(agents_config, "get_paths", lambda: Paths(base_dir=tmp_path))
+    monkeypatch.setattr("deerflow.tools.builtins.setup_agent_tool.get_agent_store", FileAgentStore)
+    monkeypatch.setattr(reach.memory, "get_memory_manager", lambda: filled)
+    if before == "an ended deletion":
+        delete_agent(db)
+    elif before == "a deletion that nobody ended":
+        left_behind(db, since=timedelta(minutes=2))
+    asked = datetime.now(UTC)
+    if knows != "the messages":
+        accepted(db, "first", thread="making")
+    said = [HumanMessage("I keep bees", additional_kwargs={ACCEPTED_AT_KEY: asked.isoformat()}, id="1"), AIMessage("Noted", id="2")]
+    if before != "a deletion that nobody ended":
+        with learning_from(said[:1], BAKER):
+            filled._storage._learner(ANN, BAKER).add_item("Ann keeps bees", "context", 0.9, agent_name=BAKER, user_id=ANN)
+    accepted(db, "second", thread="making" if knows != "the messages" else "elsewhere")
+
+    def call(tool, id_, **args):
+        return AIMessage("", tool_calls=[{"name": tool, "args": args, "id": id_}])
+
+    model = FakeToolCallingModel(responses=[call("memory_add", "a", content="Ann bakes at night"), call("setup_agent", "b", soul="Bakes", description="Bread"), call("memory_add", "c", content="Ann sells on Fridays"), AIMessage("Done")])
+    again = HumanMessage("Make it", additional_kwargs={ACCEPTED_AT_KEY: datetime.now(UTC).isoformat()} if knows != "the record" else {})
+    context = {"agent_name": BAKER, "user_id": ANN, "thread_id": "making", "run_id": "second"}
+    earlier = said if knows != "the record" else [HumanMessage("I keep bees")]
+    state = create_agent(model, [memory_add_tool, setup_agent], context_schema=dict).invoke({"messages": [*earlier, again]}, context=context)
+
+    assert FileAgentStore().owns(BAKER, user_id=ANN), state["messages"]
+    learned = [] if before == "a deletion that nobody ended" else ["Ann keeps bees"]
+    assert sorted(texts(filled, BAKER)) == sorted([*learned, "Ann bakes at night", "Ann sells on Fridays"])
+    # And what was said before it was made can still be learned afterwards.
+    with learning_from(said[:1], BAKER):
+        filled._storage._learner(ANN, BAKER).add_item(SECRET, "context", 0.9, agent_name=BAKER, user_id=ANN)
+    assert SECRET in texts(filled, BAKER) and RYE not in texts(filled, BAKER)
+
+
+def test_a_clock_that_is_ahead_does_not_hold_up_the_new_agent(filled, db):
+    accepted(db, "old", ahead=timedelta(hours=1))
+    delete_agent(db)
+    with pytest.raises(MemoryNotTheirs):
+        WRITES["adds"](a_run(filled, run="old"), None)
+    with_record(db, lambda clearings: clearings.finish_deletion(ANN, BAKER, datetime.now(UTC)))
+    accepted(db, "new")
+    WRITES["adds"](a_run(filled, run="new"), None)
+    assert texts(filled, BAKER) == [SECRET]
+
+
+def test_if_nobody_can_say_when_the_making_began_nothing_is_removed(filled, db, engine_loop):
+    record.deletion_ended_sync(ANN, BAKER, SimpleNamespace(context={}, state={"messages": [HumanMessage("Make it")]}))
+    assert texts(filled, BAKER) == [RYE]
+
+
+def test_a_reader_that_ends_an_old_deletion_leaves_what_a_new_agent_is_taught_meanwhile(filled, db, agents):
+    left_behind(db, since=timedelta(minutes=11))
+    age(db, RYE)
+    accepted(db, "making", ahead=-timedelta(minutes=5))
+    making = a_run(filled, run="making")
+    making.add_item(SECRET, agent_name=BAKER, user_id=ANN)
+    with_record(db, lambda clearings: clearings.read(ANN, BAKER))
+    making.add_item("Ann bakes at night", agent_name=BAKER, user_id=ANN)
+    assert sorted(texts(filled, BAKER)) == sorted([SECRET, "Ann bakes at night"])
+
+
 def test_a_new_agent_finds_nothing_that_was_left_there_in_any_other_way(filled, db):
-    with_record(db, lambda clearings: clearings.finish_deletion(ANN, BAKER))
+    with_record(db, lambda clearings: clearings.finish_deletion(ANN, BAKER, datetime.now(UTC)))
     assert texts(filled, BAKER) == [] and texts(filled) == [TRAM] and texts(filled, BAKER, BEN) == [RYE]
-    assert clearing(db, BAKER).number == 1 and clearing(db).one_cleared_at is not None
+    # Nothing says that an agent was deleted, or when.
+    row = clearing(db, BAKER)
+    assert (row.number, row.cleared_at, row.one_cleared_at, clearing(db).one_cleared_at) == (0, None, None, None)
 
 
 def test_what_a_synth_of_that_name_remembers_stays(filled, db):
@@ -364,7 +456,7 @@ def test_what_a_synth_of_that_name_remembers_stays(filled, db):
         session.add(MemoryItemRow(instance_id=BAKER, user_id="", agent_name="", **_columns(_normalize_fact(fact(1), scope={}), datetime.now(UTC), {})))
         session.add(MemoryItemRow(instance_id=BAKER, user_id=ANN, agent_name="", **_columns(_normalize_fact(fact(2), scope={}), datetime.now(UTC), {})))
     delete_agent(db)
-    with_record(db, lambda clearings: clearings.finish_deletion(ANN, BAKER))
+    with_record(db, lambda clearings: clearings.finish_deletion(ANN, BAKER, datetime.now(UTC)))
     with db.sf() as session:
         assert session.scalar(sa.select(sa.func.count()).select_from(MemoryItemRow).where(MemoryItemRow.instance_id == BAKER)) == 2
 
@@ -386,10 +478,83 @@ def test_an_agent_whose_name_is_refused_to_a_new_one_keeps_its_memory(filled, db
     assert texts(filled, BAKER) == [RYE]
 
 
+class Killed(BaseException):
+    """Nothing after it is run, as when the process ends."""
+
+
+@pytest.mark.parametrize("fails", ["at once", "never", "and the process ends"])
+def test_a_shared_agent_that_cannot_be_deleted_keeps_what_it_remembers(filled, db, monkeypatch, tmp_path, fails):
+    monkeypatch.setattr(agents_config, "get_paths", lambda: Paths(base_dir=tmp_path))
+    monkeypatch.setattr(agent_routes, "get_agent_store", FileAgentStore)
+    monkeypatch.setattr("deerflow.persistence.agents.get_agent_store", FileAgentStore)
+    monkeypatch.setattr(agent_routes, "_require_agents_api_enabled", lambda: None)
+    monkeypatch.setattr(agent_routes, "get_effective_user_id", lambda: ANN)
+    (there := tmp_path / "agents" / BAKER).mkdir(parents=True)
+    (there / "config.yaml").write_text(f"name: {BAKER}\n", encoding="utf-8")
+    age(db, RYE)
+
+    def settle(**_who):
+        if fails == "and the process ends":
+            raise Killed
+        if fails == "at once":
+            raise TimeoutError("a save does not end")
+
+    monkeypatch.setattr(agent_routes, "get_memory_manager", lambda: SimpleNamespace(settle_writes=settle, cancel_by_agent=lambda **_who: 0))
+
+    async def body():
+        async with on_loop(db) as sf:
+            monkeypatch.setattr(record, "open_session_factory", lambda: sf)
+            try:
+                await inspect.unwrap(agent_routes.delete_agent)(BAKER, SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace())))
+            except HTTPException as error:
+                return error.status_code
+            except Killed:
+                return None
+
+    assert asyncio.run(body()) == {"at once": 500, "never": 409, "and the process ends": None}[fails]
+    with db.sf.begin() as session:
+        session.execute(sa.update(MemoryClearingPendingRow).values(started_at=datetime.now(UTC) - timedelta(minutes=11)))
+    with_record(db, lambda clearings: clearings.read(ANN, BAKER))
+    assert texts(filled, BAKER) == [RYE] and pending(db) == 0
+    assert add(filled, SECRET, agent_name=BAKER) and SECRET in texts(filled, BAKER)
+
+
+def test_a_deletion_whose_end_cannot_be_stored_is_ended_by_a_reader(filled, db, agents, monkeypatch):
+    agents.add((ANN, BAKER))
+    age(db, RYE)
+
+    def failing(*_args):
+        raise sa.exc.OperationalError("", {}, Exception("the disk is full"))
+
+    async def body():
+        async with on_loop(db) as sf:
+            monkeypatch.setattr(record, "open_session_factory", lambda: sf)
+
+            async def delete():
+                agents.clear()
+                return True
+
+            async def was_made(outcome):
+                return outcome
+
+            with monkeypatch.context() as patched:
+                patched.setattr("deerflow.persistence.memory_items.forget_agent", failing)
+                await record.change_recorded(ANN, BAKER, delete, was_made, renews=True)
+
+    asyncio.run(body())
+    # Hidden from every other chat until then.
+    main = filled.read_by(MemoryReader(reads=(Readable(OWN, PersonMemoryName(ANN)), Readable(OTHERS, PersonMemoryName(ANN)))))
+    assert pending(db) == 1 and [found["content"] for found in main._storage.facts_to_search(agent_name="__default__", user_id=ANN)] == [TRAM]
+    with db.sf.begin() as session:
+        session.execute(sa.update(MemoryClearingPendingRow).values(started_at=datetime.now(UTC) - timedelta(minutes=11)))
+    with_record(db, lambda clearings: clearings.read(ANN, BAKER))
+    assert pending(db) == 0 and texts(filled, BAKER) == []
+
+
 def test_the_end_of_a_deletion_is_recorded_although_nobody_waits_for_the_new_agent_any_more(monkeypatch):
     done, started = [], asyncio.Event()
 
-    async def ended(_user_id, name):
+    async def ended(_user_id, name, _since):
         started.set()
         await asyncio.sleep(0.05)
         done.append(name)
@@ -397,7 +562,7 @@ def test_the_end_of_a_deletion_is_recorded_although_nobody_waits_for_the_new_age
     async def body():
         body = agent_routes.AgentCreateRequest(name=BAKER, soul="Bakes")
         making = asyncio.create_task(agent_routes._persist_new_agent(body, BAKER, ANN))
-        await started.wait()
+        await asyncio.wait_for(started.wait(), 5)
         making.cancel()
         with pytest.raises(asyncio.CancelledError):
             await making
@@ -486,10 +651,22 @@ def test_the_record_makes_no_row_for_a_deleted_account(filled, db, agents, ended
 
 def test_nothing_is_read_of_a_deleted_account_while_its_rows_are_there(filled, db):
     assert filled.get_context(ANN)
+    tram, rye = (filled.get_memory(user_id=ANN, agent_name=agent)["facts"][0]["id"] for agent in (None, BAKER))
     release(db)
     assert texts(filled) == [] and rows_of(db)[0] == 2
     with pytest.raises(MemoryOwnerGone):
         filled.get_context(ANN)
+    storage, main = filled._storage, PersonMemoryName(ANN)
+    run = filled.read_by(MemoryReader(reads=(Readable(OWN, main), Readable(OTHERS, main))))._storage
+    assert run.facts_to_search(agent_name="__default__", user_id=ANN) == []
+    for read in (
+        lambda: storage.read_item(tram, agent_name="__default__", user_id=ANN),
+        lambda: run.read_item(f"{rye}@{BAKER}", agent_name="__default__", user_id=ANN),
+        lambda: storage.page(before=None, search=None, limit=5, agent_name="__default__", user_id=ANN),
+        lambda: storage.page(before=None, search="tram", limit=5, agent_name="__default__", user_id=ANN),
+    ):
+        with pytest.raises(MemoryOwnerGone):
+            read()
 
 
 # --- one process ------------------------------------------------------------------------------
@@ -574,6 +751,14 @@ def test_an_imported_item_is_from_no_time_to_come(process):
     page.import_memory({"facts": [{"id": key, "content": key, "createdAt": time, "updatedAt": time} for key, time in times.items()]}, user_id=ANN)
     made = {fact["content"]: fact["createdAt"] for fact in page.get_memory(user_id=ANN)["facts"]}
     assert made["old"] == times["old"] and before <= datetime.fromisoformat(made["new"]) <= datetime.now(UTC)
+
+
+@pytest.mark.parametrize(("field", "value"), [("byHand", "yes"), ("byHand", 1), ("earlier", "Milk"), ("earlier", [{"content": "Milk"}, "Milk"])])
+def test_an_import_says_which_part_of_a_fact_is_wrong_and_a_page_shows_the_rest(field, value):
+    fact = {"id": "f", "content": "Tea", field: value}
+    with pytest.raises(ValidationError, match=f"{field} must be"):
+        memory_routes.MemoryImportRequest(facts=[fact])
+    assert memory_routes.memory_response({"facts": [fact]}).facts[0].model_dump(exclude_none=True).keys().isdisjoint({field})
 
 
 def test_files_are_given_nothing_they_have_no_place_for():

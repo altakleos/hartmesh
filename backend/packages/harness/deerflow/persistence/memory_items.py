@@ -1015,23 +1015,43 @@ def agents_with_items(session: Session, user_id: str, agent_names: Collection[st
     return list(session.scalars(select(row.agent_name).where(row.user_id == make_safe_user_id(user_id), row.instance_id == "", row.agent_name.in_(agent_names)).distinct().order_by(row.agent_name)))
 
 
-def forget_agent(session: Session, user_id: str, agent_name: str) -> None:
-    """A custom agent was deleted: its items go. What was said before may not bring them back into another memory of the person's.
+# How many of a person's runs a deletion looks at.
+_LAST_RUNS = 100
+
+
+def forget_agent(session: Session, user_id: str, agent_name: str, deleted_at: datetime | None = None) -> None:
+    """A custom agent was deleted, now or at *deleted_at*: its items go. What was said before may not bring them back into another memory of the person's.
 
     For ``memory_clearings``, which holds the main chat's row and has set the time and the number of this one.
     """
-    memory, row, now = of_person(user_id, agent_name), MemoryClearingRow, _now()
-    # What it still has running or waiting writes nothing more from here on. Each of these runs has
-    # a record already, whose time counts too: another Gateway's clock may be ahead of this one's.
-    latest = session.scalar(select(type_coerce(func.max(RunRow.created_at), UtcDateTime)).where(RunRow.user_id == user_id))
-    now = max(now, latest or now)
-    session.execute(update(row).where(row.user_id == memory.user_id, row.agent_name == memory.agent_name).values(one_cleared_at=now))
-    if not agents_with_items(session, user_id, [memory.agent_name]):
-        return
-    clear(session, lock(session, memory))
-    main = session.get_one(row, (memory.user_id, WHOLE))
-    main.one_cleared_at = max(main.one_cleared_at or now, now)
-    session.flush()
+    memory, row, at = of_person(user_id, agent_name), MemoryClearingRow, deleted_at or _now()
+    if deleted_at is None:
+        # What it still has running or waiting writes nothing more from here on. Each of these runs has
+        # a record already, whose time counts too: another Gateway's clock may be ahead of this one's.
+        # Such a run is new, so it is among the last that changed.
+        run = RunRow
+        last = select(run.created_at).where(run.user_id == user_id).order_by(run.change_seq.desc()).limit(_LAST_RUNS).subquery()
+        latest = session.scalar(select(type_coerce(func.max(last.c.created_at), UtcDateTime)))
+        at = max(at, latest or at)
+    later = or_(row.one_cleared_at.is_(None), row.one_cleared_at < at)
+    session.execute(update(row).where(row.user_id == memory.user_id, row.agent_name == memory.agent_name, later).values(one_cleared_at=at))
+    if forget_before(session, user_id, agent_name, deleted_at):
+        main = session.get_one(row, (memory.user_id, WHOLE))
+        main.one_cleared_at = max(main.one_cleared_at or at, at)
+        session.flush()
+
+
+def forget_before(session: Session, user_id: str, agent_name: str, at: datetime | None) -> bool:
+    """Delete what this custom agent remembered before *at*, or all of it, and say whether there was anything."""
+    memory = of_person(user_id, agent_name)
+    before = [] if at is None else [MemoryItemRow.made_at < at]
+    if session.scalar(select(MemoryItemRow.n).where(where(memory), *before).limit(1)) is None:
+        return False
+    held = lock(session, memory)
+    session.execute(delete(MemoryItemRow).where(where(memory), *before).execution_options(synchronize_session=False))
+    held.row.dropped = None
+    _changed(session, held.row, _now())
+    return True
 
 
 def forget_person(session: Session, user_id: str, *, agent_name: str | None = None) -> None:

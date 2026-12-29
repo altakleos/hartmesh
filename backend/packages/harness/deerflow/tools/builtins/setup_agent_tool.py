@@ -104,8 +104,8 @@ def setup_agent(
             try:
                 existing = store.get(agent_name, user_id=user_id)
             except FileNotFoundError:
-                # First bootstrap has no user-authored label to preserve, and nothing from an earlier agent of that name.
-                deletion_ended_sync(user_id, agent_name)
+                # First bootstrap has no user-authored label to preserve, and nothing from before this conversation.
+                deletion_ended_sync(user_id, agent_name, runtime)
             else:
                 if existing.knowledge_scope is not None:
                     config_data["knowledge_scope"] = canonicalize_knowledge_scope(existing.knowledge_scope)

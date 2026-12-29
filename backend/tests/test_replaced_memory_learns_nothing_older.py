@@ -840,17 +840,13 @@ def test_a_deletion_that_is_refused_or_finds_nothing_leaves_no_record(at_home, a
             (folder(home) / "facts").mkdir(parents=True)
         elif why == "legacy":
             (home.folder / "agents" / "helper").mkdir(parents=True)
-        chat, withdraw = Chat(home, agent_name="helper"), MemoryClearings.withdraw
+        chat = Chat(home, agent_name="helper")
         chat.say(TEA)
-
-        async def later(self, token):
-            await chat.run()
-            await withdraw(self, token)
-
-        with patch.object(MemoryClearings, "withdraw", later), pytest.raises(HTTPException) as refused:
+        # What nothing can come of is not begun, so there is nothing that could stay unanswered.
+        with patch.object(MemoryClearings, "begin", side_effect=AssertionError("begun")), pytest.raises(HTTPException) as refused:
             await delete(home, "helper")
         assert refused.value.status_code == (404 if why == "missing" else 409)
-        assert await records(home) == [0, 0] and await chat.remembered() == set()
+        assert await records(home) == [0, 0]
         await chat.run()
         assert await chat.remembered() == {TEA}
 
@@ -893,7 +889,7 @@ def test_if_nobody_can_say_whether_the_agent_is_gone_it_counts(at_home, agents):
     async def body(home):
         store = agents(home)
         store.create("helper", {}, "", user_id=ANN)
-        with patch.object(FileAgentStore, "delete", side_effect=OSError()), patch.object(FileAgentStore, "owns", side_effect=OSError()), pytest.raises(HTTPException):
+        with patch.object(FileAgentStore, "delete", side_effect=OSError()), patch.object(FileAgentStore, "owns", side_effect=[True, OSError()]), pytest.raises(HTTPException):
             await delete(home, "helper")
         assert await records(home) == [1, 0]
 
@@ -1001,11 +997,11 @@ def test_waiting_for_writes_makes_no_folder(tmp_path):
 
 
 @pytest.mark.parametrize("change", ["import", "delete", "refused"])
-def test_a_change_asks_the_database_two_or_three_times(at_home, agents, change):
+def test_how_often_a_change_asks_the_database(at_home, agents, change):
     async def body(home):
         store, asked = agents(home), []
         store.create("helper", {}, "", user_id=ANN)
-        sa.event.listen(home.sf.kw["bind"].sync_engine, "before_cursor_execute", lambda _c, _u, statement, *_: asked.append(statement.split()[0]))
+        sa.event.listen(home.sf.kw["bind"].sync_engine, "before_cursor_execute", lambda _c, _u, statement, *_: asked.append("account" if statement.startswith("UPDATE users") else statement.split()[0]))
         if change == "import":
             await import_into(home, NEOVIM, agent_name="helper")
         elif change == "delete":
@@ -1015,9 +1011,10 @@ def test_a_change_asks_the_database_two_or_three_times(at_home, agents, change):
                 await delete(home, "nobody")
         # The second insert keeps the main chat's row locked, which a clearing of the whole memory takes first too.
         # The memory's own question whether the person may still write is asked by the import before and with its lock.
-        assert [word for word in asked if word != "SELECT"] == (["INSERT", "DELETE"] if change == "refused" else ["INSERT", "DELETE", "INSERT", "INSERT"])
-        # A deletion holds the account at its beginning and at its end, and asks once for items in the database.
-        assert change == "import" or asked.count("SELECT") == (1 if change == "refused" else 3)
+        writes = {"import": ["INSERT", "DELETE", "INSERT", "INSERT"], "delete": ["INSERT", "DELETE", "INSERT", "INSERT", "UPDATE"], "refused": []}
+        assert [word for word in asked if word not in ("SELECT", "account")] == writes[change]
+        # A deletion holds the account at its beginning and at its end, and asks for the last runs and for items in the database. One that is refused begins nothing.
+        assert change == "import" or len(asked) == {"delete": 9, "refused": 0}[change]
 
     at_home(body)
 

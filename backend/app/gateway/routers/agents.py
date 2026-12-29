@@ -3,6 +3,7 @@
 import asyncio
 import logging
 import re
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal
 
@@ -13,7 +14,7 @@ from app.gateway.authz import require_permission
 from app.gateway.deps import get_config
 from app.gateway.persistent_writes import run_drained_write
 from app.gateway.storable_text import storable_text
-from deerflow.agents.memory.clearings import change_recorded, deletion_ended
+from deerflow.agents.memory.clearings import change_recorded, deletion_ended, deletion_made
 from deerflow.agents.memory.manager import get_memory_manager
 from deerflow.agents.memory.reach import agent_deleted
 from deerflow.config.agents_api_config import get_agents_api_config
@@ -298,9 +299,10 @@ def _configured_tool_group_names(config: AppConfig) -> list[str]:
 async def _persist_new_agent(body: AgentCreateRequest, normalized_name: str, user_id: str, *, memory_enabled: bool = True) -> AgentResponse:
     """Atomically create and reload one user-scoped agent."""
     config_data = _build_agent_config(body, normalized_name, memory_enabled=memory_enabled)
+    asked_at = datetime.now(UTC)
     # Not for a name that is refused: that agent, which can also be a shared one, goes on with its memory.
     if not await asyncio.to_thread(lambda: get_agent_store().exists(normalized_name, user_id=user_id)):
-        await await_drained(deletion_ended(user_id, normalized_name))
+        await await_drained(deletion_ended(user_id, normalized_name, asked_at))
 
     def _create_agent() -> AgentResponse:
         store = get_agent_store()
@@ -815,13 +817,17 @@ async def delete_agent(name: str, request: Request) -> None:
 
     async def is_gone(outcome: AgentDeleteOutcome | Exception) -> bool:
         if isinstance(outcome, Exception):
-            # It can fail half way: the agent is gone, the rest of its files are not.
+            # It can fail half way: the agent is gone, the rest of its files are not. It was there before.
             return not await asyncio.to_thread(lambda: get_agent_store().owns(name, user_id=user_id))
         return outcome == "deleted"
 
     try:
-        # A new agent of that name learns nothing from the conversations of this one, and its memory has another name.
-        outcome = await change_recorded(user_id, name, delete, is_gone, renews=True, afterwards=lambda: agent_deleted(user_id, name))
+        if await asyncio.to_thread(lambda: get_agent_store().owns(name, user_id=user_id)):
+            # A new agent of that name learns nothing from the conversations of this one, and its memory has another name.
+            outcome = await change_recorded(user_id, name, delete, is_gone, renews=True, afterwards=lambda: agent_deleted(user_id, name))
+        elif (outcome := await delete()) == "deleted":
+            # It was made since the question. Otherwise it is nobody's or shared, and what a shared one remembers stays.
+            await deletion_made(user_id, name)
     except Exception as e:
         logger.error(f"Failed to delete agent '{name}': {e}", exc_info=True)
         raise HTTPException(status_code=500, detail="Failed to delete agent")

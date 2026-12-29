@@ -34,7 +34,7 @@ from collections.abc import Collection, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, NamedTuple
 
-from sqlalchemy import JSON, Boolean, CompoundSelect, Index, Integer, PrimaryKeyConstraint, String, case, delete, false, literal, or_, select, type_coerce, union_all, update
+from sqlalchemy import JSON, Boolean, ColumnElement, CompoundSelect, Index, Integer, PrimaryKeyConstraint, String, case, delete, false, func, literal, or_, select, type_coerce, union_all, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.engine import Row
@@ -45,6 +45,7 @@ from deerflow.config.paths import make_safe_user_id
 from deerflow.persistence.agent_instances.model import AgentMemoryRow
 from deerflow.persistence.base import Base
 from deerflow.persistence.clock import UtcDateTime
+from deerflow.persistence.run.model import RunRow
 from deerflow.persistence.user.model import UserRow
 
 if TYPE_CHECKING:
@@ -174,17 +175,20 @@ async def _hold_main_chat(session: AsyncSession, user_id: str) -> None:
     await session.execute(statement.on_conflict_do_update(index_elements=["user_id", "agent_name"], set_={"number": MemoryClearingRow.number}))
 
 
-async def _hold_writer(session: AsyncSession) -> None:
-    from deerflow.persistence.memory_items import _hold_writer as hold
-
-    # SQLite holds no row for a reader: what is asked before the first write can change until then.
-    await session.run_sync(hold)
+async def _is_gone(session: AsyncSession, account: ColumnElement[bool]) -> bool:
+    """Whether this account was deleted, held so that it is not until this transaction ends."""
+    row = UserRow
+    if session.get_bind().dialect.name == "sqlite":
+        # It holds no row for a reader. This write changes nothing, and until it ends nobody else writes.
+        held = update(row).where(account).values(released_at=row.released_at).returning(row.released_at).execution_options(synchronize_session=False)
+    else:
+        held = select(row.released_at).where(account).with_for_update(read=True)
+    return await session.scalar(held) is not None
 
 
 async def _account_gone(session: AsyncSession, user_id: str) -> bool:
-    """Whether the account was deleted, held so that it is not until this transaction ends. Its rows are gone or go, and no new one is made."""
-    await _hold_writer(session)
-    return await session.scalar(select(UserRow.released_at).where(UserRow.id == user_id).with_for_update(read=True)) is not None
+    """``_is_gone`` for whoever is about to write: the rows of a deleted account are gone or go, and no new one is made."""
+    return await _is_gone(session, UserRow.id == user_id)
 
 
 async def record_in(session: AsyncSession, user_id: str, agent_name: str | None = None, *, not_before: datetime | None = None) -> None:
@@ -234,10 +238,8 @@ async def confirm_in(session: AsyncSession, token: str) -> bool:
     With ``renews`` a custom agent was deleted, whose items in the database go with it.
     """
     pending = MemoryClearingPendingRow
-    await _hold_writer(session)
     # The account is held before the row, as whoever deletes the account does.
-    account = select(UserRow.released_at).join(pending, pending.user_id == UserRow.id).where(pending.token == token).with_for_update(read=True, of=UserRow)
-    gone = await session.scalar(account) is not None
+    gone = await _is_gone(session, UserRow.id.in_(select(pending.user_id).where(pending.token == token)))
     found = (await session.execute(delete(pending).where(pending.token == token).returning(pending.user_id, pending.agent_name, pending.started_at, pending.renews))).one_or_none()
     if found is not None and not gone:
         await (_renew if found.renews else _record)(session, found.user_id, found.agent_name, not_before=found.started_at)
@@ -246,14 +248,17 @@ async def confirm_in(session: AsyncSession, token: str) -> bool:
     return found is not None
 
 
-async def _forget_items(session: AsyncSession, user_id: str, agent_name: str) -> None:
+async def _forget_items(session: AsyncSession, user_id: str, agent_name: str, deleted_at: datetime | None = None) -> None:
     from deerflow.persistence.memory_items import forget_agent
 
-    await session.run_sync(forget_agent, user_id, agent_name)
+    await session.run_sync(forget_agent, user_id, agent_name, deleted_at)
 
 
 async def _still_there(session: AsyncSession, user_id: str, agent_names: Collection[str]) -> set[str]:
-    """Those of these agents that have items in the database and still exist, although their deletion was begun."""
+    """Those of these agents that have items in the database and still exist, although their deletion was begun.
+
+    Only the deletion of an agent of the person's own is begun, never of a shared one.
+    """
     from deerflow.persistence.memory_items import agents_with_items
 
     with_items = await session.run_sync(agents_with_items, user_id, agent_names)
@@ -281,7 +286,8 @@ async def _confirm_abandoned(session: AsyncSession, user_id: str, left: Mapping[
         if not gone:
             await _renew(session, row.user_id, row.agent_name, at=row.started_at)
             if row.agent_name not in staying:
-                await _forget_items(session, row.user_id, row.agent_name)
+                # Somebody may be making a new one meanwhile. What that conversation says is later than this.
+                await _forget_items(session, row.user_id, row.agent_name, row.started_at)
 
 
 async def _taken(session: AsyncSession, tokens: Collection[str]) -> list[Row]:
@@ -297,17 +303,34 @@ async def _taken(session: AsyncSession, tokens: Collection[str]) -> list[Row]:
     return [row for row in found if row is not None]
 
 
-async def finish_deletion_in(session: AsyncSession, user_id: str, agent_name: str) -> None:
-    """An agent of this name is made and there is none: a deletion of an earlier one that nobody ended has been made. Nothing of that one is the new one's, whatever left it here."""
-    from deerflow.persistence.memory_items import agents_with_items
+async def finish_deletion_in(session: AsyncSession, user_id: str, agent_name: str, since: datetime | None, thread_id: str | None = None) -> None:
+    """An agent of this name is made and there is none. What an earlier one left goes, and what was said while this one is being made stays.
 
-    pending, name = MemoryClearingPendingRow, memory_name(agent_name)
+    *since*: when that began, or with *thread_id* the first run of that conversation if it is
+    earlier. A deletion that nobody ended was made: it counts from when it began. Without one
+    items can be left too, and go, but no deletion is recorded of which nothing is known. If it
+    is not known when this began either, they stay.
+    """
+    from deerflow.persistence.memory_items import forget_before
+
+    pending, run, name = MemoryClearingPendingRow, RunRow, memory_name(agent_name)
     gone = await _account_gone(session, user_id)
     asked = select(pending.token).where(pending.user_id == make_safe_user_id(user_id), pending.agent_name == name, pending.renews)
     taken = await _taken(session, (await session.scalars(asked)).all())
-    if not gone and (taken or await session.run_sync(agents_with_items, user_id, [name])):
-        await _renew(session, user_id, name, not_before=max((row.started_at for row in taken), default=None))
-        await _forget_items(session, user_id, name)
+    if gone:
+        return
+    if thread_id is not None and (first := await session.scalar(select(type_coerce(func.min(run.created_at), UtcDateTime)).where(run.thread_id == thread_id))) is not None:
+        since = min(since or first, first)
+    if taken:
+        deleted_at = max(row.started_at for row in taken)
+        await _renew(session, user_id, name, at=deleted_at)
+        await _forget_items(session, user_id, name, deleted_at)
+        since = max(since or deleted_at, deleted_at)
+    if since is not None:
+        await session.run_sync(forget_before, user_id, name, since)
+    # By a clock that is ahead the deletion can still be to come, and would refuse the runs of the new one.
+    row, now = MemoryClearingRow, _now()
+    await session.execute(update(row).where(row.user_id == make_safe_user_id(user_id), row.agent_name == name, row.one_cleared_at > now).values(one_cleared_at=now))
 
 
 async def deletion_made_in(session: AsyncSession, user_id: str, agent_name: str) -> None:
@@ -450,9 +473,9 @@ class MemoryClearings:
         async with self._sf() as session, session.begin():
             await deletion_made_in(session, user_id, agent_name)
 
-    async def finish_deletion(self, user_id: str, agent_name: str) -> None:
+    async def finish_deletion(self, user_id: str, agent_name: str, since: datetime | None, thread_id: str | None = None) -> None:
         async with self._sf() as session, session.begin():
-            await finish_deletion_in(session, user_id, agent_name)
+            await finish_deletion_in(session, user_id, agent_name, since, thread_id)
 
     async def withdraw(self, token: str) -> None:
         async with self._sf() as session, session.begin():

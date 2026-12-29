@@ -30,6 +30,7 @@ still needs a real SQLite transaction or PostgreSQL REPEATABLE READ READ ONLY.
 numbered, and the names of private instances deleted with an account. A custom agent's
 row must exist before anything is written under its name (`names(write=True)`), or
 clearing everything would miss it; a read leaves no row;
+a custom agent's deletion takes its items along (`renews`, `forget_agent`);
 `agent_instances/memory_marks.py` how far a synth learned a conversation. Their
 times only go up, decided in the upsert. A
 column that is compared as a time uses `clock.UtcDateTime`.
