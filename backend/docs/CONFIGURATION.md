@@ -1066,7 +1066,7 @@ HTTP 400 INVALID_ARGUMENT: function call `<tool>` in the N. content block is
 missing a `thought_signature`.
 ```
 
-Standard `langchain_openai:ChatOpenAI` keeps neither when it reads a reply. Use `deerflow.models.patched_openai:PatchedChatOpenAI` instead: it keeps the signatures of whole and streamed replies (with the call's `id` and `index`, in `AIMessage.additional_kwargs["tool_calls"]`) and sends each one back where it was found:
+Standard `langchain_openai:ChatOpenAI` keeps neither when it reads a reply. Use `deerflow.models.patched_openai:PatchedChatOpenAI` instead: it keeps the signatures of whole and streamed replies (with the call's `id` and `index`, in `AIMessage.additional_kwargs["tool_calls"]`) and sends each one back where it was found, only to the service that made it: the entry holds a short digest of the configured `base_url`, never the address. Another Gemini model at that address gets the signature; a model at another address does not. Models of different makers behind one gateway address share it:
 
 ```yaml
 models:

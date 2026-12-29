@@ -53,7 +53,7 @@ async def test_back_full_management_card_opens_current_request(work_delivery, pu
     try:
         if purpose == "review":
             e.work, e.request, _seen = await management_request(e, "review")
-            e.clock.advance(1)
+            e.clock.advance_past(e.request["created_at"], seconds=1)
         await back_to_detail(e)
         kind = "accept_open" if purpose == "review" else "digest_item"
         button = await selected(e, kind)

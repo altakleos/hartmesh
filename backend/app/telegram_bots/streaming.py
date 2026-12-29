@@ -46,6 +46,8 @@ class LivePresentation:
         self._revision = 0
         self._held_until = 0.0
         self._gone_anchor = None
+        #: Messages Telegram would neither delete nor change when they had to be taken back.
+        self._untaken = set()
 
     def _current(self, *, include_paused=False, cleanup=False):
         """``cleanup`` takes back what was shown, which a closed preview still has to do."""
@@ -124,8 +126,15 @@ class LivePresentation:
                 continue
             target = segment.anchor_message_id
             if not await self._call("delete_message", _cleanup=True, message_id=target):
-                text = await self.channel._render_source(self.link, {"key": "answer.thinking", "values": {}})
-                await self._call("edit_message_text", _cleanup=True, message_id=target, text=text, parse_mode=ParseMode.HTML, reply_markup={"inline_keyboard": []})
+                if target == self._anchor and self._current():
+                    # It stays the preview's message: what comes next, or the preview's end, takes it over.
+                    # A preview that is over gets the ellipsis instead, without its Stop button.
+                    text = await self.channel._render_source(self.link, {"key": "answer.thinking", "values": {}})
+                    if await self._replace_text(target, text, self._keyboard):
+                        continue
+                elif await self._replace_text(target):
+                    continue
+                self._untaken.add(target)
             if target == self._anchor:
                 replace = True
         if self._model_span and self._model_span[1] in value.withdrawn:
@@ -135,6 +144,14 @@ class LivePresentation:
             self._anchor_outbox = self._anchor = None
             if self._current():
                 await self._plan_anchor()
+
+    async def _replace_text(self, target, text="…", keyboard=None):
+        """Leave ``text`` in place of what a preview message holds; falsy when Telegram refuses."""
+        return await self._call("edit_message_text", _cleanup=True, message_id=target, text=text, parse_mode=ParseMode.HTML, reply_markup=keyboard or {"inline_keyboard": []})
+
+    async def _remove(self, target):
+        """Take a preview message out of the chat, or at least what it holds."""
+        return await self._call("delete_message", _cleanup=True, message_id=target) or await self._replace_text(target)
 
     def message_sent(self, *, chat_id, topic):
         if self.mode == "draft" and self.started and self._current() and chat_id == self.link.chat_id and (None if topic == 1 else topic) == self.topic:
@@ -298,7 +315,14 @@ class LivePresentation:
             self._dirty = self._revision != revision
 
     async def close(self):
+        """End the preview, and try once more what could not be taken back.
+
+        A turn closes its preview again once its answer is planned, which is sent apart from this.
+        """
         self.closed = True
+        for target in tuple(self._untaken):
+            if await self._remove(target):
+                self._untaken.discard(target)
 
     async def pause(self):
         # Acknowledgements from the admitted display finish before Stop freezes
@@ -358,7 +382,7 @@ class LivePresentation:
                 if not await self._read_anchor(allow_consumed=True):
                     return False
             if state == "sent" and self._anchor != self._shown_anchor:
-                await self._call("delete_message", _cleanup=True, message_id=self._anchor)
+                await self._remove(self._anchor)
             elif state == "sent":
                 await self._call("edit_message_reply_markup", _cleanup=True, message_id=self._anchor, reply_markup={"inline_keyboard": []})
         return True
@@ -367,7 +391,7 @@ class LivePresentation:
         """Close an error preview once; durable error delivery stays in outbox."""
         if self.mode == "edit" and self._anchor is not None:
             if self._preview is None:
-                await self._call("delete_message", _cleanup=True, message_id=self._anchor)
+                await self._remove(self._anchor)
             else:
                 await self._call("edit_message_reply_markup", _cleanup=True, message_id=self._anchor, reply_markup={"inline_keyboard": []})
         await self.close()

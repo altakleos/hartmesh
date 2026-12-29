@@ -12,7 +12,10 @@ from app.telegram_bots.task_relations import owns_the_synth
 from deerflow.agent_instances.contract import AgentConflict, AgentDenied, Refusal
 from deerflow.agent_instances.work_contract import DelegateWork
 from deerflow.persistence.agent_instances.work import AgentWorkEventRow
+from deerflow.persistence.channel_connections.model import ChannelConversationRow
 from deerflow.persistence.telegram_bots.model import TelegramActRow, TelegramBotLinkRow, TelegramCallbackRow, TelegramOutboxRow
+from deerflow.persistence.thread_meta.beginning import OLD, beginning_of
+from deerflow.persistence.thread_meta.model import ThreadMetaRow
 from deerflow.spaces.contract import PrincipalRef
 from deerflow.utils.file_io import await_drained
 
@@ -488,7 +491,14 @@ class DelegateActionMethods:
                 act = _snapshot(saved)
                 await owner(act.owner_user_id, writer)
             admission = await prepare_delegate_admission(self, link, act, attempt_current=attempt_current)
-            result = await self.work.delegate(actor=PrincipalRef("human", act.owner_user_id), instance_id=act.instance_id, request=request_for("delegate", act.body, identity=act.id), admission=admission)
+            began = await chat_beginning(self, link, act)
+            result = await self.work.delegate(
+                actor=PrincipalRef("human", act.owner_user_id),
+                instance_id=act.instance_id,
+                request=request_for("delegate", act.body, identity=act.id),
+                admission=admission,
+                **({} if began is None else {"words_began": began}),
+            )
         except (AgentDenied, Refusal) as exc:
             if exc.reason in {"not-owner", "ownerless"} and delegate_source(act)["parent_id"] is None and "due_at" in act.body:
                 try:
@@ -512,6 +522,25 @@ class DelegateActionMethods:
         except Exception:
             return await self._work_outcome(act, state="uncertain") if act.attempts >= self.outbox.config.acts.max_attempts else act
         return await self._finish_delegate(act, result)
+
+
+async def chat_beginning(acts, link, act):
+    """From when the words of a proposal count: the conversation of the chat that it was made in.
+
+    None where the chat has none. A conversation made after the proposal is not
+    that one, the chat having been started anew since: the words count as old.
+    """
+    from app.telegram_bots.instance_conversation import _chat
+
+    async with acts.session_factory() as reader:
+        root = await reader.get(TelegramActRow, delegate_source(act)["draft_id"])
+        thread_id = await reader.scalar(select(ChannelConversationRow.thread_id).where(*_chat(link, root.body["origin"].get("message_thread_id"))))
+        if thread_id is None:
+            return None
+        found = (await reader.execute(select(ThreadMetaRow.began_at, ThreadMetaRow.created_at).where(ThreadMetaRow.thread_id == thread_id))).one_or_none()
+    if found is None or beginning_of(None, found.created_at) > beginning_of(None, root.created_at):
+        return OLD
+    return beginning_of(*found)
 
 
 async def prepare_delegate_admission(acts, link, act, *, attempt_current):

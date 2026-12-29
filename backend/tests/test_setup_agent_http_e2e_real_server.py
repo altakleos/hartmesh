@@ -23,6 +23,8 @@ finish, then read the filesystem.
 
 from __future__ import annotations
 
+import sqlite3
+from contextlib import closing
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
@@ -122,6 +124,8 @@ def _reset_process_singletons(monkeypatch: pytest.MonkeyPatch) -> None:
       ``DEER_FLOW_HOME`` at first access.
     - ``deerflow.persistence.engine`` caches the SQLAlchemy engine and
       session factory after the first call to ``init_engine_from_config``.
+    - ``app.gateway.deps`` caches the user repository and the sign-in provider,
+      each bound to the engine it was first built on.
 
     ``raising=False`` keeps the fixture resilient if upstream renames or
     drops one of these attributes — the test will simply skip that reset
@@ -129,6 +133,7 @@ def _reset_process_singletons(monkeypatch: pytest.MonkeyPatch) -> None:
     to call ``get_app_config()``/``get_paths()`` will surface the real
     incompatibility loudly.
     """
+    from app.gateway import deps as deps_module
     from deerflow.config import app_config as app_config_module
     from deerflow.config import paths as paths_module
     from deerflow.persistence import engine as engine_module
@@ -140,6 +145,8 @@ def _reset_process_singletons(monkeypatch: pytest.MonkeyPatch) -> None:
         (paths_module, "_paths_singleton"),
         (engine_module, "_engine"),
         (engine_module, "_session_factory"),
+        (deps_module, "_cached_local_provider"),
+        (deps_module, "_cached_repo"),
     ):
         monkeypatch.setattr(module, attr, None, raising=False)
 
@@ -376,3 +383,7 @@ def test_real_http_only_an_admin_can_replace_the_default_agent_soul(
         assert status == 200, text
         assert _wait_for_file(global_soul, timeout=15.0)
         assert "the default agent" in global_soul.read_text()
+
+    # Both accounts are in this test's database: nothing kept by an app built before it answered for this one.
+    with closing(sqlite3.connect(isolated_deer_flow_home / "db" / "deerflow.db")) as database:
+        assert database.execute("SELECT email FROM users ORDER BY email").fetchall() == [("admin@example.com",), ("member@example.com",)]

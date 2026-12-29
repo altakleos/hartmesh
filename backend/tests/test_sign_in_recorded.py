@@ -8,6 +8,7 @@ from support.account_installation import ISSUER, PASSWORD, set_up, sign_in
 from support.account_installation import account_databases as account_databases
 from support.account_installation import database_options as database_options
 from support.account_installation import installation as installation
+from support.account_installation import patient_doors as patient_doors
 
 from app.gateway.auth.account_acts import OPERATOR
 from app.gateway.auth.local_accounts import add_local_account
@@ -113,6 +114,7 @@ async def test_what_happens_to_the_account_while_the_password_is_checked_wins(in
     assert (await _person(installation, "ana@example.com"))["last_sign_in_at"] is None
 
 
+@pytest.mark.usefixtures("patient_doors")
 async def test_sign_ins_of_one_person_at_the_same_moment_all_succeed(installation):
     await installation.provider.create_user("ana@example.com", PASSWORD)
     since = datetime.now(UTC)
