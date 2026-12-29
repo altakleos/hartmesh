@@ -95,6 +95,7 @@ from deerflow.uploads.manager import (
     upload_virtual_path,
 )
 from deerflow.utils.messages import ACCEPTED_AT_KEY
+from deerflow.utils.thinking import shown_kwargs
 from deerflow.utils.thread_id import resolve_thread_id, validate_thread_id
 
 logger = logging.getLogger(__name__)
@@ -781,7 +782,7 @@ class DeerFlowClient:
         """Copy message additional_kwargs when present."""
         additional_kwargs = getattr(msg, "additional_kwargs", None)
         if isinstance(additional_kwargs, dict) and additional_kwargs:
-            return dict(additional_kwargs)
+            return dict(shown_kwargs(additional_kwargs))
         return None
 
     @staticmethod

@@ -26,7 +26,7 @@ from typing import TYPE_CHECKING, Any, NamedTuple
 
 from deerflow_extension_api import PROVENANCE_KEYS
 from fastapi import HTTPException, Request
-from langchain_core.messages import BaseMessage, ChatMessage, HumanMessage, SystemMessage
+from langchain_core.messages import AIMessage, BaseMessage, ChatMessage, HumanMessage, SystemMessage
 from langchain_core.messages.utils import convert_to_messages
 from langgraph.types import Command
 
@@ -152,6 +152,7 @@ from deerflow.utils.messages import (
     UNTRUSTED_INPUT_KEY,
     message_to_text,
 )
+from deerflow.utils.thinking import SHOWN_THINKING_KEY, THINKING_GONE_KEY, with_removals_kept
 from deerflow.utils.thread_id import validate_thread_id
 
 if TYPE_CHECKING:
@@ -267,6 +268,9 @@ _SERVER_OWNED_MESSAGE_METADATA_KEYS = (
             SUBAGENT_ACCEPTANCE_VERDICT_KEY,
             UNTRUSTED_INPUT_KEY,
             SUBTASK_INSTRUCTION_KEY,
+            # Only the host says that a message lost its thinking, and what a reader was shown of it.
+            THINKING_GONE_KEY,
+            SHOWN_THINKING_KEY,
             "run_input_id",
             "run_input_source",
             "origin_task_id",
@@ -2266,6 +2270,13 @@ async def build_thread_checkpoint_state_mutation_accessor(
     return build_checkpoint_state_mutation_accessor(request, **mutation_kwargs)
 
 
+async def keep_removed_thinking(accessor: CheckpointStateAccessor, config: dict[str, Any], messages: list[Any]) -> list[Any]:
+    """``messages`` a client writes, without thinking that was removed from the saved ones."""
+    values = getattr(await accessor.aget(config), "values", None)
+    stored = values.get("messages") if isinstance(values, Mapping) else None
+    return with_removals_kept(messages, stored) if isinstance(stored, list) else messages
+
+
 async def apply_checkpoint_to_run_config(
     config: dict[str, Any],
     *,
@@ -3350,6 +3361,10 @@ async def _start_run(
             return await require_own_changes(request, thread_id, instance_execution.requester.subject_id, body=body, config=config, metadata=run_metadata, graph_input=graph_input, given_ids=given_message_ids)
 
         read_history = await own_changes()
+        if given_message_ids and any(isinstance(message, AIMessage) and message.id in given_message_ids for message in graph_input["messages"]):
+            configurable = config.get("configurable") or {}
+            saved, saved_config = await build_thread_checkpoint_state_accessor(request, thread_id=thread_id, checkpoint_id=configurable.get("checkpoint_id"), checkpoint_ns=configurable.get("checkpoint_ns") or "")
+            graph_input = {**graph_input, "messages": await keep_removed_thinking(saved, saved_config, graph_input["messages"])}
         replay_kind = run_metadata.get("replay_kind")
         target_message_id = run_metadata.get("regenerate_from_message_id")
         scope_graph_input = graph_input if isinstance(graph_input, dict) else {"messages": []}

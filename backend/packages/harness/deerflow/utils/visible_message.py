@@ -26,6 +26,16 @@ def _trim(text: str) -> str:
 
 
 def _split_inline_reasoning(content: str) -> tuple[str, bool]:
+    words, _, cut = _inline_split(content)
+    return words, cut
+
+
+def inline_reasoning(content: str) -> str | None:
+    """What the page shows as thinking of a text with ``<think>`` in it, or ``None``."""
+    return "\n\n".join(part for part in _inline_split(content)[1] if part) or None
+
+
+def _inline_split(content: str) -> tuple[str, list[str], bool]:
     """An assistant's words without the ``<think>`` reasoning some models write inline.
 
     A tag right after a backtick is the model writing about the tag inside
@@ -33,8 +43,9 @@ def _split_inline_reasoning(content: str) -> tuple[str, bool]:
     takes the rest, unless the words before it already quote the tag. A closer that ends a quoted pair does not end the reasoning.
     """
     if _THINK_OPEN_TAG not in content:
-        return _trim(content), False
+        return _trim(content), [], False
     parts = []
+    reasoning: list[str] = []
     start = search = 0
     quoted = False
     while (opener := content.find(_THINK_OPEN_TAG, search)) != -1:
@@ -49,10 +60,11 @@ def _split_inline_reasoning(content: str) -> tuple[str, bool]:
             break
         parts.append(content[start:opener])
         if closer == -1:
-            return _trim("".join(parts)), True
+            return _trim("".join(parts)), [*reasoning, _trim(content[search:])], True
+        reasoning.append(_trim(content[search:closer]))
         start = search = closer + len(_THINK_CLOSE_TAG)
     parts.append(content[start:])
-    return _trim("".join(parts)), False
+    return _trim("".join(parts)), reasoning, False
 
 
 def assistant_words(text: str, *, cut: bool = False) -> str:
