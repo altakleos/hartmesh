@@ -132,9 +132,13 @@ into a conversation records it in the same transaction, or before the text is gi
   conversation copied into a chat, a synth Home or an assignment: the same, without a
   row 1970, before the copy;
 - a scheduled launch: the oldest of the texts it carries (prompt, goal, stop rule,
-  "done when", standing notes), each since its `scheduled_tasks` moment (empty: the
-  task's `created_at`; unchanged saves keep it; no caller sets one). A new
-  conversation is a `launch` there; an existing chat moves back to it;
+  "done when", standing notes), each since its `scheduled_tasks` moment: from when it
+  counts, not a time of change, and no answer shows it. A text written in a
+  conversation (`written_in=`) takes that conversation's beginning (notes: the
+  oldest), one written in a task's form the time of writing; unchanged saves keep it.
+  Empty or the task's `created_at`: it came with the task, so it is no newer than the
+  task or the conversation in `origin_thread_id`. A new conversation is a `launch`
+  there; an existing chat moves back to it;
 - a synth's assignment: when it was made; a timed one, its prompt and "done when"
   as above; one handed on (`derive`): `branch`, where the source conversation
   began, kept in `agent_work.began_at` in that transaction;

@@ -34,6 +34,7 @@ from deerflow.persistence.scheduled_tasks.model import (
     shown_to,
     task_shown_to,
 )
+from deerflow.persistence.thread_meta.beginning import conversation_began
 from deerflow.persistence.user.access import SCHEDULE_HOLD, AccountIsOff, IdentityHoldRow, account_stays_on
 from deerflow.runtime.events.terminal import RecoveryTerminalPublisher, RecoveryTerminalTarget
 from deerflow.scheduler.host_notes import RUN_ERROR_END_REACHED, RUN_ERROR_INTERRUPTED
@@ -143,6 +144,19 @@ def _lease_is_alive(lease_expires_at: datetime | None, *, now: datetime, grace_s
 # Task columns that ``_row_to_dict`` serializes as ISO strings and that every
 # write path must coerce back (``_coerce_datetime``) before binding.
 _TIMESTAMP_KEYS = frozenset({"created_at", "updated_at", "next_run_at", "last_run_at", "lease_expires_at", "end_at", *TEXT_MOMENTS})
+
+
+def _aware(moment: datetime) -> datetime:
+    return moment if moment.tzinfo else moment.replace(tzinfo=UTC)
+
+
+def written_with_the_task(moment: datetime | None, created_at: datetime) -> bool:
+    """Whether a text's moment says no more than that the text came with the task.
+
+    An earlier version left it empty, or wrote the time of making there, also
+    for a task made in a conversation. A task's conversation is asked then.
+    """
+    return moment is None or abs(_aware(moment) - _aware(created_at)) < timedelta(seconds=1)
 
 
 def _coerce_datetime(value: datetime | str | None) -> datetime | None:
@@ -256,6 +270,7 @@ class ScheduledTaskRepository:
         notification_group_connection_id: str | None = None,
         details: NewTaskDetails | None = None,
         session: AsyncSession | None = None,
+        written_in: str | None = None,
     ) -> dict[str, Any]:
         """Make a task, and ``details`` beside it in the same transaction.
 
@@ -263,6 +278,9 @@ class ScheduledTaskRepository:
         and then the row of a synth of theirs: turning the account off waits for that one.
 
         A synth's task (``SYNTH_CONTEXT_MODE``) always has details that name the synth.
+
+        ``written_in`` is the conversation whose words the texts are; a task's own
+        form names none, and they count from now.
         """
         for_synth = context_mode == SYNTH_CONTEXT_MODE
         if for_synth != (details is not None and details.instance_id is not None):
@@ -299,11 +317,20 @@ class ScheduledTaskRepository:
             next_run_at=next_run_at,
             created_at=now,
             updated_at=now,
-            prompt_changed_at=now,
         )
 
         async def add(session: AsyncSession) -> None:
             await self._check_owner_quota(session, user_id)
+            since = now if written_in is None else await conversation_began(session, written_in)
+            done_when = details.done_when if details is not None else None
+            for moment, words in (
+                ("prompt_changed_at", prompt),
+                ("goal_changed_at", goal_objective),
+                ("stop_condition_changed_at", stop_condition),
+                ("done_when_changed_at", done_when),
+                ("standing_notes_since", standing_notes),
+            ):
+                setattr(row, moment, since if words else None)
             session.add(row)
             await session.flush()
             if details is not None:
@@ -564,7 +591,9 @@ class ScheduledTaskRepository:
         require_mutable: bool = False,
         expected_schedule: dict[str, Any] | None = None,
         kinds: Collection[str] = RUN_CONTEXT_MODES,
+        written_in: str | None = None,
     ) -> dict[str, Any] | None:
+        """``written_in``: the conversation whose words a changed text is; a task's own form names none."""
         if updates.get("goal_objective") is not None:
             normalize_goal_objective(updates["goal_objective"])
         # They follow the texts; no caller says them.
@@ -623,6 +652,7 @@ class ScheduledTaskRepository:
                     raise ScheduledTaskChanged("Scheduled task changed during validation. Refresh and try again.")
             if quota_transition and row.status not in ACTIVE_TASK_STATUSES:
                 await self._check_owner_quota(session, user_id)
+            before = {moment: getattr(row, moment) for moment in TEXT_MOMENTS}
             if not for_synth and {"title", "prompt", "done_when"} & updates.keys():
                 updates, ends_otherwise = await self._name_and_end(session, row, updates)
                 moves_boundary = moves_boundary or ends_otherwise
@@ -634,6 +664,10 @@ class ScheduledTaskRepository:
                     # ``_row_to_dict`` returned (the PATCH route reuses an
                     # interval task's ``next_run_at`` unchanged); bind datetimes.
                     setattr(row, key, _coerce_datetime(value) if key in _TIMESTAMP_KEYS else value)
+            if written_in is not None and (rewritten := [moment for moment in TEXT_MOMENTS if getattr(row, moment) != before[moment]]):
+                since = await conversation_began(session, written_in)
+                for moment in rewritten:
+                    setattr(row, moment, since)
             if moves_boundary:
                 row.unmet_streak_after_seq = row.last_occurrence_seq
             if new_words_or_times:
@@ -1263,8 +1297,17 @@ class ScheduledTaskRepository:
         async with self._sf() as session:
             return [self._row_to_dict(row) for row in (await session.execute(stmt)).scalars()]
 
-    async def append_standing_note(self, task_id: str, *, user_id: str, note: str, origin_thread_id: str | None = None) -> dict[str, Any] | None:
-        """Append one standing note; ``origin_thread_id`` additionally scopes the task when given."""
+    async def conversation_began(self, thread_id: str) -> datetime:
+        """When a task's conversation began; one without a row counts as old."""
+        async with self._sf() as session:
+            return await conversation_began(session, thread_id)
+
+    async def append_standing_note(self, task_id: str, *, user_id: str, note: str, origin_thread_id: str | None = None, written_in: str | None = None) -> dict[str, Any] | None:
+        """Append one standing note; ``origin_thread_id`` additionally scopes the task when given.
+
+        ``written_in`` is the conversation the note was said in. The notes are as
+        old as the oldest of them.
+        """
         if not isinstance(note, str) or not note.strip() or len(note) > 500:
             raise ValueError("a standing note must contain 1 to 500 characters")
         async with self._sf() as session:
@@ -1277,7 +1320,19 @@ class ScheduledTaskRepository:
             notes = list(task.standing_notes or [])
             if len(notes) >= 10:
                 raise ValueError("at most 10 standing notes per scheduled task")
+            since = None
+            if written_in is not None:
+                since = await conversation_began(session, written_in)
+                if notes:
+                    older = [_aware(task.created_at)]
+                    if not written_with_the_task(task.standing_notes_since, task.created_at):
+                        older = [_aware(task.standing_notes_since)]
+                    elif task.origin_thread_id is not None:
+                        older.append(await conversation_began(session, task.origin_thread_id))
+                    since = min(since, *older)
             task.standing_notes = notes + [note]
+            if since is not None:
+                task.standing_notes_since = since
             # New notes change what later runs are told; restart the unmet count.
             task.unmet_streak_after_seq = task.last_occurrence_seq
             task.updated_at = datetime.now(UTC)
