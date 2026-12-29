@@ -183,6 +183,7 @@ async def reserve_checkpoint_write(
     thread_id: str,
     *,
     user_id: str | None = None,
+    metadata: dict | None = None,
 ) -> AsyncIterator[RunRecord]:
     """Serialize an out-of-run checkpoint writer against all thread operations."""
     run_manager = get_run_manager(request)
@@ -194,6 +195,7 @@ async def reserve_checkpoint_write(
             thread_id,
             kind=ThreadOperationKind.checkpoint_write,
             user_id=user_id,
+            **({"metadata": metadata} if metadata else {}),
         ) as reservation:
             yield reservation
 

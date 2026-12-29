@@ -136,10 +136,30 @@ def not_in_folder(name, path):
     return Refusal(f"Only files in this conversation's folder or in {name}'s library can be used here.", reason="not-in-folder", path=path)
 
 
+#: Marks the reservation a branch holds on the conversation it is making. That one is a
+#: checkpoint write, as others are, so only the mark tells it apart.
+BRANCH_BEING_MADE = "branch_being_made"
+
+
+async def _holding(session, thread_id):
+    """The reservation on a conversation that a branch can hold, or None."""
+    held = select(RunRow.operation_kind, RunRow.metadata_json).where(RunRow.thread_id == thread_id, RunRow.operation_kind.in_(("branch", "checkpoint_write")), RunRow.status.in_(("pending", "running")))
+    return (await session.execute(held.limit(1))).first()
+
+
+def _making(held) -> bool:
+    return held is not None and held.operation_kind == "checkpoint_write" and bool((held.metadata_json or {}).get(BRANCH_BEING_MADE))
+
+
+async def being_made(session, thread_id) -> bool:
+    """Whether this conversation is a branch that is not finished."""
+    return _making(await _holding(session, thread_id))
+
+
 async def branching(session, thread_id) -> bool:
     """Whether a branch of this conversation is being made, or this conversation is one that is."""
-    held = select(RunRow.run_id).where(RunRow.thread_id == thread_id, RunRow.operation_kind == "branch", RunRow.status.in_(("pending", "running")))
-    return await session.scalar(held.limit(1)) is not None
+    held = await _holding(session, thread_id)
+    return held is not None and (held.operation_kind == "branch" or _making(held))
 
 
 @dataclass(frozen=True)

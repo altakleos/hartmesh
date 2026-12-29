@@ -179,6 +179,7 @@ context.
 Anyone in a conversation stops a reply in it. Only a message's sender changes or
 repeats it, at run admission too. See [conversations](../../../../docs/SYNTH_CONVERSATIONS.md).
 Worker bookkeeping locks thread then instance, matching repository mutations.
+A branch being made takes nobody and no file (`areas.being_made`, `branching`).
 
 `AgentExecution` is host-only and carries human requester separately from resident,
 adopted revision, Home and thread incarnation. Reject client copies and never persist
