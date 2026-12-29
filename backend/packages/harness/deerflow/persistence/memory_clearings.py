@@ -180,24 +180,33 @@ async def confirm_in(session: AsyncSession, token: str) -> None:
         await (renew_in if found.renews else record_in)(session, found.user_id, found.agent_name, not_before=found.started_at)
 
 
-async def _confirm_abandoned(session: AsyncSession, token: str) -> None:
-    """Nobody said how it ended: it counts from when it began, as without a new name. What was said since is not lost."""
-    pending = MemoryClearingPendingRow
-    found = (await session.execute(delete(pending).where(pending.token == token).returning(pending.user_id, pending.agent_name, pending.started_at))).one_or_none()
-    if found is not None:
-        await renew_in(session, found.user_id, found.agent_name, at=found.started_at)
+async def _confirm_abandoned(session: AsyncSession, tokens: Sequence[str]) -> None:
+    """Nobody said how these changes ended: each counts from when it began, as without a new name, so what was said since is not lost.
+
+    All of them are taken before the main chat's row is. A transaction that held that
+    row while asking for one of them would deadlock with whoever holds it.
+    """
+    pending, found = MemoryClearingPendingRow, []
+    for token in sorted(tokens):
+        statement = delete(pending).where(pending.token == token).returning(pending.user_id, pending.agent_name, pending.started_at)
+        found.append((await session.execute(statement)).one_or_none())
+    for row in found:
+        if row is not None:
+            await renew_in(session, row.user_id, row.agent_name, at=row.started_at)
 
 
 async def withdraw_in(session: AsyncSession, token: str) -> None:
-    """The change was not made."""
+    """The change was not made.
+
+    After ten minutes a reader may have confirmed it already. Then this changes
+    nothing, and the memory keeps its new name.
+    """
     await session.execute(delete(MemoryClearingPendingRow).where(MemoryClearingPendingRow.token == token))
 
 
 async def keep_instance_names(session: AsyncSession, account_id: str, instance_ids: Collection[str]) -> None:
     """Note what the memories of these instances are called, before their rows go."""
     memory = AgentMemoryRow
-    if not instance_ids:
-        return
     for instance_id, epoch in (await session.execute(select(memory.instance_id, memory.epoch).where(memory.instance_id.in_(instance_ids)))).all():
         session.add(InstanceMemoryNameLeftRow(account_id=account_id, instance_id=instance_id, epoch=epoch))
     await session.flush()
@@ -233,16 +242,19 @@ async def _rows_in(session: AsyncSession, user_id: str, names: set[str] | None, 
     if of_account:
         deleted = select(literal("deleted"), type_coerce(UserRow.released_at, UtcDateTime), literal(WHOLE), literal(0), literal(None, String), false())
         parts.append(deleted.where(UserRow.id == user_id, UserRow.released_at.is_not(None)))
-    rows = (await session.execute(union_all(*parts))).all()
-    if any(row.kind == "deleted" for row in rows):
-        return None
+    statement = union_all(*parts)
+    rows = (await session.execute(statement)).all()
     abandoned = _now() - UNDER_WAY_FOR
-    left = [row.token for row in rows if row.kind == "pending" and row.renews and row.at <= abandoned]
-    if not left:
-        return rows
-    for token in left:
-        await _confirm_abandoned(session, token)
-    return await _rows_in(session, user_id, names, of_account=of_account)
+    left = [row.token for row in rows if row.renews and row.at <= abandoned]
+    if left and not _is_deleted(rows):
+        # Once: what runs out meanwhile is the next reader's, as the main chat's row is held now.
+        await _confirm_abandoned(session, left)
+        rows = (await session.execute(statement)).all()
+    return None if _is_deleted(rows) else rows
+
+
+def _is_deleted(rows: Sequence[Row]) -> bool:
+    return any(row.kind == "deleted" for row in rows)
 
 
 def _clearing(rows: Sequence[Row], names: set[str]) -> Clearing:
@@ -326,13 +338,17 @@ class MemoryClearings:
         return MemoryState(*_clearing(rows, {WHOLE, name}), own, (own, *others))
 
     async def names_so_far(self, user_id: str, agent_name: str | None = None, *, current: bool = False) -> tuple[PersonMemoryName, ...]:
-        """Every earlier name of one custom agent's memory, or without *agent_name* of the whole memory; with *current*, those in use too."""
+        """Every earlier name of one custom agent's memory, or without *agent_name* of the whole memory; with *current*, those in use too.
+
+        The newest of each memory come first: what is left is most often there, and a removal may be cut short.
+        """
         from deerflow.agents.memory.manager import PersonMemoryName
 
         person, name = make_safe_user_id(user_id), memory_name(agent_name)
         rows = await self._rows(user_id, {name} if name else None)
         numbers = {name: 0} | _numbers(rows)
-        return tuple(PersonMemoryName(person, agent or None, number) for agent in sorted(numbers) for number in range(numbers[agent] + current))
+        ages = [(numbers[agent] - number, agent, number) for agent in numbers for number in range(numbers[agent] + current)]
+        return tuple(PersonMemoryName(person, agent or None, number) for _, agent, number in sorted(ages))
 
     async def _rows(self, user_id: str, names: set[str] | None, *, of_account: bool = False) -> Sequence[Row] | None:
         async with self._sf() as session, session.begin():

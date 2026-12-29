@@ -9,12 +9,13 @@ import ast
 import asyncio
 import inspect
 import json
+import re
 import subprocess
 import sys
 import threading
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
 import httpx
 import pytest
@@ -39,8 +40,9 @@ from deerflow.agent_instances.conversations import AGENT_EXECUTION_CONTEXT_KEY
 from deerflow.agent_instances.memory import InstanceMemory, SqlMemoryStorage
 from deerflow.agents.lead_agent.prompt import _get_memory_context
 from deerflow.agents.memory import manager as manager_module
-from deerflow.agents.memory import tools
+from deerflow.agents.memory import reach, tools
 from deerflow.agents.memory.backends.deermem.deer_mem import DeerMem
+from deerflow.agents.memory.backends.deermem.deermem.core.storage import MemoryStorageCorruption
 from deerflow.agents.memory.backends.noop.noop_manager import NoopMemoryManager
 from deerflow.agents.memory.manager import InstanceMemoryName, PersonMemoryName, memory_execution_scope
 from deerflow.agents.memory.summarization_hook import memory_flush_hook
@@ -51,7 +53,7 @@ from deerflow.config import app_config, memory_config
 from deerflow.config.app_config import AppConfig
 from deerflow.config.memory_config import MemoryConfig
 from deerflow.persistence import engine
-from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow, AgentInstanceRow
+from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow, AgentInstanceRow, AgentMemoryRow
 from deerflow.persistence.base import Base
 from deerflow.persistence.user.model import UserRow
 from deerflow.runtime.user_context import reset_current_user, set_current_user
@@ -448,10 +450,73 @@ async def in_a_run(shop, use):
     await use(await shop.synth_run())
 
 
+CHANGES = {"end of a run", "end of an agent's run", "end of a run off the loop", "compaction", "compaction off the loop", "tool add", "tool update", "tool delete"}
+CHANGES |= {"route create", "route change", "route delete", "route import"}
+# A memory is not cleared through what was given out for one use, but by the backend itself.
+BY_THE_BACKEND = {"route clear", "removal of the account"}
+
+
+@pytest.mark.asyncio
+@sqlite
+async def test_whoever_changes_a_memory_says_so(shop):
+    """The default backend does not look at it, so its tests would not show that a caller forgot. What an owner says is in ``OWNERS``."""
+    said = set()
+
+    def noted(original):
+        def ask(*args, write=False, **kwargs):
+            said.add(write)
+            return original(*args, write=write, **kwargs)
+
+        return ask
+
+    def itself(original):
+        def ask():
+            said.add("the backend")
+            return original()
+
+        return ask
+
+    async def of_person(*args, write=False, **kwargs):
+        manager = await ask_for_person(*args, write=write, **kwargs)
+        said.remove("the backend")  # Looked up for this caller, who does not get it.
+        said.add(write)
+        return manager
+
+    def learns(*args):
+        said.add(True)
+        return learning(*args)
+
+    ask_for_person, learning = reach.of_person, reach._learning
+    shop.monkeypatch.setattr(reach, "of_person", of_person)
+    shop.monkeypatch.setattr(reach, "_learning", learns)
+    shop.monkeypatch.setattr(reach, "for_run_sync", noted(reach.for_run_sync))
+    for module in (reach, removal):
+        shop.monkeypatch.setattr(module, "backend_of_people", itself(module.backend_of_people))
+    for uses in (for_persons(shop), {name: lambda use=use: in_a_run(shop, use) for name, use in for_runs(shop).items()}):
+        for name, use in uses.items():
+            said.clear()
+            await use()
+            # The search of several memories takes the backend from the one place and changes nothing.
+            assert said == (set() if name == "search of several" else {"the backend"} if name in BY_THE_BACKEND else {name in CHANGES}), name
+
+
+@pytest.mark.asyncio
+@sqlite
+async def test_only_a_synths_run_goes_on_without_a_memory_that_cannot_be_read(shop):
+    """A person's fault is said, as ever: their memory and the record of its clearing are not one row."""
+    person, synth = shop.person_run(), await shop.synth_run()
+    shop.monkeypatch.setattr(manager_module, "_get_host_memory_manager", MagicMock(side_effect=OSError("gone")))
+    for hand_over in (reach.to_learn, lambda *args, **names: asyncio.to_thread(reach.to_learn_sync, *args, **names)):
+        with pytest.raises(OSError, match="gone"):
+            await hand_over(person, shop.messages(), user_id="alice", agent_name=None)
+        assert await hand_over(synth, shop.messages(), user_id="bob", agent_name="analyst") is None
+
+
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
 HARNESS = "packages/harness/deerflow/"
 # What hands out a backend or a memory in it. The one place offers the same by other names.
-GIVES_A_MEMORY = {"get_memory_manager", "_get_host_memory_manager", "get_instance_memory_manager", "instance_memory_backend", "with_storage"}
+GIVES_A_MEMORY = {"get_memory_manager", "_get_host_memory_manager", "_memory_manager", "get_instance_memory_manager", "instance_memory_backend", "with_storage"}
+BACKENDS = {name for path in (BACKEND_ROOT / HARNESS / "agents/memory/backends").glob("*/__init__.py") for name in re.findall(r"^MANAGER_CLASS = (\w+)", path.read_text(encoding="utf-8"), re.MULTILINE)}
 MAY_ASK = {
     HARNESS + "agents/memory/reach.py": "the one place",
     HARNESS + "agents/memory/manager.py": "makes the backend",
@@ -463,25 +528,33 @@ MAY_ASK = {
 }
 
 
-def names_in(source):
-    """Every name a module imports or uses, whatever it calls it; not its comments and texts."""
+def gets_a_memory(source):
+    """Whether a module uses, by whatever name, something that hands out a backend, or makes a backend. Comments and texts do not count."""
+    if not any(word in source for word in (*GIVES_A_MEMORY, *BACKENDS, "import *")):
+        return False
     for node in ast.walk(ast.parse(source)):
-        if isinstance(node, ast.Name):
-            yield node.id
-        elif isinstance(node, ast.Attribute):
-            yield node.attr
-        elif isinstance(node, ast.ImportFrom):
-            yield from (alias.name for alias in node.names)
+        match node:
+            case ast.Name(id=name) | ast.Attribute(attr=name) | ast.Call(func=ast.Name(id="getattr"), args=[_, ast.Constant(value=name), *_]) if name in GIVES_A_MEMORY:
+                return True
+            case ast.Call(func=ast.Name(id=name) | ast.Attribute(attr=name)) if name in BACKENDS:
+                return True
+            case ast.Attribute(value=ast.Name(id=name), attr="from_config") if name in BACKENDS:
+                return True
+            case ast.ImportFrom(module=module, names=names):
+                taken = {alias.name for alias in names}
+                if taken & GIVES_A_MEMORY or ("*" in taken and (module or "").startswith("deerflow.agents.memory")):
+                    return True
+    return False
 
 
 def test_nobody_goes_past_the_one_place():
-    """Also code that no test runs: a caller added later would keep an instance's or a person's memory apart from all others."""
-    asks = set()
-    for path in [*(BACKEND_ROOT / HARNESS).rglob("*.py"), *(BACKEND_ROOT / "app").rglob("*.py")]:
-        source = path.read_text(encoding="utf-8")
-        if any(name in source for name in GIVES_A_MEMORY) and GIVES_A_MEMORY & set(names_in(source)):
-            asks.add(path.relative_to(BACKEND_ROOT).as_posix())
-    assert asks == set(MAY_ASK)
+    """The other tests see only the callers they know. This one reads the source, so it also finds one that is added later."""
+    files = [*(BACKEND_ROOT / HARNESS).rglob("*.py"), *(BACKEND_ROOT / "app").rglob("*.py")]
+    asks = {path.relative_to(BACKEND_ROOT).as_posix() for path in files if gets_a_memory(path.read_text(encoding="utf-8"))}
+    past = sorted(asks - set(MAY_ASK))
+    assert not past, f"{past}: get the memory from agents/memory/reach.py. Only what works on the whole backend, not on one memory in it, belongs in MAY_ASK."
+    gone = sorted(set(MAY_ASK) - asks)
+    assert not gone, f"{gone}: no longer asks for the backend; take it out of MAY_ASK."
 
 
 @pytest.mark.parametrize(
@@ -490,11 +563,17 @@ def test_nobody_goes_past_the_one_place():
         ("from deerflow.agents.memory import get_memory_manager as memory\nmemory()", True),
         ("from deerflow.agents import memory\nmemory.get_memory_manager()", True),
         ("def of(base, storage):\n    return base.with_storage(storage)", True),
+        ("from deerflow.agents import memory\ngetattr(memory, 'get_memory_manager')()", True),
+        ("from deerflow.agents.memory import manager\nmanager._memory_manager.get_memory()", True),
+        ("from deerflow.agents.memory.backends.deermem import deer_mem\ndeer_mem.DeerMem(backend_config={})", True),
+        ("def of(DeerMem):\n    return DeerMem.from_config({})", True),
+        ("from deerflow.agents.memory import *", True),
+        ("from deerflow.agents.memory.backends.deermem.deer_mem import DeerMem\ndef same(base):\n    return type(base) is DeerMem", False),
         ("# get_memory_manager()\ntext = 'get_memory_manager'", False),
     ],
 )
 def test_a_caller_is_known_by_what_it_uses(source, found):
-    assert bool(GIVES_A_MEMORY & set(names_in(source))) is found
+    assert gets_a_memory(source) is found
 
 
 def test_the_one_place_can_be_imported_on_the_event_loop():
@@ -549,23 +628,33 @@ async def test_every_use_of_a_synths_memory_is_admitted_by_the_same_checks(shop)
 
 @pytest.mark.asyncio
 @sqlite
-@pytest.mark.parametrize("reason", ["switched off", "cleared", "access taken", "paused"])
+@pytest.mark.parametrize("reason", ["switched off", "cleared", "access taken", "paused", "no current person"])
 async def test_the_checks_refuse_a_use_without_a_storage_too(shop, reason):
     """Whoever keeps the memory asks the same: a write needs the run's epoch, a read finds the current one."""
     memory, run = shop.agents.memory_service, await shop.synth_run()
     scope = (await memory.bind(actor=BOB, instance_id=shop.synth.id, execution=run.context[AGENT_EXECUTION_CONTEXT_KEY])).scope
 
+    async def epoch(session):
+        return (await session.get(AgentMemoryRow, shop.synth.id)).epoch
+
     async def admitted(write):
-        try:
-            return await asyncio.to_thread(memory.admit, scope, write=write, operation=lambda row: row.epoch)
-        except AgentDenied:
-            return "refused"
+        """Asked for the row, and for the session of the same transaction."""
+        answers = set()
+        for use in ({"operation": lambda row: row.epoch}, {"in_session": epoch}):
+            try:
+                answers.add(await asyncio.to_thread(memory.admit, scope, write=write, **use))
+            except AgentDenied:
+                answers.add("refused")
+        [answer] = answers
+        return answer
 
     assert [await admitted(write) for write in (False, True)] == [1, 1]
     if reason == "switched off":
         shop.monkeypatch.setattr(memory_config, "_memory_config", MemoryConfig(enabled=False))
     elif reason == "cleared":
         await shop.synth_route("DELETE")
+    elif reason == "no current person":
+        shop.monkeypatch.setattr(shop.agents, "_human", AsyncMock(side_effect=AgentDenied("gone")))
     else:
         async with shop.sf() as session, session.begin():
             if reason == "paused":
@@ -573,3 +662,28 @@ async def test_the_checks_refuse_a_use_without_a_storage_too(shop, reason):
             else:
                 await session.delete(await session.get(AgentInstanceGrantRow, (shop.synth.id, "bob")))
     assert [await admitted(write) for write in (False, True)] == [2 if reason == "cleared" else "refused", "refused"]
+
+
+@pytest.mark.asyncio
+@sqlite
+async def test_no_use_reads_or_leaves_a_fact_of_another_synth(shop):
+    """Each fact says whose it is. The row is looked at before a use and again after a write."""
+    await shop.synth_route("POST", "/facts", json={"content": "Toner is in the cellar"})
+    memory, run = shop.agents.memory_service, await shop.synth_run()
+    scope = (await memory.bind(actor=BOB, instance_id=shop.synth.id, execution=run.context[AGENT_EXECUTION_CONTEXT_KEY])).scope
+
+    def of_another(row):
+        row.document = {**row.document, "facts": [{**fact, "scope": {"instanceId": "another"}} for fact in row.document["facts"]]}
+
+    with pytest.raises(MemoryStorageCorruption):
+        await asyncio.to_thread(memory.admit, scope, write=True, operation=of_another)
+    [fact] = (await asyncio.to_thread(memory.admit, scope, write=False, operation=lambda row: row.document))["facts"]
+    assert fact["scope"] == {"instanceId": shop.synth.id}
+
+    async with shop.sf() as session, session.begin():
+        of_another(await session.get(AgentMemoryRow, shop.synth.id))
+    operation, in_session = MagicMock(), AsyncMock()
+    for use in ({"operation": operation}, {"in_session": in_session}):
+        with pytest.raises(MemoryStorageCorruption):
+            await asyncio.to_thread(memory.admit, scope, write=False, **use)
+    assert not operation.called and not in_session.called

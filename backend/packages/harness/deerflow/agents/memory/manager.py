@@ -1456,6 +1456,11 @@ def forget_waiting_updates(thread_id: str) -> bool:
     return manager is None or manager.forget_thread(thread_id)
 
 
+def built_manager_class() -> type[MemoryManager] | None:
+    """The class of the installation's backend, ``None`` until it is built. Builds and reads nothing, so it can be asked on the event loop."""
+    return None if _memory_manager is None else type(_memory_manager)
+
+
 def get_memory_manager() -> MemoryManager:
     execution = _instance_execution.get()
     if execution is not None:

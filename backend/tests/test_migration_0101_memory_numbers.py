@@ -1,7 +1,10 @@
 """Two columns at their start and one empty table, and no way back while a name has changed."""
 
+import threading
+
 import pytest
-from alembic import command
+import sqlalchemy as sa
+from alembic import command, op
 from test_migration_0059_synths import EARLIER
 from test_migration_0059_synths import template as template
 from test_migration_0100_memory_clearings import _add
@@ -30,8 +33,6 @@ def before(template, previous):
 
 def _shape(database):
     def read(connection):
-        import sqlalchemy as sa
-
         inspector = sa.inspect(connection)
         return {
             table: (
@@ -102,3 +103,48 @@ def test_a_clearing_that_kept_the_name_is_no_reason_to_stay(before, agent):
     else:
         _add(RECORD, user_id="ben", agent_name="", cleared_at=None, number=0)(before)
     before.downgrade(PREVIOUS)
+
+
+@pytest.mark.parametrize("way, breaks", [("upgrade", "create_index"), ("downgrade", "drop_column")])
+def test_a_step_that_fails_half_way_leaves_nothing_done(before, way, breaks, monkeypatch):
+    if way == "downgrade":
+        before.upgrade(REVISION)
+    was, contents = before.version(), before.contents()
+
+    def fails(*_args, **_kwargs):
+        raise LookupError("half way")
+
+    monkeypatch.setattr(op, breaks, fails)
+    with pytest.raises(LookupError):
+        before.upgrade(REVISION) if way == "upgrade" else before.downgrade(PREVIOUS)
+    assert (before.version(), before.contents()) == (was, contents)
+
+
+def test_going_back_waits_for_a_name_that_is_being_noted(before):
+    if before.backend != "postgres":
+        pytest.skip("SQLite lets one connection write at a time")
+    before.upgrade(REVISION)
+    refused = []
+
+    def go_back():
+        try:
+            before.downgrade(PREVIOUS)
+        except RuntimeError as error:
+            refused.append(error)
+
+    def while_noting(connection):
+        connection.execute(sa.text(f"INSERT INTO {LEFT} (id, account_id, instance_id, epoch) VALUES ('i', 'ann', 's', 1)"))
+        going = threading.Thread(target=go_back)
+        going.start()
+        # Not committed until the other connection waits for this one, or has ended.
+        waits = sa.text("SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND datname = current_database()")
+        for _ in range(400):
+            connection.execute(sa.text("SELECT pg_stat_clear_snapshot()"))
+            if not going.is_alive() or connection.scalar(waits):
+                break
+            going.join(0.05)
+        return going
+
+    before.run(while_noting).join(30)
+    assert len(refused) == 1
+    assert before.rows(LEFT) != []

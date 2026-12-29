@@ -30,7 +30,11 @@ atexit.register(partial(_REMOVALS.shutdown, wait=False, cancel_futures=True))
 
 def takes_names(manager: object) -> bool:
     """Whether this backend keeps each memory under a name the host gives it."""
-    return bool(getattr(type(manager), "takes_names", bool)())
+    return class_takes_names(type(manager))
+
+
+def class_takes_names(kind: type) -> bool:
+    return bool(getattr(kind, "takes_names", bool)())
 
 
 def texts(names: Sequence[MemoryName]) -> str:

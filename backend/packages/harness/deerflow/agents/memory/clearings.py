@@ -27,7 +27,7 @@ from langchain_core.messages import BaseMessage, HumanMessage
 from deerflow.agent_instances.conversations import execution_of
 from deerflow.agents.memory import manager as host
 from deerflow.agents.memory.manager import MemoryConflictError, MemoryCorruptionError, MemoryManager, MemoryManagerError, MemoryNotRemoved
-from deerflow.agents.memory.removals import REMOVAL_SECONDS, empty_default_copy, remove_from, takes_names
+from deerflow.agents.memory.removals import REMOVAL_SECONDS, class_takes_names, empty_default_copy, remove_from, takes_names
 from deerflow.config.memory_config import get_memory_config
 from deerflow.persistence.engine import ask_engine_loop, open_session_factory, run_on_engine_loop
 from deerflow.persistence.memory_clearings import Clearing, MemoryClearings, MemoryState, read_in
@@ -129,13 +129,13 @@ async def read_clearing(user_id: str, agent_name: str | None, *, named: bool = F
         if ask is None:
             return None
         return await ask_engine_loop(ask, timeout=_READ_SECONDS)
-    except Exception as error:  # noqa: BLE001 -- the run goes on; the next one hands everything over
+    except Exception as error:  # noqa: BLE001 -- the run goes on; the next one hands over what is still there
         return unreadable(error)
 
 
 def _installation_takes_names() -> bool:
     """Asked of the class, so that no backend is built for it."""
-    return host._resolve_manager_class(get_memory_config().manager_class).takes_names()
+    return class_takes_names(host._resolve_manager_class(get_memory_config().manager_class))
 
 
 async def clearing_for_flush(runtime: Any, agent_name: str | None) -> Clearing | MemoryState | None:
@@ -146,8 +146,8 @@ async def clearing_for_flush(runtime: Any, agent_name: str | None) -> Clearing |
     if not get_memory_config().enabled or execution_of(runtime) is not None:
         return None
     # To find a class can mean to import it.
-    built = host._memory_manager
-    named = takes_names(built) if built is not None else await asyncio.to_thread(_installation_takes_names)
+    built = host.built_manager_class()
+    named = class_takes_names(built) if built is not None else await asyncio.to_thread(_installation_takes_names)
     return await read_clearing(resolve_runtime_user_id(runtime), agent_name, named=named)
 
 
