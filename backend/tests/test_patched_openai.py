@@ -4,17 +4,24 @@ They cover what is stored from whole and streamed replies for a signed call, in
 ``additional_kwargs["tool_calls"]``, and that each signature returns to a
 stand-in service that requires it. They also cover how
 ``_restore_tool_call_signatures`` matches stored entries to the calls of a
-request (by ``id``, else by position), including older whole raw calls.
+request (by ``id``, else by position), whole raw calls among them, and that a
+request carries a signature only to the address that made it.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 
 import httpx
 import pytest
+from langchain.agents.middleware.types import ModelRequest, ModelResponse
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
+from deerflow.agents.middlewares.llm_error_handling_middleware import LLMErrorHandlingMiddleware
+from deerflow.config.app_config import AppConfig
+from deerflow.config.sandbox_config import SandboxConfig
+from deerflow.models.fallbacks import ModelFallback
 from deerflow.models.patched_openai import PatchedChatOpenAI, _restore_tool_call_signatures
 from deerflow.utils.thinking import without_thinking
 
@@ -183,6 +190,14 @@ def test_tool_call_multiple_sequential_signatures():
 # ---------------------------------------------------------------------------
 
 
+#: What is stored for the address the models below are set up with.
+SERVICE = hashlib.sha256(b"https://offline.invalid/v1/").hexdigest()[:16]
+
+
+def _app_config() -> AppConfig:
+    return AppConfig(sandbox=SandboxConfig(use="test"))
+
+
 def _google(signature: str) -> dict:
     return {"extra_content": {"google": {"thought_signature": signature}}}
 
@@ -242,9 +257,9 @@ class _SigningService:
         return httpx.Response(200, text=text, headers={"content-type": "text/event-stream"})
 
 
-def _model(service, name: str = "gemini") -> PatchedChatOpenAI:
+def _model(service, name: str = "gemini", address: str = "https://offline.invalid/v1") -> PatchedChatOpenAI:
     client = httpx.Client(transport=httpx.MockTransport(service))
-    return PatchedChatOpenAI(model=name, api_key="offline", base_url="https://offline.invalid/v1", http_client=client, max_retries=0)
+    return PatchedChatOpenAI(model=name, api_key="offline", base_url=address, http_client=client, max_retries=0)
 
 
 def _ask(model, messages: list, *, streamed: bool) -> AIMessage:
@@ -304,7 +319,7 @@ def test_signature_in_a_later_frame_stays_with_its_call():
     calls = [_call(1, {}), _call(2, _google("B=="))]
     service = _SigningService(calls, frames=[_frame(1, **_call(1, {})), _frame(2, **_call(2, {})), _frame(2, **_google("B=="))])
     answer = _round_trip(service, streamed=True)
-    assert answer.additional_kwargs["tool_calls"] == [{"id": "call_2", "index": 1, "model": "gemini", **_google("B==")}]
+    assert answer.additional_kwargs["tool_calls"] == [{"id": "call_2", "index": 1, "service": SERVICE, **_google("B==")}]
 
 
 def test_a_streamed_reply_stores_one_entry_for_each_signed_call():
@@ -313,8 +328,8 @@ def test_a_streamed_reply_stores_one_entry_for_each_signed_call():
     service = _SigningService(calls, frames=frames)
     answer = _ask(_model(service), [HumanMessage(content="look")], streamed=True)
     assert answer.additional_kwargs["tool_calls"] == [
-        {"id": "call_1", "index": 0, "model": "gemini", **_google("A=="), **_top_level("T==")},
-        {"id": "call_2", "index": 1, "model": "gemini", **_google("B=="), **_top_level("T==")},
+        {"id": "call_1", "index": 0, "service": SERVICE, **_google("A=="), **_top_level("T==")},
+        {"id": "call_2", "index": 1, "service": SERVICE, **_google("B=="), **_top_level("T==")},
     ]
 
 
@@ -322,7 +337,7 @@ def test_only_the_signature_and_what_names_its_call_are_stored():
     calls = [_call(1, _google("A=="))]
     for streamed, service in ((False, _SigningService(calls)), (True, _SigningService(calls, split=True))):
         answer = _round_trip(service, streamed=streamed)
-        assert answer.additional_kwargs["tool_calls"] == [{"id": "call_1", "index": 0, "model": "gemini", **_google("A==")}]
+        assert answer.additional_kwargs["tool_calls"] == [{"id": "call_1", "index": 0, "service": SERVICE, **_google("A==")}]
 
 
 @pytest.mark.parametrize("signed", [_google("A=="), _top_level("A==")], ids=["extra-content", "older-place"])
@@ -345,7 +360,7 @@ def test_an_entry_without_a_matching_id_goes_to_the_call_at_its_index():
     assert payload["tool_calls"] == [PAYLOAD_TC_1, {**PAYLOAD_TC_2, **_google("B==")}]
 
 
-def test_older_saved_call_gives_its_signature_back_and_a_removed_one_stays_removed():
+def test_a_removed_call_does_not_come_back_with_its_signature():
     removed, kept = _call(1, _top_level("A==")), _call(2, _google("B=="))
     orig = _ai_msg_with_raw_tool_calls([removed, kept])
     payload = {"role": "assistant", "content": None, "tool_calls": [{"id": "call_2", "type": "function", "function": kept["function"]}]}
@@ -363,37 +378,64 @@ def _strict_service(request: httpx.Request) -> httpx.Response:
     return httpx.Response(200, json={"id": "c", "created": 0, "model": "other", "object": "chat.completion", "choices": [{"index": 0, "message": message, "finish_reason": "stop"}]})
 
 
+ELSEWHERE = "https://elsewhere.invalid/v1"
+
+
 @pytest.mark.parametrize("streamed", [False, True], ids=["whole", "streamed"])
-@pytest.mark.parametrize("name", ["gemini", "company-alias"], ids=["same-name", "reported-under-another-name"])
-def test_a_signature_goes_only_to_the_model_that_made_it(name, streamed):
+def test_a_signature_goes_only_to_the_service_that_made_it(streamed):
     calls = [_call(1, {**_google("A=="), **_top_level("A==")}), _call(2, {})]
     # The frame that repeats the signature must not repeat what is stored beside it.
     frames = [_frame(number, **call) for number, call in enumerate(calls, 1)] + [_frame(1, **_google("A=="))]
     service = _SigningService(calls, frames=frames)
-    signer = _model(service, name)
+    signer = _model(service)
     conversation: list = [HumanMessage(content="look both up")]
     conversation.append(_ask(signer, conversation, streamed=streamed))
     conversation += [ToolMessage(content="ok", tool_call_id=call["id"]) for call in conversation[1].tool_calls]
+    assert "offline.invalid" not in json.dumps(conversation[1].additional_kwargs)
 
-    assert _model(_strict_service, "other-model").invoke(conversation).content == "sure"
+    assert _model(_strict_service, "gemini", ELSEWHERE).invoke(conversation).content == "sure"
     # Back again, the signature is still there.
     assert _ask(signer, conversation, streamed=streamed).content == "done"
 
 
-@pytest.mark.parametrize(
-    ("configured", "reported", "sent"),
-    [("gemini-3-pro", None, True), ("company-alias", "company-alias", True), ("other-model", "gemini-3-pro", False), ("other-model", None, False)],
-)
-def test_an_older_saved_call_that_names_no_model(configured, reported, sent):
+@pytest.mark.parametrize("streamed", [False, True], ids=["whole", "streamed"])
+def test_a_stand_in_at_the_same_service_takes_over_an_open_tool_turn(streamed):
+    calls = [_call(1, _google("A=="))]
+    service = _SigningService(calls)
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        if body["model"] == "first-choice" and body["messages"][-1]["role"] == "tool":
+            return httpx.Response(503, json={"error": {"message": "overloaded"}})
+        return service(request)
+
+    first, stand_in = _model(answer, "first-choice"), _model(answer, "stand-in")
+    middleware = LLMErrorHandlingMiddleware(app_config=_app_config(), primary_model_name="first-choice", fallback_models=[ModelFallback(name="stand-in", model=stand_in)])
+    middleware.retry_max_attempts = 1
+    conversation: list = [HumanMessage(content="look it up")]
+    conversation.append(_ask(first, conversation, streamed=streamed))
+    conversation.append(ToolMessage(content="ok", tool_call_id="call_1"))
+
+    def ask(request: ModelRequest) -> ModelResponse:
+        return ModelResponse(result=[_ask(request.model, request.messages, streamed=streamed)])
+
+    reply = middleware.wrap_model_call(ModelRequest(model=first, messages=conversation, state={"messages": conversation}), ask)
+
+    assert reply.result[-1].content == "done"
+    assert service.requests[-1]["model"] == "stand-in"
+
+
+@pytest.mark.parametrize("reported", [None, "gemini-3-pro"])
+def test_a_stored_call_that_names_no_service_is_not_sent(reported):
     orig = AIMessage(
         content="",
         tool_calls=[{"name": "bash", "args": {}, "id": "call_1"}],
         additional_kwargs={"tool_calls": [RAW_TC_SIGNED]},
         response_metadata={"model_name": reported} if reported else {},
     )
-    model = _model(_strict_service, configured)
+    model = _model(_strict_service, "gemini-3-pro")
     payload = model._get_request_payload([HumanMessage(content="go"), orig, ToolMessage(content="ok", tool_call_id="call_1")])
-    assert ("thought_signature" in payload["messages"][1]["tool_calls"][0]) is sent
+    assert "thought_signature" not in payload["messages"][1]["tool_calls"][0]
 
 
 def test_removing_thinking_removes_the_signature():
