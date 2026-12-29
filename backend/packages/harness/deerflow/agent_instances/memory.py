@@ -386,6 +386,16 @@ class SqlMemoryStorage(MemoryStorage):
         outcome, item, total, revision = self._call(write=True, operation=act, accounts=accounts)
         return outcome, self.as_shown(item[0]) if item else None, total, revision
 
+    def _act_on(self, item_id, operation, **more):
+        try:
+            return self._act(operation, item_id, **more)[1:]
+        except AgentDenied:
+            # A paused synth's memory can be read and not changed. Whoever may read it is told
+            # that an item is not there; the read refuses anybody else as the change did.
+            if self.read_item(item_id) is None:
+                raise KeyError(item_id) from None
+            raise
+
     def add_item(self, content, category, confidence, *, message=None, agent_name=None, user_id=None):
         self._scope_args(agent_name, user_id)
         room = {"limit": self._config.max_facts, "notes": self._config.eviction_audit_max_entries}
@@ -396,11 +406,11 @@ class SqlMemoryStorage(MemoryStorage):
 
     def change_item(self, item_id, content, category, confidence, *, revision=None, message=None, agent_name=None, user_id=None):
         self._scope_args(agent_name, user_id)
-        return self._act(memory_items.change_item, item_id, content=content, category=category, confidence=confidence, revision=revision, scope=self._items_scope, message=message)[1:]
+        return self._act_on(item_id, memory_items.change_item, content=content, category=category, confidence=confidence, revision=revision, scope=self._items_scope, message=message)
 
     def remove_item(self, item_id, *, revision=None, message=None, agent_name=None, user_id=None):
         self._scope_args(agent_name, user_id)
-        return self._act(memory_items.remove_item, item_id, revision=revision, message=message)[1:]
+        return self._act_on(item_id, memory_items.remove_item, revision=revision, message=message)
 
     def read_item(self, item_id, *, agent_name=None, user_id=None):
         self._scope_args(agent_name, user_id)

@@ -365,6 +365,38 @@ async def test_each_agent_route_gives_its_recorded_answer(surface, target):
     assert found == {name: _expected(name, target, thread) for name in ROUTES}
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("target", [*TARGETS, *STATES])
+async def test_only_who_may_read_the_memory_learns_whether_a_fact_is_there(surface, target):
+    async def status(value):
+        async with surface.sf() as session, session.begin():
+            (await session.get(AgentInstanceRow, surface.removed.id)).status = value
+            (await session.get(SpaceRow, surface.removed.home_id)).status = value
+
+    agent = surface.removed if target.startswith("deleted") else surface.agent
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=surface.app, raise_app_exceptions=False), base_url="http://test", cookies={"access_token": "fixture"}) as client:
+        await status("active")
+        await set_access(surface.sf, agent.id, BOB, "owner")
+        there = (await client.post(f"/api/agent-instances/{agent.id}/memory/facts", json={"content": "Fact"})).json()["fact_id"]
+        await status("deleted")
+        identifier, _thread = await _target(surface, target)
+
+        async def asked(fact):
+            path = f"/api/agent-instances/{identifier}/memory/facts/{fact}"
+            given = await client.patch(path, json={"content": "Another"}), await client.delete(path)
+            return [(answer.status_code, answer.content) for answer in given]
+
+        missing, found = await asked("missing"), await asked(there)
+    gone, no_fact = ((ANSWERS[name][0], json.dumps(ANSWERS[name][1], separators=(",", ":")).encode()) for name in ("gone", "no-fact"))
+    if target in ("owner", "owner-in"):
+        assert missing == [no_fact] * 2 and [status for status, _content in found] == [200, 200]
+    elif target in ("paused", "pending"):
+        # Its owner reads this memory and cannot change it.
+        assert (missing, found) == ([no_fact] * 2, [gone] * 2)
+    else:
+        assert missing == found and no_fact not in found
+
+
 async def _whole(surface, target, names=tuple(ROUTES)):
     """Everything a browser receives for this target: status, body and headers."""
     identifier, thread = await _target(surface, target)
