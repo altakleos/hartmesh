@@ -96,6 +96,7 @@ class Fact(BaseModel):
     updatedAt: str | None = Field(default=None, description="Last fact update timestamp")
     consolidatedAt: str | None = None
     consolidatedFrom: list[str] | None = None
+    expiresAt: str | None = Field(default=None, description="When a short-lived fact ends; absent in a lasting one")
 
     @field_validator("source", mode="before")
     @classmethod

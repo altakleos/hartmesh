@@ -63,6 +63,17 @@ def require_persistent_database(backend: str) -> None:
         raise SystemExit("--all-users requires database.backend sqlite or postgres")
 
 
+def people_memory_in_database(repo_root: Path) -> bool:
+    for directory in (
+        repo_root / "backend",
+        repo_root / "backend" / "packages" / "harness",
+    ):
+        sys.path.insert(0, str(directory))
+    from deerflow.agents.memory.database_storage import people_in_database
+
+    return people_in_database()
+
+
 def create_target_backup(target: Path) -> Path:
     """Reserve a unique sidecar before copying so earlier backups survive."""
     timestamp = datetime.now().strftime("%Y%m%d-%H%M%S")
@@ -137,7 +148,11 @@ async def load_sample_for_all_users(
     sys.path.insert(0, str(backend_dir / "packages" / "harness"))
 
     from app.gateway.auth.repositories.sqlite import SQLiteUserRepository
-    from deerflow.agents.memory.manager import get_memory_manager
+    from deerflow.agents.memory.manager import (
+        MemoryReader,
+        bound_for,
+        get_memory_manager,
+    )
     from deerflow.config.app_config import AppConfig
     from deerflow.config.paths import get_paths
     from deerflow.persistence.engine import (
@@ -148,7 +163,8 @@ async def load_sample_for_all_users(
 
     config = await asyncio.to_thread(AppConfig.from_file)
     require_persistent_database(config.database.backend)
-    manager = await asyncio.to_thread(get_memory_manager)
+    # As the person sees it, so that the backup of a memory in the database keeps all of it.
+    manager = bound_for(await asyncio.to_thread(get_memory_manager), MemoryReader(person=True))
 
     await init_engine_from_config(config.database)
     try:
@@ -197,6 +213,8 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     assert args.target is not None
+    if people_memory_in_database(repo_root):
+        raise SystemExit("People's memory is kept in the database, so a memory file is read by nobody. Use --all-users, or import the sample on the Memory page.")
     target = args.target.resolve()
     target.parent.mkdir(parents=True, exist_ok=True)
 

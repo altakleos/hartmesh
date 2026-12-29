@@ -42,13 +42,14 @@ from deerflow.agents.memory.backends.deermem.deermem.core.storage import (
     handed_over_at,
 )
 from deerflow.agents.memory.clearings import not_older
-from deerflow.agents.memory.database_pool import WAIT_SECONDS, MemoryPool, close_pool, pool_of
+from deerflow.agents.memory.database_pool import WAIT_SECONDS, MemoryPool, MemoryUnavailable, close_pool, pool_of
 from deerflow.agents.memory.item_storage import ItemStorage, at_its_turn, importing
 from deerflow.agents.memory.manager import OTHERS, OWN, OWN_MEMORY_ONLY_KEY, MemoryManagerError, MemoryNotTheirs, MemoryReader, PersonMemoryName, Readable, reads_others
 from deerflow.config.database_config import DatabaseConfig
 from deerflow.config.memory_config import MemoryConfig
 from deerflow.persistence import memory_items, memory_uses, memory_words
 from deerflow.persistence.agent_instances.model import AgentInstanceRow
+from deerflow.persistence.engine import bring_schema_up_to_date
 from deerflow.persistence.memory_clearings import WHOLE, MemoryClearingRow, memory_name, read_now
 from deerflow.persistence.memory_item_fields import for_person, for_run
 from deerflow.persistence.memory_items import Held, Memory, PersonMemoryMarkRow, of_person
@@ -91,6 +92,22 @@ def storage_hook(memory: MemoryConfig) -> dict[str, Any]:
     return {"make_storage": lambda config: _storage_at(database, config)}
 
 
+def people_in_database() -> bool:
+    """For a tool that works on memory files: whether the installation's settings keep people's memories elsewhere.
+
+    Without settings it is files. Settings that are there but cannot be read raise.
+    """
+    if not PEOPLE_MOVED:
+        return False
+    from deerflow.config.app_config import get_app_config
+
+    try:
+        config = get_app_config()
+    except FileNotFoundError:
+        return False
+    return kept_in_database(config.memory, config.database)
+
+
 def _storage_at(database: DatabaseConfig, config: Any) -> MemoryStorage:
     """The storage in this database. Nothing is asked of it yet, but its address or driver can be unusable.
 
@@ -98,11 +115,23 @@ def _storage_at(database: DatabaseConfig, config: Any) -> MemoryStorage:
     a memory, unless its settings say that it must have one.
     """
     try:
-        return DatabaseMemoryStorage(config, pool_of(database.app_sync_sqlalchemy_url))
+        return DatabaseMemoryStorage(config, pool_of(database.app_sync_sqlalchemy_url), prepare=functools.partial(_prepare, database))
     except Exception as error:  # noqa: BLE001 -- whatever it is, it can hold the address and its password
         failed = type(error).__name__
     logger.warning("The database of people's memories cannot be used (%s)", failed)
     raise MemoryManagerError("The database of people's memories cannot be used")
+
+
+def _prepare(database: DatabaseConfig) -> None:
+    """A program without the Gateway brings the database up to date before it uses it; it moves nothing."""
+    try:
+        bring_schema_up_to_date(database)
+    except Exception as error:  # noqa: BLE001 -- whatever it is, it can hold the address and its password
+        failed = type(error).__name__
+    else:
+        return
+    logger.warning("The database of people's memories cannot be brought up to date (%s)", failed)
+    raise MemoryUnavailable("The database of people's memories cannot be used")
 
 
 # --- who may ---------------------------------------------------------------------------------
@@ -114,10 +143,13 @@ class PeoplesMemories:
     The note of a use goes past this: it adds no row and waits for nobody's on PostgreSQL.
     """
 
-    def __init__(self, pool: MemoryPool) -> None:
+    def __init__(self, pool: MemoryPool, prepare: Callable[[], None] = lambda: None) -> None:
         self.pool = pool
+        # Before each transaction, on the caller's thread and outside its time limit.
+        self._prepare = prepare
 
     def read[T](self, work: Callable[[Session], T]) -> T:
+        self._prepare()
         return self.pool.read(work)
 
     def write[T](self, user_id: str, work: Callable[[Session], T], *, with_synth: str | None = None, seconds: float = WAIT_SECONDS) -> T:
@@ -134,6 +166,7 @@ class PeoplesMemories:
                     raise MemoryOwnerGone("Nothing more is remembered with this synth")
             return work(session)
 
+        self._prepare()
         return self.pool.write(admitted, seconds=seconds)
 
     def empty[T](self, user_id: str, work: Callable[[Session], T]) -> T:
@@ -143,6 +176,7 @@ class PeoplesMemories:
             session.execute(select(UserRow.id).where(UserRow.id == user_id).with_for_update(read=True))
             return work(session)
 
+        self._prepare()
         return self.pool.write(held)
 
 
@@ -234,10 +268,11 @@ class DatabaseMemoryStorage(ItemStorage):
 
     # Clearing and importing set their time themselves.
     records_clearings = True
+    short_lived = True
 
-    def __init__(self, config: Any, pool: MemoryPool) -> None:
+    def __init__(self, config: Any, pool: MemoryPool, *, prepare: Callable[[], None] = lambda: None) -> None:
         self._config = config
-        self._people = PeoplesMemories(pool)
+        self._people = PeoplesMemories(pool, prepare)
         # Touches no file until it is asked. The search index is about people, so it has none.
         self._nobodys = create_storage(config.model_copy(update={"retrieval_adapter": ""}))
         self._reader = MemoryReader()

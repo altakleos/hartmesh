@@ -781,6 +781,9 @@ class DeerMem(MemoryManager):
         if getattr(self._storage, "isolated_summaries", False) or user_id is not None and callable(getattr(self._storage, "replace_from_import", None)):
             document = _call_backend(lambda: self._storage.replace_from_import(memory_data, agent_name=_resolve_agent_name(agent_name), user_id=user_id, updater=self._updater))
             return document if self._storage.keeps_items_of(user_id) else _compat_document(document)
+        if isinstance(facts := memory_data.get("facts") if isinstance(memory_data, dict) else None, list):
+            # Only a memory in rows keeps an item for a time; here it stays.
+            memory_data = {**memory_data, "facts": [{name: value for name, value in fact.items() if name != "expiresAt"} if isinstance(fact, dict) else fact for fact in facts]}
         imported = _call_backend(
             lambda: self._updater.import_memory_data(
                 memory_data,

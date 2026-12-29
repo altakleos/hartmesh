@@ -360,6 +360,26 @@ said before a branch was made, is handed over.
 Tests: `tests/test_person_reads_all_memories.py`, `test_learning_over_all_memories.py` and
 `test_choice_over_all_memories.py`.
 
+## Items kept for a time
+
+Only a person's own memories in rows (`memory_items.takes_short_lived`); a synth's takes none.
+
+- The learning step stores what passes the write gate but for `durability: temporary` with
+  an end (`expiresAt`): the model's `expected_valid_days`, 30 at most. A lasting item never
+  becomes one that ends. One that ends becomes lasting when it is changed or typed on a
+  page, or learned as lasting from what a person said. Review and merging pass it by.
+- A memory holds 20 at most; the oldest goes. They count toward no other limit.
+- One that has run out is in no read (`memory_items.where` and `all_of` leave it out) and
+  its row goes with the next learning step or import (`drop_run_out`). Neither is a deletion.
+- A download gives `expiresAt`, and an import keeps it, no later than 30 days ahead. A
+  memory in files drops it.
+
+No written summary: the step writes none into rows, no run reads one, and an import
+drops those of the file.
+
+A program without the Gateway brings the schema up to date before its first use of such a
+memory (`engine.bring_schema_up_to_date`), once for each process, and moves nothing.
+
 ## Memories by name
 
 mem0 is the one bundled backend with `bind` and `remove`. Without a database, as in the
