@@ -3,14 +3,20 @@
 These tests verify that _restore_tool_call_signatures correctly re-injects
 ``thought_signature`` onto tool-call objects stored in
 ``additional_kwargs["tool_calls"]``, covering id-based matching, positional
-fallback, camelCase keys, and several edge-cases.
+fallback, camelCase keys, and several edge-cases, and that a signature returns
+to a service that requires it after whole and streamed replies.
 """
 
 from __future__ import annotations
 
-from langchain_core.messages import AIMessage
+import json
 
-from deerflow.models.patched_openai import _restore_tool_call_signatures
+import httpx
+import pytest
+from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+
+from deerflow.models.patched_openai import PatchedChatOpenAI, _restore_tool_call_signatures
+from deerflow.utils.thinking import without_thinking
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -172,5 +178,173 @@ def test_tool_call_multiple_sequential_signatures():
     assert payload_tc_b["thought_signature"] == "SIG_STEP2=="
 
 
-# Integration behavior for PatchedChatOpenAI is validated indirectly via
-# _restore_tool_call_signatures unit coverage above.
+# ---------------------------------------------------------------------------
+# A whole conversation against a service that requires the signature
+# ---------------------------------------------------------------------------
+
+
+def _google(signature: str) -> dict:
+    return {"extra_content": {"google": {"thought_signature": signature}}}
+
+
+def _top_level(signature: str) -> dict:
+    return {"thought_signature": signature}
+
+
+def _call(number: int, signed: dict) -> dict:
+    return {"id": f"call_{number}", "type": "function", "function": {"name": "lookup", "arguments": f'{{"n": {number}}}'}, **signed}
+
+
+class _SigningService:
+    """Answers with the given calls and refuses them back without their signatures."""
+
+    def __init__(self, calls: list[dict], *, with_index: bool = True, split: bool = False, frames: list[list[dict]] | None = None):
+        self.calls = calls
+        self.frames = frames
+        self.with_index = with_index
+        self.split = split
+        self.requests: list[dict] = []
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        self.requests.append(body)
+        replayed = [call for message in body["messages"] if message["role"] == "assistant" for call in message.get("tool_calls", [])]
+        if replayed:
+            # Without an index LangChain cannot join a continuation frame, and
+            # replays it as a further, unsigned call.
+            assert len(replayed) == len(self.calls) or (self.split and not self.with_index)
+            for sent, made in zip(replayed, self.calls + [{}] * (len(replayed) - len(self.calls)), strict=True):
+                if {key: sent[key] for key in ("extra_content", "thought_signature") if key in sent} != {key: made[key] for key in ("extra_content", "thought_signature") if key in made}:
+                    return httpx.Response(400, json={"error": {"message": "function call is missing a thought_signature"}})
+        calls = [] if replayed else self.calls
+        finish = "tool_calls" if calls else "stop"
+        content = None if calls else "done"
+        base = {"id": "c", "created": 0, "model": "gemini"}
+        if not body.get("stream"):
+            message = {"role": "assistant", "content": content, **({"tool_calls": calls} if calls else {})}
+            return httpx.Response(200, json={**base, "object": "chat.completion", "choices": [{"index": 0, "message": message, "finish_reason": finish}]})
+        deltas = []
+        for index, call in enumerate(calls):
+            entry = {**call, **({"index": index} if self.with_index else {})}
+            if self.split:
+                arguments = call["function"]["arguments"]
+                deltas.append({"tool_calls": [{**entry, "function": {"name": "lookup", "arguments": arguments[:3]}}]})
+                deltas.append({"tool_calls": [{**({"index": index} if self.with_index else {}), "function": {"arguments": arguments[3:]}}]})
+            else:
+                deltas.append({"tool_calls": [entry]})
+        if calls and self.frames:
+            deltas = [{"tool_calls": frame} for frame in self.frames]
+        deltas = deltas or [{"content": content}]
+        deltas[0]["role"] = "assistant"
+        chunks = [{**base, "object": "chat.completion.chunk", "choices": [{"index": 0, "delta": delta, "finish_reason": None}]} for delta in deltas]
+        chunks.append({**base, "object": "chat.completion.chunk", "choices": [{"index": 0, "delta": {}, "finish_reason": finish}]})
+        text = "".join(f"data: {json.dumps(chunk)}\n\n" for chunk in chunks) + "data: [DONE]\n\n"
+        return httpx.Response(200, text=text, headers={"content-type": "text/event-stream"})
+
+
+def _model(service: _SigningService) -> PatchedChatOpenAI:
+    client = httpx.Client(transport=httpx.MockTransport(service))
+    return PatchedChatOpenAI(model="gemini", api_key="offline", base_url="https://offline.invalid/v1", http_client=client, max_retries=0)
+
+
+def _ask(model, messages: list, *, streamed: bool) -> AIMessage:
+    if not streamed:
+        return model.invoke(messages)
+    chunks = list(model.stream(messages))
+    total = chunks[0]
+    for chunk in chunks[1:]:
+        total += chunk
+    return total
+
+
+def _round_trip(service: _SigningService, *, streamed: bool, **bound) -> AIMessage:
+    model = _model(service).bind(**bound)
+    question = HumanMessage(content="look both up")
+    answer = _ask(model, [question], streamed=streamed)
+    # Saved and loaded again, as between two steps of a run.
+    answer = type(answer).model_validate(answer.model_dump())
+    results = [ToolMessage(content="ok", tool_call_id=call["id"]) for call in answer.tool_calls]
+    assert _ask(model, [question, answer, *results], streamed=streamed).content == "done"
+    return answer
+
+
+@pytest.mark.parametrize("streamed", [False, True], ids=["whole", "streamed"])
+@pytest.mark.parametrize(
+    "calls",
+    [
+        pytest.param([_call(1, _google("A=="))], id="one"),
+        pytest.param([_call(1, _google("A==")), _call(2, {})], id="first-of-two-signed"),
+        pytest.param([_call(1, {}), _call(2, _google("B==")), _call(3, {})], id="middle-signed"),
+        pytest.param([_call(1, _google("A==")), _call(2, _google("B=="))], id="both-signed"),
+        pytest.param([_call(1, _top_level("A==")), _call(2, {})], id="older-place"),
+    ],
+)
+def test_signatures_go_back_where_they_were_found(calls, streamed):
+    _round_trip(_SigningService(calls), streamed=streamed)
+
+
+@pytest.mark.parametrize("with_index", [True, False], ids=["indexed", "unindexed"])
+def test_streamed_call_split_over_frames_keeps_its_signature(with_index):
+    _round_trip(_SigningService([_call(1, _google("A=="))], split=True, with_index=with_index), streamed=True)
+
+
+@pytest.mark.parametrize("streamed", [False, True], ids=["whole", "streamed"])
+def test_an_unsigned_reply_adds_nothing(streamed):
+    service = _SigningService([_call(1, {"extra_content": {"other": {"note": "x"}}})])
+    model = _model(service)
+    answer = _ask(model, [HumanMessage(content="look")], streamed=streamed)
+    assert "tool_calls" not in answer.additional_kwargs
+
+
+def _frame(number: int, **fields) -> list[dict]:
+    return [{"index": number - 1, **fields}]
+
+
+def test_signature_in_a_later_frame_stays_with_its_call():
+    calls = [_call(1, {}), _call(2, _google("B=="))]
+    service = _SigningService(calls, frames=[_frame(1, **_call(1, {})), _frame(2, **_call(2, {})), _frame(2, **_google("B=="))])
+    answer = _round_trip(service, streamed=True)
+    assert answer.additional_kwargs["tool_calls"] == [{"id": "call_2", "index": 1, **_google("B==")}]
+
+
+def test_a_streamed_reply_stores_one_entry_for_each_signed_call():
+    calls = [_call(1, _google("A==")), _call(2, _google("B=="))]
+    frames = [_frame(number, **call) for number, call in enumerate(calls, 1)] + [_frame(number, **_top_level("T==")) for number in (1, 2)]
+    service = _SigningService(calls, frames=frames)
+    answer = _ask(_model(service), [HumanMessage(content="look")], streamed=True)
+    assert answer.additional_kwargs["tool_calls"] == [
+        {"id": "call_1", "index": 0, **_google("A=="), **_top_level("T==")},
+        {"id": "call_2", "index": 1, **_google("B=="), **_top_level("T==")},
+    ]
+
+
+def test_only_the_signature_and_what_names_its_call_are_stored():
+    calls = [_call(1, _google("A=="))]
+    for streamed, service in ((False, _SigningService(calls)), (True, _SigningService(calls, split=True))):
+        answer = _round_trip(service, streamed=streamed)
+        assert answer.additional_kwargs["tool_calls"] == [{"id": "call_1", "index": 0, **_google("A==")}]
+
+
+@pytest.mark.parametrize("signed", [_google("A=="), _top_level("A==")], ids=["extra-content", "older-place"])
+def test_a_signature_repeated_on_a_later_frame_is_kept_once(signed):
+    service = _SigningService([_call(1, signed)], frames=[_frame(1, **_call(1, signed)), _frame(1, **signed)])
+    _round_trip(service, streamed=True)
+
+
+def test_streamed_reply_with_a_response_format_keeps_its_signature():
+    # LangChain then reads the stream through the SDK's helper, which wraps each frame.
+    service = _SigningService([_call(1, _google("A=="))])
+    _round_trip(service, streamed=True, response_format={"type": "json_object"})
+
+
+def test_older_saved_call_gives_its_signature_back_and_a_removed_one_stays_removed():
+    removed, kept = _call(1, _top_level("A==")), _call(2, _google("B=="))
+    orig = _ai_msg_with_raw_tool_calls([removed, kept])
+    payload = {"role": "assistant", "content": None, "tool_calls": [{"id": "call_2", "type": "function", "function": kept["function"]}]}
+    _restore_tool_call_signatures(payload, orig)
+    assert payload["tool_calls"] == [{"id": "call_2", "type": "function", "function": kept["function"], **_google("B==")}]
+
+
+def test_removing_thinking_removes_the_signature():
+    answer = _ask(_model(_SigningService([_call(1, _google("A=="))])), [HumanMessage(content="look")], streamed=False)
+    assert "A==" not in json.dumps(without_thinking(answer).additional_kwargs)
