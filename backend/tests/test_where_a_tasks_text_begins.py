@@ -238,3 +238,16 @@ async def test_a_note_leaves_notes_written_in_the_form_as_old_as_that_writing(st
     await tool("new", "note", task_id="weekly", note="Skip the archive")
 
     assert (await moments("weekly"))["standing_notes_since"] == written
+
+
+@pytest.mark.parametrize(("text", "words"), [("prompt", "Written anew"), ("stop_condition", "nothing is left")])
+async def test_a_change_in_a_chat_takes_one_statement_more_than_one_in_the_form(store, text, words):
+    await old_chat(store)
+    sent = {}
+    for name, written_in in (("form", None), ("chat", "old")):
+        await task_of(name)
+        with Statements() as asked:
+            await tasks().update(name, user_id=ANN, updates={text: words}, written_in=written_in)
+        sent[name] = asked.sent
+
+    assert len(sent["chat"]) == len(sent["form"]) + 1

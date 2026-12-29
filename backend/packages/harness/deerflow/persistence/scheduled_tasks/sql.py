@@ -665,7 +665,9 @@ class ScheduledTaskRepository:
                     # interval task's ``next_run_at`` unchanged); bind datetimes.
                     setattr(row, key, _coerce_datetime(value) if key in _TIMESTAMP_KEYS else value)
             if written_in is not None and (rewritten := [moment for moment in TEXT_MOMENTS if getattr(row, moment) != before[moment]]):
-                since = await conversation_began(session, written_in)
+                # Read without sending the changed row ahead: it is written once.
+                with session.no_autoflush:
+                    since = await conversation_began(session, written_in)
                 for moment in rewritten:
                     setattr(row, moment, since)
             if moves_boundary:
