@@ -17,7 +17,7 @@ import pytest_asyncio
 from _storage_spaces_test_support import ALICE, BOB, operation
 from _synth_files_test_support import CAROL, introduce
 from langchain_core.messages import HumanMessage
-from sqlalchemy import create_engine, event, func, select, text, update
+from sqlalchemy import create_engine, delete, event, func, select, text, update
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import OperationalError
 from test_agent_conversations import join
@@ -43,7 +43,7 @@ from deerflow.agents.memory.manager import InstanceMemoryName, MemoryNotRemoved,
 from deerflow.agents.memory.names import memory_text
 from deerflow.agents.memory.with_synth_storage import WithSynthStorage
 from deerflow.persistence import memory_items
-from deerflow.persistence.agent_instances.model import AgentConversationRow
+from deerflow.persistence.agent_instances.model import AgentConversationParticipantRow, AgentConversationRow
 from deerflow.persistence.agent_instances.work import AgentWorkRow
 from deerflow.persistence.memory_clearings import MemoryClearingRow, keep_instance_names
 from deerflow.persistence.memory_items import MemoryItemRow
@@ -231,7 +231,13 @@ async def _of_a_task(pottery, chat):
     await _bound_with(kind="assignment", work_id=chat)(pottery, chat)
 
 
+async def _no_participant(pottery, chat):
+    async with pottery.sf() as session, session.begin():
+        await session.execute(delete(AgentConversationParticipantRow).where(AgentConversationParticipantRow.thread_id == chat))
+
+
 NOT_ALONE = {
+    "no participant": _no_participant,
     "somebody joined": _joined,
     "somebody was there": _was_there,
     "another's run": _anothers_run,

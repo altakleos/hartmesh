@@ -45,6 +45,7 @@ def may_use(thread_id: str, instance_id: str, user_id: str) -> Select:
     bound, person, run = AgentConversationRow, AgentConversationParticipantRow, RunRow
     own, whole = aliased(MemoryClearingRow), aliased(MemoryClearingRow)
     memory = memory_items.of_person_with(user_id, instance_id)
+    present = exists().where(person.thread_id == thread_id, person.user_id == user_id, person.left_at.is_(None))
     not_alone = exists().where(person.thread_id == thread_id, or_(person.user_id != user_id, person.left_at.is_not(None)))
     not_theirs = exists().where(run.thread_id == thread_id, or_(run.user_id.is_(None), run.user_id != user_id))
     return (
@@ -52,7 +53,7 @@ def may_use(thread_id: str, instance_id: str, user_id: str) -> Select:
         .select_from(bound)
         .join(own, and_(own.user_id == memory.user_id, own.agent_name == WITH_SYNTH + instance_id), isouter=True)
         .join(whole, and_(whole.user_id == memory.user_id, whole.agent_name == WHOLE), isouter=True)
-        .where(bound.thread_id == thread_id, bound.instance_id == instance_id, bound.requester_id == user_id, bound.kind.in_(_KINDS), bound.begun_alone.is_(True), ~not_alone, ~not_theirs)
+        .where(bound.thread_id == thread_id, bound.instance_id == instance_id, bound.requester_id == user_id, bound.kind.in_(_KINDS), bound.begun_alone.is_(True), present, ~not_alone, ~not_theirs)
     )
 
 
