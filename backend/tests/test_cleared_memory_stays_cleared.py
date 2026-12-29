@@ -34,7 +34,7 @@ from test_message_times import gateway as gateway
 from app.gateway.message_times import keep_accepted, stamp_accepted
 from app.gateway.routers import memory as memory_routes
 from app.gateway.services import launch_scheduled_thread_run
-from deerflow.agents.memory import clearings
+from deerflow.agents.memory import clearings, reach
 from deerflow.agents.memory import manager as manager_module
 from deerflow.agents.memory.backends.deermem.deer_mem import DeerMem
 from deerflow.agents.memory.clearings import messages_to_learn
@@ -931,7 +931,7 @@ def test_after_the_database_was_closed_nothing_is_learned(url, tmp_path, monkeyp
 def test_a_database_that_is_opened_again_is_asked_again(tmp_path, monkeypatch):
     home = SimpleNamespace(folder=tmp_path / "memory", model=Remembering())
     memory = Home.open(home)
-    monkeypatch.setattr(memory_middleware, "get_memory_manager", lambda: memory)
+    monkeypatch.setattr("deerflow.agents.memory.get_memory_manager", lambda: memory)
 
     async def body():
         opened = {"url": f"sqlite+aiosqlite:///{tmp_path}/again.db", "sqlite_dir": str(tmp_path)}
@@ -967,12 +967,13 @@ def test_a_memory_that_is_turned_off_gets_nothing_at_a_compaction_and_asks_nothi
     at_home(body, "remote")
 
 
-def test_a_persons_memory_that_cannot_be_opened_is_still_an_error():
+def test_a_persons_memory_that_cannot_be_opened_is_still_an_error(monkeypatch):
     def broken():
         raise OSError("disk")
 
+    monkeypatch.setattr("deerflow.agents.memory.get_memory_manager", broken)
     with pytest.raises(OSError, match="disk"):
-        clearings.memory_of_run(SimpleNamespace(context={"user_id": ANN}), broken)
+        reach.to_learn_sync(SimpleNamespace(context={"user_id": ANN}), [], user_id=ANN, agent_name=None)
 
 
 def test_without_a_database_of_the_host_a_conversation_is_learned_as_before(tmp_path, monkeypatch):
