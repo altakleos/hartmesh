@@ -252,9 +252,15 @@ export class MemoryItemList {
       }
       if (generation !== this.generation) return;
       if (changes !== this.changes || query.search !== this.wanted) {
-        // The counts of a page that was typed over are not needed any more.
-        if (kind === "counts" && query.search !== this.wanted)
-          this.need.counts = false;
+        // `first` and `reload` ask for what is wanted now, so they can be asked
+        // again. The others belong to the shown search: once that is typed
+        // over they are not needed, and asking again would not end.
+        if (
+          query.search !== this.wanted &&
+          kind !== "first" &&
+          kind !== "reload"
+        )
+          this.need[kind] = false;
         continue;
       }
       if (!answer) {

@@ -226,6 +226,7 @@ export function MemorySettingsPage() {
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [failed, setFailed] = useState(false);
   const [noRoom, setNoRoom] = useState(false);
+  const [gone, setGone] = useState(false);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("");
   const pending = useRef(false);
@@ -264,6 +265,7 @@ export function MemorySettingsPage() {
     setFailed(false);
     setNoRoom(false);
     setEmptyDraft(false);
+    setGone(false);
     setEditing(false);
     setDraft(next.kind === "fact" ? next.item.content : "");
     setSheet(next);
@@ -297,6 +299,7 @@ export function MemorySettingsPage() {
     setBusy(true);
     setFailed(false);
     setNoRoom(false);
+    setGone(false);
     try {
       await work();
     } catch (error) {
@@ -309,12 +312,13 @@ export function MemorySettingsPage() {
       ) {
         // Removed elsewhere since it was read.
         list.reload();
-        const gone = () => {
-          setDeleteOpen(false);
-          finish(copy.factGone);
-        };
-        if (deleteOpen) closeSettingsLayers(gone);
-        else gone();
+        if (deleteOpen)
+          closeSettingsLayers(() => {
+            setDeleteOpen(false);
+            finish(copy.factGone);
+          });
+        // A change keeps the sheet and what was typed in it.
+        else setGone(true);
       } else setFailed(true);
     } finally {
       pending.current = false;
@@ -381,6 +385,7 @@ export function MemorySettingsPage() {
   function startEditing() {
     setEditing(true);
     setFailed(false);
+    setGone(false);
     setNoRoom(false);
     setEmptyDraft(false);
     requestAnimationFrame(() => field.current?.focus());
@@ -607,6 +612,11 @@ export function MemorySettingsPage() {
                 {failed && (
                   <p role="alert" className="text-sm">
                     {copy.changeUnconfirmed}
+                  </p>
+                )}
+                {gone && (
+                  <p role="alert" className="text-sm">
+                    {copy.factGone}
                   </p>
                 )}
                 {noRoom && (

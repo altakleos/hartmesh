@@ -358,33 +358,40 @@ it("offers another read without printing the server error", async () => {
   expect(requests).toHaveLength(2);
 });
 
-it.each([
-  ["a change", "Change"],
-  ["a removal", "Delete"],
-] as const)(
-  "says that a fact is gone when %s finds it gone, and reads the list again",
-  async (_, action) => {
-    serve(fixture(3));
-    mount();
-    fireEvent.click(await screen.findByRole("button", { name: /note 1/ }));
-    fireEvent.click(screen.getByRole("button", { name: action }));
-    // Removed in another tab meanwhile.
-    server.handle("DELETE", "facts/fact-1", new URLSearchParams(), null);
-    if (action === "Delete")
-      fireEvent.click(screen.getByRole("button", { name: "Delete fact" }));
-    else
-      fireEvent.submit(
-        screen
-          .getByRole("textbox", { name: "What HartMesh should remember" })
-          .closest("form")!,
-      );
-    await screen.findByText("This fact is no longer there.");
-    await waitFor(() => expect(rows()).toHaveLength(2));
-    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
-    expect(screen.queryByRole("dialog")).toBeNull();
-    expect(screen.queryByRole("alertdialog")).toBeNull();
-  },
-);
+const removedElsewhere = async (action: "Change" | "Delete") => {
+  serve(fixture(3));
+  mount();
+  fireEvent.click(await screen.findByRole("button", { name: /note 1/ }));
+  fireEvent.click(screen.getByRole("button", { name: action }));
+  server.handle("DELETE", "facts/fact-1", new URLSearchParams(), null);
+};
+
+it("says that a fact is gone when a removal finds it gone, and reads the list again", async () => {
+  await removedElsewhere("Delete");
+  fireEvent.click(screen.getByRole("button", { name: "Delete fact" }));
+  await screen.findByText("This fact is no longer there.");
+  await waitFor(() => expect(rows()).toHaveLength(2));
+  expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(screen.queryByRole("alertdialog")).toBeNull();
+});
+
+it("keeps the typed text when a change finds the fact gone, and says so", async () => {
+  await removedElsewhere("Change");
+  const field = screen.getByRole<HTMLTextAreaElement>("textbox", {
+    name: "What HartMesh should remember",
+  });
+  fireEvent.change(field, { target: { value: "Typed with some care." } });
+  fireEvent.submit(field.closest("form")!);
+  const sheet = screen.getByRole("dialog");
+  await within(sheet).findByText("This fact is no longer there.");
+  expect(field.value).toBe("Typed with some care.");
+  await waitFor(() =>
+    expect(
+      requests.filter((request) => request === "GET items?limit=100"),
+    ).toHaveLength(2),
+  );
+});
 
 it("reads the first page again when the window gets the focus back", async () => {
   serve(fixture(3));

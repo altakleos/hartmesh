@@ -267,6 +267,24 @@ test("an added item is not put back once the server has another text for it", as
   ]);
 });
 
+test("an added item moves to the top once, not on every later first page", async () => {
+  const { list, reads, state } = await loaded();
+  const added = { ...items[0]!, id: "added", content: "Added here" };
+  list.added(added);
+  await reads[1]!.answer(page([added], { found: 251, total: 251 }));
+  const server = [items[0]!, added];
+  for (const [first, order] of [
+    [2, ["Added here", items[0]!.content]],
+    [4, [items[0]!.content, "Added here"]],
+  ] as const) {
+    list.search("note");
+    await reads[first]!.answer(page([items[0]!]));
+    list.search("");
+    await reads[first + 1]!.answer(page(server));
+    expect(contents(state().items)).toEqual(order);
+  }
+});
+
 test("an added item that was removed elsewhere does not come back", async () => {
   const { list, reads, state } = await loaded();
   list.added({ ...items[0]!, id: "added", content: "Added here" });
@@ -321,4 +339,56 @@ test("a failed read on coming back keeps the list and says nothing", async () =>
   await reads[1]!.fail(new Error("offline"));
   expect(state().items).toHaveLength(100);
   expect(state().failed).toBeNull();
+});
+
+test("no dropped or failed read is followed by another of its own accord", async () => {
+  const causes = {
+    search: (list: MemoryItemList) => list.search("other"),
+    more: (list: MemoryItemList) => list.more(),
+    added: (list: MemoryItemList) => list.added({ ...items[5]!, id: "new" }),
+    emptied: (list: MemoryItemList) => list.removed(items[0]!),
+    refocus: (list: MemoryItemList) => list.refocus(),
+    reload: (list: MemoryItemList) => list.reload(),
+  };
+  const meanwhile = {
+    answered: () => undefined,
+    failed: () => "fail",
+    changed: (list: MemoryItemList) => list.added({ ...items[6]!, id: "late" }),
+    typedOver: (list: MemoryItemList) => list.search("third"),
+  };
+  const settle = async () => {
+    for (let turn = 0; turn < 40; turn++) await Promise.resolve();
+  };
+  const loops: string[] = [];
+  for (const [cause, trigger] of Object.entries(causes))
+    for (const [outcome, during] of Object.entries(meanwhile))
+      for (const searchFailed of [false, true]) {
+        let count = 0;
+        let fail = false;
+        let interfere: (() => unknown) | null = null;
+        const list = new MemoryItemList(async () => {
+          // A loop stops here instead of holding the test.
+          if (++count > 40) return new Promise<MemoryList>(() => undefined);
+          await Promise.resolve();
+          const run = interfere;
+          interfere = null;
+          if (run?.() === "fail" || fail) throw new Error("unreadable");
+          return page(items.slice(0, 1), { next: "n1" });
+        });
+        list.start();
+        await settle();
+        if (searchFailed) {
+          fail = true;
+          list.search("unread");
+          await settle();
+          fail = false;
+        }
+        const before = count;
+        interfere = () => during(list);
+        trigger(list);
+        await settle();
+        if (count - before > 4 || list.getSnapshot().reading)
+          loops.push(`${cause}, ${outcome}, failed search: ${searchFailed}`);
+      }
+  expect(loops).toEqual([]);
 });
