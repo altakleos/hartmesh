@@ -73,9 +73,8 @@ def _kept_in_run(runtime: Runtime, own: BaseTool, look: Callable[..., str], **gi
     The call then arrives without its question, which the run has by the call's id.
     """
     lookups = run_lookups(runtime)
-    if lookups is None or not lookups.offered:
+    if lookups is None or not lookups.keeps(call_id := runtime.tool_call_id, runtime.state):
         return look(runtime, **given)
-    call_id = runtime.tool_call_id
     try:
         asked = own.tool_call_schema.model_validate(lookups.question(call_id)).model_dump()
     except ValidationError as error:
