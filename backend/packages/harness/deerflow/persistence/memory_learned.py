@@ -276,7 +276,7 @@ class _Save:
             return
         rows = session.scalars(select(row).where(where(memory), row.id.in_(merged.ids)).order_by(row.n)).all()
         as_read = self._unchanged(merged.ids) == set(merged.ids)
-        if not as_read and (said is None or said.kind != PERSON or any(part.by_hand or not self.meant(part, said) for part in rows)):
+        if not as_read and (said is None or any(part.by_hand or not self.meant(part, said) for part in rows)):
             return
         parts = [_whole(part, part.data, part.earlier) for part in rows]
         if said is not None and any(_held_against(part, said) for part in parts):

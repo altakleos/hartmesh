@@ -295,6 +295,14 @@ async def test_what_a_person_corrected_to_the_text_of_a_replys_item_is_held_ther
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("number,says", [(1, SCALES.upper()), (2, SCALES)], ids=["a person", "a reply"])
+async def test_only_a_person_changes_how_a_free_item_is_written(memory, number, says):
+    await memory.add(SCALES, Origin(REPLY, LONG_BEFORE.isoformat()), learned=True)
+    await memory.talk([person("Loud, please"), reply(SCALES.upper())], lambda shown: instead(SCALES.upper(), number)(shown.facts[SCALES]))
+    assert [item["content"] for item in await memory.items()] == [says]
+
+
+@pytest.mark.asyncio
 async def test_two_items_that_one_text_replaces_become_one(memory):
     first = await memory.add(OLD_PIER, Origin(REPLY, LONG_BEFORE.isoformat()), learned=True)
     await memory.add("Pier 4 is the ferry's", Origin(REPLY, LONG_BEFORE.isoformat()), learned=True)
@@ -350,6 +358,15 @@ async def test_an_item_that_is_to_say_again_what_another_one_says_goes_into_that
         assert [old["text"] for old in items[twin]["earlier"]] == [OLD_PIER, NEW_PIER] and items[twin]["heldSince"] == minute(5)
     else:
         assert items[item_id]["content"] == NEW_PIER
+
+
+@pytest.mark.asyncio
+async def test_a_reply_does_not_lead_a_free_item_back_into_another_one(memory):
+    item_id = await memory.add(OLD_PIER, Origin(REPLY, LONG_BEFORE.isoformat()), learned=True)
+    await memory.write(memory_items.change_item, item_id, content=NEW_PIER, origin=Origin(REPLY, minute(1)), learned=True)
+    twin = await memory.add("Pier 4 has the ferry", Origin(REPLY, LONG_BEFORE.isoformat()), learned=True)
+    await memory.talk([person("Which pier?"), reply("Pier 4")], lambda shown: only("Pier 4 has the ferry", 2, restates=...)(pier(shown)))
+    assert [item["id"] for item in await memory.items()] == [item_id, twin]
 
 
 @pytest.mark.asyncio
