@@ -370,7 +370,7 @@ class DatabaseMemoryStorage(ItemStorage):
         def store(session: Session) -> Any:
             people = memory_items.hold_accounts(session, accounts)
             held = memory_items.lock(session, memory)._replace(people=people, among_all=among_all)
-            if other and memory_items.is_going(session, memory):
+            if (other or self._typed and memory.agent_name) and memory_items.is_going(session, memory):
                 raise KeyError(agent_name)
             _require_not_cleared(session, user_id)
             self._require_not_deleted(session, held)
@@ -406,7 +406,9 @@ class DatabaseMemoryStorage(ItemStorage):
 
         def read(session: Session) -> dict[str, Any]:
             # An account that was deleted remembers nothing, also while its rows are still there.
-            return create_empty_memory() if _account_gone(session, user_id) else memory_items.read_document(session, memory, whole=whole)
+            if _account_gone(session, user_id) or self._typed and memory.agent_name and memory_items.is_going(session, memory):
+                return create_empty_memory()
+            return memory_items.read_document(session, memory, whole=whole)
 
         document = self._people.read(read)
         return document, document["facts"]
@@ -460,9 +462,9 @@ class DatabaseMemoryStorage(ItemStorage):
             there, plain, agent_name = self._where(item_id, user_id, agent_name)
         except KeyError:
             return None
-        if there is self:
+        if there is self and not (self._typed and memory_name(agent_name)):
             return super().read_item(plain, agent_name=agent_name, user_id=user_id)
-        row, memory = memory_items.MemoryItemRow, there._item_of
+        row, memory = memory_items.MemoryItemRow, there._item_of or self._allowed(user_id, agent_name)
         this = (row.agent_name == memory.agent_name, row.id.in_(memory_items.findable(plain)))
         found = self._people.read(lambda session: memory_items.read_all(session, memory, *this, whole=True), user_id=user_id)
         return self.as_shown(self._named_by(*found[0])) if found else None
@@ -470,9 +472,20 @@ class DatabaseMemoryStorage(ItemStorage):
     def _listed(self, agent_name: str | None, user_id: str) -> Sequence[Any]:
         return self._admitted(lambda session, held: memory_items.text_rows(session, held.memory), agent_name, user_id, write=False)
 
+    def agent_memories(self, user_id: str) -> list[str]:
+        """The custom agents with items to include in this person's account download."""
+        if not self._typed:
+            raise MemoryNotTheirs("An account download requires the person's own memory.")
+        memory = self._allowed(user_id, None)
+        agent = memory_items.MemoryItemRow.agent_name
+        asked = select(agent).where(memory_items.all_of(memory), agent != WHOLE).distinct().order_by(agent)
+        return self._people.read(lambda session: list(session.scalars(asked)), user_id=user_id)
+
     def page(self, *, before, search, limit, agent_name=None, user_id=None):
         """A person's page lists their main chat and custom agents together unless they name one."""
         if not self._typed or memory_name(agent_name) != WHOLE:
+            if self._typed and self._people.read(lambda session: memory_items.is_going(session, self._allowed(user_id, agent_name)), user_id=user_id):
+                return MemoryPage(limit=self._config.max_facts)
             return super().page(before=before, search=search, limit=limit, agent_name=agent_name, user_id=user_id)
         memory = self._allowed(user_id, agent_name)
         most, query = self._config.max_facts, searched(search)

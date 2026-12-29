@@ -1,9 +1,11 @@
 """One list across a person's own memories, with a separate address for each item."""
 
+import json
 from datetime import UTC, datetime
 
 import pytest
 import sqlalchemy as sa
+from test_account_export import A_ID, PERSON_A, _archive, _Deployment
 from test_memory_item_rows import statements
 from test_people_memory_in_rows import ANN, BEN
 from test_people_memory_in_rows import db as db
@@ -14,6 +16,7 @@ from test_people_memory_items import browser as browser
 from test_people_memory_items import page as page
 from test_person_reads_all_memories import BAKER, GARDENER, HEDGE, RYE, TRAM, put
 
+from app.gateway import account_export
 from deerflow.client import DeerFlowClient
 from deerflow.persistence.memory_clearings import MemoryClearingPendingRow
 from deerflow.persistence.memory_items import MemoryItemRow, of_person, of_person_with
@@ -92,3 +95,31 @@ def test_terminal_counts_all_items_but_the_document_still_has_just_one_memory(ma
     monkeypatch.setattr("deerflow.client.get_effective_user_id", lambda: ANN)
     assert client.memory_for_display() == 3
     assert len(client.get_memory()["facts"]) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("agents", [None, [{"name": BAKER}]])
+async def test_the_account_download_includes_agent_memories_without_definitions(tmp_path, monkeypatch, base, db, agents):
+    document = account_export.memory_export_document
+    deployment = _Deployment(tmp_path, monkeypatch)
+    monkeypatch.setattr(account_export, "memory_export_document", document)
+    if agents is not None:
+        deployment.agents[A_ID] = agents
+    for agent, text in [(None, TRAM), (BAKER, RYE), (GARDENER, HEDGE), ("departing", "Leaving")]:
+        put(db, of_person(A_ID, agent), text)
+    put(db, of_person(BEN, "other"), "Private")
+    with db.sf.begin() as session:
+        session.add(MemoryClearingPendingRow(token="t", user_id=A_ID, agent_name="departing", started_at=datetime.now(UTC), renews=True))
+    entries = _archive(await deployment.export(PERSON_A))
+    documents = {name: [fact["content"] for fact in json.loads(data)["facts"]] for name, data in entries.items() if name.endswith("memory.json")}
+    assert documents == {"memory.json": [TRAM], f"agents/{BAKER}/memory.json": [RYE], f"agents/{GARDENER}/memory.json": [HEDGE]}
+    assert ("agents.json" in entries) is (agents is not None)
+
+
+def test_named_reads_exclude_an_agent_being_deleted(db, many, browser):
+    with db.sf.begin() as session:
+        session.add(MemoryClearingPendingRow(token="t", user_id=ANN, agent_name=BAKER, started_at=datetime.now(UTC), renews=True))
+    assert browser.get(f"/api/memory/items/shared?agent_name={BAKER}").status_code == 404
+    assert browser.get(f"/api/memory/items?agent_name={BAKER}").json()["total"] == 0
+    assert browser.get(f"/api/memory/export?agent_name={BAKER}").json()["facts"] == []
+    assert browser.patch(f"/api/memory/facts/shared?answer=item&agent_name={BAKER}", json={"content": "Other"}).status_code == 404
