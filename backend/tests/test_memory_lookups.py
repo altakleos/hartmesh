@@ -362,7 +362,8 @@ def test_the_signature_of_a_lookup_goes_back_within_the_run() -> None:
     """Gemini through its OpenAI address: the raw calls are kept for their signatures, arguments included, and only signed ones."""
     build, check, _ = ADAPTERS["gemini through openai"]
     said = json.dumps({"query": ASKED})
-    raw = [{"index": 0, "id": "c1", "type": "function", "function": {"name": "memory_search", "arguments": said[:14]}, "extra_content": {"google": {"thought_signature": "c2ln"}}, "thought_signature": "c2ln"}]
+    # Stored with the address that signed it, without which it is not sent.
+    raw = [{"service": build()._service(), "index": 0, "id": "c1", "type": "function", "function": {"name": "memory_search", "arguments": said[:14]}, "extra_content": {"google": {"thought_signature": "c2ln"}}, "thought_signature": "c2ln"}]
     pieces = [
         AIMessageChunk("", id="run-1", additional_kwargs={"tool_calls": raw}, tool_call_chunks=[{"name": "memory_search", "args": said[:14], "id": "c1", "index": 0}]),
         AIMessageChunk("", id="run-1", tool_call_chunks=[{"name": None, "args": said[14:], "id": None, "index": 0}]),

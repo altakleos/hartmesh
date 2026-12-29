@@ -20,12 +20,14 @@ from support.account_installation import ISSUER, PASSWORD, sign_in
 from support.account_installation import account_databases as account_databases
 from support.account_installation import database_options as database_options
 from support.account_installation import installation as installation
+from support.account_installation import patient_doors as patient_doors
 
 from app.connections.authority import lock_company_administrator
 from app.gateway.account_data.let_in import let_in_again
 from app.gateway.auth import account_acts, account_rules, account_work, administrators, local_accounts, password_links
 from app.gateway.auth.accounts import AccountsCommand, CommandError
 from app.gateway.auth.models import User
+from app.gateway.auth.repositories.sqlite import SIGN_IN_WAIT_MS
 from deerflow.persistence.channel_connections import ChannelConnectionRepository, ChannelCredentialCipher
 from deerflow.persistence.channel_connections.model import ChannelConnectionRow
 from deerflow.persistence.mcp_tasks import McpTaskRepository
@@ -68,6 +70,7 @@ ACTS = [("disable", "disable", 50), ("limit-role", "limit-role", 15), ("disable"
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("patient_doors")
 @pytest.mark.parametrize(("one", "other", "times"), ACTS, ids=[f"{one} and {other}" for one, other, _ in ACTS])
 async def test_two_administrators_at_the_same_moment_leave_exactly_one(installation, one, other, times):
     people = await _two(installation)
@@ -376,6 +379,7 @@ CROSSINGS = [
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("patient_doors")
 @pytest.mark.parametrize(("one", "other"), CROSSINGS, ids=[" x ".join(pair) for pair in CROSSINGS])
 async def test_two_paths_that_cross_never_wait_for_each_other_in_a_circle(installation, one, other):
     world = await _world(installation)
@@ -386,6 +390,7 @@ async def test_two_paths_that_cross_never_wait_for_each_other_in_a_circle(instal
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("patient_doors")
 async def test_the_first_set_up_and_the_company_s_first_administrator_at_the_same_moment(installation):
     """With passwords and the company's sign-in both on, and seats limited: neither waits for the other in a circle."""
 
@@ -417,6 +422,28 @@ async def test_the_connections_of_a_chat_app_are_taken_by_their_id(installation)
     assert "ORDER BY channel_connections.id" in taken
     async with installation.sf() as session:
         assert await session.scalar(select(func.count()).select_from(ChannelConnectionRow).where(ChannelConnectionRow.status == "connected")) == 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("patient_doors")
+async def test_a_case_that_crosses_waits_for_its_turn_however_long_that_takes(installation):
+    world = await _world(installation)
+    asked = asyncio.Event()
+
+    def statement(_connection, _cursor, said, *_rest):
+        if said == "BEGIN IMMEDIATE" or "account-seats" in said:
+            asked.set()
+
+    async with installation.sf() as session:
+        await installation.users.serialize_accounts(session)
+        event.listen(installation.engine.sync_engine, "before_cursor_execute", statement)
+        try:
+            waiting = asyncio.ensure_future(world.paths["sign in"]())
+            await asyncio.wait_for(asked.wait(), 30)
+            await asyncio.sleep(2 * SIGN_IN_WAIT_MS / 1000)
+        finally:
+            event.remove(installation.engine.sync_engine, "before_cursor_execute", statement)
+    await asyncio.wait_for(waiting, 30)
 
 
 @pytest.mark.asyncio
