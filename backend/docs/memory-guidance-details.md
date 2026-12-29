@@ -108,6 +108,45 @@ runs by default.
 - Ranking must be deterministic, network-free, and mutation-free: caller-owned
   fact dicts are read-only inputs.
 
+## Choosing items for a run
+
+`deermem/core/choose.py` holds pure functions for memories of thousands of items.
+Nothing calls them yet: `get_context` still formats through `core/prompt.py`.
+
+- `choose` gives a small memory completely. Of a larger one it takes, until
+  `Room.max_tokens` is reached, the guaranteed categories (by hand, then those that
+  name a writer, then by last use) and then the rest by `Share`: what fits the
+  message, then by last use. What fits comes as an argument, the best first, so any
+  ranking will do; `rank_by_words` is `rank_items` without common words. With
+  `relevance_weight` set, the blend with certainty and the diversity penalty of
+  relevance-aware retrieval order the shares, never the guaranteed categories.
+- The guaranteed budget is divided evenly and lies within `max_tokens`: with a limit
+  of about 800 tokens or less, full guaranteed categories leave no room for the item
+  that answers the question. What one
+  category or share leaves goes to the others. `Share.kept` is a share's own part
+  before earlier shares fill up; a share with another `heading` gets its own block.
+- A text longer than the remaining space is skipped. The search ends below 12 tokens or after
+  50 counted items that did not fit: counting is the dear part, so each line is
+  counted once, with its line end.
+- Pass `writers` only where several people write, who wrote last at the end, and their
+  `names`, with those of the old note, to `rank_by_words`. The last 30 count. Names are
+  ranked apart from the message, so more writers never make an item fit it less: one
+  item with only a name follows every third that fits the message, and with
+  `relevance_weight` a name is worth 0.25. A name matches whole words (in Chinese a
+  piece of the text). Parts such as "de" or "The" count only if nothing else is left
+  of the name, and a common word only with a capital.
+- The diversity penalty compares the best 300 items of a share, and only with items
+  that were given.
+- With `old`, the note of the last copy, changed items come first, then the
+  guaranteed ones, what names somebody who joined, and what else the note lists.
+- `Choice.used` has the items that count as used: those that fit the message or are
+  of a guaranteed category. One given only because there was room does not count, or
+  it would look needed for ever.
+- A `Note` holds memory, id and a short hash of each text, never a text.
+  `out_of_date` compares texts, so a category, certainty or newly learned item never
+  replaces a copy. Leave items that have run out by now out of its `texts`. After a failed read keep the old note with `missing=True`, so that
+  the next copy still knows what to keep.
+
 ## Extraction cost gate and model hints
 
 `memory.prescreen` and `memory.signal_classification` are host slots wired into
