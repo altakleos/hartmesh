@@ -451,18 +451,19 @@ def _avoid() -> ColumnElement[str]:
     return case((row.category == "correction", func.coalesce(row.data["sourceError"].as_string(), "")), else_="").label("avoid")
 
 
-def to_choose(memory: Memory, *, earlier: bool = False, among_all: bool = False) -> Select:
+def to_choose(memory: Memory, *, earlier: bool = False, among_all: bool = False, beside: Memory | None = None) -> Select:
     """The items a run's choice is made from, in one statement: what the choice looks at and nothing else.
 
     Without those that have run out. ``avoid`` is what a correction says was wrong. With
     *earlier* the old texts too, as JSON text. *among_all*: of all memories of this person
-    (``all_of``), each row with the agent's name at its end. For a caller on an event loop,
-    who streams it in parts.
+    (``all_of``), each row with the agent's name at its end. *beside*: those of this one too;
+    ``user_id`` at the very end then tells the two apart. For a caller on an event loop, who
+    streams it in parts.
     """
     row = MemoryItemRow
     old = [cast(row.earlier, Text).label("earlier")] if earlier else []
-    this = all_of(memory) if among_all else where(memory)
-    fields = (row.id, row.text, row.category, row.confidence, row.used_at, row.by_hand, row.made_at, row.words, row.cutter, _avoid(), *old, row.agent_name)
+    this = all_of(memory) if among_all else where(memory) if beside is None else or_(where(memory), where(beside))
+    fields = (row.id, row.text, row.category, row.confidence, row.used_at, row.by_hand, row.made_at, row.words, row.cutter, _avoid(), *old, row.agent_name, *([] if beside is None else [row.user_id]))
     return select(*fields).where(this, or_(row.expires_at.is_(None), row.expires_at > _now()))
 
 
@@ -480,13 +481,24 @@ def still_there(memory: Memory, ids: Collection[str], *, now: datetime, agents: 
     return select(row.id, row.text, row.used_at, row.agent_name, _avoid()).where(where(memory) if agents is None else and_(all_of(memory), row.agent_name.in_(agents)), _still_there(ids, now))
 
 
+def noted_in(memory: Memory, ids: Collection[str], *, now: datetime) -> ColumnElement[bool]:
+    """The items of *ids* that this memory still has and that have not run out."""
+    return and_(where(memory), _still_there(ids, now))
+
+
+def noted_fields() -> tuple[ColumnElement[Any], ...]:
+    """What the look at a copy needs of an item."""
+    row = MemoryItemRow
+    return row.id, row.text, row.used_at, _avoid()
+
+
 def held_by_copy(instance_id: str, ids: Collection[str], *, now: datetime) -> Select:
     """The epoch of a synth's memory and those of *ids* that it still has and that have not run out, in one statement.
 
     A row without an ``id`` says that none of them is left; no row at all, that the memory is gone.
     """
-    row, there = MemoryItemRow, and_(where(of_bot(instance_id)), _still_there(ids, now))
-    return select(AgentMemoryRow.epoch, row.id, row.text, row.used_at, _avoid()).join_from(AgentMemoryRow, row, there, isouter=True).where(AgentMemoryRow.instance_id == instance_id)
+    there = noted_in(of_bot(instance_id), ids, now=now)
+    return select(AgentMemoryRow.epoch, *noted_fields()).join_from(AgentMemoryRow, MemoryItemRow, there, isouter=True).where(AgentMemoryRow.instance_id == instance_id)
 
 
 def count_items(session: Session, memory: Memory) -> int:

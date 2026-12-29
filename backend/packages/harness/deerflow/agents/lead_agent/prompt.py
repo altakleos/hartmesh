@@ -959,7 +959,8 @@ def _get_memory_context(
         if not memory_content.strip():
             return ""
 
-        if execution is not None:
+        # What a synth has with one person has a heading of its own, and only that is about them.
+        if execution is not None and not (copy is not None and copy.of_person_only):
             memory_content = SYNTH_MEMORY_INTRODUCTION + "\n\n" + memory_content
 
         return f"""<memory>

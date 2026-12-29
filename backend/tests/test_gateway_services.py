@@ -280,6 +280,19 @@ def test_external_imported_history_channel_is_rejected(boundary, value):
     assert error.value.detail == "External imported_history state is not allowed"
 
 
+@pytest.mark.parametrize("boundary", ["run", "state"])
+@pytest.mark.parametrize("value", [True, None])
+def test_no_caller_says_whether_the_replies_of_a_conversation_teach(boundary, value):
+    from fastapi import HTTPException
+
+    from app.gateway.services import normalize_input, strip_server_owned_state_metadata
+
+    with pytest.raises(HTTPException) as error:
+        (normalize_input if boundary == "run" else strip_server_owned_state_metadata)({"replies_do_not_teach": value})
+
+    assert error.value.status_code == 400
+
+
 @pytest.mark.parametrize("mode", ["full", "delta"])
 def test_external_run_goal_clears_the_previous_goal_outcome(mode):
     """A caller goal replaces the goal, so the record of the earlier met goal must go."""

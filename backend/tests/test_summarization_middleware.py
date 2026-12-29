@@ -128,6 +128,19 @@ def test_before_summarization_hook_receives_the_imported_history_channel() -> No
     assert [event.imported_history for event in captured] == ["share", None]
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("async_hook", [False, True])
+async def test_a_hook_is_told_whether_the_replies_teach(async_hook) -> None:
+    captured: list[SummarizationEvent] = []
+    middleware = _middleware(before_summarization=[captured.append])
+    for more in ({"replies_do_not_teach": True}, {}):
+        state = {"messages": _messages(), **more}
+        result = await middleware.abefore_model(state, _runtime()) if async_hook else middleware.before_model(state, _runtime())
+        # The mark is not taken back, so it stays in the state.
+        assert "replies_do_not_teach" not in result
+    assert [event.replies_teach for event in captured] == [False, True]
+
+
 @pytest.mark.anyio
 async def test_abefore_summarization_hook_receives_the_imported_history_channel() -> None:
     captured: list[SummarizationEvent] = []

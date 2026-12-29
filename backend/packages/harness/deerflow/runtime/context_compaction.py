@@ -19,7 +19,7 @@ from deerflow.runtime.checkpoint_state import CheckpointStateAccessor
 from deerflow.runtime.context_keys import CHECKPOINT_AGENT_NAME_METADATA_KEY, DEFAULT_AGENT_NAME_METADATA_VALUE
 from deerflow.tracing import build_langfuse_trace_metadata
 from deerflow.utils.assembly_io import run_assembly
-from deerflow.utils.messages import IMPORTED_HISTORY_CHANNEL, imported_history_source
+from deerflow.utils.messages import IMPORTED_HISTORY_CHANNEL, REPLIES_DO_NOT_TEACH_CHANNEL, imported_history_source
 
 logger = logging.getLogger(__name__)
 _AGENT_CONFIG_NOT_LOADED = object()
@@ -240,6 +240,7 @@ async def compact_thread_context(
         "summary_text": channel_values.get("summary_text"),
         "task_history": channel_values.get("task_history"),
         IMPORTED_HISTORY_CHANNEL: imported_history,
+        REPLIES_DO_NOT_TEACH_CHANNEL: channel_values.get(REPLIES_DO_NOT_TEACH_CHANNEL),
     }
 
     runtime_context = {"thread_id": thread_id, "user_id": user_id}

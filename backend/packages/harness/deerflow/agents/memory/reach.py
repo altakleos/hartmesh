@@ -36,6 +36,7 @@ from deerflow.agents.memory.manager import (
     OTHERS,
     OWN,
     OWN_MEMORY_ONLY_KEY,
+    WITH_PERSON,
     InstanceMemoryName,
     MemoryManager,
     MemoryManagerError,
@@ -123,7 +124,9 @@ def _named(manager: MemoryManager, state: Clearing | MemoryState | None, *, writ
 def readable(runtime: Any, *, user_id: str, agent_name: str | None) -> tuple[Readable, ...]:
     """Which memories a run may read, the first its own. The one place that says so.
 
-    A run of a synth reads the synth's alone, whoever writes to it. A person's run, of the
+    A run of a synth reads the synth's, whoever writes to it, and in the usual mode what the
+    synth has with the person it answers, if nobody else was ever in the conversation: that is
+    asked again in the transaction of every read (``person_memory.py``). A person's run, of the
     main chat or a custom agent, reads all the person has with these. So does one that the
     host starts for them, such as a scheduled task's. If somebody else's message starts it,
     or nobody can tell whose, it reads its own memory only: what it says may be read by
@@ -131,11 +134,21 @@ def readable(runtime: Any, *, user_id: str, agent_name: str | None) -> tuple[Rea
     """
     execution = execution_of(runtime) or host.current_memory_execution()
     if execution is not None:
-        return (Readable(OWN, InstanceMemoryName(execution.instance.id)),)
+        own = Readable(OWN, InstanceMemoryName(execution.instance.id))
+        if not may_have_persons(execution):
+            return (own,)
+        return (own, Readable(WITH_PERSON, PersonInstanceMemoryName(execution.requester.subject_id, execution.instance.id)))
     own = PersonMemoryName(user_id, agent_name)
     if reads_others(sender_of_run(runtime)):
         return (Readable(OWN, own), Readable(OTHERS, own))
     return (Readable(OWN, own),)
+
+
+def may_have_persons(execution: Any) -> bool:
+    """Whether it is worth asking if this run may use what its person has with its instance. Called off the loop."""
+    from deerflow.agent_instances import person_memory
+
+    return execution is not None and person_memory.asks(execution, get_memory_config().mode) and keeps_with_synths(installation())
 
 
 def _of_run(runtime: Any, user_id: str, agent_name: str | None) -> MemoryManager:

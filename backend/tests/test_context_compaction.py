@@ -66,6 +66,7 @@ class _FakeCompactionMiddleware:
 
     async def acompact_state(self, state, runtime, *, force=False, raise_on_failure=False):
         self.runtime_contexts.append(dict(runtime.context))
+        self.state = state
         prepared = self._prepare_compaction(state, force=force)
         if prepared is None:
             return None
@@ -91,6 +92,7 @@ async def test_compact_thread_context_reads_materialized_state_and_overwrites_me
             "messages": messages,
             "summary_text": "OLD SUMMARY",
             "sandbox": object(),
+            "replies_do_not_teach": True,
         }
     )
     middleware = _FakeCompactionMiddleware()
@@ -124,6 +126,8 @@ async def test_compact_thread_context_reads_materialized_state_and_overwrites_me
     assert isinstance(written_values["messages"], Overwrite)
     assert written_values["messages"].value == [messages[-1]]
     assert written_values.get("imported_history") == expected_source
+    # Whoever hands over what goes is told; what is not written stays as it was.
+    assert middleware.state["replies_do_not_teach"] is True and "replies_do_not_teach" not in written_values
     assert written_values["summary_text"] == "COMPRESSED SUMMARY"
     assert as_node == "manual_compaction"
     assert middleware.prepare_calls == 1

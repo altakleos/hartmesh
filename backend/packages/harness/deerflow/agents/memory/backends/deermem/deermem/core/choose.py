@@ -53,6 +53,10 @@ _LATIN = "[0-9A-Za-z_\u00c0-\u024f]"
 #: Among the memories of a note: the person's others were read too, whichever there were. No memory is called so.
 OTHERS_TOO = "*"
 
+#: Tokens kept for what a synth has with the person of its run, and how much of a name its heading takes.
+_KEPT_FOR_PERSON = 300
+_NAME_LENGTH = 80
+
 #: The memory an item is in, and the id its reader knows it by.
 Key = tuple[str, str]
 
@@ -89,12 +93,38 @@ class Share:
     memories: tuple[str, ...]
     kept: int = 0
     heading: str = "Facts:"
+    #: Their guaranteed items come after those of the other shares.
+    after: bool = False
 
 
 def own_first(own: str, others: Iterable[str], max_tokens: int) -> tuple[Share, ...]:
     """A run's own memory, then the person's others, for which a quarter of the limit is kept."""
     others = tuple(others)
     return (Share((own,)), Share(others, kept=max_tokens // 4)) if others else (Share((own,)),)
+
+
+def from_working_with(name: str | None) -> str:
+    """The heading over what a synth has from one person alone, as only that person's run is given it."""
+    if not (name := " ".join((name or "").split())[:_NAME_LENGTH]):
+        return "From working alone with the person you are answering. Use it for them; don't pass it on to others."
+    name = html.escape(name, quote=False)
+    return f"From working with {name} alone. Use it for {name}; don't pass it on to others."
+
+
+def first_lines(text: str, length: int) -> str:
+    """The whole lines of *text* that fit into *length* characters, from its beginning."""
+    given: list[str] = []
+    for line in text.strip().splitlines():
+        length -= len(line) + 1
+        if length < 0:
+            break
+        given.append(line)
+    return "\n".join(given)
+
+
+def own_and_persons(own: str, persons: str, name: str | None, max_tokens: int) -> tuple[Share, ...]:
+    """A synth's own memory, then what it has with the person of the run. Part of the limit is kept for that."""
+    return (Share((own,)), Share((persons,), kept=min(_KEPT_FOR_PERSON, max_tokens // 4), heading=from_working_with(name), after=True))
 
 
 def run_line(item: Item) -> str:
@@ -147,6 +177,8 @@ class Stored:
     earlier: Mapping[Key, tuple[str, ...]]
     #: The person's other memories with an item here, after ``OTHERS_TOO``; empty if the run reads only its own.
     others: tuple[str, ...] = ()
+    #: In a synth's run: the memory its person has with it, and its mark. ``None`` if the run may not use it.
+    persons: tuple[str, str] | None = None
 
 
 # --- what a copy holds -------------------------------------------------------------------------
@@ -178,6 +210,8 @@ class Note:
     cleared: Mapping[str, str] = field(default_factory=dict)
     #: Reading failed, so the conversation has no copy now.
     missing: bool = False
+    #: The text has something of what a synth has with the person of its run.
+    of_person: bool = False
 
     def to_json(self) -> dict[str, Any]:
         place = {memory: number for number, memory in enumerate(self.memories)}
@@ -190,6 +224,8 @@ class Note:
         }
         if self.missing:
             value["missing"] = True
+        if self.of_person:
+            value["of_person"] = True
         return value
 
     @classmethod
@@ -204,7 +240,7 @@ class Note:
         texts = [*memories, *writers, *writers.values(), *cleared, *cleared.values(), *(text for held in items for text in (held.id, held.digest))]
         if not all(isinstance(text, str) for text in texts):
             return None
-        return cls(memories, items, writers, cleared, value.get("missing") is True)
+        return cls(memories, items, writers, cleared, value.get("missing") is True, value.get("of_person") is True)
 
 
 def digest(text: str, avoid: str = "") -> str:
@@ -213,12 +249,14 @@ def digest(text: str, avoid: str = "") -> str:
     return f"{short}+{digest(avoid)}" if avoid else short
 
 
-def note_of(choice: Choice, *, cleared: Mapping[str, str]) -> Note:
+def note_of(choice: Choice, *, cleared: Mapping[str, str], persons: str | None = None) -> Note:
+    """*persons*: the memory whose items make this a copy with something of a person's."""
     return Note(
         memories=choice.memories,
         items=tuple(Held(item.memory, item.id, digest(item.text, item.avoid), item.key in choice.used) for item in choice.items),
         writers=dict(choice.writers),
         cleared=dict(cleared),
+        of_person=any(item.memory == persons for item in choice.items),
     )
 
 
@@ -547,7 +585,8 @@ def choose(
 
     1. with ``old``, the items whose text differs from what it notes;
     2. the guaranteed categories, whatever ``fitting`` says: typed by hand first, those
-       with a writer's name second, and by last use within each;
+       with a writer's name second, and by last use within each. A share that comes
+       ``after`` the others has its turn once theirs had it;
     3. with ``old``, items with the name of a writer it does not know, in a quarter of
        the room at most, and then
        everything else it lists;
@@ -570,8 +609,10 @@ def choose(
     def was_used(item: Item) -> bool:
         return _is_guaranteed(item, room) or item.key in fitting or (item.key in held and held[item.key].used)
 
-    def guaranteed_first(item: Item) -> tuple[bool, bool]:
-        return (not item.by_hand, not (names and names.in_item(item)))
+    after = {memory for share in shares if share.after for memory in share.memories}
+
+    def guaranteed_first(item: Item) -> tuple[bool, bool, bool]:
+        return (item.memory in after, not item.by_hand, not (names and names.in_item(item)))
 
     guaranteed = {category: sorted((item for item in present if item.category.strip() == category), key=guaranteed_first) for category in dict.fromkeys(room.guaranteed)}
     copy = _Copy(room, shares)

@@ -8,15 +8,16 @@ asked for the synth's own memory, and with the conversation held: whoever is bei
 to it comes before or after.
 """
 
+from collections.abc import Collection, Sequence
 from datetime import datetime
 from typing import NamedTuple
 
-from sqlalchemy import Select, and_, exists, or_, select
+from sqlalchemy import Select, and_, exists, or_, select, true
 from sqlalchemy.orm import Session, aliased
 
 from deerflow.agent_instances.contract import AgentDenied
 from deerflow.persistence import memory_items
-from deerflow.persistence.agent_instances.model import AgentConversationParticipantRow, AgentConversationRow
+from deerflow.persistence.agent_instances.model import AgentConversationParticipantRow, AgentConversationRow, AgentMemoryRow
 from deerflow.persistence.memory_clearings import WHOLE, WITH_SYNTH, MemoryClearingRow
 from deerflow.persistence.run.model import RunRow
 
@@ -56,6 +57,61 @@ def may_use(thread_id: str, instance_id: str, user_id: str) -> Select:
     )
 
 
+def asks(execution, mode: str) -> bool:
+    """Whether it can be so at all, by what the run was admitted with. Any other run costs no question."""
+    return mode == "middleware" and execution.work is None and execution.participants == 1
+
+
+def note_name(instance_id: str) -> str:
+    """What the memory is called in the note of a conversation's copy."""
+    return WITH_SYNTH + instance_id
+
+
+def mark(state: PersonState) -> str:
+    """Changes with every clearing of it, alone or with everything of the person's."""
+    return f"{state.number} {state.cleared_at.isoformat() if state.cleared_at else ''}"
+
+
+def _state(found) -> PersonState:
+    cleared = max(filter(None, (found.cleared_at, found.all_cleared_at)), default=None)
+    return PersonState(found.number or 0, found.revision or 0, found.changed_at, cleared)
+
+
+def _asked(execution) -> Select:
+    return may_use(execution.thread_id, execution.instance.id, execution.requester.subject_id)
+
+
+def state_in(session: Session, execution) -> PersonState | None:
+    """The state of this memory if the run may use it now, by one statement. The caller's transaction holds the conversation."""
+    found = session.execute(_asked(execution)).one_or_none() if execution.work is None else None
+    return None if found is None else _state(found)
+
+
+def held_by_copy(execution, ids: Collection[str], theirs: Collection[str], *, now: datetime) -> Select:
+    """``memory_items.held_by_copy``, and in the same statement whether the run may use this memory, its state and those of *theirs* in it."""
+    instance_id, row = execution.instance.id, memory_items.MemoryItemRow
+    allowed = _asked(execution).add_columns(AgentConversationRow.thread_id.label("allowed")).subquery()
+    memory = memory_items.of_person_with(execution.requester.subject_id, instance_id)
+    there = or_(memory_items.noted_in(memory_items.of_bot(instance_id), ids, now=now), and_(allowed.c.allowed.is_not(None), memory_items.noted_in(memory, theirs, now=now)))
+    return select(AgentMemoryRow.epoch, *allowed.c, *memory_items.noted_fields(), row.user_id).select_from(AgentMemoryRow).join(allowed, true(), isouter=True).join(row, there, isouter=True).where(AgentMemoryRow.instance_id == instance_id)
+
+
+class Held(NamedTuple):
+    """What the look at a copy found: the synth's epoch and items, and those of its person's memory, whose *state* is ``None`` if the run may not use it."""
+
+    epoch: int
+    items: list
+    state: PersonState | None = None
+    theirs: list = []
+
+
+def held(rows: Sequence) -> Held:
+    if not rows:
+        return Held(0, [])
+    there = [row for row in rows if row.id is not None]
+    return Held(rows[0].epoch, [row for row in there if not row.user_id], _state(rows[0]) if rows[0].allowed else None, [row for row in there if row.user_id])
+
+
 def of_run(session: Session, execution, *, write: bool) -> tuple[memory_items.Held, PersonState]:
     """The memory of this run's person with its synth, and its state; ``AgentDenied`` if the run may not use it.
 
@@ -65,9 +121,6 @@ def of_run(session: Session, execution, *, write: bool) -> tuple[memory_items.He
     user_id, instance_id = execution.requester.subject_id, execution.instance.id
     memory = memory_items.of_person_with(user_id, instance_id)
     held = memory_items.lock(session, memory) if write else None
-    found = session.execute(may_use(execution.thread_id, instance_id, user_id)).one_or_none()
-    if found is None or execution.work is not None:
+    if (state := state_in(session, execution)) is None:
         raise AgentDenied("This run does not use what a person has with this synth")
-    cleared = max(filter(None, (found.cleared_at, found.all_cleared_at)), default=None)
-    state = PersonState(found.number or 0, found.revision or 0, found.changed_at, cleared)
     return held or memory_items.Held(memory, state), state

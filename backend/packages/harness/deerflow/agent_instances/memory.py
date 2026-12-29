@@ -31,6 +31,7 @@ from deerflow.agent_instances import agent_access, person_memory
 from deerflow.agent_instances.admitted_memory import AdmittedMemory
 from deerflow.agent_instances.contract import AgentDenied, InstanceIdentity
 from deerflow.agent_instances.conversations import AgentExecution
+from deerflow.agents.memory.backends.deermem.deermem.core.relevance import cutter
 from deerflow.agents.memory.backends.deermem.deermem.core.storage import MemoryStorageCorruption, handed_over_at, normalize_memory_data
 from deerflow.agents.memory.item_storage import ItemStorage, at_its_turn, importing
 from deerflow.agents.memory.removals import class_takes_names, takes_names
@@ -276,24 +277,39 @@ class InstanceMemory:
         rows = _bridge(execution.owner_loop, look())
         return (rows[0].epoch if rows else 0), [row for row in rows if row.id is not None]
 
-    def note_given(self, scope, used):
+    def look_at_both(self, execution, ids, theirs):
+        """``look_at_copy`` for a run that may use what its person has with the synth: *theirs* are the ids of that memory. As one statement."""
+
+        async def look():
+            async with self.agents._sf() as session:
+                return (await session.execute(person_memory.held_by_copy(execution, ids, theirs, now=datetime.now(UTC)))).all()
+
+        if self._closed:
+            raise AgentDenied("The instance memory service is closing")
+        return person_memory.held(_bridge(execution.owner_loop, look()))
+
+    def note_given(self, scope, used, *, with_person=False):
         """Count that a run was given facts, each with the time of its last use. Within a day that says nothing new, and nothing is written.
 
-        *scope* as in ``note_use``.
+        *scope* and *with_person* as in ``note_use``.
         """
         now = datetime.now(UTC)
         if ids := frozenset(id_ for id_, used_at in used.items() if used_at < now - memory_items.USED_AGAIN_AFTER):
-            memory_uses.NOTES.put(partial(self.note_use, scope, ids, now, always=False))
+            memory_uses.NOTES.put(partial(self.note_use, scope, ids, now, always=False, with_person=with_person))
 
-    def note_use(self, scope, fact_ids, at, *, always=True):
+    def note_use(self, scope, fact_ids, at, *, always=True, with_person=False):
         """Count a use of these facts, on the thread of ``memory_uses``. Their reader was admitted, and nothing but the time changes.
 
         *scope*: a run's execution will do as well. Without *always* a use of the last day is enough.
+        *with_person*: they are of what its person has with the synth.
         """
+        if isinstance(scope, MemoryScope):
+            memory = replace(scope, with_person=True).memory if with_person else scope.memory
+        else:
+            memory = memory_items.of_person_with(scope.requester.subject_id, scope.instance.id) if with_person else memory_items.of_bot(scope.instance.id)
 
         async def note():
             async with self.agents._sf() as session, session.begin():
-                memory = scope.memory if isinstance(scope, MemoryScope) else memory_items.of_bot(scope.instance.id)
                 await session.run_sync(memory_items.count_use, memory, fact_ids, at=at, always=always)
 
         async def owned():
@@ -514,23 +530,43 @@ class SqlMemoryStorage(ItemStorage):
         document, items = self._read(agent_name, user_id, whole=importing.get())
         return {**document, "facts": items}
 
-    def to_choose(self, *, agent_name=None, user_id=None, earlier=False):
-        """The items a run's choice is made from. The loop gets them in parts, and the caller's thread makes them ready."""
+    def to_choose(self, *, agent_name=None, user_id=None, earlier=False, with_person=False):
+        """The items a run's choice is made from. The loop gets them in parts, and the caller's thread makes them ready.
+
+        *with_person*: what its person has with the synth too, if this run may use that now
+        (``person_memory.py``). It is asked and read in the one transaction, which holds the conversation.
+        """
+        from deerflow.agents.memory import reach
+
         self._scope_args(agent_name, user_id)
+        execution, name = self.scope.execution, self.scope.instance.id
+        with_person = with_person and reach.may_have_persons(execution)
 
         async def read(session, held):
-            found = await session.stream(memory_items.to_choose(held.memory, earlier=earlier), execution_options={"yield_per": _READ_AT_ONCE})
-            return _number(held), [row async for part in found.partitions() for row in part]
+            state = await session.run_sync(person_memory.state_in, execution) if with_person else None
+            beside = memory_items.of_person_with(execution.requester.subject_id, name) if state else None
+            found = await session.stream(memory_items.to_choose(held.memory, earlier=earlier, beside=beside), execution_options={"yield_per": _READ_AT_ONCE})
+            return _number(held), [row async for part in found.partitions() for row in part], state
 
-        number, rows = self._call(write=False, in_session=read)
-        return self._stored(self.scope.instance.id, rows, str(number), earlier=earlier)
+        number, rows, state = self._call(write=False, in_session=read)
+        if state is None:
+            return self._stored(name, rows, str(number), earlier=earlier)
+        theirs = person_memory.note_name(name)
+        stored = self._stored(name, rows, str(number), earlier=earlier, key=lambda row: (theirs if row.user_id else name, row.id))
+        return replace(stored, persons=(theirs, person_memory.mark(state)))
+
+    def _want_words(self, rows, agent_name, user_id):
+        # Two memories can be among these rows, and each is asked for its own.
+        by, loop = cutter(), self.scope.owner_loop
+        for with_person in {bool(getattr(row, "user_id", self.scope.with_person)) for row in rows if row.cutter != by}:
+            memory_words.store_behind(loop, replace(self.scope, with_person=with_person).memory, memory_words.on_loop(self.service.agents._sf, loop))
 
     def _store_words(self, _agent_name=None, _user_id=None):
         loop = self.scope.owner_loop
         memory_words.store_behind(loop, self.scope.memory, memory_words.on_loop(self.service.agents._sf, loop))
 
-    def note_given(self, used, *, agent_name=None, user_id=None):
-        self.service.note_given(self.scope, used)
+    def note_given(self, used, *, agent_name=None, user_id=None, with_person=False):
+        self.service.note_given(self.scope, used, with_person=with_person)
 
     def reload(self, agent_name=None, *, user_id=None):
         return self.load(agent_name, user_id=user_id)

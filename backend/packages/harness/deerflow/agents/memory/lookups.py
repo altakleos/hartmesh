@@ -146,7 +146,7 @@ class RunLookups:
         """Keep a complete answer of the model and return what may be saved of it, the same each time."""
         if LOOKUPS_KEY in message.additional_kwargs:
             return message  # A copy of a saved answer: what stands for the question is no question.
-        if not self._names:
+        if not self._names and not self.apart:
             return self._marked_other(message)
         if not message.id:
             message.id = f"lc_run--{uuid4()}"  # Both places that save it are given this object.

@@ -515,6 +515,8 @@ class ThreadState(AgentState):
     background_tasks: NotRequired[list[BackgroundTaskState]]
     # Server-owned: see ``deerflow.utils.messages.IMPORTED_HISTORY_CHANNEL``.
     imported_history: NotRequired[str | None]
+    # Server-owned: see ``deerflow.utils.messages.REPLIES_DO_NOT_TEACH_CHANNEL``.
+    replies_do_not_teach: NotRequired[bool | None]
 
 
 def _normalize_messages(value: Any) -> list[AnyMessage]:

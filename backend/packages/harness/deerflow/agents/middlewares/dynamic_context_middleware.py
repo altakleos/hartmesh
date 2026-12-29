@@ -65,7 +65,7 @@ from deerflow.projects.context import build_project_context_message, is_project_
 from deerflow.runtime.client_context import client_context_limits, render_client_context_for_prompt
 from deerflow.runtime.context_keys import CURRENT_RUN_PRE_EXISTING_MESSAGE_IDS_KEY
 from deerflow.runtime.user_context import resolve_runtime_user_id
-from deerflow.utils.messages import INJECTED_USER_MESSAGE_ID_SUFFIX, ORIGINAL_USER_CONTENT_KEY, strip_injected_user_message_id_suffix
+from deerflow.utils.messages import INJECTED_USER_MESSAGE_ID_SUFFIX, ORIGINAL_USER_CONTENT_KEY, REPLIES_DO_NOT_TEACH_CHANNEL, replies_teach, strip_injected_user_message_id_suffix
 from deerflow.utils.thinking import without_thinking_after
 
 if TYPE_CHECKING:
@@ -679,6 +679,7 @@ class DynamicContextMiddleware(AgentMiddleware):
             return [], None, note
         if held is None and text:
             # Without a new message there is no place for it that changes nothing before it.
+            copy.of_person = copy.of_person and target is not None
             return ([], text, note) if target is not None else ([], None, None)
         logger.info("DynamicContextMiddleware: the conversation's copy of the memory no longer held and was replaced (has_memory=%s)", bool(text))
         return _new_copy(messages, text, shown=copy.execution is None), None, note
@@ -699,6 +700,20 @@ class DynamicContextMiddleware(AgentMiddleware):
         messages = list(state.get("messages", []))
         if not messages:
             return None
+        copy = self._copy_to_look_at(messages, runtime)
+        changes = self._changes(messages, runtime, copy)
+        if copy is None or not copy.of_person:
+            return changes
+        # The conversation holds something that is one person's with the synth. Before the first
+        # answer that could repeat it: the synth's memory learns from no reply here any more, and
+        # no later run is given what this one thinks.
+        from deerflow.agents.memory.lookups import run_lookups
+
+        if (lookups := run_lookups(runtime)) is not None:
+            lookups.apart = True
+        return changes if not replies_teach(state) else {**(changes or {}), REPLIES_DO_NOT_TEACH_CHANNEL: True}
+
+    def _changes(self, messages: list, runtime: Runtime | None, copy: ConversationCopy | None) -> dict | None:
         memory_removals = self._disabled_memory_removals(messages)
 
         current_date = _format_current_date()
@@ -709,7 +724,6 @@ class DynamicContextMiddleware(AgentMiddleware):
             last_date,
             current_date,
         )
-        copy = self._copy_to_look_at(messages, runtime)
 
         if last_date is None:
             # ── First turn: inject full reminder as a SystemMessage ─────

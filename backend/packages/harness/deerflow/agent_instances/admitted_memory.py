@@ -22,6 +22,7 @@ from typing import Any, ClassVar
 from langchain_core.messages import BaseMessage, HumanMessage
 from pydantic import PrivateAttr
 
+from deerflow.agent_instances import person_memory
 from deerflow.agent_instances.contract import AgentDenied
 from deerflow.agents.memory.manager import InstanceMemoryName, MemoryManager, MemoryManagerError, MemoryReadError, PersonInstanceMemoryName, context_query_kwargs
 from deerflow.utils.messages import SENDER_ID_KEY, SENDER_NAME_KEY
@@ -129,8 +130,11 @@ class AdmittedMemory(MemoryManager):
         return getattr(self if operation in ("clear_memory", "import_memory") else manager, operation)
 
     def _to_read(self) -> MemoryManager:
+        return self._reading(self.admitted)
+
+    def _reading(self, admitted: Callable[[], Any]) -> Any:
         try:
-            return self.admitted()
+            return admitted()
         except AgentDenied:
             raise
         except Exception as error:  # noqa: BLE001 -- whatever it was, nothing was read
@@ -161,6 +165,27 @@ class AdmittedMemory(MemoryManager):
     def get_context(self, user_id, *, agent_name=None, thread_id=None, query=None) -> str:
         manager = self._to_read()
         return manager.get_context(user_id, agent_name=agent_name, thread_id=thread_id, **context_query_kwargs(manager.get_context, query))
+
+    def contexts(self, user_id, *, agent_name=None, query=None, with_person=False):
+        """``get_context``, the same of what this run's person has with the instance, and the state of that memory.
+
+        With *with_person* the one admission also asks whether the run may use it (``person_memory.py``);
+        the state is ``None`` if not, and the text empty.
+        """
+        execution = self._scope.execution
+
+        def names(session, held):
+            state = person_memory.state_in(session, execution) if with_person else None
+            return _name(held), state
+
+        own, state = self._reading(lambda: self._service.admit(self._scope, write=False, operation=names))
+        theirs = None if state is None else PersonInstanceMemoryName(execution.requester.subject_id, execution.instance.id, state.number)
+
+        def text_of(name):
+            manager = self._backend.bind(write=None, read=(name,))
+            return manager.get_context(user_id, agent_name=agent_name, **context_query_kwargs(manager.get_context, query))
+
+        return text_of(own), text_of(theirs) if theirs is not None else "", state
 
     async def aget_context(self, user_id, *, agent_name=None, thread_id=None, query=None) -> str:
         return await asyncio.to_thread(self.get_context, user_id, agent_name=agent_name, thread_id=thread_id, query=query)

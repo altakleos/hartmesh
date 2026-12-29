@@ -111,6 +111,22 @@ async def test_a_branch_has_its_caller_alone_and_its_own_copy_of_the_files_which
 
 
 @pytest.mark.asyncio
+async def test_a_branch_keeps_that_its_replies_do_not_teach_and_no_answer_says_so(surface):
+    chat = await surface.chat(BOB)
+    human, reply = HumanMessage(id="human", content="hi"), AIMessage(id="answer", content="hello")
+    first = await checkpoint(surface, chat, {"messages": [human]}, step=1)
+    await checkpoint(surface, chat, {"messages": [human, reply], "replies_do_not_teach": True}, step=2, parent=first)
+    answer = await branch(surface, BOB, chat)
+    assert answer.status_code == 200, answer.text
+    new = answer.json()["thread_id"]
+    saved = await surface.app.state.checkpointer.aget_tuple({"configurable": {"thread_id": new, "checkpoint_ns": ""}})
+    assert saved.checkpoint["channel_values"]["replies_do_not_teach"] is True
+    for thread in (chat, new):
+        shown = await surface.get(BOB, f"/api/threads/{thread}/state")
+        assert shown.status_code == 200 and "hello" in shown.text and "replies_do_not_teach" not in shown.text
+
+
+@pytest.mark.asyncio
 async def test_a_branch_of_a_conversation_without_a_folder_gets_none(surface):
     chat = await surface.chat(BOB)
     human, reply = HumanMessage(id="human", content="hi"), AIMessage(id="answer", content="hello")

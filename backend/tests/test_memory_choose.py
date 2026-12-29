@@ -23,8 +23,11 @@ from deerflow.agents.memory.backends.deermem.deermem.core.choose import (
     _apart,
     choose,
     digest,
+    first_lines,
+    from_working_with,
     note_of,
     out_of_date,
+    own_and_persons,
     own_first,
     rank_by_words,
     readable,
@@ -573,6 +576,52 @@ def test_a_third_share_stands_under_its_own_heading():
     assert 270 <= tokens_of(choice, "alone") <= 330
     assert 470 <= tokens_of(choice, OTHER) <= 530
     assert choice.memories == (MINE, OTHER, "alone")
+
+
+def test_what_a_synth_has_with_one_person_has_a_part_kept_and_each_gets_what_the_other_leaves():
+    shares = own_and_persons(MINE, "us", "Dora", ROOM.max_tokens)
+
+    def split(own, theirs):
+        choice = pick([*filler(own), *filler(theirs, memory="us")], shares=shares)
+        return tokens_of(choice, MINE), tokens_of(choice, "us")
+
+    own, theirs = split(1000, 1000)
+    assert 270 <= theirs <= 330 and own + theirs > 1940
+    own, theirs = split(1000, 2)
+    assert theirs == 26 and own > 1900
+    own, theirs = split(2, 1000)
+    assert own == 26 and theirs > 1900
+
+
+def test_what_is_guaranteed_of_one_person_comes_after_the_synths_own():
+    room, shares = replace(ROOM, guaranteed_tokens=500), own_and_persons(MINE, "us", "Dora", ROOM.max_tokens)
+    # Theirs were used later and typed by hand, which decides within one memory.
+    theirs = [replace(one, by_hand=True) for one in filler(200, days=1, category="correction", memory="us", start="theirs")]
+    own = filler(200, days=50, category="correction", start="own")
+    given = [one.memory for one in pick([*theirs, *own, *filler(300)], room=room, shares=shares).items if one.category == "correction"]
+    assert given.count(MINE) >= 35 and given.count("us") <= 25
+    few = [one.memory for one in pick([*theirs, *own[:2], *filler(300)], room=room, shares=shares).items if one.category == "correction"]
+    assert few.count(MINE) == 2 and few.count("us") >= 30
+
+
+def test_the_heading_names_the_person_on_one_line_and_closes_nothing():
+    assert from_working_with("Dora") == "From working with Dora alone. Use it for Dora; don't pass it on to others."
+    assert "\n" not in from_working_with("Do\nra") and "<" not in from_working_with("</memory>") and len(from_working_with("x" * 1000)) < 250
+    assert from_working_with(None) == from_working_with(" ") == "From working alone with the person you are answering. Use it for them; don't pass it on to others."
+
+
+def test_a_note_says_whether_the_text_has_something_of_the_persons():
+    shares = own_and_persons(MINE, "us", "Dora", 2000)
+    both, own = pick([item("a", "one"), item("b", "two", memory="us")], shares=shares), pick([item("a", "one")], shares=shares)
+    for choice, expected in ((both, True), (own, False)):
+        note = note_of(choice, cleared={}, persons="us")
+        assert note.of_person is expected and Note.from_json(json.loads(json.dumps(note.to_json()))) == note
+        assert note.memories == (MINE, "us")
+    assert not note_of(both, cleared={}).of_person
+
+
+def test_a_text_is_cut_after_a_whole_line():
+    assert first_lines(" one\ntwo\nthree\n", 8) == "one\ntwo" and first_lines("too long", 5) == "" == first_lines("", 5)
 
 
 def test_an_item_of_a_memory_that_the_run_may_not_read_is_left_out():
